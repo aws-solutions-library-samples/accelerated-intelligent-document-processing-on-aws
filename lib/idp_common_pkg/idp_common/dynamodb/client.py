@@ -16,6 +16,8 @@ from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
+
 logger = logging.getLogger(__name__)
 
 
@@ -139,13 +141,21 @@ class DynamoDBClient:
     for document CRUD operations without going through AppSync.
     """
 
-    def __init__(self, table_name: Optional[str] = None, region: Optional[str] = None):
+    def __init__(
+        self,
+        table_name: Optional[str] = None,
+        region: Optional[str] = None,
+        config: Optional[Any] = None,
+    ):
         """
         Initialize the DynamoDB client.
 
         Args:
             table_name: Optional DynamoDB table name. If not provided, will be read from TRACKING_TABLE env var.
             region: Optional AWS region. If not provided, will be read from AWS_REGION env var.
+            config: Optional botocore ``Config`` for the resource, such as one
+                with timeouts for a caller that must finish inside a short Lambda
+                timeout. Defaults to ``DYNAMODB_RETRY_CONFIG``.
         """
         self.table_name = table_name or os.environ.get("TRACKING_TABLE")
         self.region = (
@@ -164,11 +174,17 @@ class DynamoDBClient:
             )
 
         try:
-            self.dynamodb = boto3.resource("dynamodb", region_name=self.region)
+            self.dynamodb = boto3.resource(
+                "dynamodb",
+                region_name=self.region,
+                config=config if config is not None else DYNAMODB_RETRY_CONFIG,
+            )
             self.table = self.dynamodb.Table(self.table_name)  # type: ignore[attr-defined]
         except Exception as e:
             logger.error(f"Failed to initialize DynamoDB client: {str(e)}")
-            raise DynamoDBError(f"Failed to initialize DynamoDB client: {str(e)}")
+            raise DynamoDBError(
+                f"Failed to initialize DynamoDB client: {str(e)}"
+            ) from e
 
     def put_item(
         self,
@@ -212,10 +228,10 @@ class DynamoDBClient:
             error_code = e.response["Error"]["Code"]
             error_message = e.response["Error"]["Message"]
             _log_client_error("put_item", error_code, error_message)
-            raise DynamoDBError(f"Put item failed: {error_message}", error_code)
+            raise DynamoDBError(f"Put item failed: {error_message}", error_code) from e
         except BotoCoreError as e:
             logger.error(f"BotoCore error during put_item: {str(e)}")
-            raise DynamoDBError(f"BotoCore error: {str(e)}")
+            raise DynamoDBError(f"BotoCore error: {str(e)}") from e
 
     def update_item(
         self,
@@ -288,10 +304,10 @@ class DynamoDBClient:
                 f"Update item failed: {error_message}",
                 error_code,
                 item=_condition_failure_item(e),
-            )
+            ) from e
         except BotoCoreError as e:
             logger.error(f"BotoCore error during update_item: {str(e)}")
-            raise DynamoDBError(f"BotoCore error: {str(e)}")
+            raise DynamoDBError(f"BotoCore error: {str(e)}") from e
 
     def delete_item(
         self,
@@ -338,10 +354,10 @@ class DynamoDBClient:
             error_code = e.response["Error"]["Code"]
             error_message = e.response["Error"]["Message"]
             _log_client_error("delete_item", error_code, error_message)
-            raise DynamoDBError(f"Delete failed: {error_message}", error_code)
+            raise DynamoDBError(f"Delete failed: {error_message}", error_code) from e
         except BotoCoreError as e:
             logger.error(f"BotoCore error during delete_item: {str(e)}")
-            raise DynamoDBError(f"BotoCore error: {str(e)}")
+            raise DynamoDBError(f"BotoCore error: {str(e)}") from e
 
     def get_item(
         self,
@@ -385,10 +401,10 @@ class DynamoDBClient:
             error_code = e.response["Error"]["Code"]
             error_message = e.response["Error"]["Message"]
             logger.error(f"DynamoDB get_item failed: {error_code} - {error_message}")
-            raise DynamoDBError(f"Get item failed: {error_message}", error_code)
+            raise DynamoDBError(f"Get item failed: {error_message}", error_code) from e
         except BotoCoreError as e:
             logger.error(f"BotoCore error during get_item: {str(e)}")
-            raise DynamoDBError(f"BotoCore error: {str(e)}")
+            raise DynamoDBError(f"BotoCore error: {str(e)}") from e
 
     def batch_get_items(
         self,
@@ -440,7 +456,7 @@ class DynamoDBClient:
                     response = self.dynamodb.batch_get_item(RequestItems=pending)
                 except (ClientError, BotoCoreError) as e:
                     logger.error(f"DynamoDB batch_get_item failed: {e}")
-                    raise DynamoDBError(f"Batch get failed: {e}")
+                    raise DynamoDBError(f"Batch get failed: {e}") from e
                 results.extend(response.get("Responses", {}).get(table_name, []))
                 pending = response.get("UnprocessedKeys") or {}
                 if not pending:
@@ -500,7 +516,7 @@ class DynamoDBClient:
                     response = self.dynamodb.batch_write_item(RequestItems=pending)
                 except (ClientError, BotoCoreError) as e:
                     logger.error(f"DynamoDB batch_write_item failed: {e}")
-                    raise DynamoDBError(f"Batch write failed: {e}")
+                    raise DynamoDBError(f"Batch write failed: {e}") from e
                 pending = response.get("UnprocessedItems") or {}
                 if not pending:
                     break
@@ -576,14 +592,16 @@ class DynamoDBClient:
                 raise DynamoDBTransactionCanceledError(
                     f"Transaction failed: {error_message}",
                     cancellation_reasons=reasons,
-                )
+                ) from e
             logger.error(
                 f"DynamoDB transact_write_items failed: {error_code} - {error_message}"
             )
-            raise DynamoDBError(f"Transaction failed: {error_message}", error_code)
+            raise DynamoDBError(
+                f"Transaction failed: {error_message}", error_code
+            ) from e
         except BotoCoreError as e:
             logger.error(f"BotoCore error during transact_write_items: {str(e)}")
-            raise DynamoDBError(f"BotoCore error: {str(e)}")
+            raise DynamoDBError(f"BotoCore error: {str(e)}") from e
 
     def scan(
         self,
@@ -636,10 +654,10 @@ class DynamoDBClient:
             error_code = e.response["Error"]["Code"]
             error_message = e.response["Error"]["Message"]
             logger.error(f"DynamoDB scan failed: {error_code} - {error_message}")
-            raise DynamoDBError(f"Scan failed: {error_message}", error_code)
+            raise DynamoDBError(f"Scan failed: {error_message}", error_code) from e
         except BotoCoreError as e:
             logger.error(f"BotoCore error during scan: {str(e)}")
-            raise DynamoDBError(f"BotoCore error: {str(e)}")
+            raise DynamoDBError(f"BotoCore error: {str(e)}") from e
 
     def scan_all(
         self,
@@ -693,10 +711,10 @@ class DynamoDBClient:
                 logger.error(
                     f"DynamoDB scan_all failed: {error_code} - {error_message}"
                 )
-                raise DynamoDBError(f"Scan failed: {error_message}", error_code)
+                raise DynamoDBError(f"Scan failed: {error_message}", error_code) from e
             except BotoCoreError as e:
                 logger.error(f"BotoCore error during scan_all: {str(e)}")
-                raise DynamoDBError(f"BotoCore error: {str(e)}")
+                raise DynamoDBError(f"BotoCore error: {str(e)}") from e
 
         logger.debug(
             f"Successfully scanned all items, returned {len(items)} total items"
@@ -786,10 +804,10 @@ class DynamoDBClient:
             error_code = e.response["Error"]["Code"]
             error_message = e.response["Error"]["Message"]
             logger.error(f"DynamoDB query failed: {error_code} - {error_message}")
-            raise DynamoDBError(f"Query failed: {error_message}", error_code)
+            raise DynamoDBError(f"Query failed: {error_message}", error_code) from e
         except BotoCoreError as e:
             logger.error(f"BotoCore error during query: {str(e)}")
-            raise DynamoDBError(f"BotoCore error: {str(e)}")
+            raise DynamoDBError(f"BotoCore error: {str(e)}") from e
 
     def query_pages(
         self,

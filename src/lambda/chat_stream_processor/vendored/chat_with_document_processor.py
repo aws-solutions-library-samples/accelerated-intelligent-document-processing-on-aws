@@ -25,6 +25,10 @@ budget:
      token deltas (``assistant_stream``) to the AppSync subscription with
      light throttling (~200 ms / 200-char batches) so the UI can render the
      answer as it's generated.
+     When the profile's chat model is ``LambdaHook``, the turn goes to the
+     profile's hook instead (``idp_common.chat_models.invoke_chat_lambda_hook``),
+     whatever model the request names, and the reply arrives in one piece. With
+     ``chat.enabled`` false the turn is refused.
   6. Publishes status updates (``LOADING_DOCUMENT``, ``CALLING_MODEL``,
      ``STREAMING``) and a final ``assistant_final`` event with the full
      accumulated text.
@@ -58,9 +62,16 @@ from idp_common.bedrock.guardrail import guardrail_config_from_env
 from idp_common.bedrock.model_utils import parse_model_id
 from idp_common.bedrock.openai_responses import is_openai_responses_model
 from idp_common.chat_models import (
+    CHAT_DISABLED_MESSAGE,
+    CHAT_HOOK_ARN_MISSING_MESSAGE,
+    LAMBDA_HOOK_MODEL,
+    chat_enabled,
+    chat_lambda_hook_arn,
     check_requested_chat_model,
+    invoke_chat_lambda_hook,
     load_offered_chat_models,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config import get_config
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
@@ -68,12 +79,10 @@ from idp_common.config_scope import (
     scope_allows,
     unscoped_is_denied,
 )
+from idp_common.document_scope import hides_test_run_document
 from idp_common.regional_models import CHAT_MODEL_ID, regional_default
-from idp_common.testrun_documents import (
-    RunRecordLookup,
-    is_test_run_document,
-    may_read_test_run_documents,
-)
+from idp_common.stored_pages import expand_stored_item
+from idp_common.ui_language import language_instruction
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -87,8 +96,7 @@ _bedrock_runtime = None  # Lazily created in the target region
 DEFAULT_SYSTEM_PROMPT = (
     "You are an assistant that answers questions about the attached document "
     "text. If you don't know the answer, say so. Do not invent information. "
-    "Use the prior chat history provided as context. Respond in plain text, "
-    "not JSON."
+    "Respond in plain text, not JSON."
 )
 
 # Streaming throttle: publish a delta at most every ``STREAM_FLUSH_INTERVAL_S``
@@ -137,7 +145,7 @@ def set_sink(sink) -> None:  # noqa: ANN001
 # streaming and standalone functions have that env var set, so it alone would not
 # distinguish the two paths.
 _CHAT_MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE") or ""
-_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 
 def _persist_chat_messages(session_id: str, prompt: str, assistant_text: str) -> None:
@@ -246,7 +254,9 @@ def _default_model_for_region() -> str:
 def _get_document_record(object_key: str) -> dict:
     tracking_table = _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
     resp = tracking_table.get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
-    return resp.get("Item") or {}
+    # A long document's page list (#2439) and review history may be stored
+    # compressed; every reader below reads ``Pages`` and ``HITLReviewHistory``.
+    return expand_stored_item(resp.get("Item") or {})
 
 
 class ScopeLookupError(Exception):
@@ -521,10 +531,27 @@ def _allowed_config_versions_for_event(event: dict) -> list[str] | None:
 
 def _caller_groups(identity: dict) -> list[str]:
     """``cognito:groups`` from verified claims, as a list whichever shape it arrived in."""
-    groups = (identity.get("claims") or {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [g.strip() for g in groups.strip("[]").replace(",", " ").split()]
-    return [str(g) for g in groups]
+    return groups_from_claim((identity.get("claims") or {}).get("cognito:groups"))
+
+
+def _withheld_test_run_document(event: dict, object_key: str, document: dict) -> bool:
+    """Whether the turn's caller is withheld this document by the Test Studio rule.
+
+    ``document_scope.hides_test_run_document``: a document a Test Studio run
+    submitted, for a caller holding none of Admin, Author and Annotator. An
+    explicit null identity is the direct-invoke case the scope check serves
+    unrestricted. An event with no ``identity`` key is a wiring fault, not
+    something a caller sends, and the scope check refuses it after this.
+    """
+    identity = event.get("identity")
+    if not isinstance(identity, dict):
+        return False
+    return hides_test_run_document(
+        _caller_groups(identity),
+        object_key,
+        tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"]),
+        item=document,
+    )
 
 
 #: Opens each page's text in the cached full text. The summarization step writes
@@ -806,12 +833,31 @@ def _load_full_text(
     return content_str
 
 
+#: How ``ConfigurationReader.get_config`` words a profile that does not exist (a
+#: document processed under a profile deleted since). Every other read failure is
+#: reported as an unexpected error.
+_PROFILE_NOT_FOUND_PREFIX = "Configuration not found for version"
+
+
+class ChatProfileNotFound(Exception):
+    """The document's configuration profile no longer exists."""
+
+
 def _resolve_chat_settings(config_version: str | None):
     """Load ``chat.*`` settings from the document's config version.
 
     Falls back to ``summarization.*`` for configs created before the chat
     section existed. See ``ChatConfig`` in ``idp_common.config.models`` for
     defaults.
+
+    A configuration that cannot be read fails the turn rather than falling back
+    to the defaults: the profile decides whether chat is on (``chat.enabled``)
+    and whether the turn must go to a LambdaHook, and the defaults would answer
+    both questions for it — chat on, and a direct Bedrock call.
+
+    ``lambda_hook_arn`` is ``None`` when the profile's chat model is a Bedrock
+    model, and the profile's hook ARN (empty when it names none) when it is
+    ``LambdaHook``.
     """
     config_table = os.environ["CONFIGURATION_TABLE_NAME"]
     try:
@@ -820,14 +866,29 @@ def _resolve_chat_settings(config_version: str | None):
             as_model=False,
             version=config_version,
         )
-    except Exception as e:  # noqa: BLE001
-        logger.warning(
-            "Failed to load config version=%s via idp_common: %s", config_version, e
+    except ValueError as e:
+        if str(e).startswith(_PROFILE_NOT_FOUND_PREFIX):
+            logger.warning(
+                "Configuration profile %s no longer exists; refusing the turn",
+                config_version,
+            )
+            raise ChatProfileNotFound(config_version) from e
+        logger.error(
+            "Failed to load config version=%s via idp_common; refusing the turn",
+            config_version,
         )
-        config = {}
+        raise
+    except Exception:
+        logger.error(
+            "Failed to load config version=%s via idp_common; refusing the turn",
+            config_version,
+        )
+        raise
 
-    chat_cfg = (config or {}).get("chat") or {}
-    summ_cfg = (config or {}).get("summarization") or {}
+    config = config or {}
+    chat_cfg = config.get("chat") or {}
+    summ_cfg = config.get("summarization") or {}
+    lambda_hook_arn = chat_lambda_hook_arn(config)
 
     model_id = (
         chat_cfg.get("model") or summ_cfg.get("model") or _default_model_for_region()
@@ -855,10 +916,14 @@ def _resolve_chat_settings(config_version: str | None):
     # concrete int for the Converse ``inferenceConfig.maxTokens`` field (there
     # is no "use model max" sentinel in the API). Fall back to 4096 only if the
     # model is unknown to the limits table.
-    def _resolve_max_tokens() -> int:
+    def _resolve_max_tokens() -> int | None:
         raw = chat_cfg.get("max_tokens")
         if raw not in (None, ""):
             return _to_int(raw, 4096)
+        if lambda_hook_arn is not None:
+            # A hook has no entry in the model limits table; with no cap set, the
+            # payload carries no maxTokens and the hook applies its own.
+            return None
         try:
             from idp_common.bedrock.model_utils import get_model_max_output_tokens
 
@@ -872,9 +937,15 @@ def _resolve_chat_settings(config_version: str | None):
             return 4096
 
     return {
+        "enabled": chat_enabled(config),
         "model_id": model_id,
+        "lambda_hook_arn": lambda_hook_arn,
         "system_prompt": system_prompt,
         "temperature": _to_float(chat_cfg.get("temperature"), 0.0),
+        # top_p and top_k reach a LambdaHook only; the Bedrock stream sends
+        # temperature alone, as it always has.
+        "top_p": _to_float(chat_cfg.get("top_p"), 0.1),
+        "top_k": _to_float(chat_cfg.get("top_k"), 5.0),
         "max_tokens": _resolve_max_tokens(),
         "reasoning_effort": chat_cfg.get("reasoning_effort") or "medium",
     }
@@ -1231,6 +1302,16 @@ def handler(event, context):  # noqa: ANN001
             content="Loading document…",
         )
         document = _get_document_record(object_key)
+        if document and _withheld_test_run_document(event, object_key, document):
+            # A document a Test Studio run submitted is not shown to a caller
+            # without Test Studio, and that includes whether it exists: it gets
+            # the reply, the transcript and the result a key that tracks nothing
+            # gets, from the branch below.
+            logger.warning(
+                "Denied chat turn: the document was submitted by a Test Studio "
+                "run, and the caller has no Test Studio role."
+            )
+            document = {}
         if not document:
             message = "This document was not found."
             _emit(
@@ -1297,60 +1378,89 @@ def handler(event, context):  # noqa: ANN001
                 is_processing=False,
             )
             return {"ok": False, "reason": "scope_denied"}
-        # A document a Test Studio run submitted is not shown to a caller without
-        # Test Studio (a Viewer or Reviewer holding none of Admin, Author and
-        # Annotator), so it is refused here with the out-of-scope answer. An
-        # explicit null identity is the direct-invoke case the scope check above
-        # already serves unrestricted.
-        identity = event.get("identity")
-        if (
-            isinstance(identity, dict)
-            and not may_read_test_run_documents(_caller_groups(identity))
-            and is_test_run_document(
-                object_key,
-                document,
-                RunRecordLookup(
-                    lambda: _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
-                ),
-            )
-        ):
-            logger.warning(
-                "Denied chat turn: the document was submitted by a Test Studio "
-                "run, and the caller has no Test Studio role."
-            )
-            _emit(
-                session_id=session_id,
-                method="assistant_error",
-                status="ERROR",
-                content=(
-                    "You do not have access to this document's configuration version."
-                ),
-                is_processing=False,
-            )
-            return {"ok": False, "reason": "scope_denied"}
 
         # --- 3. Resolve chat settings ---------------------------------------
-        chat_settings = _resolve_chat_settings(config_version)
-        # The model the caller picked must be one the chat panel offers: the
-        # schema's chat models or the profile's own. The REST resolver and the
-        # streaming route refuse any other before the turn starts; this holds an
-        # invocation that reaches the processor another way to the same rule.
         try:
-            requested_model_id = check_requested_chat_model(
-                ui_model_id,
-                offered=load_offered_chat_models,
-                configured=lambda: chat_settings["model_id"],
+            chat_settings = _resolve_chat_settings(config_version)
+        except ChatProfileNotFound:
+            message = (
+                f'This document\'s configuration profile "{config_version}" no '
+                "longer exists, so there are no chat settings to answer with."
             )
-        except ValueError:
             _emit(
                 session_id=session_id,
                 method="assistant_error",
                 status="ERROR",
-                content="That model is not offered for document chat.",
+                content=message,
                 is_processing=False,
             )
-            return {"ok": False, "reason": "model_not_offered"}
-        selected_model_id = requested_model_id or chat_settings["model_id"]
+            _persist_chat_messages(session_id, prompt, message)
+            return {"ok": False, "reason": "profile_not_found"}
+        if not chat_settings.get("enabled", True):
+            # chat.enabled false: the profile turns chat off. The UI hides the
+            # panel for such a document; this refuses a turn that arrives anyway.
+            logger.info("Refused chat turn: chat is disabled in the profile")
+            _emit(
+                session_id=session_id,
+                method="assistant_error",
+                status="ERROR",
+                content=CHAT_DISABLED_MESSAGE,
+                is_processing=False,
+            )
+            _persist_chat_messages(session_id, prompt, CHAT_DISABLED_MESSAGE)
+            return {"ok": False, "reason": "chat_disabled"}
+
+        lambda_hook_arn = chat_settings.get("lambda_hook_arn")
+        if lambda_hook_arn is not None:
+            # chat.model is LambdaHook: every turn goes to the profile's hook,
+            # whatever model the request names, so the chat panel's model choice
+            # cannot route a turn around the hook to Bedrock.
+            if ui_model_id and ui_model_id != LAMBDA_HOOK_MODEL:
+                logger.info(
+                    "Ignoring the requested chat model %s: the profile sends chat "
+                    "to its LambdaHook",
+                    ui_model_id,
+                )
+            if not lambda_hook_arn:
+                _emit(
+                    session_id=session_id,
+                    method="assistant_error",
+                    status="ERROR",
+                    content=CHAT_HOOK_ARN_MISSING_MESSAGE,
+                    is_processing=False,
+                )
+                _persist_chat_messages(
+                    session_id, prompt, CHAT_HOOK_ARN_MISSING_MESSAGE
+                )
+                return {"ok": False, "reason": "hook_not_configured"}
+            selected_model_id = LAMBDA_HOOK_MODEL
+        else:
+            # The model the caller picked must be one the chat panel offers: the
+            # schema's chat models or the profile's own. The REST resolver and the
+            # streaming route refuse any other before the turn starts; this holds
+            # an invocation that reaches the processor another way to the same
+            # rule. ``LambdaHook`` is in the schema's list, but it names no
+            # Bedrock model, and the check accepts it only for a profile set to
+            # it, which does not reach this branch.
+            try:
+                requested_model_id = check_requested_chat_model(
+                    ui_model_id,
+                    offered=load_offered_chat_models,
+                    configured=lambda: chat_settings["model_id"],
+                )
+            except ValueError:
+                message = "That model is not offered for document chat."
+                _emit(
+                    session_id=session_id,
+                    method="assistant_error",
+                    status="ERROR",
+                    content=message,
+                    is_processing=False,
+                )
+                # Stored for a polling client, as every other refusal here is.
+                _persist_chat_messages(session_id, prompt, message)
+                return {"ok": False, "reason": "model_not_offered"}
+            selected_model_id = requested_model_id or chat_settings["model_id"]
 
         # --- 4. Assemble or load cached full text ---------------------------
         output_bucket = os.environ["OUTPUT_BUCKET"]
@@ -1380,23 +1490,47 @@ def handler(event, context):  # noqa: ANN001
             _persist_chat_messages(session_id, prompt, message)
             return {"ok": False, "reason": "text_unavailable"}
 
-        # --- 5. Invoke Bedrock (streaming) ---------------------------------
+        # --- 5. Invoke the model (streaming), or the LambdaHook (one reply) --
         _emit(
             session_id=session_id,
             method="assistant_status",
             status="CALLING_MODEL",
-            content=f"Querying {selected_model_id}…",
+            content=(
+                "Querying the configured Lambda function…"
+                if lambda_hook_arn
+                else f"Querying {selected_model_id}…"
+            ),
             model_id=selected_model_id,
         )
 
         user_text = content_str + "\n\n" + "The user's question is: " + prompt
+        # The profile's system prompt, and, when the caller's web UI is in a
+        # translated language, the instruction to answer in it. The request's
+        # ``locale`` is untrusted: language_instruction uses it only when it is
+        # exactly one of the translated UI languages, and adds nothing otherwise,
+        # English included.
+        system_prompt = chat_settings["system_prompt"] + language_instruction(
+            event.get("locale"), ui_labels=False
+        )
         t_start = time.time()
-        if is_openai_responses_model(selected_model_id):
+        if lambda_hook_arn:
+            # The hook protocol is one request and one reply: nothing streams,
+            # and the reply reaches the UI whole in the assistant_final below.
+            full_text = invoke_chat_lambda_hook(
+                lambda_arn=lambda_hook_arn,
+                system_prompt=system_prompt,
+                user_text=user_text,
+                temperature=chat_settings["temperature"],
+                top_p=chat_settings.get("top_p"),
+                top_k=chat_settings.get("top_k"),
+                max_tokens=chat_settings["max_tokens"],
+            )
+        elif is_openai_responses_model(selected_model_id):
             # OpenAI GPT-5.x: bedrock-mantle Responses API (non-streaming).
             full_text = _invoke_openai_responses_and_emit(
                 session_id=session_id,
                 selected_model_id=selected_model_id,
-                system_prompt=chat_settings["system_prompt"],
+                system_prompt=system_prompt,
                 user_text=user_text,
                 max_tokens=chat_settings["max_tokens"],
                 reasoning_effort=chat_settings.get("reasoning_effort"),
@@ -1405,7 +1539,7 @@ def handler(event, context):  # noqa: ANN001
             full_text = _invoke_bedrock_stream_and_emit(
                 session_id=session_id,
                 selected_model_id=selected_model_id,
-                system_prompt=chat_settings["system_prompt"],
+                system_prompt=system_prompt,
                 user_text=user_text,
                 temperature=chat_settings["temperature"],
                 max_tokens=chat_settings["max_tokens"],
@@ -1414,7 +1548,7 @@ def handler(event, context):  # noqa: ANN001
         elapsed_s = time.time() - t_start
         cleaned = _remove_text_between_brackets(full_text).strip("\n")
         logger.info(
-            "Bedrock streamed %.1fs (model=%s, chars=%d)",
+            "Chat model answered in %.1fs (model=%s, chars=%d)",
             elapsed_s,
             selected_model_id,
             len(cleaned),

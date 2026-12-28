@@ -15,6 +15,8 @@ import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
+from .translations import TranslationsError, normalize_translations
+
 
 class ManifestError(ValueError):
     """Raised when a feature.yaml is missing, unreadable, or fails schema validation."""
@@ -160,6 +162,9 @@ class FeatureManifest:
     # installed. False for reference samples (discoverable only via the
     # catalog browser). Installed features always appear in the nav.
     showInNav: bool = True  # noqa: N815
+    # The name and description in other languages, keyed by language tag, as
+    # idp_feature_sdk.translations normalises them for the catalog entry.
+    translations: Dict[str, Dict[str, str]] = field(default_factory=dict)
     marketplace: MarketplaceSpec = field(default_factory=MarketplaceSpec)
     defaultParameters: Dict[str, Any] = field(default_factory=dict)  # noqa: N815
     capabilities: List[str] = field(default_factory=list)
@@ -167,6 +172,10 @@ class FeatureManifest:
     configPreset: Optional[ConfigPresetSpec] = None  # noqa: N815
     pipelineHooks: Dict[str, str] = field(default_factory=dict)  # noqa: N815
     pack: Optional[PackSpec] = None
+    # Workflow API service roles the extension's IAM roles may be registered with
+    # (docs/workflows-api.md). Published into the catalog entry, where the host's
+    # registerFeature reads it as the declared set.
+    workflowServiceRoles: List[str] = field(default_factory=list)  # noqa: N815
 
     # Original unparsed dict — handy for debugging and for re-serialising into
     # the published manifest.json artifact.
@@ -220,6 +229,7 @@ def load_manifest(project_dir: Path | str) -> FeatureManifest:
         version=raw["version"],
         docsUrl=raw.get("docsUrl"),
         showInNav=raw.get("showInNav", True),
+        translations=_parse_translations(raw.get("translations")),
         template=TemplateSpec(
             path=template["path"],
             requiresMainStackName=template.get("requiresMainStackName", True),
@@ -252,6 +262,7 @@ def load_manifest(project_dir: Path | str) -> FeatureManifest:
         else None,
         pipelineHooks=dict(raw.get("pipelineHooks") or {}),
         pack=_parse_pack(pack_raw) if pack_raw else None,
+        workflowServiceRoles=list(raw.get("workflowServiceRoles") or []),
         raw=raw,
     )
 
@@ -259,6 +270,14 @@ def load_manifest(project_dir: Path | str) -> FeatureManifest:
     _check_paths_exist(project, manifest)
 
     return manifest
+
+
+def _parse_translations(raw: Any) -> Dict[str, Dict[str, str]]:
+    """The schema-validated ``translations`` map, normalised for the catalog."""
+    try:
+        return normalize_translations(raw, where="feature.yaml")
+    except TranslationsError as exc:
+        raise ManifestError(str(exc)) from exc
 
 
 def _parse_steps(raw: Optional[List[Dict[str, Any]]]) -> List[CommandStep]:

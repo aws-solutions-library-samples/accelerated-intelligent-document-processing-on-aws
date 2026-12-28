@@ -59,6 +59,7 @@ logger and so could only collide across them.
 """
 
 import json
+import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -1163,6 +1164,18 @@ class TestTrackerMessageHandling:
             )
         )
         assert tracker.get_messages()[0]["role"] == "tool"
+
+    def test_the_message_content_is_logged_at_debug_only(self, caplog):
+        tracker, _ = self._tracker()
+        text = "Claimant Jane Example earns 91,000 a year"
+        with caplog.at_level(logging.DEBUG, logger=tracker.logger.name):
+            tracker.on_message_added(
+                self._event({"role": "assistant", "content": [{"text": text}]})
+            )
+        assert any("Message tracked" in r.getMessage() for r in caplog.records)
+        assert {r.levelname for r in caplog.records if text in r.getMessage()} == {
+            "DEBUG"
+        }
 
     def test_raw_tool_output_is_withheld_by_default(self):
         tracker, _ = self._tracker()

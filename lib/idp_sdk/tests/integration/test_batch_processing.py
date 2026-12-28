@@ -22,6 +22,7 @@ Prerequisites:
 """
 
 import pytest
+from tests.live_selection import select_download_candidate
 
 
 @pytest.mark.integration
@@ -60,22 +61,20 @@ class TestBatchProcessing:
         """Test downloading batch results."""
         import tempfile
 
-        # Get a completed batch
-        batches = client.batch.list(limit=5)
-        completed_batch = None
-
-        for batch in batches.batches:
-            status = client.batch.get_status(batch_id=batch.batch_id)
-            if status.completed > 0:
-                completed_batch = batch.batch_id
-                break
-
-        if not completed_batch:
-            pytest.skip("No completed batches found")
+        # A batch with a completed document, or failing that one whose documents
+        # are waiting for review: on a stack with review routing on, that can be
+        # every batch there is, and it still has output to download.
+        candidate = select_download_candidate(client)
+        if candidate is None:
+            pytest.skip(
+                "No recent batch has a completed document or one awaiting review"
+            )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             result = client.batch.download_results(
-                batch_id=completed_batch, output_dir=tmpdir, file_types=["summary"]
+                batch_id=candidate.batch_id,
+                output_dir=tmpdir,
+                file_types=candidate.file_types,
             )
 
             assert result.files_downloaded >= 0

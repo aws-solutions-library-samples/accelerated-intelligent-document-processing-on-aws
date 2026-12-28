@@ -74,7 +74,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PIL import Image as PILImage
 
-import idp_common.bda as _bda_package
+import idp_common.ocr as _ocr_package
 from idp_common import image as _image_module
 from idp_common.models import Document, Status
 from idp_common.ocr import service as service_module
@@ -266,8 +266,8 @@ def patched_bda_ocr(
 ) -> Iterator[MagicMock]:
     """Stub the `bda_ocr` helpers `_run_bda_ocr` imports at call time.
 
-    Patched as an attribute of the `idp_common.bda` package rather than through
-    `sys.modules`: `from idp_common.bda import bda_ocr` resolves the name by
+    Patched as an attribute of the `idp_common.ocr` package rather than through
+    `sys.modules`: `from idp_common.ocr import bda_ocr` resolves the name by
     `getattr` on the already-imported package first, so a `sys.modules` entry is
     never consulted and the real converter would run.
     """
@@ -276,7 +276,7 @@ def patched_bda_ocr(
         {"Blocks": []} if blocks is None else blocks
     )
     mock.extract_markdown.return_value = markdown
-    with patch.object(_bda_package, "bda_ocr", mock):
+    with patch.object(_ocr_package, "bda_ocr", mock, create=True):
         yield mock
 
 
@@ -2512,3 +2512,95 @@ class TestMemorySamplerBody:
         assert "no such process" in caplog.text
         assert "psutil not available" not in caplog.text
         assert still_running, "the sampler should wait and retry, not exit"
+
+
+# ---------------------------------------------------------------------------
+# textract-insights backend
+# ---------------------------------------------------------------------------
+
+
+class TestTextractInsightsBackend:
+    """A page through `ocr.backend: textract-insights`.
+
+    `run_page` (the per-page job) is replaced; its own behaviour is tested in
+    test_textract_insights_ocr.py. What is asserted here is the wiring: the
+    page image is the job's input, the job output goes to the working bucket,
+    the standard output is converted with the BDA converter, and the page is
+    metered under the Textract Insights extraction key.
+    """
+
+    STANDARD_OUTPUT = {
+        "pages": [{"page_index": 0, "representation": {"markdown": "# Pay date"}}],
+        "text_lines": [
+            {
+                "id": "l1",
+                "text": "Pay date",
+                "confidence": 0.97,
+                "page_index": 0,
+                "locations": [
+                    {
+                        "page_index": 0,
+                        "bounding_box": {
+                            "left": 0.1,
+                            "top": 0.2,
+                            "width": 0.3,
+                            "height": 0.02,
+                        },
+                    }
+                ],
+            }
+        ],
+        "text_words": [],
+    }
+
+    def _service(self, **ocr):
+        return make_service(config={"ocr": {"backend": "textract-insights", **ocr}})
+
+    def test_a_page_is_ocred_through_a_job_on_the_stack_project(
+        self, s3_writes, monkeypatch
+    ):
+        monkeypatch.setenv("TEXTRACT_INSIGHTS_OCR_PROJECT_ARN", "arn:proj")
+        monkeypatch.setenv("WORKING_BUCKET", "work")
+        service = self._service()
+        with patch(
+            "idp_common.ocr.textract_insights_ocr.run_page",
+            return_value=self.STANDARD_OUTPUT,
+        ) as run:
+            result, metering = service._process_page_with_image(
+                2, JPEG_BYTES, "out", "doc"
+            )
+
+        args = run.call_args.args
+        assert args[1] == "arn:proj"
+        assert args[2] == "s3://out/doc/pages/3/image.jpg"
+        assert args[3] == "s3://work/doc/ocr/textract-insights/3"
+        assert metering == {"OCR/textract-insights/documents-extraction": {"pages": 1}}
+        raw = s3_writes.content_for("doc/pages/3/rawText.json")
+        assert [b["Text"] for b in raw["Blocks"] if b["BlockType"] == "LINE"] == [
+            "Pay date"
+        ]
+        assert s3_writes.content_for("doc/pages/3/result.json") == {
+            "text": "# Pay date"
+        }
+        assert_uris_were_written(result, s3_writes)
+
+    def test_a_configured_project_overrides_the_stack_one(self, monkeypatch):
+        monkeypatch.setenv("TEXTRACT_INSIGHTS_OCR_PROJECT_ARN", "arn:stack")
+        service = self._service(textract_insights_project_arn="arn:mine")
+        assert service.textract_insights_project_arn == "arn:mine"
+
+    def test_without_a_project_the_page_fails_with_the_cause(
+        self, s3_writes, monkeypatch
+    ):
+        monkeypatch.delenv("TEXTRACT_INSIGHTS_OCR_PROJECT_ARN", raising=False)
+        service = self._service()
+        with pytest.raises(ValueError, match="not available to the account"):
+            service._write_textract_insights_page_artifacts(
+                "s3://out/doc/pages/1/image.jpg", "out", "doc", 1
+            )
+
+    def test_the_metering_key_is_priced(self):
+        from idp_common.ocr import textract_insights_ocr as tio
+
+        service, unit = tio.METERING_KEY.split("/", 1)
+        assert service == "OCR" and unit == "textract-insights/documents-extraction"

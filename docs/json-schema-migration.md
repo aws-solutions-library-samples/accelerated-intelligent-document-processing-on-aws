@@ -1,5 +1,6 @@
 ---
 title: "JSON Schema Migration Guide"
+description: "JSON Schema format guide and legacy migration details"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -194,9 +195,10 @@ JSON Schema is extended with custom AWS IDP fields:
     to a comparator inferred from its type and name, with nothing logged and
     nothing reported by `idp-cli config-validate`. See
     [evaluation.md](evaluation.md#attribute-specific-evaluation-methods).
-- `x-aws-idp-evaluation-method-config` - Optional comparator config passed through to the underlying comparator (used by `DATE`: `dayfirst`, `tolerance`, `range_mode`)
+- `x-aws-idp-evaluation-method-config` - Optional comparator config passed through to the underlying comparator (used by `DATE`: `dayfirst`, `tolerance`, `range_mode`). A `threshold` key here sets the field's match threshold for every method except `LLM` and `HUNGARIAN`, and must be a number from 0.0 to 1.0; `x-aws-idp-evaluation-threshold` takes precedence when both are set, except on `NUMERIC_EXACT`, where it is the numeric tolerance
 - `x-aws-idp-evaluation-threshold` - Per-field match threshold, conventionally 0.0 to 1.0
 - `x-aws-idp-evaluation-match-threshold` - Item-pairing threshold for `HUNGARIAN` on a structured array, conventionally 0.0 to 1.0
+- `x-aws-idp-evaluation-clip-under-threshold` - When `true`, a field that scores below its threshold scores 0, and on a list of objects an item below its match threshold scores 0. On a list of objects it applies only when set to `true`
 - `x-aws-idp-confidence-threshold` - Confidence threshold, conventionally 0.0 to 1.0
 - `x-aws-idp-prompt-override` - Custom prompt for attribute extraction
 
@@ -210,6 +212,19 @@ JSON Schema is extended with custom AWS IDP fields:
 ### List-Specific Extensions
 
 - `x-aws-idp-list-item-description` - Description for array items
+- `x-aws-idp-row-key` - On a top-level list of objects: the item field, or a list of
+  item fields, that identifies one row (**Row key** in the schema editor). When
+  Advanced extraction shards a section, rows that several shards each extracted for
+  the same record are merged into one, field by field: the first value found wins
+  and a different value is recorded as a conflict. Rows whose key is empty are never
+  merged, and neither are rows one shard returned more than once with the same key. The configuration refuses a key naming a field the rows do not declare,
+  a key on a list nested inside a row or on a class that is not a document type,
+  which the merge would not read, and a key on a class that also sets
+  `x-aws-idp-multi-instance`, whose lists the wrapper moves
+  inside `instances`.
+  Without it, rows that look repeated across shards are kept and reported as an
+  `extraction_suspected_duplicate_rows` issue. See
+  [extraction-and-confidence.md](extraction-and-confidence.md).
 - `x-aws-idp-original-name` - Preserved original attribute name from legacy format
 
 ### Few-Shot Example Extensions

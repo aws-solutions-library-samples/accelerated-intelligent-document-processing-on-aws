@@ -40,7 +40,10 @@ export interface EditDocumentHeader {
   title: string;
   /** In parentheses after the title. */
   status: string | null;
+  /** The full object key, shown under the title unless `hideObjectKey`. */
   objectKey: string;
+  /** No key under the title: a case item's key names no document, and its title names the case. */
+  hideObjectKey?: boolean;
   /** What View shows in the editor's place; null = no Edit | View switch. */
   source: { objectKey: string; bucket?: string } | null;
   /** Summary in Reports; omitted = no Summary item. */
@@ -68,6 +71,7 @@ export type EditBar = Pick<
   | 'skipDisabledReason'
   | 'showReject'
   | 'rejectDisabledReason'
+  | 'rejectHint'
   | 'showClaim'
   | 'showRegroup'
   | 'regroupDisabledReason'
@@ -108,6 +112,12 @@ export interface EditEditor {
   mergedConfig?: Record<string, unknown>;
   evaluation?: SectionEvaluation;
   defaultFilter?: 'none' | 'confidence-alerts';
+  /**
+   * Offer Add item, remove item and Add field from the class schema (SectionEditor's
+   * `structureEdits`). Set by the Test Studio item only: annotation builds ground truth,
+   * and a review corrects the values a run extracted.
+   */
+  structureEdits?: boolean;
   unsavedChangesMessage?: string;
   /** Mode-specific editor content (Test Studio: the pages-moved warning, the re-extract notice and pages field, the no-fields text, the page-image notices). */
   slots?: { headerExtras?: EditorSlot; classSlot?: EditorSlot; emptyFieldsSlot?: EditorSlot; pagesNotice?: React.ReactNode };
@@ -192,6 +202,8 @@ export type EditProcessConfirm =
       kind: 'review-completion';
       objectKey: string;
       cycleId: string;
+      /** A case item's ending runs nothing here: no plan is read (omitted: a document's item). */
+      subject?: 'document' | 'case';
       /** The queue's accepted reasons; empty = none asked. */
       acceptedReasons: readonly ReviewReasonChoice[];
       /** The queue's reroute reasons; empty = no reroute offered. */

@@ -32,7 +32,7 @@ from idp_common.review_queues.store import create_review_store
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 logging.getLogger("idp_common.bedrock.client").setLevel(
-    os.environ.get("BEDROCK_LOG_LEVEL", "INFO")
+    os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO"))
 )
 
 # Initialize AWS clients
@@ -134,7 +134,10 @@ def handler(event, context):
     config_revision = getattr(document, 'config_revision', None)
     config = get_config(as_model=True, version=config_version, revision=config_revision)
 
-    extraction_results = event.get("ExtractionResults", [])
+    extraction_results = s3.read_map_results(
+        event.get("ExtractionResults"),
+        order=[section.section_id for section in document.sections],
+    )
     # Sent by a state machine definition that has a routing step (RoutingStep).
     # A run that started under the definition before it does not send it, and
     # gets the review decision from this step as it always did.

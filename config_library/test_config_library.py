@@ -125,7 +125,11 @@ class TestConfigFilesStructure:
 
     @pytest.mark.parametrize("config_file", discover_config_files())
     def test_use_bda_field_is_boolean(self, config_file: Path):
-        """If a use_bda field exists, it must be a boolean."""
+        """The Blueprint mode flag, when present, must be a boolean.
+
+        Checked under ``use_aws_blueprints`` and under ``use_bda``, its name before
+        Blueprint mode served two services, which a configuration may still use.
+        """
         content = config_file.read_text(encoding="utf-8")
 
         if config_file.suffix == ".json":
@@ -133,12 +137,13 @@ class TestConfigFilesStructure:
         else:
             parsed = yaml.safe_load(content)
 
-        if "use_bda" in parsed:
-            assert isinstance(parsed["use_bda"], bool), (
-                f"Config file {config_file.relative_to(CONFIG_LIBRARY_ROOT)}: "
-                f"'use_bda' field should be a boolean, got {type(parsed['use_bda']).__name__} "
-                f"with value '{parsed['use_bda']}'"
-            )
+        for key in ("use_aws_blueprints", "use_bda"):
+            if key in parsed:
+                assert isinstance(parsed[key], bool), (
+                    f"Config file {config_file.relative_to(CONFIG_LIBRARY_ROOT)}: "
+                    f"'{key}' field should be a boolean, got "
+                    f"{type(parsed[key]).__name__} with value '{parsed[key]}'"
+                )
 
 
 def _names_a_model(key) -> bool:
@@ -318,6 +323,11 @@ class TestPolicyClassRegexCoverage:
     weight: its rules never evaluate, silently, with the job still reporting
     success. The ``rule-validation`` preset shipped with 7 classes but a regex
     on only the first, so its own bundled sample evaluated 2 of 14 rules.
+
+    Only the current key names are accepted here, deliberately: rule validation
+    still reads the legacy ``x-aws-idp-page-content-regex`` on a policy class
+    (and rule discovery counts it), but a shipped preset should use the current
+    spelling, and the failure message names it.
     """
 
     @pytest.mark.parametrize("config_file", discover_config_files())
@@ -339,15 +349,71 @@ class TestPolicyClassRegexCoverage:
             pc.get("x-aws-idp-policy-type", f"index {i}")
             for i, pc in enumerate(policy_classes)
             if not pc.get("x-aws-idp-document-name-regex")
-            and not pc.get("x-aws-idp-page-content-regex")
+            and not pc.get("x-aws-idp-document-page-content-regex")
         ]
+        where = (
+            config_file.relative_to(CONFIG_LIBRARY_ROOT)
+            if config_file.is_relative_to(CONFIG_LIBRARY_ROOT)
+            else config_file
+        )
         assert not missing, (
-            f"Config file {config_file.relative_to(CONFIG_LIBRARY_ROOT)}: "
+            f"Config file {where}: "
             f"{len(missing)} of {len(policy_classes)} policy classes have no "
-            f"x-aws-idp-document-name-regex and no x-aws-idp-page-content-regex: "
+            f"x-aws-idp-document-name-regex and no "
+            f"x-aws-idp-document-page-content-regex: "
             f"{missing}. With multiple policy classes only regex-matched classes "
             f"are evaluated, so these classes' rules can never fire."
         )
+
+    def test_page_content_regex_counts_as_a_matching_regex(self, tmp_path: Path):
+        """#2974: the key rule validation reads is
+        x-aws-idp-document-page-content-regex, so a class that sets only it
+        is reachable and the gate must accept it."""
+        preset = tmp_path / "config.yaml"
+        preset.write_text(
+            yaml.safe_dump(
+                {
+                    "policy_classes": [
+                        {
+                            "x-aws-idp-policy-type": "a",
+                            "x-aws-idp-document-page-content-regex": "(?i)alpha",
+                        },
+                        {
+                            "x-aws-idp-policy-type": "b",
+                            "x-aws-idp-document-name-regex": "(?i)beta",
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.test_every_policy_class_has_a_matching_regex(preset)
+
+    def test_the_legacy_page_content_key_does_not_satisfy_the_gate(
+        self, tmp_path: Path
+    ):
+        """Shipped presets must use the current key, so the gate refuses a
+        class that carries only the legacy spelling."""
+        preset = tmp_path / "config.yaml"
+        preset.write_text(
+            yaml.safe_dump(
+                {
+                    "policy_classes": [
+                        {
+                            "x-aws-idp-policy-type": "a",
+                            "x-aws-idp-page-content-regex": "(?i)alpha",
+                        },
+                        {
+                            "x-aws-idp-policy-type": "b",
+                            "x-aws-idp-document-name-regex": "(?i)beta",
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(AssertionError, match="'a'"):
+            self.test_every_policy_class_has_a_matching_regex(preset)
 
     def test_rule_validation_preset_matches_its_own_sample(self):
         """The rule-validation preset must evaluate ALL its rules on its sample.

@@ -16,6 +16,7 @@ import type { EditBoard } from '../edit-screen/edit-model';
 import { documentName } from '../review-queues/review-api';
 import { actionReasonMessages, reextractNoClassReason } from './action-reasons';
 import type { DocumentActionGates } from './document-action-gates';
+import { displayImageUri, type PageImageFields } from '../common/page-image-uri';
 
 /** Renders a `<b>...</b>` element value: a button's label named inside a sentence. */
 const bold = (chunks: React.ReactNode[]): React.JSX.Element => <b>{chunks}</b>;
@@ -78,7 +79,9 @@ export const useDetailPageClassBoard = ({ item, gates, mergedConfig, refresh }: 
   );
   const pages = useMemo(
     () =>
-      (item.pages ?? []).filter((p) => p.Id != null).map((p) => ({ Id: String(p.Id), ImageUri: (p.ImageUri as string | undefined) ?? '' })),
+      (item.pages ?? [])
+        .filter((p) => p.Id != null)
+        .map((p) => ({ Id: String(p.Id), ImageUri: displayImageUri(p as PageImageFields) ?? '' })),
     [item.pages],
   );
 

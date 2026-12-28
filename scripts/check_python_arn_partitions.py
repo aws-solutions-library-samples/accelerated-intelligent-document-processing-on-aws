@@ -8,7 +8,7 @@ correctness — but only in **CloudFormation templates** and Step Functions ASL.
 Python was never scanned, so runtime code could format an ARN with a literal
 ``arn:aws:`` and ship. It did: a live GovCloud deployment reported every Bedrock
 Data Automation invoke failing with ``The provided ARN is invalid`` because
-``BdaService`` built its data-automation profile ARN as
+``BlueprintRuntime`` built its data-automation profile ARN as
 ``f"arn:aws:bedrock:{region}:..."`` (issue #527). The same pattern was in three
 other places, including the Knowledge Base resolver's model ARN.
 

@@ -12,17 +12,37 @@ import urllib.parse
 import boto3
 from botocore.exceptions import ClientError
 from idp_common.api_adapter import caller_safe_error_message
-from idp_common.chat_session_owner import claim_chat_session, recorded_owner
-from idp_common.config_scope import unscoped_is_denied
+from idp_common.chat_session_owner import (
+    OWNER_ATTRIBUTE,
+    claim_chat_session,
+    recorded_owner,
+)
+from idp_common.config.hook_only import (
+    HookOnlyFeatureRefused,
+    HookOnlyPolicyUnconfirmed,
+    refuse_if_active_profile_is_hook_only,
+)
+from idp_common.config_scope import scope_allows, unscoped_is_denied
+from idp_common.document_scope import (
+    assert_not_hidden_test_run_document,
+    is_absent,
+    resolve_caller_scope,
+    tracked_config_version,
+)
+from idp_common.testrun_documents import (
+    groups_from_claims,
+    may_read_test_run_documents,
+)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from idp_common.utils.settings_helper import get_setting
+from idp_common.cognito_groups import groups_from_claim
 
 # Configure logging
 logger = logging.getLogger()
 logger.setLevel(logging.getLevelName(os.environ.get("LOG_LEVEL", "INFO")))
 # Get LOG_LEVEL from environment variable with INFO as default
 
-print("Boto3 version: ", boto3.__version__)
+logger.info("Boto3 version: %s", boto3.__version__)
 
 # Try environment variable first (backward compatibility), then Settings
 KB_ID = os.environ.get("KB_ID")
@@ -56,9 +76,32 @@ KB_CLIENT = (
 # (_owner_key): this resolver reads and writes only rows under that prefix, so no
 # chat session row can open a knowledge base session.
 OWNERS_TABLE = os.environ.get("CHAT_SESSION_OWNERS_TABLE", "")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 _dynamodb = boto3.resource("dynamodb")
+
+# The tracking table, read for each cited document's configuration profile and to
+# tell whether a Test Studio run submitted it (see _apply_document_rules).
+TRACKING_TABLE = os.environ.get("TRACKING_TABLE", "")
+
+# The caller's allowedConfigVersions (see _caller_scope).
+USERS_TABLE_NAME = os.environ.get("USERS_TABLE_NAME", "")
+_user_scope_cache = {}
+
+#: A cited object key with more segments than this is not looked up and its
+#: answer is withheld: every segment is one tracking-table read.
+MAX_CITED_KEY_SEGMENTS = 32
+
+#: Returned in place of an answer that drew on a document the caller cannot open.
+WITHHELD_ANSWER = (
+    "This answer is not shown because it drew on documents you do not have "
+    "access to. Try rephrasing your question."
+)
+#: Returned when the cited documents could not be checked.
+UNCHECKED_ANSWER = (
+    "This answer is not shown because the documents it drew on could not be "
+    "checked. Please try again."
+)
 
 
 class SessionNotOwned(PermissionError):
@@ -80,6 +123,17 @@ def get_kb_response(query, sessionId, context=None):
     # Check if Knowledge Base is configured
     if not KB_ID:
         return {"systemMessage": "Knowledge Base is not configured for this deployment"}
+    # RetrieveAndGenerate calls its model inside Bedrock, so it cannot go through
+    # a LambdaHook; a hook-only active profile turns the query off (#2611).
+    # HookOnlyPolicyUnconfirmed (the profile could not be read and no earlier
+    # reading is known) is not answered in band: it leaves the resolver under its
+    # own name, which the dispatcher maps to 503, so the caller retries.
+    try:
+        refuse_if_active_profile_is_hook_only("knowledge_base_query")
+    except HookOnlyPolicyUnconfirmed:
+        raise
+    except HookOnlyFeatureRefused as e:
+        return {"systemMessage": str(e)}
 
     input = {
         "input": {"text": query},
@@ -226,9 +280,7 @@ def _refuse_non_admin_when_unscoped_is_denied(event):
     identity = event.get("identity")
     if identity is None:
         return
-    groups = (identity.get("claims") or {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim((identity.get("claims") or {}).get("cognito:groups"))
     if "Admin" not in groups:
         logger.warning(
             "Rejecting queryKnowledgeBase: tenant isolation restricts the "
@@ -346,6 +398,192 @@ def _record_session(event, kb_response, continued):
         kb_response.pop("sessionId", None)
 
 
+def _tracking_table():
+    if not TRACKING_TABLE:
+        raise RuntimeError("TRACKING_TABLE is not configured")
+    return _dynamodb.Table(TRACKING_TABLE)
+
+
+def _cited_s3_uris(kb_response):
+    """Every retrieved reference in the response, with its S3 URI or ``None``."""
+    for citation in kb_response.get("citations") or []:
+        for reference in citation.get("retrievedReferences") or []:
+            uri = ((reference.get("location") or {}).get("s3Location") or {}).get("uri")
+            yield reference, uri
+
+
+def _caller_scope(event):
+    """The caller's configuration scope, ``None`` when unrestricted, or a refusal.
+
+    An invocation with no ``identity`` is the IAM-gated backend path and is not
+    scoped. An Admin is unrestricted and is not looked up. For anyone else the
+    scope is read from the UsersTable, failing closed: a scope that cannot be
+    evaluated refuses the request (``document_scope.resolve_caller_scope``).
+    """
+    identity = event.get("identity")
+    if identity is None:
+        return None
+    claims = (identity.get("claims") if isinstance(identity, dict) else None) or {}
+    return resolve_caller_scope(
+        claims,
+        users_table_name=USERS_TABLE_NAME,
+        dynamodb=lambda: _dynamodb,
+        cache=_user_scope_cache,
+    )
+
+
+def _cited_document_profile(uri, table, memo):
+    """The configuration profile of the document a cited object belongs to.
+
+    The knowledge base indexes the Output bucket, whose objects sit under their
+    document's key (``<key>/pages/1/result.json``, ``<key>/summary/summary.md``).
+    The owner is the longest ancestor of the object key that has a tracking row,
+    so nothing about the artifact layout is assumed. Returns the profile, ``None``
+    when the document records none, or ``ABSENT`` when no ancestor is tracked.
+    """
+    key = re.sub(r"^s3://[^/]+/", "", uri)
+    segments = [segment for segment in key.split("/") if segment]
+    if not segments or len(segments) > MAX_CITED_KEY_SEGMENTS:
+        raise LookupError("a cited reference has no usable object key")
+    version = None
+    for n in range(len(segments), 0, -1):
+        candidate = "/".join(segments[:n])
+        if candidate not in memo:
+            memo[candidate] = tracked_config_version(table, candidate)
+        version = memo[candidate]
+        if not is_absent(version):
+            return version
+    return version
+
+
+def _apply_document_rules(event, kb_response, scope):
+    """Withhold an answer that cites a document the caller cannot open.
+
+    The knowledge base indexes the whole Output bucket, so the answer Bedrock
+    generates may draw on any processed document. Two rules decide which cited
+    documents the caller may see, the same two the document APIs apply:
+
+    - **Configuration scope.** A caller whose ``allowedConfigVersions`` is set
+      (``scope`` is not ``None``) sees only documents processed under a profile
+      the scope allows. A document with no profile recorded, or no tracked
+      document at all, is outside every scope.
+    - **Test Studio run documents.** A caller holding none of the groups that have
+      Test Studio (a Viewer or a Reviewer) is not shown the documents a Test
+      Studio run submitted (``docs/rbac.md``).
+
+    When any cited reference is such a document, the references to those
+    documents are removed and the generated text is withheld, because it was
+    written from them; the citations' generated-text spans go with it. A reference
+    that cannot be decided (no S3 location, or a tracking-table read that fails)
+    withholds the answer too.
+
+    Returns ``True`` when the answer was withheld. An invocation with no
+    ``identity`` is the IAM-gated backend path and is not checked; an unscoped
+    caller who holds a Test Studio group returns at once, with no read.
+    """
+    identity = event.get("identity")
+    if identity is None:
+        return False
+    claims = (identity.get("claims") if isinstance(identity, dict) else None) or {}
+    check_test_runs = not may_read_test_run_documents(groups_from_claims(claims))
+    if scope is None and not check_test_runs:
+        return False
+    references = list(_cited_s3_uris(kb_response))
+    if not references:
+        return False
+
+    hidden_ids = set()
+    decided = {}
+    profiles = {}
+    test_run_hidden = {}
+    message = None
+    try:
+        for reference, uri in references:
+            if not uri:
+                raise LookupError("a cited reference has no S3 location")
+            if uri not in decided:
+                hidden = False
+                if scope is not None:
+                    profile = _cited_document_profile(uri, _tracking_table(), profiles)
+                    hidden = is_absent(profile) or not scope_allows(scope, profile)
+                if not hidden and check_test_runs:
+                    # Decided once per document, whichever of its objects is cited.
+                    document_id = extract_document_id(uri)
+                    if document_id not in test_run_hidden:
+                        try:
+                            # A cited object need not be a tracked document,
+                            # so only the test-run rule applies here.
+                            assert_not_hidden_test_run_document(
+                                claims,
+                                document_id,
+                                tracking_table=_tracking_table,
+                                refuse_untracked=False,
+                            )
+                            test_run_hidden[document_id] = False
+                        except PermissionError:
+                            test_run_hidden[document_id] = True
+                    hidden = test_run_hidden[document_id]
+                decided[uri] = hidden
+            if decided[uri]:
+                hidden_ids.add(id(reference))
+        if hidden_ids:
+            message = WITHHELD_ANSWER
+    except Exception as e:  # fail closed: an undecided citation withholds the answer
+        logger.error(
+            "Could not check the documents a knowledge base answer cites: %s",
+            type(e).__name__,
+        )
+        hidden_ids = {id(reference) for reference, _ in references}
+        message = UNCHECKED_ANSWER
+    if message is None:
+        return False
+
+    logger.warning(
+        "Withheld a knowledge base answer: it cites a document outside the "
+        "caller's configuration scope, a document submitted by a Test Studio run "
+        "to a caller with no Test Studio role, or one that could not be checked."
+    )
+    kept = []
+    for citation in kb_response.get("citations") or []:
+        remaining = [
+            reference
+            for reference in citation.get("retrievedReferences") or []
+            if id(reference) not in hidden_ids
+        ]
+        if remaining:
+            kept.append({"retrievedReferences": remaining})
+    kb_response["citations"] = kept
+    kb_response.pop("output", None)
+    kb_response["systemMessage"] = message
+    return True
+
+
+def _retire_session(event, continued):
+    """Stop a continued session from continuing after a withheld answer.
+
+    Bedrock keeps the withheld answer in the session's history, so a later
+    question in it could bring the text back. The owner row is left naming no
+    owner, which matches no caller (``recorded_owner``), so the next question
+    with that id starts a new session. A failure is logged; the id is not
+    handed back either way.
+    """
+    if not continued or not OWNERS_TABLE:
+        return
+    caller_sub = _verified_sub(event)
+    if not caller_sub:
+        return
+    try:
+        _dynamodb.Table(OWNERS_TABLE).update_item(
+            Key={"sessionId": _owner_key(continued)},
+            UpdateExpression="SET #owner = :none",
+            ConditionExpression="#owner = :caller",
+            ExpressionAttributeNames={"#owner": OWNER_ATTRIBUTE},
+            ExpressionAttributeValues={":none": "", ":caller": caller_sub},
+        )
+    except ClientError as e:
+        logger.error("Could not retire a knowledge base session: %s", e)
+
+
 def handler(event, context):
     # Log a redacted copy — the raw event contains identity.claims and the
     # user's natural-language query, which is left out.
@@ -354,10 +592,19 @@ def handler(event, context):
         json.dumps(sanitize_event_for_logging(event, extra_deny_keys=["input"])),
     )
     _refuse_non_admin_when_unscoped_is_denied(event)
+    # Resolved before Bedrock is called, so a scope that cannot be evaluated
+    # refuses the request without spending a query.
+    scope = _caller_scope(event)
     query = event["arguments"]["input"]
     sessionId = _session_to_continue(event, event["arguments"].get("sessionId") or None)
     kb_response = get_kb_response(query, sessionId, context)
-    _record_session(event, kb_response, sessionId)
+    if _apply_document_rules(event, kb_response, scope):
+        # The withheld answer stays in the Bedrock session, so the session is
+        # neither handed back nor left continuable.
+        kb_response.pop("sessionId", None)
+        _retire_session(event, sessionId)
+    else:
+        _record_session(event, kb_response, sessionId)
     kb_response["markdown"] = markdown_response(kb_response)
     # KB response contains LLM output + document snippets. Truncate for logs
     # to limit log volume and avoid writing large PII-bearing documents

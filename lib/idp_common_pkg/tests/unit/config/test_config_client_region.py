@@ -97,8 +97,8 @@ def test_bda_blueprint_service_threads_region_to_its_config_manager(monkeypatch)
     """`idp-cli config-sync-bda --region eu-west-1` resolved the table name in
     eu-west-1 and wrote the BDA-derived document classes to the ambient region."""
     monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "some-config-table")
-    service = pytest.importorskip("idp_common.bda.bda_blueprint_service")
-    svc = service.BdaBlueprintService(
+    service = pytest.importorskip("idp_common.blueprints.service")
+    svc = service.BlueprintService(
         dataAutomationProjectArn="arn:aws:bedrock:eu-west-1:1:project/p",
         region=REQUESTED,
     )

@@ -11,6 +11,7 @@ queries, sparse indexes and BatchGetItem, not DynamoDB itself.
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -71,27 +72,49 @@ def test_the_template_declares_the_one_generic_lookup_index():
     assert defined[al.LOOKUP_KEY_ATTRIBUTE] == "S"
 
 
+def _previous_release(changelog: str, version: str) -> str:
+    """The tag of the release before ``version``: the first release heading in the
+    CHANGELOG, which lists releases newest first, that is not ``version``'s own
+    release. A ``.dev`` stamp counts as its release, so it reads the same on develop,
+    at a release cut before or after ``VERSION`` is stamped, and at a release tag."""
+    release = re.match(r"\d+\.\d+\.\d+", version.strip())
+    own = release.group(0) if release else version.strip()
+    for found in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.MULTILINE):
+        if found != own:
+            return f"v{found}"
+    raise AssertionError("CHANGELOG.md names no release before this one")
+
+
+@pytest.mark.parametrize(
+    ("changelog", "version", "expected"),
+    [
+        ("## [Unreleased]\n\n## [0.6.16]\n\n## [0.6.15]\n", "0.6.17.dev1", "v0.6.16"),
+        ("## [0.6.16]\n\n## [0.6.15]\n", "0.6.16\n", "v0.6.15"),
+        ("## [0.6.17]\n\n## [0.6.16]\n", "0.6.17.dev1", "v0.6.16"),
+    ],
+)
+def test_the_previous_release_is_read_from_the_changelog(changelog, version, expected):
+    assert _previous_release(changelog, version) == expected
+
+
 def test_the_previous_release_lacks_only_this_index():
     """CloudFormation adds at most one GSI per table update, so an in-place
-    upgrade from the previous release must add exactly one."""
+    upgrade from the previous release must add exactly one. The release is named
+    by the CHANGELOG, so a checkout holding only some tags skips rather than
+    comparing against an older release."""
     import subprocess
 
-    tags = subprocess.run(
-        ["git", "-C", str(REPO), "tag", "--list", "v*", "--sort=-v:refname"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.split()
-    if not tags:
-        pytest.skip("no release tags in this checkout")
+    tag = _previous_release(
+        (REPO / "CHANGELOG.md").read_text(), (REPO / "VERSION").read_text()
+    )
     shown = subprocess.run(
-        ["git", "-C", str(REPO), "show", f"{tags[0]}:template.yaml"],
+        ["git", "-C", str(REPO), "show", f"{tag}:template.yaml"],
         capture_output=True,
         text=True,
         check=False,
     )
     if shown.returncode != 0:
-        pytest.skip("previous release's template is not readable here")
+        pytest.skip(f"{tag} is not in this checkout (git fetch --tags)")
 
     class _Loader(yaml.SafeLoader):
         pass

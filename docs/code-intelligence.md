@@ -1,5 +1,6 @@
 ---
 title: "Code Intelligence Agent"
+description: "Chat bot for asking questions about the IDP code base and features"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -156,7 +157,7 @@ The Code Intelligence Agent can answer various types of questions about your cod
 Here are some example questions you can ask about the IDP codebase:
 
 ```
-"Explain the difference between BDA mode and pipeline mode, and what the use_bda flag controls"
+"Explain the difference between Blueprint mode and pipeline mode, and what the use_aws_blueprints flag controls"
 
 "How does the agent framework work and what agents are available?"
 

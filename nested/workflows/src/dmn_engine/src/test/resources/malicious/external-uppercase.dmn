@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" name="m" namespace="urn:test:m">
+  <decision id="d" name="d"><variable id="d_v" name="d"/>
+    <literalExpression id="e"><text>{ f: function(a, b) EXTERNAL {java: {class: "java.lang.Math", method signature: "max(double, double)"}}, r: f(1, 2) }.r</text></literalExpression>
+  </decision>
+</definitions>

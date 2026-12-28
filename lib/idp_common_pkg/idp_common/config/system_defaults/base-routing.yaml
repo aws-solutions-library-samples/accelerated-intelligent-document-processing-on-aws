@@ -6,7 +6,7 @@
 # =============================================================================
 # One routing table decides, for each processed document, whether it is reviewed
 # and in which review queue. It is evaluated once per run, after policy rule
-# validation, in Pipeline mode and BDA mode alike. Routing rules are tried in
+# validation, in Pipeline mode and Blueprint mode alike. Routing rules are tried in
 # order and the first one whose conditions all hold decides the outcome.
 #
 # A routing rule has a list of actions and a reason. The only action type sends

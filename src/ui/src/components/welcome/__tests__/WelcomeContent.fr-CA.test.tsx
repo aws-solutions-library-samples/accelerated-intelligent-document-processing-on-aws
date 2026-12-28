@@ -20,7 +20,7 @@ vi.mock('../../../contexts/settings', () => ({
   default: () => ({ settings: {} }),
 }));
 vi.mock('../../../hooks/use-user-role', () => ({
-  default: () => ({ isAnnotatorOnly: false }),
+  default: () => ({ isAnnotatorOnly: false, groups: ['Admin'] }),
 }));
 
 const FR = {

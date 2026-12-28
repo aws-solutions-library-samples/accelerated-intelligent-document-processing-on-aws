@@ -216,6 +216,8 @@ export interface EditActionsProps {
   /** Offer Reject: end the review with the document rejected, for a reason from the queue's list. */
   showReject?: boolean;
   rejectDisabledReason?: string;
+  /** Reject's hover text while it is available; omitted, the document's. */
+  rejectHint?: string;
   /** Offer Cancel: discard the unsaved edits and leave the screen. */
   showCancel?: boolean;
   cancelDisabledReason?: string;
@@ -254,6 +256,7 @@ const EditActions = ({
   skipDisabledReason,
   showReject = false,
   rejectDisabledReason,
+  rejectHint,
   showCancel = false,
   cancelDisabledReason,
   showSave = false,
@@ -390,7 +393,7 @@ const EditActions = ({
           text: intl.formatMessage(barMessages.reject),
           disabledReason: rejectReason,
           loading: busy === 'reject',
-          hint: { title: rejectReason ? undefined : intl.formatMessage(barMessages.rejectHint) },
+          hint: { title: rejectReason ? undefined : (rejectHint ?? intl.formatMessage(barMessages.rejectHint)) },
           onClick: () => onAction('reject'),
         },
         showCancel && {
@@ -447,8 +450,10 @@ interface EditScreenProps {
   title: string;
   /** Shown after the title in parentheses, as text: the item's or the document's status. */
   status?: string | null;
-  /** The full object key, shown under the title. */
+  /** The full object key, shown under the title unless `hideObjectKey`. */
   objectKey: string;
+  /** No key under the title (a case item's, which names no document). */
+  hideObjectKey?: boolean;
   /** After the status: the open test-set version's `vN → vM` badge, with its hover text. */
   badge?: { text: string; hover: string };
   actions: EditActionsProps;
@@ -494,6 +499,7 @@ const EditScreen = ({
   title,
   status,
   objectKey,
+  hideObjectKey = false,
   badge,
   actions,
   notices,
@@ -519,7 +525,7 @@ const EditScreen = ({
           <DocumentPageHeader
             title={title}
             status={status}
-            objectKey={objectKey}
+            objectKey={hideObjectKey ? undefined : objectKey}
             badge={badge && <VersionBadge text={badge.text} hover={badge.hover} />}
             actions={
               <EditActions

@@ -53,8 +53,9 @@ For deployments made with the separate awslabs/genai-idp-terraform repository.
 The new deployment adopts the old one's buckets, tables, KMS key and Cognito user
 pool (users keep their passwords) and recreates everything else. Run the phases
 in order: plan, check-retention, freeze, fix-config, adopt-user-pool, apply,
-then (after verifying the new deployment) detach and check-destroy. Every phase
-that changes something is a dry run unless given --apply. See
+then (after verifying the new deployment) detach and check-destroy. An old
+deployment with upstream's MCP integration runs remove-mcp before plan. Every
+phase that changes something is a dry run unless given --apply. See
 docs/terraform-migration.md.
 """
 
@@ -170,9 +171,158 @@ def terraform():
     pass
 
 
+@terraform.command(name="adopt-awscc")
+@click.option(
+    "--terraform-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False),
+    help="Your root configuration directory (where you run terraform plan)",
+)
+@click.option(
+    "--module",
+    "module_path",
+    required=True,
+    type=click.Path(exists=True),
+    help="The NEW module: its directory, its zip, or its idp-terraform.json",
+)
+@click.option(
+    "--module-address",
+    default="module.idp",
+    show_default=True,
+    help="Where your root configuration calls the module",
+)
+@bin_option
+@apply_option
+@json_option
+def adopt_awscc_cmd(
+    terraform_dir: str,
+    module_path: str,
+    module_address: str,
+    terraform_bin: str,
+    apply_: bool,
+    as_json: bool,
+):
+    """Prepare your own root configuration for a module without awscc resources.
+
+    Only for a deployment whose root configuration you wrote yourself;
+    `idp-cli deploy --terraform` does this on its own. Earlier modules created some
+    resources through the awscc provider, and newer ones write them with the aws
+    provider, which Terraform cannot move between. This writes
+    idp-adopt-awscc.tf (one import block per adopted resource) into
+    --terraform-dir and, with --apply, removes the old awscc addresses from state.
+    Nothing in AWS changes. Then run terraform plan: it must import every address
+    in that file and replace none, and apply it. See docs/terraform.md.
+    """
+    from idp_sdk import IDPClient, IDPError
+
+    try:
+        result = IDPClient().terraform.adopt_awscc(
+            terraform_dir,
+            module_path,
+            module_address=module_address,
+            terraform_bin=terraform_bin,
+            apply=apply_,
+        )
+    except (IDPError, ValueError) as e:
+        _fail(str(e))
+    _finish(result, as_json, apply_)
+
+
+@terraform.command(name="rewrite-dependencies")
+@click.option(
+    "--terraform-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False),
+    help="Your root configuration directory (where you run terraform plan)",
+)
+@bin_option
+@apply_option
+@click.option(
+    "--awscc-adopted",
+    is_flag=True,
+    help="Confirm `terraform adopt-awscc --apply` has already run. Needed only when "
+    "the state holds awscc resources and the installed module carries no "
+    "idp-terraform.json saying which of them it adopts",
+)
+@click.option(
+    "--clear-declared",
+    is_flag=True,
+    help="The second rewrite, for a plan that still reports Error: Cycle after the "
+    "first (a state written by 0.6.15 or 0.6.16): remove every recorded "
+    "dependency of each resource the configuration declares",
+)
+@json_option
+def rewrite_dependencies_cmd(
+    terraform_dir: str,
+    terraform_bin: str,
+    apply_: bool,
+    awscc_adopted: bool,
+    clear_declared: bool,
+    as_json: bool,
+):
+    """Clear the Error: Cycle an upgrade's plan reports, for your own root configuration.
+
+    Only for a deployment whose root configuration you wrote yourself;
+    `idp-cli deploy --terraform` does this on its own. Run it after terraform
+    plan reports Error: Cycle on an upgrade: it removes the dependencies the state
+    recorded on resources the configuration no longer declares (with --apply,
+    after writing a backup of the state; without, it counts them), reading the
+    modules terraform init installed. Run terraform adopt-awscc --apply first
+    when the deployment held awscc resources. Then plan again; if it still
+    reports the cycle, run this again with --clear-declared, which removes every
+    recorded dependency of the resources the configuration declares. See
+    docs/terraform.md.
+    """
+    from idp_sdk import IDPClient, IDPError
+
+    try:
+        result = IDPClient().terraform.rewrite_dependencies(
+            terraform_dir,
+            terraform_bin=terraform_bin,
+            apply=apply_,
+            awscc_adopted=awscc_adopted,
+            clear_declared=clear_declared,
+        )
+    except (IDPError, ValueError) as e:
+        _fail(str(e))
+    _finish(result, as_json, apply_)
+
+
 @terraform.group(name="migrate-from-genai-idp-terraform", help=MIGRATE_HELP)
 def migrate():
     pass
+
+
+@migrate.command(name="remove-mcp")
+@stack_option
+@region_option
+@bin_option
+@click.option(
+    "--old-terraform-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False),
+    help="The old deployment's directory, where the targeted destroy runs",
+)
+@apply_option
+@json_option
+def remove_mcp_cmd(
+    stack_name: str,
+    region: Optional[str],
+    terraform_bin: str,
+    old_terraform_dir: str,
+    apply_: bool,
+    as_json: bool,
+):
+    """Before plan: destroy the old deployment's MCP integration (checked first)."""
+    from idp_sdk import IDPError
+
+    try:
+        result = _migration(stack_name, region).remove_mcp(
+            old_terraform_dir, terraform_bin, apply=apply_
+        )
+    except IDPError as e:
+        _fail(str(e))
+    _finish(result, as_json, apply_)
 
 
 @migrate.command(name="plan")
@@ -276,9 +426,10 @@ def plan_cmd(
         1 for r in result.resources if r.verdict == "bucket-or-table-setting"
     )
     err_console.print(
-        f"{result.import_count} import blocks in adopt.tf; the user pool is imported "
-        f"by adopt-user-pool. {settings} settings of kept buckets and tables are "
-        f"detached with them; {generic} other resources are destroyed with the old "
+        f"{escape(str(result.import_count))} import blocks in adopt.tf; the user "
+        f"pool is imported by adopt-user-pool. {escape(str(settings))} settings of "
+        f"kept buckets and tables are detached with them; {escape(str(generic))} "
+        "other resources are destroyed with the old "
         "deployment and recreated by the module."
     )
     if result.parameters:
@@ -291,7 +442,7 @@ def plan_cmd(
     for w in result.warnings:
         err_console.print(f"[yellow]⚠ {escape(w)}[/yellow]")
     for role, path in result.files.items():
-        err_console.print(f"  {role}: {escape(path)}")
+        err_console.print(f"  {escape(role)}: {escape(path)}")
     err_console.print(
         "[bold]After the new deployment is verified, detach these from the old state[/bold] "
         "(the `detach` phase runs this for you):"
@@ -342,9 +493,9 @@ def check_retention_cmd(
             table.add_row(
                 escape(row["kind"]),
                 escape(row["bucket"]),
-                cell(row["expiryDays"], "never"),
-                cell(row["oldestObjectAgeDays"], "empty"),
-                cell(row.get("noncurrentExpiryDays"), "never"),
+                escape(cell(row["expiryDays"], "never")),
+                escape(cell(row["oldestObjectAgeDays"], "empty")),
+                escape(cell(row.get("noncurrentExpiryDays"), "never")),
                 escape(
                     cell(
                         row.get("oldestNoncurrentAgeDays"),
@@ -361,6 +512,17 @@ def check_retention_cmd(
                     else "[red]would expire[/red]"
                 ),
             )
+            # A rule scoped to a key prefix, checked against the objects under it.
+            for scoped in row.get("prefixRules", []):
+                table.add_row(
+                    "",
+                    escape(f"  under {scoped['prefix']}"),
+                    escape(cell(scoped["expiryDays"], "never")),
+                    escape(cell(scoped["oldestObjectAgeDays"], "empty")),
+                    escape(cell(scoped["noncurrentExpiryDays"], "never")),
+                    escape(cell(scoped["oldestNoncurrentAgeDays"], "none")),
+                    "",
+                )
         err_console.print(table)
     _finish(result, as_json)
 
@@ -606,6 +768,7 @@ def check_destroy_cmd(
         _fail(str(e))
     if not as_json:
         err_console.print(
-            f"The destroy plan deletes {result.details.get('deletions', 0)} resources."
+            "The destroy plan deletes "
+            f"{escape(str(result.details.get('deletions', 0)))} resources."
         )
     _finish(result, as_json)

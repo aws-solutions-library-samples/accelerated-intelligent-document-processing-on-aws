@@ -7,7 +7,7 @@
  * pages; before that it lists them and says what re-extracting replaces; a section with
  * no class, or one its configuration skips, can't be chosen; a failure stays in the open
  * dialog; and the item is disabled, with its reason, for a past version, a document in a
- * review queue, one still processing, and in BDA mode.
+ * review queue, one still processing, and in Blueprint mode.
  */
 
 import React from 'react';
@@ -253,7 +253,7 @@ describe('Re-extract Sections', () => {
     expect(moreItem('Re-extract Sections')).toEqual({ text: 'Re-extract Sections', disabled: true, disabledReason: reason });
   });
 
-  it('is disabled in BDA mode', () => {
+  it('is disabled in Blueprint mode', () => {
     state.config = { mergedConfig: { use_bda: true }, loading: false };
     renderPanel();
     expect(moreItem('Re-extract Sections')).toMatchObject({ disabled: true, disabledReason: BDA_REPROCESS_REASON });

@@ -2,6 +2,27 @@ query ListReviewQueueItems($queueProfile: String, $queueName: String, $claimable
   listReviewQueueItems(queueProfile: $queueProfile, queueName: $queueName, claimable: $claimable, limit: $limit, nextToken: $nextToken) {
     items {
       objectKey
+      subject
+      case {
+        caseId
+        workflowId
+        workflowName
+        workflowRevision
+        stepId
+        stepTitle
+        seq
+        correlationId
+        title
+        reason
+        dueAt
+        timeoutAt
+        test
+        documents {
+          objectKey
+          label
+        }
+      }
+      caseTitle
       cycleId
       profile
       queue

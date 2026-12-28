@@ -25,7 +25,13 @@ shape downstream steps read::
 several documents, none, or other content keep this shape. A document part records
 the S3 version of the document and of each shown section's extracted data, so the
 item can be reopened as it was while the stack's data retention keeps those
-versions. A version that cannot be read is ``null``; the result is still saved.
+versions. A version that cannot be read is ``null``; the result is still saved. A
+case item's content is its parts (``parts``), and its result adds ``drafts``, the
+edited text of its editable draft parts by name.
+
+A case item's result is also published for its workflow, as
+``s3://<OutputBucket>/cases/<caseId>/<stepId>/review/result-<cycleId>.json``
+(:func:`publish_case_result`); the object's S3 event resumes the step.
 
 ``submitted_by.kind`` is ``person`` (only signed-in users submit results today)
 and ``via`` is the channel the client declared: ``web_ui`` or ``api``. ``sdk`` and
@@ -37,9 +43,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any, Literal, Mapping, Optional, Sequence
 
 from .exceptions import ReviewValidationError
+from .keys import CASE_PART_PATTERN, CYCLE_ID_RE
 from .questionnaire import Questionnaire, answer_labels, check_answers_size
 
 logger = logging.getLogger(__name__)
@@ -54,9 +62,10 @@ DEFAULT_CHANNEL: Channel = "api"
 #: ones and says so (``sections_truncated``); nothing is dropped silently.
 MAX_CONTENT_SECTIONS = 200
 #: A result, whole, always fits its DynamoDB row (400 KB). The answers are bounded
-#: at 16 KB, the labels by the questionnaire (64 KB) and the content by
+#: at 16 KB, the labels by the questionnaire (64 KB), a case item's content at 200 KB
+#: and its drafts at 64 KB (``parts``), and a document's content by
 #: ``MAX_CONTENT_SECTIONS``, so this is never reached by anything a limit admits.
-MAX_RESULT_BYTES = 300 * 1024
+MAX_RESULT_BYTES = 360 * 1024
 #: The most result references a document keeps for one processing. Placements in
 #: a row are bounded at 10 (``routing.max_consecutive_placements``); Send to review
 #: can add more, and past this bound the oldest are dropped.
@@ -139,9 +148,11 @@ def build_result(
     via: str,
     submitted_at: str,
     answers: Mapping[str, Any],
+    drafts: Optional[Mapping[str, str]] = None,
 ) -> dict[str, Any]:
-    """The result in its published shape. ``answers`` are already checked."""
-    return {
+    """The result in its published shape. ``answers`` and ``drafts`` are already
+    checked; ``drafts`` are left out of the result when ``None``."""
+    result = {
         "queue": queue,
         "cycle_id": cycle_id,
         "content": [dict(part) for part in content],
@@ -152,6 +163,9 @@ def build_result(
         "answers": dict(answers),
         "labels": answer_labels(questionnaire, answers),
     }
+    if drafts is not None:
+        result["drafts"] = dict(drafts)
+    return result
 
 
 def result_json(result: Mapping[str, Any]) -> str:
@@ -168,6 +182,69 @@ def result_json(result: Mapping[str, Any]) -> str:
             "RESULT_TOO_LARGE", "the result is too large to save"
         )
     return text
+
+
+def case_result_key(record: Any) -> str:
+    """Where a case item's result is published, in the Output bucket."""
+    case = record.case
+    return f"cases/{case.case_id}/{case.step_id}/review/result-{record.cycle_id}.json"
+
+
+_PART = CASE_PART_PATTERN.strip("^$")
+_CASE_RESULT_KEY = re.compile(
+    rf"cases/({_PART})/({_PART})/review/result-({CYCLE_ID_RE.pattern.strip('^$')})\.json"
+)
+
+
+def case_result_ids(key: str) -> Optional[tuple[str, str, str]]:
+    """The case, step and cycle ids of a key :func:`case_result_key` makes; ``None``
+    for any other key."""
+    match = _CASE_RESULT_KEY.fullmatch(key)
+    if not match:
+        return None
+    case_id, step_id, cycle_id = match.groups()
+    return case_id, step_id, cycle_id
+
+
+def publish_case_result(
+    s3: Any, bucket: str, record: Any, result: Mapping[str, Any]
+) -> str:
+    """Write a case item's saved result for its workflow; return the object's key.
+
+    The result, without the content the workflow gave the item, with the
+    correlation id, the case and the item, and the reason the reviewer chose. Never
+    the review note, which stays out of events.
+    """
+    case = record.case
+    latest = record.recorded_results[-1] if record.recorded_results else None
+    body = {
+        "correlation_id": case.correlation_id,
+        "case": case.model_dump(
+            include={"case_id", "workflow_id", "workflow_revision", "step_id", "seq"}
+        ),
+        "item": {"key": record.doc_key, "cycle_id": record.cycle_id},
+        "outcome": result["outcome"],
+        "reason": (
+            {"key": latest.review_reason, "label": latest.review_reason_label}
+            if latest is not None and latest.review_reason
+            else None
+        ),
+        "queue": result["queue"],
+        "questionnaire": result["questionnaire"],
+        "submitted_by": result["submitted_by"],
+        "submitted_at": result["submitted_at"],
+        "answers": result["answers"],
+        "labels": result["labels"],
+        "drafts": result.get("drafts", {}),
+    }
+    key = case_result_key(record)
+    s3.write_content(
+        json.dumps(body, separators=(",", ":"), ensure_ascii=False),
+        bucket,
+        key,
+        "application/json",
+    )
+    return key
 
 
 # ------------------------------------------------------------- references

@@ -17,9 +17,12 @@ import {
 } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
+import useUserRole from '../../hooks/use-user-role';
+import { describeApiError } from '../../hooks/utils/graphql-error';
 import StringConstraints from './constraints/StringConstraints';
 import NumberConstraints from './constraints/NumberConstraints';
 import ArrayConstraints from './constraints/ArrayConstraints';
+import RowKeyField, { storedRowKey } from './constraints/RowKeyField';
 import ObjectConstraints from './constraints/ObjectConstraints';
 import MetadataFields from './constraints/MetadataFields';
 import ValueConstraints from './constraints/ValueConstraints';
@@ -52,6 +55,7 @@ import {
   EXTRACTION_MODEL_OVERRIDE_OPTIONS,
   X_AWS_IDP_EXCLUDE_FROM_PROCESSING,
   X_AWS_IDP_EXCLUSION_REASON,
+  X_AWS_IDP_DECISION_MODEL_DESCRIPTION,
   X_AWS_IDP_INSTANCE_ARRAY,
   X_AWS_IDP_MULTI_INSTANCE,
   X_AWS_IDP_PAGE_TYPES,
@@ -59,11 +63,16 @@ import {
   X_AWS_IDP_VALIDATION_ENGINE,
   X_AWS_IDP_RULE_ID,
   X_AWS_IDP_RULE_JSON,
+  X_AWS_IDP_ROW_KEY,
   VALIDATION_ENGINE_OPTIONS,
 } from '../../constants/schemaConstants';
-import { designationProblem } from '../../utils/idpSchemaExtensions';
+import { designationProblem, unresolvedRefs } from '../../utils/idpSchemaExtensions';
+import { HOOK_ONLY_POLICY, isHookableSchemaKey } from '../../utils/hook-only-policy';
+import { useEditedProfileHookOnly } from '../../contexts/hook-only-profile';
+import { hookOnlyFieldMessages } from '../common/hook-only-messages';
 import { availableEvaluationMethods, isStructuredArrayAttribute } from './utils/evaluationMethods';
 import { refAttributeUpdates, refNode } from './utils/schemaHelpers';
+import { useSchemaBuilderReadOnly } from '../../contexts/schema-builder-read-only';
 
 interface SchemaAttribute {
   type?: string;
@@ -138,14 +147,34 @@ const GENERATE_RULE_JSON_MUTATION = /* GraphQL */ `
   }
 `;
 
+const ruleJsonMessages = defineMessages<{ generateAction: NoMessageValues; notConfigured: NoMessageValues }>({
+  generateAction: {
+    id: 'schemaBuilder.ruleJson.generateAction',
+    defaultMessage: 'generate RuleJSON',
+    description:
+      'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when generating the RuleJSON (SMT-LIB constraints for the Z3 solver) of a policy rule failed. RuleJSON is a product term.',
+  },
+  notConfigured: {
+    id: 'schemaBuilder.ruleJson.notConfigured',
+    defaultMessage: 'No RuleJSON is configured for this rule.',
+    description:
+      'Shown in place of the Generate RuleJSON button to a user whose role cannot generate it, when the Z3 policy rule has no RuleJSON yet. RuleJSON is a product term.',
+  },
+});
+
 /**
  * Sub-component for Z3 RuleJSON generation and display.
- * Shows Generate button + JSON viewer/editor when engine is Z3.
+ * Shows Generate button + JSON viewer/editor when engine is Z3. Generate and
+ * Regenerate call generateRuleJson, so they are offered only to a role it admits.
  */
 const RuleJsonSection: React.FC<{
   selectedAttribute: SchemaAttribute;
   onUpdate: (updates: Partial<SchemaAttribute>) => void;
 }> = ({ selectedAttribute, onUpdate }) => {
+  const readOnly = useSchemaBuilderReadOnly();
+  const intl = useIntl();
+  // generateRuleJson is Admin or Author, as the API admits it.
+  const { canWrite } = useUserRole();
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -177,8 +206,7 @@ const RuleJsonSection: React.FC<{
         setGenerateError(response?.error?.message || 'Failed to generate RuleJSON');
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Unexpected error';
-      setGenerateError(message);
+      setGenerateError(describeApiError(err, ruleJsonMessages.generateAction, intl));
     } finally {
       setIsGenerating(false);
     }
@@ -204,11 +232,13 @@ const RuleJsonSection: React.FC<{
         {existingRuleJson ? (
           <SpaceBetween size="xs">
             <StatusIndicator type="success">RuleJSON configured</StatusIndicator>
-            {!isEditing ? (
+            {readOnly ? null : !isEditing ? (
               <SpaceBetween size="xs" direction="horizontal">
-                <Button onClick={handleGenerate} loading={isGenerating} iconName="refresh">
-                  Regenerate
-                </Button>
+                {canWrite && (
+                  <Button onClick={handleGenerate} loading={isGenerating} iconName="refresh">
+                    Regenerate
+                  </Button>
+                )}
                 <Button
                   onClick={() => {
                     setEditValue(JSON.stringify(existingRuleJson, null, 2));
@@ -224,7 +254,7 @@ const RuleJsonSection: React.FC<{
               </SpaceBetween>
             ) : (
               <SpaceBetween size="xs">
-                <Textarea value={editValue} onChange={({ detail }) => setEditValue(detail.value)} rows={12} />
+                <Textarea readOnly={readOnly} value={editValue} onChange={({ detail }) => setEditValue(detail.value)} rows={12} />
                 <SpaceBetween size="xs" direction="horizontal">
                   <Button onClick={handleSaveEdit} variant="primary">
                     Save
@@ -233,8 +263,10 @@ const RuleJsonSection: React.FC<{
                 </SpaceBetween>
               </SpaceBetween>
             )}
-            {!isEditing && <Textarea value={JSON.stringify(existingRuleJson, null, 2)} readOnly rows={8} />}
+            {(readOnly || !isEditing) && <Textarea value={JSON.stringify(existingRuleJson, null, 2)} readOnly rows={8} />}
           </SpaceBetween>
+        ) : !canWrite || readOnly ? (
+          <Box color="text-status-inactive">{intl.formatMessage(ruleJsonMessages.notConfigured)}</Box>
         ) : (
           <SpaceBetween size="xs">
             <div title="Translates the natural language rule description into formal SMT-LIB constraints that the Z3 solver uses for deterministic validation">
@@ -306,6 +338,7 @@ const MultiInstanceModeField = ({
   selectedClass: SchemaClass;
   onUpdateClass: (updates: Record<string, unknown>) => void;
 }): React.JSX.Element => {
+  const readOnly = useSchemaBuilderReadOnly();
   const properties = selectedClass.attributes?.properties || {};
   const propertyNames = Object.keys(properties);
   const arrayProps = arrayOfObjectPropertyNames(selectedClass);
@@ -386,6 +419,7 @@ const MultiInstanceModeField = ({
     >
       <SpaceBetween size="xs">
         <RadioGroup
+          readOnly={readOnly}
           value={mode}
           onChange={({ detail }) => selectMode(detail.value)}
           items={[
@@ -425,6 +459,7 @@ const MultiInstanceModeField = ({
             }
           >
             <Select
+              readOnly={readOnly}
               selectedOption={designateOptions.find((o) => o.value === designated) || null}
               onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_INSTANCE_ARRAY]: detail.selectedOption.value || undefined })}
               options={designateOptions}
@@ -466,7 +501,36 @@ const MultiInstanceModeField = ({
   );
 };
 
-const messages = defineMessages<{ excludeDescription: NoMessageValues }>({
+const messages = defineMessages<{
+  unresolvedRef: { readonly refs: string; readonly count: number };
+  excludeDescription: NoMessageValues;
+  decisionModelDescriptionLabel: NoMessageValues;
+  decisionModelDescriptionHelp: NoMessageValues;
+  decisionModelDescriptionPlaceholder: NoMessageValues;
+}>({
+  decisionModelDescriptionLabel: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.label',
+    defaultMessage: 'Decision Model Description (Optional)',
+    description: 'Label of the optional per-class text field the decision-model section labeler reads, in the schema builder.',
+  },
+  decisionModelDescriptionHelp: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.help',
+    defaultMessage:
+      'Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.',
+    description: 'Help under the Decision Model Description field of a document class in the schema builder.',
+  },
+  decisionModelDescriptionPlaceholder: {
+    id: 'schemaBuilder.inspector.decisionModelDescription.placeholder',
+    defaultMessage: 'e.g., a typed formal letter with a salutation and a signature',
+    description: 'Example text shown in the empty Decision Model Description field of a document class in the schema builder.',
+  },
+  unresolvedRef: {
+    id: 'schemaBuilder.inspector.unresolvedRef',
+    defaultMessage:
+      'This attribute refers to {refs}, which {count, plural, one {is} other {are}} not resolved here: no definition of this class and no class of the configuration has that name, or the reference does not point into this class’s definitions (#/$defs/…). The editor and extraction cannot tell what it holds.',
+    description:
+      'Warning in the schema builder inspector when the selected attribute uses a JSON Schema $ref that cannot be resolved. {refs} is a comma-separated list of the references, such as #/$defs/Address; {count} is how many.',
+  },
   excludeDescription: {
     id: 'schemaBuilder.inspector.excludeDescription',
     defaultMessage:
@@ -490,10 +554,51 @@ const SchemaInspector = ({
   isRuleSchema = false,
   specificityFinding = null,
 }: SchemaInspectorProps): React.JSX.Element => {
+  const readOnly = useSchemaBuilderReadOnly();
   const intl = useIntl();
+  // A hook-only profile (model_routing.require_lambda_hook) offers a class only the
+  // global default or LambdaHook for each model override the policy can hook.
+  const hookOnly = useEditedProfileHookOnly();
+  const hookOnlyOverride = (key: string): boolean => hookOnly && isHookableSchemaKey(key);
+  const overrideOptions = (key: string) =>
+    hookOnlyOverride(key)
+      ? [
+          ...EXTRACTION_MODEL_OVERRIDE_OPTIONS.filter((option) => option.value === ''),
+          { label: HOOK_ONLY_POLICY.lambdaHookModel, value: HOOK_ONLY_POLICY.lambdaHookModel },
+        ]
+      : EXTRACTION_MODEL_OVERRIDE_OPTIONS;
+  const overrideConstraint = (key: string): string | undefined =>
+    hookOnlyOverride(key) ? intl.formatMessage(hookOnlyFieldMessages.schemaOverride) : undefined;
+  const overrideWarning = (key: string, value: unknown): string | undefined =>
+    hookOnlyOverride(key) && typeof value === 'string' && value !== '' && value !== HOOK_ONLY_POLICY.lambdaHookModel
+      ? intl.formatMessage(hookOnlyFieldMessages.valueNotAllowed, { value })
+      : undefined;
   // Dynamic labels based on schema type
   const typeLabel = isRuleSchema ? 'policy' : 'document';
   const TypeLabel = isRuleSchema ? 'Policy' : 'Document';
+
+  // Every hook runs before the early returns below, so that selecting a class after an
+  // attribute (or the reverse) renders the same hooks in the same order.
+  const [attributeLabel, setAttributeLabel] = useState(selectedAttributeName || '');
+
+  useEffect(() => {
+    setAttributeLabel(selectedAttributeName || '');
+  }, [selectedAttributeName]);
+
+  // When loading an existing schema with an invalid validation engine value,
+  // overwrite it with "llm" (Requirement 8.6). Only for a selected attribute: the
+  // class view below edits the class, not this attribute.
+  useEffect(() => {
+    if (isRuleSchema && selectedAttribute && selectedAttributeName && !readOnly) {
+      const currentValue = selectedAttribute[X_AWS_IDP_VALIDATION_ENGINE] as string | undefined;
+      if (currentValue !== undefined && currentValue !== null) {
+        const isValid = VALIDATION_ENGINE_OPTIONS.some((opt) => opt.value === currentValue);
+        if (!isValid) {
+          onUpdate({ [X_AWS_IDP_VALIDATION_ENGINE]: 'llm' });
+        }
+      }
+    }
+  }, [isRuleSchema, selectedAttribute, selectedAttributeName, onUpdate, readOnly]);
 
   // Show class-level settings when class is selected but no attribute is selected
   if (selectedClass && (!selectedAttribute || !selectedAttributeName)) {
@@ -536,6 +641,7 @@ const SchemaInspector = ({
             }`}
           >
             <Checkbox
+              readOnly={readOnly}
               checked={(selectedClass[X_AWS_IDP_DOCUMENT_TYPE] as boolean) || false}
               onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_DOCUMENT_TYPE]: detail.checked })}
             >
@@ -566,12 +672,28 @@ const SchemaInspector = ({
             description="Describe the purpose of this class"
           >
             <Textarea
+              readOnly={readOnly}
               value={selectedClass.description || ''}
               onChange={({ detail }) => onUpdateClass({ description: detail.value || undefined })}
               rows={3}
               placeholder="Describe what this class represents"
             />
           </FormField>
+
+          {!isRuleSchema && (
+            <FormField
+              label={intl.formatMessage(messages.decisionModelDescriptionLabel)}
+              description={intl.formatMessage(messages.decisionModelDescriptionHelp)}
+            >
+              <Textarea
+                readOnly={readOnly}
+                value={(selectedClass[X_AWS_IDP_DECISION_MODEL_DESCRIPTION] as string) || ''}
+                onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_DECISION_MODEL_DESCRIPTION]: detail.value || undefined })}
+                rows={2}
+                placeholder={intl.formatMessage(messages.decisionModelDescriptionPlaceholder)}
+              />
+            </FormField>
+          )}
 
           {/* Only for a class Policy Discovery built: one with an upload record (#608). */}
           {isRuleSchema &&
@@ -605,6 +727,7 @@ const SchemaInspector = ({
                 }
               >
                 <Input
+                  readOnly={readOnly}
                   value={(selectedClass[X_AWS_IDP_DOCUMENT_NAME_REGEX] as string) || ''}
                   onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_DOCUMENT_NAME_REGEX]: detail.value || undefined })}
                   placeholder={isRuleSchema ? 'e.g., (?i).*(bank[_ -]?statement).*' : 'e.g., (?i).*(invoice|bill).*'}
@@ -620,6 +743,7 @@ const SchemaInspector = ({
                 }
               >
                 <Input
+                  readOnly={readOnly}
                   value={(selectedClass[X_AWS_IDP_PAGE_CONTENT_REGEX] as string) || ''}
                   onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_PAGE_CONTENT_REGEX]: detail.value || undefined })}
                   placeholder={isRuleSchema ? 'e.g., (?i)(statement\\s+period)' : 'e.g., (?i)(invoice\\s+number|bill\\s+to)'}
@@ -638,6 +762,7 @@ const SchemaInspector = ({
                 <>
                   <FormField label="Exclude from Processing (Optional)" description={intl.formatMessage(messages.excludeDescription)}>
                     <Checkbox
+                      readOnly={readOnly}
                       checked={Boolean(selectedClass[X_AWS_IDP_EXCLUDE_FROM_PROCESSING])}
                       onChange={({ detail }) =>
                         onUpdateClass({
@@ -654,6 +779,7 @@ const SchemaInspector = ({
                     description='Short category shown in the UI Sections panel as a "Skipped: <reason>" badge and in the evaluation markdown report. Common values: "instructions", "legal", "cover-page", "boilerplate". Only used when "Exclude from Processing" is checked.'
                   >
                     <Input
+                      readOnly={readOnly}
                       value={(selectedClass[X_AWS_IDP_EXCLUSION_REASON] as string) || ''}
                       onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_EXCLUSION_REASON]: detail.value || undefined })}
                       placeholder="e.g., instructions"
@@ -664,8 +790,11 @@ const SchemaInspector = ({
                   <FormField
                     label="Extraction Model Override (Optional)"
                     description="Override the global extraction model for this class. When set, this model is used instead of the global extraction.model setting. Select empty to use the default."
+                    constraintText={overrideConstraint(X_AWS_IDP_EXTRACTION_MODEL)}
+                    warningText={overrideWarning(X_AWS_IDP_EXTRACTION_MODEL, selectedClass[X_AWS_IDP_EXTRACTION_MODEL])}
                   >
                     <Select
+                      readOnly={readOnly}
                       selectedOption={
                         (selectedClass[X_AWS_IDP_EXTRACTION_MODEL] as string)
                           ? {
@@ -675,7 +804,7 @@ const SchemaInspector = ({
                           : { label: '(Use global default)', value: '' }
                       }
                       onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_EXTRACTION_MODEL]: detail.selectedOption.value || undefined })}
-                      options={EXTRACTION_MODEL_OVERRIDE_OPTIONS}
+                      options={overrideOptions(X_AWS_IDP_EXTRACTION_MODEL)}
                       filteringType="auto"
                       placeholder="Select model override"
                     />
@@ -684,8 +813,14 @@ const SchemaInspector = ({
                   <FormField
                     label="Escalation Model Override (Optional)"
                     description="When Schema Validation is enabled with Fail Action 'escalate', failing fields for this class are re-extracted with this stronger model. Overrides the global extraction.agentic.validation.escalation_model. Select empty to use the global default."
+                    constraintText={overrideConstraint(X_AWS_IDP_EXTRACTION_ESCALATION_MODEL)}
+                    warningText={overrideWarning(
+                      X_AWS_IDP_EXTRACTION_ESCALATION_MODEL,
+                      selectedClass[X_AWS_IDP_EXTRACTION_ESCALATION_MODEL],
+                    )}
                   >
                     <Select
+                      readOnly={readOnly}
                       selectedOption={
                         (selectedClass[X_AWS_IDP_EXTRACTION_ESCALATION_MODEL] as string)
                           ? {
@@ -697,7 +832,7 @@ const SchemaInspector = ({
                       onChange={({ detail }) =>
                         onUpdateClass({ [X_AWS_IDP_EXTRACTION_ESCALATION_MODEL]: detail.selectedOption.value || undefined })
                       }
-                      options={EXTRACTION_MODEL_OVERRIDE_OPTIONS}
+                      options={overrideOptions(X_AWS_IDP_EXTRACTION_ESCALATION_MODEL)}
                       filteringType="auto"
                       placeholder="Select escalation model override"
                     />
@@ -708,6 +843,7 @@ const SchemaInspector = ({
                     description="Override the global extraction system prompt for this class. When set, this prompt is used instead of the global extraction.system_prompt setting. Leave blank to use the default."
                   >
                     <Textarea
+                      readOnly={readOnly}
                       value={(selectedClass[X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT] as string) || ''}
                       onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT]: detail.value || undefined })}
                       placeholder="Use global default"
@@ -720,6 +856,7 @@ const SchemaInspector = ({
                     description="Override the global extraction task prompt for this class. Leave blank to use the default. Supports the same placeholders as the global task prompt: {DOCUMENT_CLASS}, {ATTRIBUTE_NAMES_AND_DESCRIPTIONS}, {FEW_SHOT_EXAMPLES}, {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}, and <<CACHEPOINT>>."
                   >
                     <Textarea
+                      readOnly={readOnly}
                       value={(selectedClass[X_AWS_IDP_EXTRACTION_TASK_PROMPT] as string) || ''}
                       onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_EXTRACTION_TASK_PROMPT]: detail.value || undefined })}
                       placeholder="Use global default"
@@ -734,6 +871,7 @@ const SchemaInspector = ({
                     description={`Minimum weighted score for ${typeLabel}-level baseline evaluation match (0-1)`}
                   >
                     <Input
+                      readOnly={readOnly}
                       type="number"
                       {...({ step: '0.01', min: '0', max: '1' } as Record<string, unknown>)}
                       value={(selectedClass[X_AWS_IDP_EVALUATION_MATCH_THRESHOLD] as number)?.toString() || '0.8'}
@@ -792,26 +930,6 @@ const SchemaInspector = ({
     );
   }
 
-  const [attributeLabel, setAttributeLabel] = useState(selectedAttributeName || '');
-
-  useEffect(() => {
-    setAttributeLabel(selectedAttributeName || '');
-  }, [selectedAttributeName]);
-
-  // When loading an existing schema with an invalid validation engine value,
-  // overwrite it with "llm" (Requirement 8.6)
-  useEffect(() => {
-    if (isRuleSchema && selectedAttribute) {
-      const currentValue = selectedAttribute[X_AWS_IDP_VALIDATION_ENGINE] as string | undefined;
-      if (currentValue !== undefined && currentValue !== null) {
-        const isValid = VALIDATION_ENGINE_OPTIONS.some((opt) => opt.value === currentValue);
-        if (!isValid) {
-          onUpdate({ [X_AWS_IDP_VALIDATION_ENGINE]: 'llm' });
-        }
-      }
-    }
-  }, [isRuleSchema, selectedAttribute, onUpdate]);
-
   const handleRenameSubmit = (): void => {
     const trimmed = attributeLabel.trim();
     if (!trimmed || trimmed === selectedAttributeName) {
@@ -824,12 +942,29 @@ const SchemaInspector = ({
     }
   };
 
+  // References inside this attribute that nothing resolves (`unresolvedRefs`). A dangling
+  // local one also blocks Save, through the validation; this says where it is.
+  const attributePointer = `/attributes/properties/${selectedAttributeName.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+  const unresolvedHere = [
+    ...new Set(
+      unresolvedRefs(selectedClass, availableClasses ?? [])
+        .filter((r) => r.path === attributePointer || r.path.startsWith(`${attributePointer}/`))
+        .map((r) => r.ref),
+    ),
+  ];
+
   return (
     <Box>
       <Header variant="h3">{isRuleSchema ? 'Rule Properties' : `Property Inspector: ${selectedAttributeName}`}</Header>
       <SpaceBetween size="m">
+        {unresolvedHere.length > 0 && (
+          <Alert type="warning">
+            {intl.formatMessage(messages.unresolvedRef, { refs: unresolvedHere.join(', '), count: unresolvedHere.length })}
+          </Alert>
+        )}
         <FormField label={isRuleSchema ? 'Rule Name' : 'Attribute Name'}>
           <Input
+            readOnly={readOnly}
             value={attributeLabel}
             onChange={({ detail }) => setAttributeLabel(detail.value)}
             onBlur={handleRenameSubmit}
@@ -843,7 +978,7 @@ const SchemaInspector = ({
           />
         </FormField>
 
-        <Checkbox checked={isRequired} onChange={({ detail }) => onToggleRequired(detail.checked)}>
+        <Checkbox readOnly={readOnly} checked={isRequired} onChange={({ detail }) => onToggleRequired(detail.checked)}>
           Required field
         </Checkbox>
 
@@ -852,6 +987,7 @@ const SchemaInspector = ({
           description={isRuleSchema ? 'The type of data this rule outputs' : 'JSON Schema type for this attribute'}
         >
           <Select
+            readOnly={readOnly}
             selectedOption={
               TYPE_OPTIONS.find((opt) => opt.value === selectedAttribute.type) ||
               // If no type but has $ref, assume it's an object reference
@@ -863,6 +999,11 @@ const SchemaInspector = ({
               const updates: Record<string, unknown> = { type: detail.selectedOption.value };
               if (selectedAttribute.$ref) {
                 updates.$ref = undefined;
+              }
+              // A row key belongs to a list; leaving it on another type would block Save
+              // with no Row key field shown to remove it.
+              if (detail.selectedOption.value !== 'array' && selectedAttribute[X_AWS_IDP_ROW_KEY] !== undefined) {
+                updates[X_AWS_IDP_ROW_KEY] = undefined;
               }
               onUpdate(updates);
             }}
@@ -881,6 +1022,7 @@ const SchemaInspector = ({
               >
                 <SpaceBetween size="xs">
                   <Select
+                    readOnly={readOnly}
                     selectedOption={
                       selectedAttribute.$ref
                         ? {
@@ -945,6 +1087,7 @@ const SchemaInspector = ({
             <FormField label="Array Item Type" description="Define what each item in the array should be">
               <SpaceBetween size="xs">
                 <Select
+                  readOnly={readOnly}
                   selectedOption={
                     selectedAttribute.items?.$ref
                       ? {
@@ -993,12 +1136,39 @@ const SchemaInspector = ({
             </FormField>
 
             <ArrayConstraints attribute={selectedAttribute} onUpdate={onUpdate} availableClasses={availableClasses} />
+            {!!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE] && (
+              <RowKeyField
+                attribute={selectedAttribute}
+                availableClasses={availableClasses}
+                selectedClass={selectedClass}
+                onUpdate={onUpdate}
+              />
+            )}
           </>
         )}
+
+        {/* A stored row key the block above does not show (not a document class, no
+            classes to reference, or not a list) is still shown, so the key the save
+            check reports can always be removed where it is reported. */}
+        {storedRowKey(selectedAttribute).length > 0 &&
+          !(
+            selectedAttribute.type === 'array' &&
+            availableClasses &&
+            availableClasses.length > 0 &&
+            !!selectedClass?.[X_AWS_IDP_DOCUMENT_TYPE]
+          ) && (
+            <RowKeyField
+              attribute={selectedAttribute}
+              availableClasses={availableClasses || []}
+              selectedClass={selectedClass}
+              onUpdate={onUpdate}
+            />
+          )}
 
         {isRuleSchema && (
           <FormField label="Description" description="Describe what information this rule validates and provide specific instructions.">
             <Textarea
+              readOnly={readOnly}
               value={selectedAttribute.description || ''}
               onChange={({ detail }) => onUpdate({ description: detail.value || undefined })}
               rows={3}
@@ -1025,15 +1195,17 @@ const SchemaInspector = ({
                 type="warning"
                 header={intl.formatMessage(specificityMessages.alertHeader)}
                 action={
-                  <Button
-                    onClick={() =>
-                      onUpdate({
-                        [X_AWS_IDP_SPECIFICITY_REVIEWED]: reviewedMark(selectedAttributeName, selectedAttribute.description),
-                      })
-                    }
-                  >
-                    {intl.formatMessage(specificityMessages.markReviewed)}
-                  </Button>
+                  readOnly ? undefined : (
+                    <Button
+                      onClick={() =>
+                        onUpdate({
+                          [X_AWS_IDP_SPECIFICITY_REVIEWED]: reviewedMark(selectedAttributeName, selectedAttribute.description),
+                        })
+                      }
+                    >
+                      {intl.formatMessage(specificityMessages.markReviewed)}
+                    </Button>
+                  )
                 }
               >
                 <SpaceBetween size="xs">
@@ -1054,6 +1226,7 @@ const SchemaInspector = ({
         {isRuleSchema && (
           <FormField label="Validation Engine" description="Choose the engine for validating this rule">
             <Select
+              readOnly={readOnly}
               selectedOption={(() => {
                 const currentValue = selectedAttribute[X_AWS_IDP_VALIDATION_ENGINE] as string | undefined;
                 // If value exists and is valid, use it
@@ -1075,6 +1248,7 @@ const SchemaInspector = ({
         {isRuleSchema && (
           <FormField label="Rule ID" description="Unique identifier for this rule (e.g., coverage_income_ratio)">
             <Input
+              readOnly={readOnly}
               value={(selectedAttribute[X_AWS_IDP_RULE_ID] as string) || ''}
               onChange={({ detail }) => {
                 onUpdate({ [X_AWS_IDP_RULE_ID]: detail.value || undefined });
@@ -1118,6 +1292,7 @@ const SchemaInspector = ({
                   description="Page sub-types this property is sourced from. If none of the selected page types are present in a section, the property is treated as MISSING per extraction.missing_field_handling config (instead of being silently empty/BLANK)."
                 >
                   <Multiselect
+                    readOnly={readOnly}
                     selectedOptions={options.filter((opt) => selectedSourcePages.includes(opt.value))}
                     onChange={({ detail }) => {
                       const values = detail.selectedOptions.map((opt) => opt.value).filter((v): v is string => Boolean(v));
@@ -1143,6 +1318,7 @@ const SchemaInspector = ({
               description="Minimum confidence score for extraction quality - triggers alert if below this threshold (0-1)"
             >
               <Input
+                readOnly={readOnly}
                 type="number"
                 {...({ step: '0.01', min: '0', max: '1' } as Record<string, unknown>)}
                 value={(selectedAttribute[X_AWS_IDP_CONFIDENCE_THRESHOLD] as number)?.toString() || ''}
@@ -1175,6 +1351,7 @@ const SchemaInspector = ({
               <>
                 <FormField label="Evaluation Method" description="Comparison algorithm for baseline accuracy assessment">
                   <Select
+                    readOnly={readOnly}
                     selectedOption={availableMethods.find((opt) => opt.value === currentMethod) || null}
                     onChange={({ detail }) => {
                       const method = detail.selectedOption.value ?? '';
@@ -1215,6 +1392,7 @@ const SchemaInspector = ({
                     description="Minimum score for matching items in the array (0-1). Stickler uses Hungarian algorithm to find optimal item pairing."
                   >
                     <Input
+                      readOnly={readOnly}
                       type="number"
                       {...({ step: '0.01', min: '0', max: '1' } as Record<string, unknown>)}
                       value={(selectedAttribute[X_AWS_IDP_EVALUATION_MATCH_THRESHOLD] as number)?.toString() || ''}
@@ -1232,6 +1410,7 @@ const SchemaInspector = ({
                 {!isStructuredArray && currentMethod && METHODS_REQUIRING_THRESHOLD.includes(currentMethod) && (
                   <FormField label="Evaluation Threshold" description="Minimum similarity score to consider a baseline match (0-1)">
                     <Input
+                      readOnly={readOnly}
                       type="number"
                       {...({ step: '0.01', min: '0', max: '1' } as Record<string, unknown>)}
                       value={(selectedAttribute[X_AWS_IDP_EVALUATION_THRESHOLD] as number)?.toString() || ''}
@@ -1252,6 +1431,7 @@ const SchemaInspector = ({
                     description="Field importance for business criticality (1.0=normal, 2.0=critical, 0.5=optional)"
                   >
                     <Input
+                      readOnly={readOnly}
                       type="number"
                       {...({ step: '0.1', min: '0.1' } as Record<string, unknown>)}
                       value={(selectedAttribute[X_AWS_IDP_EVALUATION_WEIGHT] as number)?.toString() || '1.0'}

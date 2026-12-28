@@ -53,7 +53,7 @@ describe('the steps offered', () => {
     ]);
   });
 
-  it('shows the four steps of BDA mode, the first as the beginning', () => {
+  it('shows the four steps of Blueprint mode, the first as the beginning', () => {
     renderPicker({ mode: 'bda' });
 
     expect(labels().map((label) => label.trim())).toEqual(['Beginning', 'Policy Rule Validation', 'Summarization', 'Evaluation']);

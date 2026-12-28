@@ -22,14 +22,18 @@ import { Modal, Box, SpaceBetween, Button, FormField, Input, Select, Alert } fro
 import type { SelectProps } from '@cloudscape-design/components';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { deepMerge } from '../../utils/configUtils';
+import { useProfileCreateAbility } from './profileCreateScope';
 
 interface CreateConfigProfileModalProps {
   visible: boolean;
   onDismiss: () => void;
   /** Profile to preselect as the source to copy from (e.g. the currently selected profile). */
   defaultSourceVersion?: string | null;
-  /** Called with the new profile name after it is successfully created. */
-  onCreated: (versionName: string) => void;
+  /**
+   * Called with the new profile name after it is successfully created, and the
+   * save's warnings: what the profile will not do, although it was saved.
+   */
+  onCreated: (versionName: string, warnings: string[]) => void;
   /** Replaces the default info-alert wording for callers with extra context. */
   infoText?: React.ReactNode;
 }
@@ -47,6 +51,10 @@ const CreateConfigProfileModal = ({
   const [description, setDescription] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // An Author scoped by pattern may create only a name one of their patterns
+  // matches: the field says which, and checks the name as it is typed.
+  const createAbility = useProfileCreateAbility();
+  const scopeError = createAbility.nameError(newVersionName);
 
   // Reset form and preselect the source profile each time the modal opens.
   useEffect(() => {
@@ -75,8 +83,9 @@ const CreateConfigProfileModal = ({
     if (versions.some((v) => v.versionName === name)) {
       return `A configuration profile named "${name}" already exists. Please choose a different name.`;
     }
+    if (scopeError) return scopeError;
     return null;
-  }, [selectedSource, newVersionName, versions]);
+  }, [selectedSource, newVersionName, versions, scopeError]);
 
   const handleCreate = async () => {
     const validationError = validate();
@@ -95,11 +104,17 @@ const CreateConfigProfileModal = ({
       const fullConfig = deepMerge(defaultConfig, customConfig);
 
       const name = newVersionName.trim();
-      const result = await saveAsNewVersion(fullConfig, name, description.trim() || `Copied from ${selectedSource!.value}`);
+      // `copyOf` names the source, so routing rules copied from it unchanged
+      // are saved with a warning where the save checks would refuse them (#2365).
+      const result = await saveAsNewVersion(
+        { ...fullConfig, copyOf: selectedSource!.value },
+        name,
+        description.trim() || `Copied from ${selectedSource!.value}`,
+      );
       if (!result.success) {
         throw new Error(result.error || 'Failed to create configuration profile.');
       }
-      onCreated(name);
+      onCreated(name, result.warnings ?? []);
     } catch (err) {
       console.error('Error creating configuration profile:', err);
       setError(err instanceof Error ? err.message : 'An unexpected error occurred.');
@@ -119,7 +134,12 @@ const CreateConfigProfileModal = ({
             <Button variant="link" onClick={onDismiss} disabled={creating}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleCreate} loading={creating} disabled={!selectedSource || !newVersionName.trim()}>
+            <Button
+              variant="primary"
+              onClick={handleCreate}
+              loading={creating}
+              disabled={!selectedSource || !newVersionName.trim() || !!scopeError}
+            >
               Create profile
             </Button>
           </SpaceBetween>
@@ -151,8 +171,9 @@ const CreateConfigProfileModal = ({
 
         <FormField
           label="New profile name"
-          description="A unique name for the new configuration profile"
+          description={createAbility.hint ?? 'A unique name for the new configuration profile'}
           constraintText="Letters, numbers, periods, hyphens, underscores. Max 50 characters. Cannot be 'default'."
+          errorText={scopeError || undefined}
         >
           <Input value={newVersionName} onChange={({ detail }) => setNewVersionName(detail.value)} placeholder="e.g., my-custom-config" />
         </FormField>

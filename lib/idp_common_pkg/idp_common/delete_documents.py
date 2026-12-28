@@ -41,12 +41,22 @@ T = TypeVar("T")
 # call site.
 #
 # ⚠️ **It is not the only retry layer, and each attempt here is a whole client call.**
-# Measured against the installed botocore (1.42.97): with no ``retries`` override a
-# client runs in ``legacy`` mode, and legacy's DynamoDB entry in botocore's own
-# ``_retry.json`` is ``max_attempts: 10`` with exponential backoff from a 0.05 s base —
-# 25.5 s of sleeps inside ONE call to ``table.delete_item``. So a bare
-# ``boto3.resource("dynamodb")`` already retries a throttle beneath this ladder, and an
-# attempt count here multiplies that: four attempts is up to 103 s, which outlives the
+# A client built with no ``retries`` override runs botocore's DEFAULT mode, and which
+# mode that is depends on the botocore in the process: ``legacy`` before 1.44.0 (the
+# Lambda runtime's bundled copy, for a function on the shared layers, may still be one
+# of those) and ``standard`` from 1.44.0. Measured through a real client
+# (``tests/unit/test_botocore_retry_defaults.py`` pins the ``standard`` figures):
+#
+# - ``legacy``: DynamoDB's entry in botocore's ``_retry.json`` is ``max_attempts: 10``
+#   with exponential backoff from a 0.05 s base, 25.5 s of sleeps inside ONE call to
+#   ``table.delete_item``.
+# - ``standard``: 4 attempts, with jittered sleeps that measured about 3 s a call and
+#   at most about 5.5 s, plus a per-client retry quota, so a long-lived client stops
+#   retrying after a run of failed calls (measured: 34 consecutive throttles).
+#
+# So a bare ``boto3.resource("dynamodb")`` already retries a throttle beneath this
+# ladder, and an attempt count here multiplies that. The bound to design against is
+# legacy's: four attempts is up to 103 s, which outlives the
 # 60 s timeout on the delete resolver and the 29 s on its dispatcher. Two stacked ladders
 # is how a retry becomes an outage (the note in ``idp_common.bedrock.client`` records the
 # same defect costing 900 s inside a 900 s function), and a ladder that outlives its
@@ -59,9 +69,12 @@ T = TypeVar("T")
 # ordinary case, where a momentary throttle clears in well under a second.
 #
 # Two consequences worth stating rather than leaving to be inferred. Under *sustained*
-# throttling with a bare client, the first attempt alone spends the client's 25.5 s, so
-# this ladder contributes one attempt and no sleeps: the retrying is botocore's, and this
-# layer's value there is that it stops rather than multiplies. And the bound is on attempt
+# throttling with a bare ``legacy`` client, the first attempt alone spends the client's
+# 25.5 s, so this ladder contributes one attempt and no sleeps: the retrying is
+# botocore's, and this layer's value there is that it stops rather than multiplies.
+# With a ``standard`` client the first attempt spends a few seconds, so this ladder
+# adds an attempt or two inside its budget, and once that client's retry quota is
+# spent its calls fail at once and every retry left is this ladder's. And the bound is on attempt
 # *starts*, so an attempt that runs long after the budget was checked still runs to
 # completion — four fast attempts followed by one slow one exceeds 5 s of added time.
 #
@@ -150,8 +163,9 @@ def _call_with_retry(description: str, call: Callable[..., T], **kwargs: Any) ->
 
     ⚠️ **The budget is in seconds as well as attempts, because the attempt count alone
     does not bound the wall clock.** Each attempt here is a whole *client* call, and a
-    client in botocore's default ``legacy`` mode spends up to 25.5 s of its own retries
-    inside one of them for DynamoDB — so four attempts is up to 103 s, against a 60 s
+    client in botocore's ``legacy`` mode (the default before botocore 1.44.0) spends up
+    to 25.5 s of its own retries inside one of them for DynamoDB; ``standard`` (the
+    default from 1.44.0) spends a few seconds. With legacy, four attempts is up to 103 s, against a 60 s
     Lambda timeout on the delete resolver and 29 s on the dispatcher in front of it. A
     ladder that runs past the caller's timeout reports nothing at all, which is worse than
     the failure it was trying to avoid. So no further attempt **starts** once
@@ -888,6 +902,7 @@ def delete_single_document(
     output_bucket: str,
     dry_run: bool = False,
     review_store: Any = None,
+    section_vector_index_arn: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Delete a single document and all its associated data.
@@ -902,6 +917,11 @@ def delete_single_document(
         review_store: Optional ``idp_common.review_queues.store.ReviewStore``;
             when given, the document's review item, drafts and history are purged
             (a claimed owner's claim slot is released first)
+        section_vector_index_arn: The stack's section vector index (#2176). The
+            ``SECTION_VECTOR_INDEX_ARN`` environment variable when not given; with
+            neither, no vector store is touched. The document's vectors are
+            deleted and counted in ``deleted["section_vectors"]`` when there were
+            any.
 
     Returns:
         Dict with deletion results:
@@ -1123,6 +1143,22 @@ def delete_single_document(
         # batches before it, and the caller's report should say how many.
         result["deleted"]["output_files"] = output_tally.deleted
 
+    # The document's stored section embeddings (#2176). Its own step, so a refusal
+    # here holds nothing else back and is reported like any other step's.
+    try:
+        from idp_common import section_vectors
+
+        vectors_deleted = section_vectors.delete_document_vectors(
+            object_key, arn=section_vector_index_arn or section_vectors.index_arn()
+        )
+        # Reported only when there were any, as attribute lookups are.
+        if vectors_deleted:
+            result["deleted"]["section_vectors"] = vectors_deleted
+    except Exception as e:
+        error_msg = f"Error deleting section vectors: {type(e).__name__}: {e}"
+        logger.error(error_msg)
+        result["errors"].append(error_msg)
+
     # Purge the review-queue partition of the document (item, drafts, history).
     if review_store is not None:
         try:
@@ -1226,6 +1262,7 @@ def delete_documents(
     dry_run: bool = False,
     continue_on_error: bool = True,
     review_store: Any = None,
+    section_vector_index_arn: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Delete multiple documents and all their associated data.
@@ -1260,6 +1297,7 @@ def delete_documents(
                 output_bucket=output_bucket,
                 dry_run=dry_run,
                 review_store=review_store,
+                section_vector_index_arn=section_vector_index_arn,
             )
             results.append(result)
 

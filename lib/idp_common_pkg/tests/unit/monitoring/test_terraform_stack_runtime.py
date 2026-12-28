@@ -110,3 +110,66 @@ def test_uninstall_restores_botocore(env):
     assert botocore.session.Session.create_client is not original
     ts.uninstall()
     assert botocore.session.Session.create_client is original
+
+
+class _S3Error:
+    """An S3 client whose get_object fails with ``code``."""
+
+    def __init__(self, code: str):
+        self.code = code
+
+    def get_object(self, Bucket, Key):  # noqa: N803
+        from botocore.exceptions import ClientError
+
+        raise ClientError({"Error": {"Code": self.code, "Message": "x"}}, "GetObject")
+
+
+def _no_cloudformation_endpoint(env):
+    """Point CloudFormation at a closed port: a call that is sent on fails with
+    a connection error instead of anything the assertions accept."""
+    env.setenv("AWS_ENDPOINT_URL_CLOUDFORMATION", "http://127.0.0.1:9")
+    env.setenv("AWS_MAX_ATTEMPTS", "1")
+
+
+@pytest.mark.unit
+def test_a_directory_not_written_yet_reads_as_no_such_stack_without_cloudformation(
+    env,
+):
+    """A scheduled reader can run during the first apply, before the module
+    writes its directory. It gets CloudFormation's own answer for a missing
+    stack, which callers already treat as nothing to list, and no call is sent
+    to CloudFormation, which a service control policy may deny."""
+    from botocore.exceptions import ClientError
+
+    env.setattr(
+        ts,
+        "_raw_clients",
+        lambda region, factory=None: (_NoDescribe(), _S3Error("NoSuchKey")),
+    )
+    _no_cloudformation_endpoint(env)
+    env.setenv(ts.DIRECTORY_ENV, "s3://bridge/terraform/cfn-resource-directory.json")
+    ts.install_if_terraform()
+    cfn = boto3.client("cloudformation", region_name="us-west-2")
+    with pytest.raises(ClientError) as raised:
+        cfn.list_stack_resources(StackName="stk")
+    error = raised.value.response["Error"]
+    assert error["Code"] == "ValidationError"
+    assert error["Message"] == "Stack with id stk does not exist"
+
+
+@pytest.mark.unit
+def test_any_other_directory_failure_is_raised_and_not_sent_to_cloudformation(env):
+    from botocore.exceptions import ClientError
+
+    env.setattr(
+        ts,
+        "_raw_clients",
+        lambda region, factory=None: (_NoDescribe(), _S3Error("AccessDenied")),
+    )
+    _no_cloudformation_endpoint(env)
+    env.setenv(ts.DIRECTORY_ENV, "s3://bridge/terraform/cfn-resource-directory.json")
+    ts.install_if_terraform()
+    cfn = boto3.client("cloudformation", region_name="us-west-2")
+    with pytest.raises(ClientError) as raised:
+        cfn.list_stack_resources(StackName="stk")
+    assert raised.value.response["Error"]["Code"] == "AccessDenied"

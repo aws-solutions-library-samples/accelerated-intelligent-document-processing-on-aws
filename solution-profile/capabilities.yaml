@@ -8,7 +8,7 @@ capabilities:
   - id: pipeline-mode
     title: Pipeline processing mode (OCR, then Bedrock classification and extraction)
     description: >-
-      The default processing mode (use_bda false) runs each step separately: OCR,
+      The default processing mode (use_aws_blueprints false) runs each step separately: OCR,
       classification, extraction, confidence assessment, rule validation,
       summarization and evaluation, each configurable on its own. Classification and
       extraction are Amazon Bedrock inferences driven by the JSON Schema classes in
@@ -22,7 +22,7 @@ capabilities:
       - docs/pattern-2.md
       - patterns/unified/statemachine/workflow.asl.json
     modes: [pipeline]
-    configuration: [use_bda]
+    configuration: [use_aws_blueprints]
     related:
       - capability:bda-mode
       - capability:ocr-backends
@@ -31,49 +31,64 @@ capabilities:
       - capability:advanced-extraction
 
   - id: bda-mode
-    title: Bedrock Data Automation (BDA) processing mode
+    title: Blueprint processing mode (Bedrock Data Automation or Textract Insights)
     description: >-
-      With use_bda true, Amazon Bedrock Data Automation splits, classifies and
-      extracts the document against the blueprints of the BDA project linked to the
-      configuration profile; each blueprint corresponds to a document class. Classes
-      can be pushed to BDA from the solution's configuration or pulled from BDA. The
-      shared tail still runs after BDA: human review, rule validation, summarization
+      With use_aws_blueprints true, an AWS managed blueprint service splits, classifies
+      and extracts the document against the blueprints of the project linked to the
+      configuration profile; each blueprint corresponds to a document class. The
+      profile's blueprint_service chooses the service: Amazon Bedrock Data Automation
+      (the default) or Amazon Textract Insights. Classes are pushed to the service from
+      the solution's configuration, and can be pulled from BDA. The shared tail still
+      runs after the service: human review, rule validation, summarization
       and evaluation. The pipeline-mode classification, OCR and extraction settings,
       few-shot examples and the post-OCR, post-classification and post-extraction
       hooks do not apply, and structural edits such as re-extracting sections are
-      disabled for BDA-mode documents.
+      disabled for Blueprint-mode documents.
     evidence:
       - docs/pattern-1.md
-      - docs/classification.md#bda-mode-use_bda-true
+      - docs/textract-insights.md
+      - docs/classification.md#blueprint-mode-use_aws_blueprints-true
       - docs/architecture.md#unified-pattern-architecture
       - docs/pattern-1.md#limitations
     modes: [bda]
-    configuration: [use_bda]
+    configuration: [use_aws_blueprints, blueprint_service]
     related:
       - capability:pipeline-mode
       - limitation:bda-mode-disabled-features
       - limitation:step-hooks-not-in-bda
 
   - id: ocr-backends
-    title: Choice of OCR backend in pipeline mode (Textract, Bedrock LLM OCR, BDA OCR, none)
+    title: Choice of OCR backend in pipeline mode (Textract, Bedrock LLM OCR, BDA OCR, Textract Insights, none)
     description: >-
-      Pipeline mode reads text with one of four backends set by ocr.backend. Amazon
+      Pipeline mode reads text with one of five backends set by ocr.backend. Amazon
       Textract is the default, with TABLES, LAYOUT and SIGNATURES features on by
       default, and it is the backend that gives per-line OCR confidence; the docs
       quote about $1.50 per 1,000 pages for raw text, plus $15 per 1,000 for TABLES
       and $50 per 1,000 for FORMS. The BDA backend uses Bedrock Data Automation
       standard output as a pure OCR engine at a flat $10 per 1,000 pages, returning
       markdown tables and word-level confidence; it is available in the commercial
-      partition only and not in ca-central-1. The Bedrock backend uses an LLM (or a
+      partition only and not in ca-central-1. The textract-insights backend sends each
+      page as a job to a stack-scoped Amazon Textract Insights project with no
+      blueprints and reads its standard output (Markdown with tables and layout, and
+      line- and word-level confidence and boxes); it is available only in some
+      Regions, may need account access, and a page that meets the account's
+      concurrent-job limit waits and retries. The stack creates both OCR projects at
+      deployment, and EnableBDAOCRProject and EnableTextractInsightsOCRProject leave
+      either out. The Bedrock backend uses an LLM (or a
       custom Lambda hook) for OCR and gives no confidence data unless the hook
-      returns Textract-format blocks; none stores page images only.
+      returns Textract-format blocks; none stores page images only. With Textract,
+      ocr.mark_handwriting (off by default) marks handwritten words in the page text
+      the later steps read, so a prompt can prefer printed values.
     evidence:
       - docs/configuration.md#ocr-backend-configuration-pipeline-mode
+      - docs/configuration.md#marking-handwriting-in-the-page-text
       - lib/idp_common_pkg/idp_common/ocr/README.md#ocr-backend-options
       - docs/pattern-2.md#bedrock-ocr-feature
+      - docs/textract-insights.md#as-an-ocr-backend-in-pipeline-mode
+      - docs/deployment.md#ocr-projects-created-at-deploy-time
       - docs/govcloud-deployment.md#bedrock-data-automation-as-the-ocr-backend
     modes: [pipeline]
-    configuration: [ocr.backend, ocr.features, ocr.model_id]
+    configuration: [ocr.backend, ocr.features, ocr.model_id, ocr.mark_handwriting]
     related:
       - capability:language-support
       - capability:assessment-confidence
@@ -97,11 +112,16 @@ capabilities:
       document as one section or every page as its own section, and
       document_shape.pageOrder can classify pages in the order of their printed page
       numbers. Packet granularity needs a long-context model and window_pages on long
-      packets; the default classification model is Amazon Nova 2 Lite.
+      packets; the default classification model is Amazon Nova 2 Lite. A packet call's
+      packet.schema_enforcement (none by default, which sends the request unchanged)
+      can send the segments schema as a forced tool (tool) or, on Claude models, as
+      Bedrock structured outputs (native); where the chosen mode cannot apply the call
+      runs as with none and logs why.
     evidence:
       - docs/classification.md#how-the-classification-settings-are-organised
       - docs/classification.md#choosing-granularity-modality-and-strategy
       - docs/classification.md#limitations-of-packet-level-classification
+      - docs/classification.md#schema-enforcement-for-packet-calls
       - docs/classification.md#section-classification-by-embeddings
       - docs/classification.md#page-order
       - docs/decision-models.md
@@ -114,6 +134,7 @@ capabilities:
       - classification.split_then_classify.section_classification.method
       - classification.document_shape.sectionSplitting
       - classification.document_shape.pageOrder
+      - classification.combined.packet.schema_enforcement
     related:
       - capability:few-shot-examples
       - capability:fine-tuning
@@ -132,13 +153,17 @@ capabilities:
       800 rows were not measured. A 66-page document was refused as too large for one
       request on every run, and sizes between 33 and 66 pages were not measured. On
       real-world forms it cost about half of advanced mode for accuracy inside the
-      run-to-run noise.
+      run-to-run noise. The experimental extraction.structured_output.enabled setting
+      (off by default) sends the class schema to a Claude model as a Bedrock
+      structured-outputs schema, so the reply is JSON that matches it, and falls back
+      to the usual request where it does not apply.
     evidence:
       - docs/extraction-and-confidence.md#extraction-mode-simple-vs-advanced
+      - docs/schema-enforcement.md
       - docs/extraction-scaling-guide.md#simple-mode-two-limits
       - docs/benchmarking/config-guidance.md
     modes: [pipeline]
-    configuration: [extraction.mode, extraction.model, extraction.row_shortfall_action]
+    configuration: [extraction.mode, extraction.model, extraction.row_shortfall_action, extraction.structured_output.enabled]
     related:
       - capability:advanced-extraction
       - limitation:simple-extraction-row-limit
@@ -157,14 +182,32 @@ capabilities:
       and 131 pages, where that document then failed at summarization. The docs label
       it preview; it costs about twice simple mode on real-world forms, is cheaper than
       simple from about 800 rows, and needs a model that reliably emits tool use (not
-      OpenAI GPT-5.x and not Amazon Nova Lite).
+      OpenAI GPT-5.x and not Amazon Nova Lite). From 0.7.1 a section whose OCR text is
+      within extraction.agentic.single_agent_token_limit (default 12,000 tokens, 0 turns
+      it off) and at most single_agent_page_limit pages (default 30) goes to one agent
+      instead of shards, which changes how existing configurations extract such
+      sections; on the 26-document ExtractBench Pro sample this raised accuracy on the
+      affected sections on Claude Sonnet 5 and 5.5, while a much larger limit lost
+      documents to the Lambda time limit. A list can name the field that identifies a
+      row (x-aws-idp-row-key), so rows several shards extracted for one record are
+      merged. The opt-in correction pass (extraction.agentic.correction_pass.enabled,
+      off by default) has one more agent read a sharded section's whole text and fill
+      or correct the merged result; a prototype on two runs of that sample with Claude
+      Sonnet 5.5 raised mean cell accuracy on its 24 multi-shard documents by 12.6 and
+      19.1 points, for 42 to 53% more Bedrock cost and a median of about 75 seconds
+      more per document, measured on one model only.
     evidence:
       - docs/extraction-and-confidence.md#1-extraction-configuration
+      - docs/extraction-and-confidence.md#scalable-extraction-for-large-documents-sharding
       - docs/extraction-scaling-guide.md#advanced-mode-limits-are-cost-and-downstream-steps-not-completeness
       - lib/idp_common_pkg/idp_common/extraction/README.md
     status: preview
     modes: [pipeline]
-    configuration: [extraction.mode, extraction.agentic.table_parsing.enabled]
+    configuration:
+      - extraction.mode
+      - extraction.agentic.table_parsing.enabled
+      - extraction.agentic.single_agent_token_limit
+      - extraction.agentic.correction_pass.enabled
     related:
       - limitation:simple-extraction-row-limit
       - limitation:simple-extraction-page-limit
@@ -187,7 +230,7 @@ capabilities:
       cost about 42% more at the default model in advanced mode; only off saved money.
       With the default Nova Lite confidence model, 0 of 119,937 confidence values on
       that grid scored below 0.9, including wrong values, so a threshold around 0.8
-      rarely routes a document to review. In BDA mode field confidence comes from BDA's
+      rarely routes a document to review. In Blueprint mode field confidence comes from BDA's
       own output, with the configured thresholds applied, and these settings do not
       apply.
     evidence:
@@ -318,11 +361,23 @@ capabilities:
       hold a failed extraction, a confidence alert and a missing required field in the
       Default queue, and an Admin can add routing rules on document values, classes and
       policy rule results that send a document to another queue with a reason for the
-      reviewer. A reviewer completes the review, rejects the document or sends it back
-      for reprocessing. A newly created stack turns hitl.enabled on in the profiles it
-      creates, so unattended processing on a new stack must turn it off.
+      reviewer. A reviewer completes the review, reroutes the document to another
+      queue or team, rejects it, releases it or sends it back for reprocessing, and
+      every review ends with a review result and a reason from the queue's lists, which
+      routing rules can test on the next run. A queue can carry a versioned
+      questionnaire whose answers are saved as the item's result and reach later
+      pipeline hooks and review/status.json. Each document keeps a durable History of
+      its uploads, runs, reviews and field edits. A document's review status, review
+      drafts and a workflow case's review result are served only to Admins, Reviewers
+      and Annotators. A newly created stack turns
+      hitl.enabled on in the profiles it creates, so unattended processing on a new
+      stack must turn it off.
     evidence:
+      - docs/rbac.md
       - docs/human-review.md
+      - docs/human-review.md#review-history
+      - docs/review-queues.md#review-results
+      - docs/review-queues.md#questionnaires
       - docs/review-queues.md#overview
       - docs/review-queues.md#limits-and-behaviour-to-know
       - docs/review-routing.md
@@ -345,12 +400,16 @@ capabilities:
       embeds a folder of mixed documents (default embedding model Cohere Embed v4,
       us.cohere.embed-v4:0), clusters them and drafts one class per
       cluster, filtering clusters smaller than discovery.multi_document.min_cluster_size
-      (2 by default) as noise. In BDA mode the
+      (2 by default) as noise. In Blueprint mode the
       result can also create BDA blueprints. It accepts PDF and image files only (.pdf,
-      .png, .jpg, .jpeg, .tiff, .tif, and .webp for collection discovery).
+      .png, .jpg, .jpeg, .tiff, .tif, and .webp for collection discovery). Every
+      discovery input is read only by the user who uploaded it, so a script must upload
+      documents through the discovery API before analysing them, and an Author sees and
+      deletes only the discovery jobs they started.
     evidence:
       - docs/discovery.md
       - docs/discovery.md#multi-document-collection-discovery
+      - docs/rbac.md#known-limitations
       - src/ui/src/components/common/constants.ts
     modes: [bda, pipeline]
     configuration: [discovery.without_ground_truth.model_id, discovery.multi_document]
@@ -390,9 +449,16 @@ capabilities:
       profiles stay as their owners saved them. Profiles are also the access-control
       unit: a user's scope limits them to documents processed under the matching
       profiles. Profiles are managed in the web UI, the CLI and the SDK, without
-      redeploying.
+      redeploying. An Admin may create any profile; an Author only under a name their
+      own scope already covers (any new name with no scope, except under Strict tenant
+      isolation or external tenant grants; a matching name with a pattern scope; none
+      with exact names only). Settings that decide review routing,
+      hooks, malware-scan policy, value protection and the functions a step invokes
+      are Admin-only, and an Author's save that changes one is refused.
     evidence:
       - docs/configuration-profiles.md#overview
+      - docs/configuration-profiles.md#who-can-create-a-profile
+      - docs/rbac.md#routing-rules-and-other-admin-only-settings
       - docs/configuration.md
       - docs/rbac.md
     related:
@@ -408,6 +474,8 @@ capabilities:
       compared, restored and pinned for a test run, and each document records the
       revision it ran under. The last 20 revisions per profile are kept, plus the
       current, labelled and test-pinned ones; the cap is not an operator setting.
+      An Author can label an unlabelled revision, but only an Admin can clear or
+      replace a label, or label a revision of default or a stack-managed profile.
       Revision bodies expire with the configuration bucket's retention, 365 days by
       default, so a revision needed for longer should be downloaded. The former name
       of profiles was configuration versions, and API field names still use it.
@@ -415,6 +483,7 @@ capabilities:
       - docs/configuration-profiles.md#revision-history
       - docs/configuration-profiles.md#retention
       - docs/configuration-versions.md
+      - docs/rbac.md#profiles-only-an-admin-writes
     related:
       - capability:configuration-profiles
       - capability:test-studio
@@ -429,7 +498,7 @@ capabilities:
       packets, W-2 forms, a passport application, a healthcare multi-section package,
       rule validation of a bank statement, OCR and classification benchmarks and a
       GovCloud variant. Every preset resolves to pipeline mode; each says to set
-      use_bda true for BDA mode, and there is no BDA-specific preset.
+      use_aws_blueprints true for Blueprint mode, and there is no Blueprint-mode-specific preset.
     evidence:
       - config_library/README.md
       - config_library/unified/README.md
@@ -461,14 +530,26 @@ capabilities:
       evaluation, and the workflow's execution flow. It also edits configuration
       profiles and the document schema, previews the prompts a step will send, holds
       review queues, an Inbox, document analytics, knowledge-base query and chat. Its
-      language menu switches between English and French (Canada); every catalog entry
-      is translated, but text not yet in the catalog, mostly on admin, configuration,
-      Capacity Planning and Test Studio screens, stays English. It is
+      language menu offers English, French (Canada) and, from 0.7.1, Korean. French
+      (Canada) and Korean each translate every catalog entry, and in every language
+      text not yet in the catalog, mostly on admin, configuration and
+      Test Studio screens, stays English, as do exports and document data. It is
       served through CloudFront by default or through API Gateway for VPC-only hosting,
-      and a headless deployment omits it.
+      and a headless deployment omits it. The same bundle, built once when the release
+      is published, serves both hosting modes, ships the Monaco code editor itself
+      under a content security policy that allows scripts and stylesheets from its own
+      origin only, and reads the stack's settings from runtime-config.json at load
+      time; chat.enabled false in a profile turns the document chat panel off.
+      Admin-only configuration settings are shown read-only to other roles.
     evidence:
       - docs/web-ui.md#features
+      - docs/web-ui.md#runtime-configuration-runtime-configjson
+      - docs/web-ui.md#turning-chat-off
       - docs/web-ui.md#interface-language
+      - src/ui/src/i18n/README.md
+      - CHANGELOG.md
+      - docs/deployment-private-network.md#monaco-editor-served-with-the-web-ui
+      - docs/rbac.md#routing-rules-and-other-admin-only-settings
       - docs/apigateway-hosting.md
       - docs/rbac.md
     related:
@@ -483,14 +564,29 @@ capabilities:
     description: >-
       Test Studio in the web UI manages test sets (documents with ground truth), runs
       them under a chosen configuration profile or revision, and compares runs. A
-      deployment pre-loads four public benchmark test sets (RealKIE-FCC-Verified, 75
-      invoices; OmniAI-OCR-Benchmark, 293 images; DocSplit-Poly-Seq, 500 packets;
-      Fake-W2-Tax-Forms, 2,000 W-2 images), each with a managed configuration profile.
+      deployment pre-loads public benchmark test sets, each with a managed
+      configuration profile and its own true/false stack parameter: four by default
+      (RealKIE-FCC-Verified, 75 invoices; OmniAI-OCR-Benchmark, 293 images;
+      DocSplit-Poly-Seq, 500 packets; Fake-W2-Tax-Forms, 2,000 W-2 images), and
+      ExtractBench Pro (100 documents, plus a 26-document stratified sample) when
+      EnableTestSetExtractBenchPro is true.
       With the Test Set Generator extension installed it can also generate labelled
-      synthetic test sets.
+      synthetic test sets. Adding a zip to an existing test set skips the documents
+      the set already holds; a document is replaced by removing it and adding it
+      again. A run can be pinned to a published version of the labels, from the run
+      form or with idp-cli process --test-set-version (test_set_version in the SDK),
+      so runs stay comparable after labels change. Annotators can add and remove list
+      items and add fields the extraction left out, within the class schema's list
+      sizes, and the server refuses labels that newly break the schema's list sizes or
+      required fields.
     evidence:
       - docs/test-studio.md
       - docs/test-studio.md#pre-deployed-test-sets
+      - docs/test-studio.md#choosing-which-test-sets-a-stack-deploys
+      - docs/test-studio.md#adding-documents-to-existing-test-sets
+      - docs/test-studio.md#run-pinning
+      - docs/test-studio.md#adding-and-removing-list-items-and-fields
+      - docs/measure-tune-remeasure.md
       - docs/creating-custom-test-sets.md
     tags: [preset:realkie-fcc-verified, preset:ocr-benchmark, preset:docsplit, preset:fake-w2]
     related:
@@ -506,7 +602,7 @@ capabilities:
       and requests-per-minute quotas and the processing time a planned volume and
       schedule need, from the token usage of documents already processed under a
       configuration profile. Its arithmetic assumes pipeline mode; for a profile with
-      use_bda true it shows that BDA mode is not supported and disables the
+      use_aws_blueprints true it shows that Blueprint mode is not supported and disables the
       calculation. Real processed documents are needed for meaningful numbers.
     evidence:
       - docs/capacity-planning.md
@@ -528,10 +624,18 @@ capabilities:
       conversation and stores conversations in the customer's account. The Code
       Intelligence agent uses a third-party service and is opt-in; the default model
       is Claude Haiku 4.5. Chat with Document, a separate feature configured under
-      chat, answers questions about one document.
+      chat, answers questions about one document. With the web UI in French (Canada)
+      or Korean, Quick Start, Agent Chat, the document chat, the Analytics agent and
+      the Error Analyzer answer in that language, while the queries they run, the
+      values they return and the Code Intelligence and external MCP agents stay as
+      they are. The Analytics agent's Python runs in a Code Interpreter session with
+      processes, network access and native code refused and only listed analysis
+      modules allowed, and its code does not run if that guard cannot be installed.
     evidence:
       - docs/agent-companion-chat.md
       - docs/agent-companion-chat.md#code-intelligence-and-third-party-services
+      - docs/agent-analysis.md#in-french-canada-or-korean
+      - docs/agent-analysis.md#what-the-agents-code-can-do-in-a-session
       - docs/code-intelligence.md
       - docs/custom-MCP-agent.md
     configuration: [agents.chat_companion.model_id]
@@ -593,15 +697,26 @@ capabilities:
     title: Command-line interface
     description: >-
       idp-cli deploys, updates and deletes stacks (CloudFormation, headless, GovCloud
-      and the experimental Terraform path), processes batches of documents from a
+      and the experimental Terraform path), checks an upgrade before it is submitted
+      (upgrade check) and re-applies extensions after a host update, publishes the
+      templates, images and web UI from source, processes batches of documents from a
       directory or a CSV or JSON manifest with live progress, downloads results,
       manages configuration profiles and baselines, runs evaluations, Test Studio
-      comparisons, discovery, tenancy checks, load tests and Agent Companion Chat. It
+      comparisons, discovery, tenancy checks, load tests and Agent Companion Chat.
+      idp-cli upgrade check --terraform-dir checks a Terraform upgrade without applying
+      it (through idp-cli deploy --terraform --terraform-plan-only). For a deployment
+      that publishes its values in Parameter Store, the processing, status, results,
+      configuration, Test Studio, review, chat and tenancy commands find it there with
+      no CloudFormation permission, while deploy, delete, upgrade and the MCP commands
+      still need CloudFormation. It
       is installed from the repository checkout, not from PyPI, because its package
       names on PyPI belong to unrelated parties.
     evidence:
       - docs/idp-cli.md
+      - docs/idp-cli.md#how-idp-cli-finds-a-deployment
+      - docs/terraform.md#checking-an-upgrade-before-it-runs
       - lib/idp_cli_pkg/idp_cli/cli.py
+      - lib/idp_cli_pkg/idp_cli/upgrade.py
       - docs/dependency-confusion.md
     related:
       - capability:idp-sdk
@@ -653,10 +768,15 @@ capabilities:
       and page usage per step) and the extracted section data as Parquet in S3,
       catalogued as AWS Glue tables and queryable with Amazon Athena. Section tables
       are created per document class automatically, and scheduled rollup tables answer
-      cost and volume questions over wide time ranges. The analytics agent and the MCP
-      search tool query the same data.
+      cost and volume questions over wide time ranges. A class whose name holds one of
+      the characters / \ : * ? " < > | or ~, or whose table name another class already
+      uses, gets a table of its own with a 12-hex-digit suffix. Deleting a Test Studio
+      run deletes its rows. The analytics agent and the MCP search tool query the same
+      data.
     evidence:
       - docs/reporting-database.md
+      - docs/reporting-database.md#object-and-table-names
+      - docs/test-studio.md#deleting-test-runs
       - docs/reporting-sql-layer.md
     related:
       - capability:cost-reporting
@@ -713,7 +833,7 @@ capabilities:
       A class can carry example documents (text, page images, expected attributes)
       that are inserted into the classification and extraction prompts, and the
       prompts can mark cache points so the examples are served from Bedrock prompt
-      caching. It applies to pipeline mode only; BDA mode ignores examples without an
+      caching. It applies to pipeline mode only; Blueprint mode ignores examples without an
       error. The docs state that the size of the accuracy effect has not been measured
       in the repository's benchmarks and advise an A/B test on the customer's own
       documents.
@@ -738,7 +858,7 @@ capabilities:
       the file extension, with a content check for files without a known one. The web
       UI upload picker offers PDF, PNG, JPG, JPEG, TIFF, TIF, XLSX, XLS, CSV, DOCX and
       TXT; GIF, BMP and WebP reach the pipeline through the input bucket, CLI or SDK.
-      Legacy .doc fails the document with an error asking for .docx, and BDA mode
+      Legacy .doc fails the document with an error asking for .docx, and Blueprint mode
       passes the original file to Bedrock Data Automation, whose accepted formats this
       repository does not document.
     evidence:
@@ -779,7 +899,8 @@ capabilities:
       models can be used too, and any other endpoint is reached through a Lambda hook
       that speaks the Converse API. Each selectable model is listed in this item's model tags. The shipped defaults are
       Amazon Nova 2 Lite for classification, Claude Sonnet 5 for extraction, Amazon Nova
-      Lite for confidence and Claude Sonnet 5 (1M context) for summarization; model
+      Lite for confidence and Claude Sonnet 5 in its 1M-token context variant (base
+      model anthropic.claude-sonnet-5, profile suffix :1m) for summarization; model
       availability differs by Region, with EU and Canada mappings documented.
     evidence:
       - docs/configuration.md
@@ -808,10 +929,12 @@ capabilities:
       - "model:anthropic.claude-opus-4-8"
       - "model:anthropic.claude-opus-5"
       - "model:anthropic.claude-opus-5-5"
+      - "model:anthropic.claude-opus-5-6"
       - "model:anthropic.claude-sonnet-4-5-20250929-v1:0"
       - "model:anthropic.claude-sonnet-4-6"
       - "model:anthropic.claude-sonnet-5"
       - "model:anthropic.claude-sonnet-5-5"
+      - "model:anthropic.claude-sonnet-5-6"
       - "model:cohere.embed-english-v3"
       - "model:cohere.embed-multilingual-v3"
       - "model:google.gemma-3-27b-it"
@@ -843,14 +966,44 @@ capabilities:
       the DocumentKnowledgeBase stack parameter, on (Create) by default, needs access
       to the embedding model (default Titan Text Embeddings V2) and is removed in
       headless deployments; the private-network runbook requires DocumentKnowledgeBase
-      DISABLED.
+      DISABLED. For a user limited to some configuration profiles, an answer citing a
+      document outside that scope is withheld; the check reads the citations, so a
+      passage the model used without citing it is not seen.
     evidence:
       - docs/knowledge-base.md
       - docs/knowledge-base.md#configuration
+      - docs/rbac.md#scope-enforcement-points
       - template.yaml
     related:
       - deployment:headless
       - deployment:private-network
+
+  - id: section-search
+    title: Section search by what the pages show (Analytics agent)
+    description: >-
+      With stack parameter SectionVectorSearch set to ENABLED and
+      classification.section_vectors.enabled on a configuration profile, classification
+      embeds each section's first page images (one page by default) with Cohere Embed
+      v4 and stores the vector in an Amazon S3 Vectors index of the stack's own,
+      encrypted with the stack's key. The Analytics agent can then find sections by
+      what their pages show, limited to the documents the signed-in user may read.
+      Vectors are replaced on reprocessing and removed when the document is deleted or
+      expires, and only documents processed after the profile setting is turned on are
+      stored. It is off by default, works in Pipeline mode only, and the GovCloud and
+      headless templates leave it out.
+    evidence:
+      - docs/section-search.md
+      - docs/section-search.md#who-sees-what
+      - docs/section-search.md#deletion-and-expiry
+      - docs/section-search.md#limits
+    since: 0.7.1
+    modes: [pipeline]
+    configuration: [classification.section_vectors.enabled]
+    related:
+      - capability:agent-companion-chat
+      - capability:classification
+      - deployment:headless
+      - deployment:govcloud
 
   - id: language-support
     title: Documents in languages other than English
@@ -959,14 +1112,55 @@ capabilities:
     description: >-
       Key-value identifiers such as an account id or claim number can be attached to
       a document at upload, as S3 object metadata, a JSON sidecar, idp-cli process
-      --attribute, the SDK or a manifest column. They are stored with the document,
-      returned unchanged with its results and status, and kept through reprocessing.
-      Keys, value types, count and size are bounded, and attributes are never used in
-      prompts or paths or logged. An uploaded object whose key ends in
-      .idp-attributes.json is treated as a sidecar and not processed.
+      --attribute, the SDK, a manifest column, the web UI's Upload Documents page, the
+      upload API or the MCP process tool. They are stored with the document, returned
+      unchanged with its results and status, and kept through reprocessing. Keys,
+      value types, count and size are bounded, and attribute values are never used in
+      paths or logged. Attributes reach a model only for the keys a profile lists in
+      classification.prompt_attributes or extraction.prompt_attributes (none by
+      default), marked as data. An Admin can index chosen keys (none by default) so
+      documents are looked up by an attribute value from the API, SDK, CLI, MCP and
+      the Documents list, within the caller's configuration scope, and can map an
+      attribute value to the configuration profile a document is processed under.
+      An uploaded object whose key ends in .idp-attributes.json is treated as a
+      sidecar and not processed. A sidecar written by the upload API is signed into
+      that upload, and intake uses it only if it still matches.
     evidence:
       - docs/document-attributes.md
+      - docs/document-attributes.md#including-attributes-in-prompts
+      - docs/document-attributes.md#looking-documents-up-by-attribute
+      - docs/configuration-profiles.md#attribute-mappings-assigning-a-profile-by-a-document-attribute
+    configuration: [classification.prompt_attributes, extraction.prompt_attributes]
     related:
       - capability:idp-cli
       - capability:idp-sdk
       - extension:downstream-integration
+
+  - id: workflows
+    title: Policy-derived case workflows over documents, DMN decisions and people
+    description: >-
+      Off by default (stack parameter EnableWorkflows, default false). When enabled,
+      a workflows stack runs a case through an approved workflow revision compiled to
+      a Step Functions state machine: steps process a document under a configuration
+      profile, wait for a correlated document, evaluate DMN decisions on an Apache KIE
+      engine with exact decimal arithmetic and a decision trace, look up policies,
+      running totals and JSON records in S3, ask a person through a review-queue item,
+      call one configured Bedrock model, send a message to an SQS queue the revision
+      binds, and reach a verdict. Revisions are compiled, can be calibrated against
+      cases with expected outcomes in isolation from live data, and are then
+      activated. The Workflow API is served on the stack's REST API and on a
+      SigV4-only API for registered services, and workflows publish CloudWatch
+      metrics in the IDP/Workflows namespace that carry no case data. DMN models that
+      name code are refused.
+    evidence:
+      - docs/workflows-design.md
+      - docs/workflows-api.md
+      - docs/workflows-api.md#metrics
+      - docs/review-queues.md#review-items-for-workflow-cases
+      - nested/workflows/template.yaml
+    status: preview
+    since: 0.6.17
+    related:
+      - capability:hitl-review-queues
+      - capability:rule-validation
+      - extension:feature-platform-extension

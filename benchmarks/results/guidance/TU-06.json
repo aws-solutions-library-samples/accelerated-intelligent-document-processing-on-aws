@@ -1,0 +1,1004 @@
+{
+  "release": "0.7.1.dev1-a78e7ec",
+  "measured": "December 2026",
+  "region": "us-west-2",
+  "source": "Test Studio runs RealKIE-FCC-Verified-20261224-075851, RealKIE-FCC-Verified-20261224-080127, RealKIE-FCC-Verified-20261224-080351, Fake-W2-Tax-Forms-20261224-080626, Fake-W2-Tax-Forms-20261224-080759, Fake-W2-Tax-Forms-20261224-080922, DocSplit-Poly-Seq-20261224-081056, DocSplit-Poly-Seq-20261224-081312, DocSplit-Poly-Seq-20261224-081528",
+  "verdict": "With the baseline setup and 20 documents sent at once to a stack doing nothing else, a RealKIE invoice (4 pages on average) took 27 seconds at the median and 59 seconds at the 95th percentile, a W-2 form 25 and 28 seconds, and a DocSplit packet (15 pages on average) 52 and 66 seconds. Those runs processed about 49 pages per minute of invoices, 25 of W-2 forms and 229 of packets. The times end where Test Studio's evaluation starts. A run's throughput depends on how quickly its 20 documents were started as well as on how long each took, so it is not the stack's capacity: a larger batch is limited by the stack's concurrency limit (100 workflows by default; these runs used 20) and by the account's Bedrock and Textract quotas. Time it on your own documents and volumes.",
+  "finding": {
+    "release": "0.7.1.dev1-a78e7ec",
+    "measured": "December 2026",
+    "data": "sha256:8212c05b11d4"
+  },
+  "cells": {
+    "realkie|Baseline setup|weighted_accuracy": {
+      "mean": 0.789208,
+      "se": 0.034641
+    },
+    "realkie|Baseline setup|extraction_tokens": {
+      "mean": 6785.563786,
+      "se": 10.053518
+    },
+    "realkie|Baseline setup|scoring_tokens": {
+      "mean": 9693.246914,
+      "se": 218.994225
+    },
+    "realkie|Baseline setup|total_tokens": {
+      "mean": 16478.8107,
+      "se": 225.021285
+    },
+    "realkie|Baseline setup|median_seconds": {
+      "mean": 31.618687,
+      "se": 4.363317
+    },
+    "realkie|Baseline setup|p50_seconds": {
+      "mean": 27.435,
+      "se": 3.02918
+    },
+    "realkie|Baseline setup|p95_seconds": {
+      "mean": 58.5034,
+      "se": 4.120127
+    },
+    "realkie|Baseline setup|docs_per_minute": {
+      "mean": 12.054998,
+      "se": 0.55267
+    },
+    "realkie|Baseline setup|pages_per_minute": {
+      "mean": 48.822744,
+      "se": 2.238312
+    },
+    "realkie|Baseline setup|list_recall": {
+      "mean": 0.249077,
+      "se": 0.006652
+    },
+    "realkie|Baseline setup|list_precision": {
+      "mean": 0.25917,
+      "se": 0.003513
+    },
+    "realkie|Baseline setup|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "realkie|Baseline setup|auroc": {
+      "mean": 0.867857,
+      "se": 0.019814
+    },
+    "realkie|Baseline setup|calibration_error": {
+      "mean": 0.162315,
+      "se": 0.003802
+    },
+    "realkie|Baseline setup|errors_caught_30": {
+      "mean": 0.771425,
+      "se": 0.052843
+    },
+    "realkie|Baseline setup|errors_caught_30_random": {
+      "mean": 0.298119,
+      "se": 5.6e-05
+    },
+    "realkie|Baseline setup|ecarb_30": {
+      "mean": 2.587625,
+      "se": 0.177075
+    },
+    "realkie|Baseline setup|page_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie|Baseline setup|section_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie|Baseline setup|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie|Baseline setup|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie|Baseline setup|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie|Baseline setup|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "realkie|Baseline setup|extraction_cost_per_1000_docs": {
+      "mean": 3.279324,
+      "se": 0.024194
+    },
+    "fake_w2|Baseline setup|weighted_accuracy": {
+      "mean": 0.996275,
+      "se": 0.001684
+    },
+    "fake_w2|Baseline setup|extraction_tokens": {
+      "mean": 7428.466667,
+      "se": 18.516982
+    },
+    "fake_w2|Baseline setup|scoring_tokens": {
+      "mean": 10648.816667,
+      "se": 22.681313
+    },
+    "fake_w2|Baseline setup|total_tokens": {
+      "mean": 18077.283333,
+      "se": 32.827356
+    },
+    "fake_w2|Baseline setup|median_seconds": {
+      "mean": 27.970113,
+      "se": 0.052507
+    },
+    "fake_w2|Baseline setup|p50_seconds": {
+      "mean": 25.0635,
+      "se": 0.217098
+    },
+    "fake_w2|Baseline setup|p95_seconds": {
+      "mean": 27.9793,
+      "se": 0.296237
+    },
+    "fake_w2|Baseline setup|docs_per_minute": {
+      "mean": 24.940491,
+      "se": 1.178609
+    },
+    "fake_w2|Baseline setup|pages_per_minute": {
+      "mean": 24.940491,
+      "se": 1.178609
+    },
+    "fake_w2|Baseline setup|all_fields_right": {
+      "mean": 0.783333,
+      "se": 0.044096
+    },
+    "fake_w2|Baseline setup|auroc": {
+      "mean": 0.999124,
+      "se": 0.000441
+    },
+    "fake_w2|Baseline setup|calibration_error": {
+      "mean": 0.047369,
+      "se": 0.000371
+    },
+    "fake_w2|Baseline setup|errors_caught_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "fake_w2|Baseline setup|errors_caught_30_random": {
+      "mean": 0.299753,
+      "se": 0.000123
+    },
+    "fake_w2|Baseline setup|ecarb_30": {
+      "mean": 3.336077,
+      "se": 0.001372
+    },
+    "fake_w2|Baseline setup|page_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "fake_w2|Baseline setup|section_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "fake_w2|Baseline setup|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "fake_w2|Baseline setup|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "fake_w2|Baseline setup|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "fake_w2|Baseline setup|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "fake_w2|Baseline setup|extraction_cost_per_1000_docs": {
+      "mean": 1.401827,
+      "se": 0.016782
+    },
+    "docsplit|Baseline setup|weighted_accuracy": {
+      "mean": 0.321972,
+      "se": 0.028159
+    },
+    "docsplit|Baseline setup|classification_tokens": {
+      "mean": 5946.904922,
+      "se": 5.561413
+    },
+    "docsplit|Baseline setup|extraction_tokens": {
+      "mean": 6851.099553,
+      "se": 25.007046
+    },
+    "docsplit|Baseline setup|scoring_tokens": {
+      "mean": 8030.267338,
+      "se": 32.573193
+    },
+    "docsplit|Baseline setup|total_tokens": {
+      "mean": 20828.271812,
+      "se": 56.416411
+    },
+    "docsplit|Baseline setup|median_seconds": {
+      "mean": 55.13796,
+      "se": 4.183543
+    },
+    "docsplit|Baseline setup|p50_seconds": {
+      "mean": 51.784667,
+      "se": 4.433738
+    },
+    "docsplit|Baseline setup|p95_seconds": {
+      "mean": 65.521,
+      "se": 4.032413
+    },
+    "docsplit|Baseline setup|docs_per_minute": {
+      "mean": 15.369201,
+      "se": 0.382545
+    },
+    "docsplit|Baseline setup|pages_per_minute": {
+      "mean": 229.001099,
+      "se": 5.699921
+    },
+    "docsplit|Baseline setup|list_precision": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Baseline setup|all_fields_right": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "docsplit|Baseline setup|calibration_error": {
+      "mean": 0.880017,
+      "se": 0.000494
+    },
+    "docsplit|Baseline setup|errors_caught_30": {
+      "mean": 0.298665,
+      "se": 0.000381
+    },
+    "docsplit|Baseline setup|errors_caught_30_random": {
+      "mean": 0.298665,
+      "se": 0.000381
+    },
+    "docsplit|Baseline setup|ecarb_30": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "docsplit|Baseline setup|page_accuracy": {
+      "mean": 0.900447,
+      "se": 0.011017
+    },
+    "docsplit|Baseline setup|section_accuracy": {
+      "mean": 0.796296,
+      "se": 0.02963
+    },
+    "docsplit|Baseline setup|grouping_score": {
+      "mean": 0.908746,
+      "se": 0.0061
+    },
+    "docsplit|Baseline setup|boundary_accuracy": {
+      "mean": 0.824403,
+      "se": 0.019481
+    },
+    "docsplit|Baseline setup|label_accuracy": {
+      "mean": 0.934666,
+      "se": 0.022095
+    },
+    "docsplit|Baseline setup|classification_cost_per_1000_docs": {
+      "mean": 31.581914,
+      "se": 0.161327
+    },
+    "docsplit|Baseline setup|extraction_cost_per_1000_docs": {
+      "mean": 11.445674,
+      "se": 0.063697
+    }
+  },
+  "sample": {
+    "realkie|Baseline setup": {
+      "docs": [
+        20,
+        20,
+        20
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "fake_w2|Baseline setup": {
+      "docs": [
+        20,
+        20,
+        20
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "docsplit|Baseline setup": {
+      "docs": [
+        20,
+        20,
+        20
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    }
+  },
+  "models": {
+    "realkie|Baseline setup": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, holistic (no calls billed)",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "fake_w2|Baseline setup": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, holistic (no calls billed)",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "docsplit|Baseline setup": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, holistic",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Classification": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    }
+  },
+  "usage": {
+    "realkie|Baseline setup": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5462.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 30014.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25351.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5165.55,
+        "textract/analyze_document-Layout|pages": 4.05
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5649.35,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 29827.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25329.95,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4865.0,
+        "textract/analyze_document-Layout|pages": 4.05
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 8243.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 29550.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25389.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5368.8,
+        "textract/analyze_document-Layout|pages": 4.05
+      }
+    ],
+    "fake_w2|Baseline setup": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 3659.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4750.15,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4671.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4932.05,
+        "textract/analyze_document-Layout|pages": 1.0
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 3599.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4809.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4671.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5039.95,
+        "textract/analyze_document-Layout|pages": 1.0
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 3708.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4701.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4671.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5017.25,
+        "textract/analyze_document-Layout|pages": 1.0
+      }
+    ],
+    "docsplit|Baseline setup": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 16898.15,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 105344.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 175579.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11434.15,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 17593.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 105344.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 175722.55,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11111.4,
+        "textract/analyze_document-Layout|pages": 14.9
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 17894.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 105749.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 176279.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12071.5,
+        "textract/analyze_document-Layout|pages": 14.9
+      }
+    ]
+  },
+  "cost_basis": {
+    "realkie|Baseline setup": {
+      "mode": "cache-isolated"
+    },
+    "fake_w2|Baseline setup": {
+      "mode": "cache-isolated"
+    },
+    "docsplit|Baseline setup": {
+      "mode": "cache-isolated"
+    }
+  },
+  "long_context": {
+    "realkie|Baseline setup": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 60,
+      "long_documents": 0,
+      "requests": 127,
+      "long_requests": 0,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 60,
+          "long_documents": 0,
+          "requests": 67,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 60,
+          "long_documents": 0,
+          "requests": 60,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "fake_w2|Baseline setup": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 60,
+      "long_documents": 0,
+      "requests": 120,
+      "long_requests": 0,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 60,
+          "long_documents": 0,
+          "requests": 60,
+          "long_requests": 0,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 60,
+          "long_documents": 0,
+          "requests": 60,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "docsplit|Baseline setup": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 60,
+      "long_documents": 25,
+      "requests": 778,
+      "long_requests": 25,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 60,
+          "long_documents": 1,
+          "requests": 359,
+          "long_requests": 1,
+          "unsized_documents": 0
+        },
+        "Classification": {
+          "documents": 60,
+          "long_documents": 24,
+          "requests": 60,
+          "long_requests": 24,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 60,
+          "long_documents": 0,
+          "requests": 359,
+          "long_requests": 0,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.02151715,
+        0.02114194,
+        0.02417125
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "per_doc": {
+    "realkie|Baseline setup": {
+      "033f718b16cb597c065930410752c294.pdf": {
+        "list_score": 0.8,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978723,
+        "cost": 0.014603
+      },
+      "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
+        "list_score": 0.266667,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.687943,
+        "cost": 0.007021
+      },
+      "08e2649c3291ee569a116260d46e9866.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.006641
+      },
+      "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
+        "list_score": 0.584742,
+        "list_rows": 57,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.866306,
+        "cost": 0.027987
+      },
+      "1220d048d2a75d910c52e7f290e32ca0.pdf": {
+        "list_score": 0.289518,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.477608,
+        "cost": 0.031367
+      },
+      "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
+        "list_score": 0.469412,
+        "list_rows": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.922278,
+        "cost": 0.070358
+      },
+      "1b238269de30dec67297e7ad8630116e.pdf": {
+        "list_score": 0.666667,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.916869,
+        "cost": 0.007369
+      },
+      "1b26192b674944e82347df9cfa3288ff.pdf": {
+        "list_score": 0.015,
+        "list_rows": 80,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.824291,
+        "cost": 0.057572
+      },
+      "21762bcc61029b7a5020647d7ced6aa5.pdf": {
+        "list_score": 0.8,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.519307,
+        "cost": 0.044872
+      },
+      "26372a567adab41e404cab267067d73f.pdf": {
+        "list_score": 0.8,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978723,
+        "cost": 0.007679
+      },
+      "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
+        "list_score": 0.4,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.843972,
+        "cost": 0.031676
+      },
+      "33fe0051cbf2e777e47a1e717091c61f.pdf": {
+        "list_score": 0.25,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.678866,
+        "cost": 0.052245
+      },
+      "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
+        "list_score": 0.797436,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.552919,
+        "cost": 0.007467
+      },
+      "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
+        "list_score": 0.577056,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.791885,
+        "cost": 0.034295
+      },
+      "3b9f33e058641d47cf2ebe76b9382648.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.006735
+      },
+      "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
+        "list_score": 0.618124,
+        "list_rows": 17,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.888453,
+        "cost": 0.021768
+      },
+      "3dabc131205d3a2c74a73eb545494d3f.pdf": {
+        "list_score": 0.8272,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.981617,
+        "cost": 0.012887
+      },
+      "4d96667dff249bbfb513294f95313b71.pdf": {
+        "list_score": 0.005797,
+        "list_rows": 69,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.894234,
+        "cost": 0.029655
+      },
+      "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
+        "list_score": 0.555556,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.739953,
+        "cost": 0.007045
+      },
+      "536c5c90c803552970cad769b6caef45.pdf": {
+        "list_score": 0.600595,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.878515,
+        "cost": 0.040369
+      }
+    },
+    "fake_w2|Baseline setup": {
+      "w2_test_0000.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.991087,
+        "cost": 0.008135
+      },
+      "w2_test_0001.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.008285
+      },
+      "w2_test_0002.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.984848,
+        "cost": 0.008054
+      },
+      "w2_test_0003.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007926
+      },
+      "w2_test_0004.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007933
+      },
+      "w2_test_0005.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.997869,
+        "cost": 0.008125
+      },
+      "w2_test_0006.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007951
+      },
+      "w2_test_0007.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.008011
+      },
+      "w2_test_0008.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007882
+      },
+      "w2_test_0009.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.008132
+      },
+      "w2_test_0010.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.997159,
+        "cost": 0.007811
+      },
+      "w2_test_0011.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.977273,
+        "cost": 0.008048
+      },
+      "w2_test_0012.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007988
+      },
+      "w2_test_0013.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007737
+      },
+      "w2_test_0014.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.00766
+      },
+      "w2_test_0015.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007689
+      },
+      "w2_test_0016.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007933
+      },
+      "w2_test_0017.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007852
+      },
+      "w2_test_0018.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.977273,
+        "cost": 0.008048
+      },
+      "w2_test_0019.jpg": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.007915
+      }
+    },
+    "docsplit|Baseline setup": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.8333,
+        "label_accuracy": 0.866667,
+        "weighted_accuracy": 0.425253,
+        "cost": 0.192267
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.09375,
+        "cost": 0.067591
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 0.916667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.425121,
+        "cost": 0.093791
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.75,
+        "weighted_accuracy": 0.348148,
+        "cost": 0.060566
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.347222,
+        "cost": 0.03657
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.533333,
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.375971,
+        "cost": 0.191025
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.733333,
+        "label_accuracy": 0.916667,
+        "weighted_accuracy": 0.328042,
+        "cost": 0.094783
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.333333,
+        "label_accuracy": 0.0,
+        "weighted_accuracy": 0.505509,
+        "cost": 0.124597
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.2,
+        "cost": 0.07059
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.289474,
+        "cost": 0.104713
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.904767,
+        "label_accuracy": 0.952367,
+        "weighted_accuracy": 0.396171,
+        "cost": 0.1737
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.561404,
+        "cost": 0.179081
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.254386,
+        "cost": 0.099139
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.141684,
+        "cost": 0.185243
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.166667,
+        "cost": 0.063699
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.388128,
+        "cost": 0.175661
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.425,
+        "cost": 0.192865
+      },
+      "packet_0018.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.340426,
+        "cost": 0.084435
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.904733,
+        "weighted_accuracy": 0.288197,
+        "cost": 0.172631
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.138889,
+        "cost": 0.08232
+      }
+    }
+  },
+  "pages_per_doc": {
+    "realkie": 4.05,
+    "fake_w2": 1.0,
+    "docsplit": 14.9
+  },
+  "sections_per_doc": {
+    "realkie": 1.0,
+    "fake_w2": 1.0,
+    "docsplit": 4.5
+  }
+}

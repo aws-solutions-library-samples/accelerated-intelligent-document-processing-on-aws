@@ -25,6 +25,9 @@ import {
   Table,
 } from '@cloudscape-design/components';
 import ConfigRevisionSelector from '../common/ConfigRevisionSelector';
+import useUserRole from '../../hooks/use-user-role';
+import { mayWriteProfile } from '../discovery/writableProfiles';
+import type { ConfigVersion } from './utils/configVersionUtils';
 import type { SelectProps } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
@@ -78,6 +81,9 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
     value: ACTIVE_CONFIG,
   });
   const [versionOptions, setVersionOptions] = useState<SelectProps.Option[]>([]);
+  // The listed profiles, for whether the user may write the one selected.
+  const [profiles, setProfiles] = useState<ConfigVersion[]>([]);
+  const { isAdmin } = useUserRole();
   const [loadingVersions, setLoadingVersions] = useState(false);
   // Selection is keyed by objectKey and kept OUTSIDE the current page, so paging
   // does not silently drop what was already ticked. A Cloudscape Table only knows
@@ -154,6 +160,11 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
     try {
       const response = await client.graphql({ query: getConfigVersions });
       const versions = response.data?.getConfigVersions?.versions ?? [];
+      setProfiles(
+        versions
+          .filter((v): v is NonNullable<typeof v> => Boolean(v?.versionName))
+          .map((v) => ({ versionName: v.versionName, adminOnlyWrite: v.adminOnlyWrite })),
+      );
       setVersionOptions([
         { label: 'Active configuration', value: ACTIVE_CONFIG },
         ...versions
@@ -265,6 +276,14 @@ const GenerateDraftLabelsModal = ({ visible, testSetId, setTotalCount, onDismiss
           profileName={selectedConfigVersion}
           value={configRevision}
           onChange={setConfigRevision}
+          // Another revision of a profile the user may not write is Admin-only to
+          // run (ConfigurationManager.revision_run_refusal), so it is not offered.
+          currentOnly={
+            !mayWriteProfile(
+              profiles.find((v) => v.versionName === selectedConfigVersion),
+              isAdmin,
+            )
+          }
           description="Defaults to the profile’s current configuration. Labels record which revision drafted them, so a later save cannot change what they were drafted with."
         />
 

@@ -1,5 +1,6 @@
 ---
 title: "Review Queues"
+description: "System-wide review queues: creating queues, assigning work to Annotators, review outcomes, the review status contract"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -24,7 +25,7 @@ SPDX-License-Identifier: MIT-0
 ## Overview
 
 Review queues send documents to people before the documents finish. This is
-HITL (human-in-the-loop) review, and it works in both BDA mode and Pipeline mode.
+HITL (human-in-the-loop) review, and it works in both Blueprint mode and Pipeline mode.
 There are two kinds of queue:
 
 - **Production** queues hold processed documents that a routing rule sent to
@@ -62,6 +63,11 @@ is held. While it is on and the Default queue is off, documents keep the
 document-page review flow (see
 [When the Default queue is off](./human-review.md#when-the-default-queue-is-off)).
 
+Setting up two Production queues with a questionnaire and reasons, routing documents
+to them, and an Annotator working them (~6 minutes):
+
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
+
 ## How a document reaches a queue
 
 1. The document is processed as usual (OCR, classification, extraction,
@@ -89,7 +95,7 @@ document-page review flow (see
      `hitl.route_missing_required_fields` is on (the default). Its review reason
      reads **Missing required: <field>** (see
      [Absent values and missing required fields](./extraction-and-confidence.md#absent-values-and-missing-required-fields))
-   - in BDA mode, the matched blueprint's confidence is under
+   - in Blueprint mode, the matched blueprint's confidence is under
      `hitl.confidence_threshold`, or BDA matched a blueprint but returned no
      usable confidence for it: null, NaN, infinite, `true` or `false`, a string
      that is not a plain number (including a percentage string such as
@@ -124,7 +130,7 @@ document-page review flow (see
 | Action | Who | What happens to the document |
 |---|---|---|
 | **Process Changes** › **Complete review** | The item's holder, or an Admin | The corrections are kept and processing continues with them. The system decides where the run starts (see the table of runs below): policy rule validation runs again on the corrected values, the routing table is evaluated again, then summarization and evaluation run. The document ends `COMPLETED`, unless a routing rule sends it to a queue again (see [Reviewed documents and the placement limit](./review-routing.md#reviewed-documents-and-the-placement-limit)) |
-| **Process Changes** › **Send back** | The item's holder, or an Admin | The review is withdrawn, and its corrections and any page regrouping are discarded. The document is processed again from classification (from the beginning in BDA mode), and is routed again when that run reaches the Review Routing step, so it can return to a queue |
+| **Process Changes** › **Send back** | The item's holder, or an Admin | The review is withdrawn, and its corrections and any page regrouping are discarded. The document is processed again from classification (from the beginning in Blueprint mode), and is routed again when that run reaches the Review Routing step, so it can return to a queue |
 | **Process Changes** › **Reroute** | The item's holder, or an Admin, on a queue with reroute reasons | Completes the review like **Complete review**, with a reroute reason chosen from the queue's list. The routing table is evaluated again and can read the reroute (`review_result` and `review_reason`, see [Inputs](./review-routing.md#inputs)), so a routing rule can place the document in another queue. When no routing rule holds it, it ends `COMPLETED` like an accepted document, with the reroute's target published for downstream systems |
 | **Reject** | The item's holder, or an Admin | The document ends `REJECTED` with the machine output unchanged. A reason from the queue's reject reasons is required. Nothing runs afterwards: no summarization, no evaluation, no hook |
 | **Release** | The item's holder | The item goes back to its queue, unassigned and not finished, with a reason from the queue's release reasons |
@@ -199,7 +205,7 @@ before you confirm it:
 
 With **Send back for reprocessing** chosen, the dialog warns that the corrections
 and any page regrouping are discarded and that the document is processed again
-from classification (from the beginning in BDA mode). Every ending takes an
+from classification (from the beginning in Blueprint mode). Every ending takes an
 optional **Review note**, kept with the review result. **Complete the review**
 and **Reroute** also ask for a reason when the queue's list for them has entries;
 **Reroute** is offered only on a queue with reroute reasons, and each reroute
@@ -219,9 +225,9 @@ reprocessed the document), a send-back is refused and the dialog says so.
 | After **Complete review**, when a section has to be extracted again (Pipeline mode; see [Regrouping pages in a review](#regrouping-pages-in-a-review)) | Extraction, for those sections | Extraction and assessment of those sections, then Apply Review Changes, policy rule validation, Review Routing, summarization, evaluation |
 | After **Reject** | — | None. The document is recorded as `REJECTED` |
 | After **Skip review** or **Skip All Reviews** | Policy rule validation | Policy rule validation, Review Routing (which does not hold the document again), summarization, evaluation |
-| After **Send back** | Classification in Pipeline mode, the beginning in BDA mode. A document whose page text or images are missing starts at the beginning | That step and every step after it |
+| After **Send back** | Classification in Pipeline mode, the beginning in Blueprint mode. A document whose page text or images are missing starts at the beginning | That step and every step after it |
 
-In BDA mode a completed review always starts at Apply Review Changes: one Bedrock
+In Blueprint mode a completed review always starts at Apply Review Changes: one Bedrock
 Data Automation call produces a document's sections and values, so no section is
 extracted again on its own.
 
@@ -252,7 +258,17 @@ it was placed in the queue, and extracts again each section that needs it:
   The run extracts the section first, then sets each value you changed on the new
   result. A correction is not applied when its field is not in the new result (a
   row of a list that the new extraction does not have, for example), and a value
-  you removed is not removed from the new result.
+  you removed is not removed from the new result. The rows of a list are matched
+  by their content: a row you removed or added is not removed from or added to the
+  new result (the review record lists it under `unapplied_paths`, a removed row by
+  its position before your edit and an added row by its position in your edit),
+  and a value you changed in another row is set on that row of the new result,
+  not on whichever row now sits at its position. When the rows cannot be
+  matched that way (you removed or added rows and also changed rows next to them,
+  the list is too long to compare row by row, or you changed a row and the new
+  extraction has a different number of rows), the list's corrections
+  are set by position, and the section's review record names the list under
+  `positional_paths`.
 - **A section that was extracted again is not confirmed by a reviewer**, because
   nobody has seen its new values. It keeps the confidence alerts and missing
   required fields that your corrections did not answer, and the document does not
@@ -262,7 +278,7 @@ it was placed in the queue, and extracts again each section that needs it:
   [placement limit](./review-routing.md#reviewed-documents-and-the-placement-limit).
 - **A section you remove takes its draft with it.** The corrections saved for it
   are deleted when the page grouping is saved.
-- **In BDA mode the page grouping cannot be changed in a review.** Edit Page
+- **In Blueprint mode the page grouping cannot be changed in a review.** Edit Page
   Grouping is disabled with the reason *Page grouping cannot be changed for a
   document processed with Bedrock Data Automation (BDA). Field values can still be
   edited.*, and the server refuses the change. On an item that was sent to review
@@ -294,6 +310,15 @@ you already hold, if your scope has been narrowed since. The token that loads a
 list's next page names nothing outside your scope, and works only for you, for that
 list, for an hour: after that (or after an upgrade) the page says the rest of the list
 can no longer be loaded and offers **Load from the start**.
+
+A queue's items of the profiles your scope admits are read directly, so **Next item**
+and a queue's list find them however many items of other profiles are ahead of them.
+After an upgrade from 0.7.0 or earlier that holds only once the review-queue sweeper
+has indexed the items already waiting (it runs every five minutes, a few thousand
+items per run); until then a list for a scoped user reads a bounded number of other
+profiles' items, as before, and can come back short with more to load. After a
+rollback to an earlier release and an update forward again, the sweeper finds the
+items the earlier release wrote and indexes them in the same way.
 
 - **Queues** lists the Production and Test Studio queues you're listed on (a queue's
   **Eligible Annotators**), or, for a Reviewer, every Production queue. Open one to see its items. You can open any item
@@ -426,7 +451,7 @@ can no longer be loaded and offers **Load from the start**.
     leave as they are; a section you add, or whose pages you change, is extracted
     again when you complete the review, and your saved corrections are applied
     afterwards (see [Regrouping pages in a review](#regrouping-pages-in-a-review)).
-    In BDA mode it is disabled with the reason.
+    In Blueprint mode it is disabled with the reason.
   - **Test Studio item**: correct the labels and choose **Process Changes**, which
     saves the open section, applies every section and reprocesses the document's
     review copy. Authored ground truth has no review copy, so for it **Process Changes** only
@@ -483,7 +508,7 @@ held for review:
 
 | Warning | Shown while | What it offers |
 |---|---|---|
-| *Review Routing is off in the active configuration profile, so no document is held for review. Turn it on in the profile's Processing Settings, on the Configuration page.* | The Review Routing switch of the active configuration profile is off | A link to **Configuration** |
+| *Review Routing is off in the active configuration profile, so documents processed with that profile are not held for review. Documents of other profiles that have it on still are. Turn it on in the profile's Processing Settings, on the Configuration page.* | The Review Routing switch of the active configuration profile is off. The switch is per profile, so the queues can still be receiving documents of other profiles | A link to **Configuration** |
 | *The Default review queue is off, so routing rules are not evaluated.* | The Default queue is disabled | **Open Default queue settings**, which opens that queue's settings, where it is turned on |
 
 A state the page could not read shows no warning. The first warning is about the
@@ -576,7 +601,10 @@ an Admin moves them there.
 profiles whose routing rules (or default outcome) send documents to the queue,
 each with a link to that profile's Routing Rules tab, and says whether the routing
 rule is in the configuration new documents run or in a newer revision that is not
-published. The confirmation for deleting a queue shows the same list: documents
+published. Its **Review Routing** column says whether Review Routing is on in that
+configuration: where it is off, the routing rule is not evaluated and sends no
+document to the queue until the switch is turned on. The confirmation for deleting
+a queue shows the same list: documents
 those routing rules send afterwards go to the Default queue.
 
 **Upgrading.** See the
@@ -624,7 +652,19 @@ as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All 
 
 - **Assign to…** picks one of the queue's Annotators. The item appears in their Tasks and
   they get an Inbox message. Assigning an item that already has an assignee
-  reassigns it.
+  reassigns it. An Annotator whose configuration-profile scope
+  (`allowedConfigVersions`) does not include the item's profile cannot be assigned
+  it, because they could not open it. The dialog lists only the Annotators every
+  selected item can go to: listed on the item's queue, with a scope that includes the
+  item's profile. A user who is also a Reviewer is offered, and can be assigned,
+  only where the queue lists them too. When nobody qualifies, the list says so; add
+  an Annotator under **Eligible Annotators** in the queue's **Settings**, or widen a
+  scope in User Management.
+
+  ⚠️ Narrowing a user's scope in User Management does not unassign what they hold:
+  an item whose profile the new scope leaves out stays assigned to them, but they
+  can no longer see or open it. Unassign those items (or assign them to someone
+  else) when you narrow a scope.
 - **Unassign** returns the item to the queue. Its draft is kept, and the former
   assignee is told.
 - **Move…** sends the item to another queue, with an optional review note. It is
@@ -725,8 +765,8 @@ its queue item:
   that the document is in a review queue, and **Start Review** isn't offered; skip
   queue items in bulk from the queue's page or the Document List's **Review** menu.
   A direct upload of the
-  document's section results (`uploadDocument`) is refused as well, with
-  `QUEUE_MANAGED`.
+  document's page text (`uploadDocument`) is refused as well, with
+  `QUEUE_MANAGED`; `uploadDocument` never writes section results.
 - In the document list, the **In Review** status links to the document's edit page
   for Admins and Annotators.
 
@@ -964,6 +1004,31 @@ The full contract, including the schema, the ordering, `sequence` and an
 EventBridge rule pattern, is in the
 [review queues module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/review_queues/README.md#review-status-contract).
 
+### Review items for workflow cases
+
+A workflow's **A person decides** step puts a review item in a queue for one step
+of a case. The queue lists the item by the case's title, which the workflow makes
+from the case's identifiers, such as "Order number 1042 · Region west". The item's
+page has that title and shows the workflow's name and the step's title. Beside the
+queue's questions, it shows what the workflow knew when it made the item: why it
+needs a person, and the facts, line items, quotes, checks, earlier results, totals,
+drafts and documents the workflow gives it. A document's pages open in the document viewer. When the workflow lets you
+edit a draft, such as a letter, your version goes back with your answers. **Submit**
+and **Reject** send the answers back to the workflow, which carries on; no document
+is processed again. **Move** and a
+reroute keep the item's questions and answers. When the step's time runs out, the
+workflow withdraws the item and it leaves the queue.
+
+A document the workflow reads that is held for review is listed by its file name,
+with the case's title under it.
+
+The answers reach the workflow as
+`s3://<OutputBucket>/cases/<caseId>/<stepId>/review/result-<cycleId>.json`, whose
+S3 event resumes the step. The object holds the answers and edited drafts, the
+outcome (`complete` or `rejected`), the reason the reviewer chose and who answered,
+never the review note. Its shape is in the
+[review queues module README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/review_queues/README.md#case-items).
+
 A batch watched with `idp-cli run-inference --monitor` or `idp-cli status --wait`,
 or polled through the SDK's `batch.get_status`, counts a document held in a queue
 as **awaiting review** and stops waiting once nothing else is queued or running.
@@ -985,7 +1050,7 @@ See [IDP CLI](./idp-cli.md#process--run-inference) and
   deletes the status object. So does sending it back. A skipped review keeps it,
   with the status `not_reviewed`.
 - Documents processed by a Test Studio run are never held in a production review
-  queue, whatever the Default queue's settings. Test runs are scored on the machine's output,
+  queue, whatever the Default queue's settings, in Pipeline mode and in Blueprint mode. Test runs are scored on the machine's output,
   and their documents are reviewed in the test set's own queue instead.
 - The document-page **Start Review** flow applies only while the Default queue is
   off: documents then wait as **Review Pending** and are reviewed on the document page

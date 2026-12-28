@@ -6,12 +6,14 @@ Analytics Agent implementation using Strands framework.
 """
 
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Any, Dict
 
 import boto3
 import strands
+
+from idp_common import deployment_env, section_vectors
+from idp_common.ui_language import tool_agent_language_instruction
 
 from ..common.config import (
     DEFAULT_AGENT_MODEL_ID,
@@ -27,9 +29,25 @@ from .tools import (
     get_table_info,
     run_athena_query,
 )
+from .tools.code_interpreter_tools import StopSandboxSessionAfterInvocation
+from .tools.section_search_tool import search_document_sections
 from .utils import register_code_interpreter_tools
 
 logger = logging.getLogger(__name__)
+
+
+#: Appended to the system prompt when the stack has section search.
+SECTION_SEARCH_PROMPT = """
+
+    # Section search
+    search_document_sections finds processed document sections by what their pages
+    look like, described in words, optionally limited to one class. Use it when the
+    question is about finding documents or sections that resemble a description
+    ("find statements that look like this vendor's", "which packets contain a
+    hand-written letter"), not for exact values, counts or totals, which come from
+    Athena. Its results name each section's document_id, section_id, class and pages;
+    return them as a table, or use the document ids in a following Athena query.
+    """
 
 
 def create_analytics_agent(
@@ -43,7 +61,11 @@ def create_analytics_agent(
     Args:
         config: Configuration dictionary containing Athena settings and other parameters
         session: Boto3 session for AWS operations
-        **kwargs: Additional arguments (job_id, user_id, etc. handled by IDPAgent wrapper)
+        **kwargs: Additional arguments (job_id, user_id, etc. handled by IDPAgent wrapper).
+            ``ui_locale``, optional, is the language the user's web UI is in; when it
+            is one of the translated UI languages the prompt gains
+            :func:`idp_common.ui_language.tool_agent_language_instruction`, and
+            otherwise (the default, English) the prompt is unchanged.
 
     Returns:
         strands.Agent: Configured Strands agent instance
@@ -151,6 +173,7 @@ def create_analytics_agent(
     - Control-plane Lambdas (dashboards, agents, resolvers) → `control_plane_hourly`.
     - Data-plane pipeline Lambdas (OCR/Classification/Extraction/etc.) compute → `data_plane_lambda_hourly`.
     - Total Lambda compute = `SUM(est_lambda_cost)` UNIONed across both.
+    - `metering`, `metering_hourly` and `metering_daily` also hold per-document Lambda rows: `service_api` `lambda/requests` (unit `requests`) and `lambda/duration` (unit `gb_seconds`). The step that wrote them is the separate `context` column, on raw `metering` only; the rollups do not carry `context`. `data_plane_lambda_hourly` prices that compute too, so for an all-in total that adds both hourly tables to metering cost, exclude them from the metering side: `AND service_api NOT LIKE 'lambda/%'`. Never add those rows to `data_plane_lambda_hourly`.
 
     Full detail, including tier-picker sample SQL: `get_table_info(['metering_hourly'])`.
     
@@ -324,7 +347,7 @@ def create_analytics_agent(
     - The python code should read the query results from "query_results.csv" file provided, for example with a line like `df = pd.read_csv("query_results.csv")`
     - Make sure the python code will output json representing either "table" or "plotData" responseType as described in the above description of the result format.
     - Any time you generate a plot, make sure to label the x and y axes clearly.
-    - Use built in python libraries, optionally with pandas or matplotlib. Import only data, charting and standard-library computation modules (not os, sys, subprocess or networking modules), and read only "query_results.csv". The code is checked before it runs, and code that imports other modules or reads or writes other paths is returned with an error instead of being run.
+    - Use built in python libraries, optionally with pandas, numpy or matplotlib. Import only data, charting and standard-library computation modules (not os, sys, subprocess or networking modules), and read only "query_results.csv". The code is checked before it runs, and code that imports other modules or reads or writes other paths is returned with an error instead of being run. Read a column as df['name'], filter rows with boolean indexing such as df[df['v'] > threshold] rather than df.query, give open a literal file name such as 'query_results.csv' and savefig a literal file name such as 'chart.png' or an io.BytesIO(), pass agg, apply and transform a function or a name such as 'sum', and pass matplotlib.use and plt.style.use a plain name such as 'Agg' or 'ggplot'.
     - Always use the execute_python tool to execute your python code, and be sure to include the reset_state=True flag each time you call this tool.
     
     # Here are some python code examples to guide you:
@@ -347,7 +370,7 @@ def create_analytics_agent(
 
     # Initialize code interpreter tools
     # Get region from session or environment variable
-    region = session.region_name or os.environ.get("AWS_REGION", "us-west-2")
+    region = session.region_name or deployment_env.getenv("AWS_REGION", "us-west-2")
     logger.info(f"Initializing CodeInterpreterTools with region: {region}")
     code_interpreter_tools = CodeInterpreterTools(session, region=region)
 
@@ -401,6 +424,13 @@ def create_analytics_agent(
         code_interpreter_tools.execute_python,
         get_table_info,  # Detailed schema for specific tables
     ]
+    # Section search exists only on a stack deployed with SectionVectorSearch
+    # enabled (#2176); the tool applies the caller's limits itself.
+    if section_vectors.index_arn():
+        tools.append(search_document_sections)
+        system_prompt += SECTION_SEARCH_PROMPT
+    # Last, so it is read after every instruction it qualifies. Empty for English.
+    system_prompt += tool_agent_language_instruction(kwargs.get("ui_locale"))
 
     # Get model ID using configuration system (reads user-changed values from DynamoDB)
     try:
@@ -422,7 +452,8 @@ def create_analytics_agent(
         tools=tools,
         system_prompt=system_prompt,
         model=bedrock_model,
-        hooks=with_cost_hook(kwargs.get("hooks"), "analytics-agent", model_id),
+        hooks=with_cost_hook(kwargs.get("hooks"), "analytics-agent", model_id)
+        + [StopSandboxSessionAfterInvocation(code_interpreter_tools)],
     )
 
     logger.info("Analytics agent created successfully")

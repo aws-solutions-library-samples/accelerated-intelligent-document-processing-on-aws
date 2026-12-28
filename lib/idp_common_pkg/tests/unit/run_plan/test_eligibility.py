@@ -388,7 +388,7 @@ class TestOutputMissing:
 class TestProfileAndRevision:
     def test_profile_and_revision_rules(self):
         document = _document()
-        # r3 is pinned; r4 is plain; r5 has a preprocessing hook; r6 is BDA mode.
+        # r3 is pinned; r4 is plain; r5 has a preprocessing hook; r6 is Blueprint mode.
         context = _context(
             document, modes={5: (PIPELINE, True), 6: (BDA, False)}, published=3
         )
@@ -500,7 +500,7 @@ class TestResume:
         ]
 
         assert self._resume(document) == ("assessment", [])
-        # BDA mode has no assessment step.
+        # Blueprint mode has no assessment step.
         assert self._resume(document, BDA)[0] != "assessment"
 
     def test_resume_an_issue_of_another_stage_is_not_an_assessment_failure(self):

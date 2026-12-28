@@ -1,5 +1,6 @@
 ---
 title: "Reporting Database"
+description: "Analytics database for evaluation metrics and metering data"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -252,7 +253,7 @@ metering is ~10× more expensive than the equivalent daily rollup query:
 | `metering_docs_hourly` | hour × config_version | Hourly rollup Lambda, alongside `metering_hourly` | Ranges of `2h` to `24h` — doc counts and pages |
 | `metering_docs_daily` | day × config_version | Daily rollup Lambda, alongside `metering_daily` | Ranges of `> 24h` — doc counts and pages |
 | `control_plane_hourly` | hour × function_name × component × bedrock_model | Same rollup Lambda, from CloudWatch metrics | Per-Lambda control-plane cost attribution |
-| `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, from CloudWatch `AWS/Lambda` metrics for `idp:plane=data` Lambdas | Per-Lambda data-plane compute cost — Lambda GB-seconds only (Bedrock/Textract API costs are already in `metering_hourly` per-doc, omitted here to avoid double-count) |
+| `data_plane_lambda_hourly` | hour × function_name × component | Same rollup Lambda, from CloudWatch `AWS/Lambda` metrics for `idp:plane=data` Lambdas | Per-Lambda data-plane compute cost — Lambda GB-seconds and requests only. `metering_hourly` also carries most of this compute, per document, as rows with `service_api` `lambda/duration` and `lambda/requests`, so an all-in total that adds this table excludes `service_api LIKE 'lambda/%'` from the metering side (see [reporting-sql-layer.md](reporting-sql-layer.md#2-tables)) |
 
 Aggregate columns on `metering_hourly` / `metering_daily` (cost per
 service/unit): `sum_value, sum_cost`.
@@ -428,6 +429,20 @@ The table's columns accumulate across documents. A field that one document of a 
 
 **Important:** Section type names are normalized to lowercase for consistency with case-sensitive S3 paths. For example, a section classified as "W2" will create a table named `document_sections_w2` with data stored in `document_sections/w2/`.
 
+### Object and table names
+
+Every document gets reporting files of its own, and every class (compared ignoring case) gets an S3 prefix of its own.
+
+- **File names.** The document key is written with letters, digits, `.` and `-` as they are and every other byte as `~` and two hex digits, so `folder/W2_2024.pdf` becomes `folder~2FW2~5F2024.pdf_section_1.parquet` and no two keys share a file name. A key made only of the kept characters, such as `invoice-123.pdf`, keeps the file name earlier releases gave it. Each file records the document it belongs to in its S3 metadata (`idp-document-id-sha256`), and the reporting step does not replace a file that holds another document's rows. The `document_id` column holds the key as it is, so queries do not change.
+- **Prefixes.** A class name is lowercased, and `/ \ : * ? " < > | ~` are written as `~` and two hex digits. Every other class keeps the prefix it had.
+- **Tables.** A class's table is `document_sections_` plus the lowercased name with `-` and `/ \ : * ? " < > |` turned into `_`, as before; any other character, such as a space or `~`, stays, so such a table name needs double quotes in Athena. Two classes can share that name (`bank-statement` and `bank_statement`), so the table belongs to the class whose prefix it points at, and the reporting step never points it at a different prefix. The other class gets `document_sections_<name>_<12 hex digits>`, with every character outside `a-z 0-9 _` in the name turned into `_`, a name fixed for that class. Only the bucket in a table's location may change, so a table still follows a replaced reporting bucket.
+
+The analytics agent names each class's table by the same rule, applied to the section tables in the reporting database's Glue catalog, so it names the suffixed table for a class that has one, quotes a name that needs quotes, and marks a class whose table has not been created yet. When it cannot read the catalog it names each class's unsuffixed table.
+
+Files written by an earlier release stay where they are, and the tables still read them. When a document is processed again into the same `date=` partition, the file it had under the earlier name is removed if that file holds only this document's rows, so the document is not counted twice; a file there holding any other document's rows is left in place, and the new file is written as usual. Separately, when the file a write would replace holds another document's rows, or exists but cannot be read, that file is left in place and the write is not made: the reporting step logs an error naming the file. The reporting Lambda then logs an error naming the data set that was not saved (`sections`, `metering`, `evaluation_results`, `rule_validation_results` or `document_reviews`) and adds a datapoint to the `ReportingDataNotSaved` metric, with a `DataSet` dimension, in the stack's own CloudWatch namespace. It still answers the workflow 200, so the document's other data sets are recorded as reported. A document key long enough that its encoded name would pass 600 characters is named `~h` and the SHA-256 of the key instead.
+
+⚠️ **Action:** a class whose name contains `/ \ : * ? " < > |` or `~` gets a new prefix, and because its earlier table points at the earlier prefix, the reporting step creates `document_sections_<name>_<12 hex digits>` for it. Its rows from earlier releases stay in the earlier table, so query both tables, or join them in a view with `UNION ALL`. No shipped configuration has such a class.
+
 ### Table and Column Descriptions
 
 Each section table and its columns carry descriptions in the Glue Data Catalog, so that anything reading the catalog sees what the data means as well as its names: Athena, Amazon Quick, Amazon SageMaker Catalog and AWS Context.
@@ -444,7 +459,7 @@ A table created by a release that did not write descriptions is backfilled by th
 
 A description is configuration text, and a class created by [Discovery](./discovery.md) has descriptions a model wrote from an uploaded document. Treat them like any other document-derived text when an agent reads the catalog.
 
-To use these tables from AWS Context, see the [AWS Context sample](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/samples/aws-context/README.md), which connects a stack's reporting database to an agent context and queries it.
+To use these tables from AWS Context, see [AWS Context](./aws-context.md), which states who the connection is for (principals entitled to the whole reporting database: it has no per-user scoping), and the [AWS Context sample](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/samples/aws-context/README.md), which connects a stack's reporting database to an agent context and queries it.
 
 ### Dynamic Section Tables
 

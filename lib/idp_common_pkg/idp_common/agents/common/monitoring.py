@@ -136,16 +136,12 @@ class AgentMonitor(HookProvider):
 
         self.message_history.append(message_info)
 
-        # Log the message event
+        # Log the message event. The content carries the user's question, the
+        # model's answer and tool results drawn from documents, so INFO names the
+        # role only and the content is logged at DEBUG.
         role = message_info["role"]
-        # content_preview = (
-        #     message_info["content"][:100] + "..."
-        #     if len(message_info["content"]) > 100
-        #     else message_info["content"]
-        # )
-        content_preview = message_info["content"]
-
-        self.monitor_logger.info(f"💬 Message added: [{role}] {content_preview}")
+        self.monitor_logger.info(f"💬 Message added: [{role}]")
+        self.monitor_logger.debug(f"Message content: {message_info['content']}")
 
         if self.enable_detailed_logging:
             self.monitor_logger.debug(f"Full message details: {message}")
@@ -155,7 +151,9 @@ class AgentMonitor(HookProvider):
         tool_name = event.tool_use.get("name", "unknown")
         tool_input = event.tool_use.get("input", {})
 
-        self.monitor_logger.info(f"🔧 Invoking tool: {tool_name} --> {event}")
+        # The event holds the tool input, which can carry document content.
+        self.monitor_logger.info(f"🔧 Invoking tool: {tool_name}")
+        self.monitor_logger.debug(f"Tool invocation event: {event}")
         if self.enable_detailed_logging:
             # default=str so a tool input holding a value json cannot encode is
             # rendered rather than raising TypeError out of the hook. This callback runs
@@ -186,7 +184,9 @@ class AgentMonitor(HookProvider):
 
         self.tool_history.append(tool_info)
 
-        self.monitor_logger.info(f"✅ Tool completed: {tool_name} -> {result_preview}")
+        # The result preview can quote document content: DEBUG only.
+        self.monitor_logger.info(f"✅ Tool completed: {tool_name}")
+        self.monitor_logger.debug(f"Tool result preview: {result_preview}")
 
         if self.enable_detailed_logging:
             self.monitor_logger.debug(f"Full tool result: {event.result}")

@@ -18,6 +18,7 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from idp_common.api_adapter import ResourceNotFound
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.notifications import (
     create_notification_service,
     recipient_key_from_claims,
@@ -45,7 +46,7 @@ _SERVICE = create_notification_service()
 def _caller_key(event: dict) -> str:
     """The caller's recipient key, from verified identity claims only."""
     claims = (event.get("identity") or {}).get("claims") or {}
-    if not claims.get("cognito:groups"):
+    if not groups_from_claim(claims.get("cognito:groups")):
         logger.warning("Rejecting Inbox request: caller holds no group")
         raise PermissionError("Unauthorized: caller holds no group")
     try:

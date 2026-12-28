@@ -21,6 +21,7 @@ import logging
 import os
 
 import boto3
+from cognito_groups import groups_from_claim
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -41,9 +42,7 @@ def _get_caller(event: dict) -> dict:
     """Extract caller identity from AppSync event."""
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups", [])
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     email = (
         claims.get("email")
         or identity.get("username")

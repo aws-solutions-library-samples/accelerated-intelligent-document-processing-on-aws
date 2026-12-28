@@ -20,6 +20,7 @@ contract's own bytes.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.util
 import io
@@ -326,9 +327,84 @@ def test_a_new_file_format_fails_until_a_capability_names_it(tmp_path, profile):
 
 @pytest.mark.unit
 def test_a_new_model_fails_until_a_capability_names_it(profile):
-    universe = check.selectable_models(REPO_ROOT) | {"anthropic.claude-test-9"}
+    universe = check.model_universe(REPO_ROOT)
+    universe = check.ModelUniverse(
+        universe.selectable | {"anthropic.claude-test-9"}, universe.defaults
+    )
     problems = check.check_models(profile, universe)
     assert len(problems) == 1 and "model:anthropic.claude-test-9" in problems[0]
+
+
+def _with_prerequisite_tags(profile, add=(), remove=()):
+    """``profile`` with tags added to and removed from the model-access prerequisite."""
+    prerequisites = []
+    for item in profile.prerequisites:
+        if item.get("id") == check.MODEL_ACCESS_PREREQUISITE:
+            tags = [t for t in item.get("tags") or [] if t not in remove] + list(add)
+            item = {**item, "tags": tags}
+        prerequisites.append(item)
+    return dataclasses.replace(profile, prerequisites=prerequisites)
+
+
+@pytest.mark.unit
+def test_the_model_access_prerequisite_matches_the_code(profile):
+    assert check.check_models(profile, check.model_universe(REPO_ROOT)) == []
+    assert "cohere.embed-v4:0" in check.default_models(REPO_ROOT)
+    assert "anthropic.claude-sonnet-5:1m" in check.default_models(REPO_ROOT)
+
+
+@pytest.mark.unit
+def test_an_unknown_model_on_the_model_access_prerequisite_fails(profile):
+    bad = _with_prerequisite_tags(profile, add=["model:anthropic.claude-test-9"])
+    problems = check.check_models(bad, check.model_universe(REPO_ROOT))
+    assert len(problems) == 1
+    assert "'model:anthropic.claude-test-9'" in problems[0]
+    assert "no shipped default" in problems[0]
+
+
+@pytest.mark.unit
+def test_an_unknown_context_variant_on_the_prerequisite_fails(profile):
+    bad = _with_prerequisite_tags(
+        profile, add=["context-variant:anthropic.claude-sonnet-4-6:1m"]
+    )
+    problems = check.check_models(bad, check.model_universe(REPO_ROOT))
+    assert len(problems) == 1
+    assert "'context-variant:anthropic.claude-sonnet-4-6:1m'" in problems[0]
+
+
+@pytest.mark.unit
+def test_a_default_model_missing_from_the_prerequisite_fails(profile):
+    bad = _with_prerequisite_tags(
+        profile,
+        remove=[
+            "model:cohere.embed-v4:0",
+            "context-variant:anthropic.claude-opus-4-8:1m",
+        ],
+    )
+    problems = check.check_models(bad, check.model_universe(REPO_ROOT))
+    assert len(problems) == 2
+    assert any("no 'model:cohere.embed-v4:0' tag" in p for p in problems)
+    assert any(
+        "no 'context-variant:anthropic.claude-opus-4-8:1m' tag" in p for p in problems
+    )
+
+
+@pytest.mark.unit
+def test_default_models_reads_model_keys_at_any_depth(tmp_path):
+    defaults = tmp_path / check.SYSTEM_DEFAULTS_DIR
+    defaults.mkdir(parents=True)
+    _copy(check.RETIRED_MODELS_MODULE, tmp_path)
+    (defaults / "base-x.yaml").write_text(
+        "a:\n"
+        "  model: us.anthropic.claude-scratch-1:1m\n"
+        "  deep: [{embedding_model_id: eu.amazon.scratch-embed-v1:0}]\n"
+        "  note: anthropic.not-a-model-key\n",
+        encoding="utf-8",
+    )
+    assert check.default_models(tmp_path) == {
+        "anthropic.claude-scratch-1:1m",
+        "amazon.scratch-embed-v1:0",
+    }
 
 
 @pytest.mark.unit
@@ -388,9 +464,12 @@ def test_repo_root_decides_which_templates_offer_models(tmp_path, capsys):
 
 @pytest.mark.unit
 def test_a_model_no_longer_offered_fails(profile):
-    universe = check.selectable_models(REPO_ROOT)
-    removed = sorted(universe)[0]
-    problems = check.check_models(profile, universe - {removed})
+    universe = check.model_universe(REPO_ROOT)
+    removed = sorted(universe.selectable)[0]
+    problems = check.check_models(
+        profile,
+        check.ModelUniverse(universe.selectable - {removed}, universe.defaults),
+    )
     assert len(problems) == 1 and "no tracked template offers" in problems[0]
 
 
@@ -454,6 +533,29 @@ def test_an_action_item_with_no_action_required_fails(profile):
     )
     problems = check.check_changes(stripped, releases)
     assert any(version in p and "action_required is empty" in p for p in problems)
+
+
+@pytest.mark.unit
+def test_every_upgrade_note_in_the_profile_has_a_kind_and_applies_if(profile):
+    assert check.check_upgrade_notes(profile) == []
+    assert any(r.get("action_required") for r in profile.releases)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("dropped", check.UPGRADE_NOTE_FIELDS)
+def test_an_upgrade_note_without_kind_or_applies_if_fails(profile, dropped):
+    entry = next(r for r in profile.releases if r.get("action_required"))
+    notes = [dict(n) for n in entry["action_required"]]
+    del notes[0][dropped]
+    stripped = check.Profile(
+        releases=[
+            {**r, "action_required": notes} if r is entry else r
+            for r in profile.releases
+        ]
+    )
+    problems = check.check_changes(stripped, check.changelog_releases(REPO_ROOT))
+    assert len(problems) == 1
+    assert f"{entry['version']}: action_required[0] has no {dropped}" in problems[0]
 
 
 @pytest.mark.unit

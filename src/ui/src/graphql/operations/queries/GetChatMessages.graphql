@@ -6,6 +6,7 @@ query GetChatMessages($sessionId: ID!) {
     isProcessing
     sessionId
     messageType
+    resultFormat
     toolMetadata {
       toolName
       toolUseId

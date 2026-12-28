@@ -10,7 +10,7 @@ HITL marking through :func:`legacy_section_triggers` and
 :func:`bda_segment_triggers`. In queue mode it either recognises the finalize run
 of a disposed item, or (a fresh run) builds reasons from the sections'
 confidence alerts (each field's own threshold, otherwise
-``hitl.confidence_threshold``; in BDA mode also the blueprint confidence against
+``hitl.confidence_threshold``; in Blueprint mode also the blueprint confidence against
 ``hitl.confidence_threshold``), missing required fields and failed extractions
 (see ``reasons``), and writes a HOLDING item in the Default queue
 that the tracker activates when phase 1 succeeds.
@@ -20,12 +20,15 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
 from idp_common.config.feature_flags import review_routing_enabled
+from idp_common.document_scope import is_test_run_document_key
 from idp_common.run_plan.restart import layout_of
 from idp_common.run_plan.steps import EXTRACTION
+from idp_common.testrun_documents import RunRecordLookup, has_test_run_marker
 from idp_common.utils import parse_blueprint_confidence
 from idp_common.utils.transient_errors import reraise_if_transient
 
@@ -85,11 +88,102 @@ def row_history_ttl(doc_key: str) -> Optional[int]:
 
 TEST_STUDIO_SOURCE = "test-studio"
 
+#: How long this process reuses a "no such test run" answer for a folder. A run's
+#: ``testrun#<id>`` record is written before any of its documents is copied, and a
+#: run id carries the time the run started, so a folder that was not a run's when a
+#: document under it was routed does not become one minutes later. The bound keeps
+#: the answer from living as long as the process. A "this is a run" answer is not
+#: re-read (a run's folder stays its folder) until the memo is emptied at
+#: :data:`RUN_RECORD_MEMO_LIMIT`.
+RUN_RECORD_NEGATIVE_TTL_SECONDS = 300.0
+#: The most folders the memo holds; it is emptied when it reaches this.
+RUN_RECORD_MEMO_LIMIT = 4096
+
+#: ``run id -> (record exists, time.monotonic() of the read)``, for this process.
+_RUN_RECORDS: dict[str, tuple[bool, float]] = {}
+#: The tracking table by name, built once per process.
+_TRACKING_TABLES: dict[str, Any] = {}
+#: Holds one entry once the missing ``TRACKING_TABLE`` has been logged.
+_WARNED_NO_TABLE: list[bool] = []
+
+
+def clear_run_record_caches() -> None:
+    """Forget every memoised run-record answer and table (for tests)."""
+    _RUN_RECORDS.clear()
+    _TRACKING_TABLES.clear()
+    _WARNED_NO_TABLE.clear()
+
+
+def _tracking_table() -> Any:
+    name = os.environ["TRACKING_TABLE"]
+    table = _TRACKING_TABLES.get(name)
+    if table is None:
+        import boto3
+
+        table = _TRACKING_TABLES[name] = boto3.resource("dynamodb").Table(name)
+    return table
+
+
+def _test_run_exists(run_id: str) -> bool:
+    """Whether ``testrun#<run_id>`` exists: one projected read, memoised per process.
+
+    With no ``TRACKING_TABLE`` in the environment there is nothing to read and the
+    answer is no (logged); every function that routes documents is given one. A
+    failed read raises: reading it as "no such run" would queue a run's document,
+    and as "a run" would leave a production document unreviewed.
+    """
+    now = time.monotonic()
+    cached = _RUN_RECORDS.get(run_id)
+    if cached is not None and (
+        cached[0] or now - cached[1] < RUN_RECORD_NEGATIVE_TTL_SECONDS
+    ):
+        return cached[0]
+    if not os.environ.get("TRACKING_TABLE"):
+        if not _WARNED_NO_TABLE:
+            _WARNED_NO_TABLE.append(True)
+            logger.warning("event=review_routing_no_tracking_table")
+        return False
+    exists = RunRecordLookup(_tracking_table)(run_id)
+    if len(_RUN_RECORDS) >= RUN_RECORD_MEMO_LIMIT:
+        _RUN_RECORDS.clear()
+    _RUN_RECORDS[run_id] = (exists, now)
+    return exists
+
+
+def _markers(document: Any) -> dict[str, Any]:
+    return {
+        "TestSetId": getattr(document, "test_set_id", None),
+        "SubmissionSource": getattr(document, "submission_source", None),
+    }
+
+
+def has_test_studio_marker(document: Any) -> bool:
+    """Whether the document's own markers say a Test Studio run submitted it.
+
+    The half of :func:`is_test_studio_document` that needs no read. Routing asks it
+    first, and asks the whole rule only of a document it would otherwise place, so
+    a document whose review is off never pays for the run-record read.
+    """
+    return has_test_run_marker(_markers(document))
+
 
 def is_test_studio_document(document: Any) -> bool:
-    """True for a document submitted by a Test Studio run (never queue-routed)."""
-    return getattr(document, "submission_source", None) == TEST_STUDIO_SOURCE or bool(
-        getattr(document, "test_set_id", None)
+    """True for a document submitted by a Test Studio run (never queue-routed).
+
+    The rule every other reader of a document applies
+    (``document_scope.is_test_run_document_key``): ``TestSetId`` or a
+    ``SubmissionSource`` of ``test-studio`` on the document, or a first folder of its
+    key that names a test run. The document carries the two markers its tracking row
+    is written from, so the row is not read. The run record is read only for a key
+    with a folder and neither marker, once per folder per process
+    (:func:`_test_run_exists`); a key with no folder, or a marker, decides with no
+    read.
+    """
+    return is_test_run_document_key(
+        getattr(document, "input_key", None) or "",
+        tracking_table=_tracking_table,
+        item=_markers(document),
+        run_exists=_test_run_exists,
     )
 
 
@@ -154,8 +248,10 @@ def review_mode(
     marking and is reviewed as test-set annotation work, never queue-routed. With
     HITL off or Default disabled, a document whose item is FINALIZING still reads
     ``"queues"`` so its finalize run completes after the switch was turned off.
+    The document's markers are read first; its run's folder
+    (:func:`is_test_studio_document`) only when the answer would be ``"queues"``.
     """
-    if document is not None and is_test_studio_document(document):
+    if document is not None and has_test_studio_marker(document):
         return "legacy"
     if store is None:
         logger.debug("event=review_mode_legacy reason=no_store")
@@ -163,7 +259,11 @@ def review_mode(
     default = default_queue(store)
     hitl = review_routing_enabled(config)
     if hitl and default is not None and default.enabled:
-        return "queues"
+        if document is None or not is_test_studio_document(document):
+            return "queues"
+        # An item placed under a run's folder before routing read the folder is
+        # still finished in queue mode, so its finalize run completes.
+        return "queues" if _finalizing(store, document) else "legacy"
     if document is not None and _finalizing(store, document):
         return "queues"
     logger.debug(
@@ -192,7 +292,7 @@ def legacy_section_triggers(section: Any, *, hitl_enabled: bool) -> bool:
 def bda_segment_triggers(
     alerts: Any, bp_confidence: Any, threshold: float, *, hitl_enabled: bool
 ) -> Optional[bool]:
-    """BDA mode's trigger for a custom-output segment (``None`` when HITL is off).
+    """Blueprint mode's trigger for a custom-output segment (``None`` when HITL is off).
 
     The blueprint confidence is read by ``parse_blueprint_confidence``, the reader
     review-queue mode uses too. An unscored one (null, non-numeric, non-finite, a
@@ -318,6 +418,36 @@ def recognize_finalize(
     )
 
 
+def case_title_of(document: Any, object_key: Optional[str] = None) -> Optional[str]:
+    """The title of the workflow case whose step read ``document``, or ``None``.
+
+    A workflow's ``run_profile`` step submits a document under
+    ``workflows/<caseId>/<stepId>/`` with the case's id, the step's id and the case's
+    identifiers as attributes (``workflows.ids.submitting_case``). The title is
+    made from them as the case's own review items' title is
+    (``workflows.cases.case_title``). Any other document has none, whatever
+    attributes it carries. ``object_key`` is the document's key, by default its
+    ``input_key``.
+    """
+    attributes = getattr(document, "attributes", None) or {}
+    if "case_id" not in attributes or "step_id" not in attributes:
+        return None
+    from idp_common.workflows.cases import case_title
+    from idp_common.workflows.ids import submitting_case
+
+    doc_key = object_key or getattr(document, "input_key", None) or ""
+    submitted = submitting_case(doc_key, attributes)
+    if submitted is None:
+        return None
+    case_id = submitted[0]
+    identifiers = {
+        key: value
+        for key, value in attributes.items()
+        if key not in ("case_id", "step_id")
+    }
+    return case_title({"caseId": case_id, "identifiers": identifiers})[:200]
+
+
 def place_for_review(
     document: Any,
     config: Any,
@@ -383,6 +513,7 @@ def place_for_review(
         supersede = item if live else None
     record = ReviewItemRecord(
         doc_key=doc_key,
+        case_title=case_title_of(document, doc_key),
         cycle_id=cycle_id,
         profile=getattr(document, "config_version", None) or "default",
         config_revision=getattr(document, "config_revision", None),
@@ -499,8 +630,8 @@ def route_for_review(
     """
     # Test Studio runs are scored on the machine's output, and their documents are
     # reviewed as test-set annotation work, so they are never held in a queue.
-    if is_test_studio_document(document):
-        return ReviewDecision(mode="legacy")
+    # ``review_mode`` applies the whole rule, reading the run's folder only when
+    # the document would otherwise be held.
     if review_mode(config, store, document) == "legacy":
         return ReviewDecision(mode="legacy")
     if s3 is None:
@@ -532,6 +663,11 @@ def route_for_review(
             cycle_id=finalized_item.cycle_id,
             queue=finalized_item.queue,
         )
+    # A run's document is in queue mode only to finish its FINALIZING item, placed
+    # before routing read its folder; nothing new is placed for it. The answer is
+    # memoised for this process, so this costs no further read.
+    if is_test_studio_document(document):
+        return ReviewDecision(mode="queues", hold=False)
 
     # A production document that raised confidence alerts goes to the Default
     # queue, when HITL is enabled in its configuration.
@@ -568,6 +704,38 @@ def route_for_review(
         s3=s3,
         output_bucket=out_bucket,
         now=now,
+    )
+
+
+def withdraw_test_run_item(
+    item: Optional[ReviewItemRecord],
+    store: Any,
+    *,
+    s3: Any,
+    output_bucket: str,
+    document_service: Any,
+    now: datetime,
+) -> None:
+    """Withdraw a Test Studio run's document's leftover live item, if it has one.
+
+    No route places such an item any more; one placed before routing read the
+    run's folder is withdrawn when the document runs again. An item being
+    finalized is left to finish.
+    """
+    if item is None or item.state == QueueItemState.FINALIZING.value:
+        return
+    if item.state not in {s.value for s in LIVE_ITEM_STATES}:
+        return
+    from .service import WITHDRAWN_TEST_RUN_DOCUMENT
+
+    _withdraw(
+        item,
+        store,
+        s3,
+        output_bucket,
+        document_service,
+        WITHDRAWN_TEST_RUN_DOCUMENT,
+        now,
     )
 
 

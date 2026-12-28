@@ -49,6 +49,7 @@ from idp_sdk._core.stack import (
     CREATION_FIXED_PARAMETERS,
     StackDeployer,
     build_parameters,
+    external_image_repository_parameter,
     get_or_create_config_bucket,
     guard_creation_fixed_parameters,
     is_local_file_path,
@@ -838,19 +839,19 @@ def test_an_empty_config_file_uploads_an_empty_mapping(
 @pytest.mark.parametrize(
     ("config_body", "expected_pattern"),
     [
-        ({"use_bda": True}, "pattern-1"),
-        ({"use_bda": False}, "pattern-2"),
+        ({"use_aws_blueprints": True}, "pattern-1"),
+        ({"use_aws_blueprints": False}, "pattern-2"),
         # ⚠️ The STRING spellings are the cases plain truthiness gets wrong, and
         # "false" is the one that matters: a YAML, DynamoDB or UI round-trip can
-        # deliver this flag as a string, and `if config.get("use_bda")` reads
+        # deliver this flag as a string, and `if config.get("use_aws_blueprints")` reads
         # "false" as True — merging a pipeline configuration onto the BDA
         # defaults, which is the opposite of the harmless direction.
-        ({"use_bda": "false"}, "pattern-2"),
-        ({"use_bda": "False"}, "pattern-2"),
-        ({"use_bda": "true"}, "pattern-1"),
+        ({"use_aws_blueprints": "false"}, "pattern-2"),
+        ({"use_aws_blueprints": "False"}, "pattern-2"),
+        ({"use_aws_blueprints": "true"}, "pattern-1"),
         # An unrecognised string is NOT truthy either: a typo must not opt a
         # deployment into the wrong pattern (see `config.flags.flag_is_true`).
-        ({"use_bda": "yes please"}, "pattern-2"),
+        ({"use_aws_blueprints": "yes please"}, "pattern-2"),
         ({"classification": {"granularity": "page"}}, "pattern-2"),
         ({}, "pattern-2"),
     ],
@@ -867,7 +868,7 @@ def test_the_pattern_is_auto_detected_from_use_bda(
     operator never wrote — a BDA config merged with pattern-2 defaults gains an
     OCR/Textract section that does not apply, and vice versa.
 
-    Detection reads `use_bda`, the flag the pipeline itself branches on. It
+    Detection reads `use_aws_blueprints`, the flag the pipeline itself branches on. It
     sniffed `classification.classificationMethod == "bda"` until config format
     0.8 — a THIRD value that key never legitimately held (its enum was
     multimodalPageLevel/textbasedHolistic), which nothing in the product wrote,
@@ -920,7 +921,7 @@ def test_an_explicit_pattern_overrides_auto_detection(
     # format 0.8 is a value nothing produces and nothing reads — the assertion
     # (that an explicit `pattern=` short-circuits detection) stayed valid while
     # the fixture stopped expressing anything.
-    cfg.write_text(yaml.dump({"use_bda": True}))
+    cfg.write_text(yaml.dump({"use_aws_blueprints": True}))
 
     with mock_aws():
         upload_local_config(str(cfg), "us-east-1", pattern="pattern-2")
@@ -1024,3 +1025,59 @@ def test_build_parameters_forwards_the_local_path_shape_to_the_uploader(
             custom_config=str(cfg), region="us-east-1", stack_name="S1"
         )
     assert out["CustomConfigPath"].startswith("s3://idp-cli-config-")
+
+
+# --- ExternalImageRepositoryUri ---------------------------------------------------
+
+_ECR = "123456789012.dkr.ecr.us-west-2.amazonaws.com/team/idp-images"
+
+
+def test_an_ecr_repository_becomes_the_external_image_repository_parameter():
+    params = build_parameters(ecr_repository=f"  {_ECR}  ", region="us-west-2")
+    assert params == {"ExternalImageRepositoryUri": _ECR}
+
+
+def test_an_empty_ecr_repository_switches_back_and_needs_no_region():
+    assert build_parameters(ecr_repository="") == {"ExternalImageRepositoryUri": ""}
+
+
+@pytest.mark.parametrize(
+    "uri, why",
+    [
+        ("123456789012.dkr.ecr.eu-west-1.amazonaws.com/idp", "is in eu-west-1"),
+        (
+            "123456789012.dkr.ecr-fips.us-west-2.amazonaws.com/idp",
+            "standard ECR endpoint",
+        ),
+        (
+            "123456789012.dkr.ecr.us-west-2.amazonaws.com/idp@sha256:" + "0" * 64,
+            "tag or digest",
+        ),
+        ("not-a-repository", "not an ECR repository URI"),
+    ],
+)
+def test_an_unusable_ecr_repository_is_refused_naming_the_option(uri, why):
+    with pytest.raises(ValueError, match=f"--ecr-repository: .*{why}"):
+        build_parameters(ecr_repository=uri, region="us-west-2")
+
+
+def test_the_china_partition_host_is_accepted_in_a_china_region():
+    uri = "123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn/idp"
+    assert external_image_repository_parameter(uri, "cn-north-1") == uri
+
+
+def test_an_ecr_repository_with_no_resolvable_region_is_refused(monkeypatch):
+    import idp_sdk._core.region as region_module
+
+    monkeypatch.setattr(region_module, "resolve_region", lambda _region=None: None)
+    with pytest.raises(ValueError, match="Region could not be determined"):
+        external_image_repository_parameter(_ECR, None)
+
+
+def test_the_client_checks_an_ecr_repository_in_its_own_region():
+    from idp_sdk import IDPClient
+
+    client = IDPClient(region="us-west-2")
+    assert client.stack.validate_ecr_repository(_ECR) == _ECR
+    with pytest.raises(ValueError, match="is in us-west-2"):
+        IDPClient(region="eu-west-1").stack.validate_ecr_repository(_ECR)

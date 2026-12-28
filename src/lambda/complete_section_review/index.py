@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import boto3
 
 from idp_common import document_scope
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
 from idp_common.models import Status
@@ -31,6 +32,7 @@ from idp_common.review_queues.testset_docs import (
 from idp_common.review_queues.testset_summaries import summarize_document
 from idp_common.run_plan.models import RunKind, RunPlan
 from idp_common.run_plan.sender import EVENT_DOCUMENT_RUN_REQUESTED, send_run
+from idp_common.stored_pages import append_review_history_entries, expand_stored_item
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -79,9 +81,7 @@ def handler(event, context):
     identity = event.get("identity", {})
     username = identity.get("username", "")
     user_email = identity.get("claims", {}).get("email", "")
-    user_groups = identity.get("claims", {}).get("cognito:groups", [])
-    if isinstance(user_groups, str):
-        user_groups = [user_groups]
+    user_groups = groups_from_claim(identity.get("claims", {}).get("cognito:groups"))
     is_admin = "Admin" in user_groups
 
     # RBAC: HITL review operations are Admin+Reviewer, plus Annotator for test-set
@@ -90,8 +90,9 @@ def handler(event, context):
     # Viewer/Author can never reach these operations.
     #
     # Annotator group membership only reaches the operation; _assert_annotator_scope
-    # then narrows it to documents in the caller's allowedTestSets, and keeps a
-    # Reviewer-only caller to production documents.
+    # then narrows it to documents in the caller's allowedTestSets. A Reviewer-only
+    # caller is kept to production documents, and refused a key no document is
+    # tracked under, by _refuse_withheld_document below.
     if not ({"Admin", "Reviewer", "Annotator"}.intersection(user_groups)):
         logger.warning(
             f"Forbidden: caller {user_email} (groups={user_groups}) "
@@ -106,6 +107,12 @@ def handler(event, context):
     # the document is consulted, so an out-of-scope key learns nothing further.
     if object_key:
         _assert_configuration_scope(event, object_key, user_groups)
+
+    # A Reviewer works production review only, and is not shown a Test Studio
+    # run's document or told whether a key names a document; refused before the
+    # queue guard, whose distinct refusal would otherwise say the document exists.
+    if object_key:
+        _refuse_withheld_document(user_groups, object_key)
 
     # Documents in a review queue are worked only through the review-queue
     # operations (leases, dispositions), for every caller (D30).
@@ -211,7 +218,7 @@ def _finish_test_set_task(object_key, user_email):
 
     Its reviewed-section count shows the work in progress on HITL › Queue
     Management; once every section is reviewed the assignment ends and the document
-    leaves the Annotator's My Work › Tasks. Best-effort: the review itself succeeded.
+    leaves the Annotator's Home › Tasks. Best-effort: the review itself succeeded.
     """
     try:
         test_set_id, filename, _ = _test_set_of(object_key)
@@ -234,9 +241,9 @@ def _assert_test_set_assignee(event, object_key, user_email):
     Admins and Authors assign the work and are not held to it. Documents outside a
     test set are unaffected. Refusals leave as ``ValueError`` (400).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     if {"Admin", "Author"} & set(groups):
         return
     test_set_id, filename, _ = _test_set_of(object_key)
@@ -282,6 +289,24 @@ def _assert_configuration_scope(event, object_key, user_groups):
     )
 
 
+def _refuse_withheld_document(groups, object_key):
+    """Refuse a caller without Test Studio a document they are not shown.
+
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (here, a
+    Reviewer) is refused a document a Test Studio run submitted (``TestSetId``,
+    ``SubmissionSource`` or the run's folder) and a key no document is tracked
+    under, with one message and as ``ResourceAccessDenied``, so the answer does not
+    say whether a key names a document or a run's folder. Test-set documents are
+    worked by Annotators. A caller holding one of those groups is not read.
+    """
+    document_scope.refuse_withheld_document(
+        groups,
+        object_key,
+        tracking_table=lambda: dynamodb.Table(TRACKING_TABLE_NAME),
+    )
+
+
 def _assert_annotator_scope(event, groups, object_key, email):
     """Verify the caller may work this document, given its test set (if any).
 
@@ -290,9 +315,9 @@ def _assert_annotator_scope(event, groups, object_key, email):
     * A scoped Annotator: a review document carries its originating ``TestSetId``,
       which is checked against the caller's allowedTestSets. A document with no test
       set is production HITL work and is refused.
-    * A Reviewer who is not also Admin, Author or Annotator works production review
-      only: a document with a ``TestSetId`` is refused. Test-set documents are
-      worked by Annotators.
+    * A Reviewer who is not also Admin, Author or Annotator is not read here: the
+      handler has already refused such a caller a Test Studio run's document, and a
+      key no document is tracked under (:func:`_refuse_withheld_document`).
 
     Only Admin and Author are exempt — the same set ``testset_scope`` treats as
     unscoped. Exempting Reviewer as well turned object scope *off* for anyone holding
@@ -303,23 +328,10 @@ def _assert_annotator_scope(event, groups, object_key, email):
     """
     if {"Admin", "Author"}.intersection(groups):
         return
-    is_annotator = "Annotator" in groups
-    if not is_annotator and "Reviewer" not in groups:
+    if "Annotator" not in groups:
         return
 
     test_set_id, _filename, _doc = _test_set_of(object_key)
-
-    if not is_annotator:
-        if test_set_id:
-            logger.warning(
-                "Forbidden: reviewer %s may not work test-set document %s",
-                email,
-                object_key,
-            )
-            raise PermissionError(
-                "Unauthorized: test-set documents are worked by Annotators"
-            )
-        return
 
     from idp_common.testset_scope import (
         TestSetAccessDenied,
@@ -618,10 +630,16 @@ def complete_section_review(
         expr_values[":reviewedByEmail"] = user_email or ""
         update_expr += " REMOVE HITLPendingReview"
 
-    table.update_item(
-        Key={"PK": f"doc#{object_key}", "SK": "none"},
-        UpdateExpression=update_expr,
-        ExpressionAttributeValues=expr_values,
+    # The history is folded after the append when it no longer fits the item,
+    # and an append the item has no room for is retried after folding, so a
+    # long-reviewed document does not lose this review (idp_common.stored_pages).
+    append_review_history_entries(
+        table,
+        {
+            "Key": {"PK": f"doc#{object_key}", "SK": "none"},
+            "UpdateExpression": update_expr,
+            "ExpressionAttributeValues": expr_values,
+        },
     )
 
     logger.info(
@@ -1168,7 +1186,9 @@ def build_document_response(object_key):
     """Build standard document response."""
     table = dynamodb.Table(TRACKING_TABLE_NAME)
     response = table.get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
-    doc = response.get("Item", {})
+    # A long document's page list (#2439) and review history may be stored
+    # compressed; the response carries them as ``Pages`` and ``HITLReviewHistory``.
+    doc = expand_stored_item(response.get("Item", {}))
 
     # Convert all Decimal values for JSON serialization
     doc = _convert_decimals(doc)

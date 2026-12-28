@@ -1614,10 +1614,14 @@ class TestARequiredContainerIsSatisfiableByAShard:
         from idp_common.extraction import service as svc_mod
 
         src = inspect.getsource(svc_mod)
-        assert src.count("self._shard_transport_model(") == 2
+        # Both sites go through `_agentic_shard_model` (#772), which builds the model
+        # with the shard helper.
+        assert src.count("self._agentic_shard_model(") == 2
+        helper = inspect.getsource(svc_mod.ExtractionService._agentic_shard_model)
+        assert "self._shard_transport_model(" in helper
         assert "data_format=shard_model," in src
         plan = inspect.getsource(svc_mod.ExtractionService._build_agentic_shard_plan)
-        assert "self._shard_transport_model(" in plan
+        assert "self._agentic_shard_model(" in plan
         assert (
             "return model_id, shard_model, shard_payloads, custom_instruction" in plan
         )
@@ -1943,11 +1947,23 @@ class TestInputPreflight:
             )
             == 4784
         )
-        # Non-Claude families keep the deliberately generous legacy figure.
+        # Every other family is priced by its own documented rule: Nova 1 at
+        # its largest measured figure, Nova 2 at its flat per-image figure. The
+        # legacy (w*h)/750, 6,000 here, is kept only for a model with no rule.
         assert (
             ExtractionService._image_token_estimate(
-                block, 1600, "us.amazon.nova-pro-v1"
+                block, 1600, "us.amazon.nova-pro-v1:0"
             )
+            == 2610
+        )
+        assert (
+            ExtractionService._image_token_estimate(
+                block, 1600, "us.amazon.nova-2-lite-v1:0"
+            )
+            == 232
+        )
+        assert (
+            ExtractionService._image_token_estimate(block, 1600, "us.xai.grok-4.6")
             == 6000
         )
         assert (

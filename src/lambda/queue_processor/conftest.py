@@ -79,7 +79,7 @@ _REAL_MODULES: tuple[tuple[str, str], ...] = (
         "lib/idp_common_pkg/idp_common/utils/metering.py",
     ),
     # start_workflow routes a run by the real mode resolver: the tests assert the
-    # ``use_bda`` and ``bda_project_arn`` it writes into the execution input.
+    # ``use_aws_blueprints`` and ``bda_project_arn`` it writes into the execution input.
     # Stdlib only.
     (
         "idp_common.run_plan.mode",

@@ -42,9 +42,9 @@ Prompt caching differs by model generation:
 
 Schema-enforced output (opt-in)
 -------------------------------
-Unlike the Converse / InvokeModel surface — where ``strict`` tool use and
-``output_config.format`` are both rejected by ``bedrock-runtime`` — the OpenAI
-Responses API exposes a constrained-decoding format:
+The OpenAI Responses API has its own constrained-decoding format, separate from
+the Converse ``outputConfig.textFormat`` that Claude models take on
+``bedrock-runtime`` (see ``structured_output.py``):
 
     ``text.format = {"type": "json_schema", "name": ..., "schema": ...,
     "strict": true}``
@@ -70,19 +70,16 @@ from typing import Any, Dict, List, Optional, Union
 
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
-from botocore.exceptions import (
-    ConnectionError as BotoConnectionError,
-)
-from botocore.exceptions import (
-    ConnectTimeoutError,
-    ReadTimeoutError,
-)
 from botocore.httpsession import URLLib3Session
 
 from idp_common.lambda_deadline import attempt_cannot_finish
 
 from .guardrail import guardrail_id_and_version_from_env
-from .model_utils import get_model_max_output_tokens
+from .model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    get_model_max_output_tokens,
+    is_deterministic_transport_failure,
+)
 from .session import get_bedrock_session
 
 logger = logging.getLogger(__name__)
@@ -1338,12 +1335,21 @@ def invoke_responses_api(
                 )
             raise RuntimeError(f"bedrock-mantle request failed: {last_error}")
 
-        except (
-            ConnectTimeoutError,
-            ReadTimeoutError,
-            BotoConnectionError,
-        ) as e:
+        except BOTOCORE_TRANSIENT_TRANSPORT_ERRORS as e:
+            # botocore's whole transient transport set (#2386): the connection
+            # family listed alone left a connection dropped after the request was
+            # sent (``ConnectionClosedError``) to fail the call on its first attempt.
             last_error = f"{type(e).__name__}: {e}"
+            # A certificate that failed verification, a refused TLS negotiation, a
+            # missing CA bundle or a request botocore could not build fails the same
+            # way on every attempt, so it is terminal rather than one more
+            # connection error.
+            if is_deterministic_transport_failure(e):
+                client._put_metric("BedrockRequestsFailed", 1)
+                client._put_metric("BedrockNonRetryableErrors", 1)
+                raise RuntimeError(
+                    f"bedrock-mantle request failed: {last_error}"
+                ) from e
             client._put_metric("BedrockTimeouts", 1)
             if retry_count >= max_retries - 1:
                 client._put_metric("BedrockRequestsFailed", 1)

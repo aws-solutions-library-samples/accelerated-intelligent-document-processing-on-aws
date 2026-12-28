@@ -34,7 +34,7 @@ except ImportError:
     Image = None
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # Environment variables
 FINETUNING_BUCKET = os.environ.get("FINETUNING_DATA_BUCKET", "")

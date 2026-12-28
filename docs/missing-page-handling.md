@@ -1,5 +1,6 @@
 ---
 title: "Missing pages vs. blank fields"
+description: "Telling a legitimately omitted page apart from an empty field on sparsely populated forms"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -167,7 +168,7 @@ When `representation: null_with_metadata` is set, an additional `missing_fields`
 - **Malformed regex is skipped.** A bad regex on one page-type entry is logged as a warning and ignored; other entries continue to work.
 - **Properties without `x-aws-idp-source-page-types`** are never affected by this feature, regardless of whether the feature is enabled.
 - **Nested properties.** v1 supports top-level properties only. To mark nested fields as missing, declare the annotation on the containing object/array property at the top level.
-- **BDA mode.** This feature is Pipeline-mode-only. BDA owns extraction end-to-end and would need separate design work to support page-level absence semantics.
+- **Blueprint mode.** This feature is Pipeline-mode-only. BDA owns extraction end-to-end and would need separate design work to support page-level absence semantics.
 - **Detection cost.** Detection is a deterministic regex pass over per-page OCR text — no extra LLM calls, no measurable runtime overhead.
 
 ## Backwards compatibility

@@ -25,6 +25,7 @@ defeat stale-OCR recovery).
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import (
     AbstractSet,
@@ -59,6 +60,26 @@ def review_prefix(input_key: str) -> str:
 def runs_prefix(input_key: str) -> str:
     """Return the reserved runs prefix for a document, e.g. ``<key>/runs/``."""
     return f"{input_key}/{RUNS_PREFIX_SEGMENT}/"
+
+
+#: A processing-run manifest at any depth: ``<key>/runs/<run_id>/manifest.json``.
+#: The same pattern as the write-once rule that refuses uploads to a manifest
+#: (``idp_common.s3_targets.WRITE_ONCE_KEY_RULES``), kept here rather than imported
+#: because this module is standard-library only (the queue sender's tests load it by
+#: path); ``tests/unit/test_document_versions.py`` asserts the two are identical.
+RUN_MANIFEST_PATTERN = re.compile(r"(^|/)runs/.+/manifest\.json$")
+
+
+def is_run_manifest(key: str) -> bool:
+    """Is ``key`` a processing-run manifest, of this document or of any other?
+
+    The rule that protects run manifests from uploads
+    (:data:`RUN_MANIFEST_PATTERN`), which matches the key
+    :func:`snapshot_output_versions` writes. A manifest is matched at any depth,
+    which is what lets a purge keep the manifests of a document stored beneath
+    the one being purged.
+    """
+    return RUN_MANIFEST_PATTERN.search(key) is not None
 
 
 def nested_document_keys(
@@ -160,7 +181,10 @@ def delete_current_output_objects(
 
     Preserves the CURRENT document's ``{input_key}/runs/`` (per-run
     manifests plus the noncurrent object versions they pin) so its
-    version history survives. On a versioned bucket, ``delete_objects``
+    version history survives, and never deletes a run manifest at any
+    depth (:func:`is_run_manifest`), so the history of a document stored
+    beneath this one survives even a purge that was not given
+    ``input_bucket``. On a versioned bucket, ``delete_objects``
     without VersionId writes delete markers, so the underlying bytes
     remain retrievable via the manifests.
 
@@ -260,6 +284,7 @@ def delete_current_output_objects(
                 obj
                 for obj in page.get("Contents", [])
                 if not obj["Key"].startswith(preserved_prefix)
+                and not is_run_manifest(obj["Key"])
                 and is_own_output(obj["Key"], input_key, nested)
             ]
             if not objects:

@@ -16,7 +16,7 @@ Completing the review decides where the run after it starts
 (``idp_common.run_plan.restart``). A section the regroup added, or whose pages it
 changed, is extracted again, and the corrections saved for it are then set on its
 new result (``apply_review``). A BDA run cannot extract a section again, so the
-resolver refuses a regroup of a document that is processed in BDA mode.
+resolver refuses a regroup of a document that is processed in Blueprint mode.
 """
 
 from __future__ import annotations

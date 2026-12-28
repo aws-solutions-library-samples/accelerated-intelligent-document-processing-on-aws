@@ -15,6 +15,7 @@ chain via ``migrate_config`` rather than picking a single step.
 
 from typing import Any, Dict
 
+from .blueprint_mode import migrate_blueprint_mode
 from .v05_to_v06 import _has_legacy_markers as _v05_legacy
 from .v05_to_v06 import migrate_v05_to_v06
 from .v06_to_v07 import _has_legacy_markers as _v06_legacy
@@ -28,6 +29,7 @@ from .v09_to_v010 import TARGET_VERSION as V010_TARGET_VERSION
 from .v09_to_v010 import migrate_v09_to_v010
 
 __all__ = [
+    "migrate_blueprint_mode",
     "migrate_config",
     "migrate_v05_to_v06",
     "migrate_v06_to_v07",
@@ -42,6 +44,12 @@ def _carries_a_legacy_key(config: Dict[str, Any]) -> bool:
 
     Such a configuration was written for an earlier format, whatever its stamp
     says, so it is not current input.
+
+    ``use_bda`` (relocated by ``blueprint_mode``) is deliberately not one of these
+    markers. It was the current spelling in every format up to and including the
+    current one, and it is still accepted on input, so it says nothing about which
+    format a file was written for; counting it would send a current file that
+    spells the flag the old way through ``v09_to_v010``'s value change.
     """
     return (
         _v05_legacy(config)
@@ -81,8 +89,10 @@ def migrate_config(config, *, unstamped_is_current: bool = False):
         and "config_format_version" not in config
         and not _carries_a_legacy_key(config)
     )
-    moved = migrate_v08_to_v09(
-        migrate_v07_to_v08(migrate_v06_to_v07(migrate_v05_to_v06(config)))
+    moved = migrate_blueprint_mode(
+        migrate_v08_to_v09(
+            migrate_v07_to_v08(migrate_v06_to_v07(migrate_v05_to_v06(config)))
+        )
     )
     if current_input and isinstance(moved, dict):
         # Every earlier hop stamps an unstamped dict, so ``moved`` is a copy and

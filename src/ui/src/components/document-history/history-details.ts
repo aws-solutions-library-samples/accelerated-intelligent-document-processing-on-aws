@@ -10,7 +10,7 @@ import { defineMessages, type IntlShape } from 'react-intl';
 
 import type { ReviewResultEntry } from '../../graphql/generated/operation-types';
 import { statusLabel } from '../common/object-status-renderer';
-import { APPLIES_TO_PREDICTION, type FieldEditRow } from '../edit-screen/FieldEditsTable';
+import { APPLIES_TO_PREDICTION, otherKeyRows, type FieldEditRow } from '../edit-screen/FieldEditsTable';
 import { entryDetailLines } from '../review-queues/ReviewHistoryModal';
 import type { DocumentHistoryEntry } from './history-api';
 
@@ -140,22 +140,24 @@ export const historyRunOrCycle = (entry: DocumentHistoryEntry): string | undefin
   return entry.runId ? entry.runId.split(':').pop() : undefined;
 };
 
-/** The field changes of `field_edited` entries, one row per changed field, in the entries' order. */
+/**
+ * The field changes of `field_edited` entries, one row per changed field, in the entries' order,
+ * then one row with no values per top-level key the save changed outside the extracted values.
+ */
 export const historyFieldEditRows = (entries: readonly DocumentHistoryEntry[]): FieldEditRow[] =>
   entries
     .filter((entry) => entry.event === 'field_edited')
     .flatMap((entry) => {
       const details = historyDetails(entry);
       const changes = Array.isArray(details.changes) ? details.changes.map(record).filter((c): c is Details => !!c) : [];
-      return changes.map((change, i) => ({
+      const base = { at: entry.at, by: entry.actor ?? null, section: text(details.section_id), appliesTo: APPLIES_TO_PREDICTION };
+      const fieldRows = changes.map((change, i) => ({
+        ...base,
         id: `${entry.id}-${i}`,
-        at: entry.at,
-        by: entry.actor ?? null,
-        section: text(details.section_id),
         field: text(change.field) ?? '',
         from: change.from,
         to: change.to,
-        appliesTo: APPLIES_TO_PREDICTION,
         hasValues: 'from' in change || 'to' in change,
       }));
+      return [...fieldRows, ...otherKeyRows(details.other_changed_keys, base, entry.id)];
     });

@@ -24,7 +24,10 @@ Design notes:
 
 * The property is injected into a **copy** of the class schema used for the
   prompt / tool wire format only (Simple extraction), or onto the generated
-  transport model for the unsharded agentic call (#772). The real class schema
+  transport model for the agentic call (#772): the single agent's model, and
+  each shard's model on a sharded section, where every shard counts its own
+  pages and the section reports the largest count as a lower bound. The real
+  class schema
   is untouched, so ``_filter_extracted_to_schema``, the JSON-Schema validator
   and every downstream consumer keep seeing exactly the declared fields; the
   in-loop agentic validator drops the probe from a copy before validating.
@@ -189,6 +192,8 @@ def pop_probe_value(fields: Any) -> int | None:
         # Truncated: this is arbitrary model output, and an unusable "value" can be
         # a paragraph of prose.
         logger.info(
-            "Multi-instance probe returned an unusable value %.120r; ignoring", raw
+            "Multi-instance probe returned an unusable %s value; ignoring",
+            type(raw).__name__,
         )
+        logger.debug("Unusable multi-instance probe value: %.120r", raw)
     return value

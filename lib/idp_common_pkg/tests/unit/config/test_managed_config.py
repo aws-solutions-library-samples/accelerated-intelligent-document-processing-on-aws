@@ -104,7 +104,7 @@ class TestManagedDynamoDBSerialization:
             "CreatedAt": "2026-01-01T00:00:00Z",
             "UpdatedAt": "2026-01-01T00:00:00Z",
             # Minimal config fields to pass IDPConfig validation
-            "use_bda": False,
+            "use_aws_blueprints": False,
             "managed": True,  # This would come from compressed config data
             "ocr": {"backend": "textract", "features": [], "max_workers": "20"},
             "classification": {

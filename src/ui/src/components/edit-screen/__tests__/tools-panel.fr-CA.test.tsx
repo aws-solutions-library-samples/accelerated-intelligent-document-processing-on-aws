@@ -172,7 +172,7 @@ describe('the edit page’s help panel under en', () => {
     renderWithIntl(<EditScreenToolsPanel />);
     expect(nestedItems(item('Process Changes saves, then processes the changes:'))).toEqual([
       'On a document opened from its page, it asks you to confirm and lists the steps of the run that follows. The steps before the one it starts at are not repeated.',
-      'On a queue item, it asks how the review ends and lists the steps of the run that follows. Complete the review keeps your corrections; a section whose pages you changed is extracted again first. Send back for reprocessing discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in BDA mode).',
+      'On a queue item, it asks how the review ends and lists the steps of the run that follows. Complete the review keeps your corrections; a section whose pages you changed is extracted again first. Send back for reprocessing discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in Blueprint mode).',
       'On a Test Studio document, it also writes the labels as reviewed ground truth. When no draft version of the set is open, it asks first and opens the next version, leaving the current one as it is.',
     ]);
     const queueItem = screen.getByText((_, el) => el?.tagName === 'LI' && ownText(el).startsWith('On a queue item,'));

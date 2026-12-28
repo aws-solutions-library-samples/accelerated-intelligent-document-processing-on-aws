@@ -37,6 +37,7 @@ assertions are on what CloudFormation received (issue #1220).
 """
 
 import json
+import re
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -268,7 +269,8 @@ class TestSubmittedParameters:
             "AdminEmail": EMAIL,
             "CustomConfigPath": "s3://my-configs/lending/config.yaml",
         }
-        assert "CustomConfig = s3://my-configs/lending/config.yaml" in result.output
+        # The path is not echoed: deploy used to print it on a DEBUG line.
+        assert "DEBUG" not in result.output
 
     def test_named_options_and_free_form_parameters_are_merged(
         self, api_calls, cfn_template_file
@@ -984,6 +986,7 @@ class TestAnOperationAlreadyInProgress:
                 status="UPDATE_COMPLETE",
                 outputs=self.OUTPUTS,
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
@@ -994,7 +997,7 @@ class TestAnOperationAlreadyInProgress:
         assert api_calls.of("CreateStack") == []
         assert api_calls.of("UpdateStack") == []
         assert "Important Outputs" in result.output
-        assert "https://idp.example.invalid/" in result.output
+        assert re.search(r"https://idp\.example\.invalid/", result.output)
         assert "Next Steps" in result.output
 
     def test_a_delete_in_progress_prints_no_outputs_block(self):
@@ -1012,11 +1015,30 @@ class TestAnOperationAlreadyInProgress:
                 status="DELETE_COMPLETE",
                 outputs=self.OUTPUTS,
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
         assert "Important Outputs" not in result.output
         assert "https://idp.example.invalid/" not in result.output
+
+    def test_a_delete_in_progress_prints_what_its_cleanup_reported(self):
+        """The cleanup after a watched delete reports what a waited delete does
+        (a retained API Gateway logging role it kept, #3135), once."""
+        note = "Kept the retained role r: it is the API Gateway CloudWatch Logs role"
+        result, _client = self._run(
+            "DELETE",
+            SimpleNamespace(
+                success=True,
+                operation="DELETE",
+                status="DELETE_COMPLETE",
+                outputs={},
+                error=None,
+                warnings=[note],
+            ),
+        )
+        assert result.exit_code == 0, result.output
+        assert result.output.count(note) == 1
 
     def test_an_operation_with_no_outputs_skips_the_block_but_keeps_next_steps(self):
         result, _client = self._run(
@@ -1027,6 +1049,7 @@ class TestAnOperationAlreadyInProgress:
                 status="CREATE_COMPLETE",
                 outputs={},
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
@@ -1059,6 +1082,7 @@ class TestAnOperationAlreadyInProgress:
                 outputs={},
                 error="see events",
                 deploy_start_time=None,
+                warnings=[],
             ),
             analysis=analysis,
         )
@@ -1485,7 +1509,7 @@ class TestWaitAndResultReporting:
         assert result.exit_code == 0, result.output
         assert "completed successfully" in result.output
         assert "Important Outputs" in result.output
-        assert "https://idp.example.invalid/" in result.output
+        assert re.search(r"https://idp\.example\.invalid/", result.output)
         assert "input-bucket" in result.output
         assert "output-bucket" in result.output
 
@@ -2012,6 +2036,7 @@ class TestTheCommandSurface:
             "enable_hitl",
             "custom_config",
             "parameters",
+            "ecr_repository",
             "tags",
             "wait",
             "no_rollback",
@@ -2033,6 +2058,9 @@ class TestTheCommandSurface:
             "terraform_assume_role_arn",
             "terraform_allow_replace_retained",
             "terraform_state",
+            "terraform_label",
+            "terraform_plan_only",
+            "allow_stale_extensions",
         }
 
     def test_only_stack_name_is_required(self):
@@ -2067,3 +2095,78 @@ class TestTheCommandSurface:
             "the --parameters grammar belongs in idp_cli/parameters.py, which is "
             "kept byte-identical with the Feature Platform SDK's copy"
         )
+
+
+class TestEcrRepository:
+    """``--ecr-repository`` sets ``ExternalImageRepositoryUri``, checked before anything."""
+
+    URI = f"123456789012.dkr.ecr.{REGION}.amazonaws.com/team/idp-images"
+
+    def test_it_is_submitted_as_the_external_repository_parameter(
+        self, api_calls, cfn_template_file
+    ):
+        with mock_aws():
+            result = _deploy(
+                "--stack-name",
+                STACK,
+                "--admin-email",
+                EMAIL,
+                "--ecr-repository",
+                self.URI,
+                "--template-file",
+                cfn_template_file(extra_parameters=("ExternalImageRepositoryUri",)),
+                "--region",
+                REGION,
+            )
+        assert result.exit_code == 0, result.output
+        assert _explicit(api_calls.only("CreateStack")) == {
+            "AdminEmail": EMAIL,
+            "ExternalImageRepositoryUri": self.URI,
+        }
+
+    @pytest.mark.parametrize(
+        "uri, why",
+        [
+            ("123456789012.dkr.ecr.eu-west-1.amazonaws.com/idp", "is in eu-west-1"),
+            (f"123456789012.dkr-ecr.{REGION}.on.aws/idp", "standard ECR endpoint"),
+            (
+                f"123456789012.dkr.ecr.{REGION}.amazonaws.com/idp:latest",
+                "tag or digest",
+            ),
+            ("https://example.com/idp", "is a URL"),
+        ],
+    )
+    def test_an_unusable_repository_is_refused_before_any_call(
+        self, api_calls, cfn_template_file, uri, why
+    ):
+        with mock_aws():
+            result = _deploy(
+                "--stack-name",
+                STACK,
+                "--admin-email",
+                EMAIL,
+                "--ecr-repository",
+                uri,
+                "--template-file",
+                cfn_template_file(extra_parameters=("ExternalImageRepositoryUri",)),
+                "--region",
+                REGION,
+            )
+        assert result.exit_code == 1
+        assert why in result.output
+        assert api_calls.of("CreateStack") == []
+
+    def test_an_empty_value_switches_back_to_the_stacks_own_repository(self):
+        from idp_sdk._core.stack import build_parameters
+
+        assert build_parameters(ecr_repository="", region=REGION) == {
+            "ExternalImageRepositoryUri": ""
+        }
+        assert "ExternalImageRepositoryUri" not in build_parameters(region=REGION)
+
+    def test_it_is_refused_with_terraform(self):
+        result = _deploy(
+            "--terraform", "--stack-name", STACK, "--ecr-repository", self.URI
+        )
+        assert result.exit_code == 1
+        assert "--ecr-repository cannot be used with --terraform" in result.output

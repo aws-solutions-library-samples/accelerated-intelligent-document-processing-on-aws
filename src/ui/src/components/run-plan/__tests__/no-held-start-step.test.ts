@@ -56,7 +56,7 @@ describe('the web UI holds no start step', () => {
     expect(holders(/SPDX-License-Identifier|import /).length).toBeGreaterThan(files.length / 2);
   });
 
-  it('has no step a send-back starts at: the server starts it at classification, or at the beginning in BDA mode', () => {
+  it('has no step a send-back starts at: the server starts it at classification, or at the beginning in Blueprint mode', () => {
     expect(holders(/DEFAULT_SEND_BACK_STEP/)).toEqual([]);
   });
 

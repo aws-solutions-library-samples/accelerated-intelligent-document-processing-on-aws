@@ -20,7 +20,11 @@ from typing import TYPE_CHECKING, Unpack
 import botocore.exceptions
 import urllib3.exceptions
 
-from idp_common.bedrock.model_utils import http_server_error_status
+from idp_common.bedrock.model_utils import (
+    BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
+    http_server_error_status,
+    is_deterministic_transport_failure,
+)
 from idp_common.failed_attempt import drop_failed_attempt
 
 # The invocation deadline, the sleep clamp and the pre-attempt budget gate. They live
@@ -260,6 +264,61 @@ _IMAGE_REJECTION_MARKERS = (
 )
 
 
+class RequestImagePayloadTooLarge(ValueError):
+    """One request's images are too many bytes in total to send to Bedrock (#2567).
+
+    Raised by ``idp_common.image.fit_request_image_payload`` BEFORE the request
+    is sent, when re-encoding the request's images in its bounded steps still
+    leaves them over ``BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES``. Bedrock reports
+    an over-sized request as "Input is too long for requested model", the
+    wording it also uses for a context-window overflow, so a request that
+    reached it would be explained as a token problem; this error names the
+    byte limit instead. Defined here rather than in ``idp_common.image`` so the
+    matchers below can recognise it without importing Pillow.
+
+    Deterministic: the same images are refused identically on every attempt,
+    so :func:`is_image_request_rejection` claims it and no retry ladder spends
+    its backoff on it. Fewer images per request fixes it, so
+    :func:`is_image_count_rejection` claims it too.
+    """
+
+    def __init__(
+        self, message: str, *, encoded_bytes: int, max_encoded_bytes: int, images: int
+    ) -> None:
+        super().__init__(message)
+        self.encoded_bytes = encoded_bytes
+        self.max_encoded_bytes = max_encoded_bytes
+        self.images = images
+
+    def __reduce__(self):  # keyword-only __init__: pickle and copy need this
+        return (
+            _rebuild_request_image_payload_too_large,
+            (str(self), self.encoded_bytes, self.max_encoded_bytes, self.images),
+        )
+
+
+def _rebuild_request_image_payload_too_large(
+    message: str, encoded_bytes: int, max_encoded_bytes: int, images: int
+) -> RequestImagePayloadTooLarge:
+    return RequestImagePayloadTooLarge(
+        message,
+        encoded_bytes=encoded_bytes,
+        max_encoded_bytes=max_encoded_bytes,
+        images=images,
+    )
+
+
+def find_request_image_payload_too_large(
+    error: BaseException,
+) -> RequestImagePayloadTooLarge | None:
+    """The :class:`RequestImagePayloadTooLarge` on ``error``'s ``raise ... from``
+    chain, or None. Judged by type, never by wording."""
+    for node in _cause_chain(error):
+        if isinstance(node, RequestImagePayloadTooLarge):
+            return node
+    return None
+
+
 def is_image_request_rejection(error: BaseException) -> bool:
     """True if ``error`` is Bedrock rejecting an image's dimensions or bytes.
 
@@ -276,7 +335,12 @@ def is_image_request_rejection(error: BaseException) -> bool:
     ``raise ... from`` chain the code is read, and why case is folded). An
     exception with no code anywhere on its chain is judged by its message, which
     is why ``_IMAGE_REJECTION_MARKERS`` is kept narrow enough to stand on its own.
+
+    A :class:`RequestImagePayloadTooLarge` anywhere on the chain is one too: the
+    request-size guard refusing the images before Bedrock could.
     """
+    if find_request_image_payload_too_large(error) is not None:
+        return True
     msg = _validation_error_text(error)
     if msg is None:
         return False
@@ -305,6 +369,8 @@ def is_image_count_rejection(error: BaseException) -> bool:
     """
     if not is_image_request_rejection(error):
         return False
+    if find_request_image_payload_too_large(error) is not None:
+        return True  # fewer images per request is exactly what brings it under
     msg = str(error).lower()
     return any(marker in msg for marker in _IMAGE_COUNT_REJECTION_MARKERS)
 
@@ -713,13 +779,14 @@ _DEFAULT_RETRYABLE_ERRORS_LOWER = {err.lower() for err in DEFAULT_RETRYABLE_ERRO
 # that quoted the code, and retried a refused request whatever it said.
 _VALIDATION_CODE_LOWER = frozenset({"validationexception"})
 
-# botocore's transport failures for a Bedrock call that got no response: a read
-# timeout, a connect timeout, a connection that could not be opened at all
-# (``EndpointConnectionError``: refused, unreachable, or the endpoint name did not
-# resolve, so the request never left this process), and a connection closed before
-# the response arrived (``ConnectionClosedError``, which botocore raises for urllib3's
-# ``ProtocolError``). The synchronous ladder in ``bedrock/client.py`` retries all four
-# among its transport failures (#1706, #1745).
+# botocore's transport failures for a Bedrock call that got no complete response:
+# its two transient base classes, ``ConnectionError`` (refused, unreachable, an
+# unresolvable endpoint, a connect timeout, a failed TLS handshake or a TLS session
+# that broke — ``SSLError`` — or a proxy failure) and ``HTTPClientError``
+# (a read timeout, a connection closed before the response arrived —
+# ``ConnectionClosedError``, botocore's rewrap of urllib3's ``ProtocolError`` — or a
+# response stream that broke). The synchronous ladder in ``bedrock/client.py``
+# retries the same set, from the same tuple (#1706, #1745, #2386).
 #
 # Matched by type, and anywhere on the explicit ``raise ... from`` chain, because
 # Strands 1.48 delivers them in two forms (measured with a real Agent and a real
@@ -746,10 +813,7 @@ _VALIDATION_CODE_LOWER = frozenset({"validationexception"})
 # ``ReadTimeoutError``, retried by name above. The one visible side effect is
 # that the chunks already streamed were delivered to the agent's callback handler.
 _RETRYABLE_TRANSPORT_EXCEPTION_TYPES: tuple[type[Exception], ...] = (
-    botocore.exceptions.ReadTimeoutError,
-    botocore.exceptions.ConnectTimeoutError,
-    botocore.exceptions.EndpointConnectionError,
-    botocore.exceptions.ConnectionClosedError,
+    *BOTOCORE_TRANSIENT_TRANSPORT_ERRORS,
     urllib3.exceptions.ProtocolError,
 )
 
@@ -952,6 +1016,14 @@ def async_exponential_backoff_retry[T, **P](
                     # The same rule as the ClientError branch, for the wrapped
                     # form, which carries its code on the ``__cause__`` chain.
                     if is_unretryable_validation_error(e):
+                        log_bedrock_invocation_error(e, attempt + 1)
+                        raise
+                    # botocore reports a certificate that failed verification with
+                    # the same ``SSLError`` as a TLS session that broke, and a
+                    # request it could not build with the same ``HTTPClientError``
+                    # as a dropped connection; only the second of each is transient
+                    # (#2386). Judged through ``__cause__`` too, as Strands wraps it.
+                    if is_deterministic_transport_failure(e):
                         log_bedrock_invocation_error(e, attempt + 1)
                         raise
                     # A retryable exception type (Strands' ModelThrottledException,

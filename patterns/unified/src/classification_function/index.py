@@ -12,11 +12,12 @@ import logging
 import os
 import time
 
-from idp_common import classification, metrics, get_config
+from idp_common import classification, metrics, get_config, section_vectors
 from idp_common.classification import apply_forced_document_class
 from idp_common.models import Document, Status
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import record_failed_attempt
+from idp_common.run_plan.mode import blueprint_fallback_error
 from idp_common.utils import (
     calculate_lambda_metering,
     failure_metering,
@@ -33,7 +34,7 @@ MAX_WORKERS = int(os.environ.get('MAX_WORKERS', 20))
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", "INFO"))
+logging.getLogger('idp_common.bedrock.client').setLevel(os.environ.get("BEDROCK_LOG_LEVEL", os.environ.get("LOG_LEVEL", "INFO")))
 
 @xray_recorder.capture('classification_function')  # pyright: ignore[reportCallIssue] - aws-xray-sdk types capture() as the wrapped function, not the decorator factory
 def handler(event, context):
@@ -116,6 +117,14 @@ def _handle(event, context):
         logger.info(f"Updating document execution ARN for classification skip")
         document_service.update_document(document)
         
+        # The sections may have been regrouped since the document's vectors were
+        # last written, so they are written again here too (#2176).
+        document.metering = merge_metering_data(
+            document.metering, section_vectors.store_after_classification(
+            document, config, remaining_seconds=_remaining_seconds(context)
+        )
+        )
+
         # Add Lambda metering for classification skip execution
         try:
             lambda_metering = calculate_lambda_metering("Classification", context, start_time)
@@ -131,6 +140,15 @@ def _handle(event, context):
         logger.info(f"Classification skipped - Response: {json.dumps(response, default=str)}")
         return response
     
+    # A Blueprint-mode profile with no blueprint project linked that reached this
+    # step (a run that started here, or whose OCR was already done) and has no
+    # Pipeline classification prompt fails with its cause, not a missing-prompt
+    # error (#2891).
+    fallback_error = blueprint_fallback_error(config, config_version)
+    if fallback_error is not None:
+        logger.error(str(fallback_error))
+        raise fallback_error
+
     # Normal classification processing
     # Update document status to CLASSIFYING
     document.status = Status.CLASSIFYING
@@ -232,6 +250,14 @@ def _handle(event, context):
     
     t1 = time.time()
     logger.info(f"Time taken for classification: {t1-t0:.2f} seconds")
+
+    # Opt-in: store each section's embedding for agent search (#2176). Never fails
+    # the document; see section_vectors.store_after_classification.
+    document.metering = merge_metering_data(
+        document.metering, section_vectors.store_after_classification(
+            document, config, remaining_seconds=_remaining_seconds(context)
+        )
+    )
     
     # Add Lambda metering for successful classification execution
     try:
@@ -252,6 +278,15 @@ def _handle(event, context):
     
     logger.info(f"Response: {json.dumps(response, default=str)}")
     return response
+
+
+def _remaining_seconds(context):
+    """The invocation's remaining time, or None outside Lambda (tests)."""
+    try:
+        millis = context.get_remaining_time_in_millis()
+    except Exception:
+        return None
+    return millis / 1000 if isinstance(millis, (int, float)) else None
 
 
 def _record_transient_attempt(document_service, attempt_start, metering):

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 
 """
-Unit tests for the transform_bda_blueprint_to_idp_class_schema method in BdaBlueprintService.
+Unit tests for the transform_bda_blueprint_to_idp_class_schema method in BlueprintService.
 """
 
 import json
@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+from idp_common.blueprints.service import BlueprintService
 
 
 @pytest.mark.unit
@@ -20,12 +20,12 @@ class TestTransformBdaToIdp:
 
     @pytest.fixture
     def service(self):
-        """Fixture providing a BdaBlueprintService instance with mocked dependencies."""
+        """Fixture providing a BlueprintService instance with mocked dependencies."""
         with (
             patch("boto3.resource") as mock_dynamodb,
             patch("boto3.client") as mock_boto_client,
             patch(
-                "idp_common.bda.bda_blueprint_service.ConfigurationManager"
+                "idp_common.blueprints.service.ConfigurationManager"
             ) as mock_config_manager,
             patch.dict("os.environ", {"CONFIGURATION_TABLE_NAME": "test-config-table"}),
         ):
@@ -41,7 +41,7 @@ class TestTransformBdaToIdp:
             mock_manager_instance = mock_config_manager.return_value
             mock_manager_instance.get_configuration.return_value = None
 
-            service = BdaBlueprintService()
+            service = BlueprintService()
             return service
 
     @pytest.fixture
@@ -434,12 +434,12 @@ class TestPayslipTransformation:
 
     @pytest.fixture
     def service(self):
-        """Fixture providing a BdaBlueprintService instance with mocked dependencies."""
+        """Fixture providing a BlueprintService instance with mocked dependencies."""
         with (
             patch("boto3.resource") as mock_dynamodb,
             patch("boto3.client") as mock_boto_client,
             patch(
-                "idp_common.bda.bda_blueprint_service.ConfigurationManager"
+                "idp_common.blueprints.service.ConfigurationManager"
             ) as mock_config_manager,
             patch.dict("os.environ", {"CONFIGURATION_TABLE_NAME": "test-config-table"}),
         ):
@@ -455,7 +455,7 @@ class TestPayslipTransformation:
             mock_manager_instance = mock_config_manager.return_value
             mock_manager_instance.get_configuration.return_value = None
 
-            service = BdaBlueprintService()
+            service = BlueprintService()
             return service
 
     @pytest.fixture

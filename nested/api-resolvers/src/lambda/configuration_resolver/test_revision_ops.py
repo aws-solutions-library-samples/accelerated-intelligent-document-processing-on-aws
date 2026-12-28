@@ -23,6 +23,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from idp_common.config.configuration_manager import NO_CREATE, ProfileWriteCheck
 from idp_common.config.models import CONFIG_FORMAT_VERSION
 
 os.environ.setdefault("CONFIGURATION_TABLE_NAME", "test-config-table")
@@ -65,7 +66,7 @@ def manager(monkeypatch):
     fake.delete_revision.return_value = True
     # An ordinary profile an Author may write; which profiles are Admin-only is
     # test_profile_write_rules.py's subject.
-    fake.profile_write_refusal.return_value = None
+    fake.profile_write_check.return_value = ProfileWriteCheck(None, exists=True)
     monkeypatch.setattr(index, "ConfigurationManager", lambda *a, **k: fake)
     # Default to an unscoped caller unless a test says otherwise.
     monkeypatch.setattr(index, "_get_user_allowed_config_versions", lambda email, sub="": None)
@@ -155,8 +156,25 @@ class TestHappyPath:
             None,
         )
         assert result["success"] is True
+        # An Author's label follows the profile's write rule, and may not clear
+        # or replace an existing label.
+        manager.profile_write_check.assert_called_once_with("lending", NO_CREATE)
         manager.label_revision.assert_called_once_with(
-            "lending", 1, label="known good", notes="n"
+            "lending", 1, label="known good", notes="n", may_replace_label=False
+        )
+
+    def test_an_admin_label_skips_the_write_rule_and_may_replace(self, manager):
+        result = index.handler(
+            _event(
+                "labelConfigProfileRevision",
+                {"profileName": "lending", "revision": 1, "label": "x"},
+            ),
+            None,
+        )
+        assert result["success"] is True
+        manager.profile_write_check.assert_not_called()
+        manager.label_revision.assert_called_once_with(
+            "lending", 1, label="x", notes=None, may_replace_label=True
         )
 
     def test_delete_succeeds_for_admin(self, manager):
@@ -442,3 +460,57 @@ class TestRevisionNotRecordedRefusal:
         assert result["success"] is False
         assert result["error"]["type"] == "RevisionNotRecorded"
         assert result["error"]["message"] == message
+
+
+@pytest.mark.unit
+class TestWhoSavedARevision:
+    """A revision records the address of the user whose save cut it. Only an Admin,
+    who may read the user directory, is shown another user's address."""
+
+    @pytest.fixture
+    def history(self, manager):
+        manager.list_revisions.return_value = [
+            {"revision": 4, "createdBy": "Admin.User@example.com"},
+            {"revision": 3, "createdBy": "author@example.com"},
+            {"revision": 2, "createdBy": "viewer@example.com"},
+            {"revision": 1, "createdBy": "system"},
+            {"revision": 0, "createdBy": "feature:idp-monitor"},
+        ]
+        return manager
+
+    def _authors(self, groups, email):
+        result = index.handler(
+            _event(
+                "listConfigProfileRevisions",
+                {"profileName": "lending"},
+                groups=groups,
+                email=email,
+            ),
+            None,
+        )
+        assert result["success"] is True
+        return [r["createdBy"] for r in result["revisions"]]
+
+    def test_an_admin_is_shown_every_address(self, history):
+        assert self._authors(("Admin",), "admin.user@example.com") == [
+            "Admin.User@example.com",
+            "author@example.com",
+            "viewer@example.com",
+            "system",
+            "feature:idp-monitor",
+        ]
+
+    @pytest.mark.parametrize("group", ["Viewer", "Author"])
+    def test_anyone_else_is_shown_only_their_own_address(self, history, group):
+        assert self._authors((group,), "viewer@example.com") == [
+            None,
+            None,
+            "viewer@example.com",
+            "system",
+            "feature:idp-monitor",
+        ]
+
+    def test_the_own_address_is_matched_without_case(self, history):
+        assert self._authors(("Author",), "admin.user@EXAMPLE.com")[0] == (
+            "Admin.User@example.com"
+        )

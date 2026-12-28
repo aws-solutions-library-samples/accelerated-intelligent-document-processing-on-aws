@@ -213,6 +213,39 @@ class TestTestResultRegionResolution:
 
 
 class TestTestResultOutput:
+    @pytest.mark.parametrize(
+        ("raw", "shown"),
+        [
+            ({"testSetVersion": 3}, "Test Set Version: 3"),
+            ({}, "Test Set Version: current labels (not pinned)"),
+            (
+                {"testSetDraftVersion": 2},
+                "Test Set Version: current labels, draft toward version 2",
+            ),
+            (
+                {"configVersion": "tuning", "configRevision": 7},
+                "Configuration: tuning (revision 7)",
+            ),
+        ],
+        ids=["pinned", "current-labels", "draft", "config-revision"],
+    )
+    def test_the_test_set_version_the_run_was_scored_against_is_shown(
+        self, runner, raw, shown
+    ):
+        """Two runs are comparable only when both name the same test set version,
+        so the CLI has to show it (#2951)."""
+        p, client = _patched_client(
+            get_test_result=MagicMock(return_value=_test_run_result(raw_data=raw))
+        )
+        with p:
+            result = runner.invoke(
+                cli_module.cli,
+                ["test-result", "--stack-name", "IDP", "--test-run-id", "r1"],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert shown in result.output
+
     def test_the_metrics_are_rendered_as_percentages_and_dollars(self, runner):
         p, client = _patched_client(
             get_test_result=MagicMock(return_value=_test_run_result())
@@ -459,7 +492,11 @@ class TestTestResultWaitAndExport:
         assert result.exit_code == 0, result.output
         assert "Waiting for test run to complete (up to 900s)" in result.output
         client.testing.get_test_result.assert_called_once_with(
-            test_run_id="r1", wait=True, timeout=900, poll_interval=10
+            test_run_id="r1",
+            wait=True,
+            timeout=900,
+            poll_interval=10,
+            include_config=False,
         )
 
     def test_without_wait_nothing_is_announced_and_the_defaults_are_forwarded(
@@ -477,7 +514,11 @@ class TestTestResultWaitAndExport:
         assert result.exit_code == 0, result.output
         assert "Waiting for test run" not in result.output
         client.testing.get_test_result.assert_called_once_with(
-            test_run_id="r1", wait=False, timeout=600, poll_interval=10
+            test_run_id="r1",
+            wait=False,
+            timeout=600,
+            poll_interval=10,
+            include_config=False,
         )
 
     def test_output_dir_writes_the_raw_payload_and_creates_the_directory(
@@ -512,6 +553,9 @@ class TestTestResultWaitAndExport:
         written = out / "r1-result.json"
         assert written.is_file()
         assert json.loads(written.read_text(encoding="utf-8")) == raw
+        # The saved file is the complete export, so it asks for the configuration
+        # `getTestRun` otherwise leaves out (#2701).
+        assert client.testing.get_test_result.call_args.kwargs["include_config"] is True
         assert f"Results saved to: {written}" in result.output
 
     def test_an_error_from_the_sdk_exits_one_with_the_message(self, runner):

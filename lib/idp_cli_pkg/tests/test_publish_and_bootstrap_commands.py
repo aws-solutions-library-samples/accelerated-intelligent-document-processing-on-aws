@@ -12,7 +12,7 @@ tests check, and they never let the expensive thing run.
 
 What shaped them:
 
-- **`publish` has twelve options and passes eleven of them through to one call.**
+- **`publish` passes every one of its options through to one call.**
   An option that silently fails to reach `publish.build` produces the wrong
   artifact, uploaded to the wrong place, with a green terminal — so each flag is
   asserted at the call boundary by keyword, and the defaults are asserted too.
@@ -104,6 +104,19 @@ class TestPublishOptionTranslation:
             "verbose": False,
             "lint": True,
             "terraform": False,
+            "ecr_repository": None,
+            "python_index_url": None,
+            "python_extra_index_url": None,
+            "npm_registry": None,
+            "node_mirror": None,
+            "maven_mirror_url": None,
+            "lambda_python_base_image": None,
+            "lambda_java_base_image": None,
+            "maven_image": None,
+            "lambda_adapter_image": None,
+            "buildkit_image": None,
+            "registry_mirrors": None,
+            "remote_arm64_builder": None,
         }
 
     def test_every_flag_reaches_the_build_call(self, runner, tmp_path):
@@ -132,6 +145,34 @@ class TestPublishOptionTranslation:
                     "--verbose",
                     "--no-lint",
                     "--terraform",
+                    "--ecr-repository",
+                    "123456789012.dkr.ecr.eu-central-1.amazonaws.com/idp-images",
+                    "--python-index-url",
+                    "https://pypi.example.com/simple",
+                    "--python-extra-index-url",
+                    "https://a.example.com/simple",
+                    "--python-extra-index-url",
+                    "https://b.example.com/simple",
+                    "--npm-registry",
+                    "https://npm.example.com/",
+                    "--node-mirror",
+                    "https://node.example.com/",
+                    "--maven-mirror-url",
+                    "https://maven.example.com/",
+                    "--lambda-python-base-image",
+                    "m.example.com/python:3.12",
+                    "--lambda-java-base-image",
+                    "m.example.com/java:21",
+                    "--maven-image",
+                    "m.example.com/maven:3",
+                    "--lambda-adapter-image",
+                    "m.example.com/lwa:1",
+                    "--buildkit-image",
+                    "m.example.com/buildkit:1",
+                    "--registry-mirror",
+                    "public.ecr.aws=m.example.com/ecr",
+                    "--remote-arm64-builder",
+                    "never",
                 ],
             )
 
@@ -151,7 +192,97 @@ class TestPublishOptionTranslation:
             "verbose": True,
             "lint": False,
             "terraform": True,
+            "ecr_repository": "123456789012.dkr.ecr.eu-central-1.amazonaws.com/idp-images",
+            "python_index_url": "https://pypi.example.com/simple",
+            "python_extra_index_url": [
+                "https://a.example.com/simple",
+                "https://b.example.com/simple",
+            ],
+            "npm_registry": "https://npm.example.com/",
+            "node_mirror": "https://node.example.com/",
+            "maven_mirror_url": "https://maven.example.com/",
+            "lambda_python_base_image": "m.example.com/python:3.12",
+            "lambda_java_base_image": "m.example.com/java:21",
+            "maven_image": "m.example.com/maven:3",
+            "lambda_adapter_image": "m.example.com/lwa:1",
+            "buildkit_image": "m.example.com/buildkit:1",
+            "registry_mirrors": ["public.ecr.aws=m.example.com/ecr"],
+            "remote_arm64_builder": "never",
         }
+
+    def test_an_image_push_is_reported(self, runner, tmp_path):
+        """The push summary names the repository and the verified count."""
+        from idp_sdk.models.publish import ImagePushResult
+
+        push = ImagePushResult(
+            repository_uri="123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+            images={"fn-a": "uri@sha256:" + "a" * 64},
+            images_put=1,
+            blobs_total=3,
+            blobs_uploaded=3,
+            bytes_uploaded=2_500_000,
+            verified=1,
+            seconds=4.0,
+        )
+        client = MagicMock()
+        client.publish.build.return_value = _publish_result(image_push=push)
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                ["publish", "--source-dir", str(tmp_path), "--region", "us-east-1"],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert "1 images verified in" in result.output
+        assert "idp-images" in result.output and "3 of 3 blobs" in result.output
+
+    def test_a_failed_push_still_prints_the_published_urls(self, runner, tmp_path):
+        """Only the push failed, so the templates it published are still shown."""
+        client = MagicMock()
+        client.publish.build.return_value = _publish_result(
+            success=False, error="Pushing images to repo failed: denied"
+        )
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                [
+                    "publish",
+                    "--source-dir",
+                    str(tmp_path),
+                    "--region",
+                    "us-east-1",
+                    "--ecr-repository",
+                    "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+                ],
+            )
+
+        assert result.exit_code == 1
+        client.publish.print_deployment_urls.assert_called_once()
+        assert "denied" in result.output
+
+    def test_the_not_yet_available_refusal_exits_non_zero(self, runner, tmp_path):
+        from idp_sdk.exceptions import IDPConfigurationError
+
+        client = MagicMock()
+        client.publish.build.side_effect = IDPConfigurationError(
+            "--ecr-repository is not available yet"
+        )
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                [
+                    "publish",
+                    "--source-dir",
+                    str(tmp_path),
+                    "--region",
+                    "us-east-1",
+                    "--ecr-repository",
+                    "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "not available yet" in result.output
 
     def test_headless_and_govcloud_together_are_accepted(self, runner, tmp_path):
         """
@@ -346,7 +477,9 @@ class TestChatCommandForwarding:
         assert result.exit_code != 0
         assert "--stack-name" in result.output
 
-    def test_the_missing_dependency_remedy_keeps_the_agents_extra(self, runner):
+    def test_the_missing_dependency_remedy_keeps_the_agents_extra(
+        self, runner, monkeypatch
+    ):
         """The printed remedy has to be the command that fixes the problem.
 
         `chat` guards its import of the optional agents dependency tree and prints a
@@ -368,12 +501,15 @@ class TestChatCommandForwarding:
 
         Forced by putting `None` at `sys.modules["idp_cli.chat"]`, which the import
         system treats as "this module is known to be unimportable" and turns into an
-        `ImportError` at the `from .chat import run_chat` statement.
+        `ImportError` at the `from .chat import run_chat` statement. Only that one
+        key is set and restored: `patch.dict(sys.modules)` would also unload every
+        module the command imported for the first time, Rich's included, so the
+        next test to use one would get a second copy.
         """
         import sys
 
-        with patch.dict(sys.modules, {"idp_cli.chat": None}):
-            result = runner.invoke(cli_module.cli, ["chat", "--stack-name", "IDP"])
+        monkeypatch.setitem(sys.modules, "idp_cli.chat", None)
+        result = runner.invoke(cli_module.cli, ["chat", "--stack-name", "IDP"])
 
         assert result.exit_code == 1
         assert "Chat requires idp_common[agents] to be installed." in result.output
@@ -904,14 +1040,14 @@ class TestBootstrapStackMode:
         assert "Catalog match: invoice-template" in result.output
         assert "Test set: ts-123 (3 doc(s))" in result.output
 
-    def test_the_configuration_table_is_resolved_and_exported_for_the_manager(
+    def test_the_configuration_table_is_resolved_and_passed_to_the_manager(
         self, runner, monkeypatch
     ):
         """
-        The table name is resolved through the SDK and exported as
-        `CONFIGURATION_TABLE_NAME`, because `ConfigurationManager` reads it from the
-        environment. Both halves are asserted: the lookup uses the stack the user
-        named, and the manager is constructed for the same region the lookup used —
+        The table name is resolved through the SDK and handed to
+        `ConfigurationManager`, never exported as `CONFIGURATION_TABLE_NAME`. Both
+        halves are asserted: the lookup uses the stack the user named, and the
+        manager is constructed for that table in the same region the lookup used —
         a manager built in a different region reads a table that does not exist
         there, which surfaces as an empty configuration rather than an error.
         """
@@ -940,8 +1076,10 @@ class TestBootstrapStackMode:
         client.discovery._get_config_table.assert_not_called()
         import os
 
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-Config-abc123"
-        manager.assert_called_once_with(region="eu-central-1")
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
+        manager.assert_called_once_with(
+            table_name="IDP-Config-abc123", region="eu-central-1"
+        )
 
     def test_the_test_set_bucket_comes_from_the_environment(self, runner, monkeypatch):
         monkeypatch.setenv("TEST_SET_BUCKET", "my-test-sets")

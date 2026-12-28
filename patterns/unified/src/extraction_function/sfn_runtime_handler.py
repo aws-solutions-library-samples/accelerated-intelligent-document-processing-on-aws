@@ -82,6 +82,30 @@ def _section_scoped(full_document, section_id):
     return section, section_index
 
 
+def _mark_extracting(full_document):
+    """Set the document's status to EXTRACTING when its section will be sharded.
+
+    The single-request path gets EXTRACTING from ``index.handler``, which a
+    sharded section never reaches: ``CheckShardMode`` sends it from this plan
+    step straight to ``ExtractionShardMap`` and then ``ExtractionMergeStep``. So
+    without this the tracking record kept the status classification left
+    (CLASSIFYING) for as long as the Map ran (#2569).
+
+    Same lightweight, status-only write the single path uses, and best-effort
+    like it: a failed status write is logged, never allowed to fail the plan.
+    Written once per section here rather than once per shard, so a section of
+    many shards costs one write instead of one per Map iteration.
+    """
+    try:
+        create_document_service().update_document_status(
+            document_id=full_document.input_key,
+            status=Status.EXTRACTING,
+            workflow_execution_arn=full_document.workflow_execution_arn,
+        )
+    except Exception as e:
+        logger.error("Failed to update document status: %s", e, exc_info=True)
+
+
 def _persistence(working_bucket, execution_arn):
     return extraction.S3ShardPersistence(
         bucket=working_bucket,
@@ -147,6 +171,10 @@ def _handle(event, context):
             plan.get("shard_mode"),
             plan.get("num_shards"),
         )
+        # Only when sharding: a single-pass plan goes on to ExtractionStep, which
+        # sets EXTRACTING itself and deliberately does not on its skip branch.
+        if plan.get("shard_mode"):
+            _mark_extracting(full_document)
         return plan
 
     if mode == "shard":
@@ -169,6 +197,11 @@ def _handle(event, context):
     if mode == "merge":
         start_time = time.time()
         section, section_index = _section_scoped(full_document, section_id)
+        # The document this step returns is the one the post-extraction hook and
+        # the section assembly read, so it carries the stage the tracking record
+        # shows, as the single-request path's does (#2569). Only in memory: the
+        # plan step already wrote it to the record.
+        full_document.status = Status.EXTRACTING
         # #1049: the merge shares _save_results with the in-process path, so it
         # shares its raising failures too — including ExtractionOutputIncomplete,
         # whose whole point is that the diagnosis is durable before the raise.

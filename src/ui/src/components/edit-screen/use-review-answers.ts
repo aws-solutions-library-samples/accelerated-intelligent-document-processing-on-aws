@@ -3,8 +3,9 @@
 //
 // A production review item's questionnaire answers on the edit page: the answers as the
 // person types them, with the answers of questions a Show when condition hides cleared at
-// once, autosaved as a draft (saveReviewAnswers, debounced, sent with the revision they
-// were edited from). A save refused with STALE_ANSWERS (someone saved newer answers, in
+// once, and the text of the item's editable draft parts as the person edits it, autosaved
+// together as a draft (saveReviewAnswers, debounced, sent with the revision they were
+// edited from). A save refused with STALE_ANSWERS (someone saved newer answers, in
 // another tab for instance) reloads the item and takes its answers. The first save of an
 // Admin on an unassigned item assigns it to them first, as a field correction does.
 // `check` gives the required questions left unanswered, which the page names before it
@@ -18,11 +19,13 @@ import {
   answerProblem,
   hasQuestions,
   parseAnswers,
+  parseDrafts,
   parseQuestionnaire,
   unansweredRequired,
   withHiddenCleared,
   type AnswerValue,
   type Answers,
+  type Drafts,
   type Question,
   type Questionnaire,
 } from '../questionnaire/questionnaire';
@@ -46,6 +49,9 @@ export interface ReviewAnswers {
   questionnaire: Questionnaire | null;
   answers: Answers;
   setAnswer: (key: string, value: AnswerValue) => void;
+  /** The edited text of the item's editable draft parts, by name, saved with the answers. */
+  drafts: Drafts;
+  setDraft: (name: string, text: string) => void;
   saveState: AnswersSaveState;
   /** Why the last save failed. */
   saveError: unknown;
@@ -73,6 +79,8 @@ export interface ReviewAnswers {
   settled: () => void;
   /** The answers as they are now, including an edit made since the last render. */
   current: () => Answers;
+  /** The drafts as they are now. */
+  currentDrafts: () => Drafts;
 }
 
 interface UseReviewAnswersArgs {
@@ -87,12 +95,14 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
   const parsed = useMemo(() => parseQuestionnaire(detail?.questionnaire), [detail?.questionnaire]);
   const questionnaire = hasQuestions(parsed) ? parsed : null;
   const [answers, setAnswers] = useState<Answers>(() => parseAnswers(detail?.answers));
+  const [drafts, setDrafts] = useState<Drafts>(() => parseDrafts(detail?.drafts));
   const [saveState, setSaveState] = useState<AnswersSaveState>('idle');
   const [saveError, setSaveError] = useState<unknown>(null);
   const [stale, setStale] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [refused, setRefused] = useState<Record<string, string>>({});
   const answersRef = useRef(answers);
+  const draftsRef = useRef(drafts);
   const revisionRef = useRef<number>(detail?.answersRevision ?? 0);
   // Every edit takes a number; a save that finishes with no edit after it adopts the server's copy.
   const editSeq = useRef(0);
@@ -109,10 +119,12 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
   const staleCount = useRef(0);
   const cycle = `${detail?.item.objectKey ?? ''}#${detail?.item.cycleId ?? ''}`;
 
-  const adopt = useCallback((next: Answers, revision: number) => {
+  const adopt = useCallback((next: Answers, revision: number, nextDrafts: Drafts) => {
     answersRef.current = next;
+    draftsRef.current = nextDrafts;
     revisionRef.current = revision;
     setAnswers(next);
+    setDrafts(nextDrafts);
   }, []);
 
   // Another item, or another cycle of the same document: start from its saved answers.
@@ -131,13 +143,14 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     setShowErrors(false);
     setRefused({});
     setSaveState('idle');
-    adopt(parseAnswers(detail?.answers), detail?.answersRevision ?? 0);
+    adopt(parseAnswers(detail?.answers), detail?.answersRevision ?? 0, parseDrafts(detail?.drafts));
   }, [cycle]);
   // A read that brings newer answers (a poll after another tab saved) replaces them, unless
   // there are edits here not saved yet: their save is then refused as stale, and reloads.
   useEffect(() => {
     const revision = detail?.answersRevision ?? 0;
-    if (revision > revisionRef.current && editSeq.current === savedSeq.current) adopt(parseAnswers(detail?.answers), revision);
+    if (revision > revisionRef.current && editSeq.current === savedSeq.current)
+      adopt(parseAnswers(detail?.answers), revision, parseDrafts(detail?.drafts));
   }, [detail?.answersRevision]);
 
   const save = useCallback(async (): Promise<FlushOutcome> => {
@@ -156,13 +169,13 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
         return 'failed';
       }
       if (!current()) return 'saved';
-      const draft = await saveAnswers(item, answersRef.current, revisionRef.current);
+      const draft = await saveAnswers(item, answersRef.current, revisionRef.current, draftsRef.current);
       if (!current()) return 'saved';
       revisionRef.current = draft.revision;
       savedSeq.current = Math.max(savedSeq.current, seq);
       // The service clears what a condition hides, as this page already did; take its copy
       // only when nothing was typed while it saved.
-      if (editSeq.current === seq) adopt(parseAnswers(draft.answers), draft.revision);
+      if (editSeq.current === seq) adopt(parseAnswers(draft.answers), draft.revision, parseDrafts(draft.drafts));
       setSaveError(null);
       setSaveState(editSeq.current === seq ? 'saved' : 'pending');
       return 'saved';
@@ -180,7 +193,7 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
           return 'stale';
         }
         savedSeq.current = editSeq.current;
-        adopt(parseAnswers(fresh.answers), fresh.answersRevision ?? revisionRef.current);
+        adopt(parseAnswers(fresh.answers), fresh.answersRevision ?? revisionRef.current, parseDrafts(fresh.drafts));
         setSaveState('saved');
         return 'stale';
       }
@@ -214,26 +227,41 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     return staleCount.current !== before ? 'stale' : outcome;
   }, [queueSave]);
 
+  /** An edit was made: it is saved AUTOSAVE_MS after the last one. */
+  const edited = useCallback(() => {
+    editSeq.current += 1;
+    setSaveState('pending');
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      void queueSave();
+    }, autosaveMs);
+  }, [queueSave, autosaveMs]);
+
   const setAnswer = useCallback(
     (key: string, value: AnswerValue) => {
       if (!questionnaire || ended.current) return;
       const next = withHiddenCleared(questionnaire, { ...answersRef.current, [key]: value });
       answersRef.current = next;
-      editSeq.current += 1;
       setAnswers(next);
-      setSaveState('pending');
       setRefused((r) => {
         if (!(key in r)) return r;
         const { [key]: _, ...rest } = r;
         return rest;
       });
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        void queueSave();
-      }, autosaveMs);
+      edited();
     },
-    [questionnaire, queueSave, autosaveMs],
+    [questionnaire, edited],
+  );
+
+  const setDraft = useCallback(
+    (name: string, text: string) => {
+      if (!questionnaire || ended.current) return;
+      draftsRef.current = { ...draftsRef.current, [name]: text };
+      setDrafts(draftsRef.current);
+      edited();
+    },
+    [questionnaire, edited],
   );
 
   // Leaving the page saves what was typed since the last save.
@@ -267,11 +295,14 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     savedSeq.current = editSeq.current;
   }, []);
   const current = useCallback(() => answersRef.current, []);
+  const currentDrafts = useCallback(() => draftsRef.current, []);
 
   return {
     questionnaire,
     answers,
     setAnswer,
+    drafts,
+    setDraft,
     saveState,
     saveError,
     stale,
@@ -284,6 +315,7 @@ const useReviewAnswers = ({ detail, ensureAssigned, reload, autosaveMs = AUTOSAV
     hold,
     settled,
     current,
+    currentDrafts,
   };
 };
 

@@ -79,15 +79,30 @@ that dict with `historyId`, and a queue history item it mirrors with `Mirrored`.
 A section result's `_editHistory` is built on the server only (`field_edits.py`):
 any list a client sends is discarded, one entry is appended per save with a
 `historyId` naming the history entry that records the same edit, and the list keeps
-the newest 100. `server_edit` builds the result and entry for a save with no base
-check (the legacy section review). `save_section_edits` is the direct save behind
-`saveDocumentSectionEdits`:
+the newest 100. The result's `review` record is server-owned too: only a finished
+review queue cycle writes it (`review_queues.apply_review`), and both saves below
+write the stored record (or none) whatever the posted object carries. A save that
+changes top-level keys outside `inference_result` (`document_class`, `metadata`,
+`explainability_info`, …) is written and recorded like a field edit, with those keys
+named in the entry's `predictionEdits.otherChangedKeys` and in the history entry's
+`details.other_changed_keys` (keys, not leaf diffs). `server_edit` builds the result
+and entry for a save with no base check (the legacy section review).
+`save_section_edits` is the direct save behind `saveDocumentSectionEdits`:
 
 1. The stored result must hash (sha256 of its bytes) to `base_hash`, and the stored
    baseline to `baseline_base_hash` when one is given; otherwise `StaleEditError`
    (`STALE_EDIT: …`), and nothing is written. With no baseline hash, the baseline is
    written over the object read in the same call.
-2. The changes are diffed over `inference_result`. With none, nothing is written.
+2. The changes are diffed over `inference_result` (`diff_fields`), and the other
+   top-level keys compared (`other_changed_keys`). With no change, nothing is
+   written. `diff_fields` is `idp_common.field_diff.diff_field_values`, the diff the
+   Test Studio label edit history uses too: paths are the confidence curve's, and a
+   list's rows are matched by content (the unchanged head and tail, then a longest
+   common subsequence, by position beyond `MAX_ALIGNMENT_CELLS` comparisons), so a
+   row removed or added is one change at the row's path carrying the whole row, and
+   only a row paired with a differing one is diffed value by value. `server_edit` and
+   a queue review's finalize (`review_queues.finalize`) record their entries with the
+   same diff.
 3. The result is written with `IfMatch` on the stored ETag, then the baseline at the
    same key in the evaluation baseline bucket (`IfMatch`, or `IfNoneMatch="*"` when
    there is none), each with the same entry. A conditional failure is a
@@ -108,7 +123,10 @@ one page, newest first, in two phases:
 2. The legacy phase (`legacy.collect`), once the `hist#` entries are exhausted: the
    records a document kept before the history existed, mapped to entries with
    `legacy=True` and `source="legacy"`, sorted newest first and paged by offset. It
-   reads the row's `HITLReviewHistory` entries without `historyId`, the review
+   reads the row's whole `HITLReviewHistory` (with its folded part,
+   `idp_common.stored_pages.stored_review_history`) entries without `historyId`,
+   and maps the `review_history_elided` marker to an entry of that event only when
+   it stands for removed entries that had no `historyId`, the review
    queue's `H#` items without `Mirrored` (with `hitl`; not on a headless stack), the
    queue item's recorded results only when the document has no native result entry,
    and each section result's `_editHistory` entries without `historyId` (from S3, 8

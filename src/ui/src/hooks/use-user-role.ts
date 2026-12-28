@@ -27,8 +27,10 @@ import { TEST_STUDIO_GROUPS } from '../components/common/test-studio-groups';
  */
 
 /**
- * Cognito groups this app understands — every `AWS::Cognito::UserPoolGroup` in
- * `template.yaml`.
+ * Cognito groups this app understands — every role group `template.yaml` creates.
+ * A group marked `Metadata: idp:group-kind: capability` (PiiRevealer) grants a
+ * permission, not a role, and is excluded here and in
+ * `generate_api_rbac_manifest.cognito_group_names`.
  *
  * ⚠️ Not cosmetic. `hasNoRole` is computed from this list and gates the whole
  * application, so a group missing here is locked out of a UI the server would let
@@ -46,6 +48,8 @@ interface ProfileScope {
   scopeTenant: string | null;
   /** The tenants the user may choose between (`TenantSelection=UserSelect`); empty otherwise. */
   eligibleTenants: string[];
+  /** The server resolves the caller's configuration scope to no profile (`configScopeDenied`). */
+  configScopeDenied: boolean;
 }
 
 /**
@@ -79,6 +83,7 @@ const fetchProfileScopeUncached = async (): Promise<ProfileScope> => {
     allowedTestSets: sets.length > 0 ? sets : null,
     scopeTenant: profile?.scopeTenant ?? null,
     eligibleTenants: eligible,
+    configScopeDenied: profile?.configScopeDenied === true,
   };
 };
 
@@ -158,6 +163,13 @@ interface UserRoleReturn {
   eligibleTenants: string[];
   /** The tenant currently active for the caller, or `null` when none is. */
   activeTenant: string | null;
+  /**
+   * True when the server resolves the caller's configuration scope to one no profile
+   * matches, though `allowedConfigVersions` (the stored scope) is empty: an unscoped
+   * non-admin on a stack with `TenantIsolationMode=Strict` or an external tenant grant.
+   * Always false for an Admin, and false until the profile has been read.
+   */
+  configScopeDenied: boolean;
   /** The signed-in user's Cognito `sub`, or `null` before the session is read. */
   subject: string | null;
   /**
@@ -218,6 +230,7 @@ const useUserRole = (): UserRoleReturn => {
   const [allowedTestSets, setAllowedTestSets] = useState<string[] | null>(null);
   const [eligibleTenants, setEligibleTenants] = useState<string[]>([]);
   const [activeTenant, setActiveTenant] = useState<string | null>(null);
+  const [configScopeDenied, setConfigScopeDenied] = useState(false);
   const [sessionSubject, setSessionSubject] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -300,6 +313,7 @@ const useUserRole = (): UserRoleReturn => {
             if (scope.allowedTestSets) setAllowedTestSets(scope.allowedTestSets);
             setEligibleTenants(scope.eligibleTenants);
             setActiveTenant(scope.scopeTenant);
+            setConfigScopeDenied(scope.configScopeDenied);
           } catch (profileErr) {
             console.warn('Could not fetch user profile for scope:', profileErr);
             // Non-critical - default to unrestricted
@@ -355,12 +369,14 @@ const useUserRole = (): UserRoleReturn => {
   // resolved yet, and on `!sessionError` so a failed read is never reported as an
   // empty one — see the `sessionError` note above.
   //
-  // ⚠️ Because this gates the whole application, APP_GROUPS must list every group
-  // `template.yaml` creates. An `AWS::Cognito::UserPoolGroup` omitted here
-  // would be granted the `ANY_GROUP` operations by the server (the dispatcher's
-  // manifest is generated from the template) and then be shown "your account has
+  // ⚠️ Because this gates the whole application, APP_GROUPS must list every role
+  // group `template.yaml` creates. A role group omitted here would be granted the
+  // `ANY_GROUP` operations by the server (the dispatcher's manifest is generated
+  // from the template) and then be shown "your account has
   // not been granted access yet" by this flag — worse than the pre-existing
-  // fall-through to the Viewer navigation. `use-user-role.appGroups.test.ts`
+  // fall-through to the Viewer navigation. A capability group (marked
+  // `idp:group-kind: capability`, such as PiiRevealer) is not a role: it is left
+  // out here and out of ANY_GROUP on the server. `use-user-role.appGroups.test.ts`
   // asserts the list against the template so that cannot happen silently.
   const hasNoRole = !loading && !sessionError && !groups.some((g) => APP_GROUPS.includes(g));
 
@@ -387,6 +403,7 @@ const useUserRole = (): UserRoleReturn => {
     allowedTestSets,
     eligibleTenants,
     activeTenant,
+    configScopeDenied,
     subject: sessionSubject,
     hasNoRole,
     sessionError,

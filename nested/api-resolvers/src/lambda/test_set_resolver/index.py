@@ -22,7 +22,10 @@ from idp_common.api_arguments import (  # type: ignore
     PAGE_CURSOR_REFUSAL,
     require_choice,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (  # type: ignore
+    SCOPE_KEY_CLAIM,
+    SCOPE_SUB_CLAIM,
     ScopeLookupError,
     caller_email_from_claims,
     caller_sub_from_claims,
@@ -123,10 +126,15 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def validate_test_set_name(name):
-    """Validate test set name: alphanumeric, spaces, hyphens, underscores only, max 50 chars"""
+    """Validate test set name: alphanumeric, spaces, hyphens, underscores only, max 50 chars
+
+    ``fullmatch`` rather than ``match`` with ``$``, which also matches before a trailing
+    newline, and a literal space rather than ``\\s``, which admits tabs, newlines and
+    Unicode spaces such as U+00A0.
+    """
     if not name or not isinstance(name, str):
         return False
-    return re.match(r"^[a-zA-Z0-9\s_-]+$", name) and len(name) <= 50
+    return bool(re.fullmatch(r"[a-zA-Z0-9 _-]+", name)) and len(name) <= 50
 
 
 # Document class names come from a config's `classes`. All 120 shipped across
@@ -159,12 +167,13 @@ def validate_document_class(document_class):
     → a forced class and a forced section. Nothing along that path constrained it,
     and the dispatcher deliberately does not deep-validate nested input fields.
 
-    This bounds the shape only. It deliberately does NOT check membership of the
-    deployment's configured classes: this Lambda has no CONFIGURATION_TABLE grant,
-    so that check needs an env var and a read permission it does not currently
-    have. A well-formed but unconfigured class therefore still yields a section
-    with no schema and so no extracted fields — visibly wrong in the UI rather
-    than silently wrong. Worth closing separately.
+    This bounds the shape only. It does NOT check membership of the deployment's
+    configured classes, although this Lambda can read the configuration table (for
+    the label schema check, ``_refuse_labels_that_break_schema``): which profile's
+    classes a re-extract is held to is a separate decision. A well-formed but
+    unconfigured class therefore still yields a section with no schema and so no
+    extracted fields — visibly wrong in the UI rather than silently wrong. Worth
+    closing separately.
     """
     if document_class is None or document_class == "":
         return True  # Optional: absence means "leave the class alone".
@@ -294,9 +303,9 @@ def _caller_in_groups(event, allowed):
     misconfigured (e.g. the prior @aws_auth directive, which AppSync silently
     ignores on a multi-auth API).
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     return bool(set(allowed).intersection(groups))
 
 
@@ -343,7 +352,7 @@ ANNOTATOR_ALLOWED_FIELDS = (
     # them — and it is the operation that preserves the labels being edited away from.
     # Per-set scope asserted in the dispatch below.
     "openTestSetAnnotationDraft",
-    # The documents assigned to the caller, across sets (My Work › Tasks). An
+    # The documents assigned to the caller, across sets (Home › Tasks). An
     # assignment can outlive the caller's scope, so the handler drops every set
     # assert_can_access_test_set refuses.
     "listMyTestSetTasks",
@@ -384,8 +393,35 @@ GROUND_TRUTH_WRITE_FIELDS = (
 )
 
 
+# Inputs only an Admin may send to an operation an Author may otherwise call, by
+# operation. Each writes a setting an ADMIN_ONLY_FIELDS operation owns:
+# `claimLeaseMinutes` on updateTestSet is the reminder time limit that
+# updateTestSetQueue (HITL › Queue Management's queue settings) writes as
+# `timeLimitMinutes`. A non-Admin request that sends one, with any value but null,
+# is refused whole, before anything is written. An operation that gains an input
+# writing an Admin-only setting belongs here.
+ADMIN_ONLY_INPUTS = {
+    "updateTestSet": ("claimLeaseMinutes",),
+}
+
+
+def _admin_only_inputs_sent(field_name, arguments):
+    """The ADMIN_ONLY_INPUTS of ``field_name`` this request sends, in order."""
+    names = ADMIN_ONLY_INPUTS.get(field_name, ())
+    if not names:
+        return []
+    arguments = arguments or {}
+    nested = arguments.get("input")
+    sources = [arguments] + ([nested] if isinstance(nested, dict) else [])
+    return [
+        name
+        for name in names
+        if any(source.get(name) is not None for source in sources)
+    ]
+
+
 # Admin and Annotator, not Author: the Test Studio queues (Admins see every set, an
-# Annotator only the sets whose queue lists them: My Work › Queues).
+# Annotator only the sets whose queue lists them: Home › Queues).
 ADMIN_AND_ANNOTATOR_FIELDS = ("listTestSetQueues",)
 
 # Annotator only: an Annotator listed on a set's queue claims one of its documents,
@@ -440,6 +476,16 @@ def _dispatch(event, context):
             raise PermissionError(
                 f"Unauthorized: '{field_name}' requires "
                 f"{' or '.join(allowed_groups)} group"
+            )
+        admin_only = _admin_only_inputs_sent(field_name, event.get("arguments"))
+        if admin_only and not _caller_in_groups(event, ("Admin",)):
+            logger.warning(
+                f"Forbidden: caller sent Admin-only input to '{field_name}': "
+                f"{', '.join(admin_only)}"
+            )
+            raise PermissionError(
+                f"Unauthorized: only an Admin can set {', '.join(admin_only)} "
+                f"with '{field_name}'"
             )
 
     if field_name == "addTestSet":
@@ -1799,6 +1845,20 @@ def publish_test_set_version(args, event=None):
     return result
 
 
+def _version_needs_backfill(test_set_id, version):
+    """Whether ``version`` was published before publishing copied anything.
+
+    That is a version row with no ``snapshotObjectCount`` attribute. A row that has
+    the attribute recorded what its publish froze, and a count of zero is an answer,
+    not a gap. A missing row is not backfilled either: there is no version to
+    describe.
+    """
+    row = db_client.get_item(
+        {"PK": f"testset#{test_set_id}", "SK": _version_sk(version)}
+    )
+    return bool(row) and "snapshotObjectCount" not in row
+
+
 def _version_snapshot_exists(test_set_bucket, test_set_id, version):
     """Whether ``{id}/versions/{version}/baseline/`` already holds objects.
 
@@ -1964,6 +2024,12 @@ def open_test_set_annotation_draft(args, event=None):
     if published is not None:
         # The publish above froze the baselines as part of recording the version.
         copied = int(published.get("snapshotObjectCount") or 0)
+    elif not _version_needs_backfill(test_set_id, base_version):
+        # Publishing recorded what it froze, zero objects included: a version published
+        # while the set held no labels has no stored labels by design, and a pinned run
+        # of it falls back to the current labels with the picker saying so. Filling it
+        # here would freeze labels written after it was published.
+        copied = 0
     elif _version_snapshot_exists(test_set_bucket, test_set_id, base_version):
         # Already frozen, by the publish that created it. Re-copying here would replace
         # the version's labels with the current ones.
@@ -2266,6 +2332,41 @@ def _documents_needing_labels(test_set_id):
     return needs, already
 
 
+def _runner_on_behalf_of(event, test_set_id, meta):
+    """The caller's scope, for the test runner to check the profile it resolves.
+
+    A draft-label or re-extract run that names no profile runs the ACTIVE one, which
+    only the runner resolves, so the scope check on that profile has to happen there.
+    The resolver invokes the runner with no ``identity`` (which would also re-apply
+    the runner's own group map), so it passes the caller's verified claims here
+    instead: only what ``resolve_allowed_config_versions`` reads, under a ``claims``
+    key so the runner's event log redacts them.
+
+    ``exemptProfile`` is the set's own profile, which ``_assert_named_profile_in_scope``
+    serves unchecked because the set is governed by ``allowedTestSets``.
+
+    Returns None for a caller with no ``identity`` (a direct IAM invocation of this
+    resolver), which the runner then treats as it does any direct invocation. A
+    request through the REST API always carries an ``identity``.
+    """
+    identity = (event or {}).get("identity")
+    if identity is None:
+        return None
+    claims = identity.get("claims") or {}
+    groups = groups_from_claim(claims.get("cognito:groups"))
+    exempt = None
+    if "Admin" not in groups:
+        exempt = _resolve_set_config_version(test_set_id, meta)[0]
+    return {
+        "claims": {
+            SCOPE_KEY_CLAIM: caller_email_from_claims(claims),
+            SCOPE_SUB_CLAIM: caller_sub_from_claims(claims),
+            "cognito:groups": list(groups),
+        },
+        "exemptProfile": exempt,
+    }
+
+
 def generate_draft_labels(
     args,
     event=None,
@@ -2377,18 +2478,31 @@ def generate_draft_labels(
     if forced_sections:
         run_input["documentSections"] = forced_sections
 
+    runner_event = {
+        "info": {"fieldName": "startTestRun"},
+        "arguments": {"input": run_input},
+    }
+    on_behalf_of = _runner_on_behalf_of(event, test_set_id, meta)
+    if on_behalf_of is not None:
+        runner_event["onBehalfOf"] = on_behalf_of
+
     lambda_client = boto3.client("lambda")
     response = lambda_client.invoke(
         FunctionName=runner_arn,
         InvocationType="RequestResponse",
-        # No 'identity' key: a trusted service-to-service invoke, already
-        # authorized for generateDraftLabels above.
-        Payload=json.dumps(
-            {"info": {"fieldName": "startTestRun"}, "arguments": {"input": run_input}}
-        ).encode("utf-8"),
+        # No 'identity' key: a service-to-service invoke, already authorized for
+        # generateDraftLabels by group above. The caller's profile scope travels in
+        # 'onBehalfOf', so the runner checks the profile it actually resolves.
+        Payload=json.dumps(runner_event).encode("utf-8"),
     )
     payload = json.loads(response["Payload"].read() or b"{}")
     if response.get("FunctionError"):
+        if isinstance(payload, dict) and payload.get("errorType") == "PermissionError":
+            # The runner refused the caller's scope on the profile it resolved, so
+            # this is an access refusal (403), not a failure to start the run.
+            raise ResourceAccessDenied(
+                payload.get("errorMessage") or "Access denied by the test runner"
+            )
         raise Exception(f"Failed to start labeling run: {payload}")
 
     test_run_id = payload["testRunId"]
@@ -4290,7 +4404,16 @@ MAX_SECTIONS_FOR_FIELD_SAMPLE = 40
 # Shared by every labeling job a single request harvests. Copying results is
 # several S3 calls per section, so a large set cannot finish in one pass; stopping
 # short leaves the job RUNNING and the next poll continues.
-HARVEST_TIME_BUDGET_SECONDS = 20
+#
+# Like SAMPLING_TIME_BUDGET_SECONDS it has to expire inside the dispatcher's 20s
+# (_RESOLVER_READ_TIMEOUT_SECONDS): the progress poll that spends it is reached
+# through the dispatcher, and a harvest that used all of it answered 504 at the
+# same moment it would have returned its progress. The deadline is checked
+# between documents, so the rest pays for a cold start, the job and run reads
+# before the harvest, the document whose copy is in flight when the deadline
+# passes, and the progress write after it. A shorter pass costs nothing: the job
+# stays RUNNING and the next poll resumes where this one stopped.
+HARVEST_TIME_BUDGET_SECONDS = 12
 
 # The annotation queue's harvest share of its own request. Kept well under
 # SAMPLING_TIME_BUDGET_SECONDS, which the queue measures from before the harvest, so
@@ -5527,6 +5650,8 @@ _HITL_ATTRS = (
     "HITLStatus",
     "HITLCompleted",
     "HITLReviewHistory",
+    # A long review history is folded here (idp_common.stored_pages).
+    "HITLReviewHistoryCompressed",
     "HITLSectionsCompleted",
     "HITLSectionsPending",
     "HITLSectionsSkipped",
@@ -5995,6 +6120,132 @@ def _load_test_set_records():
     return items
 
 
+#: How long a profile read for the label check is reused by this container. A save
+#: names one profile at a time and an edited class is rare mid-session, so a minute
+#: saves a read per save without holding a stale schema for long.
+_LABEL_SCHEMA_CONFIG_TTL_SECONDS = 60
+_label_schema_configs: dict = {}
+
+
+def _label_schema_config(version):
+    """The merged configuration ``version`` (None: the active one), cached briefly."""
+    from idp_common.config import get_config
+
+    key = version or ""
+    hit = _label_schema_configs.get(key)
+    now = time.time()
+    if hit and now - hit[0] < _LABEL_SCHEMA_CONFIG_TTL_SECONDS:
+        return hit[1]
+    config = get_config(version=version)
+    _label_schema_configs[key] = (now, config)
+    return config
+
+
+class _ProfileOutOfScope(Exception):
+    """The label check's profile is not one the writer may read; the check is skipped."""
+
+
+def _label_schema_loader(event, declared):
+    """``load_config`` for the label check, holding the profile to the writer's scope.
+
+    The refusal names required fields and list bounds of the profile it loads, so a
+    profile the writer may not read is not loaded: the set's own declared profile is
+    governed by the set's scope, as in ``_assert_named_profile_in_scope``; any other
+    (the stored label's stamp) must be in the writer's ``allowedConfigVersions``; and
+    the active profile, which this check cannot name, only for an unrestricted writer.
+    A scope that cannot be resolved skips the check rather than loading the profile.
+    """
+
+    def load(version):
+        if not (version and version == declared):
+            try:
+                allowed = _caller_config_scope(event)
+            except PermissionError as e:
+                raise _ProfileOutOfScope(
+                    "the writer's scope could not be resolved"
+                ) from e
+            if version is None and allowed is not None:
+                raise _ProfileOutOfScope(
+                    "the active profile is not checked for a scoped writer"
+                )
+            if version is not None and not scope_allows(allowed, version):
+                raise _ProfileOutOfScope(
+                    f"profile {version} is outside the writer's scope"
+                )
+        return _label_schema_config(version)
+
+    return load
+
+
+def _refuse_labels_that_break_schema(
+    test_set_id, object_key, section_id, label, event=None, draft=False
+):
+    """Raise ``ValueError`` when ``label`` newly breaks its class schema.
+
+    The ground-truth editor's save check, held on the server too
+    (``idp_common.review_queues.label_structure``): a save whose labels break the class
+    schema's list sizes or required fields where the stored label did not is refused,
+    naming the problems, and one carrying only problems the stored label already had
+    is accepted. With ``draft`` the section's current draft counts as well, since the
+    editor compares with what it loaded and Process Changes sends the draft. Not checked, as in the editor, when the class
+    schema cannot be read, when the stored label cannot be read, or when the profile is
+    not one the writer may read (``_label_schema_loader``).
+    """
+    from idp_common.review_queues.label_structure import check_labels
+    from idp_common.review_queues.testset_labels import SECTION_ID_RE
+
+    if label is None or not os.environ.get("CONFIGURATION_TABLE_NAME"):
+        return
+    # A malformed id is the write's to refuse; it must not reach an S3 key here first.
+    if not SECTION_ID_RE.fullmatch(section_id or ""):
+        return
+
+    try:
+        stored = _labels().read_label(test_set_id, object_key, section_id)
+    except Exception as e:  # noqa: BLE001 -- without the baseline nothing can be called new
+        logger.warning(
+            f"Could not read the stored label, so the save is not checked: {e}"
+        )
+        return
+    earlier = []
+    if draft:
+        earlier = _current_draft(test_set_id, object_key, section_id)
+        if earlier is None:
+            return
+    meta = db_client.get_item({"PK": f"testset#{test_set_id}", "SK": "metadata"}) or {}
+    # The set's own profile, whichever tier records it (a declared configVersion, a
+    # bound one, or the drafting run's), as _assert_named_profile_in_scope resolves it.
+    declared = _resolve_set_config_version(test_set_id, meta)[0] if meta else None
+    refusal = check_labels(
+        label,
+        stored,
+        declared_config_version=declared,
+        load_config=_label_schema_loader(event, declared),
+        also_before=earlier,
+    )
+    if refusal:
+        raise ValueError(f"LABELS_BREAK_SCHEMA: {refusal}")
+
+
+def _current_draft(test_set_id, object_key, section_id):
+    """``[draft]`` for the section's current draft, ``[]`` when it has none, or None
+    when it cannot be read (the check is then skipped, as for the stored label)."""
+    try:
+        drafts = _labels().drafts(test_set_id, object_key)
+        found = next((d for d in drafts if d.section_id == section_id), None)
+        if found is None:
+            return []
+        body = s3_client.get_object(
+            Bucket=os.environ["TEST_SET_BUCKET"], Key=found.s3_key
+        )
+        return [json.loads(body["Body"].read())]
+    except Exception as e:  # noqa: BLE001 -- an unread draft is no baseline
+        logger.warning(
+            f"Could not read the section's draft, so the save is not checked: {e}"
+        )
+        return None
+
+
 def save_test_set_document_section(args, event=None):
     """Save (or, without ``data``, confirm) one section's labels of a test-set document.
 
@@ -6025,6 +6276,11 @@ def save_test_set_document_section(args, event=None):
         label = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(label, dict):
             raise ValueError("data must be a JSON object")
+        # Process Changes sends a section's draft here, which is what the editor
+        # compared against, so the draft is a baseline on this path too.
+        _refuse_labels_that_break_schema(
+            test_set_id, object_key, section_id, label, event=event, draft=True
+        )
     caller = (caller_email(event) or "").lower()
     # The one reviewed-label writer: provenance, field diffs, the curve observations,
     # and the section's draft deleted.
@@ -6087,6 +6343,10 @@ def save_test_set_document_section_draft(args, event=None):
     if len(raw if isinstance(raw, str) else json.dumps(raw)) > MAX_SECTION_LABEL_BYTES:
         raise ValueError("DRAFT_TOO_LARGE: the section's edits are too large")
     data = json.loads(raw) if isinstance(raw, str) else raw
+    if isinstance(data, dict):
+        _refuse_labels_that_break_schema(
+            test_set_id, object_key, section_id, data, event=event, draft=True
+        )
     base_revision = args.get("baseRevision")
     try:
         draft = _labels().save_draft(
@@ -6152,7 +6412,7 @@ def claim_test_set_document(args, event=None):
 
     The document must be unassigned and not yet reviewed. It is assigned to the
     caller exactly as an Admin assignment would (no expiry; the set's time limit
-    schedules a reminder), so it appears in their My Work › Tasks.
+    schedules a reminder), so it appears in their Home › Tasks.
     """
     test_set_id = args.get("testSetId") or ""
     object_key = args.get("objectKey") or ""
@@ -6234,7 +6494,7 @@ def update_test_set_queue(args):
     Description, priority (0-100), the reminder time limit, the Annotators who work
     the queue (empty: none, only Admins) and an advisory checklist. Each newly listed
     Annotator is given access to the set (``allowedTestSets``), as an assignment does,
-    so they can open it from My Work › Queues.
+    so they can open it from Home › Queues.
     """
     data = args.get("input") or {}
     test_set_id = data.get("testSetId") or ""

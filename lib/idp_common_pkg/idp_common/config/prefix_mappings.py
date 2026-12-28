@@ -181,6 +181,14 @@ Two of this repository's own components write into the Input bucket with a
 deliberately chosen configuration, and for both an override is not a preference but
 a defect:
 
+- **Test Studio runs** (``submission-source: test-studio``) carry the profile and
+  revision the run is defined by. Overriding it would not fail the run; it would
+  produce accuracy and confidence numbers describing a configuration other than the
+  one recorded.
+- **PII-redacted copies** (``submission-source: pii-anonymizer``) carry a companion
+  profile that has no preprocessing hook, which is what stops a redacted document
+  being redacted again.
+
 The **Jobs/batch API** is deliberately *not* exempt: it stamps metadata only when its
 caller chose a profile, so a job with a choice is adjudicated like any other upload
 and a job without one is mapped. That is the intended behaviour, not an oversight.

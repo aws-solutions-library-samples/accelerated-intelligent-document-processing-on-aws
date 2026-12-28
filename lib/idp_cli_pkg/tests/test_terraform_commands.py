@@ -56,6 +56,72 @@ def _client():
     return client
 
 
+class TestDeployTerraformHostValues:
+    def _run(self, runner, result):
+        client = _client()
+        client.stack.deploy_terraform.return_value = result
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            return runner.invoke(
+                cli_module.cli,
+                [
+                    "deploy",
+                    "--terraform",
+                    "--stack-name",
+                    "tfidp",
+                    "--region",
+                    "us-west-2",
+                ],
+            )
+
+    def test_a_reapply_that_could_not_run_exits_one(self, runner):
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                extension_reapply_error="the re-apply could not run (denied)",
+            ),
+        )
+        assert out.exit_code == 1, out.output
+        assert "the re-apply could not run (denied)" in out.output
+
+    def test_a_failed_reapply_result_exits_one(self, runner):
+        from idp_sdk._core.host_value_drift import ReapplyResult
+
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                extension_reapply=[
+                    ReapplyResult("x", "tfidp-feature-x", "failed", "AccessDenied")
+                ],
+            ),
+        )
+        assert out.exit_code == 1, out.output
+        assert "still hold the old values" in out.output
+
+    def test_left_stale_lines_print_as_warnings_not_refusals(self, runner):
+        out = self._run(
+            runner,
+            StackDeploymentResult(
+                success=True,
+                operation="UPDATE",
+                status="APPLY_COMPLETE",
+                stack_name="tfidp",
+                host_value_lines=["Left stale: x reads UserPoolId"],
+                extension_reapply=[],
+            ),
+        )
+        assert out.exit_code == 0, out.output
+        assert "⚠ Left stale: x reads UserPoolId" in out.output
+        assert "✗" not in out.output
+
+
 class TestDeployTerraform:
     def test_default_module_is_the_regions_latest_pointer(self, runner):
         client = _client()
@@ -94,7 +160,10 @@ class TestDeployTerraform:
             "assume_role_arn": None,
             "allow_replace_retained": False,
             "tags": None,
-            "terraform_state": "local",
+            "terraform_state": None,
+            "cfn_stack_label": None,
+            "allow_stale_extensions": False,
+            "plan_only": False,
         }
         client.stack.deploy.assert_not_called()
         # The deploy prints the application URL; compare it parsed, by host.
@@ -215,7 +284,9 @@ class TestDeployTerraform:
     @pytest.mark.parametrize(
         "extra, expected",
         [
-            ([], "local"),
+            # Without the option the SDK decides per directory (a new one gets
+            # s3, an existing one keeps its backend).
+            ([], None),
             (["--terraform-state", "s3"], "s3"),
             (["--terraform-state", "S3"], "s3"),
             (["--terraform-state", "local"], "local"),
@@ -239,6 +310,33 @@ class TestDeployTerraform:
         assert result.exit_code == 0, result.output
         kwargs = client.stack.deploy_terraform.call_args.kwargs
         assert kwargs["terraform_state"] == expected
+
+    @pytest.mark.parametrize(
+        "extra, expected",
+        [
+            ([], None),
+            (["--terraform-no-label"], False),
+            (["--terraform-label"], True),
+        ],
+    )
+    def test_the_label_switch_reaches_the_sdk(self, runner, extra, expected):
+        client = _client()
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                [
+                    "deploy",
+                    "--terraform",
+                    "--stack-name",
+                    "tfidp",
+                    "--region",
+                    "us-west-2",
+                    *extra,
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        kwargs = client.stack.deploy_terraform.call_args.kwargs
+        assert kwargs["cfn_stack_label"] is expected
 
     def test_an_unknown_state_backend_is_refused(self, runner):
         client = _client()
@@ -934,3 +1032,179 @@ class TestRetainedReportOutput:
     def test_nothing_left_says_so_and_nothing_else(self):
         out = self._output(self._report())
         assert out.strip() == "No resources were retained."
+
+
+def _planned(**overrides):
+    return StackDeploymentResult(
+        **{
+            "success": True,
+            "operation": "PLAN",
+            "status": "PLAN_COMPLETE",
+            "stack_name": "tfidp",
+            "planned_operation": "UPDATE",
+            "plan_summary": {"create": 2, "update": 0, "delete": 1, "replace": 3},
+            "plan_file": "/d/idp-cli-plan.txt",
+            "notes": ["first rewrite: removed 4 recorded dependencies"],
+            **overrides,
+        }
+    )
+
+
+class TestPlanOnly:
+    """`deploy --terraform --terraform-plan-only` and `upgrade check
+    --terraform-dir` (#2853)."""
+
+    def _deploy(self, runner, client, *extra):
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            return runner.invoke(
+                cli_module.cli,
+                [
+                    "deploy",
+                    "--terraform",
+                    "--stack-name",
+                    "tfidp",
+                    "--region",
+                    "us-west-2",
+                    *extra,
+                ],
+            )
+
+    def test_plan_only_reaches_the_sdk_and_prints_the_plan(self, runner):
+        client = _client()
+        client.stack.deploy_terraform.return_value = _planned()
+        result = self._deploy(runner, client, "--terraform-plan-only")
+        assert result.exit_code == 0, result.output
+        assert client.stack.deploy_terraform.call_args.kwargs["plan_only"] is True
+        assert "2 to create, 1 to delete, 3 to replace" in result.output
+        assert "Nothing was applied" in result.output
+        assert "/d/idp-cli-plan.txt" in result.output
+        assert "first rewrite" in result.output
+        assert "complete!" not in result.output
+
+    def test_plan_only_without_terraform_is_refused(self, runner):
+        result = runner.invoke(
+            cli_module.cli,
+            ["deploy", "--stack-name", "tfidp", "--terraform-plan-only"],
+        )
+        assert result.exit_code == 1
+        assert "--terraform-plan-only is used with --terraform" in result.output
+
+    def test_a_deploys_notes_are_printed(self, runner):
+        client = _client()
+        client.stack.deploy_terraform.return_value = StackDeploymentResult(
+            success=True,
+            operation="UPDATE",
+            status="APPLY_COMPLETE",
+            stack_name="tfidp",
+            notes=["moved the local state (12 resource instances) into s3://b/k"],
+        )
+        result = self._deploy(runner, client)
+        assert result.exit_code == 0, result.output
+        assert "moved the local state" in result.output
+
+    def _check(self, runner, client, *extra):
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            return runner.invoke(
+                cli_module.cli,
+                ["upgrade", "check", "--stack-name", "tfidp", "--region", "us-west-2"]
+                + list(extra),
+            )
+
+    def test_upgrade_check_with_a_terraform_dir_plans_only(self, runner, tmp_path):
+        client = _client()
+        client.stack.deploy_terraform.return_value = _planned()
+        result = self._check(
+            runner,
+            client,
+            "--terraform-dir",
+            str(tmp_path),
+            "--terraform-module-url",
+            "https://example.com/m.zip",
+        )
+        assert result.exit_code == 0, result.output
+        kwargs = client.stack.deploy_terraform.call_args.kwargs
+        assert kwargs["plan_only"] is True
+        assert kwargs["terraform_dir"] == str(tmp_path)
+        assert kwargs["module_url"] == "https://example.com/m.zip"
+        assert kwargs["admin_email"] is None
+        assert "Nothing refuses this update" in result.output
+        client.upgrade.check.assert_not_called()
+
+    def test_upgrade_check_exits_1_when_the_plan_is_refused(self, runner, tmp_path):
+        from idp_sdk.exceptions import IDPStackError
+
+        client = _client()
+        client.stack.deploy_terraform.side_effect = IDPStackError(
+            "Refusing to apply: the plan deletes module.idp.aws_dynamodb_table.t"
+        )
+        result = self._check(runner, client, "--terraform-dir", str(tmp_path))
+        assert result.exit_code == 1
+        assert "aws_dynamodb_table.t" in result.output
+        assert "Nothing refuses" not in result.output
+
+    def test_upgrade_check_refuses_a_template_with_a_terraform_dir(
+        self, runner, tmp_path
+    ):
+        result = self._check(
+            runner,
+            _client(),
+            "--terraform-dir",
+            str(tmp_path),
+            "--template-url",
+            "https://x/t.yaml",
+        )
+        assert result.exit_code == 1
+        assert "for a CloudFormation stack" in result.output
+
+    def test_upgrade_check_of_a_terraform_label_without_a_dir_is_refused(self, runner):
+        from idp_sdk._core.upgrade import UpgradePlan
+
+        plan = UpgradePlan(stack_name="tfidp", status="CREATE_COMPLETE")
+        plan.terraform = True
+        plan.refusals = ["tfidp is a Terraform deployment ..."]
+        client = _client()
+        client.upgrade.check.return_value = plan
+        with patch("idp_sdk.IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli, ["upgrade", "check", "--stack-name", "tfidp"]
+            )
+        assert result.exit_code == 1
+        assert "Terraform deployment" in result.output
+        assert "Nothing refuses" not in result.output
+        client.upgrade.host_values.assert_not_called()
+        client.upgrade.stale_extensions.assert_not_called()
+
+
+class TestUpgradeCheckTerraformOptions:
+    def test_terraform_options_without_a_terraform_dir_are_refused(self, runner):
+        result = runner.invoke(
+            cli_module.cli,
+            [
+                "upgrade",
+                "check",
+                "--stack-name",
+                "tfidp",
+                "--terraform-module-version",
+                "0.7.1",
+            ],
+        )
+        assert result.exit_code == 1
+        assert "used with --terraform-dir" in result.output
+
+    def test_an_unconfigured_module_says_so(self, runner, tmp_path, monkeypatch):
+        from idp_cli import upgrade as upgrade_module
+
+        monkeypatch.setattr(upgrade_module, "_TERRAFORM_DEPLOY", None)
+        result = runner.invoke(
+            cli_module.cli,
+            [
+                "upgrade",
+                "check",
+                "--stack-name",
+                "tfidp",
+                "--terraform-dir",
+                str(tmp_path),
+            ],
+        )
+        assert result.exit_code != 0
+        assert "configured" in str(result.exception)

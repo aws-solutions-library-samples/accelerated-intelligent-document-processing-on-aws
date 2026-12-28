@@ -1,5 +1,6 @@
 ---
 title: "Review Routing"
+description: "Routing rules that decide whether a processed document is reviewed and in which review queue; testing a table; DMN XML export and import"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -51,7 +52,7 @@ the built-in routing rules unless an Admin changed `default`'s.
 
 The table is evaluated once per run, by the **Review Routing** step, which comes
 after policy rule validation and before summarization, in both Pipeline mode and
-BDA mode:
+Blueprint mode:
 
 ```
 … → Extraction → Assessment → Policy Rule Validation → Review Routing → Summarization → Evaluation
@@ -69,6 +70,11 @@ A profile that has never been edited routes as the
 section whose extraction failed, with confidence alerts or with missing required
 fields goes to the Default queue.
 
+Routing rules that send a packet with a bank check to a Fraud check queue and a low
+gross pay to an Underwriting queue, and the review that follows (~6 minutes):
+
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
+
 ## When a document is held
 
 A routing rule can hold a document only when all of these are true. When one of
@@ -77,7 +83,7 @@ says why (see [Logs and metrics](#logs-and-metrics)):
 
 | What must be true | Logged when it is not |
 |---|---|
-| The document was not submitted by a Test Studio run. Those documents are reviewed as test-set work and are never placed in a production queue | `test_studio` |
+| The document was not submitted by a Test Studio run. Those documents are reviewed as test-set work and are never placed in a production queue. A run's document is recognised as everywhere else: by `TestSetId`, by a `SubmissionSource` of `test-studio`, or by a first folder of its key that names a test run (see [Test Studio run documents](./rbac.md#test-studio-run-documents)) | `test_studio` |
 | The stack has review queues. A [headless deployment](./headless-deployment.md) has none | `no_review_store` |
 | **Review Routing** is on in the document's configuration profile: `hitl.enabled: true` (see [The Review Routing switch](#the-review-routing-switch)) | `hitl_off` |
 | The **Default** review queue is enabled (**Review Studio › Review Management**). While it is disabled, no document is held, whichever queue a routing rule names | `default_queue_off` |
@@ -316,8 +322,10 @@ A test is written in the cell syntax of DMN decision tables (S-FEEL unary tests)
 How values are compared:
 
 - **Numbers** are compared exactly. An extracted value that is text holding a
-  number (`"1250.00"`) is read as that number. A value that is not a number does
-  not satisfy a numeric test, and is not an error.
+  number (`"1250.00"`) is read as that number. A decimal value is read as it is
+  written, so an extracted `field_value` of `0.8` does not satisfy `> 0.8` and does satisfy
+  `>= 0.8`. A value that is not a number does not satisfy a numeric test, and is
+  not an error.
 - **Text** is compared as it is: `"invoice"` does not match `Invoice`.
 - **Dates** are written `date("YYYY-MM-DD")` and compare with a value in ISO form
   (`2026-03-31`, or the date part of `2026-03-31T10:15:00Z`).
@@ -527,7 +535,7 @@ document continue without being held again. A **rerouted** review is evaluated l
 a completed one: when no routing rule holds it, the document ends `COMPLETED`
 with `review_result: rerouted` and the reroute's `review_target` published, so a
 downstream team can act on it. A document that is **sent back** is processed
-again from classification (from the beginning in BDA mode) and is routed as an
+again from classification (from the beginning in Blueprint mode) and is routed as an
 unreviewed document when its new run reaches the Review Routing step: `reviewed` is
 false, and its placements are counted from one again.
 
@@ -592,8 +600,10 @@ On the table:
 
 **Only Admins can change routing rules.** Authors and Viewers see the table
 read-only, and can open a routing rule to read it. An Author's save that would
-change the `routing` section is refused, and the same Author can still save every
-other section. A configuration uploaded with the CLI or the SDK is not
+change the `routing` section is refused, and so is one that would change the `hitl`
+section or another Admin-only setting (see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings));
+the same Author can still save every other section. A configuration uploaded with the CLI or the SDK is not
 role-checked; it is authorised by the caller's AWS credentials, as every upload is.
 
 The checks that run on save are the same on every path: the table's
@@ -602,6 +612,12 @@ test can be read and fits the input's type, that a field path exists in the clas
 schema, a policy rule in the Policy Schema and a `class_present` class among the
 profile's classes, that every outcome's actions and reason are valid, and, on a
 stack that has review queues, that every queue a routing rule names exists.
+
+These checks run when a save writes the routing table. A save that changes
+something else, such as the classes, can leave a routing rule that names a class
+the profile no longer has. **Create profile** still copies that profile: when the
+copy's routing rules are the source's, unchanged, a failed check is a warning and
+the copy is saved.
 
 ## Warnings
 
@@ -633,6 +649,15 @@ configuration was saved, `idp-cli config-upload` prints them in its `Warnings:`
 block on standard output, after any validation warnings (see
 [config-upload](./idp-cli.md#config-upload)), and the SDK returns them in
 `ConfigUploadResult.warnings`.
+
+A **Create profile** copy is also accepted with a warning when the routing rules it
+copies unchanged from the source profile do not pass the save checks (see
+[Editing the table](#editing-the-table)). The warning names the source profile and the check
+that failed:
+
+```
+The routing rules copied unchanged from 'source-profile' do not pass the save checks: ...
+```
 
 ## Testing a table
 

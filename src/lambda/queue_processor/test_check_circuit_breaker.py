@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import ssl
 import sys
 import threading
 import time
@@ -10,7 +11,12 @@ from unittest.mock import MagicMock, patch
 
 import boto3
 import pytest
-from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    EndpointConnectionError,
+    SSLError,
+)
 from moto import mock_aws
 
 _INDEX_PATH = os.path.join(os.path.dirname(__file__), "index.py")
@@ -786,6 +792,47 @@ class TestCheckCircuitBreakerStateReadFailures:
             allowed, state = index_module.check_circuit_breaker()
         assert allowed is False
         assert state == index_module.CB_STATE_ERROR_TRANSIENT
+
+    @pytest.mark.parametrize(
+        "low_level, allowed_expected",
+        [
+            (
+                ssl.SSLEOFError(
+                    8,
+                    "[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation "
+                    "of protocol",
+                ),
+                False,
+            ),
+            (
+                ssl.SSLCertVerificationError(
+                    1,
+                    "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+                    "unable to get local issuer certificate",
+                ),
+                True,
+            ),
+        ],
+        ids=["broken-tls-session", "certificate-verification"],
+    )
+    def test_tls_failure_split_by_whether_a_retry_can_fix_it(
+        self, index_module, low_level, allowed_expected
+    ):
+        """botocore raises one ``SSLError`` class for both (#2386): a TLS session
+        that broke is transient and refuses admission; a certificate that failed
+        verification fails the same way every time and admits, loudly."""
+        index_module.CIRCUIT_BREAKER_ENABLED = True
+        index_module.concurrency_table.get_item.side_effect = SSLError(
+            endpoint_url="https://dynamodb.example", error=low_level
+        )
+        with patch("boto3.client"):
+            allowed, state = index_module.check_circuit_breaker()
+        assert allowed is allowed_expected
+        assert state == (
+            index_module.CB_STATE_ERROR_TERMINAL
+            if allowed_expected
+            else index_module.CB_STATE_ERROR_TRANSIENT
+        )
 
     def test_unclassifiable_failure_is_treated_as_terminal(self, index_module):
         """An error the classifier has no verdict for must not stall the queue."""

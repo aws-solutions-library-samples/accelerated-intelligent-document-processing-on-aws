@@ -51,6 +51,18 @@ _scope_mod = importlib.util.module_from_spec(_scope_spec)
 _scope_spec.loader.exec_module(_scope_mod)
 sys.modules["idp_common.config_scope"] = _scope_mod
 
+# stored_pages is loaded for REAL as well: the processor reads every page through
+# its expand_stored_pages (#2439), and a MagicMock in its place would hand the
+# chat a mock instead of the document record. Reading needs the standard library
+# only.
+_pages_spec = importlib.util.spec_from_file_location(
+    "idp_common.stored_pages",
+    Path(__file__).resolve().parents[4] / "lib/idp_common_pkg/idp_common/stored_pages.py",
+)
+_pages_mod = importlib.util.module_from_spec(_pages_spec)
+_pages_spec.loader.exec_module(_pages_mod)
+sys.modules["idp_common.stored_pages"] = _pages_mod
+
 # chat_models is loaded for REAL too: it decides which model a turn may run on,
 # and a stub would pass the model-choice tests whatever the rule did. Its one
 # idp_common import, retired_models, is stdlib-only and loaded the same way. Only
@@ -132,6 +144,9 @@ _bedrock_mod.GROK_EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh")
 # (which Grok rejects) and rejects "minimal" (which GPT-5.x accepts).
 _bedrock_mod.ASTRA_EFFORT_LEVELS = ("none", "low", "medium", "high", "xhigh", "max")
 _bedrock_mod.default_client = MagicMock()
+# Read by idp_common.chat_models.invoke_chat_lambda_hook (loaded for real above);
+# a MagicMock here would send the hook turn with a mock as its model id.
+_bedrock_mod.LAMBDA_HOOK_MODEL_ID = "LambdaHook"
 # The idp_common.bedrock facade exposes stream_responses_api (OpenAI GPT-5.x
 # streaming chat path). Tests patch this generator.
 _bedrock_facade = MagicMock()

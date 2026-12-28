@@ -185,7 +185,7 @@ describe('summariseGeometryCoverage', () => {
     };
     const explainability = [{ FormId: located(1), FormType: located(1), SubmitterName: located(0.99) }];
 
-    expect(summariseGeometryCoverage(values, explainability)).toEqual({ located: 3, total: 10 });
+    expect(summariseGeometryCoverage(values, explainability)).toEqual({ located: 3, total: 10, unlocatedWithValue: 3 });
   });
 
   it('counts the six-of-ten split where every field has an entry', () => {
@@ -217,7 +217,7 @@ describe('summariseGeometryCoverage', () => {
         Comments: located(),
       },
     ];
-    expect(summariseGeometryCoverage(values, explainability)).toEqual({ located: 6, total: 10 });
+    expect(summariseGeometryCoverage(values, explainability)).toEqual({ located: 6, total: 10, unlocatedWithValue: 4 });
   });
 
   it('walks nested objects and arrays so a packet is not counted as one field', () => {
@@ -229,7 +229,7 @@ describe('summariseGeometryCoverage', () => {
         Total: located(),
       },
     ];
-    expect(summariseGeometryCoverage(values, explainability)).toEqual({ located: 4, total: 5 });
+    expect(summariseGeometryCoverage(values, explainability)).toEqual({ located: 4, total: 5, unlocatedWithValue: 1 });
   });
 
   it('counts only geometry the viewer can actually draw', () => {
@@ -237,14 +237,20 @@ describe('summariseGeometryCoverage', () => {
     // renderer builds a highlight only from an entry carrying both boundingBox
     // and page. Counting an entry missing either would report a field as
     // locatable whose row offers no way to locate it.
-    expect(summariseGeometryCoverage({ Field: 'v' }, [{ Field: { confidence: 0.5, geometry: [] } }])).toEqual({ located: 0, total: 1 });
+    expect(summariseGeometryCoverage({ Field: 'v' }, [{ Field: { confidence: 0.5, geometry: [] } }])).toEqual({
+      located: 0,
+      total: 1,
+      unlocatedWithValue: 1,
+    });
     expect(summariseGeometryCoverage({ Field: 'v' }, [{ Field: { confidence: 0.5, geometry: [{ page: 1 }] } }])).toEqual({
       located: 0,
       total: 1,
+      unlocatedWithValue: 1,
     });
     expect(summariseGeometryCoverage({ Field: 'v' }, [{ Field: { confidence: 0.5, geometry: [{ boundingBox: { left: 0 } }] } }])).toEqual({
       located: 0,
       total: 1,
+      unlocatedWithValue: 1,
     });
   });
 
@@ -254,22 +260,22 @@ describe('summariseGeometryCoverage', () => {
     // which is the caption and the rows disagreeing — the state this count
     // exists to prevent.
     const firstUnusable = [{ Field: { confidence: 0.9, geometry: [{ page: 1 }, { boundingBox: { left: 0 }, page: 1 }] } }];
-    expect(summariseGeometryCoverage({ Field: 'v' }, firstUnusable)).toEqual({ located: 0, total: 1 });
+    expect(summariseGeometryCoverage({ Field: 'v' }, firstUnusable)).toEqual({ located: 0, total: 1, unlocatedWithValue: 1 });
   });
 
   it('reports the fields with none located rather than nothing at all', () => {
     // total 0 means "no fields displayed", which the caller uses to omit the
     // line entirely. A section with fields but no geometry is a different
     // statement and must still be counted.
-    expect(summariseGeometryCoverage({ A: 'v', B: 'v' }, undefined)).toEqual({ located: 0, total: 2 });
-    expect(summariseGeometryCoverage({ A: 'v', B: 'v' }, [])).toEqual({ located: 0, total: 2 });
-    expect(summariseGeometryCoverage({}, [{}])).toEqual({ located: 0, total: 0 });
-    expect(summariseGeometryCoverage(undefined, [{}])).toEqual({ located: 0, total: 0 });
+    expect(summariseGeometryCoverage({ A: 'v', B: 'v' }, undefined)).toEqual({ located: 0, total: 2, unlocatedWithValue: 2 });
+    expect(summariseGeometryCoverage({ A: 'v', B: 'v' }, [])).toEqual({ located: 0, total: 2, unlocatedWithValue: 2 });
+    expect(summariseGeometryCoverage({}, [{}])).toEqual({ located: 0, total: 0, unlocatedWithValue: 0 });
+    expect(summariseGeometryCoverage(undefined, [{}])).toEqual({ located: 0, total: 0, unlocatedWithValue: 0 });
   });
 
   it('counts an absent value as a displayed field, since it has a row', () => {
     // A field the model returned nothing for is still shown, still gets a
     // control, and still belongs in the denominator.
-    expect(summariseGeometryCoverage({ A: 'None', B: '', C: null }, [{}])).toEqual({ located: 0, total: 3 });
+    expect(summariseGeometryCoverage({ A: 'None', B: '', C: null }, [{}])).toEqual({ located: 0, total: 3, unlocatedWithValue: 0 });
   });
 });

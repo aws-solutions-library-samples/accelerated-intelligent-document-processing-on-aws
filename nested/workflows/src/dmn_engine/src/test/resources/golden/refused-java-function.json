@@ -1,0 +1,20 @@
+{
+  "description" : "A business knowledge model of kind Java is refused",
+  "request" : {
+    "action" : "evaluate",
+    "modelFiles" : [ "malicious/java-function.dmn" ],
+    "context" : { }
+  },
+  "response" : {
+    "ok" : false,
+    "error" : {
+      "code" : "MODEL_REFUSED",
+      "message" : "a model names code or is not DMN",
+      "findings" : [ {
+        "model" : "malicious/java-function.dmn",
+        "code" : "NON_FEEL_FUNCTION",
+        "detail" : "encapsulatedLogic 'bkm' has kind=\"Java\"; only FEEL is evaluated"
+      } ]
+    }
+  }
+}

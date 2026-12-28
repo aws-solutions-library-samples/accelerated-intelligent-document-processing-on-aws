@@ -3,6 +3,7 @@
 # Updated: 2024-10-17 16:31 - OCR quota fix
 
 import json
+import logging
 import os
 import time
 import boto3
@@ -26,6 +27,11 @@ from validation import (
     sanitize_json_input,
     validate_capacity_input,
 )
+
+# Every message goes through the logger so the stack's LogLevel parameter, passed
+# as LOG_LEVEL, decides what reaches CloudWatch.
+logger = logging.getLogger()
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # Cache for processing times to avoid repeated DynamoDB queries. Keyed by the
 # pattern AND the resolved history window, because the analysis is a function of
@@ -134,14 +140,14 @@ def retry_with_backoff(func, max_retries=3, base_delay=1):
             if error_code in THROTTLING_ERROR_CODES:
                 if attempt < max_retries - 1:
                     delay = base_delay * (2 ** attempt)
-                    print(f"⏳ Rate limited, retrying in {delay}s (attempt {attempt + 1}/{max_retries})")
+                    logger.info(f"⏳ Rate limited, retrying in {delay}s (attempt {attempt + 1}/{max_retries})")
                     time.sleep(delay)
                     continue
             raise e
         except Exception as e:
             if attempt < max_retries - 1:
                 delay = base_delay * (2 ** attempt)
-                print(f"⏳ API error, retrying in {delay}s (attempt {attempt + 1}/{max_retries}): {e}")
+                logger.info(f"⏳ API error, retrying in {delay}s (attempt {attempt + 1}/{max_retries}): {e}")
                 time.sleep(delay)
                 continue
             raise e
@@ -179,7 +185,7 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
     current_time = time.time()
     cached = _processing_times_cache.get(cache_key)
     if cached is not None and current_time < cached["expires"]:
-        print(f"✅ Using cached processing times for {pattern} ({latency_metrics_hours}h)")
+        logger.info(f"✅ Using cached processing times for {pattern} ({latency_metrics_hours}h)")
         return cached["result"]
     
     # Get real processing times from recent documents
@@ -198,7 +204,7 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
         min_recent_docs = int(os.environ.get("LATENCY_METRICS_MIN_DOCS", "5"))
         cutoff_time = datetime.utcnow() - timedelta(hours=latency_metrics_hours)
         cutoff_iso = cutoff_time.strftime('%Y-%m-%dT%H:%M:%S')
-        print(f"🔍 Scanning DynamoDB table: {table_name} for documents with Metering data (last {latency_metrics_hours}h, cutoff: {cutoff_iso})")
+        logger.info(f"🔍 Scanning DynamoDB table: {table_name} for documents with Metering data (last {latency_metrics_hours}h, cutoff: {cutoff_iso})")
 
         # Pagination parameters
         MAX_ITEMS_TO_PROCESS = 200  # Process up to 200 documents
@@ -225,19 +231,19 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
             items.extend(page_items)
             pages_scanned += 1
 
-            print(f"📄 Page {pages_scanned}: Found {len(page_items)} items (total: {len(items)})")
+            logger.info(f"📄 Page {pages_scanned}: Found {len(page_items)} items (total: {len(items)})")
 
             # Check if there are more pages
             last_evaluated_key = response.get('LastEvaluatedKey')
             if not last_evaluated_key:
-                print(f"✅ Scanned all available items: {len(items)} total")
+                logger.info(f"✅ Scanned all available items: {len(items)} total")
                 break
 
-        print(f"🔍 Found {len(items)} documents with Metering attribute (from {pages_scanned} pages)")
+        logger.info(f"🔍 Found {len(items)} documents with Metering attribute (from {pages_scanned} pages)")
 
         if not items:
             # Try alternative attribute name with pagination
-            print("⚠️ No items with 'Metering' attribute, trying 'meteringData'...")
+            logger.warning("⚠️ No items with 'Metering' attribute, trying 'meteringData'...")
             items = []
             last_evaluated_key = None
             pages_scanned = 0
@@ -257,13 +263,13 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                 items.extend(page_items)
                 pages_scanned += 1
 
-                print(f"📄 Page {pages_scanned}: Found {len(page_items)} items (total: {len(items)})")
+                logger.info(f"📄 Page {pages_scanned}: Found {len(page_items)} items (total: {len(items)})")
 
                 last_evaluated_key = response.get('LastEvaluatedKey')
                 if not last_evaluated_key:
                     break
 
-            print(f"🔍 Found {len(items)} documents with meteringData attribute (from {pages_scanned} pages)")
+            logger.info(f"🔍 Found {len(items)} documents with meteringData attribute (from {pages_scanned} pages)")
         
         if not items:
             raise ValueError("No processed documents found with metering data. Please process some documents first to enable capacity planning.")
@@ -281,10 +287,10 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                     recent_items.append(item)
         
         if len(recent_items) >= min_recent_docs:
-            print(f"📊 Time filter: Using {len(recent_items)} recent documents (last {latency_metrics_hours}h) out of {all_items_count} total")
+            logger.info(f"📊 Time filter: Using {len(recent_items)} recent documents (last {latency_metrics_hours}h) out of {all_items_count} total")
             items = recent_items
         else:
-            print(f"⚠️ Time filter: Only {len(recent_items)} recent documents found (min {min_recent_docs} required). Using all {all_items_count} documents.")
+            logger.warning(f"⚠️ Time filter: Only {len(recent_items)} recent documents found (min {min_recent_docs} required). Using all {all_items_count} documents.")
         
         # Extract processing times from metering data
         # Structure: "OCR/lambda/duration": {"gb_seconds": 61.6}
@@ -299,16 +305,16 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
             raise ValueError("LAMBDA_MEMORY_GB environment variable not set. Set to Lambda memory size (e.g., '1.0' for 1GB) for accurate processing time calculation from gb_seconds.")
         lambda_memory_gb = float(lambda_memory_gb_env)
         
-        print(f"📊 Analyzing metering data from {len(items)} documents (LAMBDA_MEMORY_GB={lambda_memory_gb})")
+        logger.info(f"📊 Analyzing metering data from {len(items)} documents (LAMBDA_MEMORY_GB={lambda_memory_gb})")
         
         # Debug: Show available keys from first document
         if items:
             first_item = items[0]
-            print(f"🔍 DEBUG - First document keys: {list(first_item.keys())}")
-            print(f"🔍 DEBUG - QueuedTime: {first_item.get('QueuedTime')}")
-            print(f"🔍 DEBUG - WorkflowStartTime: {first_item.get('WorkflowStartTime')}")
-            print(f"🔍 DEBUG - InitialEventTime: {first_item.get('InitialEventTime')}")
-            print(f"🔍 DEBUG - CompletionTime: {first_item.get('CompletionTime')}")
+            logger.debug(f"🔍 DEBUG - First document keys: {list(first_item.keys())}")
+            logger.debug(f"🔍 DEBUG - QueuedTime: {first_item.get('QueuedTime')}")
+            logger.debug(f"🔍 DEBUG - WorkflowStartTime: {first_item.get('WorkflowStartTime')}")
+            logger.debug(f"🔍 DEBUG - InitialEventTime: {first_item.get('InitialEventTime')}")
+            logger.debug(f"🔍 DEBUG - CompletionTime: {first_item.get('CompletionTime')}")
         
         for item in items:
             # Try both attribute names
@@ -319,7 +325,7 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                 try:
                     metering_data = json.loads(metering_data)
                 except json.JSONDecodeError:
-                    print(f"⚠️ Failed to parse metering data as JSON")
+                    logger.warning(f"⚠️ Failed to parse metering data as JSON")
                     continue
             
             # Convert Decimal types
@@ -372,9 +378,9 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                         queue_delay_seconds = (workflow_start - queue_start).total_seconds()
                         if 0 <= queue_delay_seconds < 86400:  # Sanity: 0 to 24 hours
                             actual_queue_delays.append(queue_delay_seconds)
-                            print(f"📊 Document {item.get('ObjectKey', 'unknown')}: Queue Delay = {queue_delay_seconds:.1f}s (WorkflowStartTime - QueuedTime)")
+                            logger.info(f"📊 Document {item.get('ObjectKey', 'unknown')}: Queue Delay = {queue_delay_seconds:.1f}s (WorkflowStartTime - QueuedTime)")
                 except Exception as e:
-                    print(f"⚠️ Could not parse queue timestamps: {e}")
+                    logger.warning(f"⚠️ Could not parse queue timestamps: {e}")
             
             # Calculate Base Processing Time = CompletionTime - WorkflowStartTime (actual processing, not queue wait)
             if workflow_start_time and completion_time_val:
@@ -386,9 +392,9 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                         base_processing_seconds = (end - workflow_start).total_seconds()
                         if 0 < base_processing_seconds < 3600:  # Sanity check: between 0 and 1 hour
                             total_document_times.append(base_processing_seconds)
-                            print(f"📊 Document {item.get('ObjectKey', 'unknown')}: Base Processing = {base_processing_seconds:.1f}s (CompletionTime - WorkflowStartTime)")
+                            logger.info(f"📊 Document {item.get('ObjectKey', 'unknown')}: Base Processing = {base_processing_seconds:.1f}s (CompletionTime - WorkflowStartTime)")
                 except Exception as e:
-                    print(f"⚠️ Could not parse processing timestamps: {e}")
+                    logger.warning(f"⚠️ Could not parse processing timestamps: {e}")
             elif initial_time and completion_time:
                 # Fallback: use total end-to-end time if WorkflowStartTime is not available
                 # This matches what UI shows as "Duration"
@@ -400,9 +406,9 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                         total_seconds = (end - start).total_seconds()
                         if 0 < total_seconds < 3600:
                             total_document_times.append(total_seconds)
-                            print(f"📊 Document {item.get('ObjectKey', 'unknown')}: Total Duration = {total_seconds:.1f}s (CompletionTime - InitialEventTime, includes queue)")
+                            logger.info(f"📊 Document {item.get('ObjectKey', 'unknown')}: Total Duration = {total_seconds:.1f}s (CompletionTime - InitialEventTime, includes queue)")
                 except Exception as e:
-                    print(f"⚠️ Could not parse timestamps: {e}")
+                    logger.warning(f"⚠️ Could not parse timestamps: {e}")
             
             # Extract timing data from /lambda/duration keys (gb_seconds) - for per-step breakdown
             for key, data in metering_data.items():
@@ -415,25 +421,25 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                         
                         if key.startswith('OCR/'):
                             processing_times["ocr"].append(processing_time_seconds)
-                            print(f"📊 OCR processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
+                            logger.info(f"📊 OCR processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
                         elif key.startswith('Classification/'):
                             processing_times["classification"].append(processing_time_seconds)
-                            print(f"📊 Classification processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
+                            logger.info(f"📊 Classification processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
                         elif key.startswith('Extraction/'):
                             processing_times["extraction"].append(processing_time_seconds)
-                            print(f"📊 Extraction processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
+                            logger.info(f"📊 Extraction processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
                         elif key.startswith('Assessment/'):
                             processing_times["assessment"].append(processing_time_seconds)
-                            print(f"📊 Assessment processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
+                            logger.info(f"📊 Assessment processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
                         elif key.startswith('GranularAssessment/'):
                             # GranularAssessment is tracked separately if granular assessment is enabled
                             # It will be included in assessment totals only if granular is not disabled
                             # Note: granular_assessment_enabled flag is passed from UI when available
                             processing_times["assessment"].append(processing_time_seconds)
-                            print(f"📊 GranularAssessment processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
+                            logger.info(f"📊 GranularAssessment processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
                         elif key.startswith('Summarization/'):
                             processing_times["summarization"].append(processing_time_seconds)
-                            print(f"📊 Summarization processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
+                            logger.info(f"📊 Summarization processing time: {processing_time_seconds:.1f}s (from {gb_seconds} gb_seconds)")
         
         # Calculate median processing times from real data
         base_times = {}
@@ -443,7 +449,7 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                 times.sort()
                 median_idx = len(times) // 2
                 base_times[step] = times[median_idx]
-                print(f"📊 {step} median processing time: {base_times[step]:.1f}s from {len(times)} samples")
+                logger.info(f"📊 {step} median processing time: {base_times[step]:.1f}s from {len(times)} samples")
             else:
                 base_times[step] = 0
         
@@ -477,7 +483,7 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                 "p99": total_document_times[int(n * 0.99)] if n > 99 else total_document_times[-1],
                 "count": n,
             }
-            print(f"✅ Using document processing times from timestamps: P50={total_time:.1f}s, P99={processing_time_percentiles['p99']:.1f}s (from {n} documents)")
+            logger.info(f"✅ Using document processing times from timestamps: P50={total_time:.1f}s, P99={processing_time_percentiles['p99']:.1f}s (from {n} documents)")
         else:
             # Final validation: neither source produced a time, so there is
             # nothing to plan from. Both alternatives are named because either one
@@ -490,14 +496,14 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                     "or WorkflowStartTime/CompletionTime timestamps. "
                     "Process documents through the full workflow to generate timing data."
                 )
-            print(f"✅ Total estimated processing time per document (sum of steps): {total_time:.1f}s")
+            logger.info(f"✅ Total estimated processing time per document (sum of steps): {total_time:.1f}s")
         
         # If we have total_document_times, scale base_times proportionally
         if total_document_times and sum(base_times.values()) > 0:
             step_total = sum(base_times.values())
             scale_factor = total_time / step_total if step_total > 0 else 1.0
             if scale_factor != 1.0:
-                print(f"📊 Scaling step times by {scale_factor:.2f}x to match total document time")
+                logger.info(f"📊 Scaling step times by {scale_factor:.2f}x to match total document time")
                 base_times = {k: v * scale_factor for k, v in base_times.items()}
         
         # Calculate actual queue delay statistics from real data
@@ -513,9 +519,9 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
                 "p99": actual_queue_delays[int(n * 0.99)] if n > 99 else actual_queue_delays[-1],
                 "count": n,
             }
-            print(f"✅ Calculated REAL queue delays from {n} documents: P50={actual_queue_delay_stats['p50']:.1f}s, P99={actual_queue_delay_stats['p99']:.1f}s")
+            logger.info(f"✅ Calculated REAL queue delays from {n} documents: P50={actual_queue_delay_stats['p50']:.1f}s, P99={actual_queue_delay_stats['p99']:.1f}s")
         else:
-            print("⚠️ No queue delay data found - documents may not have QueuedTime/WorkflowStartTime timestamps")
+            logger.warning("⚠️ No queue delay data found - documents may not have QueuedTime/WorkflowStartTime timestamps")
         
         result = {
             "base_times": base_times,
@@ -538,7 +544,7 @@ def get_real_latency_metrics(pattern, latency_metrics_hours=None):
             "result": result,
         }
         
-        print(f"✅ Using real processing times from {len(items)} recent documents")
+        logger.info(f"✅ Using real processing times from {len(items)} recent documents")
         return result
             
     except Exception as e:
@@ -700,7 +706,7 @@ def generate_adaptive_recommendations(
                 "📈 High latency variance detected - consider implementing request queuing or load balancing"
             )
     except Exception as e:
-        print(f"⚠️ Error generating recommendations: {e}")
+        logger.warning(f"⚠️ Error generating recommendations: {e}")
         recommendations.append(f"ℹ️ Recommendations could not be fully generated: {str(e)[:100]}")
 
     return recommendations if recommendations else ["ℹ️ No specific recommendations at this time"]
@@ -814,10 +820,10 @@ def _read_quota(quotas_client, quota_code):
             raise
         # The code only: this reason is shown on the plan, and the message of a
         # refusal names this function's role. The message goes to the log.
-        print(f"⚠️ Quota {quota_code} could not be read: {e}")
+        logger.warning(f"⚠️ Quota {quota_code} could not be read: {e}")
         return None, error.get("Code", "ClientError")
     except BotoCoreError as e:
-        print(f"⚠️ Quota {quota_code} could not be read: {e}")
+        logger.warning(f"⚠️ Quota {quota_code} could not be read: {e}")
         return None, type(e).__name__
     if not response:
         return None, "no response from Service Quotas"
@@ -843,7 +849,7 @@ def get_simple_quotas(model_ids=None):
 
     quotas_client = boto3.client("service-quotas")
     region = boto3.Session().region_name
-    print(f"🔍 Retrieving quotas from Service Quotas API in region: {region}")
+    logger.info(f"🔍 Retrieving quotas from Service Quotas API in region: {region}")
 
     # Get TPM quota codes - REQUIRED
     tpm_quota_codes_env = os.environ.get("BEDROCK_MODEL_QUOTA_CODES")
@@ -862,7 +868,7 @@ def get_simple_quotas(model_ids=None):
     # can be configured with, so reading all of it made the calculation depend on
     # quotas for models this plan never calls (#2024).
     tpm_model_quotas = _narrow_quota_codes_to_plan(tpm_model_quotas, model_ids)
-    print(f"🔍 Looking up quotas for {sorted(tpm_model_quotas)}")
+    logger.info(f"🔍 Looking up quotas for {sorted(tpm_model_quotas)}")
 
     # Generate RPM quota codes - REQUIRED
     rpm_model_quotas = generate_rpm_quota_codes(tpm_model_quotas.keys())
@@ -873,9 +879,9 @@ def get_simple_quotas(model_ids=None):
             ServiceCode="bedrock", MaxResults=100
         )
         available_quotas = test_response.get("Quotas", [])
-        print(f"✅ Service Quotas API accessible, found {len(available_quotas)} bedrock quotas")
+        logger.info(f"✅ Service Quotas API accessible, found {len(available_quotas)} bedrock quotas")
     except Exception as e:
-        print(f"❌ Service Quotas API not accessible: {e}")
+        logger.error(f"❌ Service Quotas API not accessible: {e}")
         raise ValueError(f"Cannot access Service Quotas API: {caller_safe_detail(e)}. Check IAM permissions for servicequotas:GetServiceQuota.") from e
 
     retrieved_count = 0
@@ -888,7 +894,7 @@ def get_simple_quotas(model_ids=None):
         # The remediation goes to the log, not to the page: the page's banner
         # already says what was left out, and the variable names mean something
         # only to whoever maintains the deployment.
-        print(
+        logger.warning(
             f"{message} Steps using this model are left out of the quota analysis; "
             "if the code is wrong, correct it in BEDROCK_MODEL_QUOTA_CODES or "
             "BEDROCK_MODEL_RPM_QUOTA_CODES."
@@ -903,19 +909,19 @@ def get_simple_quotas(model_ids=None):
         for model_id, quota_code in code_map.items():
             if model_id in quotas["unreadable_models"]:
                 continue
-            print(f"🔍 Requesting {kind} quota for {model_id} with code {quota_code}...")
+            logger.info(f"🔍 Requesting {kind} quota for {model_id} with code {quota_code}...")
             quota_value, reason = _read_quota(quotas_client, quota_code)
             if reason:
                 mark_unreadable(kind, model_id, quota_code, reason)
                 continue
             quotas[target][model_id] = quota_value
-            print(f"✅ Retrieved {model_id} {kind} quota: {quota_value}")
+            logger.info(f"✅ Retrieved {model_id} {kind} quota: {quota_value}")
             retrieved_count += 1
 
             # Small delay to prevent rate limiting
             time.sleep(0.1)
 
-    print(f"📊 Retrieved {retrieved_count} quotas from AWS Service Quotas API")
+    logger.info(f"📊 Retrieved {retrieved_count} quotas from AWS Service Quotas API")
 
     # No account-wide scalar is derived from these, and adding one back is the
     # defect to avoid. A single number cannot say *which* model is the
@@ -999,7 +1005,7 @@ def calculate_document_complexity_factor(document_configs):
 
         return total_complexity / total_docs
     except Exception as e:
-        print(f"❌ Error calculating complexity factor: {e}")
+        logger.error(f"❌ Error calculating complexity factor: {e}")
         raise ValueError(
             f"Error calculating complexity factor: {caller_safe_detail(e)}"
         ) from e
@@ -1205,7 +1211,7 @@ def calculate_latency_distribution(
         if quota
     }
     if not bedrock_quota_tpm_by_model and planned_tpm_by_model:
-        print(
+        logger.warning(
             f"⚠️ No usable TPM quota for the planned models {planned_model_ids} - "
             "falling back to every model quota that was read for the throughput estimate"
         )
@@ -1246,14 +1252,14 @@ def calculate_latency_distribution(
     # Use actual tokens if reasonable, otherwise use minimum for safety
     if actual_avg_tokens >= min_tokens_per_request:
         avg_tokens_per_request = actual_avg_tokens
-        print(f"🔍 Using actual token average: {actual_avg_tokens:.0f} tokens/request")
+        logger.info(f"🔍 Using actual token average: {actual_avg_tokens:.0f} tokens/request")
     else:
         avg_tokens_per_request = min_tokens_per_request
-        print(f"⚠️ Using minimum token safety: {min_tokens_per_request} tokens/request (actual: {actual_avg_tokens:.0f})")
+        logger.warning(f"⚠️ Using minimum token safety: {min_tokens_per_request} tokens/request (actual: {actual_avg_tokens:.0f})")
         
     # Add warning if using minimum significantly differs from actual
     if actual_avg_tokens > 0 and actual_avg_tokens < min_tokens_per_request * 0.5:
-        print(f"⚠️ WARNING: Document tokens ({actual_avg_tokens:.0f}) much lower than minimum ({min_tokens_per_request}). Consider reviewing document configuration.")
+        logger.warning(f"⚠️ WARNING: Document tokens ({actual_avg_tokens:.0f}) much lower than minimum ({min_tokens_per_request}). Consider reviewing document configuration.")
     
     # Capacity limited by either tokens or requests with realistic calculations
     token_limited_capacity = bedrock_quota_tpm / avg_tokens_per_request  # docs/min
@@ -1261,16 +1267,16 @@ def calculate_latency_distribution(
     
     effective_capacity = min(token_limited_capacity, request_limited_capacity)
     
-    print(f"🔍 Capacity Analysis:")
-    print(f"  - Token-limited capacity: {token_limited_capacity:.1f} docs/min ({bedrock_quota_tpm} TPM for {binding_tpm_model} ÷ {avg_tokens_per_request:.0f} tokens)")
-    print(f"  - Request-limited capacity: {request_limited_capacity:.1f} docs/min")
-    print(f"  - Effective capacity: {effective_capacity:.1f} docs/min")
+    logger.info(f"🔍 Capacity Analysis:")
+    logger.info(f"  - Token-limited capacity: {token_limited_capacity:.1f} docs/min ({bedrock_quota_tpm} TPM for {binding_tpm_model} ÷ {avg_tokens_per_request:.0f} tokens)")
+    logger.info(f"  - Request-limited capacity: {request_limited_capacity:.1f} docs/min")
+    logger.info(f"  - Effective capacity: {effective_capacity:.1f} docs/min")
     
     # Convert hourly demand to per-minute with validation
     docs_per_minute = docs_per_hour / 60
     
     if docs_per_minute <= 0:
-        print("⚠️ WARNING: No document processing demand configured")
+        logger.warning("⚠️ WARNING: No document processing demand configured")
         return {
             "p50": "0s", "p75": "0s", "p90": "0s", "p95": "0s", "p99": "0s",
             "maxAllowed": f"{max_allowed_minutes * 60:.1f}s",
@@ -1293,12 +1299,12 @@ def calculate_latency_distribution(
         # Calculate overload rate (how fast queue grows) - this IS measurable
         queue_buildup_rate = docs_per_minute - effective_capacity  # docs/min added to queue
         
-        print(f"📊 Capacity Analysis (OVERLOAD DETECTED):")
-        print(f"  - Demand: {docs_per_minute:.1f} docs/min")
-        print(f"  - Capacity: {effective_capacity:.1f} docs/min")
-        print(f"  - Utilization: {utilization:.1%} (EXCEEDS 100%)")
-        print(f"  - Queue growth rate: {queue_buildup_rate:.1f} docs/min accumulating")
-        print(f"  ⚠️ Demand exceeds capacity - documents WILL queue")
+        logger.info(f"📊 Capacity Analysis (OVERLOAD DETECTED):")
+        logger.info(f"  - Demand: {docs_per_minute:.1f} docs/min")
+        logger.info(f"  - Capacity: {effective_capacity:.1f} docs/min")
+        logger.info(f"  - Utilization: {utilization:.1%} (EXCEEDS 100%)")
+        logger.info(f"  - Queue growth rate: {queue_buildup_rate:.1f} docs/min accumulating")
+        logger.warning(f"  ⚠️ Demand exceeds capacity - documents WILL queue")
         
         bottleneck_services = [f"Bedrock Quota ({utilization:.1%} utilization - OVERLOADED)"]
         
@@ -1311,11 +1317,11 @@ def calculate_latency_distribution(
         queue_buildup_rate = 0.0
         bottleneck_services = []
         
-        print(f"📊 Capacity Analysis (Within Capacity):")
-        print(f"  - Demand: {docs_per_minute:.1f} docs/min")
-        print(f"  - Capacity: {effective_capacity:.1f} docs/min")
-        print(f"  - Utilization: {utilization:.1%}")
-        print(f"  ✅ System can keep up - no queueing expected")
+        logger.info(f"📊 Capacity Analysis (Within Capacity):")
+        logger.info(f"  - Demand: {docs_per_minute:.1f} docs/min")
+        logger.info(f"  - Capacity: {effective_capacity:.1f} docs/min")
+        logger.info(f"  - Utilization: {utilization:.1%}")
+        logger.info(f"  ✅ System can keep up - no queueing expected")
 
     # Get ACTUAL processing time and queue delays from real documents
     try:
@@ -1335,13 +1341,13 @@ def calculate_latency_distribution(
         processing_percentiles = latency_data.get("processing_time_percentiles", {})
         data_source = latency_data.get("data_source", "unknown")
         
-        print(f"📊 Actual processing time from documents: {actual_processing_seconds:.1f}s ({actual_processing_minutes:.2f}min)")
+        logger.info(f"📊 Actual processing time from documents: {actual_processing_seconds:.1f}s ({actual_processing_minutes:.2f}min)")
         if actual_queue_delays:
-            print(f"📊 Real queue delays from documents: P50={actual_queue_delays.get('p50', 0):.1f}s, P99={actual_queue_delays.get('p99', 0):.1f}s")
+            logger.info(f"📊 Real queue delays from documents: P50={actual_queue_delays.get('p50', 0):.1f}s, P99={actual_queue_delays.get('p99', 0):.1f}s")
         if processing_percentiles:
-            print(f"📊 Processing time percentiles: P50={processing_percentiles.get('p50', 0):.1f}s, P99={processing_percentiles.get('p99', 0):.1f}s")
+            logger.info(f"📊 Processing time percentiles: P50={processing_percentiles.get('p50', 0):.1f}s, P99={processing_percentiles.get('p99', 0):.1f}s")
     except Exception as e:
-        print(f"❌ Unable to get processing time metrics: {e}")
+        logger.error(f"❌ Unable to get processing time metrics: {e}")
         raise ValueError(
             f"Unable to get processing time metrics: {caller_safe_detail(e)}"
         ) from e
@@ -1355,7 +1361,7 @@ def calculate_latency_distribution(
         proc_p95 = processing_percentiles.get("p95", actual_processing_seconds)
         proc_p99 = processing_percentiles.get("p99", actual_processing_seconds)
         data_source = "document_timestamps"
-        print(f"✅ Using REAL processing time percentiles from {processing_percentiles.get('count', 0)} documents")
+        logger.info(f"✅ Using REAL processing time percentiles from {processing_percentiles.get('count', 0)} documents")
     else:
         # Use median for all percentiles (no variation data available)
         proc_p50 = actual_processing_seconds
@@ -1363,7 +1369,7 @@ def calculate_latency_distribution(
         proc_p90 = actual_processing_seconds
         proc_p95 = actual_processing_seconds
         proc_p99 = actual_processing_seconds
-        print(f"⚠️ No processing time percentiles - using median {actual_processing_seconds:.1f}s for all")
+        logger.warning(f"⚠️ No processing time percentiles - using median {actual_processing_seconds:.1f}s for all")
 
     # Base processing time is ALWAYS the actual measured P50 time
     base_latency_seconds = proc_p50
@@ -1380,7 +1386,7 @@ def calculate_latency_distribution(
         # Total latency = base processing + actual queue delay (use P50 for "typical")
         queue_latency_seconds = queue_p50
         
-        print(f"✅ Using REAL queue delays from {actual_queue_delays.get('count', 0)} documents")
+        logger.info(f"✅ Using REAL queue delays from {actual_queue_delays.get('count', 0)} documents")
     else:
         # No queue data available - report 0 but warn user
         queue_p50 = 0
@@ -1390,7 +1396,7 @@ def calculate_latency_distribution(
         queue_p99 = 0
         queue_latency_seconds = 0
         
-        print(f"⚠️ No queue delay data available - documents may not have QueuedTime/WorkflowStartTime timestamps")
+        logger.warning(f"⚠️ No queue delay data available - documents may not have QueuedTime/WorkflowStartTime timestamps")
 
     total_latency_seconds = base_latency_seconds + queue_latency_seconds
     total_latency_minutes = total_latency_seconds / 60
@@ -1494,11 +1500,11 @@ def _lookup_quota(quotas_dict, model_id):
         base_id = model_id[:-3]  # Strip ":1m"
         quota = quotas_dict.get(base_id)
         if quota is not None:
-            print(f"🔍 Quota lookup: mapped {model_id} → {base_id}")
+            logger.info(f"🔍 Quota lookup: mapped {model_id} → {base_id}")
             return quota
         quota = quotas_dict.get(base_id + ":0")
         if quota is not None:
-            print(f"🔍 Quota lookup: mapped {model_id} → {base_id}:0")
+            logger.info(f"🔍 Quota lookup: mapped {model_id} → {base_id}:0")
             return quota
     
     return None
@@ -1604,9 +1610,9 @@ def build_simple_quota_requirements(
         demand_notes = []
     requirements = []
 
-    print(f"Starting quota requirements build for {pattern}")
-    print(f"Model config: {model_config}")
-    print(f"🔍 Granular assessment enabled (in quota builder): {granular_assessment_enabled}")
+    logger.info(f"Starting quota requirements build for {pattern}")
+    logger.info(f"Model config: {model_config}")
+    logger.info(f"🔍 Granular assessment enabled (in quota builder): {granular_assessment_enabled}")
 
     # Calculate peak hour demand for each inference type (no artificial factors)
     peak_ocr_tpm = 0
@@ -1648,7 +1654,7 @@ def build_simple_quota_requirements(
             hour_data["evaluationComparisonsPerHour"],
         )
 
-    print(
+    logger.info(
         f"🔍 Peak demands (10% buffer applied) - OCR: {peak_ocr_tpm:.0f}, Classification: {peak_classification_tpm:.0f}, Extraction: {peak_extraction_tpm:.0f}, Assessment: {peak_assessment_tpm:.0f}, Summarization: {peak_summarization_tpm:.0f}"
     )
     
@@ -1709,21 +1715,21 @@ def build_simple_quota_requirements(
             inference_demands["OCR"] = (peak_ocr_tpm, ocr_model.strip())
 
     # Build requirements for each inference type
-    print(f"Processing inference demands: {inference_demands}")
+    logger.info(f"Processing inference demands: {inference_demands}")
 
     for step_name, (peak_tpm, model_id) in inference_demands.items():
-        print(f"🔍 Processing {step_name}: peak_tpm={peak_tpm}, model_id='{model_id}'")
+        logger.info(f"🔍 Processing {step_name}: peak_tpm={peak_tpm}, model_id='{model_id}'")
 
         # Validate model configuration
         if not model_id:
-            print(f"⚠️ Skipping {step_name} - no model configured")
+            logger.warning(f"⚠️ Skipping {step_name} - no model configured")
             continue
 
         # A model whose quota Service Quotas would not return is skipped rather
         # than refused: `get_simple_quotas` has already recorded why, and the
         # handler reports that message beside the rest of the analysis.
         if _lookup_quota(quotas.get("unreadable_models") or {}, model_id) is not None:
-            print(f"⚠️ Skipping {step_name} - the quota for {model_id} could not be read")
+            logger.warning(f"⚠️ Skipping {step_name} - the quota for {model_id} could not be read")
             continue
 
         # Get TPM model quota - REQUIRED, no defaults
@@ -1738,7 +1744,7 @@ def build_simple_quota_requirements(
         if model_quota_rpm is None:
             raise ValueError(f"RPM quota not available for model {model_id} ({step_name}). Add model to BEDROCK_MODEL_RPM_QUOTA_CODES environment variable.")
 
-        print(f"🔍 Retrieved quotas for {model_id} ({step_name}): {model_quota_tpm} TPM, {model_quota_rpm} RPM")
+        logger.info(f"🔍 Retrieved quotas for {model_id} ({step_name}): {model_quota_tpm} TPM, {model_quota_rpm} RPM")
 
         # Try to get actual metering data from DynamoDB table, with fallback to estimation
         dynamodb = boto3.resource('dynamodb')
@@ -1809,7 +1815,7 @@ def build_simple_quota_requirements(
                     if not last_evaluated_key:
                         break
 
-                print(f"🔍 Found {len(items)} metering records (from {pages_scanned} pages)")
+                logger.info(f"🔍 Found {len(items)} metering records (from {pages_scanned} pages)")
                 
                 # Debug: Show all metering keys from first record
                 if items:
@@ -1818,7 +1824,7 @@ def build_simple_quota_requirements(
                         import json as json_module
                         first_metering = json_module.loads(first_metering)
                     first_metering = convert_decimal_to_float(first_metering)
-                    print(f"🔍 Metering keys: {list(first_metering.keys())}")
+                    logger.info(f"🔍 Metering keys: {list(first_metering.keys())}")
                 
                 # Calculate AVERAGE requests per document from metering data
                 total_requests = 0
@@ -1884,19 +1890,19 @@ def build_simple_quota_requirements(
                                         if requests > 0:
                                             requests_for_doc += requests
                                             found_data_for_doc = True
-                                            print(f"🔍 Document {item.get('ObjectKey', 'unknown')}: GranularAssessment = {requests} requests (granular enabled)")
+                                            logger.info(f"🔍 Document {item.get('ObjectKey', 'unknown')}: GranularAssessment = {requests} requests (granular enabled)")
                                     else:
                                         # Skip GranularAssessment when disabled
                                         if value.get('requests', 0) > 0:
                                             requests_excluded_by_config = True
-                                        print(f"🔍 Skipping GranularAssessment (disabled): {key}")
+                                        logger.info(f"🔍 Skipping GranularAssessment (disabled): {key}")
                                 elif is_assessment:
                                     # Regular Assessment entry - always use actual requests
                                     requests = value.get('requests', 0)
                                     if requests > 0:
                                         requests_for_doc += requests
                                         found_data_for_doc = True
-                                        print(f"🔍 Document {item.get('ObjectKey', 'unknown')}: Assessment = {requests} requests (from {key})")
+                                        logger.info(f"🔍 Document {item.get('ObjectKey', 'unknown')}: Assessment = {requests} requests (from {key})")
                                 # Continue iterating to find all assessment-related entries
                                 continue
                             else:
@@ -1913,7 +1919,7 @@ def build_simple_quota_requirements(
                                 if requests > 0:
                                     requests_for_doc += requests
                                     found_data_for_doc = True
-                                    print(f"🔍 Document {item.get('ObjectKey', 'unknown')}: {step_name} = {requests} requests (from {key})")
+                                    logger.info(f"🔍 Document {item.get('ObjectKey', 'unknown')}: {step_name} = {requests} requests (from {key})")
 
                     if found_data_for_doc:
                         total_requests += requests_for_doc
@@ -1949,7 +1955,7 @@ def build_simple_quota_requirements(
                 # Calculate average requests per document
                 if doc_count > 0:
                     requests_per_doc = total_requests / doc_count
-                    print(f"✅ {step_name}: Average {requests_per_doc:.1f} requests/doc from {doc_count} documents")
+                    logger.info(f"✅ {step_name}: Average {requests_per_doc:.1f} requests/doc from {doc_count} documents")
 
                 # Mean pages per document over the sampled records, which is the
                 # figure an operator checks against their own corpus.
@@ -1959,9 +1965,9 @@ def build_simple_quota_requirements(
                     )
                         
             except Exception as e:
-                print(f"⚠️ Could not read metering data for {step_name}: {e}")
+                logger.warning(f"⚠️ Could not read metering data for {step_name}: {e}")
         else:
-            print("⚠️ METERING_TABLE_NAME not configured - using estimation")
+            logger.warning("⚠️ METERING_TABLE_NAME not configured - using estimation")
 
         if step_name == "Escalation":
             peak_tpm, requests_per_doc = _plan_escalation_line(
@@ -2010,7 +2016,7 @@ def build_simple_quota_requirements(
                 (h.get("docsPerHour", 0) for h in hourly_breakdown), default=0
             )
             actual_requests_per_hour = requests_per_doc * peak_scheduled_docs_per_hour
-            print(f"🔍 {step_name} RPM calc: {requests_per_doc:.1f} req/doc × {peak_scheduled_docs_per_hour} docs/hour (peak hour) = {actual_requests_per_hour:.1f} requests/hour")
+            logger.info(f"🔍 {step_name} RPM calc: {requests_per_doc:.1f} req/doc × {peak_scheduled_docs_per_hour} docs/hour (peak hour) = {actual_requests_per_hour:.1f} requests/hour")
         elif step_name == "Evaluation" and peak_evaluation_comparisons_per_hour > 0:
             # No evaluation metering yet: one judge request per LLM comparison the
             # configuration implies, at the hour that implies the most.
@@ -2019,14 +2025,14 @@ def build_simple_quota_requirements(
         
         # If no metering data available and no demand, skip this step quietly
         if (not metering_data_available or actual_requests_per_hour == 0) and peak_tpm == 0:
-            print(f"ℹ️ Skipping {step_name} - no demand and no metering data")
+            logger.info(f"ℹ️ Skipping {step_name} - no demand and no metering data")
             continue
         
         # If there IS demand but no metering data, require metering data
         if not metering_data_available or actual_requests_per_hour == 0:
             # For OCR specifically, if tokens are 0, it means OCR is not being used
             if step_name == "OCR" and peak_tpm == 0:
-                print(f"ℹ️ Skipping OCR - no OCR tokens configured (OCR not in use)")
+                logger.info(f"ℹ️ Skipping OCR - no OCR tokens configured (OCR not in use)")
                 continue
 
             # Every recorded request for this step was excluded by the
@@ -2048,7 +2054,7 @@ def build_simple_quota_requirements(
             # planning and loses only the figure that genuinely has no
             # measurement behind it.
             if requests_excluded_by_config and not metering_data_available:
-                print(
+                logger.info(
                     f"ℹ️ No RPM row for {step_name} - every recorded Bedrock request for it "
                     f"is under a GranularAssessment key, which is excluded while granular "
                     f"assessment is disabled. Process documents with the current "
@@ -2065,13 +2071,13 @@ def build_simple_quota_requirements(
         
         peak_rpm = (actual_requests_per_hour / 60) * BUFFER_FACTOR
         
-        print(f"🔍 RPM calculation: {actual_requests_per_hour} req/hour / 60 * {BUFFER_FACTOR:.2f}x buffer = {peak_rpm:.1f} RPM")
+        logger.info(f"🔍 RPM calculation: {actual_requests_per_hour} req/hour / 60 * {BUFFER_FACTOR:.2f}x buffer = {peak_rpm:.1f} RPM")
         
         # Log actual page count if found
         if actual_pages_per_doc is not None:
-            print(f"📄 Actual pages per document from metering: {actual_pages_per_doc:.1f} (mean of {len(measured_page_counts)} metering records)")
+            logger.info(f"📄 Actual pages per document from metering: {actual_pages_per_doc:.1f} (mean of {len(measured_page_counts)} metering records)")
         else:
-            print("ℹ️ Using configured page values (no metering data)")
+            logger.info("ℹ️ Using configured page values (no metering data)")
 
         # A step belongs in the report if it has quota demand of either kind:
         # configured tokens, or Bedrock requests actually recorded against it.
@@ -2113,7 +2119,7 @@ def build_simple_quota_requirements(
         should_include = peak_tpm > 0 or peak_rpm > 0
 
         if should_include:
-            print(
+            logger.info(
                 f"✅ Including {step_name} with {peak_tpm} TPM ({peak_rpm:.1f} RPM), quotas: {model_quota_tpm} TPM, {model_quota_rpm} RPM"
             )
 
@@ -2211,12 +2217,12 @@ def build_simple_quota_requirements(
                 }
                 requirements.append(rpm_requirement)
         else:
-            print(
+            logger.info(
                 f"❌ Skipping {step_name} - no demand of either kind "
                 f"(peak_tpm={peak_tpm}, peak_rpm={peak_rpm:.3f})"
             )
 
-    print(f"Built {len(requirements)} quota requirements")
+    logger.info(f"Built {len(requirements)} quota requirements")
     return requirements
 
 
@@ -2227,9 +2233,9 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         # Validate environment variables on cold start (cached globally)
         try:
             env_vars = get_validated_env_vars()
-            print("✅ Environment variables validated successfully")
+            logger.info("✅ Environment variables validated successfully")
         except ValidationError as e:
-            print(f"❌ Environment validation failed: {e}")
+            logger.error(f"❌ Environment validation failed: {e}")
             return {
                 "success": False,
                 "errorMessage": f"Configuration error: {str(e)}",
@@ -2247,7 +2253,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         # The 1000-character cap bounds log volume; it does not redact anything,
         # so the sanitizer still has to run first. This function is reachable from
         # the resolver below, which forwards the caller's AppSync event in full.
-        print(
+        logger.info(
             "Received event: "
             f"{json.dumps(sanitize_event_for_logging(event), default=str)[:1000]}"
         )
@@ -2261,7 +2267,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 try:
                     input_data = sanitize_json_input(body_data, max_size_bytes=1_000_000)
                 except ValidationError as e:
-                    print(f"❌ Input validation error: {e}")
+                    logger.error(f"❌ Input validation error: {e}")
                     return {
                         "statusCode": 400,
                         "body": json.dumps(
@@ -2276,13 +2282,13 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         elif "arguments" in event:
             # Called from AppSync GraphQL resolver - input is a JSON string
             raw_input = event.get("arguments", {}).get("input", "{}")
-            print(f"🔍 GraphQL resolver input (type={type(raw_input).__name__}): {str(raw_input)[:500]}")
+            logger.info(f"🔍 GraphQL resolver input (type={type(raw_input).__name__}): {str(raw_input)[:500]}")
 
             if isinstance(raw_input, str):
                 try:
                     input_data = sanitize_json_input(raw_input, max_size_bytes=1_000_000)
                 except ValidationError as e:
-                    print(f"❌ Input validation error from GraphQL: {e}")
+                    logger.error(f"❌ Input validation error from GraphQL: {e}")
                     return {
                         "success": False,
                         "errorMessage": f"Invalid input: {str(e)}",
@@ -2304,9 +2310,9 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             # From here on every numeric field is a number: a value sent as text
             # would otherwise be repeated, not multiplied, by the arithmetic below.
             input_data = normalize_capacity_input(input_data)
-            print("✅ Input parameters validated successfully")
+            logger.info("✅ Input parameters validated successfully")
         except ValidationError as e:
-            print(f"❌ Input parameter validation failed: {e}")
+            logger.error(f"❌ Input parameter validation failed: {e}")
             error_result = {
                 "success": False,
                 "errorMessage": f"Invalid input parameters: {str(e)}",
@@ -2329,8 +2335,8 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         document_configs = input_data.get("documentConfigs", [])
         pattern = input_data.get("pattern", "pattern-2")
 
-        print(f"🔍 DEBUG: input_data keys: {list(input_data.keys())}")
-        print(
+        logger.debug(f"🔍 DEBUG: input_data keys: {list(input_data.keys())}")
+        logger.debug(
             f"🔍 DEBUG: maxAllowedLatency value: {input_data.get('maxAllowedLatency')}"
         )
 
@@ -2340,14 +2346,14 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
 
         # The unified pattern's pipeline mode is what the `pattern-2` sizing path models
         if pattern == "unified":
-            print(f"ℹ️ Unified pattern detected, treating as pattern-2 for capacity planning")
+            logger.info(f"ℹ️ Unified pattern detected, treating as pattern-2 for capacity planning")
             pattern = "pattern-2"
 
         if pattern != "pattern-2":
-            print(f"❌ Unsupported pattern: {pattern}")
+            logger.error(f"❌ Unsupported pattern: {pattern}")
             error_result = {
                 "success": False,
-                "errorMessage": f"Capacity planning supports pipeline mode (Textract + Bedrock) only; BDA mode is not supported. Received pattern: {pattern}",
+                "errorMessage": f"Capacity planning supports pipeline mode (Textract + Bedrock) only; Blueprint mode is not supported. Received pattern: {pattern}",
                 "metrics": [
                     {"label": "Status", "value": "Unsupported Pattern"},
                     {"label": "Pattern", "value": pattern},
@@ -2404,14 +2410,14 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 try:
                     user_config = json.loads(user_config_str)
                 except json.JSONDecodeError as e:
-                    print(f"⚠️ Error parsing user config: {e}, using empty config")
+                    logger.warning(f"⚠️ Error parsing user config: {e}, using empty config")
                     user_config = {}
         elif isinstance(user_config_str, dict):
             user_config = user_config_str
 
         # Get granular assessment enabled flag - defaults to True if not specified
         granular_assessment_enabled = input_data.get("granularAssessmentEnabled", True)
-        print(f"🔍 Granular assessment enabled: {granular_assessment_enabled}")
+        logger.info(f"🔍 Granular assessment enabled: {granular_assessment_enabled}")
 
         # Get model configuration
         model_config = {
@@ -2434,7 +2440,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         else:
             escalation_rate = None
 
-        print(f"Model config for quota builder: {model_config}")
+        logger.info(f"Model config for quota builder: {model_config}")
 
         # Get quotas with Applied account-level values
         # Only for the models this plan's steps call (#2024).
@@ -2448,7 +2454,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 try:
                     time_slots = json.loads(time_slots_json)
                 except json.JSONDecodeError as e:
-                    print(f"⚠️ Error parsing time slots: {e}")
+                    logger.warning(f"⚠️ Error parsing time slots: {e}")
                     time_slots = []
             else:
                 time_slots = time_slots_json
@@ -2508,7 +2514,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                         evaluation_comparisons * DEFAULT_EVALUATION_TOKENS_PER_COMPARISON
                     )
 
-                print(
+                logger.info(
                     f"🔍 Hour {hour}, DocType: {doc_type}, DocsPerHour: {docs_per_hour}, OCR tokens: {ocr_tokens}"
                 )
 
@@ -2600,7 +2606,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             latency_metrics_hours = int(latency_metrics_hours_input)
             # No cache reset: entries are keyed by window, so this request's
             # choice neither clears nor replaces what other callers are served.
-            print(f"🔍 Using latency metrics time range from UI: {latency_metrics_hours_input}h")
+            logger.info(f"🔍 Using latency metrics time range from UI: {latency_metrics_hours_input}h")
 
         # Calculate latency distribution based on processing pattern and load
         latency_distribution = calculate_latency_distribution(
@@ -2634,7 +2640,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             demand_notes=demand_notes,
         )
 
-        print(f"Returning {len(quota_requirements)} quota requirements")
+        logger.info(f"Returning {len(quota_requirements)} quota requirements")
 
         # Build result - only include fields that exist in GraphQL CapacityResult schema
         result = {
@@ -2688,7 +2694,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
 
     except Exception as e:
         request_id = getattr(context, "aws_request_id", None) or "unknown"
-        print(f"❌ Error in lambda_handler (request {request_id}): {type(e).__name__}: {e}")
+        logger.error(f"❌ Error in lambda_handler (request {request_id}): {type(e).__name__}: {e}")
         import traceback
 
         traceback.print_exc()

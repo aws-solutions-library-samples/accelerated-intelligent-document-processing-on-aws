@@ -36,7 +36,7 @@ from .batch import (
     BatchResult,
     BatchStatus,
 )
-from .chat import ChatResponse
+from .chat import ChatResponse, ChatSession
 from .config import (
     ConfigActivateResult,
     ConfigBootstrapResult,
@@ -90,7 +90,7 @@ from .evaluation import (
 from .fit_check import FitCheckResult
 from .manifest import ManifestDocument, ManifestResult, ManifestValidationResult
 from .mcp import McpCredential, McpCredentialIssued
-from .publish import PublishResult, TemplateTransformResult
+from .publish import ImagePushResult, PublishResult, TemplateTransformResult
 from .review_queues import ReviewQueueDefinition, ReviewQueuePage, ReviewReasonEntry
 from .search import SearchCitation, SearchDocumentReference, SearchResult
 from .stack import (
@@ -166,6 +166,7 @@ __all__ = [
     "BatchRerunResult",
     # Chat models
     "ChatResponse",
+    "ChatSession",
     "BatchReprocessResult",
     "BatchDownloadResult",
     "BatchDeletionResult",
@@ -234,6 +235,7 @@ __all__ = [
     "FitCheckResult",
     "DeleteResult",
     # Publish models
+    "ImagePushResult",
     "PublishResult",
     "TemplateTransformResult",
     # Assessment models

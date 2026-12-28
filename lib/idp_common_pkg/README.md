@@ -17,7 +17,7 @@ This README provides a high-level overview of the package. For detailed document
 - [**Summarization**](idp_common/summarization/README.md): Document summary generation
 - [**DynamoDB**](idp_common/dynamodb/README.md): Document tracking storage in the TrackingTable, plus the [document service factory](idp_common/docs_service_README.md) most Lambdas call
 - [**Reporting**](idp_common/reporting/README.md): Analytics data storage and management
-- [**BDA**](idp_common/bda/README.md): Integration with Bedrock Data Automation
+- [**BDA**](idp_common/blueprints/README.md): Integration with Bedrock Data Automation
 
 ## ✨ Components
 
@@ -31,6 +31,7 @@ This README provides a high-level overview of the package. For detailed document
 - **Summarization**: Document summary generation
 - **DynamoDB**: Document tracking writes/reads against the TrackingTable, reached through the `docs_service` factory
 - **API adapter**: `idp_common.api_adapter`, which normalizes an API Gateway request into the resolver event shape for the UI's REST dispatcher, and holds the error shapes it answers with: an unexpected error becomes a generic 500 with a request id (`internal_error_payload`), and `ReportedServerError` is the 500 whose message a resolver wrote for the caller
+- **Group claim**: `idp_common.cognito_groups.groups_from_claim`, the one parser for the `cognito:groups` claim in every form a transport delivers (a list, the REST API's `Admin,Reviewer`, the HTTP API's `[Admin Reviewer]`, a JSON-encoded list), reading a malformed claim as no groups; `is_unreadable_claim` tells a malformed claim from an empty one. Every reader of the claim calls it, and a Lambda or extension backend without `idp_common` imports a byte-identical committed copy of `cognito_groups.py` (kept in step by `scripts/tests/test_cognito_groups_vendored.py`), so the module stays standard-library only. Group names must not contain a comma, whitespace, a square bracket or a double quote ([RBAC](../../docs/rbac.md#group-names))
 - **Reporting**: Analytics data storage
 - **Discovery**: Automated document class schema generation using LLMs
 - **Document deletion**: `idp_common.delete_documents`, the one implementation the Web
@@ -253,13 +254,19 @@ API's resolver (`uploadDocument`), the MCP `process` tool and the document delet
   intake route: inline `idp-attr-<name>` metadata (`-` in the name becomes `_`) and
   the `idp-attributes-uri` sidecar, which must be in the same bucket at exactly the
   document's key plus `.idp-attributes.json` (`sidecar_key_for(document_key)`) and
-  is read up to the 32 KB bound. It never raises for
+  is read up to the 32 KB bound. When the metadata also carries
+  `idp-attributes-sha256` (`SIDECAR_SHA256_METADATA_KEY`, the value
+  `sidecar_sha256(body)` gives), a sidecar whose bytes do not hash to it is dropped;
+  `uploadDocument` signs that field into every POST that uses a sidecar, and an
+  object without it is read as before. It never raises for
   bad input.
 - `idp_common.models.attributes_dropped_issue(dropped)` builds the document-level
   `ingest_attributes_dropped` warning, naming keys and reasons but never values.
   It is in `models` so that `document_attributes` imports nothing from it.
 - `encode_for_upload(attributes, base_metadata)` picks the transport for an
-  upload: inline when that reproduces the set exactly and the whole metadata block,
+  upload: inline when that reproduces the set exactly (every value a printable-ASCII
+  string with no leading, trailing or repeated whitespace, which a header loses in
+  transit, and no `-` in a key) and the whole metadata block,
   `base_metadata` included, fits S3's 2 KB limit; otherwise a sidecar body the
   caller uploads first. The SDK and the upload API's resolver both use it, so the
   two routes choose alike; the resolver writes the sidecar itself and signs only

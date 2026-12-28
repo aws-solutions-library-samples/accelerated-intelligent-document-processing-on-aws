@@ -13,6 +13,14 @@ Base table (``PK`` / ``SK``):
 * ``DOC#<docKey>`` / ``RESULT#<cycleId>``: the item's submitted result, written
   once. Kept when the document is reprocessed or the item is replaced; deleted with
   the document (``purge_document``).
+* ``CASE#<caseId>#<stepId>`` / ``ITEM``: a case item, the review of a workflow
+  case's step. Its key is its partition and its API ``objectKey``
+  (``case_item_key``), so its ``ANSWERS#``, ``RESULT#`` and ``H#`` items sit beside
+  it as a document item's do. Only that full shape is a case item's
+  (``is_case_key``): a document whose key merely starts with ``CASE#``, such as
+  ``CASE#1234.pdf``, is a document like any other, under ``DOC#CASE#1234.pdf``.
+* ``CASE#<caseId>#<stepId>`` / ``CONTENT#<cycleId>``: the content parts the cycle's
+  item shows (``parts``), written with it.
 * ``R#<reviewerKey>`` / ``COUNTER``: the reviewer's open-claim counter.
 * ``QDEF`` / ``Q#<queueId>``: a queue definition. Queues are system-wide: any
   configuration profile routes to one by id.
@@ -24,11 +32,21 @@ Base table (``PK`` / ``SK``):
   ``QDEF``, whose every row is read as a queue definition.
 * ``QREG`` / ``Q#<queueId>``: the queue registry (with a member snapshot).
 * ``QUEUE#<queueId>`` / ``ANNOUNCE``: the "items waiting" debounce.
+* ``QPROF#<queueId>`` / ``P#<profile>``: a configuration profile that has had an item
+  in the queue (OPEN or CLAIMED), written with that item. A scoped read lists them
+  to find the profiles its scope admits, then reads ``QueueProfileIndex`` for each.
+  Never deleted, so a profile with no item left costs one empty read.
+* ``QPINDEX`` / ``BACKFILL``: where the sweeper's pass that gives items written
+  before ``QueueProfileIndex`` existed their ``QueueProfilePK`` stopped.
+  ``QPINDEX`` / ``Q#<queueId>``: ``ReadyAt``, once a whole read of that queue found no
+  item without the key and DynamoDB answered a query of the index. Until a queue has
+  it, a scoped read of that queue uses the bounded queue read.
 * ``BRJOB#<jobId>`` / ``META``: a bulk Skip All Reviews job; ``K#<seq>`` its
   selected-mode key chunks; ``R#<sha256(objectKey)[:32]>`` its per-document results.
 * ``BRJOBS#U#<reviewerKey>`` and ``BRJOBS#ALL`` / ``<createdAt>#<jobId>``: the
   requester's and the all-jobs (Admin) job lists. ``BRJOB#ACTIVE`` / ``LOCK``: the
-  one-running-job lock. None of these rows carries a GSI key.
+  one-running-job lock. ``BRJOB#REQ#<sha256(reviewerKey|clientRequestId)[:32]>`` /
+  ``REQ``: the job a request id created. None of these rows carries a GSI key.
 * ``TSDOC#<testSetId>`` / ``D#<objectKey>``: a Test Studio document's summary
   (labels, alerts, classes) and assignment; its content stays in S3. Each section
   draft is a top-level ``Draft#<sectionId>`` map on it (``Revision``, ``S3Key``,
@@ -38,6 +56,10 @@ Sparse GSIs, present only in the states named:
 
 * ``QueueIndex``: ``QueuePK = Q#<queueId>``, ``QueueSK`` (OPEN, CLAIMED)
 * ``OpenIndex``: ``OpenPK = Q#<queueId>``, ``QueueSK`` (OPEN)
+* ``QueueProfileIndex``: ``QueueProfilePK = QP#<queueId>#<profile>``, ``QueueSK``
+  (OPEN, CLAIMED, and only an item with a profile): a queue's items of one
+  configuration profile, so a caller limited to some profiles reads only theirs,
+  however many items of other profiles are ahead of them
 * ``OwnerIndex``: ``OwnerPK = R#<reviewerKey>``, ``OwnerSK`` (CLAIMED = assigned);
   ``OwnerPK = RT#<reviewerKey>`` for assigned Test Studio documents
 * ``SweepIndex``: ``SweepPK = S#<0-3>``, ``SweepSK`` (HOLDING, CLAIMED, FINALIZING);
@@ -58,11 +80,16 @@ from typing import Any, Mapping, Optional
 
 from idp_common import page_tokens
 
+from ..workflows.ids import CASE_ID_PATTERN, ID_PATTERN
 from .exceptions import ReviewValidationError
 
 logger = logging.getLogger(__name__)
 
 ITEM_SK = "ITEM"
+CASE_PK_PREFIX = "CASE#"
+#: A case id or step id, as a case item's key and its result's S3 key hold it: no
+#: ``#`` or ``/``.
+CASE_PART_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
 COUNTER_SK = "COUNTER"
 QDEF_PK = "QDEF"
 QDEF_RETIRED_PK = "QDEFGONE"
@@ -70,7 +97,12 @@ QUESTIONNAIRE_PK_PREFIX = "QNR#"
 QUESTIONNAIRE_SK_PREFIX = "V#"
 ANSWERS_SK_PREFIX = "ANSWERS#"
 RESULT_SK_PREFIX = "RESULT#"
+CONTENT_SK_PREFIX = "CONTENT#"
 REGISTRY_PK = "QREG"
+QUEUE_PROFILES_PREFIX = "QPROF#"
+QUEUE_PROFILE_SK_PREFIX = "P#"
+PROFILE_INDEX_PK = "QPINDEX"
+PROFILE_INDEX_BACKFILL_SK = "BACKFILL"
 TSDOC_OWNER_PREFIX = "RT#"
 TSDOC_SWEEP_PK = "TS"
 ANNOUNCE_SK = "ANNOUNCE"
@@ -78,6 +110,7 @@ SWEEP_SHARDS = 4
 
 QUEUE_INDEX = "QueueIndex"
 OPEN_INDEX = "OpenIndex"
+QUEUE_PROFILE_INDEX = "QueueProfileIndex"
 OWNER_INDEX = "OwnerIndex"
 SWEEP_INDEX = "SweepIndex"
 
@@ -91,8 +124,33 @@ def h16(doc_key: str) -> str:
     return hashlib.sha256(doc_key.encode("utf-8")).hexdigest()[:16]
 
 
+def case_item_key(case_id: str, step_id: str) -> str:
+    """A case item's key, ``CASE#<caseId>#<stepId>``: its partition and API key."""
+    return f"{CASE_PK_PREFIX}{case_id}#{step_id}"
+
+
+#: A case item's whole key: ``CASE#`` + a case id (``workflows.ids.CASE_ID_PATTERN``)
+#: + ``#`` + a step id (a definition id, ``workflows.ids.ID_PATTERN``).
+CASE_KEY_RE = re.compile(
+    rf"^{re.escape(CASE_PK_PREFIX)}{CASE_ID_PATTERN.strip('^$')}#"
+    rf"{ID_PATTERN.strip('^$')}$"
+)
+
+
+def is_case_key(key: str) -> bool:
+    """Whether ``key`` names a case item rather than a document.
+
+    Decided by the whole shape, ``CASE#<caseId>#<stepId>``, never by the prefix: a
+    document's S3 key may start with ``CASE#`` too (``CASE#1234.pdf``), and such a
+    document is reviewed under ``DOC#<key>`` as it always was. The one place every
+    such decision is made: the UI follows the ``subject`` the API derives from it.
+    """
+    return CASE_KEY_RE.fullmatch(key) is not None
+
+
 def doc_pk(doc_key: str) -> str:
-    return f"DOC#{doc_key}"
+    """An item's partition: ``DOC#<docKey>``, or a case item's key as it is."""
+    return doc_key if is_case_key(doc_key) else f"DOC#{doc_key}"
 
 
 def item_key(doc_key: str) -> dict[str, str]:
@@ -134,6 +192,10 @@ def result_key(doc_key: str, cycle_id: str) -> dict[str, str]:
     return {"PK": doc_pk(doc_key), "SK": f"{RESULT_SK_PREFIX}{cycle_id}"}
 
 
+def content_key(doc_key: str, cycle_id: str) -> dict[str, str]:
+    return {"PK": doc_pk(doc_key), "SK": f"{CONTENT_SK_PREFIX}{cycle_id}"}
+
+
 def questionnaire_pk(queue: str) -> str:
     return f"{QUESTIONNAIRE_PK_PREFIX}{queue}"
 
@@ -167,6 +229,31 @@ def qdef_retired_key(queue: str) -> dict[str, str]:
 
 def registry_key(queue: str) -> dict[str, str]:
     return {"PK": REGISTRY_PK, "SK": queue_partition(queue)}
+
+
+def queue_profile_pk(queue: str, profile: str) -> str:
+    """``QueueProfileIndex``'s partition: one queue's items of one profile.
+
+    A queue id has no ``#`` (``QUEUE_REF_PATTERN``), so the profile after the second
+    ``#`` is read back unambiguously whatever it holds.
+    """
+    return f"QP#{queue}#{profile}"
+
+
+def queue_profiles_pk(queue: str) -> str:
+    return f"{QUEUE_PROFILES_PREFIX}{queue}"
+
+
+def queue_profile_key(queue: str, profile: str) -> dict[str, str]:
+    return {"PK": queue_profiles_pk(queue), "SK": f"{QUEUE_PROFILE_SK_PREFIX}{profile}"}
+
+
+def profile_index_backfill_key() -> dict[str, str]:
+    return {"PK": PROFILE_INDEX_PK, "SK": PROFILE_INDEX_BACKFILL_SK}
+
+
+def profile_index_queue_key(queue: str) -> dict[str, str]:
+    return {"PK": PROFILE_INDEX_PK, "SK": queue_partition(queue)}
 
 
 def announce_key(queue: str) -> dict[str, str]:
@@ -319,6 +406,7 @@ def position_value(
 # ------------------------------------------------------------- bulk review jobs
 
 BULK_META_SK = "META"
+BULK_REQUEST_SK = "REQ"
 BULK_LOCK_KEY = {"PK": "BRJOB#ACTIVE", "SK": "LOCK"}
 BULK_ALL_INDEX_PK = "BRJOBS#ALL"
 BULK_JOB_ID_RE = re.compile(r"^brj-[0-9a-f]{24}$")
@@ -348,12 +436,20 @@ def bulk_index_sk(created_at: str, job_id: str) -> str:
     return f"{created_at}#{job_id}"
 
 
-def new_bulk_job_id(reviewer_key: str, client_request_id: Optional[str] = None) -> str:
-    """``brj-<24 hex>``: derived from the request id when given (idempotent
-    submission), random otherwise."""
-    if client_request_id:
-        digest = hashlib.sha256(
-            f"{reviewer_key}|{client_request_id}".encode("utf-8")
-        ).hexdigest()
-        return "brj-" + digest[:24]
+def new_bulk_job_id() -> str:
+    """``brj-<24 hex>``, random for every submission.
+
+    Never derived from the request: a job's rows are keyed by its id, so an id that
+    a later submission could reproduce would let that submission find rows left by
+    an earlier job of the same id. Idempotent submission goes through
+    :func:`bulk_request_key` instead."""
     return "brj-" + secrets.token_hex(12)
+
+
+def bulk_request_key(reviewer_key: str, client_request_id: str) -> dict[str, str]:
+    """The row recording which job a requester's ``clientRequestId`` created, so
+    the same request sent again returns that job rather than starting another."""
+    digest = hashlib.sha256(
+        f"{reviewer_key}|{client_request_id}".encode("utf-8")
+    ).hexdigest()
+    return {"PK": f"BRJOB#REQ#{digest[:32]}", "SK": BULK_REQUEST_SK}

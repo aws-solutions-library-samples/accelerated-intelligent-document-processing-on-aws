@@ -1,5 +1,5 @@
-mutation CompleteReviewItem($objectKey: String!, $cycleId: String!, $checklist: [Boolean!], $reviewResult: String, $reason: String, $reviewNote: String, $answers: AWSJSON, $channel: String) {
-  completeReviewItem(objectKey: $objectKey, cycleId: $cycleId, checklist: $checklist, reviewResult: $reviewResult, reason: $reason, reviewNote: $reviewNote, answers: $answers, channel: $channel) {
+mutation CompleteReviewItem($objectKey: String!, $cycleId: String!, $checklist: [Boolean!], $reviewResult: String, $reason: String, $reviewNote: String, $answers: AWSJSON, $channel: String, $drafts: AWSJSON) {
+  completeReviewItem(objectKey: $objectKey, cycleId: $cycleId, checklist: $checklist, reviewResult: $reviewResult, reason: $reason, reviewNote: $reviewNote, answers: $answers, channel: $channel, drafts: $drafts) {
     objectKey
     cycleId
     profile

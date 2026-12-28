@@ -1,5 +1,6 @@
 ---
 title: "Customizing Classification"
+description: "Customizing document classification"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -8,6 +9,223 @@ SPDX-License-Identifier: MIT-0
 # Customizing Classification
 
 Document classification is a key component of the GenAIIDP solution that categorizes each page and section of a document into predefined classes. This guide explains how to customize classification to best suit your document processing needs.
+
+## What to expect
+
+Each point below is stated in full, with its measurement, in the section it links to.
+
+- **These settings apply to pipeline mode only.** With `use_aws_blueprints: true`
+  the blueprint service (Bedrock Data Automation by default, or Amazon Textract
+  Insights) classifies against its blueprints, and the strategy, granularity,
+  prompt and model settings on this page do not apply. See
+  [Classification in Blueprint mode and pipeline mode](#classification-in-blueprint-mode-and-pipeline-mode).
+- **The defaults** are the `combined` strategy (split and classify in one call) at
+  `page` granularity, sending page text and page images, on Amazon Nova 2 Lite. See
+  [How the classification settings are organised](#how-the-classification-settings-are-organised).
+- **Finding where sections start is the hard part.** With boundary detection on
+  (`sectionSplitting: llm_determined`, the default), real-world packets are
+  over-split 1.5×–2.3× regardless of prompt ([Measured effect](#measured-effect)).
+  The two granularities fail in opposite directions: page granularity splits a
+  document that reprints its identity header on every page, and packet
+  granularity merges two back-to-back documents of the same class
+  ([Page versus packet granularity: opposite failure modes](#page-versus-packet-granularity-opposite-failure-modes)).
+- **A wrong boundary is silent.** A long table that reprints its title on every
+  page and carries only a bare page number is split into several sections, and the
+  document still reaches `COMPLETED`; only the section count changes. The supported
+  fix is a `BOUNDARY:` sentence in the class description
+  ([Known failure mode: repeating running headers](#known-failure-mode-repeating-running-headers)).
+- **If you know a document's shape, assert it.** `document_shape.sectionSplitting:
+  disabled` (one section) and `page` (one section per page) replace boundary
+  detection with a claim about the document, and nothing downstream can recover
+  from the claim being wrong ([What decides the choice](#what-decides-the-choice)).
+- **On cost, the model choice outweighs every other setting.** On the v0.6.16
+  benchmark grid classification was about 1% of the per-document bill with Nova 2
+  Lite and about a sixth with Claude Sonnet 5
+  ([What each setting costs](#what-each-setting-costs)).
+- **The class confidence carries little signal on the default model.** Nova 2 Lite
+  answered 0.95 for 90% of pages, including half its own errors; measure the
+  separation on your own documents before routing work on the score
+  ([Calibration: measure it before you act on it](#calibration-measure-it-before-you-act-on-it)).
+- **A page classification cannot place is flagged, not hidden.** It is labelled
+  `unclassified` (or `fallback_class`) and a processing issue on its section says
+  what happened; in most cases the rest of the document is classified and
+  completes. The table there lists the cases that fail the document instead
+  ([Pages Classification Could Not Classify](#pages-classification-could-not-classify)).
+- **A customised page prompt does not get the shipped boundary rules.** A stored or
+  preset `classification.combined.page.task_prompt`, and a configuration profile you
+  saved yourself, keep the prompt they were saved with across an upgrade
+  ([How the model is asked to decide it](#how-the-model-is-asked-to-decide-it)).
+
+The next section says which granularity, modality and strategy to choose. The
+configuration layout, what each setting costs and the full reference follow it.
+
+## Choosing granularity, modality and strategy
+
+Granularity and modality are per call: the combined call has one of each, and
+split-then-classify sets them separately on splitting and on section classification (which has
+modality only — it is always one call per section).
+
+### Use `granularity: packet` when
+
+- **Boundaries depend on seeing the packet**, not on each page in isolation —
+  continuing narratives, numbered sections, a cover sheet whose role is only
+  clear from what follows it.
+- **Classification cost is a large share of the bill.** Packet granularity pays
+  the prefix and the output once instead of per page, which matters most on long
+  packets with few sections.
+- The packet fits the window you set, or you are happy to window it. Set
+  the call's `packet.window_pages` rather than relying on a model's context size.
+
+### Use `granularity: page` when
+
+- **Packets contain several sections of the same class** and the
+  boundary cue is a per-page detail (a restarting page number, a repeated
+  header) that a per-page verdict catches reliably.
+- **Processing speed matters**: pages are classified in parallel, so a long
+  packet's wall-clock cost is roughly one call rather than N.
+- You want a per-page confidence score. Packet granularity scores per *segment*,
+  which is a coarser signal for HITL routing.
+
+### Modality
+
+- **Both on** (the default) is the right starting point: layout and text each
+  carry boundary and class evidence the other does not.
+- **`images: false`** is the lever for image-dominated cost, and the one to
+  reach for first — it is usually a far larger saving than anything else here.
+  Measure the accuracy cost on your own documents; on clean text documents it is
+  often nil.
+- **`text: false`** suits scans whose OCR is poor enough to mislead, and
+  requires a real OCR backend only if you still want the page-content regex
+  shortcut (which reads the text even when it is not sent).
+
+### Page versus packet granularity: opposite failure modes
+
+The hardest boundary case is a **reprinted identity block**: a multi-page
+document whose header, account number and address appear again on every page.
+Read one page at a time, every page looks like a first page. Read the packet at
+once, two adjacent sections of the same class look like one. Those are the same
+ambiguity seen from the two available vantage points, and the two granularities
+fail on opposite sides of it.
+
+Measured on a matched pair of generated bank-statement fixtures, Nova 2 Lite,
+expected section counts from exact ground truth:
+
+| Fixture | Shape | `granularity: page` | `granularity: packet` |
+|---|---|---|---|
+| one 3-page statement, identity header reprinted on every page | expect **1** section | **3** — wrong | **1** — right |
+| two 3-page statements, header on each first page | expect **2** sections | **2** — right | **1** — wrong |
+
+Page granularity split a single statement into one section per page; packet
+granularity merged two adjacent statements into one. Both results held under
+`strategy: combined` and `strategy: split_then_classify`, so this is a property of the
+granularity rather than of the strategy. **Choose by which error your corpus can
+afford.** A corpus of long single-section documents is safer at packet granularity; a
+corpus of back-to-back same-type forms is safer at page granularity.
+
+Two levers were measured on the over-split case and neither solves it:
+
+- **`boundary_hints: class_names`** left it at 3 sections. Putting the class
+  names into the boundary prompt does not help when the ambiguity is about where
+  one section ends, not about what kind it is.
+- **`contextPagesCount: 1`** improved it from 3 sections to 2 — a real
+  improvement, not a fix — and on the *other* fixture the same setting moved a
+  correct 3-section answer to 2. That is the over-merge trade this page warns
+  about, measured in both directions on one pair of fixtures: showing a page its
+  neighbours makes continuation pages easier to recognise and makes two
+  back-to-back sections of the same class easier to confuse.
+
+If neither error is acceptable, assert the shape instead of detecting it:
+`document_shape.sectionSplitting: disabled` gives a document known to hold a single section
+exactly one section, and `page` gives a document of one-page sections exactly one
+section each. Both are assertions, so they are only right when you know the
+shape — see [Section Splitting](#section-splitting).
+
+### Strategy
+
+- **Combined (`combined`)** for single-page documents and short packets, where
+  split-then-classify adds a call to save a prefix that was only paid once.
+- **Split-then-classify (`split_then_classify`)** for long documents with few sections, when you
+  want a different model for classifying than for splitting, or when you
+  need to know whether your section errors are boundary errors or label errors.
+
+#### Why the prefix saving is smaller than it looks
+
+The argument for split-then-classify above is that a combined boundary decision carries
+the class vocabulary it does not need. That is true, and it is **not** worth the
+list price of those tokens, because the prefix is cached. The default
+classification model, `us.amazon.nova-2-lite-v1:0`, is in
+`CACHEPOINT_SUPPORTED_MODELS` in
+`lib/idp_common_pkg/idp_common/bedrock/client.py`, the shipped combined prompts
+put the class list, the descriptions and the few-shot examples **before**
+`<<CACHEPOINT>>`, and `config_library/pricing.yaml` prices that model's
+`cacheReadInputTokens` at a quarter of its `inputTokens` with
+`cacheWriteInputTokens` at zero. So from the second page of a run onward the
+prefix the combined strategy "wastes" is billed at 25% of list and was free to write.
+Split-then-classify can therefore recover at most three quarters of the prefix on a cache-hit
+page — and it spends a whole extra request per section to do it.
+
+Which way that nets out depends on how many pages each section has, so measure
+it rather than reasoning about it. ⚠️ **The figures below are one regime, and it
+is the regime least favourable to split-then-classify** — a 3-page document holding three
+1-page sections, a 2-class vocabulary with short descriptions, Nova 2 Lite,
+classification Bedrock tokens only. One page per section means the per-section
+second call is a whole extra request against a prefix that was small to begin
+with. Do not read it as a general result:
+
+| Cell | Bedrock requests | Fresh input tokens |
+|---|---|---|
+| combined, `granularity: page` | 3 | 1,527 |
+| split-then-classify, `granularity: page` | 6 | 2,988 |
+| combined, `granularity: packet` | 1 | 1,650 |
+| split-then-classify, `granularity: packet` | 4 | 3,258 |
+
+At each granularity split-then-classify cost about twice the fresh input tokens and twice
+the requests. Section counts were correct in all four cells, so this is a cost
+difference and not an accuracy trade. (Cache-read volumes are omitted
+deliberately: they depend on what else had recently run against the same prefix,
+so single runs are not comparable on that column.)
+
+The durable reasons to pick split-then-classify are not the prefix:
+
+- **One classification call per *section* instead of per page.** This is the one
+  that scales, and it is the opposite of the regime measured above: on a 40-page
+  statement, the combined strategy makes 40 classification calls to produce one answer
+  and split-then-classify makes one splitting pass plus one classification call. That
+  is call arithmetic, not a measurement: long sections have not been benchmarked. On
+  the 5–20-page packets of the v0.6.16 classification benchmark, split-then-classify at
+  packet granularity cost 74% of the default's classification spend per page, placed
+  more section boundaries correctly (0.675 against the default's 0.501) and labelled
+  slightly fewer of them correctly (0.926 against 0.936). At page granularity it cost
+  the same as the default and scored higher on every accuracy column (boundaries 0.711,
+  labels 0.979, page classes 0.869 against the default's 0.839), but reported a
+  confidence that barely separates right pages from wrong ones (a calibration separation
+  of 0.015 against the default's 0.039). Twenty packets were run once each, so read
+  these as a direction rather than a ranking
+  ([config-guidance §5.6](./benchmarking/config-guidance.md#56-classification-granularity-modality-and-strategy)).
+- **A different model per call.** Splitting and classification are
+  different problems and the cheapest model that is good at one is often not the
+  other. The combined strategy has a single model field for both.
+- **The `boundary_accuracy` / `label_accuracy` decomposition**, which tells you
+  which half to fix. See [Telling a wrong boundary from a wrong
+  label](#telling-a-wrong-boundary-from-a-wrong-label).
+
+Measure on your own corpus. The two calls are metered separately
+(`Splitting/` and `SectionClassification/`, against the combined strategy's
+`Classification/`), so the cost table answers the question directly.
+
+### Comparison Table
+
+| | `page` | `packet` |
+|---|---|---|
+| Calls per document | N (one per page) | 1, or ⌈(N − `overlap_pages`) / (`window_pages` − `overlap_pages`)⌉ |
+| Context when deciding a boundary | One page, plus `contextPagesCount` neighbours | The whole packet (or window) |
+| Prefix cost | Paid per page | Paid once per call |
+| Image tokens | Same | Same |
+| Confidence unit | Per page | Per segment |
+| Parallelism | Pages run concurrently | Windows run in sequence |
+| Large packets | No practical limit | Windowed; `window_pages: 0` is limited by context |
+| Packets of same-class sections | Separated two back-to-back statements correctly, but split a single statement with a reprinted header into one section per page ([measured above](#page-versus-packet-granularity-opposite-failure-modes)) | Kept the single statement whole, but merged the two back-to-back statements into one |
+| Section boundaries on real packets | 0.501 of true sections reproduced (the default: text and images, `combined`) | 0.557–0.736 under the `combined` strategy, at 27–54% of the default's classification cost per page; 20 packets, one run each, so a direction rather than a ranking ([config-guidance §5.6](./benchmarking/config-guidance.md#56-classification-granularity-modality-and-strategy)) |
 
 ## How the classification settings are organised
 
@@ -81,7 +299,7 @@ request or is silently ignored by a model family that has no effort control.
 | `granularity` (per page-reading call) | `page` (default) \| `packet` | **How many calls are made.** `page`: one call per page, each returning that page's verdict, with the boundaries pieced together from those verdicts. `packet`: one call per document (or per window), with the model seeing the whole packet and returning the segments directly. The combined call and the splitting call each have their own. |
 | `modality.text` / `modality.images` (per call) | `true` \| `false` \| empty | **What each call sees.** Empty, shown in the editor as *Infer from the task prompt*, means "infer from this call's task prompt placeholders". |
 | `document_shape.sectionSplitting` | `llm_determined` (default) \| `disabled` \| `page` | **Whether boundaries are detected at all.** `disabled` treats the document as one section and `page` treats every page as one, so neither needs a boundary from the model. See [Section Splitting](#section-splitting). |
-| `document_shape.maxPagesForClassification` | `ALL` (default) \| a positive number of pages | **How much of a single-section document is classified.** Only with `sectionSplitting: disabled`: the first N pages are classified and the whole document takes their majority class. See [Page limit configuration](#page-limit-configuration) below, which carries the spelling hazards. |
+| `document_shape.maxPagesForClassification` | `ALL` (default) \| a positive number of pages | **How much of a single-section document is classified.** Only with `sectionSplitting: disabled`: the first N pages are classified and the whole document takes their majority class. With page images off, a page with no OCR text does not count toward N. See [Page limit configuration](#page-limit-configuration) below, which carries the spelling hazards. |
 
 The settings combine freely. Split-then-classify with splitting at `packet` granularity
 and page images on is one splitting call over the whole packet with its images,
@@ -108,16 +326,17 @@ stored values.
 | `split_then_classify` | *Split first, then classify each section* |
 | `split_then_classify.splitting` | *Splitting*; its `method` is *Splitting method*, with `llm` shown as *LLM* |
 | `split_then_classify.section_classification` | *Section classification*; its `method` is *Section classification method*, with `llm` shown as *LLM* |
-| `…granularity` | *Granularity*: `page` is *Page — one call per page, in parallel (default)*, `packet` is *Packet — one call for the whole document* |
+| `…granularity` | *Granularity*: `page` is *Page - one call per page, in parallel (default)*, `packet` is *Packet - one call for the whole document* |
 | `…page`, `…packet` | *Page settings*, *Packet settings* |
+| `…packet.schema_enforcement` | *Schema enforcement*: `none` is *None - prompt only (default)*, `tool` is *Forced tool*, `native` is *Structured outputs (Claude only)* |
 | `…llm` | *Inference settings* |
 | `…llm.model` | *Model ID* |
 | `…modality.text`, `…modality.images` | *Send page text*, *Send page images*: empty is *Infer from the task prompt (default)*, `true` is *Yes*, `false` is *No* |
 | `…image.target_width`, `…image.target_height` | *Target width (px)*, *Target height (px)* |
-| `…confidence.mode` | *Class confidence mode*: `topk` is *Top-K — ranked candidate classes (default)*, `verbalized` is *Verbalized — one 0–1 score*, `off` is *Off — no score* |
-| `split_then_classify.splitting.llm.boundary_hints` | *Boundary hints*: `none` is *None — no class vocabulary (default)*, `class_names` is *Class names — names only, as a hint* |
+| `…confidence.mode` | *Class confidence mode*: `topk` is *Top-K - ranked candidate classes (default)*, `verbalized` is *Verbalized - one 0-1 score*, `off` is *Off - no score* |
+| `split_then_classify.splitting.llm.boundary_hints` | *Boundary hints*: `none` is *None - no class vocabulary (default)*, `class_names` is *Class names - names only, as a hint* |
 | `split_then_classify.section_classification.pages` | *Pages per section*: `first` is *First page*, `first_k` is *First k pages (default)*, `all` is *All pages* |
-| `document_shape` | *Advanced — known document shape* |
+| `document_shape` | *Advanced - known document shape* |
 | `document_shape.sectionSplitting` | *Section splitting*: `llm_determined` is *Detect boundaries (default)*, `disabled` is *One section*, `page` is *One per page* |
 | `document_shape.maxPagesForClassification` | *Pages to classify*: `ALL` is *All pages (default)* |
 | `document_shape.pageOrder` | *Page order*: `scan` is *Scan order (default)*, `printed_page_numbers` is *Printed page numbers* |
@@ -190,19 +409,19 @@ were sent and the model. An error about a request being too long, or about its
 images being too large or too many, carries no such sentence: that model accepts
 images, and the remedy is a smaller window or smaller page images.
 
-## Classification in BDA mode and pipeline mode
+## Classification in Blueprint mode and pipeline mode
 
-`use_bda` chooses which of the two runs. They classify in entirely different
+`use_aws_blueprints` chooses which of the two runs. They classify in entirely different
 places, which is why the settings on the rest of this page apply to pipeline mode
 only:
 
-### BDA mode (`use_bda: true`)
+### Blueprint mode (`use_aws_blueprints: true`)
 
-- Classification is performed by BDA (Bedrock Data Automation), against the blueprints of the BDA project linked to the configuration profile
-- Each blueprint corresponds to a document class. The classes can be defined in the solution's configuration and pushed to BDA with **Sync to BDA…** on the Configuration page, or defined in BDA and pulled in with **Sync from BDA…** (see [discovery.md](./discovery.md#bdaidp-sync-feature))
+- Classification is performed by the profile's blueprint service, against the blueprints of the project linked to the configuration profile. `blueprint_service` chooses the service: Bedrock Data Automation (BDA, the default) or [Amazon Textract Insights](./textract-insights.md). The rest of this section describes BDA
+- Each blueprint corresponds to a document class. The classes can be defined in the solution's configuration and pushed to BDA with **Sync blueprints…** on the Configuration page, or defined in BDA and pulled in with **Sync from BDA…** (see [BdaIDP Sync Feature](./pattern-1.md#bdaidp-sync-feature))
 - The pipeline-mode classification settings described on the rest of this page (strategy, granularity, prompts, models) do not apply
 
-### Pipeline mode (`use_bda: false`)
+### Pipeline mode (`use_aws_blueprints: false`)
 
 In Pipeline mode, combined classification works at one of two granularities:
 
@@ -575,10 +794,15 @@ classifications:
    identical invalid answer. The correction changes the input and steers the
    model back to the allowed set.)
 
-   > **`temperature=0` is not universal.** Claude Opus 4.7/4.8, Opus 5, Opus 5.5
-   > and Sonnet 5 **reject** `temperature`/`top_p`/`top_k` (HTTP 400), so
-   > `idp_common` strips them before the request (`_CLAUDE_4_7_BASE_NAMES` in
-   > `idp_common/bedrock/client.py`). On those models classification **samples**,
+   > **`temperature=0` is not universal.** `idp_common` strips
+   > `temperature`/`top_p`/`top_k` before the request for every model in
+   > `_CLAUDE_4_7_BASE_NAMES` in `idp_common/bedrock/client.py` (Claude Opus
+   > 4.7/4.8, Opus 5, Opus 5.5, Opus 5.6, Sonnet 5, Sonnet 5.5, Sonnet 5.6 and Haiku 5.5), because the
+   > models in it that were probed reject sampling parameters with an HTTP 400.
+   > Not every rejection is on record for every parameter: none is recorded for
+   > Opus 4.8, and for Opus 5.5 only `temperature` and `top_p` are (see the
+   > [greedy-decoding study](benchmarking/studies/greedy-decoding-tool-use.md)).
+   > On those models classification **samples**,
    > and identical inputs can return different answers run to run. Assuming the
    > parameter applies everywhere is what makes [#653](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/653)
    > — intermittent page-boundary misdetection — look like a model defect rather
@@ -740,7 +964,18 @@ followed by a 2–2 segment, say), each page is kept in the segment the model
 reported **first** — the same rule a windowed packet applies — and a warning names
 the pages. Every page therefore belongs to exactly one section. The later segment
 still starts a new document at the first page it keeps, so two documents of the
-same class that the model let share a page are not joined into one.
+same class that the model let share a page are not joined into one. The exception
+is a segment lying wholly **inside** another one from the same call, such as a
+whole-packet 1–4 segment listed together with 2–2, 3–3 and 4–4: the inner, narrower
+segment keeps its pages and the enclosing one keeps the rest, so the documents the
+model listed inside it stay separate sections whether the reply listed them before
+or after the segment enclosing them. The rule is applied page by page: of the
+segments covering a page, any that encloses another of them is set aside, and the
+one reported first among the rest keeps the page. Two segments that only share some
+pages therefore still give a shared page to the one reported first, unless that one
+also encloses another segment covering the page. If a
+model reports a spurious small segment inside a correct larger one, the larger
+document is split around it.
 
 A window that fails deterministically does not discard the others: the error is
 recorded and the other windows' boundaries are kept. A window that fails with a
@@ -748,10 +983,16 @@ throttle or another transient error stops the pass instead, and the classificati
 step is retried with the state machine's backoff, so one throttled call does not fail
 the document.
 
-A reply that is not JSON gets one re-prompt asking for the JSON only. If the second
-reply is not JSON either, the window fails with an error saying the model's reply
-could not be parsed. A reply cut off at `max_tokens` is not re-prompted; the window
-fails with an error saying it was cut off. Every call is metered. See the
+A reply that is not JSON gets one re-prompt asking for the JSON only. A reply that is
+JSON but not an object holding a `segments` list, or whose every segment is unusable
+(a required key missing, unreadable or reversed page numbers, a `type` that is not
+text, or no page of the document covered), or that holds a number too long to read
+(over 4,300 digits) or nesting too deep, gets the same re-prompt,
+with a line naming the keys each segment must carry. A window makes at most one such
+re-prompt, so if the second reply is unusable in either way the window fails with an
+error saying so. A reply with no segments at all, and a reply cut off at
+`max_tokens`, are not re-prompted; the window fails with an error saying which.
+Every call is metered. See the
 [classification module README](../lib/idp_common_pkg/idp_common/classification/README.md#windowing-and-merging)
 for the details.
 
@@ -793,6 +1034,78 @@ The number of calls over N pages is 1 when `window_pages` is 0 or N fits in one
 window, and otherwise `ceil((N - window_pages) / (window_pages - overlap_pages))
 + 1`.
 
+##### Schema enforcement for packet calls
+
+A packet call asks for a `segments` JSON object in its prompt and parses the
+reply. A reply that does not parse costs one re-prompt, and a second unreadable
+reply fails the window, which on an unwindowed packet is the whole document.
+`packet.schema_enforcement` puts the shape of that reply on the request instead.
+It is set per call, on `classification.combined.packet` and on
+`classification.split_then_classify.splitting.llm.packet`, and it is shown as
+**Schema enforcement** in the call's **Packet settings** on the Configuration
+page.
+
+| Value | What the request carries | Models |
+|---|---|---|
+| `none` (default) | Nothing beyond the prompt; the request is the same as before the setting existed | All |
+| `tool` | The segments schema as a Converse tool the model is forced to call | Models that accept a forced `toolChoice`; not Claude Opus 5.5 or 5.6, Claude Sonnet 5.5 or 5.6, a LambdaHook or a GPT-5.x model |
+| `native` | The segments schema as a Bedrock structured-outputs JSON Schema, so the reply always matches it | Claude models whose model card lists structured outputs; not Nova, Grok, Astra, a LambdaHook or a GPT-5.x model |
+
+The schema is built from your configuration. For the combined call it lists
+your classes as the allowed values of `type`, each segment's
+`ordinal_start_page` and `ordinal_end_page` as integers, a `reason`, and the
+confidence the call's `confidence.mode` asks for: `candidates` (drawn from the
+same class list) in `topk` mode and `confidence` in `verbalized` mode. All of
+them are required. For the splitting call it lists the two page numbers and a
+`boundary_reason` only, because that call never reports a class. The prompt is
+not changed.
+
+The reply still goes through every check a prose reply gets. A segment outside
+the pages shown is dropped, a page the reply leaves out joins its neighbour and
+is reported, and class validation still runs. A schema guarantees the reply's
+shape, not that its ranges cover the packet.
+
+When the chosen value cannot apply, the call runs as it would under `none` and
+the classification log says why. That happens when the model or route cannot
+take the request (the table above), and when Bedrock rejects the schema with a
+`ValidationException`. In that case the request is sent again once without the
+schema, and the rejection is remembered for that model until the function's
+container is recycled. A content-filter block, an input that is too long and an
+image rejection are not retried this way, because the request would be refused
+the same way without the schema. A model that accepts the forced tool and
+answers in prose anyway, and a structured reply that stopped at `max_tokens`,
+are parsed as text, as under `none`.
+
+**Measured effect.** Measured on 2026-12-23 with the `lending-package-sample`
+classes, combined packet classification, text and images, Claude Haiku 4.5 and
+Textract page text, on two sample packets: `lending_package.pdf` (6 pages, 6
+documents; 5 runs per value) and `lending_package-long.pdf` (27 pages in two
+windows; 3 runs per value).
+
+| | `none` | `tool` | `native` |
+|---|---|---|---|
+| Replies that needed a re-prompt, and windows that failed | 0 | 0 | 0 |
+| Pages left in no section | 0 | 0 | 0 |
+| 6-page packet: sections exactly right | 5 of 5 | 5 of 5 | 5 of 5 |
+| 27-page packet: sections found (every run identical) | 12 | 12 | 14 |
+| Input tokens, change from `none` (6-page / 27-page) | - | +7.6% / +3.0% | +4.8% / +1.9% |
+| Output tokens, change from `none` (6-page / 27-page) | - | -0.8% / +4.9% | -15.7% / -8.3% |
+| Median seconds per packet (6-page / 27-page) | 9.7 / 21.4 | 9.8 / 23.0 | 9.2 / 21.3 |
+
+No reply failed to parse under any value, so these packets cannot show the
+failure the setting exists to remove; they show what it costs when nothing
+fails. The 27-page packet holds three pairs of identical single-page documents
+(two payslips, two checks, two insurance applications). Under `none` and `tool`
+every pair was returned as one two-page section; under `native` the payslips and
+the checks were split and the insurance applications were not. That is one
+packet at temperature 0, so it is a single observation repeated, not evidence
+that `native` finds boundaries better.
+
+Keep `none` unless your own packets show malformed replies: check the
+classification log for "could not be parsed as JSON" and "held no usable
+segment" re-prompts, which are the failures this setting removes. Then compare
+the modes on a sample of those packets before you change it.
+
 ##### Limitations of packet-level classification
 
 Despite its strengths in handling full-document context, this granularity has several limitations:
@@ -819,7 +1132,7 @@ Everything else on this page describes the Bedrock path.
 
 ## Section Splitting
 
-`classification.document_shape.sectionSplitting` controls how classified pages are grouped into sections. It applies to both strategies and both granularities, and the configuration editor shows it under *Advanced — known document shape* with the labels *Detect boundaries (default)*, *One section* and *One per page*. It has three values:
+`classification.document_shape.sectionSplitting` controls how classified pages are grouped into sections. It applies to both strategies and both granularities, and the configuration editor shows it under *Advanced - known document shape* with the labels *Detect boundaries (default)*, *One section* and *One per page*. It has three values:
 
 ### Available Values
 
@@ -1088,7 +1401,7 @@ more neighbours to judge from, at a cost in tokens on every call, and does not h
 once the pages are far apart.
 
 `classification.document_shape.pageOrder` (*Page order* in the editor, under
-*Advanced — known document shape*) changes the order the classifier sees:
+*Advanced - known document shape*) changes the order the classifier sees:
 
 | Value | What happens |
 |---|---|
@@ -1102,7 +1415,7 @@ classification:
 ```
 
 It applies to both strategies and both granularities, and to `maxPagesForClassification`
-(the first N pages become the first N *printed* pages). It does nothing in BDA mode,
+(the first N pages become the first N *printed* pages). It does nothing in Blueprint mode,
 on a one-page document, or when classification calls no model at all (one configured
 class, or a document-name regex match, under `sectionSplitting: disabled` or `page`).
 
@@ -1210,7 +1523,8 @@ severity says how much attention the case deserves:
 > section: `classification_failed` when its call fails (or returns no class with
 > `enforceValidClasses` off), and `classification_invalid_class_fallback` when the
 > fallback class replaced an out-of-vocabulary answer. Packet granularity with the
-> combined strategy records none of those three. At packet granularity, under either
+> combined strategy records none of those three, except `classification_page_no_content`
+> for a text-only packet that OCR read as entirely blank (see its row). At packet granularity, under either
 > strategy, it records `classification_page_assigned_to_neighbour` instead when the
 > model's page ranges left a page out. `classification_confidence_missing` can be recorded
 > on any of these paths when the call that chose a class was asked for a confidence,
@@ -1221,7 +1535,7 @@ severity says how much attention the case deserves:
 | Issue code | Severity | What happened | What to do |
 |---|---|---|---|
 | `classification_failed` | error | A classification attempt errored, exhausted its retries, or its required `image_uri`/`raw_text_uri` were missing, so the page has no class of its own and nothing was extracted from it, unless `sectionSplitting: disabled` gave it its section's class (see below the table). On the Bedrock backend's page path it is produced in two cases: the page's text or image could not be read from S3, or a page artifact is missing, so nothing was sent — the root cause names the read that failed, and the document also fails — or the page's reply was withheld by a content filter, described below. Otherwise it comes from `classify_page_sagemaker`, which a stack this solution deploys does not use: no template here creates a SageMaker endpoint or UDOP model, and you reach it only by pointing the classifier at your own endpoint through the `samples/lambda-hook-inference` hook. On the page-level path, a Bedrock model call that errors propagates instead and fails the document, where the error appears in the execution history rather than as an issue. Under split-then-classify, a section classification call that errors is caught per segment: the section is labelled `unclassified`, carries this issue with the call's error as its root cause, and the error is also in the document's errors. The exception on both paths is a reply Amazon Bedrock's content filter withheld (a `ValidationException` saying the output was blocked by the content filtering policy): that page or section is labelled `unclassified` and carries this issue naming the block, but the block is not added to the document's errors, so the rest of the document is classified and completes. The same applies to a reply Amazon Bedrock ends with the stop reason `content_filtered`, or `guardrail_intervened` when the stack's guardrail blocked it, instead of raising an error. A block still fails the document on a packet-granularity call (including a withheld reply whose text would have parsed as a class, which was previously accepted as one), on a split-then-classify splitting call, when the document name matched a class's `x-aws-idp-document-name-regex` (the page's class is asserted, so labelling it `unclassified` would split the asserted document around it), and when `maxPagesForClassification` limits classification to a sample of pages (the sample's class is given to every page of the document, so a blocked sample would leave the whole document `unclassified` with no error). A throttle or another transient error is not caught that way: it fails the classification step, which the state machine retries | For a read failure, check the page's artifacts in the working bucket and reprocess. For a content-filter block, review the page, or reprocess with a different classification model. For a split-then-classify section, check the section classification model call in the ClassificationFunction log group (throttling, model access, quota) and reprocess. Otherwise check the ClassificationFunction log group for the page and, if you supplied the endpoint yourself, its health, model access and quota |
-| `classification_page_no_content` | warning | The page had nothing to classify: no usable OCR text (text that is only whitespace counts as none), and no page image either because none could be loaded or because `modality.images` is off. With images on, a blank page normally still has an image and does not land here; with text-only modality, every page without OCR text does (separator sheets, signature pages, image-only scans). Such an empty page is labelled `unclassified` (under `sectionSplitting: disabled`, usually its section's class; see below the table) and the rest of the document is classified and completes normally. A page whose text or image could not be read, or whose page artifact is missing, still fails the document, and the message names the read that failed. It is also recorded when no model is called because the document's name matched a class's `x-aws-idp-document-name-regex` or the configuration has one class, under `sectionSplitting: disabled` or `page`: with `modality.images` off at combined page granularity each page's text is read to check it (only the first `maxPagesForClassification` pages when that limit is set, as the model path classifies only those), and a blank page is named in the issue as given the asserted class (a page whose text could not be read is not reported there and does not fail the document) | Check the OCR step for those pages unless they are genuinely empty. If image-only pages are expected, turn `modality.images` on so they can be classified |
+| `classification_page_no_content` | warning | The page had nothing to classify: no usable OCR text (text that is only whitespace counts as none), and no page image either because none could be loaded or because `modality.images` is off. With images on, a blank page normally still has an image and does not land here; with text-only modality, every page without OCR text does (separator sheets, signature pages, image-only scans). Such an empty page is labelled `unclassified` (under `sectionSplitting: disabled`, usually its section's class; see below the table) and the rest of the document is classified and completes normally. A page whose text or image could not be read, or whose page artifact is missing, still fails the document, and the message names the read that failed. It is also recorded when no model is called because the document's name matched a class's `x-aws-idp-document-name-regex` or the configuration has one class, under `sectionSplitting: disabled` or `page`: with `modality.images` off at combined page granularity each page's text is read to check it (only the pages the model path would classify when `maxPagesForClassification` is set: the first N pages with text, and the blank pages before them), and a blank page is named in the issue as given the asserted class (a page whose text could not be read is not reported there and does not fail the document). At packet granularity with images off, it is recorded when every page of the document has no OCR text and a real OCR backend produced that text (a blank fax, say): no model is called, every page is labelled `unclassified` (or the class a document-name regex asserts), and the document completes. Under split-then-classify, images must be off for both the splitting call and section classification; when only section classification sends images, the document fails with a message naming the splitting call's `modality.images`. When images are inferred from the prompt rather than set, a document under `ocr.backend: none` fails instead (with images set off explicitly, that configuration is refused when saved), and so does a document any of whose pages' OCR text could not be read; the message names which | Check the OCR step for those pages unless they are genuinely empty. If image-only pages are expected, turn `modality.images` on so they can be classified |
 | `classification_invalid_class_fallback` | warning | The model returned a class outside the configured vocabulary after every retry, so `fallback_class` was assigned. The stored class is not the model's answer, and extraction ran against the fallback's schema, except under `sectionSplitting: disabled` when the section's class is another one (see below the table) | Add the class the model kept choosing if it is legitimate, or sharpen the class descriptions it confused. See [Enforcing a Valid Class Vocabulary](#enforcing-a-valid-class-vocabulary-validation--retry) |
 | `classification_page_order_not_applied` | warning | `document_shape.pageOrder` is `printed_page_numbers`, and the printed page numbers could not be trusted for the whole document, so the pages were classified in scan order. Recorded on the first section; `details.reason_code` and `details.problem_page_ids` say why and which pages. See [Page Order](#page-order) | Nothing, if scan order is right for this document. Otherwise check the named pages' OCR text for their page numbers |
 | `classification_page_assigned_to_neighbour` | warning | Packet granularity only. The page ranges the model returned left these pages out of every document, so each was added to the document of the page before it in the same packet call (or, when nothing precedes it in that call, the document after it) and given that document's class. Under `sectionSplitting: disabled` this is not needed, because the one section already holds every page. The pages were extracted with that section; what is not the model's answer is which section they are in. A page whose packet call failed is not placed this way: no call decided anything about it, and the failure is already reported as a document error | Check that the pages belong to the section they were added to |
@@ -1552,6 +1866,11 @@ multimodal embeddings model, and sends every section it is not sure of to the
 together, so there is no separate labelling step to replace), and is never used
 without the LLM fallback.
 
+The embeddings this method computes are used only to label the section and are not
+kept. To store an embedding of every classified section, whatever the strategy and
+method, so the Analytics agent can search them, see
+[Section Search](section-search.md) (`classification.section_vectors`).
+
 ```yaml
 classification:
   strategy: split_then_classify
@@ -1562,6 +1881,8 @@ classification:
       k: "2"
       embeddings:
         model: ""                  # empty: Cohere Embed v4 for the stack's Region
+        # model: LambdaHook          # or send each embedding request to a hook:
+        # model_lambda_hook_arn: arn:aws:lambda:...:function:GENAIIDP-...
         references: examples       # examples | descriptions
         min_similarity: 0.0
         temperature: 0.034
@@ -1571,6 +1892,10 @@ classification:
         on_low_confidence: llm     # required with method: embeddings
       llm: {...}                   # labels every section below the thresholds
 ```
+
+With `model: LambdaHook`, each embedding request goes to the function in
+`model_lambda_hook_arn` as an `embed` request instead of to Bedrock; see
+[Embedding requests](lambda-hook-inference.md#embedding-requests).
 
 **How a section is labelled.** The pages `pages` and `k` select are downscaled to
 `max_image_dimension` pixels on the longer side, embedded, and averaged into one
@@ -1624,75 +1949,16 @@ Pricing editor.
 
 #### What the benchmark measured
 
-`benchmarks/harness/embedding_labeling_bench.py` runs this method and the `llm`
-method through the product's own section-classification code against Bedrock in
-`us-east-1`, on documents whose class is known, so only the label is scored (the
-quantity evaluation reports as `label_accuracy`). One run, on 2026-11-20:
-
-- **Corpus:** the RVL-CDIP-N multi-page source documents that the DocSplit test
-  set is built from (13 classes), with the `docsplit` preset's classes,
-  descriptions and LLM settings (Nova 2 Lite, page images and Textract OCR text,
-  the first 2 pages of each section). One unreadable PDF was dropped.
-- **Split:** by document and stratified by class, with a fixed seed: 61 documents
-  became the classes' example images (5 per class; 1 for `language`, which has 7
-  documents), 159 fitted the temperature and chose the threshold and the image
-  size (512 px kept more sections there than 1024 px did), and 171 are the
-  test split every figure below comes from. No document appears in two splits.
-
-| Configuration (test split, 171 sections) | Label accuracy | Sections sent to the LLM |
-|---|---|---|
-| `method: llm` | 0.947 | all |
-| Embeddings alone, example images at 512 px | 0.696 | none |
-| Embeddings alone, example images at 1024 px | 0.743 | none |
-| Embeddings alone, descriptions at 512 px | 0.661 | none |
-| Embeddings with LLM fallback, `min_confidence: 0.97` (examples, 512 px) | 0.947 | 75% |
-| Embeddings with LLM fallback, `min_confidence: 0.9` | 0.942 | 58% |
-| Embeddings with LLM fallback, `min_confidence: 0.7` | 0.918 | 43% |
-
-The threshold 0.97 is the lowest at which the hybrid matched the LLM's accuracy on
-the calibration split, and it matched it on the test split too: the 42 sections
-the embeddings kept were all correct, so a quarter of the LLM calls were saved at
-no measured loss of accuracy. What that saving is worth depends on how Cohere
-Embed v4 image calls are billed, which the price list does not settle. At its
-$0.12 per million input tokens the run's cost was the same as the LLM's to within
-1% ($0.1355 against $0.1362 for the 171 sections, with the embeddings $0.032 of
-it and Nova 2 Lite at its `pricing.yaml` rates), because the saved LLM calls only
-paid for the embeddings of every section and every reference. Under the price
-list's other usage type for the model (a fraction of a cent per thousand
-embeddings) the embeddings would cost almost nothing and the hybrid would be
-about 24% cheaper than the LLM alone.
-The probabilities were reasonably calibrated (expected calibration error 0.077 on
-the test split at 512 px).
-
-What this sample can and cannot support:
-
-- 171 sections put about ±0.03 around the figures near 0.95 and about ±0.07
-  around those near 0.7 (95% binomial intervals), so the hybrid's equality with
-  the LLM, the step down to 0.942, and the order of the three embeddings-alone rows
-  are all within noise. 42 correct out of 42 kept sections puts the kept sections'
-  accuracy at 0.91 or more (exact 95% interval), not at 1.
-- **Whether the method pays for itself on this corpus depends on the embedding
-  price.** At the per-token reading it saves nothing: with five examples per class
-  and Nova 2 Lite as the LLM, the threshold that keeps the LLM's accuracy still
-  sends three sections in four to the LLM, and lower thresholds that send fewer
-  cost accuracy (0.918 at 43%). Confirm how your account is billed for Cohere
-  Embed v4 before relying on a saving. It may pay off more with a more expensive
-  section-classification model, more examples per class, or visually uniform
-  classes, but none of those was measured.
-- Latency was not measured: the fallback calls in the end-to-end run replayed the
-  LLM's cached answers, so its wall-clock time says nothing.
-- The temperature and threshold were fitted for Cohere Embed v4 with example
-  images at 512 px. Refit both with the harness when the model, the image size,
-  the references or the classes change.
-
-To measure your own corpus, run the harness on a directory with one folder of PDFs
-per class; it caches every response outside the repository so a second run is
-free:
-
-```bash
-AWS_PROFILE=<profile> AWS_REGION=us-east-1 python3 benchmarks/harness/embedding_labeling_bench.py \
-    --corpus <dir> --cache <dir outside the repository> --per-class 32 --out results.json
-```
+One benchmark run (2026-11-20, 171 test sections of the RVL-CDIP-N documents behind
+the DocSplit test set, Nova 2 Lite as the LLM) found that the hybrid at
+`min_confidence: 0.97` matched `method: llm`'s label accuracy (0.947) while still
+sending 75% of sections to the LLM, that embeddings alone reached 0.661 to 0.743,
+and that whether the method saves money depends on how Cohere Embed v4 image calls
+are billed. The temperature and threshold were fitted for Cohere Embed v4 with
+example images at 512 px; refit both when the model, the image size, the references
+or the classes change. The corpus, the split, every row of the results, the
+confidence intervals and the command for measuring your own corpus are in the
+[embeddings section-labelling study](./benchmarking/studies/embedding-section-labelling.md).
 
 Storing per-document embeddings and searching them from agents is not part of this
 method; it keeps nothing after a section is labelled.
@@ -1716,174 +1982,6 @@ far enough to judge the labels" is a different fact from "every label was
 wrong", and that is the pair of readings the split exists to keep apart. Both
 are computed for the combined strategy too.
 
-## Choosing granularity, modality and strategy
-
-Granularity and modality are per call: the combined call has one of each, and
-split-then-classify sets them separately on splitting and on section classification (which has
-modality only — it is always one call per section).
-
-### Use `granularity: packet` when
-
-- **Boundaries depend on seeing the packet**, not on each page in isolation —
-  continuing narratives, numbered sections, a cover sheet whose role is only
-  clear from what follows it.
-- **Classification cost is a large share of the bill.** Packet granularity pays
-  the prefix and the output once instead of per page, which matters most on long
-  packets with few sections.
-- The packet fits the window you set, or you are happy to window it. Set
-  the call's `packet.window_pages` rather than relying on a model's context size.
-
-### Use `granularity: page` when
-
-- **Packets contain several sections of the same class** and the
-  boundary cue is a per-page detail (a restarting page number, a repeated
-  header) that a per-page verdict catches reliably.
-- **Processing speed matters**: pages are classified in parallel, so a long
-  packet's wall-clock cost is roughly one call rather than N.
-- You want a per-page confidence score. Packet granularity scores per *segment*,
-  which is a coarser signal for HITL routing.
-
-### Modality
-
-- **Both on** (the default) is the right starting point: layout and text each
-  carry boundary and class evidence the other does not.
-- **`images: false`** is the lever for image-dominated cost, and the one to
-  reach for first — it is usually a far larger saving than anything else here.
-  Measure the accuracy cost on your own documents; on clean text documents it is
-  often nil.
-- **`text: false`** suits scans whose OCR is poor enough to mislead, and
-  requires a real OCR backend only if you still want the page-content regex
-  shortcut (which reads the text even when it is not sent).
-
-### Page versus packet granularity: opposite failure modes
-
-The hardest boundary case is a **reprinted identity block**: a multi-page
-document whose header, account number and address appear again on every page.
-Read one page at a time, every page looks like a first page. Read the packet at
-once, two adjacent sections of the same class look like one. Those are the same
-ambiguity seen from the two available vantage points, and the two granularities
-fail on opposite sides of it.
-
-Measured on a matched pair of generated bank-statement fixtures, Nova 2 Lite,
-expected section counts from exact ground truth:
-
-| Fixture | Shape | `granularity: page` | `granularity: packet` |
-|---|---|---|---|
-| one 3-page statement, identity header reprinted on every page | expect **1** section | **3** — wrong | **1** — right |
-| two 3-page statements, header on each first page | expect **2** sections | **2** — right | **1** — wrong |
-
-Page granularity split a single statement into one section per page; packet
-granularity merged two adjacent statements into one. Both results held under
-`strategy: combined` and `strategy: split_then_classify`, so this is a property of the
-granularity rather than of the strategy. **Choose by which error your corpus can
-afford.** A corpus of long single-section documents is safer at packet granularity; a
-corpus of back-to-back same-type forms is safer at page granularity.
-
-Two levers were measured on the over-split case and neither solves it:
-
-- **`boundary_hints: class_names`** left it at 3 sections. Putting the class
-  names into the boundary prompt does not help when the ambiguity is about where
-  one section ends, not about what kind it is.
-- **`contextPagesCount: 1`** improved it from 3 sections to 2 — a real
-  improvement, not a fix — and on the *other* fixture the same setting moved a
-  correct 3-section answer to 2. That is the over-merge trade this page warns
-  about, measured in both directions on one pair of fixtures: showing a page its
-  neighbours makes continuation pages easier to recognise and makes two
-  back-to-back sections of the same class easier to confuse.
-
-If neither error is acceptable, assert the shape instead of detecting it:
-`document_shape.sectionSplitting: disabled` gives a document known to hold a single section
-exactly one section, and `page` gives a document of one-page sections exactly one
-section each. Both are assertions, so they are only right when you know the
-shape — see [Section Splitting](#section-splitting).
-
-### Strategy
-
-- **Combined (`combined`)** for single-page documents and short packets, where
-  split-then-classify adds a call to save a prefix that was only paid once.
-- **Split-then-classify (`split_then_classify`)** for long documents with few sections, when you
-  want a different model for classifying than for splitting, or when you
-  need to know whether your section errors are boundary errors or label errors.
-
-#### Why the prefix saving is smaller than it looks
-
-The argument for split-then-classify above is that a combined boundary decision carries
-the class vocabulary it does not need. That is true, and it is **not** worth the
-list price of those tokens, because the prefix is cached. The default
-classification model, `us.amazon.nova-2-lite-v1:0`, is in
-`CACHEPOINT_SUPPORTED_MODELS` in
-`lib/idp_common_pkg/idp_common/bedrock/client.py`, the shipped combined prompts
-put the class list, the descriptions and the few-shot examples **before**
-`<<CACHEPOINT>>`, and `config_library/pricing.yaml` prices that model's
-`cacheReadInputTokens` at a quarter of its `inputTokens` with
-`cacheWriteInputTokens` at zero. So from the second page of a run onward the
-prefix the combined strategy "wastes" is billed at 25% of list and was free to write.
-Split-then-classify can therefore recover at most three quarters of the prefix on a cache-hit
-page — and it spends a whole extra request per section to do it.
-
-Which way that nets out depends on how many pages each section has, so measure
-it rather than reasoning about it. ⚠️ **The figures below are one regime, and it
-is the regime least favourable to split-then-classify** — a 3-page document holding three
-1-page sections, a 2-class vocabulary with short descriptions, Nova 2 Lite,
-classification Bedrock tokens only. One page per section means the per-section
-second call is a whole extra request against a prefix that was small to begin
-with. Do not read it as a general result:
-
-| Cell | Bedrock requests | Fresh input tokens |
-|---|---|---|
-| combined, `granularity: page` | 3 | 1,527 |
-| split-then-classify, `granularity: page` | 6 | 2,988 |
-| combined, `granularity: packet` | 1 | 1,650 |
-| split-then-classify, `granularity: packet` | 4 | 3,258 |
-
-At each granularity split-then-classify cost about twice the fresh input tokens and twice
-the requests. Section counts were correct in all four cells, so this is a cost
-difference and not an accuracy trade. (Cache-read volumes are omitted
-deliberately: they depend on what else had recently run against the same prefix,
-so single runs are not comparable on that column.)
-
-The durable reasons to pick split-then-classify are not the prefix:
-
-- **One classification call per *section* instead of per page.** This is the one
-  that scales, and it is the opposite of the regime measured above: on a 40-page
-  statement, the combined strategy makes 40 classification calls to produce one answer
-  and split-then-classify makes one splitting pass plus one classification call. That
-  is call arithmetic, not a measurement: long sections have not been benchmarked. On
-  the 5–20-page packets of the v0.6.16 classification benchmark, split-then-classify at
-  packet granularity cost 74% of the default's classification spend per page, placed
-  more section boundaries correctly (0.675 against the default's 0.501) and labelled
-  slightly fewer of them correctly (0.926 against 0.936). At page granularity it cost
-  the same as the default and scored higher on every accuracy column (boundaries 0.711,
-  labels 0.979, page classes 0.869 against the default's 0.839), but reported a
-  confidence that barely separates right pages from wrong ones (a calibration separation
-  of 0.015 against the default's 0.039). Twenty packets were run once each, so read
-  these as a direction rather than a ranking
-  ([config-guidance §5.6](./benchmarking/config-guidance.md#56-classification-granularity-modality-and-strategy)).
-- **A different model per call.** Splitting and classification are
-  different problems and the cheapest model that is good at one is often not the
-  other. The combined strategy has a single model field for both.
-- **The `boundary_accuracy` / `label_accuracy` decomposition**, which tells you
-  which half to fix. See [Telling a wrong boundary from a wrong
-  label](#telling-a-wrong-boundary-from-a-wrong-label).
-
-Measure on your own corpus. The two calls are metered separately
-(`Splitting/` and `SectionClassification/`, against the combined strategy's
-`Classification/`), so the cost table answers the question directly.
-
-### Comparison Table
-
-| | `page` | `packet` |
-|---|---|---|
-| Calls per document | N (one per page) | 1, or ⌈(N − `overlap_pages`) / (`window_pages` − `overlap_pages`)⌉ |
-| Context when deciding a boundary | One page, plus `contextPagesCount` neighbours | The whole packet (or window) |
-| Prefix cost | Paid per page | Paid once per call |
-| Image tokens | Same | Same |
-| Confidence unit | Per page | Per segment |
-| Parallelism | Pages run concurrently | Windows run in sequence |
-| Large packets | No practical limit | Windowed; `window_pages: 0` is limited by context |
-| Packets of same-class sections | Separated two back-to-back statements correctly, but split a single statement with a reprinted header into one section per page ([measured below](#page-versus-packet-granularity-opposite-failure-modes)) | Kept the single statement whole, but merged the two back-to-back statements into one |
-| Section boundaries on real packets | 0.501 of true sections reproduced (the default: text and images, `combined`) | 0.557–0.736 under the `combined` strategy, at 27–54% of the default's classification cost per page; 20 packets, one run each, so a direction rather than a ranking ([config-guidance §5.6](./benchmarking/config-guidance.md#56-classification-granularity-modality-and-strategy)) |
-
 ## Customizing Classification in Pipeline Mode
 
 ### Configuration Settings
@@ -1900,7 +1998,20 @@ classification:
 ```
 
 When set to a number, only the first N pages are classified, and their majority
-class is applied to every page in the document as one section. The limit applies only
+class is applied to every page in the document as one section.
+
+When no classification call is sent page images, a page whose OCR text is blank
+(a blank cover sheet or separator) does not count toward N: classification starts
+at page 1 and continues until it has classified N pages that have text. The blank
+pages it passes are treated as they are with no limit: at page granularity they are
+given the document's class and named in a `classification_page_no_content`
+warning, and a packet call sees them beside the other pages. A document with no
+text on any page is labelled `unclassified` throughout, and the warning names every
+page. With images on, a page without text still has an image to classify, so the
+first N pages are classified whatever their text. On a mostly blank document the
+limit therefore does not cap how many pages are read: a packet call includes every
+page up to the Nth page with text, and at page granularity each blank page is
+labelled without a model call. The limit applies only
 with `sectionSplitting: disabled`; with boundary detection on it is ignored, with
 a warning in the classification log, because a limit would collapse only documents
 longer than N while sectioning shorter ones normally.
@@ -2067,7 +2178,7 @@ Few-shot examples make the cacheable prefix larger. The `<<CACHEPOINT>>` delimit
 - **Static portion** (before CACHEPOINT): Class definitions, few-shot examples, instructions
 - **Dynamic portion** (after CACHEPOINT): The specific document being processed
 
-This approach allows the static portion to be cached and reused across multiple document processing requests, while only the dynamic portion varies per document. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but a prefix below the model's minimum is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)).
+This approach allows the static portion to be cached and reused across multiple document processing requests, while only the dynamic portion varies per document. On Claude models a cached prefix read again within five minutes is billed at a tenth of the input price (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but a prefix below the model's minimum is never cached, and a prefix written and not read again costs about 25% more than an uncached one ([prompt caching study](./benchmarking/studies/prompt-caching.md)).
 
 Example task prompt with CachePoint for few-shot examples:
 
@@ -2512,13 +2623,6 @@ classification:
         target_height: "1268"
 ```
 
-### Best Practices for Classification
-
-1. **Use Empty Strings for High Accuracy**: For critical document classification, use empty strings to preserve original resolution
-2. **Consider Document Types**: Complex layouts benefit from higher resolution, simple text documents may work well with smaller dimensions
-3. **Test Performance Impact**: Higher resolution images provide better accuracy but consume more resources
-4. **Monitor Processing Time**: Balance classification accuracy with processing speed based on your requirements
-
 ## JSON and YAML Output Support
 
 The classification service supports both JSON and YAML output formats from LLM responses, with automatic format detection and parsing:
@@ -2737,8 +2841,8 @@ number. Nothing invents a value:
 |-----------|-----------|
 | Model asked for a confidence and returned one | the model's value |
 | Prompt asks for no confidence (`mode: off`, or a custom prompt that asks for none) | *not scored* |
-| **BDA mode**, blueprint matched | BDA's **matched-blueprint confidence** — the blueprint is what determines the class, so this needs no prompt change and costs nothing extra |
-| **BDA mode**, no blueprint match | *not scored* |
+| **Blueprint mode**, blueprint matched | BDA's **matched-blueprint confidence** — the blueprint is what determines the class, so this needs no prompt change and costs nothing extra |
+| **Blueprint mode**, no blueprint match | *not scored* |
 | Class came from a document-name regex, a single-class configuration, or a page-content regex | `1.0` — deterministic assertion, no model involved |
 | Class was corrected by a human in the Web UI | `1.0` — the operator's assertion |
 | Model returned an invalid class and the fallback was applied | *not scored* (the class is no longer the model's) |
@@ -2795,6 +2899,33 @@ be more certain than its least certain page.
   keeps these fresh by polling those queries; there is no document
   subscription. Named `ClassConfidence` on a page because
   `TextConfidenceUri` there is *OCR* confidence — a different measurement.
+
+  On a very long document the reasons on the API can be shortened. The page list
+  is stored on the document's tracking record, which DynamoDB limits to 400 KB, so
+  a list too large for it is stored compressed; when even that does not fit in
+  what the rest of the record leaves, each page's `ClassReason` is cut from the
+  middle to fit and carries a `… [N bytes elided] …` marker in its text. Every
+  page's class, confidence, boundary and locations are kept in full. Extraction
+  adds to each section on the record after the page list was stored, so the
+  reasons can also be shortened later in processing, when a write would
+  otherwise not fit; the record is then written with the list stored smaller.
+  See the
+  [developer reference](../lib/idp_common_pkg/idp_common/dynamodb/README.md)
+  for how room is made.
+
+  How many pages that takes depends on how much the model writes per page, how
+  well that text compresses and how many sections the document has, since the
+  section list shares the record. In offline measurements on documents with one
+  section, shortening began between about 550 and 950 pages with 700-byte reasons,
+  and between about 1,100 and 1,850 pages with 300-byte reasons; the lower figure
+  of each pair is for varied English prose and the higher for repetitive text.
+  Real model reasons were not measured.
+
+  The document JSON the workflow writes keeps the full reasons
+  (`pages.<id>.classification_reason`). Reprocessing and sending a document back
+  for reprocessing rebuild the document from its tracking record, so a run that
+  starts that way without classifying again can write the shortened reasons into
+  the document JSON as well.
 - **Reporting / analytics** — the existing `section_confidence` column, which
   now carries a real value when one exists and null when it does not.
 - **Document JSON** — `pages.<id>.confidence`, `pages.<id>.classification_reason`
@@ -2975,9 +3106,8 @@ Use `notebooks/examples/step2_classification_with_regex.ipynb` to:
 ### Error Handling
 
 The regex system includes robust error handling:
-- **Invalid Patterns**: Compilation errors are logged, system falls back to LLM
-- **Runtime Failures**: Pattern matching errors default to LLM classification  
-- **Graceful Degradation**: Service continues working with invalid regex
+- **Checked when saved**: saving a profile refuses a document name or page-content pattern that is longer than 1,000 characters or that Python's `re` module cannot compile (an unbalanced group, a repetition count above the engine's limit, groups nested too deeply), and the message names the class, policy class or page type that holds it. `idp-cli config-upload` checks a file the same way before it stores it, reading the target profile and the default profile from the stack so a pattern either already stores on the same entry is not reported. `idp-cli config-validate` has no stack, so it reports every pattern in the file that is too long or does not compile, including one a stored profile already holds. This applies to classes, [policy classes](rule-validation.md#policy-classes) and page types under `x-aws-idp-page-types`, and to the legacy spellings of these keys. A pattern is not refused when the profile being saved, the default profile, or the profile a Create profile copies already stores it on the same class, policy class or page type (matched by name) under the same key, because the web UI resends every entry on each save; so a profile saved before this check can still be edited. The same value on another entry is refused, and Save as default copies the source profile's patterns into the default profile as they are. The length limit bounds a pattern's size, not how long it takes to match. A configuration loaded at stack deployment (`CustomConfigPath`) or applied by an extension's preset is not checked this way. The length limit applies to an edit through the Configuration page, the API or `idp-cli`; the writers that store discovered or generated classes refuse only a pattern that does not compile, and classes discovery drops such a pattern from the class it writes, and logs it, rather than failing the run
+- **Invalid stored patterns**: a pattern already stored that does not compile is ignored and logged as an error in the function's log, so only that class, policy class or page type is treated as having no pattern; the profile still loads and documents still process. A class without a usable pattern falls back to LLM classification
 - **Comprehensive Logging**: Detailed logs for debugging pattern issues
 
 ### Configuration Examples
@@ -3026,7 +3156,7 @@ classes:
 
 1. **Provide Clear Class Descriptions**: Include distinctive features and common elements
 2. **Use Few Shot Examples**: Include 2-3 diverse examples per class
-3. **Choose the Right Granularity**: Use page granularity with sequence segmentation for packets, packet granularity for context-dependent documents
+3. **Choose the Right Granularity**: Use page granularity with sequence segmentation for packets, packet granularity for context-dependent documents; see [Choosing granularity, modality and strategy](#choosing-granularity-modality-and-strategy)
 4. **Balance Class Coverage**: Ensure all expected document types have classes
 5. **Monitor and Refine**: Use the evaluation framework to track classification accuracy
 6. **Consider Visual Elements**: Describe visual layout and design patterns in class descriptions

@@ -101,3 +101,54 @@ def test_complete_records_section_reviewed_with_history_id(mod, table):
     assert reviewed["Actor"] == "rev@example.com"
     assert reviewed["Details"]["section_id"] == "sec-1"
     assert items["field_edited"]["Actor"] == "rev@example.com"
+
+
+@pytest.mark.unit
+def test_a_class_only_save_is_recorded(mod, table):
+    # A save changing no extracted value but the section's class is written, so it
+    # is recorded too, naming the key that changed.
+    put_doc(table, HITLStatus="InProgress", HITLReviewOwner="rev", ExpiresAfter=1)
+    mod.s3_client.put_object(
+        Bucket=OUTPUT_BUCKET,
+        Key=OUTPUT_KEY,
+        Body=json.dumps(
+            {
+                "document_class": {"type": "invoice"},
+                "inference_result": {"total": "10.00"},
+                "_editHistory": [OLD],
+            }
+        ),
+    )
+    run_save(
+        mod,
+        ["Reviewer"],
+        edited={
+            "document_class": {"type": "receipt"},
+            "inference_result": {"total": "10.00"},
+        },
+    )
+    stored = s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)
+    assert stored["document_class"] == {"type": "receipt"}
+    old, entry = stored["_editHistory"]
+    assert old == OLD
+    assert entry["predictionEdits"]["otherChangedKeys"] == ["document_class"]
+    (item,) = _history(table)
+    assert item["Event"] == "field_edited"
+    assert item["Details"]["other_changed_keys"] == ["document_class"]
+
+
+@pytest.mark.unit
+def test_a_save_keeps_the_stored_review_record(mod, table):
+    put_doc(table, HITLStatus="InProgress", HITLReviewOwner="rev", ExpiresAfter=1)
+    _stored_before(mod)
+    run_save(
+        mod,
+        ["Reviewer"],
+        edited={
+            "inference_result": {"total": "42.00"},
+            "review": {"confirmed": True, "cycle_id": "c"},
+        },
+    )
+    stored = s3_json(mod, OUTPUT_BUCKET, OUTPUT_KEY)
+    assert stored["inference_result"] == {"total": "42.00"}
+    assert "review" not in stored

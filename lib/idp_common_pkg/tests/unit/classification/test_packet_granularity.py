@@ -29,8 +29,12 @@ instead of being handed the new default.
 
 from __future__ import annotations
 
+import copy
 import io
 import json
+import logging
+import pickle
+import sys
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
@@ -426,6 +430,19 @@ class TestMergeWindowSegments:
         assert merged == [earlier, later]
         assert merged[0] is earlier and merged[1] is later
 
+    def test_a_segment_with_no_pages_is_skipped_with_a_warning(self, caplog):
+        """The single-window sort reads each segment's first page, so an empty
+        segment would raise IndexError. The reply parser already drops one, so
+        this guards callers that build segments some other way."""
+        service = _service()
+        kept = Segment(page_ids=["1", "2"], doc_class="invoice", confidence=0.7)
+        with caplog.at_level(logging.WARNING):
+            merged = service._merge_window_segments(
+                [[Segment(page_ids=[], doc_class="receipt"), kept]], ["1", "2"]
+            )
+        assert merged == [kept] and merged[0] is kept
+        assert "cover no page" in caplog.text
+
     def test_the_earlier_window_wins_for_an_overlapping_page(self):
         """The overlap pages are window k's trailing pages and window k+1's
         leading pages. Window k saw everything before them; window k+1 sees only
@@ -581,6 +598,178 @@ class TestMergeWindowSegments:
         assert [(s.page_ids, s.candidates) for s in merged] == [
             (["1", "2"], ranked),
             (["3"], other),
+        ]
+
+    @staticmethod
+    def _segments(*ranges: tuple, doc_class: Optional[str] = "invoice") -> list:
+        return [
+            Segment(
+                page_ids=[str(p) for p in range(first, last + 1)],
+                doc_class=doc_class,
+            )
+            for first, last in ranges
+        ]
+
+    def test_nested_suffix_segments_each_keep_their_document(self):
+        """#2389: a reply listing 1-6, 2-6, ..., 6-6 reported a start on every
+        page. Claimed in reply order, 1-6 took every page and the five starts
+        nested inside it were dropped, folding six documents into one."""
+        service = _service()
+        pages = [str(p) for p in range(1, 7)]
+        merged = service._merge_window_segments(
+            [self._segments(*[(first, 6) for first in range(1, 7)])], pages
+        )
+        assert [s.page_ids for s in merged] == [[p] for p in pages]
+
+    def test_a_whole_packet_segment_does_not_swallow_the_documents_inside_it(self):
+        service = _service()
+        pages = ["1", "2", "3", "4"]
+        merged = service._merge_window_segments(
+            [self._segments((1, 4), (2, 2), (3, 3), (4, 4))], pages
+        )
+        assert [s.page_ids for s in merged] == [["1"], ["2"], ["3"], ["4"]]
+
+    def test_a_nested_reply_gives_the_same_documents_in_either_order(self):
+        """The same two segments, listed wide-first and nested-first, describe
+        the same packet and must give the same sections."""
+        service = _service()
+        pages = ["1", "2", "3", "4", "5"]
+        wide, inner = self._segments((1, 5), (2, 3))
+        wide_first = service._merge_window_segments([[wide, inner]], pages)
+        inner_first = service._merge_window_segments([[inner, wide]], pages)
+        assert [s.page_ids for s in wide_first] == [["1"], ["2", "3"], ["4", "5"]]
+        assert [s.page_ids for s in inner_first] == [s.page_ids for s in wide_first]
+
+    def test_a_nested_segment_of_another_class_splits_the_enclosing_one(self):
+        service = _service()
+        (outer,) = self._segments((1, 5))
+        (inner,) = self._segments((3, 3), doc_class="receipt")
+        merged = service._merge_window_segments(
+            [[outer, inner]], ["1", "2", "3", "4", "5"]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2"], "invoice"),
+            (["3"], "receipt"),
+            (["4", "5"], "invoice"),
+        ]
+
+    def test_the_smallest_nested_segment_claims_first(self):
+        """2-4 is inside 1-5 and 3-3 is inside both; 3-3 keeps page 3, 2-4 the
+        pages around it, and 1-5 what is left."""
+        service = _service()
+        (outer,) = self._segments((1, 5))
+        (middle,) = self._segments((2, 4), doc_class="receipt")
+        (inner,) = self._segments((3, 3))
+        merged = service._merge_window_segments(
+            [[outer, middle, inner]], ["1", "2", "3", "4", "5"]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1"], "invoice"),
+            (["2"], "receipt"),
+            (["3"], "invoice"),
+            (["4"], "receipt"),
+            (["5"], "invoice"),
+        ]
+
+    def test_a_nested_segment_claims_ahead_of_its_enclosers_only(self):
+        """3-4 lies inside 2-5 only. It claims before 2-5, but 1-3 shares page
+        3 with it without enclosing it, so 1-3, reported first, keeps page 3."""
+        service = _service()
+        (first,) = self._segments((1, 3))
+        (outer,) = self._segments((2, 5), doc_class="receipt")
+        (inner,) = self._segments((3, 4))
+        merged = service._merge_window_segments(
+            [[first, outer, inner]], ["1", "2", "3", "4", "5"]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2", "3"], "invoice"),
+            (["4"], "invoice"),
+            (["5"], "receipt"),
+        ]
+
+    def test_nested_siblings_that_overlap_keep_reply_order(self):
+        """2-3 and 3-4 are both inside 1-4 and share page 3; between the two
+        the one reported first keeps it."""
+        service = _service()
+        (outer,) = self._segments((1, 4))
+        (left,) = self._segments((2, 3), doc_class="receipt")
+        (right,) = self._segments((3, 4))
+        merged = service._merge_window_segments(
+            [[outer, left, right]], ["1", "2", "3", "4"]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1"], "invoice"),
+            (["2", "3"], "receipt"),
+            (["4"], "invoice"),
+        ]
+
+    def test_a_partial_overlap_does_not_depend_on_where_a_nested_segment_sits(self):
+        """1-4 and 4-6 only share page 4, which 1-4 reported first. 2-2 lies
+        inside 1-4; wherever the reply lists it, page 4 stays with 1-4."""
+        service = _service()
+        (outer,) = self._segments((1, 4))
+        (inner,) = self._segments((2, 2), doc_class="receipt")
+        (later,) = self._segments((4, 6), doc_class="receipt")
+        pages = ["1", "2", "3", "4", "5", "6"]
+        expected = [
+            (["1"], "invoice"),
+            (["2"], "receipt"),
+            (["3", "4"], "invoice"),
+            (["5", "6"], "receipt"),
+        ]
+        for reply in ([outer, inner, later], [outer, later, inner]):
+            merged = service._merge_window_segments([reply], pages)
+            assert [(s.page_ids, s.doc_class) for s in merged] == expected
+
+    def test_a_page_goes_to_the_innermost_segment_then_the_first_reported(self):
+        """1-5, 5-7 and 4-5 cover page 5. 4-5 lies inside 1-5, so 1-5 is set
+        aside there; of 5-7 and 4-5, which only overlap, 5-7 was reported first.
+        No order of whole segments gives this, which is why it is per page."""
+        service = _service()
+        (wide,) = self._segments((1, 5))
+        (right,) = self._segments((5, 7), doc_class="receipt")
+        (inner,) = self._segments((4, 5))
+        merged = service._merge_window_segments(
+            [[wide, right, inner]], [str(p) for p in range(1, 8)]
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2", "3"], "invoice"),
+            (["4"], "invoice"),
+            (["5", "6", "7"], "receipt"),
+        ]
+
+    def test_two_segments_over_the_same_pages_are_not_nested(self):
+        """Strictly inside, not equal: two 3-4 segments are not nested in each
+        other, so neither claims ahead of 1-3 and page 3 stays with the segment
+        reported first."""
+        service = _service()
+        merged = service._merge_window_segments(
+            [
+                self._segments((1, 3))
+                + self._segments((3, 4), (3, 4), doc_class="receipt")
+            ],
+            ["1", "2", "3", "4"],
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2", "3"], "invoice"),
+            (["4"], "receipt"),
+        ]
+
+    def test_nesting_is_judged_within_one_call_not_across_windows(self):
+        """A later window's segment lying inside an earlier window's is not
+        nested in this sense: the earlier window still wins its pages."""
+        service = _service()
+        merged = service._merge_window_segments(
+            [
+                self._segments((1, 4)),
+                self._segments((3, 4), doc_class="receipt")
+                + self._segments((5, 6), doc_class="receipt"),
+            ],
+            ["1", "2", "3", "4", "5", "6"],
+        )
+        assert [(s.page_ids, s.doc_class) for s in merged] == [
+            (["1", "2", "3", "4"], "invoice"),
+            (["5", "6"], "receipt"),
         ]
 
     def test_one_call_and_two_windows_resolve_an_overlap_the_same_way(self):
@@ -747,7 +936,9 @@ class TestPacketClassifyDocument:
 
     def test_overlapping_segments_never_put_a_page_in_two_sections(self):
         """#1654, through the real parse and section builder: a wide segment
-        followed by narrower ones covering some of the same pages."""
+        followed by narrower ones covering some of the same pages. 2-2 lies
+        inside 1-3, so it keeps page 2 and 1-3 resumes after it (#2389); 3-4
+        only overlaps 1-3, so page 3 stays with the segment reported first."""
         service = _service()
         document = _document(4)
         with (
@@ -767,9 +958,32 @@ class TestPacketClassifyDocument:
         placed = [pid for s in result.sections for pid in s.page_ids]
         assert sorted(placed) == ["1", "2", "3", "4"]
         assert [(s.page_ids, s.classification) for s in result.sections] == [
-            (["1", "2", "3"], "invoice"),
+            (["1"], "invoice"),
+            (["2"], "receipt"),
+            (["3"], "invoice"),
             (["4"], "receipt"),
         ]
+
+    def test_nested_segments_each_become_a_section(self):
+        """#2389, through the real parse and section builder: a whole-packet
+        segment listed before the documents inside it."""
+        service = _service()
+        document = _document(4)
+        reply = [{"ordinal_start_page": 1, "ordinal_end_page": 4, "type": "invoice"}]
+        reply += [
+            {"ordinal_start_page": n, "ordinal_end_page": n, "type": "invoice"}
+            for n in (2, 3, 4)
+        ]
+        with (
+            patch("idp_common.s3.get_text_content", return_value="page text"),
+            patch("idp_common.image.prepare_image", return_value=_png()),
+            patch.object(service, "_invoke_bedrock_model") as invoke,
+        ):
+            invoke.return_value = _bedrock_reply(reply)
+            result = service.packet_classify_document(document)
+
+        assert invoke.call_count == 1
+        assert [s.page_ids for s in result.sections] == [["1"], ["2"], ["3"], ["4"]]
 
     def test_a_long_packet_makes_one_call_per_window_and_merges(self):
         service = _service(packet={"window_pages": "4", "overlap_pages": "1"})
@@ -1313,8 +1527,12 @@ class TestPacketTextUnavailable:
     boundaries, which is worse than a failure because nothing downstream can
     tell it apart from a real one."""
 
+    # Under a real OCR backend, a packet whose every page was read and is blank
+    # completes instead; see test_blank_packet_document.py.
+
     def test_no_text_anywhere_with_a_text_only_prompt_fails(self):
         service = _service(packet={"task_prompt": "text only {DOCUMENT_TEXT}"})
+        service.config.ocr.backend = "none"
         document = _document(3, with_images=False)
         with patch.object(service, "_invoke_bedrock_model") as invoke:
             result = service.packet_classify_document(document)
@@ -1324,6 +1542,7 @@ class TestPacketTextUnavailable:
 
     def test_the_message_names_both_remedies(self):
         service = _service(packet={"task_prompt": "text only {DOCUMENT_TEXT}"})
+        service.config.ocr.backend = "none"
         result = service.packet_classify_document(_document(1, with_images=False))
         message = " ".join(result.errors)
         assert "OCR backend" in message
@@ -1348,12 +1567,20 @@ class TestPacketTextUnavailable:
 
     def test_one_page_with_text_is_enough_to_proceed(self):
         """A packet with a few image-only pages is ordinary; the guard is about
-        a packet with no text at all."""
+        a packet with no text at all.
+
+        The text is supplied by URI rather than as a list of reads in order, and
+        the request is checked for it: with a positional list, any read beyond
+        the third raised, the prompt held ``[Error loading page N content]`` for
+        every page, and the test passed on the call count alone.
+        """
         service = _service(modality={"images": False})
         document = _document(3)
-        texts = ["", "real text", ""]
+        page_two = "Invoice 0042, total due 118.00"
+        texts = {page.parsed_text_uri: "" for page in document.pages.values()}
+        texts[document.pages["2"].parsed_text_uri] = page_two
         with (
-            patch("idp_common.s3.get_text_content", side_effect=texts),
+            patch("idp_common.s3.get_text_content", side_effect=texts.__getitem__),
             patch.object(service, "_invoke_bedrock_model") as invoke,
         ):
             invoke.return_value = _bedrock_reply(
@@ -1361,7 +1588,75 @@ class TestPacketTextUnavailable:
             )
             result = service.packet_classify_document(document)
         assert invoke.call_count == 1
+        sent = "".join(
+            block["text"]
+            for block in invoke.call_args.kwargs["content"]
+            if "text" in block
+        )
+        assert page_two in sent
+        assert "[Error loading page" not in sent
         assert result.sections[0].page_ids == ["1", "2", "3"]
+
+
+@pytest.mark.unit
+class TestPacketPageTextIsReadOnce:
+    """At packet granularity each page's text is read from S3 once.
+
+    The no-text guard (``_packet_text_verdict``) reads every page to decide
+    whether there is anything to send, and the packet call, the splitting call
+    and section classification each used to read every page again. They are
+    now handed the text the guard read, so the request carries exactly what the
+    guard decided on.
+    """
+
+    @pytest.mark.parametrize("strategy", ["combined", "split_then_classify"])
+    def test_each_page_is_read_once_and_its_text_reaches_the_model(self, strategy):
+        service = _service(strategy=strategy, modality={"images": False})
+        document = _document(3)
+        texts = {
+            page.parsed_text_uri: f"page {page_id} says invoice number 00{page_id}"
+            for page_id, page in document.pages.items()
+        }
+        # One reply serves every call: the packet and splitting calls read
+        # "segments", section classification reads "class".
+        reply = _bedrock_reply(
+            [{"ordinal_start_page": 1, "ordinal_end_page": 3, "type": "invoice"}]
+        )
+        reply["response"]["output"]["message"]["content"][0]["text"] = json.dumps(
+            {
+                "segments": [
+                    {"ordinal_start_page": 1, "ordinal_end_page": 3, "type": "invoice"}
+                ],
+                "class": "invoice",
+            }
+        )
+        with (
+            patch(
+                "idp_common.s3.get_text_content", side_effect=texts.__getitem__
+            ) as read,
+            patch.object(
+                service, "_invoke_bedrock_model", return_value=reply
+            ) as invoke,
+        ):
+            result = service.classify_document(document)
+
+        assert result.status != Status.FAILED, result.errors
+        assert invoke.call_count == (2 if strategy == "split_then_classify" else 1)
+        reads = [call.args[0] for call in read.call_args_list]
+        assert sorted(reads) == sorted(texts)
+        # Every request carries the text that was read: the packet or splitting
+        # call sees every page, and section classification sees the pages it
+        # labels (the opening two, by default).
+        sent = [
+            "".join(
+                block["text"] for block in call.kwargs["content"] if "text" in block
+            )
+            for call in invoke.call_args_list
+        ]
+        assert all(text in sent[0] for text in texts.values())
+        if strategy == "split_then_classify":
+            labelled = [texts[document.pages[p].parsed_text_uri] for p in ("1", "2")]
+            assert all(text in sent[1] for text in labelled)
 
 
 # --------------------------------------------------------------------------
@@ -2047,28 +2342,15 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         assert "after 2 request(s); kept the previous answer" in caplog.text
         assert "still returned invalid class(es)" not in caplog.text
 
-    #: Replies that arrive, are billed, and cannot be used: an empty content
-    #: array, no segments, and segments that each cover no page of the document.
+    #: Replies that arrive, are billed, cannot be used, and are not re-prompted:
+    #: an empty content array and no segments. A reply whose segments are all
+    #: rejected is re-prompted; see ``TestAReplyWhoseEverySegmentIsRejected``.
     UNUSABLE_REPLIES = {
         "empty content": {
             "response": {"output": {"message": {"content": []}}},
             "metering": {"Classification/bedrock/nova": {"inputTokens": 300}},
         },
         "no segments": _reply_text(json.dumps({"segments": []}), 300),
-        "every segment unusable": _reply_text(
-            json.dumps(
-                {
-                    "segments": [
-                        {
-                            "ordinal_start_page": 7,
-                            "ordinal_end_page": 8,
-                            "type": "invoice",
-                        }
-                    ]
-                }
-            ),
-            300,
-        ),
     }
 
     @pytest.mark.parametrize("reply", sorted(UNUSABLE_REPLIES))
@@ -2079,8 +2361,20 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         assert result.status == Status.FAILED
         assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 300
 
+    @pytest.mark.parametrize(
+        "unusable",
+        [
+            json.dumps({"segments": []}),
+            # Every segment rejected: the re-prompt budget for that slip must not
+            # outrank keeping the answer already in hand (#2695).
+            json.dumps(
+                {"segments": [{"ordinal_start_page": 1, "ordinal_end_page": 4}]}
+            ),
+        ],
+        ids=["no segments", "every segment rejected"],
+    )
     def test_an_unusable_reply_to_a_class_re_prompt_keeps_the_first_answer(
-        self, caplog
+        self, caplog, unusable
     ):
         bad_class = json.dumps(
             {
@@ -2092,7 +2386,8 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         result, calls = self._classify(
             [
                 _reply_text(bad_class, 300),
-                _reply_text(json.dumps({"segments": []}), 700),
+                _reply_text(unusable, 700),
+                _reply_text(bad_class, 1),
             ]
         )
 
@@ -2119,6 +2414,380 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         assert "Document doc-1" in failure
         assert "cut off at max_tokens" in failure
         assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 300
+
+    def test_a_cut_off_reply_holding_a_number_too_long_to_read_is_not_re_prompted(
+        self,
+    ):
+        """The decoder refuses the number before it reaches the cut, so the reply
+        raises ValueError rather than JSONDecodeError; it is still cut off."""
+        truncated = (
+            '{"segments": [{"ordinal_start_page": '
+            + "1" * (sys.get_int_max_str_digits() + 1)
+            + ', "ordinal_end'
+        )
+        result, calls = self._classify(
+            [
+                _reply_text(truncated, 300, stop_reason="max_tokens"),
+                _reply_text(self.TWO_SEGMENTS, 700),
+            ]
+        )
+
+        assert len(calls) == 1
+        assert result.status == Status.FAILED
+        assert any("cut off at max_tokens" in e for e in result.errors)
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 300
+
+
+def _segments_text(*segments: Any) -> str:
+    return json.dumps({"segments": list(segments)})
+
+
+#: The keys a combined packet call's segments must carry, as the re-prompt names
+#: them.
+_REQUIRED_KEYS_LINE = "these keys: ordinal_start_page, ordinal_end_page, type."
+
+
+@pytest.mark.unit
+class TestAReplyWhoseEverySegmentIsRejected:
+    """#2695: a reply that parsed as JSON but whose every segment was rejected
+    failed the window on the first occurrence, while a reply that was not JSON
+    got a re-prompt. It now draws on the same single re-prompt, which names the
+    required keys; a second unusable reply fails the window as before."""
+
+    GOOD = _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": "invoice"},
+        {"ordinal_start_page": 3, "ordinal_end_page": 4, "type": "receipt"},
+    )
+
+    #: One reply per way ``_parse_model_segments`` rejects a segment.
+    REJECTED = {
+        "missing type": _segments_text(
+            {"ordinal_start_page": 1, "ordinal_end_page": 4, "doc_type": "invoice"}
+        ),
+        "not an object": _segments_text("pages 1-4: invoice"),
+        "unreadable ordinals": _segments_text(
+            {"ordinal_start_page": "one", "ordinal_end_page": 4, "type": "invoice"}
+        ),
+        "reversed ordinals": _segments_text(
+            {"ordinal_start_page": 4, "ordinal_end_page": 1, "type": "invoice"}
+        ),
+        "outside the document": _segments_text(
+            {"ordinal_start_page": 7, "ordinal_end_page": 8, "type": "invoice"}
+        ),
+    }
+
+    _classify = TestAReplyThatIsNotJsonIsRetriedOnce._classify
+
+    @pytest.mark.parametrize("rejected", sorted(REJECTED))
+    def test_it_is_re_prompted_once_and_the_document_classified(self, rejected):
+        result, calls = self._classify(
+            [_reply_text(self.REJECTED[rejected], 300), _reply_text(self.GOOD, 700)]
+        )
+
+        assert result.status != Status.FAILED, result.errors
+        assert [(s.page_ids, s.classification) for s in result.sections] == [
+            (["1", "2"], "invoice"),
+            (["3", "4"], "receipt"),
+        ]
+        assert len(calls) == 2, "one re-prompt"
+        assert calls[1][:-1] == calls[0], "the re-prompt repeats the request"
+        re_prompt = calls[1][-1]["text"]
+        assert _REQUIRED_KEYS_LINE in re_prompt
+        assert "within the 4 page(s) shown" in re_prompt
+        assert "start page must not come after its end page" in re_prompt
+        assert _JSON_ONLY_RE_PROMPT in re_prompt
+        assert "previous" not in re_prompt, "single-turn: the reply is not cited"
+        # Both calls were billed, so both are counted, each once.
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_the_exception_survives_pickling_and_copying(self):
+        from idp_common.classification.service import UnusableSegments
+
+        error = UnusableSegments("unusable", required_keys=("type",))
+        for clone in (pickle.loads(pickle.dumps(error)), copy.copy(error)):
+            assert isinstance(clone, UnusableSegments)
+            assert str(clone) == "unusable"
+
+    def test_two_unusable_replies_fail_the_window_after_one_re_prompt(self):
+        bad = self.REJECTED["missing type"]
+        result, calls = self._classify(
+            [_reply_text(bad, 300), _reply_text(bad, 700), _reply_text(self.GOOD, 1)]
+        )
+
+        assert len(calls) == 2
+        assert result.status == Status.FAILED
+        assert result.sections == []
+        failure = next(e for e in result.errors if "produced no segments" in e)
+        assert "Every segment the model returned was unusable" in failure
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    @pytest.mark.parametrize("order", ["prose first", "rejected first"])
+    def test_one_format_re_prompt_per_window_whichever_slip_came_first(self, order):
+        """The JSON-only re-prompt and this one share a budget of one, so a
+        window never makes more than two calls for malformed replies."""
+        prose = _reply_text(_PROSE, 300)
+        rejected = _reply_text(self.REJECTED["missing type"], 300)
+        first, second = (
+            (prose, rejected) if order == "prose first" else (rejected, prose)
+        )
+        result, calls = self._classify([first, second, _reply_text(self.GOOD, 1)])
+
+        assert len(calls) == 2
+        assert result.status == Status.FAILED
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 600
+
+    def test_the_splitting_call_is_re_prompted_without_asking_for_a_type(self):
+        service = _service()
+        config = service._get_classification_config(service.STAGE_SPLITTING)
+        calls: List[List[Dict[str, Any]]] = []
+        queue = [
+            _reply_text(_segments_text({"ordinal_start_page": 1}), 300),
+            _reply_text(
+                _segments_text({"ordinal_start_page": 1, "ordinal_end_page": 2}), 700
+            ),
+        ]
+
+        def invoke(*, content, config):
+            calls.append(content)
+            return queue.pop(0)
+
+        with patch.object(service, "_invoke_bedrock_model", side_effect=invoke):
+            segments, metering = service._classify_one_packet_window(
+                document=_document(2, with_images=False),
+                config=config,
+                pages_content={"1": "a", "2": "b"},
+                window_page_ids=["1", "2"],
+                window_label="1/1",
+                send_images=False,
+                forced_class=None,
+            )
+
+        assert [s.page_ids for s in segments] == [["1", "2"]]
+        assert len(calls) == 2
+        re_prompt = calls[1][-1]["text"]
+        assert "these keys: ordinal_start_page, ordinal_end_page." in re_prompt
+        assert "type" not in re_prompt.split("Reply with")[0]
+        assert metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_the_warning_names_the_keys_and_never_the_values(self, caplog):
+        secret = "Account 12345678 belongs to Jane Doe"
+        bad = _segments_text(
+            {"ordinal_start_page": 1, "ordinal_end_page": 4, "label": secret}
+        )
+        with caplog.at_level(logging.WARNING):
+            self._classify([_reply_text(bad, 300), _reply_text(self.GOOD, 700)])
+
+        line = next(
+            r.getMessage()
+            for r in caplog.records
+            if "missing required fields" in r.getMessage()
+        )
+        assert "['type']" in line
+        assert (
+            "keys present: ['ordinal_start_page', 'ordinal_end_page', 'label']" in line
+        )
+        assert secret not in caplog.text
+
+    def test_long_and_many_key_names_are_cut_and_capped(self, caplog):
+        segment: Dict[str, Any] = {"x" * 100: 1}
+        segment.update({f"k{n}": n for n in range(30)})
+        with caplog.at_level(logging.WARNING):
+            self._classify(
+                [_reply_text(_segments_text(segment), 300), _reply_text(self.GOOD, 1)]
+            )
+
+        line = next(
+            r.getMessage()
+            for r in caplog.records
+            if "missing required fields" in r.getMessage()
+        )
+        assert "x" * 40 + "'" in line
+        assert "x" * 41 not in line
+        assert "'k18'" in line
+        assert "'k19'" not in line, "at most 20 names"
+        assert "'... 11 more'" in line
+
+    def test_unreadable_ordinals_are_logged_by_type_and_never_by_value(self, caplog):
+        secret = "Account 12345678 belongs to Jane Doe"
+        bad = _segments_text(
+            {"ordinal_start_page": secret, "ordinal_end_page": 4, "type": "invoice"}
+        )
+        with caplog.at_level(logging.WARNING):
+            self._classify([_reply_text(bad, 300), _reply_text(self.GOOD, 700)])
+
+        line = next(
+            r.getMessage()
+            for r in caplog.records
+            if "unreadable page ordinals" in r.getMessage()
+        )
+        assert "(str, int)" in line
+        assert secret not in caplog.text
+
+    def test_a_class_name_from_the_reply_is_cut_and_capped_in_every_log_line(
+        self, caplog
+    ):
+        """An out-of-vocabulary ``type`` is logged twice, once as it is parsed and
+        once when validation re-prompts for it. Both cut it."""
+        long_class = "Jane Doe, account 12345678, " * 5
+        reply = _segments_text(
+            {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": long_class},
+            *(
+                {"ordinal_start_page": 3, "ordinal_end_page": 4, "type": f"c{n}"}
+                for n in range(30)
+            ),
+        )
+        with caplog.at_level(logging.WARNING):
+            self._classify([_reply_text(reply, 300), _reply_text(self.GOOD, 700)])
+
+        unknown = [
+            r.getMessage()
+            for r in caplog.records
+            if "Unknown document type" in r.getMessage()
+        ]
+        invalid = next(
+            r.getMessage()
+            for r in caplog.records
+            if "returned invalid class(es)" in r.getMessage()
+        )
+        assert unknown and invalid
+        assert long_class[:40] in caplog.text
+        assert long_class[:41] not in caplog.text
+        assert "'... 11 more'" in invalid, "at most 20 classes"
+
+
+#: Replies that parse as JSON but are not an object holding a ``segments``
+#: array, or whose segment carries a ``type`` that is not a string. Most used to
+#: raise from the parse (``AttributeError`` or ``TypeError``) and fail the window
+#: with no re-prompt; an unfenced array and an object with other keys failed it
+#: as "no segments". Two are here to pin the shared re-prompt rather than a
+#: crash: ``segments`` as an object was already re-prompted (its keys iterate as
+#: rejected segments), and a numeric ``type`` was kept and left to class
+#: validation.
+_WRONG_SHAPE = {
+    "a fenced array of segments": (
+        "```json\n"
+        + json.dumps(
+            [{"ordinal_start_page": 1, "ordinal_end_page": 4, "type": "invoice"}]
+        )
+        + "\n```"
+    ),
+    "a bare empty array": "[]",
+    "an unfenced array after prose": "Here are the segments: "
+    + json.dumps(
+        [
+            {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": "invoice"},
+            {"ordinal_start_page": 3, "ordinal_end_page": 4, "type": "receipt"},
+        ]
+    ),
+    "an object with another key": json.dumps(
+        {"documents": [{"ordinal_start_page": 1, "ordinal_end_page": 4}]}
+    ),
+    "null": "null",
+    "a string": json.dumps("invoice"),
+    "a number": "4",
+    "segments is a number": json.dumps({"segments": 4}),
+    "segments is an object": json.dumps(
+        {"segments": {"ordinal_start_page": 1, "ordinal_end_page": 4}}
+    ),
+    "a type that is an array": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": ["invoice"]}
+    ),
+    "a type that is an object": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": {"name": "invoice"}}
+    ),
+    "a type that is a number": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": 7}
+    ),
+    "a type that is a boolean": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": True}
+    ),
+    "an infinite page number": (
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": Infinity,'
+        ' "type": "invoice"}]}'
+    ),
+    "an overflowing page number": (
+        '{"segments": [{"ordinal_start_page": 1e400, "ordinal_end_page": 4,'
+        ' "type": "invoice"}]}'
+    ),
+    # Valid JSON the decoder refuses with ValueError (more digits than
+    # sys.get_int_max_str_digits()) or RecursionError (nesting); both used to
+    # fail the window unmetered, with no re-prompt.
+    "an integer too long to read": (
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": '
+        + "1" * (sys.get_int_max_str_digits() + 1)
+        + ', "type": "invoice"}]}'
+    ),
+    "an integer too long to read, fenced": (
+        "```json\n"
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": '
+        + "1" * (sys.get_int_max_str_digits() + 1)
+        + ', "type": "invoice"}]}\n```'
+    ),
+    "nesting deeper than the recursion limit": (
+        '{"segments": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    ),
+}
+
+
+@pytest.mark.unit
+class TestAReplyOfTheWrongShape:
+    """A reply that parses as JSON but is not an object holding a ``segments``
+    array is the same slip as one whose every segment is rejected, so it draws on
+    the same single re-prompt rather than failing the window on the first
+    occurrence."""
+
+    GOOD = TestAReplyWhoseEverySegmentIsRejected.GOOD
+    _classify = TestAReplyThatIsNotJsonIsRetriedOnce._classify
+
+    @pytest.mark.parametrize("shape", sorted(_WRONG_SHAPE))
+    def test_it_is_re_prompted_once_and_the_document_classified(self, shape):
+        result, calls = self._classify(
+            [_reply_text(_WRONG_SHAPE[shape], 300), _reply_text(self.GOOD, 700)]
+        )
+
+        assert result.status != Status.FAILED, result.errors
+        assert [(s.page_ids, s.classification) for s in result.sections] == [
+            (["1", "2"], "invoice"),
+            (["3", "4"], "receipt"),
+        ]
+        assert len(calls) == 2, "one re-prompt"
+        re_prompt = calls[1][-1]["text"]
+        assert _REQUIRED_KEYS_LINE in re_prompt
+        assert _JSON_ONLY_RE_PROMPT in re_prompt
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_it_shares_the_one_format_re_prompt(self):
+        wrong = _reply_text(_WRONG_SHAPE["a bare empty array"], 300)
+        result, calls = self._classify(
+            [wrong, _reply_text(_PROSE, 700), _reply_text(self.GOOD, 1)]
+        )
+
+        assert len(calls) == 2
+        assert result.status == Status.FAILED
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_the_splitting_call_drops_a_type_that_is_not_a_string(self):
+        """The splitting call is not asked for a class, so a stray non-string
+        ``type`` costs it nothing: the range is kept, unlabeled."""
+        service = _service()
+        config = service._get_classification_config(service.STAGE_SPLITTING)
+        reply = _segments_text(
+            {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": ["invoice"]}
+        )
+        with patch.object(
+            service, "_invoke_bedrock_model", return_value=_reply_text(reply, 300)
+        ):
+            segments, _ = service._classify_one_packet_window(
+                document=_document(2, with_images=False),
+                config=config,
+                pages_content={"1": "a", "2": "b"},
+                window_page_ids=["1", "2"],
+                window_label="1/1",
+                send_images=False,
+                forced_class=None,
+            )
+
+        assert [(s.page_ids, s.doc_class) for s in segments] == [(["1", "2"], None)]
 
 
 # --------------------------------------------------------------------------

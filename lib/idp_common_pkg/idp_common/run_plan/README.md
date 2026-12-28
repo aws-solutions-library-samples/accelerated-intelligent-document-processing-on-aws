@@ -13,7 +13,7 @@ URL is a stack output, so code outside the product can send to it.
 | `steps.py` | The declared list of steps a run can start at or skip, the aliases, and `resolve_start`. The display steps (`DISPLAY_STEPS`), `display_order` and `step_label`: one label for every step |
 | `models.py` | `RunPlan`, `RunKind`, and `encode` / `decode` for the `RunPlan` message attribute |
 | `asl.py` | `entry_for` and `to_execution_input`: the plan as the `runPlan` block of the execution input |
-| `mode.py` | `resolve_processing_mode`: Pipeline mode or BDA mode for a pinned configuration |
+| `mode.py` | `resolve_processing_mode`: Pipeline mode or Blueprint mode for a pinned configuration |
 | `restart.py` | `decide_restart`: where the run that follows a completed review, a send-back or saved edits starts, derived from the document. `layout_of`, `SEND_BACK_START` and the causes a section is extracted again for |
 | `planned.py` | `planned_steps` and `planned_run`: every step of a run before it starts, each with a state. `describe_start`: what a start step clears, keeps and leaves out |
 | `clearing.py` | `clear_for_start`, `clear_policy_rule_validation`, `clear_after_review`: remove what a run will produce again. `recount`: the document's alert and missing-field counts from its sections |
@@ -55,7 +55,7 @@ state machine                  CheckRunPlan jumps to runPlan.startAt; the skip c
 The SDK's step values, the CLI's choices, the MCP tool's schema and the web UI's
 step picker derive from it.
 
-| id | Label | Required | Pipeline mode | BDA mode |
+| id | Label | Required | Pipeline mode | Blueprint mode |
 |---|---|---|---|---|
 | `beginning` (alias `ocr`) | Beginning | yes | yes | yes |
 | `classification` | Classification | yes | yes | alias of `beginning` |
@@ -83,8 +83,8 @@ declares them, each with the run step it comes right before:
 - A **required** step can be skipped only when its output exists, which is what
   starting after it means. An **optional** step can always be skipped: a plan's
   `skip` list holds optional step ids only.
-- In BDA mode one call does OCR, classification and extraction, so `classification`
-  and `extraction` mean `beginning` there. `assessment` does not exist in BDA mode.
+- In Blueprint mode one call does OCR, classification and extraction, so `classification`
+  and `extraction` mean `beginning` there. `assessment` does not exist in Blueprint mode.
 - `resolve_start(start, mode)` applies the aliases and raises `UnknownStep` or
   `StepNotInMode`.
 - `resume` means "the first step that has no output". It is resolved against a
@@ -204,8 +204,8 @@ returns a `RestartDecision`: `start`, the `sections` to extract again and the
 
 | Kind | The document | Start |
 |---|---|---|
-| `sent_back` | Any | `classification`; `beginning` in BDA mode |
-| `review_completed` | None, or BDA mode | `apply_review_changes` |
+| `sent_back` | Any | `classification`; `beginning` in Blueprint mode |
+| `review_completed` | None, or Blueprint mode | `apply_review_changes` |
 | `review_completed` | A processed section was added, has other pages or has no result | `extraction`, for those sections |
 | `review_completed` | Otherwise | `apply_review_changes` |
 | `saved_edits` | A page's class was reset (`class_reset`) | `classification` |
@@ -290,7 +290,7 @@ names: `cleared` (the start step and every later step the run does), `kept` (the
 steps before the start) and `left_out` (a later step named in `skip`). It is
 `planned_steps` for a `reprocess`, limited to the steps a run can start at. The
 first step's output is named `OCR` in Pipeline mode and `Bedrock Data Automation
-results` in BDA mode. `idp-cli reprocess` prints it for both modes before it asks
+results` in Blueprint mode. `idp-cli reprocess` prints it for both modes before it asks
 for confirmation.
 
 ## Clearing
@@ -312,7 +312,7 @@ document history (`document_history.carry_section_edits`):
 | `classification` | Page classes with their confidence, reasons, candidates and boundaries; the sections, and their results in S3 |
 | `extraction` | Per target section: the extraction result and its object in S3, the attributes, the alerts, the alert total, the missing fields |
 | `assessment` | Per target section: the alerts, the alert total, the missing fields |
-| `policy_rule_validation` | The result, and every object under `<input key>/rule_validation/` |
+| `policy_rule_validation` | The result, and the document's own objects under `<input key>/rule_validation/` (below) |
 | `summarization` | The summary |
 | `evaluation` | The evaluation |
 
@@ -326,13 +326,23 @@ document history (`document_history.carry_section_edits`):
   these from the row; a row that kept them would make `resume` choose a later step
   than the document needs.
 - A failed delete is logged and not raised. A missing object is not an error.
+- The policy rule validation files are deleted with
+  `document_versions.delete_current_output_objects` and the document's
+  `input_bucket`, so the objects of a document stored beneath
+  `<input key>/rule_validation/` are kept, and no run manifest is deleted. With no
+  `input_bucket` on the document nothing is deleted and a warning is logged; the
+  stage reads only the section outputs of its own run, so a file left behind is not
+  consolidated. The caller's role needs `s3:ListBucket` on the input bucket.
 - With `keep_objects=True` nothing is deleted in S3: the section results and the
   policy rule validation files stay, and the fields are cleared exactly as without
   it. The finalize sender uses it for a completed review that starts at extraction,
   because the stages write over their own outputs and the role that sends that
   message may delete only under the document's `review/` folder.
 - `recount(document)` sets the document's alert and missing-field counts from its
-  sections. The apply-review step calls it too.
+  sections. Each section counts the larger of its stored list and its true total
+  (`confidence_alert_total`, `missing_required_total`), which the tracking-row
+  reader restores for a section whose stored list was capped. The apply-review
+  step calls it too.
 
 `clear_policy_rule_validation(document, *, s3=None, output_bucket=None)` clears
 only that stage: the field, and the files. Process Changes calls it.
@@ -381,9 +391,9 @@ output, and the sections to extract again:
 
 1. `beginning`: there are no pages, or a page lacks its text or image.
 2. `classification`: a page has no class, or there are no sections (Pipeline
-   mode; `beginning` in BDA mode).
+   mode; `beginning` in Blueprint mode).
 3. `extraction`, with the sections that have no result (Pipeline mode;
-   `beginning` in BDA mode). When no section has a result, every section.
+   `beginning` in Blueprint mode). When no section has a result, every section.
 4. `assessment`: a section records a processing issue of the assessment stage
    (Pipeline mode).
 5. `policy_rule_validation`: it is enabled for the configuration and the document
@@ -464,7 +474,7 @@ outcomes = service.reprocess(["a.pdf", "b.pdf"], start="extraction", skip=["eval
 ```
 
 `reprocess(object_keys, *, start="beginning", skip=(), version=None,
-revision=None, allowed_versions=None, origin=None)` returns one
+revision=None, allowed_versions=None, origin=None, revision_guard=None)` returns one
 `ReprocessOutcome` per document. For a send-back (`origin.kind` is `sent_back`) the
 `start` argument is not read: the run starts at `SEND_BACK_START`, and a document
 that `eligibility.check` refuses there with `OUTPUT_MISSING` is checked again, and
@@ -473,7 +483,7 @@ queued, from `beginning`.
 | `status` | Meaning | `reason` |
 |---|---|---|
 | `QUEUED` | The document was queued. `start_step` is the step the run starts at | |
-| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code |
+| `REFUSED` | The document cannot run again as asked. Nothing was changed | An eligibility code, or `PROFILE_NOT_FOUND` when a reprocess from the beginning would keep the document on a profile that no longer exists, or names a profile that does not exist |
 | `FAILED` | Storing or sending failed, or the document's file is not in the input bucket | The error's class name |
 
 A refused or failed document does not stop the others. The service works in this
@@ -486,8 +496,20 @@ order:
 3. **Configuration.** For every accepted document, the profile and revision the
    run is pinned to (below). A prefix mapping set to refuse a conflicting profile
    raises `ValueError`, and a mapped profile outside the caller's scope raises
-   `PermissionError`. Steps 1 to 3 finish for the whole request before anything
-   is queued, so a call that raises has changed nothing.
+   `PermissionError`. A reprocess from the beginning that names no profile keeps
+   each document's own profile; when that profile no longer exists, only that
+   document is refused (`PROFILE_NOT_FOUND`) and the others continue. One that
+   names a profile with no stored configuration refuses every document it
+   would assign that profile, with the same code, before anything is written. With
+   `revision_guard` and a named `revision`, the guard is then called once with
+   `(profile, revision)` for each profile the named revision would run on (a
+   document's own, the named one, or the active profile for a document with none),
+   and raises `PermissionError` to refuse the request. A revision a prefix or
+   attribute mapping assigned is the mapping's and is not passed. The resolver passes
+   a guard for a caller who is not an Admin
+   (`ConfigurationManager.revision_run_refusal`). Steps 1 to 3
+   finish for the whole request before anything is queued, so a call that raises
+   has changed nothing.
 4. **Queue**, per document: build the plan; check that the file is in the input
    bucket; read the tracking row's review record (`read_review_record`) when the
    row is recreated or the run supersedes a finished review; withdraw a live
@@ -511,7 +533,7 @@ order:
 
 | Run | Profile | Revision |
 |---|---|---|
-| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for a caller with a configuration scope; the profile a prefix mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
+| Reprocess from the beginning | In this order: the named profile, as the prefix mapping for the key allows it; the document's own profile, for every caller; for a document with no recorded profile, the profile a prefix or attribute mapping assigns; otherwise none, and the queue processor pins the active profile | The named revision, when the profile is the named one or the document's own; the mapping's revision with a mapped profile |
 | Reprocess from a later step | The document's own. Naming another is refused (`OTHER_PROFILE_BEGINNING_ONLY`), and prefix mappings are not consulted | The named revision, else the profile's published revision, else the pinned one |
 | Send-back, restart of a failed run | The document's own | The pinned one. `version` and `revision` are ignored |
 
@@ -591,9 +613,32 @@ is reported by `DocumentDynamoDBService.create_document` through its
 
 `resolve_processing_mode(manager, version, revision)` returns a `ProcessingMode`:
 `mode` (`pipeline` or `bda`), the BDA project ARN, the configuration at the pinned
-revision, and `fell_back` (the profile asks for BDA mode and no project is
+revision, and `fell_back` (the profile asks for Blueprint mode and no project is
 linked, so the run takes Pipeline mode). It never raises: a configuration that
 cannot be read gives Pipeline mode with no configuration, and a WARNING.
+
+A fallback is deliberate — a document sent to BDA with no project would fail —
+and it is recorded on the document as well as logged. `record_mode_issue(issues,
+mode, version)` returns the document's issue list with one document-level warning,
+code `ISSUE_BDA_PROJECT_NOT_LINKED` (`routing_bda_project_not_linked`, built by
+`bda_fallback_issue(version)`), when `mode.fell_back` is true, and without it
+otherwise, so a resubmitted document never carries a stale or duplicated copy. The
+queue processor calls it before it serializes the document into the workflow
+input, so the pipeline steps carry the issue and the first whole-document write
+that includes sections stores it on the tracking row. A run that fails before
+classification produces no sections and so never stores it; the queue processor's
+WARNING, which names the document and the profile, is the record then.
+
+The fallback only works when the configuration has Pipeline-mode classification
+prompts, which a profile stored in Blueprint mode does not (its defaults carry no
+classification block). `blueprint_fallback_error(config, version)` returns a
+`BlueprintProjectNotLinkedError` naming the profile, the `blueprint_service` and the
+remedy when `use_aws_blueprints` is true and the classification service would find no
+prompt for its page-reading call, and `None` otherwise. The OCR step raises it before
+OCR runs and the classification step before the model is called, so such a document
+fails with its cause rather than with the classification step's missing-prompt error.
+`tests/unit/run_plan/test_blueprint_fallback.py` holds the predicate equal to the
+classification service's own answer.
 
 ## Exceptions
 

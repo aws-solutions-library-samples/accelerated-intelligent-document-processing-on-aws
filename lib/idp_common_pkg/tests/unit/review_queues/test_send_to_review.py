@@ -39,6 +39,14 @@ SCOPED = ReviewCaller(
 )
 
 
+#: The attributes a workflow's run_profile step submits its document with.
+READ_ATTRIBUTES = {
+    "case_id": "c-0193a5b2c4d5",
+    "step_id": "read",
+    "order_number": "1042",
+}
+
+
 def _document(key):
     return SimpleNamespace(
         input_key=key,
@@ -50,6 +58,7 @@ def _document(key):
         ],
         metering=dict(USAGE),
         metering_baseline={},
+        attributes=dict(READ_ATTRIBUTES) if key.startswith("workflows/") else {},
     )
 
 
@@ -133,6 +142,27 @@ class TestSend:
         ]
         env.s3.write_content.assert_called()
 
+    def test_a_document_a_workflow_read_names_its_case(self, env):
+        read = "workflows/c-0193a5b2c4d5/read/packet.pdf"
+        for key in (read, "b.pdf"):
+            _row(env, key)
+        _send(env, read, "b.pdf")
+        assert env.store.get_item(read).case_title == "Order number 1042"
+        assert env.store.get_item("b.pdf").case_title is None
+
+    def test_a_document_no_workflow_read_gets_no_case_title(self, env):
+        # The attributes a workflow sets, on documents no workflow submitted.
+        keys = ("in/packet.pdf", "workflows/c-other/read/packet.pdf")
+        env.sender.get_document = lambda key: SimpleNamespace(
+            **{**vars(_document(key)), "attributes": dict(READ_ATTRIBUTES)}
+        )
+        for key in keys:
+            _row(env, key)
+        _send(env, *keys)
+        for key in keys:
+            assert env.store.get_item(key).state == "OPEN"
+            assert env.store.get_item(key).case_title is None
+
     def test_the_view_carries_the_send_reason(self, env):
         from idp_common.review_queues.service import item_view
 
@@ -184,6 +214,18 @@ class TestSend:
         _row(env, "r.pdf", **attrs)
         assert _send(env, "r.pdf").results[0].outcome is outcome
         assert env.store.get_item("r.pdf") is None
+
+    def test_a_run_document_without_a_test_set_id_is_left_out(self, env):
+        """A Test Studio run's document is recognised by its ``SubmissionSource``,
+        or by its run's folder when the run has a record, as well as by a
+        ``TestSetId``."""
+        _row(env, "s.pdf", SubmissionSource="test-studio")
+        _row(env, "run-7/f.pdf")
+        env.table.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+        result = _send(env, "s.pdf", "run-7/f.pdf")
+        assert {r.outcome for r in result.results} == {BulkOutcome.TEST_STUDIO_EXCLUDED}
+        assert env.store.get_item("s.pdf") is None
+        assert env.store.get_item("run-7/f.pdf") is None
 
     def test_out_of_scope_reads_like_an_unknown_key(self, env):
         _row(env, "o.pdf", ConfigVersion="other")

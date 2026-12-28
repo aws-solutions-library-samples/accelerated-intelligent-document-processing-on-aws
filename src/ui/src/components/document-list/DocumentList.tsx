@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useState, useMemo } from 'react';
 import { Alert, Button, Table, Pagination, TextFilter, Box, Link, SpaceBetween } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { fetchSharedAuthSession } from '../../api/auth-session';
@@ -19,6 +19,7 @@ import { Document } from '../../types/documents';
 import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useAttributeLookup from '../../hooks/use-attribute-lookup';
 import AttributeFilter from './AttributeFilter';
 
@@ -258,7 +259,9 @@ const DocumentList = (): React.JSX.Element => {
     results: BulkResultRow[];
     exportName: string;
   } | null>(null);
-  const { isAdmin, isAuthor, isViewer, isReviewerOnly, canWrite, canReview, canWorkReviewQueues, hasTestStudio } = useUserRole();
+  const { isAdmin, isAuthor, isViewer, isReviewerOnly, canWrite, canReview, canWorkReviewQueues, hasTestStudio, groups } = useUserRole();
+  // A Reviewer's or an Annotator's profile names are text: the Configuration page is not theirs.
+  const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
   // The groups lookupDocumentsByAttribute accepts. Its results are already limited
   // to the caller's configuration scope, and they only narrow the loaded list.
   const canLookUpAttributes = isAdmin || isAuthor || isViewer;
@@ -399,7 +402,7 @@ const DocumentList = (): React.JSX.Element => {
   // prettier-ignore
   const {
     items, actions, filteredItemsCount, collectionProps, filterProps, paginationProps,
-  } = useCollection(filteredDocumentList, {
+  } = useLocaleCollection(filteredDocumentList, {
     filtering: {
       empty: emptyState,
       noMatch: <TableNoMatchState onClearFilter={() => actions.setFiltering('')} />,
@@ -835,7 +838,7 @@ const DocumentList = (): React.JSX.Element => {
             currentUsername={currentUsername}
           />
         }
-        columnDefinitions={COLUMN_DEFINITIONS_MAIN(versions, documentView, canWorkReviewQueues, intl)}
+        columnDefinitions={COLUMN_DEFINITIONS_MAIN(versions, documentView, canWorkReviewQueues, intl, linkConfiguration)}
         items={items}
         loading={isDocumentsListLoading}
         loadingText={intl.formatMessage(messages.loading)}

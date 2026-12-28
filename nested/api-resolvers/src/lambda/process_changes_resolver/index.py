@@ -13,6 +13,7 @@ from idp_common.api_adapter import (
     ResourceNotFound,
     caller_error_text,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.feature_flags import step_enabled
 from idp_common.docs_service import create_document_service
 from idp_common.dynamodb.service import REVIEW_RESULTS_ATTRIBUTE
@@ -170,11 +171,11 @@ _SCOPE_EXEMPT_GROUPS = {"Admin", "Author"}
 _SCOPED_GROUP = "Annotator"
 
 # A Reviewer works production review only: test-set documents are worked by
-# Annotators. A caller holding Reviewer and none of these is refused a document that
-# carries a `TestSetId` (`_refuse_reviewer_on_test_set`).
+# Annotators. A caller holding Reviewer and none of these is refused a document a
+# Test Studio run submitted, and a key no document is tracked under, by the rule
+# every read of a document applies (`_refuse_withheld_document`).
 _REVIEWER_GROUP = "Reviewer"
 _TEST_SET_WORK_GROUPS = {"Admin", "Author", "Annotator"}
-_REVIEWER_TEST_SET_REFUSAL = "Unauthorized: test-set documents are worked by Annotators"
 
 
 def _is_reviewer_only(groups):
@@ -182,20 +183,45 @@ def _is_reviewer_only(groups):
     return _REVIEWER_GROUP in groups and not _TEST_SET_WORK_GROUPS.intersection(groups)
 
 
-def _refuse_reviewer_on_test_set(operation, groups, test_set_id):
-    """Refuse a Reviewer-only caller a document that belongs to a test set.
+def _refuse_withheld_document(groups, object_key, row=None, *, row_read=False):
+    """Refuse a caller without Test Studio a document they are not shown.
+
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (here, a Reviewer)
+    is refused a document a Test Studio run submitted (``TestSetId``,
+    ``SubmissionSource`` or the run's folder) and a key no document is tracked
+    under, with one message, so the answer does not say whether a key names a
+    document or a run's folder. With ``row_read`` the caller has read the tracking
+    row already: ``row`` is it, or a projection holding the Test Studio markers, and
+    must be ``None``, not ``{}``, when there is none, since an empty mapping is a
+    row that exists. Otherwise the row is read here. A caller holding
+    one of those groups is not read.
 
     A decision about the OBJECT, so it raises `ResourceAccessDenied` (a
     `PermissionError`, 403, ``authzControl: "resource"``), as this resolver's other
-    per-object refusals do.
+    per-object refusals do. A read that fails refuses too.
     """
-    if test_set_id and _is_reviewer_only(groups):
-        logger.warning(
-            "Forbidden: reviewer may not %s a test-set document; test-set documents "
-            "are worked by Annotators",
-            operation,
+    from idp_common import document_scope
+
+    try:
+        document_scope.refuse_withheld_document(
+            groups,
+            object_key,
+            # A callable, so the table is looked up when it is read.
+            tracking_table=lambda: _tracking_table_resource(),
+            item=row if row_read else document_scope.ABSENT,
         )
-        raise ResourceAccessDenied(_REVIEWER_TEST_SET_REFUSAL)
+    except PermissionError:
+        raise
+    except Exception as e:  # noqa: BLE001 — fail closed
+        logger.error(
+            "Refusing a reviewer: whether the document is one they are shown could "
+            "not be read: %s",
+            e,
+        )
+        raise ResourceAccessDenied(
+            "Unauthorized: your access to this document could not be verified"
+        ) from e
 
 
 # Built on first use, not at import. The scope check is the only thing in this module
@@ -205,7 +231,7 @@ _tracking_table = None
 
 
 def _tracking_table_resource():
-    """The tracking table, for the scope check's `TestSetId` read."""
+    """The tracking table, for the scope and Test Studio run checks' reads."""
     global _tracking_table
     if _tracking_table is None:
         _tracking_table = boto3.resource("dynamodb").Table(
@@ -261,9 +287,9 @@ def _assert_annotator_scope(event, object_key):
     fail in, but it also makes the role's legitimate use unavailable. See the note on
     this function in the operation's entry in `scripts/api_rbac_expectations.yaml`.
     """
-    groups = (event.get("identity") or {}).get("claims", {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        (event.get("identity") or {}).get("claims", {}).get("cognito:groups")
+    )
     if _SCOPE_EXEMPT_GROUPS.intersection(groups):
         return
     if _SCOPED_GROUP not in groups and not _is_reviewer_only(groups):
@@ -291,7 +317,7 @@ def _assert_annotator_scope(event, object_key):
     test_set_id = (item.get("Item") or {}).get("TestSetId")
     if _is_reviewer_only(groups):
         # A Reviewer re-groups production documents only; same read, no second one.
-        _refuse_reviewer_on_test_set("re-group", groups, test_set_id)
+        _refuse_withheld_document(groups, object_key, item.get("Item"), row_read=True)
         return
     if not test_set_id:
         # A production document: an Annotator may re-group it only while holding its
@@ -506,9 +532,7 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
     """
     identity = event.get("identity") or {}
     claims = identity.get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(claims.get("cognito:groups"))
     if "Admin" in groups:
         return
 
@@ -536,14 +560,17 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
     # The review state is read from the tracking row, as the sibling reads it: the
     # owner is not on the Document model.
     try:
-        row = (
+        item = (
             _tracking_table_resource()
             .get_item(
                 Key={"PK": f"doc#{object_key}", "SK": "none"},
-                ProjectionExpression="HITLStatus, HITLReviewOwner, TestSetId",
+                # PK, so a tracked row carrying none of the others still reads as
+                # a row rather than as no document.
+                ProjectionExpression=(
+                    "PK, HITLStatus, HITLReviewOwner, TestSetId, SubmissionSource"
+                ),
             )
             .get("Item")
-            or {}
         )
     except Exception as e:  # noqa: BLE001 — an unanswerable owner check refuses
         logger.error(
@@ -553,8 +580,10 @@ def _assert_caller_may_process(event, object_key, document, *, edit_only=False):
             "Unauthorized: your ownership of this review could not be verified"
         ) from e
 
-    # A Reviewer processes production documents only, read off the same row.
-    _refuse_reviewer_on_test_set("process changes on", groups, row.get("TestSetId"))
+    # A Reviewer processes production documents only, read off the same row, which
+    # is None when no document is tracked under the key.
+    _refuse_withheld_document(groups, object_key, item, row_read=True)
+    row = item or {}
 
     hitl_status = row.get("HITLStatus")
     view = normalize_hitl_status(hitl_status)
@@ -590,7 +619,7 @@ _BDA_MODE_MESSAGE = (
 
 
 def _assert_not_a_bda_structural_edit(document, modified_sections, modified_pages):
-    """Refuse a section or page change to a document that would reprocess in BDA mode.
+    """Refuse a section or page change to a document that would reprocess in Blueprint mode.
 
     A BDA run keeps the sections a document already has (the workflow skips Bedrock
     Data Automation when any section exists), and this handler clears each changed
@@ -598,7 +627,7 @@ def _assert_not_a_bda_structural_edit(document, modified_sections, modified_page
     regenerates it, so the change would lose those values. Applies to every caller,
     Admin included: it is about what the run can do, not who asked.
 
-    Stated as a capability rather than a list of edit kinds: in BDA mode this
+    Stated as a capability rather than a list of edit kinds: in Blueprint mode this
     operation changes no section and no page. Any entry in either list is refused,
     and an empty request — field values already saved, reprocessed for evaluation
     and summarization — is unaffected.
@@ -606,7 +635,7 @@ def _assert_not_a_bda_structural_edit(document, modified_sections, modified_page
     The mode is the one the requeued run will take: the routing rule the queue
     processor applies (``idp_common.config.configuration_manager.bda_routing``),
     including that an unpinned document is processed under the ACTIVE profile and
-    that ``use_bda`` is read from the configuration revision the document is pinned
+    that ``use_aws_blueprints`` is read from the configuration revision the document is pinned
     to (the requeued document carries that pin to the queue processor, which routes
     by it), or from the profile head when it has none. The revision body lives in
     the Configuration bucket (``CONFIGURATION_BUCKET``). Every read is made strict
@@ -852,7 +881,7 @@ def update_document_sections(event):
 
     In a review, the run that follows its completion extracts again the sections the
     regroup added or whose pages it changed. A BDA run cannot, so a document that is
-    processed in BDA mode is not regrouped in a review. The drafts of the sections a
+    processed in Blueprint mode is not regrouped in a review. The drafts of the sections a
     regroup removes are deleted once the grouping is saved, so a section that is later
     given one of their ids starts with no corrections.
     """
@@ -1242,6 +1271,20 @@ def save_document_section_edits(event):
         )
         raise _refusal(_QUEUE_MANAGED_MESSAGE)
     _assert_caller_may_process(event, object_key, document, edit_only=True)
+    if args.get("baselineData") is not None:
+        # A Test Studio run's baseline is its test set's ground truth, edited in
+        # Test Studio; copyToBaseline refuses such a document for every role, with
+        # this text, and so does this save when it carries a baseline.
+        from idp_common import document_scope
+
+        if document_scope.is_test_run_document_key(
+            object_key, tracking_table=_tracking_table_resource
+        ):
+            logger.warning(
+                "Rejecting saveDocumentSectionEdits with a baseline: the document "
+                "is a Test Studio run's"
+            )
+            raise _refusal(document_scope.TEST_RUN_BASELINE_REFUSAL)
     status = str(getattr(document.status, "value", document.status) or "").upper()
     if status not in _EDITABLE_STATUSES:
         logger.warning("Rejecting saveDocumentSectionEdits on a document in flight")
@@ -1292,11 +1335,9 @@ def _assert_operation_group(event, field_name):
     caller can never reach an operation even if the schema directive is
     missing/misconfigured.
     """
-    caller_groups = (
-        event.get("identity", {}).get("claims", {}).get("cognito:groups") or []
+    caller_groups = groups_from_claim(
+        event.get("identity", {}).get("claims", {}).get("cognito:groups")
     )
-    if isinstance(caller_groups, str):
-        caller_groups = [caller_groups]
     required = _OPERATION_GROUPS.get(field_name, {"Admin", "Reviewer"})
     if not (required.intersection(caller_groups)):
         logger.warning(
@@ -1360,6 +1401,17 @@ def handler(event, context):
                 "No section or page modifications - reprocessing for evaluation/summarization only"
             )
 
+        # Before the document is read: a caller without Test Studio is not told
+        # whether a key names a document (`_refuse_withheld_document`).
+        _refuse_withheld_document(
+            groups_from_claim(
+                ((event.get("identity") or {}).get("claims") or {}).get(
+                    "cognito:groups"
+                )
+            ),
+            object_key,
+        )
+
         logger.info(f"Processing changes for document: {object_key}")
         logger.info(f"Modified sections: {json.dumps(modified_sections)}")
         logger.info(f"Modified pages: {json.dumps(modified_pages)}")
@@ -1390,6 +1442,7 @@ def handler(event, context):
             _assert_not_a_bda_structural_edit(
                 document, modified_sections, modified_pages
             )
+            _assert_page_uris_are_the_pages_own(object_key, modified_pages)
             _assert_no_other_run(object_key, document)
 
             # Set bucket names from environment variables (fix for null bucket issue)
@@ -1821,6 +1874,50 @@ def handler(event, context):
         }
 
 
+#: The page text and confidence locations a page edit may name.
+_PAGE_URI_ARGUMENTS = ("newTextUri", "newConfidenceUri")
+
+
+def _assert_page_uris_are_the_pages_own(object_key, modified_pages):
+    """Refuse a page edit naming a text or confidence location outside the page's own.
+
+    A page's OCR outputs live in the Output bucket under
+    ``<document key>/pages/<page id>/``, and the pipeline reads the confidence
+    location a page edit stores, so a ``newTextUri`` or ``newConfidenceUri`` is
+    accepted only there. Checked for every page before anything is written.
+    """
+    from idp_common.utils import parse_s3_uri
+
+    output_bucket = os.environ.get("OUTPUT_BUCKET") or ""
+    for modified_page in modified_pages or []:
+        page_id = modified_page.get("pageId")
+        prefix = f"{object_key}/pages/{page_id}/"
+        for argument in _PAGE_URI_ARGUMENTS:
+            uri = modified_page.get(argument)
+            if not uri:
+                continue
+            try:
+                bucket, key = parse_s3_uri(str(uri))
+            except ValueError:
+                bucket, key = "", ""
+            if (
+                not output_bucket
+                or bucket != output_bucket
+                or not key.startswith(prefix)
+                or len(key) == len(prefix)
+            ):
+                logger.warning(
+                    "Refusing a page edit of page %s naming a %s outside the page's "
+                    "own location",
+                    page_id,
+                    argument,
+                )
+                raise _refusal(
+                    f"BAD_ARGUMENT: {argument} of page {page_id} must name an object "
+                    "under that page's own location in the output bucket"
+                )
+
+
 def process_page_changes(document, modified_pages, modified_section_ids):
     """
     Process page-level modifications
@@ -1835,7 +1932,7 @@ def process_page_changes(document, modified_pages, modified_section_ids):
         page_id_str = str(page_id)
         text_modified = modified_page.get("textModified", False)
         class_reset = modified_page.get("classReset", False)
-        new_text_uri = modified_page.get("newTextUri")
+        # Checked by _assert_page_uris_are_the_pages_own before any write.
         new_confidence_uri = modified_page.get("newConfidenceUri")
 
         logger.info(
@@ -1885,11 +1982,9 @@ def process_page_changes(document, modified_pages, modified_section_ids):
         elif text_modified:
             logger.info(f"Text modified for page {page_id}")
 
-            # Update page URIs if provided
-            if new_text_uri:
-                page.text_uri = new_text_uri
-                logger.info(f"Updated text URI for page {page_id}: {new_text_uri}")
-
+            # The edited text is rewritten in place at the page's own text
+            # location, so a newTextUri (which the web UI sends as that same
+            # location) changes no page attribute.
             if new_confidence_uri:
                 page.text_confidence_uri = new_confidence_uri
                 logger.info(

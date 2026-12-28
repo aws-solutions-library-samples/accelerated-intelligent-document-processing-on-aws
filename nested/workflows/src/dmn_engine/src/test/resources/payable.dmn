@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Test fixture: the payable-amount chain of SPEC section 6.2 plus a coverage table. -->
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/"
+             id="payable" name="payable" namespace="urn:idp:workflows:test:payable">
+  <inputData id="billed" name="Billed amount"><variable id="billed_v" name="Billed amount" typeRef="number"/></inputData>
+  <inputData id="ded_rem" name="Deductible remaining"><variable id="ded_rem_v" name="Deductible remaining" typeRef="number"/></inputData>
+  <inputData id="rate" name="Reimbursement rate"><variable id="rate_v" name="Reimbursement rate" typeRef="number"/></inputData>
+  <inputData id="lim_rem" name="Limit remaining"><variable id="lim_rem_v" name="Limit remaining" typeRef="number"/></inputData>
+  <inputData id="category" name="Category"><variable id="category_v" name="Category" typeRef="string"/></inputData>
+  <inputData id="service_date" name="Date of service"><variable id="service_date_v" name="Date of service" typeRef="date"/></inputData>
+
+  <decision id="ded_applied" name="Deductible applied">
+    <variable id="ded_applied_v" name="Deductible applied" typeRef="number"/>
+    <informationRequirement id="r1"><requiredInput href="#billed"/></informationRequirement>
+    <informationRequirement id="r2"><requiredInput href="#ded_rem"/></informationRequirement>
+    <literalExpression id="e1"><text>min([Billed amount, Deductible remaining])</text></literalExpression>
+  </decision>
+  <decision id="after_ded" name="After deductible">
+    <variable id="after_ded_v" name="After deductible" typeRef="number"/>
+    <informationRequirement id="r3"><requiredInput href="#billed"/></informationRequirement>
+    <informationRequirement id="r4"><requiredDecision href="#ded_applied"/></informationRequirement>
+    <literalExpression id="e2"><text>Billed amount - Deductible applied</text></literalExpression>
+  </decision>
+  <decision id="reimbursed" name="Reimbursed">
+    <variable id="reimbursed_v" name="Reimbursed" typeRef="number"/>
+    <informationRequirement id="r5"><requiredDecision href="#after_ded"/></informationRequirement>
+    <informationRequirement id="r6"><requiredInput href="#rate"/></informationRequirement>
+    <literalExpression id="e3"><text>After deductible * Reimbursement rate / 100</text></literalExpression>
+  </decision>
+  <decision id="payable_amount" name="Payable amount">
+    <variable id="payable_amount_v" name="Payable amount" typeRef="number"/>
+    <informationRequirement id="r7"><requiredDecision href="#reimbursed"/></informationRequirement>
+    <informationRequirement id="r8"><requiredInput href="#lim_rem"/></informationRequirement>
+    <literalExpression id="e4"><text>round half up(min([Reimbursed, Limit remaining]), 2)</text></literalExpression>
+  </decision>
+  <decision id="coverage" name="Coverage">
+    <variable id="coverage_v" name="Coverage"/>
+    <informationRequirement id="r9"><requiredInput href="#category"/></informationRequirement>
+    <decisionTable id="coverage_dt" hitPolicy="UNIQUE">
+      <input id="cov_in" label="Category"><inputExpression id="cov_ie" typeRef="string"><text>Category</text></inputExpression></input>
+      <output id="cov_out1" name="covered" typeRef="boolean"/>
+      <output id="cov_out2" name="sublimit" typeRef="number"/>
+      <rule id="coverage-dental-illness"><inputEntry id="c1i"><text>"dental_illness"</text></inputEntry><outputEntry id="c1o1"><text>true</text></outputEntry><outputEntry id="c1o2"><text>1000</text></outputEntry></rule>
+      <rule id="coverage-orthopedic"><inputEntry id="c2i"><text>"orthopedic"</text></inputEntry><outputEntry id="c2o1"><text>true</text></outputEntry><outputEntry id="c2o2"><text>null</text></outputEntry></rule>
+      <rule id="coverage-wellness"><inputEntry id="c3i"><text>"wellness"</text></inputEntry><outputEntry id="c3o1"><text>false</text></outputEntry><outputEntry id="c3o2"><text>null</text></outputEntry></rule>
+    </decisionTable>
+  </decision>
+  <decision id="days_since" name="Days since service">
+    <variable id="days_since_v" name="Days since service" typeRef="number"/>
+    <informationRequirement id="r10"><requiredInput href="#service_date"/></informationRequirement>
+    <literalExpression id="e5"><text>(date("2026-12-01") - Date of service).days</text></literalExpression>
+  </decision>
+</definitions>

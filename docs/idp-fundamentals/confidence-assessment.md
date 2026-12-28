@@ -95,17 +95,17 @@ record and scores every value. Because the call is separate, the scoring model c
 different model from the extraction model. With Simple extraction the separate pass is
 its own step in the workflow. With Advanced (agentic) extraction, which splits a long
 section into shards, the accelerator scores each shard's values right after extracting
-them. The editor shows this mode as *Separate — its own pass (default)*.
+them. The editor shows this mode as *Separate - its own pass (default)*.
 
 **Integrated.** The extraction model scores its own values in the same call that
 extracts them, so no second call runs. With Simple extraction, the model returns its top
 few guesses for each field with a probability for each, and the accelerator keeps the
 top guess as the value and its probability as the score. The editor shows this mode as
-*Integrated — same call as extraction*. For a document class that has a list field, the
+*Integrated - same call as extraction*. For a document class that has a list field, the
 accelerator scores Simple-mode sections in a separate pass anyway, because one response
 does not have to hold both a long list and a score for every cell of it.
 
-**Off.** No scores. The editor shows this mode as *Off — no confidence*. Without scores,
+**Off.** No scores. The editor shows this mode as *Off - no confidence*. Without scores,
 no field raises a confidence alert.
 
 ### Choice 2: scoring model
@@ -211,17 +211,17 @@ runs: the classification model returns the score in the same response as the doc
 class. In the editor this is **Class confidence mode**
 (`classification.combined.llm.confidence.mode`):
 
-- *Top-K — ranked candidate classes (default):* the model ranks its likeliest document
+- *Top-K - ranked candidate classes (default):* the model ranks its likeliest document
   classes with a probability for each, such as "80% W-2, 15% 1099". **Candidates to
   request** (`top_k_candidates`, default 3) sets the length of the list, including the
   chosen class. The page's score is the probability of the document class it received.
-- *Verbalized — one 0–1 score:* the model states one number for its choice.
-- *Off — no score.*
+- *Verbalized - one 0-1 score:* the model states one number for its choice.
+- *Off - no score.*
 
 A section's score is the **lowest** score of its pages. The **Class Confidence** column of
 the Document Pages table shows each page's score, and selecting the score shows the
 model's reasoning and the other document classes it considered. In Pipeline mode the
-class score has no threshold and does not send a document to review. In BDA mode, a
+class score has no threshold and does not send a document to review. In Blueprint mode, a
 matched blueprint whose confidence is below `hitl.confidence_threshold` does. See
 [Classification Confidence](../classification.md#classification-confidence).
 

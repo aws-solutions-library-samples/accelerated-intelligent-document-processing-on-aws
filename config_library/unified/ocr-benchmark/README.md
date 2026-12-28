@@ -120,7 +120,7 @@ same limits.
 
 ## Processing Mode
 
-**Default Mode**: Pipeline (use_bda: false). Set use_bda: true for BDA mode.
+**Default Mode**: Pipeline (use_aws_blueprints: false). Set use_aws_blueprints: true for Blueprint mode.
 
 ## Validation Level
 

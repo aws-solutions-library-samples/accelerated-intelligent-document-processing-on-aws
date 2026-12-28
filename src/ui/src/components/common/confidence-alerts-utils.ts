@@ -1,5 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
+import { colorTextBodyDefault, colorTextStatusError, colorTextStatusSuccess } from '@cloudscape-design/design-tokens';
 
 /**
  * Utility functions for handling confidence threshold alerts
@@ -510,7 +511,7 @@ export const getFieldConfidenceInfo = (
       confidenceThreshold,
       isAboveThreshold,
       shouldHighlight: !isAboveThreshold,
-      textColor: isAboveThreshold ? '#16794d' : '#d13313', // Green for good, red for poor
+      textColor: isAboveThreshold ? colorTextStatusSuccess : colorTextStatusError, // Green for good, red for poor
       displayMode: 'with-threshold',
     };
   }
@@ -524,7 +525,7 @@ export const getFieldConfidenceInfo = (
       confidenceThreshold: undefined,
       isAboveThreshold: undefined,
       shouldHighlight: false,
-      textColor: '#000000', // Black font when no threshold to compare
+      textColor: colorTextBodyDefault, // Body text when no threshold to compare
       displayMode: 'confidence-only',
     };
   }

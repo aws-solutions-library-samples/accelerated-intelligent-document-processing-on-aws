@@ -1,6 +1,16 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 import React from 'react';
+import {
+  colorBackgroundCellShaded,
+  colorBorderDividerDefault,
+  colorBorderDividerSecondary,
+  colorBorderStatusInfo,
+  colorTextBodyDefault,
+  colorTextBodySecondary,
+  colorTextHeadingDefault,
+  colorTextLinkDefault,
+} from '@cloudscape-design/design-tokens';
 import { Box, Container, Header } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, type NoMessageValues } from 'react-intl';
 import SafeMarkdown from '../common/SafeMarkdown';
@@ -23,7 +33,7 @@ const H1Component = ({ children }: ChildrenProps): React.JSX.Element => (
     style={{
       fontSize: '1.75em',
       fontWeight: 'bold',
-      color: '#232f3e',
+      color: colorTextHeadingDefault,
       marginTop: '0.5em',
       marginBottom: '0.5em',
       lineHeight: '1.2',
@@ -38,7 +48,7 @@ const H2Component = ({ children }: ChildrenProps): React.JSX.Element => (
     style={{
       fontSize: '1.5em',
       fontWeight: 'bold',
-      color: '#232f3e',
+      color: colorTextHeadingDefault,
       marginTop: '0.75em',
       marginBottom: '0.5em',
       lineHeight: '1.3',
@@ -53,7 +63,7 @@ const H3Component = ({ children }: ChildrenProps): React.JSX.Element => (
     style={{
       fontSize: '1.25em',
       fontWeight: 'bold',
-      color: '#232f3e',
+      color: colorTextHeadingDefault,
       marginTop: '0.75em',
       marginBottom: '0.5em',
       lineHeight: '1.3',
@@ -68,7 +78,7 @@ const H4Component = ({ children }: ChildrenProps): React.JSX.Element => (
     style={{
       fontSize: '1.1em',
       fontWeight: 'bold',
-      color: '#232f3e',
+      color: colorTextHeadingDefault,
       marginTop: '0.75em',
       marginBottom: '0.5em',
       lineHeight: '1.3',
@@ -83,7 +93,7 @@ const ParagraphComponent = ({ children }: ChildrenProps): React.JSX.Element => (
     style={{
       marginBottom: '1em',
       lineHeight: '1.6',
-      color: '#16191f',
+      color: colorTextBodyDefault,
     }}
   >
     {children}
@@ -100,7 +110,7 @@ const CodeComponent = ({ inline = false, children }: CodeComponentProps): React.
     return (
       <code
         style={{
-          backgroundColor: '#f4f4f4',
+          backgroundColor: colorBackgroundCellShaded,
           padding: '0.2em 0.4em',
           borderRadius: '3px',
           fontFamily: 'Monaco, Consolas, "Courier New", monospace',
@@ -127,8 +137,8 @@ const CodeComponent = ({ inline = false, children }: CodeComponentProps): React.
 const PreComponent = ({ children }: ChildrenProps): React.JSX.Element => (
   <pre
     style={{
-      backgroundColor: '#f8f9fa',
-      border: '1px solid #e9ecef',
+      backgroundColor: colorBackgroundCellShaded,
+      border: `1px solid ${colorBorderDividerSecondary}`,
       padding: '1em',
       borderRadius: '5px',
       overflow: 'auto',
@@ -154,12 +164,12 @@ const LiComponent = ({ children }: ChildrenProps): React.JSX.Element => <li styl
 const BlockquoteComponent = ({ children }: ChildrenProps): React.JSX.Element => (
   <blockquote
     style={{
-      borderLeft: '4px solid #0073bb',
+      borderLeft: `4px solid ${colorBorderStatusInfo}`,
       paddingLeft: '1em',
       marginLeft: '0',
       marginBottom: '1em',
       fontStyle: 'italic',
-      color: '#5f6368',
+      color: colorTextBodySecondary,
     }}
   >
     {children}
@@ -172,7 +182,7 @@ const TableComponent = ({ children }: ChildrenProps): React.JSX.Element => (
       borderCollapse: 'collapse',
       width: '100%',
       marginBottom: '1em',
-      border: '1px solid #ddd',
+      border: `1px solid ${colorBorderDividerDefault}`,
     }}
   >
     {children}
@@ -182,10 +192,10 @@ const TableComponent = ({ children }: ChildrenProps): React.JSX.Element => (
 const ThComponent = ({ children }: ChildrenProps): React.JSX.Element => (
   <th
     style={{
-      border: '1px solid #ddd',
+      border: `1px solid ${colorBorderDividerDefault}`,
       padding: '0.5em',
       textAlign: 'left',
-      backgroundColor: '#f2f2f2',
+      backgroundColor: colorBackgroundCellShaded,
       fontWeight: 'bold',
     }}
   >
@@ -196,7 +206,7 @@ const ThComponent = ({ children }: ChildrenProps): React.JSX.Element => (
 const TdComponent = ({ children }: ChildrenProps): React.JSX.Element => (
   <td
     style={{
-      border: '1px solid #ddd',
+      border: `1px solid ${colorBorderDividerDefault}`,
       padding: '0.5em',
       textAlign: 'left',
     }}
@@ -214,7 +224,7 @@ const LinkComponent = ({ children, href = '#' }: LinkComponentProps): React.JSX.
   <a
     href={href}
     style={{
-      color: '#0073bb',
+      color: colorTextLinkDefault,
       textDecoration: 'none',
     }}
     onMouseEnter={(e) => {

@@ -12,10 +12,10 @@
 import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import type { ReviewItem, ReviewReason, TestSetTask } from '../../graphql/generated/operation-types';
-import { documentEditHref, testSetAnnotateHref } from '../../routes/constants';
+import { caseItemPath, documentEditHref, testSetAnnotateHref, withEditOrigin } from '../../routes/constants';
 import type { EditOrigin } from '../../routes/constants';
 import { QueueItemState, reviewItemStateView } from '../common/review-status';
-import { documentName, reasonText } from './review-api';
+import { documentName, isCaseItem, itemName, reasonText } from './review-api';
 import { productionWorkItemId, testSetWorkItemId } from './work-item-ids';
 import { policyFailureTotal } from './RoutedBy';
 import type { RoutedByLike } from './RoutedBy';
@@ -34,6 +34,8 @@ export interface WorkItem {
   source: WorkSource;
   objectKey: string;
   name: string;
+  /** Production: the title of the workflow case whose step read the document, shown under its name. */
+  caseTitle?: string | null;
   /** Production: the queue id. Test set: the test set id. */
   queue: string;
   /** Production: the queue's name, when the API reports one. Shown instead of the id. */
@@ -159,14 +161,19 @@ export const workItemView = (item: WorkItem, intl: IntlShape): WorkItemView => {
   };
 };
 
-/** One production review item, as a row whose link opens the edit page with its origin. */
+/**
+ * One production review item, as a row whose link opens the edit page with its origin. A
+ * case item is named by its case's title, gives its case's reason and opens the case page;
+ * a document a workflow case read keeps that case's title under its name.
+ */
 export const fromReviewItem =
   (from: EditOrigin) =>
   (item: ReviewItem): WorkItem => ({
     id: productionWorkItemId(item.objectKey),
     source: 'production',
     objectKey: item.objectKey,
-    name: documentName(item.objectKey),
+    name: itemName(item),
+    caseTitle: item.caseTitle || null,
     queue: item.queue,
     queueName: item.queueName || null,
     escalated: item.escalated,
@@ -177,16 +184,26 @@ export const fromReviewItem =
     routedBy: item.routedBy
       ? { ruleId: item.routedBy.ruleId, ruleLabel: item.routedBy.ruleLabel, fallbackReason: item.routedBy.fallbackReason }
       : null,
-    routingReason: item.routedBy?.reason?.trim() || null,
+    routingReason: (item.case?.reason ?? item.routedBy?.reason)?.trim() || null,
     policyFailureCount: policyFailureTotal(item.routedBy),
     // The backend state for an item held by its Annotator is CLAIMED; the UI says Assigned.
     state: item.state === QueueItemState.CLAIMED ? ASSIGNED_STATE : item.state,
     assignedTo: item.ownerEmail ?? null,
     assignedToYou: item.isMine,
     assignedToMe: item.isMine && item.state === QueueItemState.CLAIMED,
-    href: documentEditHref(item.objectKey, { from }),
+    href: isCaseItem(item) ? `#${withEditOrigin(caseItemPath(item.objectKey), from)}` : documentEditHref(item.objectKey, { from }),
     reviewItem: item,
   });
+
+/** What a list of rows holds: documents (or nothing), workflow cases, or both. */
+export type WorkItemKinds = 'documents' | 'cases' | 'both';
+
+/** What `items` hold, so a list can be named for it ("Documents", "Cases"). */
+export const workItemKinds = (items: readonly WorkItem[]): WorkItemKinds => {
+  const cases = items.filter((item) => isCaseItem(item.reviewItem)).length;
+  if (cases === 0) return 'documents';
+  return cases === items.length ? 'cases' : 'both';
+};
 
 /** One of the caller's assigned Test Studio documents (listMyTestSetTasks). */
 export const fromTestSetTask = (task: TestSetTask): WorkItem => ({

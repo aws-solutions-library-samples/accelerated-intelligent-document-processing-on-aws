@@ -1,10 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""BDA mode's page images must keep filled-in form values (#240, #1780).
+"""Blueprint mode's page images must keep filled-in form values (#240, #1780).
 
 ``create_pdf_page_images`` in the BDA results processor renders the page images
-the Visual Editor shows in BDA mode, separately from the OCR service. It is run
+the Visual Editor shows in Blueprint mode, separately from the OCR service. It is run
 here with real pypdfium2 over one synthetic PDF per storage shape, with only S3
 replaced, and the uploaded JPEG is checked for the blue value pixels. The
 fixtures and the pixel counters are the ones the library's OCR rendering tests

@@ -1,0 +1,94 @@
+{
+  "description" : "Claim B on Complete: (640 - 100) x 90% = 486.00",
+  "request" : {
+    "action" : "evaluate",
+    "modelFiles" : [ "payable.dmn" ],
+    "decisions" : [ "Payable amount" ],
+    "context" : {
+      "Billed amount" : 640,
+      "Deductible remaining" : 100,
+      "Reimbursement rate" : 90,
+      "Limit remaining" : 15000
+    }
+  },
+  "response" : {
+    "ok" : true,
+    "model" : {
+      "name" : "payable",
+      "namespace" : "urn:idp:workflows:test:payable"
+    },
+    "decisions" : [ {
+      "id" : "coverage",
+      "name" : "Coverage",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    }, {
+      "id" : "reimbursed",
+      "name" : "Reimbursed",
+      "status" : "SUCCEEDED",
+      "result" : 486
+    }, {
+      "id" : "ded_applied",
+      "name" : "Deductible applied",
+      "status" : "SUCCEEDED",
+      "result" : 100
+    }, {
+      "id" : "after_ded",
+      "name" : "After deductible",
+      "status" : "SUCCEEDED",
+      "result" : 540
+    }, {
+      "id" : "days_since",
+      "name" : "Days since service",
+      "status" : "NOT_EVALUATED",
+      "result" : null
+    }, {
+      "id" : "payable_amount",
+      "name" : "Payable amount",
+      "status" : "SUCCEEDED",
+      "result" : 486
+    } ],
+    "trace" : [ {
+      "kind" : "decision",
+      "id" : "ded_applied",
+      "name" : "Deductible applied",
+      "inputs" : {
+        "Billed amount" : 640,
+        "Deductible remaining" : 100
+      },
+      "status" : "SUCCEEDED",
+      "result" : 100
+    }, {
+      "kind" : "decision",
+      "id" : "after_ded",
+      "name" : "After deductible",
+      "inputs" : {
+        "Billed amount" : 640,
+        "Deductible applied" : 100
+      },
+      "status" : "SUCCEEDED",
+      "result" : 540
+    }, {
+      "kind" : "decision",
+      "id" : "reimbursed",
+      "name" : "Reimbursed",
+      "inputs" : {
+        "After deductible" : 540,
+        "Reimbursement rate" : 90
+      },
+      "status" : "SUCCEEDED",
+      "result" : 486
+    }, {
+      "kind" : "decision",
+      "id" : "payable_amount",
+      "name" : "Payable amount",
+      "inputs" : {
+        "Reimbursed" : 486,
+        "Limit remaining" : 15000
+      },
+      "status" : "SUCCEEDED",
+      "result" : 486
+    } ],
+    "messages" : [ ]
+  }
+}

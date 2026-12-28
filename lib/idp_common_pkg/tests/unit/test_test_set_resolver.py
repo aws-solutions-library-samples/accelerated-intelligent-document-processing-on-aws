@@ -1,3 +1,5 @@
+import copy
+import functools
 import importlib.util
 import json
 import os
@@ -388,14 +390,36 @@ class _MultiPatch:
         return False
 
 
+# The resolver's time budgets as a test on the moto fixture sees them: far more than
+# any runner needs, and finite. They keep the real budgets' order (the queue's
+# harvest share under half the sampling budget, and under a progress poll's
+# harvest), so a test that tells one budget from another still can.
+_FIXTURE_TIME_BUDGETS = {
+    "QUEUE_HARVEST_TIME_BUDGET_SECONDS": 300,
+    "SAMPLING_TIME_BUDGET_SECONDS": 600,
+    "HARVEST_TIME_BUDGET_SECONDS": 1200,
+}
+
+
 @pytest.fixture
-def labeling_env():
+def labeling_env(monkeypatch):
     """Real (moto) DynamoDB + S3 for the draft-labeling primitive.
 
     The harvester's whole job is moving JSON between real S3 keys and deciding
     what to overwrite, so mocked S3 clients would assert on call shapes instead
     of the actual outcome. Yields (table, s3_client).
+
+    The resolver's time budgets are held out of the way. Each is checked against the
+    real clock before every read it bounds, so on a starved runner the moto reads
+    alone outlasted the real values: the estimate sampled one document where the
+    test seeded four, and a progress poll's harvest labeled nothing and left the job
+    RUNNING (#2976). How much a budget lets through is the deadline tests' subject,
+    and each of those sets the budget or drives the clock itself. Set through the
+    test's own ``monkeypatch``, so a test that sets one again is undone in order and
+    the real values are restored afterwards whichever fixture tears down first.
     """
+    for name, seconds in _FIXTURE_TIME_BUDGETS.items():
+        monkeypatch.setattr(test_set_index, name, seconds)
     region_env = {
         "AWS_DEFAULT_REGION": "us-east-1",
         "AWS_REGION": "us-east-1",
@@ -3611,22 +3635,33 @@ class TestTestSetResolver:
         for doc in page["documents"]:
             assert doc["minConfidence"] == pytest.approx(0.1), doc["objectKey"]
 
-    def test_sampling_budget_expires_inside_the_dispatcher_bound(self):
-        """The budget has to run out while the dispatcher is still waiting.
+    def test_every_resolver_budget_expires_inside_the_dispatcher_bound(self):
+        """Every time budget a resolver spends has to run out while the dispatcher
+        is still waiting.
 
-        The dispatcher stops waiting for this resolver at
-        ``_RESOLVER_READ_TIMEOUT_SECONDS`` and answers 504. A 25s budget against its
-        20s made every sample that used its budget a 504 however narrow it became
-        (#1473). What remains of the 20s pays for a cold start (up to ~1.7s
-        measured), the reads before and after sampling, and the section reads still
-        in flight when the budget runs out.
+        The dispatcher stops waiting for a resolver at
+        ``_RESOLVER_READ_TIMEOUT_SECONDS`` and answers 504. A 25s sampling budget
+        against its 20s made every sample that used its budget a 504 however narrow
+        it became (#1473), and the labeling-job progress poll's 20s harvest budget
+        did the same to a poll that used all of it. What remains of the 20s pays
+        for a cold start (up to ~1.7s measured), the reads before and after the
+        budgeted work, and the read still in flight when the budget runs out.
 
-        The annotation queue's label-job harvest is spent from the same budget, so
-        its share has to leave the queue's own reads the larger part of it.
+        Every module-level ``*_BUDGET_SECONDS`` constant under
+        ``nested/api-resolvers/src/lambda`` is checked, read from source, so a new
+        budget is held to the same bound without being listed here. Each of those
+        functions is reached through the dispatcher. Co-located test modules are
+        skipped, and a budget local to one function (``_OVERALL_BUDGET_SECONDS`` in
+        the test-results resolver's comparison) is outside this scan on purpose: it
+        carries its own reasoning beside it.
+
+        The annotation queue's label-job harvest is spent from the sampling budget,
+        so its share has to leave the queue's own reads the larger part of it.
         """
-        dispatcher = pathlib.Path(__file__).resolve().parents[4] / (
-            "nested/api-resolvers/src/lambda/http_api_dispatcher/index.py"
+        lambdas = pathlib.Path(__file__).resolve().parents[4] / (
+            "nested/api-resolvers/src/lambda"
         )
+        dispatcher = lambdas / "http_api_dispatcher/index.py"
         assert dispatcher.exists(), f"dispatcher source not at {dispatcher}"
         match = re.search(
             r"^_RESOLVER_READ_TIMEOUT_SECONDS = (\d+)$",
@@ -3635,10 +3670,50 @@ class TestTestSetResolver:
         )
         assert match, "dispatcher read timeout not found"
         read_timeout = int(match.group(1))
-        headroom = read_timeout - test_set_index.SAMPLING_TIME_BUDGET_SECONDS
-        assert headroom >= 5, (
-            f"sampling budget leaves {headroom}s of the dispatcher's {read_timeout}s"
+
+        budgets = {}
+        sources = [
+            path
+            for path in sorted(lambdas.glob("*/*.py"))
+            if not path.name.startswith("test_") and path.name != "conftest.py"
+        ]
+        declared = set()
+        for source in sources:
+            text = source.read_text(encoding="utf-8")
+            declared.update(
+                f"{source.parent.name}.{name}"
+                for name in re.findall(
+                    r"^(_?[A-Z][A-Z0-9_]*_BUDGET_SECONDS)\s*[:=]", text, re.MULTILINE
+                )
+            )
+            for name, value in re.findall(
+                r"^(_?[A-Z][A-Z0-9_]*_BUDGET_SECONDS)\s*=\s*(\d+(?:\.\d+)?)\s*(?:#.*)?$",
+                text,
+                re.MULTILINE,
+            ):
+                budgets[f"{source.parent.name}.{name}"] = float(value)
+        # A budget assigned anything but a number literal cannot be read here, and
+        # would otherwise be skipped while this passed.
+        assert declared == set(budgets), (
+            f"budgets this scan cannot read: {sorted(declared - set(budgets))}"
         )
+        # Non-vacuous: the budgets this test exists for are among those found.
+        for expected in (
+            "test_set_resolver.SAMPLING_TIME_BUDGET_SECONDS",
+            "test_set_resolver.HARVEST_TIME_BUDGET_SECONDS",
+            "test_set_resolver.QUEUE_HARVEST_TIME_BUDGET_SECONDS",
+        ):
+            assert expected in budgets, (expected, sorted(budgets))
+        assert budgets["test_set_resolver.HARVEST_TIME_BUDGET_SECONDS"] == (
+            test_set_index.HARVEST_TIME_BUDGET_SECONDS
+        ), "the source scan read a different value from the one the module holds"
+        short = {
+            name: f"{read_timeout - value:g}s of the dispatcher's {read_timeout}s"
+            for name, value in budgets.items()
+            if read_timeout - value < 5
+        }
+        assert not short, f"budgets leaving under 5s of headroom: {short}"
+
         harvest = test_set_index.QUEUE_HARVEST_TIME_BUDGET_SECONDS
         assert harvest <= test_set_index.SAMPLING_TIME_BUDGET_SECONDS / 2, (
             f"the queue's {harvest}s harvest share leaves its reads less than half "
@@ -5149,6 +5224,38 @@ class TestTestSetResolver:
 
         test_set_index.publish_test_set_version({"input": {"testSetId": "ts1"}})
 
+        [version] = test_set_index.get_test_set_versions({"testSetId": "ts1"})
+        assert version["snapshotObjectCount"] == 0
+        assert version["hasStoredLabels"] is False
+
+    def test_opening_a_draft_does_not_fill_a_version_published_with_no_labels(
+        self, labeling_env
+    ):
+        """A count of 0 is what publishing froze, not a version that predates snapshots.
+
+        A version published while the set held no labels has no stored labels, and a
+        run pinned to it falls back to the set's current labels with the picker saying
+        so. Opening an annotation draft after labels were written must leave it that
+        way; filling the empty prefix then would freeze labels written after the
+        version was published.
+        """
+        table, s3 = labeling_env
+        _seed_test_set(table, "ts1", fileCount=1)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/a.pdf", Body=b"x")
+        test_set_index.publish_test_set_version({"input": {"testSetId": "ts1"}})
+
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps({"inference_result": {"total": "written-later"}}).encode(),
+        )
+        result = test_set_index.open_test_set_annotation_draft(
+            {"input": {"testSetId": "ts1"}}
+        )
+
+        assert (result["baseVersion"], result["draftVersion"]) == (1, 2)
+        assert result["snapshotObjectCount"] == 0
+        assert self._baseline_keys(s3, "ts1/versions/1/baseline/") == []
         [version] = test_set_index.get_test_set_versions({"testSetId": "ts1"})
         assert version["snapshotObjectCount"] == 0
         assert version["hasStoredLabels"] is False
@@ -9815,7 +9922,17 @@ class TestMembershipEditing:
 
 
 def _tracking_table_definition():
-    """The parent template's TrackingTable keys and indexes, as create_table takes them."""
+    """The parent template's TrackingTable keys and indexes, as create_table takes them.
+
+    A copy of one parse per process: parsing ``template.yaml`` was most of the
+    cost of each test that builds the table, and create_table must not share
+    nested lists between tests.
+    """
+    return copy.deepcopy(_parsed_tracking_table_definition())
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_tracking_table_definition():
     template = load_cfn_yaml(
         pathlib.Path(__file__).resolve().parents[4] / "template.yaml"
     )
@@ -11843,7 +11960,7 @@ def _caller(email, *groups):
 
 @pytest.mark.unit
 class TestTestSetQueueClaims:
-    """My Work › Queues for Test Studio: listing, claiming and skipping."""
+    """Home › Queues for Test Studio: listing, claiming and skipping."""
 
     def test_an_annotator_lists_only_the_sets_that_list_them(self, queue_claim_env):
         ids = [
@@ -13460,7 +13577,13 @@ class TestRegroupWhileALabelingJobRuns:
             },
         )
 
-        written = self._regroup()
+        # The check harvests within QUEUE_HARVEST_TIME_BUDGET_SECONDS of real time.
+        # This test is about the harvest having finished, not about the budget, so
+        # lift it: on a slow runner the moto-backed pass can exceed 4s, stop early,
+        # and leave the job looking in flight, which is a refusal this test does not
+        # mean to measure.
+        with patch.object(test_set_index, "QUEUE_HARVEST_TIME_BUDGET_SECONDS", 3600):
+            written = self._regroup()
 
         assert [s["sectionId"] for s in written["sections"]] == ["1", "2"]
         job = table.get_item(
@@ -15276,3 +15399,748 @@ class TestReviewEffortSizing:
                     "fileCount": count,
                 }
             )
+
+
+class TestTestSetNameValidation:
+    @pytest.mark.parametrize("name", ["my set", "set-1", "Set_2", "a" * 50])
+    def test_an_ordinary_name_is_accepted(self, name):
+        assert test_set_index.validate_test_set_name(name) is True
+
+    @pytest.mark.parametrize(
+        "name",
+        ["set\n", "a\tb", "a b", "a\nb", "a" * 51, "", "a/b"],
+        ids=[
+            "trailing-newline",
+            "tab",
+            "nbsp",
+            "newline",
+            "too-long",
+            "empty",
+            "slash",
+        ],
+    )
+    def test_a_name_outside_the_documented_characters_is_refused(self, name):
+        assert not test_set_index.validate_test_set_name(name)
+
+
+_RUNNER_ENV = {
+    "CONFIG_TABLE": "config",
+    "FILE_COPY_QUEUE_URL": "https://sqs.us-east-1.amazonaws.com/123456789012/q",
+}
+
+
+def _load_test_runner():
+    """The deployed test runner, so the resolver's payload is checked by its reader."""
+    with patch.dict(os.environ, _RUNNER_ENV):
+        runner_spec = importlib.util.spec_from_file_location(
+            "test_runner_for_draft_scope",
+            os.path.join(
+                os.path.dirname(__file__),
+                "../../../../nested/api-resolvers/src/lambda/test_runner/index.py",
+            ),
+        )
+        assert runner_spec is not None and runner_spec.loader is not None
+        runner = importlib.util.module_from_spec(runner_spec)
+        runner_spec.loader.exec_module(runner)
+    runner.sqs = MagicMock()
+    runner.dynamodb = MagicMock()
+    runner._get_test_set = MagicMock(
+        return_value={"name": "ts1", "fileCount": 1, "latestVersion": 0}
+    )
+    runner._active_config_version = MagicMock(return_value="p-b")
+    runner._require_profile = MagicMock()
+    runner._capture_config = MagicMock(return_value={"Config": {"notes": "x"}})
+    runner._published_revision = MagicMock(return_value=1)
+    runner._store_test_run_metadata = MagicMock()
+    return runner
+
+
+class TestDraftRunsAreHeldToTheCallersProfileScope:
+    """A draft-label or re-extract run with no profile named runs the ACTIVE profile.
+
+    The resolver checks a profile the caller names; only the runner resolves the
+    active one, so the caller's scope travels to it in ``onBehalfOf`` and is checked
+    there, as ``startTestRun`` checks it. The set's own profile stays exempt, as the
+    resolver serves it unchecked. The resolver's payload is handed to the real
+    runner, so both halves of the contract are exercised together.
+    """
+
+    @staticmethod
+    def _event(field, input_data, groups=("Author",)):
+        return {
+            "info": {"fieldName": field},
+            "arguments": {"input": input_data},
+            "identity": {
+                "claims": {
+                    "cognito:groups": list(groups),
+                    "email": "author@example.com",
+                    "sub": "sub-1",
+                }
+            },
+        }
+
+    def _run(self, event, scope=("p-a",), lookup=None):
+        runner = _load_test_runner()
+        lookup = lookup or MagicMock(return_value=list(scope))
+        runner.resolve_allowed_config_versions = lookup
+
+        def invoke(**kwargs):
+            # As Lambda reports it: an unhandled exception becomes a FunctionError
+            # response naming the exception type, not an exception in the caller.
+            try:
+                out = runner.handler(json.loads(kwargs["Payload"]), None)
+            except Exception as e:  # noqa: BLE001 - re-shaped as Lambda does
+                body = {"errorType": type(e).__name__, "errorMessage": str(e)}
+                return {
+                    "FunctionError": "Unhandled",
+                    "Payload": Mock(read=lambda: json.dumps(body).encode()),
+                }
+            return {"Payload": Mock(read=lambda: json.dumps(out).encode())}
+
+        lambda_client = MagicMock()
+        lambda_client.invoke.side_effect = invoke
+        with (
+            patch.dict(os.environ, _RUNNER_ENV),
+            patch.object(test_set_index, "resolve_allowed_config_versions", lookup),
+            patch.object(test_set_index.boto3, "client", return_value=lambda_client),
+        ):
+            result = test_set_index.handler(event, None)
+        return result, runner, lambda_client
+
+    @staticmethod
+    def _seed(table, s3, **meta):
+        _seed_test_set(table, "ts1", fileCount=1, **meta)
+        s3.put_object(Bucket="test-set-bucket", Key="ts1/input/a.pdf", Body=b"x")
+
+    @staticmethod
+    def _no_job(table):
+        items = table.query(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :sk)",
+            ExpressionAttributeValues={":pk": "testset#ts1", ":sk": "labeljob#"},
+        )["Items"]
+        assert items == []
+
+    def test_draft_labels_with_no_profile_named_are_refused_the_active_profile(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        with pytest.raises(
+            test_set_index.ResourceAccessDenied, match="'p-b' is not in your allowed"
+        ):
+            self._run(self._event("generateDraftLabels", {"testSetId": "ts1"}))
+        self._no_job(table)
+
+    def test_a_reextract_with_no_profile_named_is_refused_the_active_profile(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                {"labelSource": "draft-machine", "inference_result": {"f": 1}}
+            ).encode(),
+        )
+        with pytest.raises(
+            test_set_index.ResourceAccessDenied, match="'p-b' is not in your allowed"
+        ):
+            self._run(
+                self._event(
+                    "reextractTestSetDocument",
+                    {"testSetId": "ts1", "objectKey": "a.pdf"},
+                )
+            )
+        self._no_job(table)
+
+    def test_the_sets_own_profile_is_allowed_when_none_is_named(self, labeling_env):
+        table, s3 = labeling_env
+        self._seed(table, s3, configVersion="p-b")
+        result, runner, lambda_client = self._run(
+            self._event("generateDraftLabels", {"testSetId": "ts1"})
+        )
+        runner._store_test_run_metadata.assert_called()
+        payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
+        assert payload["onBehalfOf"]["exemptProfile"] == "p-b"
+        assert "identity" not in payload
+        assert result["status"] == "RUNNING"
+
+    def test_an_in_scope_active_profile_is_allowed(self, labeling_env):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        _, runner, _ = self._run(
+            self._event("generateDraftLabels", {"testSetId": "ts1"}), scope=("p-*",)
+        )
+        runner._store_test_run_metadata.assert_called()
+
+    def test_an_admin_is_not_looked_up(self, labeling_env):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        lookup = MagicMock(side_effect=AssertionError("an Admin is not scope-checked"))
+        _, runner, lambda_client = self._run(
+            self._event("generateDraftLabels", {"testSetId": "ts1"}, groups=["Admin"]),
+            lookup=lookup,
+        )
+        runner._store_test_run_metadata.assert_called()
+        payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
+        assert payload["onBehalfOf"]["exemptProfile"] is None
+
+    def test_the_payload_carries_only_the_claims_the_scope_lookup_reads(
+        self, labeling_env
+    ):
+        table, s3 = labeling_env
+        self._seed(table, s3, configVersion="p-a")
+        event = self._event("generateDraftLabels", {"testSetId": "ts1"})
+        event["identity"]["claims"]["custom:extra"] = "not forwarded"
+        _, _, lambda_client = self._run(event, scope=("p-*",))
+        payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
+        assert payload["onBehalfOf"]["claims"] == {
+            "email": "author@example.com",
+            "sub": "sub-1",
+            "cognito:groups": ["Author"],
+        }
+
+    def test_a_direct_invocation_sends_no_caller_scope(self, labeling_env):
+        table, s3 = labeling_env
+        self._seed(table, s3)
+        lambda_client = MagicMock()
+        lambda_client.invoke.return_value = {
+            "Payload": Mock(read=lambda: b'{"testRunId": "ts1-run"}')
+        }
+        with patch.object(test_set_index.boto3, "client", return_value=lambda_client):
+            test_set_index.generate_draft_labels({"input": {"testSetId": "ts1"}})
+        payload = json.loads(lambda_client.invoke.call_args.kwargs["Payload"])
+        assert "onBehalfOf" not in payload
+
+
+# ------------------------------------------- structure edits in annotation (#1325)
+
+_INVOICE_CONFIG = {
+    "classes": [
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "Invoice",
+            "x-aws-idp-document-type": "Invoice",
+            "type": "object",
+            "properties": {
+                "InvoiceNumber": {
+                    "type": "string",
+                    "x-aws-idp-evaluation-method": "EXACT",
+                },
+                "DueDate": {"type": "string", "x-aws-idp-evaluation-method": "EXACT"},
+                "LineItems": {
+                    "type": "array",
+                    "x-aws-idp-evaluation-match-threshold": 0.5,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "Description": {
+                                "type": "string",
+                                "x-aws-idp-evaluation-method": "EXACT",
+                            },
+                            "Amount": {
+                                "type": "number",
+                                "x-aws-idp-evaluation-method": "NUMERIC_EXACT",
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    ]
+}
+_EXTRACTED = {
+    "InvoiceNumber": "INV-1",
+    "LineItems": [
+        {"Description": "Widget", "Amount": 5.0},
+        {"Description": "Bogus", "Amount": 0.0},
+    ],
+}
+# The annotator removed the bogus row, added the missed one and the missed due date.
+_ANNOTATED = {
+    "InvoiceNumber": "INV-1",
+    "DueDate": "2026-12-31",
+    "LineItems": [
+        {"Description": "Widget", "Amount": 5.0},
+        {"Description": "Gizmo", "Amount": 9.0},
+    ],
+}
+
+
+def _seed_invoice_label(s3):
+    s3.put_object(
+        Bucket="test-set-bucket",
+        Key="ts1/baseline/a.pdf/sections/1/result.json",
+        Body=json.dumps(
+            {
+                "document_class": {"type": "Invoice"},
+                "labelSource": "uploaded",
+                "inference_result": _EXTRACTED,
+            }
+        ).encode(),
+    )
+
+
+def _save_event(field, groups, email, data):
+    return {
+        "info": {"fieldName": field},
+        "arguments": {
+            "testSetId": "ts1",
+            "objectKey": "a.pdf",
+            "sectionId": "1",
+            "data": json.dumps(data),
+            **({"baseRevision": 0} if field.endswith("Draft") else {}),
+        },
+        "identity": {"claims": {"cognito:groups": list(groups), "email": email}},
+    }
+
+
+@pytest.mark.unit
+class TestAnnotationStructureEdits:
+    """Ground truth with list items added and removed and a missing field added
+    (#1325) is stored as sent by the draft and the reviewed save, recorded in the
+    label's edit trail, refused to the same callers as any other label write, and
+    evaluated row for row when a test run compares an extraction with it."""
+
+    def _annotated_label(self):
+        return {
+            "document_class": {"type": "Invoice"},
+            "labelSource": "uploaded",
+            "inference_result": _ANNOTATED,
+        }
+
+    def test_a_draft_keeps_the_added_and_removed_rows_and_the_added_field(
+        self, drafts_env
+    ):
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        test_set_index.handler(
+            _save_event(
+                "saveTestSetDocumentSectionDraft",
+                ["Annotator"],
+                "ann@example.com",
+                self._annotated_label(),
+            ),
+            None,
+        )
+        [key] = _draft_keys(s3)
+        draft = json.loads(
+            s3.get_object(Bucket="test-set-bucket", Key=key)["Body"].read()
+        )
+        assert draft["inference_result"] == _ANNOTATED
+
+    def test_the_reviewed_label_keeps_them_and_its_trail_names_who_changed_what(
+        self, drafts_env
+    ):
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        result = test_set_index.handler(
+            _save_event(
+                "saveTestSetDocumentSection",
+                ["Annotator"],
+                "ann@example.com",
+                self._annotated_label(),
+            ),
+            None,
+        )
+        assert result["reviewed"] is True
+        stored = _stored_label(s3)
+        assert stored["inference_result"] == _ANNOTATED
+        assert stored["labelSource"] == "reviewed-human"
+        entry = stored["_editHistory"][-1]
+        assert entry["editedByEmail"] == "ann@example.com"
+        diffs = entry["baselineEdits"]["diffs"]
+        assert diffs["DueDate"] == {"originalValue": None, "newValue": "2026-12-31"}
+        assert diffs["LineItems[1].Description"] == {
+            "originalValue": "Bogus",
+            "newValue": "Gizmo",
+        }
+
+    @pytest.mark.parametrize(
+        "field", ["saveTestSetDocumentSection", "saveTestSetDocumentSectionDraft"]
+    )
+    def test_an_annotator_outside_the_set_is_refused_and_nothing_is_written(
+        self, drafts_env, field
+    ):
+        from idp_common import testset_scope
+
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        testset_scope.clear_scope_cache()
+        with patch.object(testset_scope, "get_allowed_test_sets", return_value=["ts2"]):
+            with pytest.raises(testset_scope.TestSetAccessDenied):
+                test_set_index.handler(
+                    _save_event(
+                        field, ["Annotator"], "ann@example.com", self._annotated_label()
+                    ),
+                    None,
+                )
+        assert _stored_label(s3)["inference_result"] == _EXTRACTED
+        assert _draft_keys(s3) == []
+
+    @pytest.mark.parametrize(
+        "field", ["saveTestSetDocumentSection", "saveTestSetDocumentSectionDraft"]
+    )
+    def test_an_annotator_who_is_not_the_assignee_is_refused(self, drafts_env, field):
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        with pytest.raises(ValueError, match="assigned to ann@example.com"):
+            test_set_index.handler(
+                _save_event(
+                    field, ["Annotator"], "other@example.com", self._annotated_label()
+                ),
+                None,
+            )
+        assert _stored_label(s3)["inference_result"] == _EXTRACTED
+
+    def test_an_evaluation_against_the_saved_label_scores_the_added_row(
+        self, drafts_env
+    ):
+        """The round trip: the label as saved is the evaluation's expected result,
+        so the row the annotator added is counted as missed by an extraction that
+        lacks it, and matched by one that has it."""
+        from idp_common.evaluation.service import EvaluationService
+        from idp_common.models import Section
+
+        _table, s3, _store, _label = drafts_env
+        _seed_invoice_label(s3)
+        test_set_index.handler(
+            _save_event(
+                "saveTestSetDocumentSection",
+                ["Annotator"],
+                "ann@example.com",
+                self._annotated_label(),
+            ),
+            None,
+        )
+        expected = _stored_label(s3)["inference_result"]
+        svc = EvaluationService(
+            region="us-east-1", config=_INVOICE_CONFIG, max_workers=1
+        )
+        section = Section(section_id="1", classification="Invoice", page_ids=["1"])
+
+        missed = svc.evaluate_section(
+            section,
+            expected,
+            {"InvoiceNumber": "INV-1", "LineItems": [_EXTRACTED["LineItems"][0]]},
+        )
+        found = svc.evaluate_section(section, expected, dict(_ANNOTATED))
+
+        def row_keys(result, matched):
+            return {
+                d["expected_key"]
+                for a in result.attributes
+                if a.name == "LineItems"
+                for d in (a.field_comparison_details or [])
+                if bool(d.get("match")) is matched
+            }
+
+        assert missed.metrics["recall"] < 1.0
+        assert found.metrics["recall"] == pytest.approx(1.0)
+        assert any(k.startswith("LineItems[1]") for k in row_keys(found, True))
+
+
+_SCHEMA_CONFIG = {
+    "classes": [
+        {
+            "$id": "Invoice",
+            "type": "object",
+            "properties": {
+                "total": {"type": "string"},
+                "lines": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+            },
+            "required": ["total"],
+        }
+    ]
+}
+
+
+def _invoice(inference_result, **extra):
+    return {
+        "document_class": {"type": "Invoice"},
+        "inference_result": inference_result,
+        **extra,
+    }
+
+
+@pytest.mark.unit
+class TestLabelSchemaCheck:
+    """Saved labels are held to their class schema on the server (#2995).
+
+    The editor refuses a save whose labels newly break the class schema's list sizes
+    or required fields; the server did not check at all, so labels written by the
+    JSON Editor of another client, or through the API, were stored as sent.
+    """
+
+    @pytest.fixture
+    def schema_env(self, drafts_env, monkeypatch):
+        _table, s3, _store, _label = drafts_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(_invoice({"total": "1", "lines": [{}]})).encode(),
+        )
+        monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "config-table")
+        loads = []
+
+        def load(version):
+            loads.append(version)
+            return _SCHEMA_CONFIG
+
+        with (
+            patch.object(test_set_index, "_label_schema_config", side_effect=load),
+            patch.object(test_set_index, "_caller_config_scope", return_value=None),
+        ):
+            yield s3, loads
+
+    def test_a_draft_that_newly_breaks_the_schema_is_refused_and_not_written(
+        self, schema_env
+    ):
+        s3, _loads = schema_env
+        bad = json.dumps(_invoice({"lines": []}))
+        with pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA") as refused:
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert "lines needs at least 1 item" in str(refused.value)
+        assert "missing the required field total" in str(refused.value)
+        assert _draft_keys(s3) == []
+
+    def test_a_reviewed_save_that_newly_breaks_the_schema_is_refused(self, schema_env):
+        s3, _loads = schema_env
+        before = _stored_label(s3)
+        with pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"):
+            test_set_index.save_test_set_document_section(
+                {
+                    "testSetId": "ts1",
+                    "objectKey": "a.pdf",
+                    "sectionId": "1",
+                    "data": json.dumps(_invoice({"total": "2", "lines": []})),
+                },
+                _caller("ann@example.com", "Annotator"),
+            )
+        assert _stored_label(s3) == before
+
+    def test_problems_the_stored_label_already_had_do_not_block(self, schema_env):
+        s3, _loads = schema_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(_invoice({"lines": []})).encode(),
+        )
+        data = json.dumps(_invoice({"lines": [], "note": "fixed elsewhere"}))
+        assert test_set_index.handler(_draft_event(["Annotator"], data=data), None)
+        result = test_set_index.save_test_set_document_section(
+            {"testSetId": "ts1", "objectKey": "a.pdf", "sectionId": "1", "data": data},
+            _caller("ann@example.com", "Annotator"),
+        )
+        assert result["reviewed"] is True
+
+    def test_the_schema_comes_from_the_stored_stamp_then_the_declared_profile(
+        self, schema_env, drafts_env
+    ):
+        table, *_ = drafts_env
+        s3, loads = schema_env
+        good = _invoice({"total": "2", "lines": [{}]})
+        # A stamp on the labels sent is never read (review of #2995).
+        sent = json.dumps({**good, "metadata": {"config_version": "sent-stamp"}})
+        test_set_index.handler(_draft_event(["Annotator"], data=sent), None)
+        table.update_item(
+            Key={"PK": "testset#ts1", "SK": "metadata"},
+            UpdateExpression="SET configVersion = :v",
+            ExpressionAttributeValues={":v": "declared"},
+        )
+        test_set_index.handler(
+            _draft_event(["Annotator"], data=json.dumps(good), baseRevision=1), None
+        )
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                _invoice(
+                    {"total": "1", "lines": [{}]}, metadata={"config_version": "stored"}
+                )
+            ).encode(),
+        )
+        test_set_index.handler(
+            _draft_event(["Annotator"], data=json.dumps(good), baseRevision=2), None
+        )
+        assert loads == [None, "declared", "stored"]
+
+    def test_a_profile_outside_the_writers_scope_is_not_loaded(self, schema_env):
+        """The refusal names its fields, so it is not read for a writer outside it."""
+        s3, loads = schema_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                _invoice(
+                    {"total": "1", "lines": [{}]},
+                    metadata={"config_version": "other-tenant"},
+                )
+            ).encode(),
+        )
+        bad = json.dumps(_invoice({"lines": []}))
+        with patch.object(
+            test_set_index, "_caller_config_scope", return_value=["mine-*"]
+        ):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_a_scoped_writer_is_not_checked_against_the_active_profile(
+        self, schema_env
+    ):
+        _s3, loads = schema_env
+        bad = json.dumps(_invoice({"lines": []}))
+        with patch.object(
+            test_set_index, "_caller_config_scope", return_value=["mine-*"]
+        ):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_the_sets_declared_profile_is_checked_for_a_scoped_writer(
+        self, schema_env, drafts_env
+    ):
+        table, *_ = drafts_env
+        _s3, loads = schema_env
+        table.update_item(
+            Key={"PK": "testset#ts1", "SK": "metadata"},
+            UpdateExpression="SET configVersion = :v",
+            ExpressionAttributeValues={":v": "declared"},
+        )
+        bad = json.dumps(_invoice({"lines": []}))
+        with (
+            patch.object(
+                test_set_index, "_caller_config_scope", side_effect=AssertionError
+            ),
+            pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"),
+        ):
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == ["declared"]
+
+    def test_a_scope_that_cannot_be_resolved_skips_the_check(self, schema_env):
+        _s3, loads = schema_env
+        bad = json.dumps(_invoice({"lines": []}))
+        with patch.object(
+            test_set_index, "_caller_config_scope", side_effect=PermissionError("x")
+        ):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_an_unreadable_stored_label_skips_the_check(self, schema_env):
+        """Without the baseline no violation can be called new, so none is refused."""
+        _s3, loads = schema_env
+        bad = json.dumps(_invoice({"lines": []}))
+        labels = test_set_index._labels()
+        real = labels.read_label
+        calls = []
+
+        def first_read_fails(*args):
+            calls.append(args)
+            if len(calls) == 1:
+                raise RuntimeError("throttled")
+            return real(*args)
+
+        with patch.object(labels, "read_label", side_effect=first_read_fails):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_a_problem_the_current_draft_already_had_does_not_block_a_draft(
+        self, schema_env, drafts_env
+    ):
+        """The editor compares with what it loaded, which is the draft."""
+        _table, s3, store, _label = drafts_env
+        _s3, _loads = schema_env
+        key = "ts1/drafts/a.pdf/sections/1/000001-seed.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(_invoice({"total": "1", "lines": []})).encode(),
+        )
+        with patch.object(
+            test_set_index._labels(),
+            "drafts",
+            return_value=[
+                test_set_index.SectionDraft(
+                    section_id="1", revision=1, s3_key=key, updated_at="t"
+                )
+            ],
+        ):
+            data = json.dumps(_invoice({"total": "1", "lines": [], "note": "x"}))
+            with patch.object(test_set_index._labels(), "save_draft") as saved:
+                saved.return_value = test_set_index.SectionDraft(
+                    section_id="1", revision=2, s3_key=key, updated_at="t"
+                )
+                test_set_index.handler(
+                    _draft_event(["Annotator"], data=data, baseRevision=1), None
+                )
+            assert saved.called
+
+    def test_process_changes_accepts_what_the_draft_already_had(self, schema_env):
+        """Process Changes sends the draft, which is what the editor compared with."""
+        s3, _loads = schema_env
+        key = "ts1/drafts/a.pdf/sections/1/000001-seed.json"
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key=key,
+            Body=json.dumps(_invoice({"total": "1", "lines": []})).encode(),
+        )
+        draft = test_set_index.SectionDraft(
+            section_id="1", revision=1, s3_key=key, updated_at="t"
+        )
+        data = json.dumps(_invoice({"total": "2", "lines": []}))
+        with patch.object(test_set_index._labels(), "drafts", return_value=[draft]):
+            result = test_set_index.save_test_set_document_section(
+                {
+                    "testSetId": "ts1",
+                    "objectKey": "a.pdf",
+                    "sectionId": "1",
+                    "data": data,
+                },
+                _caller("ann@example.com", "Annotator"),
+            )
+        assert result["reviewed"] is True
+
+    def test_a_draft_labeled_sets_own_profile_is_checked_for_a_scoped_writer(
+        self, schema_env
+    ):
+        """The set's profile is recognised whichever tier records it, here the drafting run."""
+        s3, loads = schema_env
+        s3.put_object(
+            Bucket="test-set-bucket",
+            Key="ts1/baseline/a.pdf/sections/1/result.json",
+            Body=json.dumps(
+                _invoice(
+                    {"total": "1", "lines": [{}]},
+                    metadata={"config_version": "drafted"},
+                )
+            ).encode(),
+        )
+        bad = json.dumps(_invoice({"lines": []}))
+        with (
+            patch.object(
+                test_set_index,
+                "_resolve_set_config_version",
+                return_value=("drafted", "drafting-run"),
+            ),
+            patch.object(
+                test_set_index, "_caller_config_scope", return_value=["mine-*"]
+            ),
+            pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"),
+        ):
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == ["drafted"]
+
+    def test_nothing_is_checked_without_the_configuration_table(
+        self, schema_env, monkeypatch
+    ):
+        _s3, loads = schema_env
+        monkeypatch.delenv("CONFIGURATION_TABLE_NAME")
+        bad = json.dumps(_invoice({"lines": []}))
+        assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_a_malformed_section_id_reaches_the_write_unread(self, schema_env):
+        _s3, loads = schema_env
+        with pytest.raises(ValueError):
+            test_set_index.handler(_draft_event(["Admin"], sectionId="../1"), None)
+        assert loads == []

@@ -159,27 +159,24 @@ def _now() -> str:
 def field_diffs(previous: Optional[dict], saved: dict) -> dict:
     """Field path → ``{originalValue, newValue}`` for every value a review changed.
 
-    Uses the same flattening as the confidence curve, so "changed" means the same
-    thing to the audit trail and to the calibration signal.
+    :func:`idp_common.field_diff.diff_field_values` over the two labels'
+    ``inference_result``, the diff the production section edit history uses too:
+    paths are the confidence curve's, so "changed" names the same fields to the
+    audit trail and to the calibration signal, and list rows are matched by
+    content, so a row removed or added is **one** change at the row's path.
     """
     if not previous:
         return {}
     try:
-        from idp_common.evaluation.curve_store import flatten_values
+        from idp_common.field_diff import diff_field_values
 
-        before = flatten_values(previous.get("inference_result") or {})
-        after = flatten_values(saved.get("inference_result") or {})
+        return diff_field_values(
+            previous.get("inference_result") or {},
+            saved.get("inference_result") or {},
+        )
     except Exception as e:  # noqa: BLE001 — provenance must not fail the save
         logger.warning(f"Could not diff review changes: {e}")
         return {}
-
-    diffs = {}
-    for path in set(before) | set(after):
-        original = before.get(path)
-        new = after.get(path)
-        if original != new:
-            diffs[path] = {"originalValue": original, "newValue": new}
-    return diffs
 
 
 def append_edit_history(
@@ -189,7 +186,9 @@ def append_edit_history(
 
     The ground-truth editor reads provenance from the label JSON, so a review
     recorded only in DynamoDB would be invisible to it. The field-level diff is
-    taken against the label being replaced.
+    taken against the label being replaced. A confirmation (no field changed)
+    right after the same editor's confirmation from the same source is not
+    appended again, and the cap drops confirmations before changes.
     """
     entry: dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -211,8 +210,59 @@ def append_edit_history(
     # own list could truncate the trail, or replace it with entries naming other
     # people.
     stored = (previous or {}).get("_editHistory")
-    history = stored if isinstance(stored, list) else []
-    saved["_editHistory"] = [*history, entry][-MAX_EDIT_HISTORY_ENTRIES:]
+    history = list(stored) if isinstance(stored, list) else []
+    if not diffs and history and _repeats_confirmation(history[-1], entry):
+        # A confirmation straight after the same editor's confirmation from the
+        # same source adds nothing the trail does not already say.
+        saved["_editHistory"] = history[-MAX_EDIT_HISTORY_ENTRIES:]
+        return
+    saved["_editHistory"] = _capped([*history, entry])
+
+
+def _records_change(entry: Any) -> bool:
+    """Whether a trail entry records a changed value (not a confirmation)."""
+    if not isinstance(entry, dict):
+        return False
+    for side_name in ("baselineEdits", "predictionEdits"):
+        side = entry.get(side_name)
+        if isinstance(side, dict) and (
+            side.get("changeCount")
+            or side.get("diffs")
+            or side.get("changedFields")
+            or side.get("otherChangedKeys")
+        ):
+            return True
+    return False
+
+
+def _repeats_confirmation(last: Any, entry: dict[str, Any]) -> bool:
+    """Whether ``last`` is a confirmation by the same editor from the same source."""
+    return (
+        isinstance(last, dict)
+        and not _records_change(last)
+        and all(
+            last.get(name) == entry.get(name)
+            for name in ("editedBy", "editedByEmail", "source")
+        )
+    )
+
+
+def _capped(history: list[Any]) -> list[Any]:
+    """``history`` within :data:`MAX_EDIT_HISTORY_ENTRIES`. Past the cap the oldest
+    confirmations go first, so confirmations cannot push an entry that records a
+    change out of the trail; only when every older entry records a change are the
+    oldest of those dropped. The newest entry is always kept."""
+    excess = len(history) - MAX_EDIT_HISTORY_ENTRIES
+    if excess <= 0:
+        return history
+    kept: list[Any] = []
+    for index, entry in enumerate(history):
+        newest = index == len(history) - 1
+        if excess > 0 and not newest and not _records_change(entry):
+            excess -= 1
+            continue
+        kept.append(entry)
+    return kept[-MAX_EDIT_HISTORY_ENTRIES:]
 
 
 def drafts_from_item(item: Optional[dict]) -> list[SectionDraft]:

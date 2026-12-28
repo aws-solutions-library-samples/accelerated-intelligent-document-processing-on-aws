@@ -10,7 +10,7 @@
  */
 
 import React, { useRef, useState } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type MessageTag } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Alert,
   Box,
@@ -57,7 +57,11 @@ const client = generateClient();
 
 type LinkTag = { readonly link: MessageTag };
 
-const messages = defineMessages<{ noConfigurationWithQuickStart: LinkTag; noConfiguration: LinkTag }>({
+const messages = defineMessages<{
+  noConfigurationWithQuickStart: LinkTag;
+  noConfiguration: LinkTag;
+  generateWritersOnly: NoMessageValues;
+}>({
   noConfigurationWithQuickStart: {
     id: 'testStudio.createTestSetWizard.noConfigurationWithQuickStart',
     defaultMessage:
@@ -70,6 +74,12 @@ const messages = defineMessages<{ noConfigurationWithQuickStart: LinkTag; noConf
     defaultMessage: 'No configuration yet? <link>Discovery</link> infers classes and fields from example documents.',
     description:
       'Hint under the configuration prerequisite of the create-test-set wizard, shown to a user who is not offered Quick Start. <link> wraps a link to the Discovery page.',
+  },
+  generateWritersOnly: {
+    id: 'testStudio.createTestSetWizard.generateWritersOnly',
+    defaultMessage: 'Generating synthetic documents is available to Admins and Authors.',
+    description:
+      'Note under the source choices of the create-test-set wizard, shown when the Test Set Generator is installed but the user is not an Admin or Author, so the generate choice is not offered.',
   },
 });
 
@@ -148,7 +158,7 @@ const CreateTestSetWizard = ({
   const isGenerate = source === 'generate';
   const isEmpty = source === 'empty';
   // Matching a pattern searches a whole bucket, so that source is Admin-only.
-  const { isAdmin } = useUserRole();
+  const { isAdmin, canWrite } = useUserRole();
   const quickStartAvailable = useQuickStartAvailable();
 
   // Shared with the standalone deep-link modal so the two entry points cannot
@@ -422,7 +432,7 @@ const CreateTestSetWizard = ({
             setError('');
           }}
           items={CREATE_SOURCES.filter(
-            (s) => (s.value !== 'generate' || generatorAvailable) && (s.value !== 'existing-files' || isAdmin),
+            (s) => (s.value !== 'generate' || (generatorAvailable && canWrite)) && (s.value !== 'existing-files' || isAdmin),
           ).map((s) => ({
             value: s.value,
             label: s.label,
@@ -438,6 +448,11 @@ const CreateTestSetWizard = ({
       {!isAdmin && (
         <Box fontSize="body-s" color="text-body-secondary">
           Importing by file pattern from a bucket is available to administrators.
+        </Box>
+      )}
+      {generatorAvailable && !canWrite && (
+        <Box fontSize="body-s" color="text-body-secondary">
+          <FormattedMessage {...messages.generateWritersOnly} />
         </Box>
       )}
     </SpaceBetween>

@@ -21,9 +21,8 @@ import pytest
 _LAMBDA = Path(__file__).resolve().parents[1] / "lambdas" / "activate" / "index.py"
 
 
-@pytest.fixture
-def mod(monkeypatch):
-    """Load the lambda fresh with a known environment."""
+def _load(monkeypatch, log_level):
+    """Load the lambda fresh with a known environment and LOG_LEVEL."""
     monkeypatch.setenv(
         "PRODUCT_REGISTRY_JSON",
         json.dumps(
@@ -37,7 +36,7 @@ def mod(monkeypatch):
     monkeypatch.setenv("TOKEN_TTL_SECONDS", "3600")
     monkeypatch.setenv("ALLOWED_ACCOUNTS", "")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
-    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("LOG_LEVEL", log_level)
 
     spec = importlib.util.spec_from_file_location("seller_activate", _LAMBDA)
     assert spec and spec.loader
@@ -47,6 +46,30 @@ def mod(monkeypatch):
     # Never touch real KMS.
     monkeypatch.setattr(module, "_kms", lambda: _FakeKms(), raising=True)
     return module
+
+
+@pytest.fixture
+def mod(monkeypatch):
+    return _load(monkeypatch, "DEBUG")
+
+
+@pytest.fixture
+def mod_at_default_level(monkeypatch):
+    """The lambda as the template deploys it: LogLevel defaults to WARN.
+
+    The module sets the ROOT logger's level at import, so restore it afterwards
+    rather than leaking WARN into every test that runs later.
+    """
+    import logging as _logging
+
+    root = _logging.getLogger()
+    previous = root.level
+    try:
+        module = _load(monkeypatch, "WARN")
+        assert root.level == _logging.WARNING
+        yield module
+    finally:
+        root.setLevel(previous)
 
 
 class _FakeKms:
@@ -219,6 +242,31 @@ def test_allow_listed_account_bypasses_the_check(mod, monkeypatch):
     monkeypatch.setattr(mod, "_ALLOWED_ACCOUNTS", {"333333333333"})
     resp = mod.handler(_event(account_id="333333333333"), None)
     assert resp["statusCode"] == 200
+
+
+def test_allow_listed_activation_is_logged_at_the_default_log_level(
+    mod_at_default_level, monkeypatch, caplog
+):
+    """The allow-list issues a full paid token with no agreement, so the line
+    saying so must survive the template's default WARN level.
+
+    caplog is deliberately NOT lowered with at_level: the module's own WARN
+    setting on the root logger is the filter under test.
+    """
+    import logging as _logging
+
+    mod = mod_at_default_level
+    monkeypatch.setattr(mod, "_ALLOWED_ACCOUNTS", {"333333333333"})
+    resp = mod.handler(_event(account_id="333333333333"), None)
+    assert resp["statusCode"] == 200
+
+    allow_list_records = [
+        r
+        for r in caplog.records
+        if "ALLOWED_ACCOUNTS" in r.getMessage() and "333333333333" in r.getMessage()
+    ]
+    assert len(allow_list_records) == 1
+    assert allow_list_records[0].levelno == _logging.WARNING
 
 
 def test_missing_signing_key_is_500_not_an_unsigned_token(mod, monkeypatch):
@@ -394,21 +442,20 @@ def test_detail_and_arn_are_truncated(mod, monkeypatch):
     assert len(vals[":arn"]) <= 512
 
 
-def test_activation_metric_is_valid_emf(mod, monkeypatch, caplog):
-    import logging as _logging
-
-    with caplog.at_level(_logging.INFO):
-        mod._emit_activation_metric("prod-paid", "refused")
-
+def _emf_records(text):
     records = []
-    for message in caplog.messages:
+    for line in text.splitlines():
         try:
-            parsed = json.loads(message)
+            parsed = json.loads(line)
         except (ValueError, TypeError):
             continue
         if isinstance(parsed, dict) and "_aws" in parsed:
             records.append(parsed)
+    return records
 
+
+def _assert_one_valid_emf_record(text, *, product_id, outcome):
+    records = _emf_records(text)
     assert len(records) == 1
     payload = records[0]
     assert isinstance(payload["_aws"]["Timestamp"], int)
@@ -417,13 +464,48 @@ def test_activation_metric_is_valid_emf(mod, monkeypatch, caplog):
     for dimension_set in directive["Dimensions"]:
         for dim in dimension_set:
             assert dim in payload, f"dimension {dim} missing from EMF payload"
-    assert payload["Outcome"] == "refused"
-    assert payload["ProductId"] == "prod-paid"
+    assert payload["Outcome"] == outcome
+    assert payload["ProductId"] == product_id
+
+
+def test_activation_metric_is_valid_emf(mod, capsys):
+    mod._emit_activation_metric("prod-paid", "refused")
+    _assert_one_valid_emf_record(
+        capsys.readouterr().out, product_id="prod-paid", outcome="refused"
+    )
+
+
+def test_activation_metric_is_emitted_at_the_default_log_level(
+    mod_at_default_level, capsys
+):
+    """The template defaults LogLevel to WARN; the metric must not depend on it.
+
+    EMF is read from the function's log group, which Lambda fills from stdout, so
+    the record goes to stdout rather than through a logger that WARN filters.
+    """
+    mod_at_default_level._emit_activation_metric("prod-paid", "granted")
+    _assert_one_valid_emf_record(
+        capsys.readouterr().out, product_id="prod-paid", outcome="granted"
+    )
+
+
+def test_granted_activation_emits_its_metric_at_the_default_log_level(
+    mod_at_default_level, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        mod_at_default_level, "_has_active_agreement", lambda p, b: (True, "ok")
+    )
+    resp = mod_at_default_level.handler(_event(account_id="111111111111"), None)
+    assert resp["statusCode"] == 200
+    _assert_one_valid_emf_record(
+        capsys.readouterr().out, product_id="prod-paid", outcome="granted"
+    )
 
 
 def test_metric_emission_never_raises(mod, monkeypatch):
     monkeypatch.setattr(
-        mod.logger, "info", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+        "builtins.print",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")),
     )
     mod._emit_activation_metric("prod-paid", "granted")
 

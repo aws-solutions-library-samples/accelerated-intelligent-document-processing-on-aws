@@ -71,7 +71,43 @@ describe('saveAsNewVersion', () => {
     const result = await renderVersions();
     const outcome = await result.current.saveAsNewVersion({ extraction: {} }, 'brand-new', 'desc');
     expect(outcome).toEqual({ success: true });
-    expect(updateConfiguration).toHaveBeenCalledWith('brand-new', { extraction: {}, saveAsVersion: true }, 'desc');
+    expect(updateConfiguration).toHaveBeenCalledWith('brand-new', { extraction: {}, saveAsVersion: true }, 'desc', expect.any(Object));
+  });
+
+  // #2365: the copy dialog showed only "Failed to save as new version", so a
+  // validation refusal looked like a random failure.
+  it('returns the reason the save was refused', async () => {
+    const reason = "Routing table 'review-routing', rule 'r1': 'Bank-checks' is not a class of this profile";
+    updateConfiguration.mockImplementation(
+      async (_name: string, _config: unknown, _description: string, report?: { onError?: (message: string) => void }) => {
+        report?.onError?.(reason);
+        return false;
+      },
+    );
+    const result = await renderVersions();
+    const outcome = await result.current.saveAsNewVersion({ extraction: {} }, 'brand-new', 'desc');
+    expect(outcome).toEqual({ success: false, error: reason });
+  });
+
+  // A copy whose routing rules the save checks refuse is saved with a warning.
+  it('returns the warnings of a save that succeeds', async () => {
+    const warning = "The routing rules copied unchanged from 'lending' do not pass the save checks: …";
+    updateConfiguration.mockImplementation(
+      async (_name: string, _config: unknown, _description: string, report?: { onWarnings?: (warnings: string[]) => void }) => {
+        report?.onWarnings?.([warning]);
+        return true;
+      },
+    );
+    const result = await renderVersions();
+    const outcome = await result.current.saveAsNewVersion({ extraction: {} }, 'brand-new', 'desc');
+    expect(outcome).toEqual({ success: true, warnings: [warning] });
+  });
+
+  it('returns no reason when the save gives none, for the caller to word', async () => {
+    updateConfiguration.mockResolvedValue(false);
+    const result = await renderVersions();
+    const outcome = await result.current.saveAsNewVersion({ extraction: {} }, 'brand-new', 'desc');
+    expect(outcome).toEqual({ success: false });
   });
 
   it('refuses an existing non-active profile instead of overwriting it', async () => {

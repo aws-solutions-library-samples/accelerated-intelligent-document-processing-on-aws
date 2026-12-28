@@ -44,6 +44,7 @@ import PromptPreview, {
   resolveTopK,
   schemaDivergenceFor,
   simpleIntegratedDowngraded,
+  structuredOutputApplies,
   toolInputSchemaFor,
   toolSpecWireText,
   usesBuiltInSystemPrompt,
@@ -249,8 +250,8 @@ describe('schemaDivergenceFor', () => {
   });
 
   it('reports the probe in BOTH modes, because Advanced probes its single-agent call', () => {
-    // Simple adds it in _build_wire_schema; Advanced adds it to the transport model
-    // of the unsharded agent call in _agentic_probe_model (#772). Hiding it in
+    // Simple adds it in _build_wire_schema; Advanced adds it to the transport models
+    // of the agent calls in _agentic_probe_model and _agentic_shard_model (#772). Hiding it in
     // Advanced mode told the user no probe was sent when one was.
     expect(
       schemaDivergenceFor({ extraction: { mode: 'simple', multi_instance_detection: { enabled: true } } }, {}, 'extraction').probe,
@@ -265,6 +266,50 @@ describe('schemaDivergenceFor', () => {
     expect(
       schemaDivergenceFor({ extraction: { mode: 'advanced', multi_instance_detection: { enabled: true } } }, {}, 'confidence').probe,
     ).toBe(false);
+  });
+
+  describe('structuredOutputApplies', () => {
+    const soOn = (extra: Record<string, unknown> = {}) => ({
+      extraction: { mode: 'simple', model: 'us.anthropic.claude-sonnet-5', structured_output: { enabled: true }, ...extra },
+    });
+
+    it('applies to Simple extraction on a Claude model that takes it', () => {
+      expect(structuredOutputApplies(soOn(), {}, 'extraction')).toBe(true);
+    });
+
+    it('does not apply when off, in Advanced mode, on another step, or on a model it does not reach', () => {
+      expect(structuredOutputApplies(soOn({ structured_output: { enabled: false } }), {}, 'extraction')).toBe(false);
+      expect(structuredOutputApplies(soOn({ mode: 'advanced' }), {}, 'extraction')).toBe(false);
+      expect(structuredOutputApplies(soOn(), {}, 'assessment')).toBe(false);
+      expect(structuredOutputApplies(soOn({ model: 'us.amazon.nova-pro-v1:0' }), {}, 'extraction')).toBe(false);
+    });
+
+    it("follows the class's own model", () => {
+      const novaClass = { 'x-aws-idp-extraction-model': 'us.amazon.nova-pro-v1:0' };
+      expect(structuredOutputApplies(soOn(), novaClass, 'extraction')).toBe(false);
+    });
+  });
+
+  describe('forcedTool with structured outputs on', () => {
+    // Where structured outputs applies it replaces the forced tool, so no toolConfig
+    // is sent; elsewhere the forced tool behaves exactly as it would alone.
+    const both = (model: string) => ({
+      extraction: { mode: 'simple', model, forced_tool: { enabled: true }, structured_output: { enabled: true } },
+    });
+
+    it('shows no tool for a Claude model that takes structured outputs', () => {
+      expect(schemaDivergenceFor(both('us.anthropic.claude-sonnet-5'), {}, 'extraction').forcedTool).toBe(false);
+      expect(schemaDivergenceFor(both('us.anthropic.claude-haiku-4-5-20251001-v1:0'), {}, 'extraction').forcedTool).toBe(false);
+    });
+
+    it('shows the tool for a model that can be forced but takes no structured outputs', () => {
+      expect(schemaDivergenceFor(both('us.amazon.nova-pro-v1:0'), {}, 'extraction').forcedTool).toBe(true);
+    });
+
+    it('shows no tool when only structured outputs is on', () => {
+      const only = { extraction: { mode: 'simple', model: 'us.amazon.nova-pro-v1:0', structured_output: { enabled: true } } };
+      expect(schemaDivergenceFor(only, {}, 'extraction').forcedTool).toBe(false);
+    });
   });
 
   describe('forcedTool', () => {
@@ -306,6 +351,11 @@ describe('schemaDivergenceFor', () => {
       expect(schemaDivergenceFor(simple('us.anthropic.claude-sonnet-5-5'), {}, 'extraction').forcedTool).toBe(false);
       expect(schemaDivergenceFor(simple('global.anthropic.claude-sonnet-5-5'), {}, 'extraction').forcedTool).toBe(false);
       expect(schemaDivergenceFor(simple('us.anthropic.claude-opus-5-5'), {}, 'extraction').forcedTool).toBe(false);
+      // Sonnet 5.6 and Opus 5.6 reject forcing as well (measured, us-east-1, 2026-12-21).
+      expect(schemaDivergenceFor(simple('us.anthropic.claude-sonnet-5-6'), {}, 'extraction').forcedTool).toBe(false);
+      expect(schemaDivergenceFor(simple('global.anthropic.claude-sonnet-5-6'), {}, 'extraction').forcedTool).toBe(false);
+      expect(schemaDivergenceFor(simple('us.anthropic.claude-opus-5-6'), {}, 'extraction').forcedTool).toBe(false);
+      expect(schemaDivergenceFor(simple('global.anthropic.claude-opus-5-6'), {}, 'extraction').forcedTool).toBe(false);
 
       expect(schemaDivergenceFor(simple('us.anthropic.claude-sonnet-5'), {}, 'extraction').forcedTool).toBe(true);
       expect(schemaDivergenceFor(simple('us.anthropic.claude-sonnet-5:1m'), {}, 'extraction').forcedTool).toBe(true);
@@ -622,6 +672,30 @@ describe('PromptPreview token accounting', () => {
     expect(screen.queryByText(/^Tool Schema/)).toBeNull();
   });
 
+  it('says the total leaves out the output schema when structured outputs applies', async () => {
+    // The request carries the class schema as its output format, which the preview
+    // does not count, so the note beside the total must say so.
+    const LEAVES_OUT = /Excludes the class schema, which structured outputs sends with the request/;
+    const first = render(<PromptPreview formValues={configWith({ mode: 'simple', structured_output: { enabled: true } })} />);
+    await showExtractionStep();
+    expect(screen.getByText(LEAVES_OUT)).toBeTruthy();
+    expect(screen.queryByText(/^Tool Schema/)).toBeNull();
+    first.unmount();
+
+    // A model it does not reach sends no output format, so the ordinary note stays.
+    const nova = render(
+      <PromptPreview formValues={configWith({ mode: 'simple', model: 'us.amazon.nova-pro-v1:0', structured_output: { enabled: true } })} />,
+    );
+    await showExtractionStep();
+    expect(screen.queryByText(LEAVES_OUT)).toBeNull();
+    expect(screen.getByText(/^Covers the system prompt and task prompt\. Excludes document text/)).toBeTruthy();
+    nova.unmount();
+
+    render(<PromptPreview formValues={configWith({ mode: 'simple' })} />);
+    await showExtractionStep();
+    expect(screen.queryByText(LEAVES_OUT)).toBeNull();
+  });
+
   it('neither block reaches the Confidence Assessment step', async () => {
     render(
       <PromptPreview
@@ -645,10 +719,12 @@ describe('PromptPreview token accounting', () => {
     expect(await promptBody(/^Raw System Template$/)).toBe('You are a document extraction expert.');
   });
 
-  it('names the detection probe in Advanced mode, with its shard limit, and not when detection is off', async () => {
-    // Advanced adds the probe to the unsharded agent call (_agentic_probe_model,
-    // #772) but never to a sharded section, so the alert must say both.
-    const SHARD_LIMIT = /In Advanced mode it is not added when a section is split into page-range shards\./;
+  it('names the detection probe in Advanced mode, with its shard lower bound, and not when detection is off', async () => {
+    // Advanced adds the probe to the single-agent call (_agentic_probe_model) and to
+    // every shard of a sharded section (_agentic_shard_model, #772), where the count
+    // is a lower bound, so the alert must say both.
+    const SHARD_LIMIT =
+      /When Advanced mode splits a section into page-range shards, each shard is asked about its own pages and the section reports the largest answer as a minimum\./;
     const first = render(<PromptPreview formValues={configWith({ mode: 'advanced', multi_instance_detection: { enabled: true } })} />);
     await showExtractionStep();
     expect(screen.getByText(/IDPDocumentInstanceCount/)).toBeTruthy();

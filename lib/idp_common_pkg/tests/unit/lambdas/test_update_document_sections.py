@@ -675,7 +675,7 @@ class TestAnnotatorObjectScope:
         with caplog.at_level("WARNING"):
             with pytest.raises(
                 resolver.ResourceAccessDenied,
-                match="^Unauthorized: test-set documents are worked by Annotators",
+                match="^Unauthorized: you are not permitted to act on that document",
             ) as raised:
                 _call_scoped(
                     resolver,
@@ -685,8 +685,91 @@ class TestAnnotatorObjectScope:
                     users=_FakeTable(),
                 )
         assert isinstance(raised.value, PermissionError)
-        assert "Forbidden: reviewer" in caplog.text
+        assert "Denied a document operation" in caplog.text
         assert tracking.get_item_calls == 1
+
+    def test_a_reviewer_is_refused_a_run_document_marked_by_its_source(
+        self, resolver, document
+    ):
+        """A run's document is recognised by its ``SubmissionSource`` as well as by
+        a ``TestSetId``, from the same one read."""
+        tracking = _FakeTable(item={"SubmissionSource": "test-studio"})
+        with pytest.raises(
+            resolver.ResourceAccessDenied,
+            match="^Unauthorized: you are not permitted to act on that document",
+        ):
+            _call_scoped(
+                resolver,
+                document,
+                _event(sections=self._regroup(), groups=("Reviewer",)),
+                tracking=tracking,
+                users=_FakeTable(),
+            )
+        assert tracking.get_item_calls == 1
+
+    @pytest.mark.parametrize(
+        "field_name", ["updateDocumentSections", "getProcessChangesPlan"]
+    )
+    def test_a_reviewer_is_refused_a_run_document_marked_by_its_folder(
+        self, resolver, document, field_name
+    ):
+        """A document under a run's folder whose row carries no marker is a run's
+        when the run has a record: the fake answers every key, the run record's
+        included, with an empty item."""
+        event = _event(
+            object_key="run-7/packet.pdf",
+            sections=self._regroup(),
+            groups=("Reviewer",),
+        )
+        event["info"]["fieldName"] = field_name
+        tracking = _FakeTable(item={})
+        with pytest.raises(
+            resolver.ResourceAccessDenied,
+            match="^Unauthorized: you are not permitted to act on that document",
+        ):
+            _call_scoped(
+                resolver, document, event, tracking=tracking, users=_FakeTable()
+            )
+        assert tracking.get_item_calls == 2
+
+    @pytest.mark.parametrize(
+        "object_key",
+        ["run-7/missing.pdf", "inbox/missing.pdf"],
+        ids=["run-folder", "elsewhere"],
+    )
+    @pytest.mark.parametrize(
+        "field_name", ["updateDocumentSections", "getProcessChangesPlan"]
+    )
+    def test_a_reviewer_gets_one_answer_for_a_key_naming_no_document(
+        self, resolver, document, field_name, object_key
+    ):
+        """A key no document is tracked under is refused as a withheld document is,
+        whether or not it sits under a test run's folder (here run-7 has a record),
+        so the answer does not say which runs exist; nothing is read or written."""
+
+        class _OnlyARunRecord(_FakeTable):
+            def get_item(self, **kwargs):
+                self.get_item_calls += 1
+                pk = kwargs["Key"]["PK"]
+                return {"Item": {"PK": pk}} if pk == "testrun#run-7" else {}
+
+        # A resolvable caller with no configuration scope, so the profile check
+        # admits them and the refusal is the one under test.
+        event = _annotator_event(
+            object_key=object_key, sections=self._regroup(), groups=("Reviewer",)
+        )
+        event["info"]["fieldName"] = field_name
+        with pytest.raises(resolver.ResourceAccessDenied) as raised:
+            _call_scoped(
+                resolver,
+                document,
+                event,
+                tracking=_OnlyARunRecord(),
+                users=_FakeTable(),
+            )
+        assert str(raised.value) == (
+            "Unauthorized: you are not permitted to act on that document."
+        )
 
     def test_a_reviewer_whose_document_cannot_be_read_is_refused(
         self, resolver, document
@@ -991,7 +1074,7 @@ class TestRegroupInReview:
         store.get_item.assert_not_called()
         service.update_document.assert_not_called()
 
-    # ----- a document processed in BDA mode ------------------------------------
+    # ----- a document processed in Blueprint mode ------------------------------------
 
     def test_a_bda_document_in_review_is_refused_with_the_bda_message(
         self, resolver, routing

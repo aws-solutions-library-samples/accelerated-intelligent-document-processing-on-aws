@@ -25,7 +25,7 @@ preprocessing:
     - key: mode
       value: redactcopy_and_stop
     # Companion config version the redacted copy is processed under. It must NOT
-    # carry a preprocessing hook (a REDACTED-marker guard also blocks loops).
+    # carry a preprocessing hook (the hook also skips copies it wrote, so no loop).
     - key: companion_config_version
       value: default
     # Detection model. Claude Haiku default (large output for dense forms);

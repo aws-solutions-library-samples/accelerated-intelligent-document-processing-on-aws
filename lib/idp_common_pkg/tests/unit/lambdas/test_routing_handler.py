@@ -274,11 +274,11 @@ class TestThePlan:
         [
             ({"runPlan": {**PLAN, "mode": "bda"}}, "bda"),
             # The plan's mode wins over the flag the run started with.
-            ({"runPlan": PLAN, "document": {"use_bda": True}}, "pipeline"),
+            ({"runPlan": PLAN, "document": {"use_aws_blueprints": True}}, "pipeline"),
             # No plan: the flag on the document the run started with.
-            ({"document": {"use_bda": True}}, "bda"),
-            ({"document": {"use_bda": False}}, "pipeline"),
-            ({"document": {"use_bda": "true"}}, "pipeline"),
+            ({"document": {"use_aws_blueprints": True}}, "bda"),
+            ({"document": {"use_aws_blueprints": False}}, "pipeline"),
+            ({"document": {"use_aws_blueprints": "true"}}, "pipeline"),
         ],
     )
     def test_the_mode(self, review_env, execution_input, mode):

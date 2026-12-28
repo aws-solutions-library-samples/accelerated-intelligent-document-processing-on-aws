@@ -1,0 +1,5 @@
+# idp_common, with the extras this function needs (the image installs it from
+# this checkout; never by name).
+# Used for: idp_common.metrics.emit_control_plane_cost_metric, the Athena cost
+#   emission in _execute_athena_query.
+../../../../../lib/idp_common_pkg[dmn,docs_service,image]

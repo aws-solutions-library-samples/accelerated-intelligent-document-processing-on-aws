@@ -109,9 +109,9 @@ const messages = defineMessages<{
   buttonProcessChangesQueueItem: {
     id: 'editScreen.toolsPanel.button.processChangesQueueItem',
     defaultMessage:
-      'On a queue item, it asks how the review ends and lists the steps of the run that follows. <b>Complete the review</b> keeps your corrections; a section whose pages you changed is extracted again first. <b>Send back for reprocessing</b> discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in BDA mode).',
+      'On a queue item, it asks how the review ends and lists the steps of the run that follows. <b>Complete the review</b> keeps your corrections; a section whose pages you changed is extracted again first. <b>Send back for reprocessing</b> discards your corrections and any page regrouping, and the document is processed again from classification (from the beginning in Blueprint mode).',
     description:
-      "Help panel note on the edit page's action bar, second in the list under the Process Changes note: what Process Changes does on a review queue item. Each bold text names one of the two options of the dialog it opens. Classification is a processing step; BDA mode is the processing mode that uses Bedrock Data Automation.",
+      "Help panel note on the edit page's action bar, second in the list under the Process Changes note: what Process Changes does on a review queue item. Each bold text names one of the two options of the dialog it opens. Classification is a processing step; Blueprint mode is the processing mode that uses an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights).",
   },
   buttonProcessChangesTestStudio: {
     id: 'editScreen.toolsPanel.button.processChangesTestStudio',

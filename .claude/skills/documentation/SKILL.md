@@ -68,15 +68,31 @@ Content...
 4. H1 heading matching the frontmatter title
 5. Use `##` for major sections, `###` for subsections
 
-## Sidebar Organization (8 categories)
-1. **Overview** — README, CONTRIBUTING
-2. **Core** — Architecture, Deployment, Configuration, Web UI, CLI, SDK
-3. **Processing Modes** — BDA, Pipeline, Discovery
-4. **Document Processing Features** — Classification, Extraction, Assessment, OCR, etc.
-5. **Evaluation & Testing** — Framework, Enhanced Reporting, Test Studio, MLflow
-6. **AI Agents & Analytics** — Agent Analysis, Agent Chat, Code Intelligence, MCP
-7. **Integration & Extensions** — Lambda Hooks, Fine-Tuning, Custom Models
-8. **Monitoring & Operations** — Monitoring, Reporting, Capacity Planning, Cost
+## Sidebar Organization
+The sidebar in `docs-site/astro.config.mjs` is the one index of the documentation,
+grouped by what a reader is trying to do:
+1. **Overview** — Welcome, IDP in Action, demos, references, workshops, solution profile, fit check
+2. **Get Started** — the guided path, in the order `docs/get-started.md` walks it
+3. **Guides** — task guides in subgroups: deployment options, configuring document
+   types, improving accuracy, human review, the Web UI and agents, integration,
+   operations, security, upgrades
+4. **Concepts** — architecture, processing modes, classification, extraction and
+   confidence, IDP fundamentals, benchmarks by problem set
+5. **Reference** — configuration, CLI, SDK, `idp_common` API, Workflow API, services
+   and IAM roles, models and regions
+6. **Extensions** — the feature platform and each extension
+7. **Contributing** — development setup, testing, dependency hygiene, the release
+   runbook and the release quality records
+
+Put a new page in exactly one group and never change an existing slug: regroup and
+relabel instead, because deep links and the Marketplace landing slug are public. Give
+the page a one-line `description:` in its frontmatter, then run `make docs-index` to
+regenerate `docs/README.md` from the sidebar. `scripts/tests/test_docs_index.py` fails
+when a published page is in no group or in two, when a slug names no page, or when
+`docs/README.md` is stale. `make docs-build` runs `sync-sidebar.mjs`, which parks an
+unplaced top-level page in "New & Uncategorized" so the build shows it; the test
+reports a page parked there as unplaced, so it keeps failing until the page is moved
+into a real group.
 
 ## CHANGELOG.md
 Update for ALL user-facing changes. Format:
@@ -183,7 +199,7 @@ through this list (skip items that genuinely don't apply, and note why):
       `configuration.md`, `idp-cli.md`, `eu-region-model-support.md`,
       `canada-region-model-support.md`), plus a dedicated model guide if the
       model is materially different (see `docs/openai-models.md`).
-- [ ] `docs/README.md` index — link any new doc.
+- [ ] Sidebar placement in `docs-site/astro.config.mjs`, a `description:` in the page's frontmatter, then `make docs-index`.
 - [ ] `CHANGELOG.md` — `[Unreleased]` entry stating what IS and IS NOT supported.
 
 **Tests**
@@ -231,8 +247,12 @@ drives live AWS stacks or depends on Claude Code mechanisms (subagents, backgrou
 runs, `claude --mcp-config`) says so in its own opening paragraph, which is where an
 assistant reading it will see it.
 
-> **Portability caveat:** `.agents/skills` is a symlink (git mode 120000). On a
-> clone with `core.symlinks=false` (some Windows setups) it materialises as a text
-> file containing the target path. Claude Code and Cline are unaffected because
-> they read `.claude/skills/` itself; for another assistant, run
-> `git config core.symlinks true` and re-checkout.
+The project instructions follow the same pattern: `CLAUDE.md` is the one copy, and
+`AGENTS.md` at the repository root is a symlink to it for assistants that read that
+name.
+
+> **Portability caveat:** `.agents/skills` and `AGENTS.md` are symlinks (git mode
+> 120000). On a clone with `core.symlinks=false` (some Windows setups) each
+> materialises as a text file containing the target path. Claude Code and Cline are
+> unaffected, because they read `.claude/skills/` and `CLAUDE.md` themselves; for
+> another assistant, run `git config core.symlinks true` and re-checkout.

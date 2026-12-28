@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT-0
 
 """
-Unit tests for the BdaBlueprintService class.
+Unit tests for the BlueprintService class.
 """
 
 # ruff: noqa: E402, I001
 # The above line disables E402 (module level import not at top of file) and I001 (import block sorting) for this file
 
 import pytest
+
+from idp_common.aws_retry import DYNAMODB_RETRY_CONFIG
 
 # Import standard library modules first
 import json
@@ -20,7 +22,7 @@ from unittest.mock import MagicMock, patch
 from botocore.exceptions import ClientError
 
 # Import application modules
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+from idp_common.blueprints.service import BlueprintService
 
 
 def build_json_schema(
@@ -48,7 +50,7 @@ def build_json_schema(
 
 @pytest.mark.unit
 class TestBdaBlueprintService:
-    """Tests for the BdaBlueprintService class."""
+    """Tests for the BlueprintService class."""
 
     @pytest.fixture
     def mock_custom_configuration(self):
@@ -145,12 +147,12 @@ class TestBdaBlueprintService:
 
     @pytest.fixture
     def service(self):
-        """Fixture providing a BdaBlueprintService instance with mocked dependencies."""
+        """Fixture providing a BlueprintService instance with mocked dependencies."""
         with (
             patch("boto3.resource") as mock_dynamodb,
             patch("boto3.client") as mock_boto_client,
             patch(
-                "idp_common.bda.bda_blueprint_service.ConfigurationManager"
+                "idp_common.blueprints.service.ConfigurationManager"
             ) as mock_config_manager,
             patch.dict("os.environ", {"CONFIGURATION_TABLE_NAME": "test-config-table"}),
         ):
@@ -167,7 +169,7 @@ class TestBdaBlueprintService:
             mock_manager_instance.get_configuration.return_value = None
             mock_manager_instance.handle_update_custom_configuration.return_value = True
 
-            service = BdaBlueprintService(
+            service = BlueprintService(
                 dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test-project"
             )
 
@@ -184,7 +186,7 @@ class TestBdaBlueprintService:
             return service
 
     def test_init(self):
-        """Test initialization of BdaBlueprintService."""
+        """Test initialization of BlueprintService."""
         with (
             patch("boto3.resource") as mock_dynamodb,
             patch("boto3.client") as mock_boto_client,
@@ -196,7 +198,7 @@ class TestBdaBlueprintService:
                 },
             ),
         ):
-            service = BdaBlueprintService(
+            service = BlueprintService(
                 dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test-project"
             )
 
@@ -220,7 +222,9 @@ class TestBdaBlueprintService:
             # in-Lambda caller wants; an out-of-region caller passes a region
             # instead. Asserted explicitly rather than dropped, so a hardcoded
             # region appearing here would still fail.
-            mock_dynamodb.assert_called_once_with("dynamodb", region_name=None)
+            mock_dynamodb.assert_called_once_with(
+                "dynamodb", region_name=None, config=DYNAMODB_RETRY_CONFIG
+            )
 
     def test_create_blueprints_from_custom_configuration_no_config(self, service):
         """Test handling when no custom configuration exists."""
@@ -1862,13 +1866,13 @@ class TestBlueprintNameSanitization:
         with (
             patch("boto3.resource"),
             patch("boto3.client"),
-            patch("idp_common.bda.bda_blueprint_service.ConfigurationManager"),
+            patch("idp_common.blueprints.service.ConfigurationManager"),
             patch.dict(
                 "os.environ",
                 {"CONFIGURATION_TABLE_NAME": "test-config-table", "STACK_NAME": "idp"},
             ),
         ):
-            svc = BdaBlueprintService(
+            svc = BlueprintService(
                 dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test-project"
             )
             svc.blueprint_creator = MagicMock()
@@ -1938,14 +1942,32 @@ class TestBlueprintNameSanitization:
         ]
         service.config_manager.get_configuration.return_value = config_obj
         service.blueprint_creator.list_all_blueprints_with_prefix.return_value = [
-            {"blueprintName": created, "blueprintArn": "arn:aws:bedrock:::bp/1"}
+            {"blueprintName": created, "blueprintArn": "arn:aws:bedrock:::bp/1"},
+            {"blueprintName": "idp-Gone-1", "blueprintArn": "arn:aws:bedrock:::bp/2"},
         ]
+        # The project is this stack's and associates both, so the class check is
+        # what keeps the live one: the other is deleted, which proves the
+        # cleanup reached the comparison rather than stopping before it.
+        project = service.dataAutomationProjectArn
+        service.config_manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": project}]
+        }
+        service.blueprint_creator.list_blueprints.return_value = {
+            "blueprints": [
+                {"blueprintArn": "arn:aws:bedrock:::bp/1"},
+                {"blueprintArn": "arn:aws:bedrock:::bp/2"},
+            ]
+        }
+        service.blueprint_creator.blueprints_associated_by_projects.return_value = set()
+        service.blueprint_creator.delete_blueprint.return_value = True
 
         result = service.cleanup_orphaned_blueprints(version="v1")
 
         assert result["success"] is True, result
-        assert result["deleted_count"] == 0, result
-        service.blueprint_creator.delete_blueprint.assert_not_called()
+        assert result["deleted_count"] == 1, result
+        service.blueprint_creator.delete_blueprint.assert_called_once_with(
+            "arn:aws:bedrock:::bp/2", "1"
+        )
 
     def test_class_id_with_no_usable_characters_fails_with_an_actionable_error(
         self, service
@@ -1967,14 +1989,16 @@ class TestBlueprintNameSanitization:
 
         ``get_or_create_project_for_version`` is declared to return ``str`` because
         its callers pass the result straight into BDA APIs that require one. The one
-        path that could have produced ``None`` is a missing
-        ``CONFIGURATION_TABLE_NAME``; every other failure in the method already
+        path that could have produced ``None`` is a missing configuration table
+        (``configuration_table_name``, captured from ``CONFIGURATION_TABLE_NAME``
+        at construction); every other failure in the method already
         raises. Returning ``None`` there surfaced as
         ``TypeError: 'NoneType' object is not iterable`` two frames away, in
         ``_blueprint_lookup``, because ``_retrieve_all_blueprints`` answers ``None``
         for an absent ARN — so the caller reported a type error rather than a
         configuration problem.
         """
+        service.configuration_table_name = None
         with patch.dict("os.environ", {}, clear=True):
             with pytest.raises(RuntimeError, match="CONFIGURATION_TABLE_NAME"):
                 service.get_or_create_project_for_version("v1")

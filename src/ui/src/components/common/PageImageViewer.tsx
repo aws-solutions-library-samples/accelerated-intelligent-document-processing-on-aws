@@ -11,6 +11,7 @@ import { useFormatters } from '../../i18n/format';
 import { rotateBoundingBox, rotateOffset, rotationFitScale } from './page-rotation-utils';
 import type { NormalisedBox } from './page-rotation-utils';
 import { useDocumentVersion } from '../../contexts/document-version';
+import { displayImageUri } from './page-image-uri';
 
 const logger = new ConsoleLogger('PageImageViewer');
 
@@ -19,6 +20,7 @@ const messages = defineMessages<{
   loading: NoMessageValues;
   none: NoMessageValues;
   noImage: NoMessageValues;
+  earlierRunImageRemoved: NoMessageValues;
   alt: { readonly page: string };
   position: { readonly page: number; readonly total: number };
   previous: NoMessageValues;
@@ -57,6 +59,13 @@ const messages = defineMessages<{
     id: 'documents.pageImage.noImage',
     defaultMessage: 'No image is available for this page.',
     description: 'Shown in the page image viewer for a page that has no image.',
+  },
+  earlierRunImageRemoved: {
+    id: 'documents.pageImage.earlierRunImageRemoved',
+    defaultMessage:
+      'The page image of this previous version is no longer available. If the document was processed in the PII Anonymization extension\'s "Tokenize and restore" mode, the image was removed when the document was tokenized again. The current results are not affected.',
+    description:
+      "Shown in the page image viewer, in place of the page, while a past run of the document is selected and that run's version of the page image cannot be loaded. The PII Anonymization extension's tokenize-and-restore mode deletes earlier versions of every page image it rewrites, which is the usual reason.",
   },
   alt: {
     id: 'documents.pageImage.alt',
@@ -345,6 +354,7 @@ BoundingBox.displayName = 'BoundingBox';
 interface DocumentPage {
   Id: string;
   ImageUri?: string;
+  ReviewImageUri?: string | null;
 }
 
 interface BoundingBoxOverlay {
@@ -399,6 +409,13 @@ const PageImageViewer = ({
    * follows a language switch.
    */
   const [imageErrorMessage, setImageErrorMessage] = useState<TypedMessageDescriptor<NoMessageValues> | null>(null);
+  /**
+   * Pages whose pinned earlier-run version failed to load, by page id. The PII
+   * tokenizer deletes every earlier version of a page image it rewrites, so a
+   * reprocess of a tokenized document removes the versions earlier runs pin
+   * (issue #2869); the page then says so rather than showing a broken image.
+   */
+  const [removedEarlierRunPages, setRemovedEarlierRunPages] = useState<ReadonlySet<string>>(() => new Set());
   const [currentPage, setCurrentPage] = useState<string | null>(initialPage || (pageIds.length > 0 ? pageIds[0] : null));
   const [zoomLevel, setZoomLevel] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -462,7 +479,7 @@ const PageImageViewer = ({
         // `api/presign-batch` for why the browser no longer signs these itself.
         const toSign: Array<{ pageId: string; s3Uri: string }> = [];
         for (const pageId of pageIds) {
-          const uri = documentPages.find((p) => p.Id === pageId)?.ImageUri;
+          const uri = displayImageUri(documentPages.find((p) => p.Id === pageId));
           if (!uri) continue;
           // Only s3:// URIs need presigning; blob:/data:/https: URIs
           // (e.g. pages rendered client-side from a PDF) are usable as-is.
@@ -499,6 +516,7 @@ const PageImageViewer = ({
           else if (signed.failed || missing > 0) failureMessage = messages.loadFailed;
         }
         setImageErrorMessage(failureMessage);
+        setRemovedEarlierRunPages(new Set());
 
         logger.debug('PageImageViewer - Successfully loaded images for', Object.keys(images).length, 'pages');
         setPageImages(images);
@@ -781,7 +799,11 @@ const PageImageViewer = ({
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseLeave}
       >
-        {currentPage !== null && pageImages[currentPage] ? (
+        {currentPage !== null && removedEarlierRunPages.has(currentPage) ? (
+          <Box padding="xl" textAlign="center" color="text-body-secondary">
+            <FormattedMessage {...messages.earlierRunImageRemoved} />
+          </Box>
+        ) : currentPage !== null && pageImages[currentPage] ? (
           <>
             <img
               ref={imageRef}
@@ -809,6 +831,13 @@ const PageImageViewer = ({
               onLoad={measureRotationFit}
               onError={(e) => {
                 logger.error(`Error loading image for page ${currentPage}:`, e);
+                const page = currentPage;
+                const uri = displayImageUri(documentPages.find((p) => p.Id === page));
+                if (viewingRunId !== null && uri?.startsWith('s3://') && versionIdForUri(uri)) {
+                  // A past run's pinned version that cannot be fetched.
+                  setRemovedEarlierRunPages((prev) => new Set(prev).add(page));
+                  return;
+                }
                 (e.target as HTMLImageElement).src = FALLBACK_IMAGE_SRC;
               }}
             />

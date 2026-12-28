@@ -65,12 +65,14 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import { presignBatch, type PresignRequest } from '../api/presign-batch';
 import { useDocumentVersion } from '../contexts/document-version';
 import { fileAccessMessages } from './utils/graphql-error';
+import { displayImageUri } from '../components/common/page-image-uri';
 
 const logger = new ConsoleLogger('use-page-thumbnails');
 
 export interface ThumbnailPage {
   Id: number | string;
   ImageUri?: string;
+  ReviewImageUri?: string | null;
 }
 
 export interface PageThumbnailOptions {
@@ -134,8 +136,9 @@ export const usePageThumbnails = (pages?: ThumbnailPage[], options: PageThumbnai
 
       const requests: PresignRequest[] = [];
       for (const page of pages) {
-        if (!page.ImageUri) continue;
-        requests.push({ s3Uri: page.ImageUri, versionId: versionIdForUri(page.ImageUri) });
+        const uri = displayImageUri(page);
+        if (!uri) continue;
+        requests.push({ s3Uri: uri, versionId: versionIdForUri(uri) });
       }
 
       const signed = await presignBatch(requests);
@@ -143,8 +146,9 @@ export const usePageThumbnails = (pages?: ThumbnailPage[], options: PageThumbnai
       const urls: Record<string, string | null> = {};
       let missing = 0;
       for (const page of pages) {
-        if (!page.ImageUri) continue;
-        const url = signed.get(page.ImageUri, versionIdForUri(page.ImageUri));
+        const uri = displayImageUri(page);
+        if (!uri) continue;
+        const url = signed.get(uri, versionIdForUri(uri));
         if (!url) missing += 1;
         urls[String(page.Id)] = url ?? null;
       }

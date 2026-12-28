@@ -21,6 +21,7 @@ import { fetchSectionResult } from './section-result';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
 import type { SectionEvaluation } from './use-section-evaluation';
 import type { RawDocument } from './use-edit-mode';
+import { displayImageUri } from '../common/page-image-uri';
 
 const client = generateClient();
 const logger = new ConsoleLogger('DocumentEditAdapter');
@@ -56,7 +57,7 @@ export interface DirectEditDocument {
   hitlReviewOwnerEmail?: string;
   configVersion?: string | null;
   sections?: { Id: string | number; Class?: string | null; PageIds?: (string | number)[] | null; OutputJSONUri?: string | null }[];
-  pages?: { Id: string | number; ImageUri?: string }[];
+  pages?: { Id: string | number; ImageUri?: string; ReviewImageUri?: string | null }[];
 }
 
 export interface DocumentEditModel {
@@ -152,8 +153,8 @@ export const useDocumentEdit = (objectKey: string, seed?: { document: RawDocumen
   const pages: ReviewPage[] = useMemo(
     () =>
       (document?.pages ?? [])
-        .filter((p) => p.Id != null && !!p.ImageUri)
-        .map((p) => ({ Id: String(p.Id), ImageUri: p.ImageUri as string })),
+        .filter((p) => p.Id != null && !!displayImageUri(p))
+        .map((p) => ({ Id: String(p.Id), ImageUri: displayImageUri(p) as string })),
     [document?.pages],
   );
 

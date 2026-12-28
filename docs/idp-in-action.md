@@ -1,5 +1,6 @@
 ---
 title: "IDP in Action"
+description: "An illustrated tour of the main features, with an overview video and feature walkthroughs"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

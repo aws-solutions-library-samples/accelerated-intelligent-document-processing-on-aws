@@ -1,5 +1,6 @@
 ---
 title: "Human-in-the-Loop (HITL) Review"
+description: "Human review workflows with built-in review system"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -40,10 +41,12 @@ document goes to is decided by the routing rules of its configuration profile; s
 page and setting of the queues is described in [Review queues](review-queues.md); this
 page is the overview of the review process.
 
-https://github.com/user-attachments/assets/0bf14b62-99dc-4538-a015-d8b89fa2f1f0
+Review queues, routing rules and an Annotator working a queue, end to end (~6 minutes):
+
+https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
 
 **Supported processing modes:** both.
-- BDA mode: Amazon Bedrock Data Automation processing with HITL review
+- Blueprint mode: Amazon Bedrock Data Automation processing with HITL review
 - Pipeline mode: Textract or LLM-based OCR + Bedrock processing with HITL review
 
 **Key Features:**
@@ -172,7 +175,7 @@ When the review ends, the document finishes:
 | Outcome | Document status |
 |---|---|
 | **Process Changes** › **Complete review** | `COMPLETED`, with the corrected data, after the run that applies the review. A routing rule can place the document in a queue again |
-| **Process Changes** › **Send back** | Processed again from classification (from the beginning in BDA mode); the review's corrections and any page regrouping are discarded, and the document can return to a queue |
+| **Process Changes** › **Send back** | Processed again from classification (from the beginning in Blueprint mode); the review's corrections and any page regrouping are discarded, and the document can return to a queue |
 | **Reject** | `REJECTED`, with the machine output unchanged |
 | An Admin's **Skip review…** | `COMPLETED`, with the machine output unchanged; the review status object says `not_reviewed` |
 
@@ -199,7 +202,7 @@ document for other reasons and in another queue; see
     [Where a failed section shows up](extraction-and-confidence.md#where-a-failed-section-shows-up)
   - **Confidence alerts.** A field's confidence is under its own threshold
     (`x-aws-idp-confidence-threshold` in the class schema), or under
-    `hitl.confidence_threshold` when it has none; or, in BDA mode, the matched
+    `hitl.confidence_threshold` when it has none; or, in Blueprint mode, the matched
     blueprint's confidence is under `hitl.confidence_threshold` or unusable
   - **Missing required fields.** A field the class schema marks `required` has no
     extracted value, while `hitl.route_missing_required_fields` is on (the
@@ -248,7 +251,7 @@ are never held in a Production queue.
    the review with a reroute reason (for example "Reroute to Fraud team"), so a
    routing rule can place the document in another queue. **Send back** discards
    your corrections and has the document processed again from classification (from
-   the beginning in BDA mode). You choose no step for any of them. When the queue
+   the beginning in Blueprint mode). You choose no step for any of them. When the queue
    lists reasons for the ending, pick one, and add an optional **Review note** on
    every ending: the result, reason and note are recorded as the
    [review result](review-queues.md#review-results), which the next reviewer and
@@ -257,7 +260,9 @@ are never held in a Production queue.
 5. **Or give it back.** If you can't finish it, choose **Release** and pick a reason
    from the queue's release reasons, with an optional review note. The item goes back
    to its queue, unassigned and unfinished, and its draft is kept for whoever claims
-   it next.
+   it next. For about fifteen minutes **Next item** offers an item you released after
+   every other item of the same priority, so it moves you on to other work rather than
+   handing the item straight back.
 
 #### What changed for Reviewers in v0.6.13
 
@@ -291,7 +296,8 @@ and work in both flows.
 **For Admins:**
 
 - **Assign work.** In **Review Studio › Review Management**, open a queue, select items
-  and choose **Assign to…** to give them to one of the queue's Annotators. **Unassign**
+  and choose **Assign to…** to give them to one of the queue's Annotators whose
+  configuration-profile scope includes the item's profile. **Unassign**
   returns an item to its queue, keeping its draft. Reviewers aren't assigned work.
 - **Work an item.** Open an item from its queue's page. Editing an unassigned item, or
   choosing **Process Changes** on it, assigns it to you. An item assigned to someone
@@ -319,7 +325,8 @@ When an item is finished with **Process Changes** › **Complete review**:
   | Pipeline mode, and the reviewer added a section or changed a section's pages, or a section has no extracted values | **Extraction**, for those sections only | Assessment of those sections, Apply Review Changes, policy rule validation, Review Routing, summarization, evaluation |
 
 - A section that is extracted again gets its saved corrections set on the new values,
-  field by field. Its new values are not confirmed by a reviewer, so its remaining
+  field by field, with the rows of a list matched by their content. Its new values
+  are not confirmed by a reviewer, so its remaining
   confidence alerts count again when the routing rules are evaluated, and the
   document can be placed in a queue again. See
   [Regrouping pages in a review](review-queues.md#regrouping-pages-in-a-review)
@@ -347,7 +354,7 @@ review.
 **Send back** ends a review without keeping it: the review is withdrawn, its
 corrections and any page regrouping are discarded, and the document is processed
 again from classification, which keeps the page text and splits the document into
-sections again. In BDA mode, and for a document whose page text is missing, the run
+sections again. In Blueprint mode, and for a document whose page text is missing, the run
 starts at the beginning. The reviewer chooses no step and may add a review note, which is
 kept with the `sent_back` review result. When the new run reaches the Review Routing step the
 document is routed as one that was never reviewed, so it can return to a queue. See
@@ -452,7 +459,7 @@ object key under it. The actions are in one bar at the top:
 | Reports | **Processing Report** | How the open section was extracted |
 | More Actions | **Use As Evaluation Baseline** | Copies the finished document's results into the evaluation baseline (Admin, Author) |
 | Document Editor panel | **Edit Page Grouping** | Opens the page-grouping board, where each section's pages are changed (the item's holder) |
-| Button | **Release** | Gives the item back to its queue, with a reason from the queue's release reasons and an optional review note |
+| Button | **Release** | Gives the item back to its queue, with a reason from the queue's release reasons and an optional review note; for about fifteen minutes **Next item** offers it to you after every other item of the same priority |
 | Button | **Reject** | Ends the review with the document `REJECTED`: asks for a reason from the queue's reject reasons, with an optional review note, and leaves the extracted values as they were before the review, so your corrections are not applied and evaluation and summarization do not run |
 | Button | **Cancel** | Leaves the item without finishing it; asks before discarding unsaved edits, and keeps the saved draft |
 | Button | **Save** | Saves the draft now (it is also saved as you type) |
@@ -482,7 +489,7 @@ The **Document Editor** panel holds the editor: the page images beside the field
 with a **Section** dropdown at its top left listing each section with its class, and
 **Show Fields** set to **Confidence alerts only** when the item has review reasons.
 Changing a section's class isn't available for a Production document in review;
-regrouping pages is, with **Edit Page Grouping**, in Pipeline mode. In BDA mode Edit
+regrouping pages is, with **Edit Page Grouping**, in Pipeline mode. In Blueprint mode Edit
 Page Grouping is disabled with the reason.
 
 #### Navigation Controls
@@ -498,6 +505,10 @@ Page Grouping is disabled with the reason.
 - Bounding box overlay highlighting field locations on the document
 - Color-coded confidence indicators (green=meets threshold, red=below threshold, black=no threshold)
 - Inline editing with visual change tracking (✏️ Edited badges)
+- Values only: a review edits the values a run extracted. Adding or removing list items
+  and adding fields the extraction left out are offered in Test Studio annotation, where
+  ground truth is built (see [Adding and removing list items and fields](test-studio.md#adding-and-removing-list-items-and-fields));
+  the JSON Editor tab still edits the whole result
 
 **JSON Editor Tab**
 - Raw JSON editing for advanced users
@@ -616,7 +627,7 @@ It has three tabs, each read a page at a time with **Load more**:
 | Tab | What it lists |
 |---|---|
 | **Timeline** | Every entry, newest first: **Time**, **Event**, **By**, **Details** (the queue, the routing rule and its reason, the review result and note, the section, the fields changed, a run's status) and **Run or cycle** |
-| **Field Edits** | Every field a save changed, in every section: **When**, **By**, **Section**, **Field**, **From**, **To** |
+| **Field Edits** | Every field a save changed, in every section: **When**, **By**, **Section**, **Field**, **From**, **To**. A row removed from or added to a list is one entry for the row, with the whole row as its **From** or **To**; the rows after it are not listed as changed. A save that changed a part of the section result other than its extracted values, such as `document_class`, `metadata` or `explainability_info`, is listed with that key as the **Field** and no **From** or **To** |
 | **Review Results** | How each review ended, latest first: **When**, **Review result**, **By**, **Queue**, **Review reason** and **Review note** |
 
 Any user whose role and configuration scope let them open the document can read its
@@ -643,6 +654,19 @@ Reviewer completed (**Section review completed**, with the section) and each **S
 All Reviews** (**Review skipped (Skip All Reviews)**), with who did it, when, the
 reason and note, the bulk job it ran in, and whether the document was resubmitted for
 downstream processing.
+
+**A document reviewed many times keeps a bounded review record.** Each of those
+entries is also appended to the document's tracking record, which DynamoDB limits to
+400 KB, so a document with many sections reviewed many times could fill it, and the
+next review failed to save. The record's review entries are now stored compressed
+once they pass about 32 KB. When even the compressed entries pass about 24 KB, which
+takes roughly 420 to 600 reviews depending on how varied the entries are, the oldest
+are removed from the record and replaced by one marker that counts them. Entries the
+History recorded an entry of its own for are removed first, so they stay listed. If
+any removed entry had none, for example because it predates the History, the History
+lists **Older review records removed to fit the size limit** where they were. A review
+that the record had no room for is saved after the record is shortened, rather than
+lost.
 
 **Reprocessing a document whose review has finished is recorded.** It is allowed:
 an Admin or Author may reprocess a document after its review was completed,
@@ -710,9 +734,10 @@ data retention if that is shorter.
 
 The Jobs table works like the Inbox: find a job by its ID, type, status, requester,
 profile or reason, page through the list, and use the settings (gear) to choose the
-page size and columns. **Job ID**, **Type**, **Requested by**, **Created**, **Finished**
-and **Action** are shown at first; **Status**, **Mode**, **Profile**, **Processed /
-Total** and **Skipped** can be added. Each row's actions menu (**⋮**) offers:
+page size and columns. **Job ID**, **Type**, **Status**, **Requested by**, **Created**,
+**Finished**, **Processed / Total**, **Skipped** and **Action** are shown at first;
+**Mode** and **Profile** can be added. A browser that has already saved its own column
+choice keeps it. Each row's actions menu (**⋮**) offers:
 
 - **Cancel**, for a queued or running job. After you confirm, the job finishes the page
   of up to 25 documents it is working on, then stops and shows **Cancelled**. Documents
@@ -728,6 +753,14 @@ A job re-checks the requester's scope before each step. A Reviewer's job that wa
 queued or running when the stack was upgraded to a release that records the
 requester's address for that re-check stops as **Failed** with `resubmit_required`;
 submit it again. Admins' jobs are not affected.
+
+A job also checks, before each page of documents, that its requester still has the
+role it runs with. When an Admin removes the requester from the Reviewer and Admin
+groups, disables or deletes their account, or takes Admin away from an Admin who
+submitted the job, the job stops at its next page as **Failed** with `role_revoked`,
+and the requester is told in their Inbox. The documents skipped before then stay
+skipped. If the role cannot be read three times in a row, the job stops with
+`role_check_failed` rather than carry on unchecked.
 
 Per-document results: **Skipped**, **Not permitted** (outside your scope, or no such
 document), **Not pending**, **Already finished**, **Held by another reviewer**, **Test

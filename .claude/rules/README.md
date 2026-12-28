@@ -18,6 +18,7 @@ always loads.
 | [testing.md](testing.md) | `**/tests/**`, `scripts/tests/**`, `**/test_*.py` | Test structure, registering suites, hermetic runs, proving a test can go red | [testing-qa](../skills/testing-qa/SKILL.md) |
 | [lint-and-gates.md](lint-and-gates.md) | always on | Local gates, lint debt, the gate exemption registry, CI parity | [CLAUDE.md](../../CLAUDE.md), [code-review](../skills/code-review/SKILL.md) |
 | [documentation.md](documentation.md) | `docs/**`, `**/README.md`, `CHANGELOG.md`, `.claude/skills/**` | Page template, updating both doc tiers, links, writing what is true now | [documentation](../skills/documentation/SKILL.md) |
+| [shell-commands.md](shell-commands.md) | always on | Plain, parseable shell commands so unattended runs never stop on an approval prompt | [permission modes](https://code.claude.com/docs/en/permission-modes.md), [work-the-backlog](../skills/work-the-backlog/SKILL.md) |
 | [security-and-published-text.md](security-and-published-text.md) | always on | Secrets, safe installation of first-party packages, untrusted input, public commit and PR text | [CLAUDE.md](../../CLAUDE.md), [code-review](../skills/code-review/SKILL.md) |
 | [feature-platform.md](feature-platform.md) | `feature-platform/**` | Host contract, registration, hooks, entitlement, publishing with the SDK CLI | [docs/feature-platform-developer-guide.md](../../docs/feature-platform-developer-guide.md) |
 

@@ -132,7 +132,9 @@ class TestAnAuthorCannotChangeRouting:
         with caplog.at_level("WARNING"), pytest.raises(PermissionError):
             _save({"routing": _routing()}, "Author")
 
-        (record,) = [r for r in caplog.records if "routing rules" in r.getMessage()]
+        (record,) = [
+            r for r in caplog.records if "Admin-only settings" in r.getMessage()
+        ]
         assert record.levelname == "WARNING"
         assert "Rejecting" in record.getMessage()
         assert record.exc_info is None
@@ -144,16 +146,17 @@ class TestAnAuthorCannotChangeRouting:
         assert _stored_routing(stack).max_consecutive_placements == 3
 
     def test_a_save_as_version_of_an_existing_profile_is_refused(self, stack):
-        """Save as is Admin-only at the handler, and the guard holds without it."""
+        """An Author's Save as only creates, and the guard holds without that."""
         result = _save({"routing": _routing(), "saveAsVersion": True}, "Author")
 
         assert result["success"] is False
-        assert result["error"]["type"] == "Unauthorized"
+        assert result["error"]["type"] == "ValidationError"
+        assert "already exists" in result["error"]["message"]
         with pytest.raises(PermissionError, match="only Admins can change routing"):
             stack.handle_update_custom_configuration(
                 {"routing": _routing(), "saveAsVersion": True},
                 version=PROFILE,
-                write_guard=index._routing_write_guard(False),
+                write_guard=index._admin_settings_write_guard(False),
             )
         assert _stored_routing(stack) == RoutingConfig()
 
@@ -296,6 +299,49 @@ class TestAnAdminCanChangeRouting:
         assert result["error"]["type"] == "ValidationError"
         assert "'UNIQUE'" in result["error"]["message"]
         assert _stored_routing(stack) == RoutingConfig()
+
+
+class TestACopiedProfile:
+    """Create profile: the source's whole configuration, with `copyOf` (#2365)."""
+
+    @pytest.fixture
+    def stale_source(self, stack):
+        # A save that replaced the classes left a routing rule naming one.
+        routing = _routing()
+        routing["tables"][0]["rules"][0]["conditions"] = [
+            {"input": "class_present", "path": "Bank-checks", "test": "true"}
+        ]
+        stack.save_configuration(
+            CONFIG_TYPE_CONFIG, IDPConfig(routing=routing), version=PROFILE
+        )
+        full = stack.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        return full.model_dump(mode="python", exclude={"config_type"})
+
+    def test_routing_copied_unchanged_is_saved_with_a_warning(
+        self, stack, stale_source
+    ):
+        result = _save(
+            {**stale_source, "saveAsVersion": True, "copyOf": PROFILE},
+            "Admin",
+            version="lending-copy",
+        )
+
+        assert result["success"] is True
+        (warning,) = result["warnings"]
+        assert "copied unchanged from 'lending'" in warning
+        assert "'Bank-checks' is not a class of this profile" in warning
+        assert _stored_routing(stack, "lending-copy") == _stored_routing(stack)
+
+    def test_without_copy_of_the_refusal_names_the_reason(self, stack, stale_source):
+        result = _save(
+            {**stale_source, "saveAsVersion": True}, "Admin", version="lending-copy"
+        )
+
+        assert result["success"] is False
+        assert result["error"]["type"] == "ValidationError"
+        message = result["error"]["message"]
+        assert message.startswith("Routing table 'review-routing', rule 'everything'")
+        assert "'Bank-checks' is not a class of this profile" in message
 
 
 class TestTheQueueLookup:

@@ -140,7 +140,7 @@ RUN_STEPS: tuple[RunStep, ...] = (
 #: Pipeline mode, which is the beginning.
 START_ALIASES = {"ocr": BEGINNING}
 
-#: In BDA mode one call does OCR, classification and extraction, so asking to
+#: In Blueprint mode one call does OCR, classification and extraction, so asking to
 #: start at either of these means starting at the beginning.
 BDA_START_ALIASES = {CLASSIFICATION: BEGINNING, EXTRACTION: BEGINNING}
 
@@ -254,7 +254,7 @@ def start_values() -> tuple[str, ...]:
 def resolve_start(start: str, mode: str) -> str:
     """The step id a start value means in a processing mode.
 
-    ``ocr`` is the beginning in both modes. In BDA mode ``classification`` and
+    ``ocr`` is the beginning in both modes. In Blueprint mode ``classification`` and
     ``extraction`` are the beginning too. An internal start is returned as it is.
 
     Raises:
@@ -271,6 +271,6 @@ def resolve_start(start: str, mode: str) -> str:
     if mode not in run_step.modes:
         raise StepNotInMode(
             f"The step '{resolved}' does not exist in "
-            f"{'BDA' if mode == BDA else 'Pipeline'} mode"
+            f"{'Blueprint' if mode == BDA else 'Pipeline'} mode"
         )
     return resolved

@@ -2,20 +2,20 @@
 # SPDX-License-Identifier: MIT-0
 
 """
-Unit tests for the BdaInvocation class.
+Unit tests for the BlueprintJobResults class.
 """
 
 from unittest.mock import patch
 
 import pytest
 
-from idp_common.bda.bda_invocation import BdaInvocation
+from idp_common.blueprints.results import BlueprintJobResults
 
 
 @pytest.mark.unit
 def test_bda_invocation_init():
-    """Test BdaInvocation initialization with default values."""
-    invocation = BdaInvocation()
+    """Test BlueprintJobResults initialization with default values."""
+    invocation = BlueprintJobResults()
     assert invocation.bucket_name is None
     assert invocation.job_id is None
     assert invocation.custom_output_segments is None
@@ -24,13 +24,13 @@ def test_bda_invocation_init():
 
 @pytest.mark.unit
 def test_bda_invocation_init_with_values():
-    """Test BdaInvocation initialization with provided values."""
+    """Test BlueprintJobResults initialization with provided values."""
     bucket_name = "test-bucket"
     job_id = "test-job-id"
     custom_output_segments = [{"key": "value"}]
     job_metadata = {"job_id": job_id, "status": "completed"}
 
-    invocation = BdaInvocation(
+    invocation = BlueprintJobResults(
         bucket_name=bucket_name,
         job_id=job_id,
         custom_output_segments=custom_output_segments,
@@ -44,9 +44,9 @@ def test_bda_invocation_init_with_values():
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_invocation.S3Util")
+@patch("idp_common.blueprints.results.S3Util")
 def test_from_s3(mock_s3_util):
-    """Test creating a BdaInvocation from S3 URL."""
+    """Test creating a BlueprintJobResults from S3 URL."""
     # Setup mock
     s3_url = "s3://test-bucket/output-docs/job-123/job_metadata.json"
     mock_bucket = "test-bucket"
@@ -61,7 +61,7 @@ def test_from_s3(mock_s3_util):
     mock_s3_util.get_dict.return_value = mock_job_metadata
 
     # Call the method
-    result = BdaInvocation.from_s3(s3_url)
+    result = BlueprintJobResults.from_s3(s3_url)
 
     # Verify
     mock_s3_util.s3_url_to_bucket_key.assert_called_once_with(s3_url=s3_url)
@@ -76,7 +76,7 @@ def test_from_s3(mock_s3_util):
 @pytest.mark.unit
 def test_get_custom_output_no_metadata():
     """Test get_custom_output with no job metadata."""
-    invocation = BdaInvocation()
+    invocation = BlueprintJobResults()
 
     with pytest.raises(
         ValueError, match="Job metadata not populated. Use from_s3\\(\\) first."
@@ -87,7 +87,7 @@ def test_get_custom_output_no_metadata():
 @pytest.mark.unit
 def test_get_custom_output_no_output_metadata():
     """Test get_custom_output with no output metadata."""
-    invocation = BdaInvocation(
+    invocation = BlueprintJobResults(
         job_metadata={"job_id": "job-123", "output_metadata": []}
     )
 
@@ -98,7 +98,7 @@ def test_get_custom_output_no_output_metadata():
 @pytest.mark.unit
 def test_get_custom_output_no_segment_metadata():
     """Test get_custom_output with no segment metadata."""
-    invocation = BdaInvocation(
+    invocation = BlueprintJobResults(
         job_metadata={
             "job_id": "job-123",
             "output_metadata": [{"segment_metadata": []}],
@@ -114,7 +114,7 @@ def test_get_custom_output_no_segment_metadata():
 @pytest.mark.unit
 def test_get_custom_output_no_custom_output_path():
     """Test get_custom_output with no custom output path."""
-    invocation = BdaInvocation(
+    invocation = BlueprintJobResults(
         job_metadata={
             "job_id": "job-123",
             "output_metadata": [{"segment_metadata": [{}]}],
@@ -130,7 +130,7 @@ def test_get_custom_output_no_custom_output_path():
 @pytest.mark.unit
 def test_get_custom_output_invalid_s3_uri():
     """Test get_custom_output with invalid S3 URI."""
-    invocation = BdaInvocation(
+    invocation = BlueprintJobResults(
         job_metadata={
             "job_id": "job-123",
             "output_metadata": [
@@ -144,7 +144,7 @@ def test_get_custom_output_invalid_s3_uri():
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_invocation.S3Util")
+@patch("idp_common.blueprints.results.S3Util")
 def test_get_custom_output_success(mock_s3_util):
     """Test successful get_custom_output."""
     # Setup mock
@@ -156,7 +156,7 @@ def test_get_custom_output_success(mock_s3_util):
     mock_s3_util.s3_url_to_bucket_key.return_value = (mock_bucket, mock_key)
     mock_s3_util.get_dict.return_value = mock_custom_output
 
-    invocation = BdaInvocation(
+    invocation = BlueprintJobResults(
         job_metadata={
             "job_id": "job-123",
             "output_metadata": [
@@ -177,7 +177,7 @@ def test_get_custom_output_success(mock_s3_util):
 
 
 @pytest.mark.unit
-@patch("idp_common.bda.bda_invocation.S3Util")
+@patch("idp_common.blueprints.results.S3Util")
 def test_get_custom_output_with_asset_id_and_segment_index(mock_s3_util):
     """Test get_custom_output with specific asset_id and segment_index."""
     # Setup mock
@@ -189,7 +189,7 @@ def test_get_custom_output_with_asset_id_and_segment_index(mock_s3_util):
     mock_s3_util.s3_url_to_bucket_key.return_value = (mock_bucket, mock_key)
     mock_s3_util.get_dict.return_value = mock_custom_output
 
-    invocation = BdaInvocation(
+    invocation = BlueprintJobResults(
         job_metadata={
             "job_id": "job-123",
             "output_metadata": [

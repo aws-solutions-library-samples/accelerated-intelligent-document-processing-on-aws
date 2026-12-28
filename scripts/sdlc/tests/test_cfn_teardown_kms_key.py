@@ -55,7 +55,17 @@ class _Cfn:
 
     def describe_stacks(self, StackName):  # noqa: N803
         if self.stack_after == "gone":
-            raise _error("ValidationError", "DescribeStacks")
+            # CloudFormation's own answer: the code AND the message, which the
+            # post-delete read requires before it treats the stack as gone.
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ValidationError",
+                        "Message": f"Stack with id {StackName} does not exist",
+                    }
+                },
+                "DescribeStacks",
+            )
         return {"Stacks": [{"StackName": StackName, "StackStatus": self.stack_after}]}
 
 
@@ -90,7 +100,7 @@ class _Kms:
 
 
 @pytest.fixture
-def teardown(cbd, monkeypatch):
+def teardown(cbd, monkeypatch, real_stack_delete_confirmation):
     """cleanup_stack with the CLI, the ingestion cancel and the IAM teardown
     stubbed; `teardown.cfn` and `teardown.kms` are the clients boto3 hands out."""
     state = SimpleNamespace(cfn=_Cfn(), kms=_Kms({KEY: {"KeyState": "Enabled"}}))
@@ -107,6 +117,11 @@ def teardown(cbd, monkeypatch):
     monkeypatch.setattr(cbd, "run_command", _run_command)
     monkeypatch.setattr(cbd, "cancel_bedrock_ingestion_jobs", lambda _s: None)
     monkeypatch.setattr(cbd, "cleanup_iam_resources", lambda _s: [])
+    # The retained-role and ENI sweep has its own tests (test_teardown_sweeps.py).
+    monkeypatch.setattr(cbd, "_record_stack_for_sweep", lambda _s: (None, []))
+    # The real post-delete read, bounded so a regression fails rather than waits.
+    monkeypatch.setattr(cbd, "STACK_DELETE_POLL_SECONDS", 0)
+    monkeypatch.setattr(cbd, "STACK_DELETE_CONFIRM_SECONDS", 0.5)
     state.deleted = deleted
     return state
 
@@ -161,9 +176,12 @@ def test_an_unreadable_key_is_a_finding_and_a_standing_stack_keeps_its_key(
     assert teardown.kms.scheduled == []
 
     # A stack whose delete failed still uses its key: not scheduled, and not this
-    # key's finding (the Step 0 key sweep takes it once the stack is gone).
+    # key's finding (the Step 0 key sweep takes it once the stack is gone). The
+    # one finding is the stack's own: its delete did not complete (#2753).
     teardown.cfn = _Cfn(stack_after="DELETE_FAILED")
-    assert cbd.cleanup_stack({"stack_name": STACK}) == []
+    findings = cbd.cleanup_stack({"stack_name": STACK})
+    assert len(findings) == 1 and "DELETE_FAILED" in findings[0], findings
+    assert KEY not in findings[0]
     assert teardown.kms.scheduled == []
 
 

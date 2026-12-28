@@ -1,0 +1,130 @@
+{
+  "description" : "No filing window and no status: the outcome needs both; the days to receipt are null by design",
+  "request" : {
+    "action" : "evaluate",
+    "modelFiles" : [ "optional-inputs.dmn" ],
+    "decisions" : [ "Outcome" ],
+    "context" : {
+      "Service date" : "2026-03-10",
+      "Received date" : null,
+      "Start date" : "2026-01-01",
+      "End date" : "2026-12-31",
+      "Amount" : 120,
+      "Allowance remaining" : null
+    }
+  },
+  "response" : {
+    "ok" : true,
+    "model" : {
+      "name" : "optional-inputs",
+      "namespace" : "urn:idp:workflows:test:optional-inputs"
+    },
+    "decisions" : [ {
+      "id" : "days_to_receipt",
+      "name" : "Days to receipt",
+      "status" : "SUCCEEDED",
+      "result" : null
+    }, {
+      "id" : "in_term",
+      "name" : "In term",
+      "status" : "SUCCEEDED",
+      "result" : true
+    }, {
+      "id" : "late",
+      "name" : "Late",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Required dependency 'Filing window' not found on node 'Late' (DMN id: late, The referenced node was not found) ",
+        "sourceId" : "late"
+      } ]
+    }, {
+      "id" : "covered",
+      "name" : "Covered amount",
+      "status" : "SUCCEEDED",
+      "result" : 120
+    }, {
+      "id" : "outcome",
+      "name" : "Outcome",
+      "status" : "SKIPPED",
+      "result" : null,
+      "messages" : [ {
+        "severity" : "ERROR",
+        "text" : "DMN: Required dependency 'Status' not found on node 'Outcome' (DMN id: outcome, The referenced node was not found) ",
+        "sourceId" : "outcome"
+      }, {
+        "severity" : "ERROR",
+        "text" : "DMN: Unable to evaluate decision 'Outcome' as it depends on decision 'Late' (DMN id: outcome, The referenced node was not found) ",
+        "sourceId" : "outcome"
+      } ]
+    } ],
+    "trace" : [ {
+      "kind" : "decision",
+      "id" : "days_to_receipt",
+      "name" : "Days to receipt",
+      "inputs" : {
+        "Service date" : "2026-03-10",
+        "Received date" : null
+      },
+      "status" : "SUCCEEDED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "late",
+      "name" : "Late",
+      "inputs" : {
+        "Days to receipt" : null,
+        "Filing window" : null
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    }, {
+      "kind" : "decision",
+      "id" : "in_term",
+      "name" : "In term",
+      "inputs" : {
+        "Service date" : "2026-03-10",
+        "Start date" : "2026-01-01",
+        "End date" : "2026-12-31"
+      },
+      "status" : "SUCCEEDED",
+      "result" : true
+    }, {
+      "kind" : "decision",
+      "id" : "covered",
+      "name" : "Covered amount",
+      "inputs" : {
+        "In term" : true,
+        "Amount" : 120,
+        "Allowance remaining" : null
+      },
+      "status" : "SUCCEEDED",
+      "result" : 120
+    }, {
+      "kind" : "decision",
+      "id" : "outcome",
+      "name" : "Outcome",
+      "inputs" : {
+        "Status" : null,
+        "Late" : null,
+        "Covered amount" : 120
+      },
+      "status" : "SKIPPED",
+      "result" : null
+    } ],
+    "messages" : [ {
+      "severity" : "ERROR",
+      "text" : "DMN: Required dependency 'Status' not found on node 'Outcome' (DMN id: outcome, The referenced node was not found) ",
+      "sourceId" : "outcome"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Required dependency 'Filing window' not found on node 'Late' (DMN id: late, The referenced node was not found) ",
+      "sourceId" : "late"
+    }, {
+      "severity" : "ERROR",
+      "text" : "DMN: Unable to evaluate decision 'Outcome' as it depends on decision 'Late' (DMN id: outcome, The referenced node was not found) ",
+      "sourceId" : "outcome"
+    } ]
+  }
+}

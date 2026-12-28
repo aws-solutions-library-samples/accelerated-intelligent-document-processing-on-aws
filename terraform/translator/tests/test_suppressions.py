@@ -225,9 +225,21 @@ def _render(tmp_path: Path, tree: sup.StackSuppressions) -> tuple[Translator, st
     return tr, tr.render()["main.tf"]
 
 
+#: An equivalent no template in the tree carries any more (its last carriers were the
+#: CodeBuild roles), kept here because it is the case where one CloudFormation
+#: resource becomes several Terraform resources, each of which must get the skip.
+IAM_WRITE_ACCESS = sup.Equivalent(
+    "CKV_AWS_290",
+    ("aws_iam_role_policy", "aws_iam_policy"),
+    "both run cloudsplaining's write-without-constraints analysis on the same "
+    "policy documents",
+)
+
+
 def test_a_mapped_suppression_is_carried_and_an_unmapped_one_is_listed(
-    tmp_path, fragment
+    tmp_path, fragment, monkeypatch
 ):
+    monkeypatch.setitem(sup.SUPPRESSION_EQUIVALENTS, "CKV_AWS_111", IAM_WRITE_ACCESS)
     tr, out = _render(tmp_path, fragment)
     fn = out[out.index('resource "aws_lambda_function" "fn" {') :]
     fn = fn[: fn.index("\n}\n")]

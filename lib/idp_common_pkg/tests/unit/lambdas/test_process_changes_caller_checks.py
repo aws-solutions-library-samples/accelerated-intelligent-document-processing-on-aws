@@ -22,6 +22,7 @@ beyond a ``ProjectionExpression`` and a GSI equality query.
 import importlib.util
 import os
 from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import boto3
@@ -32,6 +33,7 @@ _REPO_ROOT = os.path.join(os.path.dirname(__file__), "../../../../..")
 TRACKING = "pc-caller-checks-tracking"
 USERS = "pc-caller-checks-users"
 CONFIG = "pc-caller-checks-config"
+INPUT_BUCKET = "pc-input-bucket"
 OUTPUT_BUCKET = "pc-output-bucket"
 WORKING_BUCKET = "pc-working-bucket"
 OBJECT_KEY = "packet.pdf"
@@ -49,7 +51,7 @@ _ENV = {
     # The processing-mode read. Left empty here, which is pipeline mode;
     # test_process_changes_bda_mode.py seeds BDA profiles into it.
     "CONFIGURATION_TABLE_NAME": CONFIG,
-    "INPUT_BUCKET": "pc-input-bucket",
+    "INPUT_BUCKET": INPUT_BUCKET,
     "OUTPUT_BUCKET": OUTPUT_BUCKET,
     "WORKING_BUCKET": WORKING_BUCKET,
 }
@@ -139,8 +141,11 @@ def process_changes_env():
                 BillingMode="PAY_PER_REQUEST",
             )
             s3 = boto3.client("s3")
-            for bucket in (OUTPUT_BUCKET, WORKING_BUCKET):
+            for bucket in (INPUT_BUCKET, OUTPUT_BUCKET, WORKING_BUCKET):
                 s3.create_bucket(Bucket=bucket)
+            # The uploaded document: clearing its rule validation files lists the
+            # input bucket beneath its key.
+            s3.put_object(Bucket=INPUT_BUCKET, Key=OBJECT_KEY, Body=b"%PDF")
             s3.put_object(Bucket=OUTPUT_BUCKET, Key=RESULT_KEY, Body=b'{"a": 1}')
             queue_url = boto3.client("sqs").create_queue(QueueName="pc-doc-queue")[
                 "QueueUrl"
@@ -466,13 +471,121 @@ class TestReviewerOnATestSetDocument:
         _seed(env, **_owned(), TestSetId="ts-1")
         with caplog.at_level("WARNING"):
             with pytest.raises(
-                PermissionError, match="^Unauthorized: test-set documents are worked"
+                PermissionError,
+                match="^Unauthorized: you are not permitted to act on that document",
             ) as raised:
                 _call(env)
         # Attributed to the object, not to the group floor.
         assert type(raised.value).__name__ == "ResourceAccessDenied"
-        assert "Forbidden: reviewer" in caplog.text
+        assert "Denied a document operation" in caplog.text
         _assert_untouched(env, "InProgress")
+
+    def test_a_reviewer_owner_is_refused_a_run_document_marked_by_its_source(self, env):
+        """A run's document is recognised by its ``SubmissionSource`` as well, which
+        the owner check's projected read has to carry."""
+        _seed(env, **_owned(), SubmissionSource="test-studio")
+        with pytest.raises(
+            PermissionError,
+            match="^Unauthorized: you are not permitted to act on that document",
+        ):
+            _call(env)
+        _assert_untouched(env, "InProgress")
+
+    def test_a_reviewer_is_refused_a_run_document_marked_by_its_folder(self, env):
+        """A document under a run's folder, with no marker on its row, is a run's
+        when the run has a record: processChanges's owner check judges the key it
+        is given."""
+        key = "run-7/packet.pdf"
+        env.tracking.put_item(
+            Item={"PK": f"doc#{key}", "SK": "none", **_owned()},
+        )
+        env.tracking.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+        event = {
+            "identity": {
+                "username": "rev",
+                "claims": {"cognito:groups": ["Reviewer"], "email": "rev@example.com"},
+            }
+        }
+        document = SimpleNamespace(config_version="tenant-a", status="COMPLETED")
+        with pytest.raises(
+            PermissionError,
+            match="^Unauthorized: you are not permitted to act on that document",
+        ):
+            env.mod._assert_caller_may_process(event, key, document)
+        # Without the run record the same key is production work.
+        env.tracking.delete_item(Key={"PK": "testrun#run-7", "SK": "metadata"})
+        env.mod._assert_caller_may_process(event, key, document)
+
+    @pytest.mark.parametrize(
+        "key",
+        ["run-7/missing.pdf", "inbox/missing.pdf"],
+        ids=["run-folder", "elsewhere"],
+    )
+    def test_a_reviewer_gets_one_answer_for_a_key_naming_no_document(self, env, key):
+        """A key no document is tracked under is refused as a withheld document is,
+        whether or not it sits under a test run's folder, before the document is
+        read, so the answer does not say which runs exist."""
+        env.tracking.put_item(Item={"PK": "testrun#run-7", "SK": "metadata"})
+        event = {
+            "info": {"fieldName": "processChanges"},
+            "identity": {
+                "username": "rev",
+                "claims": {"cognito:groups": ["Reviewer"], "email": "rev@example.com"},
+            },
+            "arguments": {"objectKey": key, **_RECLASSIFY},
+        }
+        with pytest.raises(PermissionError) as raised:
+            env.mod.handler(event, None)
+        assert type(raised.value).__name__ == "ResourceAccessDenied"
+        assert str(raised.value) == (
+            "Unauthorized: you are not permitted to act on that document."
+        )
+        assert env.queued() == 0
+
+    def test_the_owner_check_refuses_a_key_naming_no_tracked_document(self, env):
+        """The check that reads the review owner refuses an untracked key on its own,
+        not only through the handler's earlier guard."""
+        event = {
+            "identity": {
+                "username": "rev",
+                "claims": {"cognito:groups": ["Reviewer"], "email": "rev@example.com"},
+            }
+        }
+        document = SimpleNamespace(config_version="tenant-a", status="COMPLETED")
+        with pytest.raises(PermissionError) as raised:
+            env.mod._assert_caller_may_process(event, "inbox/missing.pdf", document)
+        assert type(raised.value).__name__ == "ResourceAccessDenied"
+        assert str(raised.value) == (
+            "Unauthorized: you are not permitted to act on that document."
+        )
+
+    def test_a_tracked_row_with_no_projected_review_fields_is_still_a_row(self, env):
+        """DynamoDB answers a projection with no ``Item`` when the row carries none
+        of the projected attributes, so the owner check projects ``PK`` too: a
+        tracked document never routed for review gets the ownership refusal, not
+        the refusal of a key that names no document."""
+        stored = {"PK": "doc#inbox/a.pdf", "SK": "none", "ObjectKey": "inbox/a.pdf"}
+
+        class _Projecting:
+            def get_item(self, Key, ProjectionExpression="", **_):
+                if Key["PK"] != stored["PK"]:
+                    return {}
+                names = [n.strip() for n in ProjectionExpression.split(",")]
+                item = {k: v for k, v in stored.items() if k in names}
+                return {"Item": item} if item else {}
+
+        event = {
+            "identity": {
+                "username": "rev",
+                "claims": {"cognito:groups": ["Reviewer"], "email": "rev@example.com"},
+            }
+        }
+        document = SimpleNamespace(config_version="tenant-a", status="COMPLETED")
+        with patch.object(
+            env.mod, "_tracking_table_resource", return_value=_Projecting()
+        ):
+            with pytest.raises(PermissionError, match="review owner"):
+                env.mod._assert_caller_may_process(event, "inbox/a.pdf", document)
 
     @pytest.mark.parametrize("extra", ["Author", "Annotator"])
     def test_a_reviewer_who_also_works_test_sets_is_not_refused_by_this_rule(

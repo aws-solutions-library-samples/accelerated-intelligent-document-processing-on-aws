@@ -12,8 +12,10 @@ import './DocumentPanel.css';
 import SectionsPanel from '../sections-panel';
 import PagesPanel from '../pages-panel';
 import ChatPanel from '../chat-panel';
+import { isChatEnabled } from '../chat-panel/chat-config';
 import useConfiguration from '../../hooks/use-configuration';
 import useUserRole from '../../hooks/use-user-role';
+import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useAppContext from '../../contexts/app';
 import useSettingsContext from '../../contexts/settings';
 import { getDocumentConfidenceAlertCount } from '../common/confidence-alerts-utils';
@@ -28,6 +30,7 @@ import { DocumentVersionProvider } from '../../contexts/document-version';
 import usePolling from '../../hooks/use-polling';
 import useClassificationComparison from '../../hooks/use-classification-comparison';
 import { isProfileReadable } from '../../utils/readable-profile';
+import { blueprintServiceName, blueprintServicesFromMetering } from '../../utils/blueprint-mode';
 import { lastSkipAllReason, normalizeHitlStatus, reviewResultLabel } from '../common/review-status';
 import { SLOW_POLL_STATUSES, TERMINAL_STATUSES } from '../common/document-statuses';
 import ActionBar from '../common/ActionBar';
@@ -193,6 +196,7 @@ const fieldLabels = defineMessages<{
   completed: NoMessageValues;
   duration: NoMessageValues;
   configProfile: NoMessageValues;
+  blueprintService: NoMessageValues;
   pageCount: NoMessageValues;
   evaluation: NoMessageValues;
   reviewStatus: NoMessageValues;
@@ -238,6 +242,12 @@ const fieldLabels = defineMessages<{
     id: 'documents.panel.field.configProfile',
     defaultMessage: 'Config Profile',
     description: 'Document Details field label for the configuration profile the document was processed with.',
+  },
+  blueprintService: {
+    id: 'documents.panel.field.blueprintService',
+    defaultMessage: 'Blueprint service',
+    description:
+      'Document Details field label for the AWS service that processed the document in Blueprint mode (Amazon Bedrock Data Automation or Amazon Textract Insights). Shown only for a document processed in Blueprint mode.',
   },
   pageCount: {
     id: 'documents.panel.field.pageCount',
@@ -354,7 +364,7 @@ const messages = defineMessages<{
 
 const logger = new ConsoleLogger('DocumentPanel');
 
-// Detail-view polling cadence under the HTTP API transport (no subscriptions).
+// Detail-view polling cadence under the REST API transport (no subscriptions).
 const USE_POLLING = true;
 const DOCUMENT_DETAIL_POLL_INTERVAL_MS = 4000;
 // A document waiting on a reviewer changes on human time, not processing time.
@@ -415,7 +425,11 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
 export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentAttributesProps): React.JSX.Element => {
   const intl = useIntl();
   const { formatDateTime } = useFormatters();
+  // A Reviewer's or an Annotator's profile name is text: the Configuration page is not theirs.
+  const { groups } = useUserRole();
   const skipAll = isHitlSkippedStatus(item.hitlStatus) ? lastSkipAllReason(item.hitlReviewHistory) : null;
+  // Which Blueprint service processed the document, from its metering keys; none for Pipeline mode.
+  const blueprintServices = blueprintServicesFromMetering(item.metering);
   return (
     <ColumnLayout columns={4} minColumnWidth={160} variant="text-grid">
       <Field label={intl.formatMessage(fieldLabels.documentId)}>{item.objectKey}</Field>
@@ -424,7 +438,7 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
       <Field label={intl.formatMessage(fieldLabels.completed)}>{formatStoredTime(item.completionTime, formatDateTime)}</Field>
       <Field label={intl.formatMessage(fieldLabels.duration)}>{item.duration}</Field>
       <Field label={intl.formatMessage(fieldLabels.configProfile)}>
-        {formatConfigVersionLink(item.configVersion, versions)}
+        {formatConfigVersionLink(item.configVersion, versions, undefined, undefined, opensPage(CONFIGURATION_ROLES, groups))}
         {/*
           WHERE that profile came from. There are several possible sources and
           the name alone does not say which applied, so a profile that
@@ -443,10 +457,11 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
           </Box>
         )}
         {/*
-          Document-level issues, all of them ingest warnings, shown beside the
-          configuration because most say how it was chosen (the prefix mappings
-          could not be read, so none was applied); the other says intake dropped
-          some of the document's attributes.
+          Document-level issues, shown beside the configuration because most say
+          how it was chosen or applied: the prefix mappings could not be read, so
+          none was applied; or the profile selects Blueprint mode with no blueprint project
+          linked, so the document ran in pipeline mode. The other says intake
+          dropped some of the document's attributes.
         */}
         {(item.documentProcessingIssues ?? []).map((issue) => (
           <Box
@@ -458,6 +473,11 @@ export const DocumentAttributes = ({ item, versions, evaluationCell }: DocumentA
           </Box>
         ))}
       </Field>
+      {blueprintServices.length > 0 && (
+        <Field label={intl.formatMessage(fieldLabels.blueprintService)}>
+          {intl.formatList(blueprintServices.map((service) => blueprintServiceName(service, intl)))}
+        </Field>
+      )}
       <Field label={intl.formatMessage(fieldLabels.pageCount)}>{item.pageCount || 0}</Field>
       <Field label={intl.formatMessage(fieldLabels.evaluation)}>
         {evaluationCell ?? (item.evaluationStatus || <FormattedMessage {...messages.notApplicable} />)}
@@ -674,7 +694,7 @@ export const DocumentPanel = ({
 
   // Detail-view polling (httpapi transport). Under AppSync the onUpdateDocument
   // subscription pushed live Sections/Pages updates into the open document.
-  // With the HTTP API there are no subscriptions, so while the open document is
+  // With the REST API there are no subscriptions, so while the open document is
   // still processing we re-fetch its rich detail (getDocument via the parent's
   // getDocumentDetailsFromIds, which merges into shared list state and flows back
   // as the `item` prop). Stops once the document reaches a terminal status, unless a
@@ -846,7 +866,9 @@ export const DocumentPanel = ({
               onViewVersion={handleViewVersion}
               completionTime={localItem.completionTime}
             />
-            <ChatPanel objectKey={localItem.objectKey} configVersion={docConfigVersion} />
+            {/* chat.enabled false in the document's profile turns chat off; the
+                server refuses a turn that arrives anyway. */}
+            {isChatEnabled(documentVersionConfig) && <ChatPanel objectKey={localItem.objectKey} configVersion={docConfigVersion} />}
           </SpaceBetween>
         </div>
 

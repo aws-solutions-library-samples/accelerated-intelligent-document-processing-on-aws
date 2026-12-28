@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT-0
 <browserconfig>
     <msapplication>
         <tile>
-            <square150x150logo src="/logo192.png"/>
+            <square150x150logo src="logo192.png"/>
             <TileColor>#0066cc</TileColor>
         </tile>
     </msapplication>

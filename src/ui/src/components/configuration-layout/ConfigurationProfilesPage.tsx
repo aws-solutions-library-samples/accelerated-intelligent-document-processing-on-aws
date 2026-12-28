@@ -26,6 +26,7 @@ import NoConfigProfilesInScopeAlert from '../common/NoConfigProfilesInScopeAlert
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useUserRole from '../../hooks/use-user-role';
+import { useProfileCreateAbility } from '../common/profileCreateScope';
 import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import { deepMerge } from '../../utils/configUtils';
@@ -39,10 +40,12 @@ import {
   unknownSectionSplittingIn,
 } from '../../utils/classification-config';
 import { configurationProfilePath } from '../../routes/constants';
+import { describeApiError } from '../../hooks/utils/graphql-error';
 import ConfigurationVersionsTable from './ConfigurationVersionsTable';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
 import ConfigurationComparison from './ConfigurationComparison';
 import BdaSyncConfirmModal, { requestBdaSync } from './BdaSyncConfirmModal';
+import { blueprintService, usesAwsBlueprints, type BlueprintService } from '../../utils/blueprint-mode';
 
 const logger = new ConsoleLogger('ConfigurationProfilesPage');
 
@@ -56,8 +59,12 @@ const messages = defineMessages<{
   close: NoMessageValues;
   created: { readonly profile: string };
   syncErrorHeader: NoMessageValues;
-  syncFailed: { readonly message: string };
   syncFailedGeneric: NoMessageValues;
+  syncAction: NoMessageValues;
+  activateErrorHeader: NoMessageValues;
+  activateAction: NoMessageValues;
+  deleteErrorHeader: NoMessageValues;
+  deleteAction: NoMessageValues;
   importErrorHeader: NoMessageValues;
   compareHeader: NoMessageValues;
   importSourceHeader: NoMessageValues;
@@ -138,18 +145,41 @@ const messages = defineMessages<{
   },
   syncErrorHeader: {
     id: 'configuration.profiles.syncErrorHeader',
-    defaultMessage: 'BDA/IDP sync error',
-    description: 'Header of the error shown when activating a BDA profile could not sync its document classes to BDA first.',
-  },
-  syncFailed: {
-    id: 'configuration.profiles.syncFailed',
-    defaultMessage: 'Sync failed: {message}',
-    description: 'Error when the sync to BDA before activating a profile failed. {message} is what went wrong.',
+    defaultMessage: 'Blueprint sync error',
+    description:
+      'Header of the error shown when activating a configuration profile in Blueprint mode could not first sync its document classes to its blueprint project.',
   },
   syncFailedGeneric: {
     id: 'configuration.profiles.syncFailedGeneric',
     defaultMessage: 'Sync operation failed',
-    description: 'Error when the sync to BDA before activating a profile failed and the server gave no reason.',
+    description: 'Error when the blueprint sync before activating a profile failed and the server gave no reason.',
+  },
+  syncAction: {
+    id: 'configuration.profiles.syncAction',
+    defaultMessage: "sync this profile's blueprints",
+    description:
+      'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when the blueprint sync that runs before a profile in Blueprint mode is activated failed.',
+  },
+  activateErrorHeader: {
+    id: 'configuration.profiles.activateErrorHeader',
+    defaultMessage: 'Profile not activated',
+    description: 'Header of the error shown on the Configuration Profiles list when activating a profile failed or was refused.',
+  },
+  activateAction: {
+    id: 'configuration.profiles.activateAction',
+    defaultMessage: 'activate this configuration profile',
+    description: 'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when activating a profile failed.',
+  },
+  deleteErrorHeader: {
+    id: 'configuration.profiles.deleteErrorHeader',
+    defaultMessage: 'Profiles not deleted',
+    description:
+      'Header of the error shown on the Configuration Profiles list when deleting the selected profiles failed or was refused. Profiles deleted before the failure stay deleted.',
+  },
+  deleteAction: {
+    id: 'configuration.profiles.deleteAction',
+    defaultMessage: 'delete configuration profiles',
+    description: 'Infinitive verb phrase completing "Failed to …" or "You do not have permission to …", when deleting profiles failed.',
   },
   importErrorHeader: {
     id: 'configuration.profiles.importErrorHeader',
@@ -511,7 +541,9 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
     deleteVersion,
     saveAsNewVersion,
   } = useConfigurationVersions();
-  const { isAdmin, allowedConfigVersions, loading: roleLoading } = useUserRole();
+  const { isAdmin, canWrite, canDeleteConfig, allowedConfigVersions, loading: roleLoading } = useUserRole();
+  // Who may create a profile: an Admin, or an Author within their scope (#2366).
+  const createAbility = useProfileCreateAbility();
   const { setSuccessMessage } = useAppContext();
   const { listConfigurations, getFile } = useConfigurationLibrary();
   const { settings } = useSettingsContext();
@@ -524,8 +556,12 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
   const [compareData, setCompareData] = useState<{ versions: string[]; configs: Record<string, Record<string, unknown>> } | null>(null);
   // The BDA profile waiting for its activation to be confirmed.
   const [activateTarget, setActivateTarget] = useState<string | null>(null);
+  // The Blueprint service the profile being activated selects, named in its dialog.
+  const [activateTargetService, setActivateTargetService] = useState<BlueprintService | undefined>(undefined);
   const [activating, setActivating] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  // An activation or delete the server failed or refused, shown above the list.
+  const [actionError, setActionError] = useState<{ header: string; message: string } | null>(null);
 
   // Import as a new profile.
   const [showImportSourceModal, setShowImportSourceModal] = useState(false);
@@ -602,24 +638,31 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
   };
 
   const performActivateVersion = async (versionName: string): Promise<void> => {
+    setActionError(null);
     try {
       await setActiveVersion(versionName);
     } catch (err) {
       logger.error('Failed to activate version:', err);
+      setActionError({
+        header: intl.formatMessage(messages.activateErrorHeader),
+        message: describeApiError(err, messages.activateAction, intl),
+      });
     }
   };
 
-  // A BDA profile is synced to BDA before it is activated, after the user confirms.
+  // A Blueprint-mode profile is synced to its blueprint project before it is activated,
+  // after the user confirms.
   const handleActivateVersion = async (versionName: string): Promise<void> => {
     if (!versionName) return;
-    let targetHasBda = false;
+    let targetConfig: Record<string, unknown> | null = null;
     try {
-      // The profile's own use_bda flag, not its project ARN, which can be left from an earlier sync.
-      targetHasBda = mergedConfigOf(await fetchVersion(versionName)).use_bda === true;
+      // The profile's own Blueprint-mode flag, not its project ARN, which can be left from an earlier sync.
+      targetConfig = mergedConfigOf(await fetchVersion(versionName));
     } catch (err) {
       logger.error('Failed to fetch target version config:', err);
     }
-    if (targetHasBda) {
+    if (usesAwsBlueprints(targetConfig)) {
+      setActivateTargetService(blueprintService(targetConfig));
       setActivateTarget(versionName);
       return;
     }
@@ -638,7 +681,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
       }
     } catch (err) {
       logger.error('Sync error:', err);
-      setSyncError(intl.formatMessage(messages.syncFailed, { message: (err as Error).message }));
+      setSyncError(describeApiError(err, messages.syncAction, intl));
     }
     // As before the split: the profile is activated even when its sync reported a problem, which is shown above.
     await performActivateVersion(versionName);
@@ -646,6 +689,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
   };
 
   const handleDeleteVersions = async (versionNames: string[]): Promise<void> => {
+    setActionError(null);
     try {
       for (const versionName of versionNames) {
         await deleteVersion(versionName, true); // one refresh after all of them
@@ -654,6 +698,12 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
       setSelectedVersionsForCompare([]);
     } catch (err) {
       logger.error('Failed to delete versions:', err);
+      setActionError({
+        header: intl.formatMessage(messages.deleteErrorHeader),
+        message: describeApiError(err, messages.deleteAction, intl),
+      });
+      // The profiles deleted before the failure are gone: show the list as it is now.
+      await fetchVersions();
     }
   };
 
@@ -827,6 +877,11 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
           {importError}
         </Alert>
       )}
+      {actionError && (
+        <Alert type="error" dismissible onDismiss={() => setActionError(null)} header={actionError.header}>
+          {actionError.message}
+        </Alert>
+      )}
 
       <ConfigurationVersionsTable
         versions={versions}
@@ -834,15 +889,20 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
         selectedVersionsForCompare={selectedVersionsForCompare}
         onVersionSelectForCompare={handleVersionSelectForCompare}
         onCompareVersions={handleCompareVersions}
-        onActivateVersion={handleActivateVersion}
-        onDeleteVersions={handleDeleteVersions}
+        // Activating (and the BDA sync before it) is Admin or Author, deleting Admin only,
+        // as the API admits them: a role refused one is not offered it.
+        onActivateVersion={canWrite ? handleActivateVersion : undefined}
+        onDeleteVersions={canDeleteConfig ? handleDeleteVersions : undefined}
         onImportAsNewVersion={() => {
           setImportError(null);
           setShowImportSourceModal(true);
         }}
-        onCreateProfile={() => setShowCreateProfileModal(true)}
+        onCreateProfile={createAbility.offered ? () => setShowCreateProfileModal(true) : undefined}
+        createProfileDisabledReason={createAbility.enabled ? undefined : createAbility.disabledReason}
         onShowHistory={(profileName) => setHistoryProfile(profileName)}
         isAdmin={isAdmin}
+        canActivate={canWrite}
+        canDelete={canDeleteConfig}
       />
       <input id="import-file" type="file" accept=".json,.yaml,.yml" style={{ display: 'none' }} onChange={handleImportFile} />
 
@@ -851,9 +911,10 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
         visible={showCreateProfileModal}
         onDismiss={() => setShowCreateProfileModal(false)}
         defaultSourceVersion={selectedVersionsForCompare.length === 1 ? selectedVersionsForCompare[0] : activeVersionName}
-        onCreated={async (versionName) => {
+        onCreated={async (versionName, warnings) => {
           setShowCreateProfileModal(false);
-          setSuccessMessage(intl.formatMessage(messages.created, { profile: versionName }));
+          // Replaces the save's own message, so its warnings are repeated here.
+          setSuccessMessage([intl.formatMessage(messages.created, { profile: versionName }), ...warnings].join(' '));
           await fetchVersions();
           // Creating a profile is how you start editing it.
           openProfile(versionName);
@@ -871,18 +932,21 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
         />
       )}
 
-      <BdaSyncConfirmModal
-        visible={activateTarget !== null}
-        purpose="activate"
-        profileName={activateTarget}
-        loading={activating}
-        onDismiss={() => setActivateTarget(null)}
-        onConfirm={() => {
-          const target = activateTarget;
-          setActivateTarget(null);
-          if (target) void performSyncThenActivate(target);
-        }}
-      />
+      {canWrite && (
+        <BdaSyncConfirmModal
+          visible={activateTarget !== null}
+          purpose="activate"
+          profileName={activateTarget}
+          service={activateTargetService}
+          loading={activating}
+          onDismiss={() => setActivateTarget(null)}
+          onConfirm={() => {
+            const target = activateTarget;
+            setActivateTarget(null);
+            if (target) void performSyncThenActivate(target);
+          }}
+        />
+      )}
 
       <ResizableModal
         visible={showCompareModal}

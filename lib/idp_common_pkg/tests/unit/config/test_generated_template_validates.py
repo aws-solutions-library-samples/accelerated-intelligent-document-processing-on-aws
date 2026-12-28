@@ -14,6 +14,8 @@ The matrix is derived from the generator's own registries rather than listed, so
 new pattern or feature set is covered without editing this file.
 """
 
+import re
+
 import pytest
 import yaml
 
@@ -47,6 +49,13 @@ def _prompts(data, path=""):
         for i, item in enumerate(data):
             found.update(_prompts(item, f"{path}[{i}]"))
     return found
+
+
+def not_sections(pattern):
+    """The top-level scalars a template of ``pattern`` writes that are not
+    sections: its notes, and in a Blueprint-mode template the mode flag, without
+    which every reader merging the file takes it for Pipeline mode (#2905)."""
+    return {"notes", "use_aws_blueprints"} if pattern == "pattern-1" else {"notes"}
 
 
 @pytest.mark.unit
@@ -163,7 +172,8 @@ def _without_long_prompts(data):
 
 def _sections(defaults):
     """The top-level sections of a defaults tree: every key holding a mapping or a
-    list. ``notes`` and ``use_bda`` are scalars and are not sections."""
+    list. ``notes``, ``use_aws_blueprints`` and ``blueprint_service`` are scalars
+    and are not sections."""
     return {k for k, v in defaults.items() if isinstance(v, (dict, list))}
 
 
@@ -317,7 +327,7 @@ def test_every_top_level_key_is_a_section_the_pattern_has(pattern, features):
         generate_config_template(features=features, pattern=pattern)
     )
 
-    assert set(template) - {"notes"} <= SECTIONS_BY_PATTERN[pattern]
+    assert set(template) - not_sections(pattern) <= SECTIONS_BY_PATTERN[pattern]
     assert "assessment" not in template
 
 
@@ -338,6 +348,24 @@ def test_template_sections_is_the_derived_section_set(pattern):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("pattern", VALID_PATTERNS)
+def test_template_sections_docstring_names_every_scalar_key(pattern):
+    """The docstring's list of non-section keys is the defaults' scalars (#2932).
+
+    The code derives the sections by type, so only the documented set can drift.
+    """
+    scalars = {
+        key
+        for key, value in load_system_defaults(pattern).items()
+        if not isinstance(value, (dict, list))
+    }
+    doc = " ".join((template_sections.__doc__ or "").split())
+    sentence = re.search(r"The scalar top-level keys,(.*?), are settings", doc)
+    assert sentence, "the docstring no longer states the scalar keys"
+    assert set(re.findall(r"``(\w+)``", sentence.group(1))) == scalars
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "features",
     [
@@ -345,7 +373,7 @@ def test_template_sections_is_the_derived_section_set(pattern):
         ["not-a-section"],
         ["min", "summarization"],
         ["notes"],
-        ["use_bda"],
+        ["use_aws_blueprints"],
     ],
 )
 def test_an_unknown_name_in_a_list_is_refused(features):
@@ -386,7 +414,7 @@ def test_every_section_of_a_pattern_can_be_requested_alone(pattern):
         template = yaml.safe_load(
             generate_config_template(features=[section], pattern=pattern)
         )
-        assert set(template) == {"notes", section}
+        assert set(template) == not_sections(pattern) | {section}
 
 
 def _header_field(text, prefix):
@@ -412,7 +440,7 @@ def test_the_header_describes_the_file_it_heads(pattern, features):
     "a minimal configuration", including ``all``."""
     text = generate_config_template(features=features, pattern=pattern)
     body = yaml.safe_load(text)
-    present = set(body) - {"notes"}
+    present = set(body) - not_sections(pattern)
     stubs = {k for k, v in body.items() if v == {"enabled": False}}
 
     copied = _header_field(text, "# Sections copied from the system defaults: ")
@@ -423,6 +451,9 @@ def test_the_header_describes_the_file_it_heads(pattern, features):
 
     assert copied == present - stubs
     assert switched_off == stubs
+    assert ("# Processing mode: Blueprint mode" in text) == bool(
+        body.get("use_aws_blueprints")
+    )
     assert omitted == SECTIONS_BY_PATTERN[pattern] - present
     defaults = load_system_defaults(pattern)
     requested = FEATURE_SETS[features] if isinstance(features, str) else list(features)
@@ -568,4 +599,4 @@ def test_requesting_only_empty_sections_is_refused(pattern):
     template = yaml.safe_load(
         generate_config_template(features=["classes", "extraction"], pattern=pattern)
     )
-    assert set(template) == {"notes", "extraction"}
+    assert set(template) == not_sections(pattern) | {"extraction"}

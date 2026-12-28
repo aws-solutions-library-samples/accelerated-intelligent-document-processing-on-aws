@@ -6,7 +6,8 @@
 // Production queue's page (Admin, and the Annotators listed on it, who reach it from Home › Queues)
 // and Review Studio › Review Management (Admin only). A Production item's former route,
 // items/:objectKey, redirects to the document's edit page (/documents/:objectKey/edit),
-// which opens the item while the document is in review.
+// which opens the item while the document is in review. A case item, the review of a
+// workflow case's step, has its own page, cases/:objectKey, for whoever works its queue.
 import React, { useCallback, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { defineMessages, useIntl } from 'react-intl';
@@ -15,6 +16,7 @@ import GenAIIDPTopNavigation from '../components/genai-idp-top-navigation';
 import ReviewQueuesLayout from '../components/review-queues/ReviewQueuesLayout';
 import QueuesPage from '../components/review-queues/QueuesPage';
 import ReviewQueuePage from '../components/review-queues/ReviewQueuePage';
+import CaseItemEdit from '../components/edit-screen/CaseItemEdit';
 import TestSetItemEdit from '../components/edit-screen/TestSetItemEdit';
 import AnnotationWorkspace from '../components/test-studio/AnnotationWorkspace';
 import { ReviewManagementToolsPanel, QueueToolsPanel } from '../components/review-queues/tools-panel';
@@ -57,6 +59,13 @@ export const TestSetItemPage = (): React.JSX.Element => {
   return <TestSetItemEdit key={`${testSetId}/${objectKey}`} testSetId={testSetId} objectKey={objectKey} />;
 };
 
+/** A case item's page, keyed on the item, so nothing of one item carries over to the next. */
+const CaseItemPage = (): React.JSX.Element => {
+  // The router has already decoded the key once.
+  const { objectKey = '' } = useParams();
+  return <CaseItemEdit key={objectKey} objectKey={objectKey} />;
+};
+
 /**
  * A test set's queue page (Admin, and the Annotators listed on it). Keyed on the set
  * so moving between sets remounts the workspace: its per-set state — above all the
@@ -78,7 +87,12 @@ const TestSetQueuePage = (): React.JSX.Element => {
   );
 };
 
-const ProductionQueuePage = (): React.JSX.Element => {
+/**
+ * A Production queue's page. Keyed on the queue, so moving to another queue's page
+ * remounts it: its items, counts and selection are the queue's own, never the last
+ * queue's while the next poll is due.
+ */
+export const ProductionQueuePage = (): React.JSX.Element => {
   const { queue = '' } = useParams();
   // The queue's name, as loaded or as just saved, keyed on the queue; its id stands in until then.
   const [loaded, setLoaded] = useState<{ id: string; name: string } | null>(null);
@@ -89,7 +103,7 @@ const ProductionQueuePage = (): React.JSX.Element => {
   const trail = queuePageTrail(!!isAdmin, { text: name, href: '#' }, 'production', intl);
   return (
     <ReviewQueuesLayout trail={trail} tools={<QueueToolsPanel />}>
-      <ReviewQueuePage onName={onName} />
+      <ReviewQueuePage key={queue} onName={onName} />
     </ReviewQueuesLayout>
   );
 };
@@ -137,6 +151,15 @@ const ReviewQueuesRoutes = (): React.JSX.Element => (
         element={
           <RequireRole roles={TEST_SET_ROLES}>
             <TestSetItemPage />
+          </RequireRole>
+        }
+      />
+      {/* A case item, which its Inbox notices link to: the roles of a queue's page (the API refuses an item of a queue the caller doesn't work). */}
+      <Route
+        path="cases/:objectKey"
+        element={
+          <RequireRole roles={QUEUE_ROLES}>
+            <CaseItemPage />
           </RequireRole>
         }
       />

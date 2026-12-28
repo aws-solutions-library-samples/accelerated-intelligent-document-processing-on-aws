@@ -19,10 +19,11 @@ import { isBaselineAvailable, type ExportScope } from '../document-panel/documen
 import { TableHeader } from '../common/table';
 import { DOCUMENTS_PATH, documentEditHref, testRunResultsHref } from '../../routes/constants';
 import type { DocumentView } from '../../contexts/documents';
+import { compareByShownText } from '../../i18n/collate';
 import { useFormatters } from '../../i18n/format';
-import { renderHitlStatus } from '../common/hitl-status-renderer';
+import { hitlStatusLabel, renderHitlStatus } from '../common/hitl-status-renderer';
 import { isInReviewQueue, isQueueManaged } from '../common/review-status';
-import { renderObjectStatus } from '../common/object-status-renderer';
+import { renderObjectStatus, statusLabel } from '../common/object-status-renderer';
 import { MALWARE_REFUSED_STATUSES, MALWARE_SCANNING_STATUS } from '../common/malware-scan';
 import CircuitBreakerBadge from './CircuitBreakerBadge';
 import AddToTestSetButton from './AddToTestSetButton';
@@ -596,7 +597,7 @@ const testRunColumn = (intl?: IntlShape): TableProps.ColumnDefinition<MappedDocu
     if (!testRunId) return '-';
     return <Link href={testRunResultsHref(testRunId)}>{testRunId}</Link>;
   },
-  sortingComparator: (a, b) => (testRunIdFromObjectKey(a.objectKey) ?? '').localeCompare(testRunIdFromObjectKey(b.objectKey) ?? ''),
+  sortingComparator: compareByShownText((item: MappedDocument) => testRunIdFromObjectKey(item.objectKey) ?? '', intl?.locale ?? 'en'),
   width: 260,
 });
 
@@ -614,7 +615,8 @@ const DateTimeCell = ({ value }: { value: string }): React.JSX.Element => {
 
 /**
  * `canWorkReviewQueues` links a queued document's In Review status to its queue item,
- * the same destination as the document page's Review button. Without `intl` the
+ * the same destination as the document page's Review button. `linkConfiguration` links
+ * a document's profile to its Configuration page, for a caller who opens that page. Without `intl` the
  * headers and cell labels are the English source text.
  */
 export const COLUMN_DEFINITIONS_MAIN = (
@@ -622,6 +624,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
   documentView: DocumentView = 'PRODUCTION',
   canWorkReviewQueues = false,
   intl?: IntlShape,
+  linkConfiguration = true,
 ): TableProps.ColumnDefinition<MappedDocument>[] => [
   {
     id: KEY_COLUMN_ID,
@@ -642,6 +645,11 @@ export const COLUMN_DEFINITIONS_MAIN = (
     header: labelOf(columnMessages.objectStatus, intl),
     cell: (item) => renderObjectStatus(item.objectStatus, intl),
     sortingField: 'objectStatus',
+    sortingComparator: compareByShownText(
+      (item: MappedDocument) => statusLabel(item.objectStatus, intl),
+      intl?.locale ?? 'en',
+      (item) => item.objectStatus ?? '',
+    ),
     width: 150,
   },
   {
@@ -653,6 +661,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
         versions as unknown as ConfigVersion[],
         undefined,
         item.configRevision as number | null | undefined,
+        linkConfiguration,
       ),
     sortingField: 'configVersion',
     width: 150,
@@ -720,6 +729,11 @@ export const COLUMN_DEFINITIONS_MAIN = (
     header: labelOf(columnMessages.hitlStatus, intl),
     cell: (item) => renderHitlStatus(item, canWorkReviewQueues ? documentEditHref(item.objectKey, { from: 'document' }) : undefined, intl),
     sortingField: 'hitlStatus',
+    sortingComparator: compareByShownText(
+      (item: MappedDocument) => hitlStatusLabel(item, intl),
+      intl?.locale ?? 'en',
+      (item) => item.hitlStatus ?? '',
+    ),
     width: 150,
   },
   {

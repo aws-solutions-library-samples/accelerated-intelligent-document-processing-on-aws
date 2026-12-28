@@ -51,7 +51,7 @@ pytestmark = pytest.mark.unit
 
 #: The only settings the two patterns may ship with different values. Pinned so the
 #: pattern-dependent excuse cannot grow to cover a section setting without notice.
-PATTERN_DEPENDENT_PATHS = frozenset({"notes", "use_bda"})
+PATTERN_DEPENDENT_PATHS = frozenset({"notes", "use_aws_blueprints"})
 
 #: Prompts whose code default carries a copy of the shipped text. The prompt excuse
 #: is computed from the current code default, so emptying one of these would

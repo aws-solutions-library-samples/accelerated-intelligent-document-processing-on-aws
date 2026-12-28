@@ -302,6 +302,154 @@ class TestAssessmentService:
 
     @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
     @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_a_long_truncated_reply_is_salvaged_without_stalling(
+        self, mock_invoke_model, mock_extract_text, service, monkeypatch
+    ):
+        """#2921: a reply cut off at the confidence model's output limit (about
+        40 KB) is salvaged with a bounded amount of work, so the call returns to the
+        batcher, whose retries are bounded by the invocation's deadline.
+
+        The cut falls after a comma inside a row, where closing the open structures
+        does not parse. The repair this replaced then re-parsed every shorter prefix
+        and never found one for a list inside an object, which kept a shard's
+        Lambda function busy until its 900-second timeout.
+        """
+        row = (
+            '{"date": {"confidence": 0.97, "confidence_reason": "Printed on the '
+            'statement line."}, "amount": {"confidence": 0.95, "confidence_reason": '
+            '"Printed in the amount column."}}'
+        )
+        partial = '{"transactions": [' + ", ".join([row] * 300)
+        partial += ', {"date": {"confidence": 0.8,'  # cut off here
+        assert len(partial) > 40_000
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+        real_loads = json.loads
+        calls = {"n": 0}
+
+        class TooManyParses(BaseException):
+            """Not an Exception, so the salvage's best-effort handler lets it out."""
+
+        def counting_loads(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] > 200:
+                raise TooManyParses(
+                    "json.loads ran over 200 times assessing this reply"
+                )
+            return real_loads(*args, **kwargs)
+
+        monkeypatch.setattr(json, "loads", counting_loads)
+
+        core = service.assess_results(
+            class_label="bank_statement",
+            extraction_results={
+                "transactions": [{"date": "1/1", "amount": "10"}] * 302
+            },
+            document_text="text",
+            page_images=[],
+        )
+
+        assert core.truncated is True  # the batcher retries the remainder
+        tx = core.enhanced_assessment.get("transactions")
+        assert isinstance(tx, list)
+        # The 300 complete rows keep their real scores, not the 0.5 default.
+        assert [r["date"]["confidence"] for r in tx[:300]] == [0.97] * 300
+        assert tx[299]["amount"]["confidence"] == 0.95
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_the_row_a_cut_off_reply_ends_in_is_left_for_the_retry(
+        self, mock_invoke_model, mock_extract_text, service
+    ):
+        """The salvage keeps the fields of the cut row that were complete before
+        the cut. Its other fields used to get no leaf at all, so the row looked
+        scored and the missing-row retry never re-scored them; they now carry a
+        null leaf, which is what that retry re-scores. The scores the row has are
+        kept, no alert is raised for the unscored leaf, and only the cut row is
+        marked."""
+        from idp_common.assessment.batching import _missing_row_indices
+        from idp_common.assessment.service import CUT_ROW_REASON
+
+        partial = (
+            '{"transactions": ['
+            '{"date": {"confidence": 0.97}, "amount": {"confidence": 0.95}}, '
+            '{"date": {"confidence": 0.92}, "amount": {"confi'  # cut off here
+        )
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+        rows = [
+            {"date": "1/1", "amount": "10", "memo": None},
+            {"date": "1/2", "amount": "20", "memo": None},
+            {"date": "1/3", "amount": "30", "memo": None},
+        ]
+
+        core = service.assess_results(
+            class_label="bank_statement",
+            extraction_results={"transactions": rows},
+            document_text="text",
+            page_images=[],
+        )
+
+        tx = core.enhanced_assessment["transactions"]
+        assert len(tx) == 2
+        assert tx[1]["date"]["confidence"] == 0.92
+        assert tx[1]["amount"] == {
+            "confidence": None,
+            "confidence_reason": CUT_ROW_REASON,
+        }
+        assert "memo" not in tx[1]  # an empty value needs no score
+        assert set(tx[0]) == {"date", "amount"}  # a complete row is unchanged
+        assert not any(
+            a["attribute_name"].startswith("transactions[1].amount")
+            for a in core.confidence_threshold_alerts
+        )
+        assert _missing_row_indices(tx, rows) == [1]
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
+    def test_a_list_the_reply_finished_is_not_marked(
+        self, mock_invoke_model, mock_extract_text, service
+    ):
+        """When the reply goes on past the list, the list is complete, and a row
+        the model wrote without a populated key is the model's choice, not a cut."""
+        partial = (
+            '{"transactions": [{"date": {"confidence": 0.97}}], '
+            '"account": {"confidence": 0.9}, "holder": {"confi'
+        )
+        mock_invoke_model.return_value = {
+            "response": {
+                "stopReason": "max_tokens",
+                "output": {"message": {"content": [{"text": partial}]}},
+            },
+            "metering": {"Assessment/bedrock/m": {"outputTokens": 10000}},
+        }
+        mock_extract_text.return_value = partial
+        core = service.assess_results(
+            class_label="bank_statement",
+            extraction_results={
+                "transactions": [{"date": "1/1", "amount": "10"}],
+                "account": "A1",
+                "holder": "Jane",
+            },
+            document_text="text",
+            page_images=[],
+        )
+        assert "amount" not in core.enhanced_assessment["transactions"][0]
+
+    @patch("idp_common.assessment.service.bedrock.extract_text_from_response")
+    @patch("idp_common.assessment.service.bedrock.invoke_model")
     def test_ref_wrapped_array_gets_per_row_leaves_and_subfield_thresholds(
         self, mock_invoke_model, mock_extract_text
     ):
@@ -819,6 +967,89 @@ class TestAssessmentService:
         assert "total_amount" in assessment_data
         assert assessment_data["total_amount"]["confidence"] == 0.95
         assert assessment_data["total_amount"]["confidence_threshold"] == 0.9
+
+    @patch("idp_common.s3.get_json_content")
+    @patch("idp_common.s3.get_text_content")
+    @patch("idp_common.image.prepare_image")
+    @patch("idp_common.bedrock.invoke_model")
+    @patch("idp_common.s3.write_content")
+    @patch("idp_common.utils.parse_s3_uri")
+    @patch("idp_common.utils.merge_metering_data")
+    @patch("idp_common.metrics.put_metric")
+    def test_a_page_beyond_the_aspect_ratio_limit_is_padded_and_named(
+        self,
+        mock_put_metric,
+        mock_merge_metering,
+        mock_parse_s3_uri,
+        mock_write_content,
+        mock_invoke_model,
+        mock_prepare_image,
+        mock_get_text_content,
+        mock_get_json_content,
+        mock_config,
+        sample_document_with_extraction,
+        caplog,
+    ):
+        """#2435: a page a model rejects for its shape is padded when the section's
+        images are loaded, and the warning names the page. Without the padding the
+        request is refused on every attempt and the section loses its confidence."""
+        import io
+
+        from PIL import Image
+
+        from idp_common.image import BEDROCK_IMAGE_MAX_ASPECT_RATIO, aspect_ratio
+
+        # Images are attached only where the prompt places them.
+        config = json.loads(json.dumps(mock_config))
+        config["assessment"]["task_prompt"] += "\n{DOCUMENT_IMAGE}\n"
+        service = AssessmentService(region="us-west-2", config=config)
+
+        buf = io.BytesIO()
+        Image.new("RGB", (100, int(100 * BEDROCK_IMAGE_MAX_ASPECT_RATIO * 1.5))).save(
+            buf, format="PNG"
+        )
+        mock_get_json_content.side_effect = [
+            {
+                "document_class": {"type": "invoice"},
+                "inference_result": {"invoice_number": "INV-123"},
+                "metadata": {"parsing_succeeded": True},
+            }
+        ]
+        mock_get_text_content.return_value = "Page 1 text"
+        mock_prepare_image.return_value = buf.getvalue()
+        mock_parse_s3_uri.return_value = (
+            "output-bucket",
+            "test-document.pdf/sections/1/result.json",
+        )
+        mock_invoke_model.return_value = {
+            "response": {
+                "output": {
+                    "message": {
+                        "content": [{"text": '{"invoice_number": {"confidence": 0.9}}'}]
+                    }
+                }
+            },
+            "metering": {"tokens": 1},
+        }
+        mock_merge_metering.return_value = {"tokens": 1}
+
+        with caplog.at_level("WARNING", logger="idp_common.image"):
+            service.process_document_section(sample_document_with_extraction, "1")
+
+        assert any(
+            "page 1" in r.getMessage() and "padded" in r.getMessage()
+            for r in caplog.records
+        ), [r.getMessage() for r in caplog.records]
+        mock_invoke_model.assert_called_once()
+        sent = [
+            block["image"]["source"]["bytes"]
+            for block in mock_invoke_model.call_args.kwargs["content"]
+            if isinstance(block, dict) and "image" in block
+        ]
+        assert sent, "the page image reached the model request"
+        for data in sent:
+            with Image.open(io.BytesIO(data)) as img:
+                assert aspect_ratio(*img.size) <= BEDROCK_IMAGE_MAX_ASPECT_RATIO
 
     @patch("idp_common.metrics.put_metric")
     def test_process_document_section_no_extraction_results(

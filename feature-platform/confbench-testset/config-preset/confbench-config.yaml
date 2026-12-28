@@ -12,7 +12,7 @@
 test_set: "ConfBench"
 description: "ConfBench — 75 FCC invoices x up to 21 Augraphy noise-degradation variants, for confidence calibration and OCR robustness evaluation"
 
-use_bda: false
+use_aws_blueprints: false
 
 notes: "ConfBench dataset settings for pipeline mode (Bedrock LLM). An augmentation of FCC Invoices Verified, each document degraded by up to 21 distinct Augraphy pipelines, to support confidence calibration research, OCR robustness evaluation, and KIE under realistic noise conditions. Same Invoice schema as RealKIE-FCC-Verified, so accuracy is directly comparable between the clean and degraded sets. Assessment and summarization disabled by default."
 

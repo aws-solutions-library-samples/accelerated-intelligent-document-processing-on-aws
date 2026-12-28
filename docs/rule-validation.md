@@ -1,5 +1,6 @@
 ---
 title: "Rule Validation"
+description: "Business rule validation and compliance checking"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -33,9 +34,9 @@ https://github.com/user-attachments/assets/bac617ec-edb0-4719-827f-175571a4b9f5
 
 ### How to Enable Rule Validation
 
-Policy rule validation runs in **both processing modes**, Pipeline mode and BDA mode: it is a step of the shared part of the workflow, after extraction and before Review Routing. In either mode it runs when **Enabled** is on (`rule_validation.enabled`) and the profile has at least one policy class.
+Policy rule validation runs in **both processing modes**, Pipeline mode and Blueprint mode: it is a step of the shared part of the workflow, after extraction and before Review Routing. In either mode it runs when **Enabled** is on (`rule_validation.enabled`) and the profile has at least one policy class.
 
-In BDA mode, check that the profile holds the step's settings (`rule_validation.fact_extraction` with a model, and `rule_validation.rule_validation_orchestrator`). A profile that was switched to BDA mode in the web UI keeps the ones it had. A configuration supplied to the stack with `use_bda: true` is completed from the BDA system defaults, which hold no `rule_validation` section, so it has to carry those settings itself; without `rule_validation.fact_extraction` the step fails for a document that matches a policy class. The settings are listed under [Configuration](#configuration).
+In Blueprint mode, check that the profile holds the step's settings (`rule_validation.fact_extraction` with a model, and `rule_validation.rule_validation_orchestrator`). A profile that was switched to Blueprint mode in the web UI keeps the ones it had. A configuration supplied to the stack with `use_aws_blueprints: true` is completed from the BDA system defaults, which hold no `rule_validation` section, so it has to carry those settings itself; without `rule_validation.fact_extraction` the step fails for a document that matches a policy class. The settings are listed under [Configuration](#configuration).
 
 You can enable it in two ways:
 
@@ -146,7 +147,7 @@ Want to see it in action first? We provide a complete bank statement example wit
 
 Policy rule validation is a step of the processing workflow, after extraction and
 assessment and before Review Routing. The steps from policy rule validation on are
-the same in Pipeline mode and BDA mode:
+the same in Pipeline mode and Blueprint mode:
 
 ```
 OCR → Classification → Extraction → Assessment → Policy Rule Validation → Review Routing → Summarization → Evaluation
@@ -154,7 +155,7 @@ OCR → Classification → Extraction → Assessment → Policy Rule Validation 
 
 The step has three states:
 1. **Policy classification** (`PolicyClassificationStep`): determines which policy types apply to the document
-2. **Validation by section** (the `ValidatePolicyRulesBySection` Map state, running `PolicyRuleValidationStep`): processes sections in parallel for matched policy types only
+2. **Validation by section** (the `ValidatePolicyRulesBySection` Map state, running `PolicyRuleValidationStep`): processes sections in parallel for matched policy types only. A document of more than 30 sections runs it as `ValidatePolicyRulesBySectionDistributed`, a Distributed Map in which each section is a child execution with its own history, and a failed section then fails the document as `ValidatePolicyRulesBySectionFailed` (see [configuration.md](configuration.md#the-section-maps-inline-for-most-documents-child-executions-for-large-ones))
 3. **Consolidation** (`PolicyRuleConsolidationStep`): consolidates the results and gives every policy rule its verdict
 
 In the web UI the step is called **Policy Rule Validation**. Its policy rules are
@@ -843,7 +844,7 @@ The verdict pass makes one model call per policy rule the symbolic engine did no
 decide, for every document, including a document with one section.
 
 **Cost Optimization Tips**:
-1. Use prompt caching on busy stacks: a cached prefix that is read again within five minutes is billed at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5 and Opus 5.5), but one that is never read again is billed at about 25% more than uncached, and a prefix below the model's minimum is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
+1. Use prompt caching on busy stacks: a cached prefix that is read again within five minutes is billed at a tenth of the input price on most Claude models (a twentieth on Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6), but one that is never read again is billed at about 25% more than uncached, and a prefix below the model's minimum is never cached ([prompt caching study](./benchmarking/studies/prompt-caching.md))
 2. Choose appropriate model (Haiku for simple rules, Sonnet for complex)
 3. Minimize rule redundancy
 4. Optimize chunk sizes to reduce API calls

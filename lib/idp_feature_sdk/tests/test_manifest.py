@@ -39,7 +39,9 @@ def test_pipeline_hooks_and_config_preset_are_parsed(
     manifest sections, then asserts they round-trip into the dataclass."""
     preset_dir = demo_feature_project / "config-preset"
     preset_dir.mkdir()
-    (preset_dir / "claims-config.yaml").write_text("use_bda: false\n", encoding="utf-8")
+    (preset_dir / "claims-config.yaml").write_text(
+        "use_aws_blueprints: false\n", encoding="utf-8"
+    )
     mf = demo_feature_project / "feature.yaml"
     mf.write_text(
         mf.read_text()
@@ -293,3 +295,45 @@ def test_unrecognised_license_mode_is_rejected_at_validate_time(tmp_path):
     with pytest.raises(ManifestError) as exc:
         load_manifest(str(root))
     assert "licenseMode" in str(exc.value)
+
+
+# ---------------------------------------------------------------------------
+# workflowServiceRoles — the Workflow API service roles an extension declares.
+# Validated by the schema, so these go through `load_manifest` too.
+# ---------------------------------------------------------------------------
+
+
+def _write_roles_manifest(root, roles_line=""):
+    root = _write_manifest(root)
+    path = root / "feature.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + f"\n{roles_line}\n")
+    return root
+
+
+def test_workflow_service_roles_reach_the_model(tmp_path):
+    root = _write_roles_manifest(
+        tmp_path, "workflowServiceRoles: [designer, policy-librarian]"
+    )
+    manifest = load_manifest(str(root))
+    assert manifest.workflowServiceRoles == ["designer", "policy-librarian"]
+
+
+def test_workflow_service_roles_are_optional(tmp_path):
+    manifest = load_manifest(str(_write_roles_manifest(tmp_path)))
+    assert manifest.workflowServiceRoles == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "workflowServiceRoles: [designer, designer]",
+        "workflowServiceRoles: [approver]",
+        "workflowServiceRoles: []",
+        "workflowServiceRoles: designer",
+    ],
+)
+def test_an_unknown_repeated_or_empty_service_role_list_is_rejected(tmp_path, line):
+    root = _write_roles_manifest(tmp_path, line)
+    with pytest.raises(ManifestError) as exc:
+        load_manifest(str(root))
+    assert "workflowServiceRoles" in str(exc.value)

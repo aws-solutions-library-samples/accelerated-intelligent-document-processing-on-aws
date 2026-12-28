@@ -99,6 +99,23 @@ class ReprocessRefusedError(IDPError):
         super().__init__(message)
 
 
+class ChatSessionRefusedError(IDPError):
+    """
+    Raised when a chat request names a session it may not continue.
+
+    A session that includes the Code Intelligence Agent or External MCP agents
+    can be continued only by the client that started it, in the same process,
+    with the same opt-ins. Nothing is sent to any agent when this is raised.
+
+    Examples:
+        - The request opts in to an agent and names a session this client did
+          not start
+        - The request names a session this client started with different opt-ins
+    """
+
+    pass
+
+
 class IDPTimeoutError(IDPError):
     """
     Raised when an operation times out.

@@ -1,5 +1,5 @@
-mutation RejectReviewItem($objectKey: String!, $cycleId: String!, $reason: String!, $reviewNote: String, $answers: AWSJSON, $channel: String) {
-  rejectReviewItem(objectKey: $objectKey, cycleId: $cycleId, reason: $reason, reviewNote: $reviewNote, answers: $answers, channel: $channel) {
+mutation RejectReviewItem($objectKey: String!, $cycleId: String!, $reason: String!, $reviewNote: String, $answers: AWSJSON, $channel: String, $drafts: AWSJSON) {
+  rejectReviewItem(objectKey: $objectKey, cycleId: $cycleId, reason: $reason, reviewNote: $reviewNote, answers: $answers, channel: $channel, drafts: $drafts) {
     objectKey
     cycleId
     profile

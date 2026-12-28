@@ -185,7 +185,7 @@ class TestBundledPresets:
     @pytest.mark.parametrize("path", _presets())
     def test_the_hop_changes_only_max_log_events_and_the_stamp(self, path: Path):
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        pattern = "pattern-1" if raw.get("use_bda") else "pattern-2"
+        pattern = "pattern-1" if raw.get("use_aws_blueprints") else "pattern-2"
         merged = merge_config_with_defaults(raw, pattern=pattern, validate=False)
         item = ConfigurationRecord(
             configuration_type="Config",

@@ -72,7 +72,7 @@ const stepMessages = defineMessages<{
   beginning: {
     id: 'runPlan.step.beginning',
     defaultMessage: 'Beginning',
-    description: 'Start step option: the run starts at the first step. Shown for a document processed in BDA mode.',
+    description: 'Start step option: the run starts at the first step. Shown for a document processed in Blueprint mode.',
   },
   classification: {
     id: 'runPlan.step.classification',
@@ -158,7 +158,7 @@ const reasonMessages = defineMessages<{
   stepNotInMode: {
     id: 'runPlan.reason.stepNotInMode',
     defaultMessage: "This step does not exist in the document's processing mode.",
-    description: 'Why a start step cannot be chosen: the step is not part of BDA mode or Pipeline mode, whichever the document uses.',
+    description: 'Why a start step cannot be chosen: the step is not part of Blueprint mode or Pipeline mode, whichever the document uses.',
   },
   outputMissing: {
     id: 'runPlan.reason.outputMissing',
@@ -179,7 +179,8 @@ const reasonMessages = defineMessages<{
   revisionChangesMode: {
     id: 'runPlan.reason.revisionChangesMode',
     defaultMessage: 'The chosen revision changes the processing mode, so the run starts at the beginning.',
-    description: 'Why a later start step cannot be chosen: the chosen configuration revision switches between BDA mode and Pipeline mode.',
+    description:
+      'Why a later start step cannot be chosen: the chosen configuration revision switches between Blueprint mode and Pipeline mode.',
   },
 });
 

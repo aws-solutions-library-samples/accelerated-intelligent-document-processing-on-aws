@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /* eslint-disable react/no-array-index-key */
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { calculateCapacity as calculateCapacityOp } from '../../graphql/generated';
 import {
@@ -24,7 +24,7 @@ import {
   ExpandableSection,
 } from '@cloudscape-design/components';
 import useConfiguration from '../../hooks/use-configuration';
-import { isBdaModeConfig } from '../../utils/processing-mode';
+import { blueprintService, blueprintServiceName, isBlueprintMeteringKey, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
 import useSettingsContext from '../../contexts/settings';
@@ -41,6 +41,26 @@ import { chooseOpeningProfile, isProfileReadable } from '../../utils/readable-pr
 import { classificationModelOf } from '../../utils/classification-config';
 import { useFormatters } from '../../i18n/format';
 import { countLlmComparisons, escalationModelOf, evaluationModelOf } from './demand-lines';
+import { getRuntimeConfig, UI_CONSTANTS } from '../../runtime-config';
+import {
+  colorBackgroundCellShaded,
+  colorBackgroundProgressBarDefault,
+  colorBorderDividerDefault,
+  colorChartsPaletteCategorical1,
+  colorChartsPaletteCategorical2,
+  colorChartsPaletteCategorical3,
+  colorChartsPaletteCategorical4,
+  colorChartsPaletteCategorical5,
+  colorChartsStatusMedium,
+  colorChartsThresholdNegative,
+  colorTextAccent,
+  colorTextBodyDefault,
+  colorTextBodySecondary,
+  colorTextEmpty,
+  colorTextStatusError,
+  colorTextStatusInactive,
+  colorTextStatusSuccess,
+} from '@cloudscape-design/design-tokens';
 
 // The split-then-classify strategy meters its halves as Splitting and
 // SectionClassification instead of Classification; all three are the
@@ -99,7 +119,6 @@ interface ProcessingConfig {
   // Percent of documents assumed to escalate when metering cannot measure it;
   // empty means the planner's stated default.
   escalationRate?: string;
-  missingConfig?: string;
 }
 
 interface CapacityMetric {
@@ -254,6 +273,38 @@ const quotaWarningMessages = defineMessages<{ header: NoMessageValues; body: NoM
   },
 });
 
+const blueprintModeMessages = defineMessages<{
+  notSupported: { readonly service: string; readonly strong: MessageTag; readonly code: MessageTag };
+  noQuotaCause: NoMessageValues;
+}>({
+  notSupported: {
+    id: 'capacityPlanning.blueprintMode.notSupported',
+    defaultMessage:
+      '<strong>⚠️ Blueprint mode is not supported.</strong> This configuration profile processes documents with {service} (<code>use_aws_blueprints: true</code>). Capacity planning sizes the Pipeline mode steps (OCR, Classification, Extraction, Assessment, Summarization) only, so its quota requirements do not apply to this profile, and Calculate Capacity Requirements is disabled.',
+    description:
+      'Warning on the Capacity Planning page when the chosen configuration profile is in Blueprint mode. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights. <code> marks a configuration setting, which stays as is. "Calculate Capacity Requirements" names a button.',
+  },
+  noQuotaCause: {
+    id: 'capacityPlanning.blueprintMode.noQuotaCause',
+    defaultMessage: 'The configuration profile runs in Blueprint mode, which capacity planning does not support',
+    description: 'One item of the list of possible causes when the capacity calculation returned no quota requirements.',
+  },
+});
+
+const strongChunks = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
+const codeChunks = (chunks: React.ReactNode[]): React.JSX.Element => <code>{chunks}</code>;
+
+// Its own component so that `useIntl` runs only for a Blueprint-mode profile.
+const BlueprintModeNotSupported = ({ configuration }: { configuration: Record<string, unknown> | null }): React.JSX.Element => {
+  const intl = useIntl();
+  return (
+    <FormattedMessage
+      {...blueprintModeMessages.notSupported}
+      values={{ service: blueprintServiceName(blueprintService(configuration), intl), strong: strongChunks, code: codeChunks }}
+    />
+  );
+};
+
 // Time period constants from main Document List
 const _DOCUMENT_LIST_SHARDS_PER_DAY = 6;
 
@@ -362,20 +413,10 @@ const CapacityPlanningLayout = () => {
 
   const [_configurationError, _setConfigurationError] = useState<string | null>(null);
 
-  const [processingConfig, setProcessingConfig] = useState<ProcessingConfig>(() => {
-    const defaultMaxLatency = import.meta.env.VITE_DEFAULT_MAX_LATENCY;
-    if (!defaultMaxLatency) {
-      return {
-        timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }],
-        maxLatency: '7', // Temporary fallback for initialization
-        missingConfig: 'VITE_DEFAULT_MAX_LATENCY',
-      };
-    }
-    return {
-      timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }], // Start with 9 AM
-      maxLatency: defaultMaxLatency,
-    };
-  });
+  const [processingConfig, setProcessingConfig] = useState<ProcessingConfig>(() => ({
+    timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }], // Start with 9 AM
+    maxLatency: UI_CONSTANTS.defaultMaxLatency,
+  }));
 
   const [loading, setLoading] = useState(false);
   // Populate reads documents in rounds, so it takes long enough to need its own state.
@@ -457,43 +498,8 @@ const CapacityPlanningLayout = () => {
     const estimateRequestsFromTokens = (tokens: number, stepType: string) => {
       if (!tokens || tokens === 0) return 0;
 
-      // Get max tokens per request from environment or use defaults
-      const maxTokensConfig = import.meta.env.VITE_MAX_TOKENS_PER_REQUEST;
-      let maxTokensPerRequest;
-
-      if (maxTokensConfig) {
-        try {
-          const config = JSON.parse(maxTokensConfig);
-          maxTokensPerRequest = config[stepType] || config.default || parseInt(import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST, 10);
-        } catch (e) {
-          maxTokensPerRequest = parseInt(import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST, 10);
-        }
-      } else {
-        // Get default max tokens per request by step type from environment - required for capacity planning
-        const defaultTokensConfig = import.meta.env.VITE_DEFAULT_TOKENS_BY_STEP;
-        if (!defaultTokensConfig) {
-          logger.warn('VITE_DEFAULT_TOKENS_BY_STEP environment variable is not configured');
-          return 1; // Return minimal value when config missing
-        }
-
-        let defaults;
-        try {
-          defaults = JSON.parse(defaultTokensConfig);
-        } catch (e) {
-          logger.error('VITE_DEFAULT_TOKENS_BY_STEP contains invalid JSON');
-          return 1;
-        }
-
-        maxTokensPerRequest = defaults[stepType];
-        if (!maxTokensPerRequest) {
-          const defaultMaxTokens = import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST;
-          if (!defaultMaxTokens) {
-            logger.warn(`No token configuration found for step type: ${stepType}`);
-            return 1;
-          }
-          maxTokensPerRequest = parseInt(defaultMaxTokens, 10);
-        }
-      }
+      // Per-step request size the planner assumes; a step with no entry uses the default.
+      const maxTokensPerRequest = UI_CONSTANTS.defaultTokensByStep[stepType] ?? UI_CONSTANTS.defaultMaxTokensPerRequest;
 
       // Estimate requests based on token chunking
       return Math.max(1, Math.ceil(tokens / maxTokensPerRequest));
@@ -531,7 +537,7 @@ const CapacityPlanningLayout = () => {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.classificationTokens += Number(tokenCount) || 0;
           data.classificationRequests += estimateRequestsFromTokens(tokenCount, 'Classification');
-        } else if (key.startsWith('Extraction/')) {
+        } else if (key.startsWith('Extraction/') || key.startsWith('ExtractionCorrection/')) {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.extractionTokens += Number(tokenCount) || 0;
           data.extractionRequests += estimateRequestsFromTokens(tokenCount, 'Extraction');
@@ -551,27 +557,17 @@ const CapacityPlanningLayout = () => {
           const tokenCount = metrics.totalTokens || (metrics.inputTokens || 0) + (metrics.outputTokens || 0);
           data.summarizationTokens += Number(tokenCount) || 0;
           data.summarizationRequests += estimateRequestsFromTokens(tokenCount, 'Summarization');
-        } else if (key.startsWith('BDAProject/bda/') && metrics.pages) {
+        } else if (isBlueprintMeteringKey(key) && metrics.pages) {
           const pages = Number(metrics.pages) || 0;
-          // Extract page count from BDA-mode metering
+          // Extract page count from Blueprint-mode metering (either service)
           data.avgPages = Math.max(data.avgPages, pages);
-          logger.debug(`📄 Extracted page count from BDA ${key}: ${pages} pages`);
-          const tokensPerPageConfig = import.meta.env.VITE_BDA_TOKENS_PER_PAGE;
-          if (!tokensPerPageConfig) {
-            logger.warn('VITE_BDA_TOKENS_PER_PAGE environment variable is not configured for BDA-mode documents');
-            return; // Skip this entry in forEach
-          }
-          const estimatedTokensPerPage = parseInt(tokensPerPageConfig, 10);
-          if (Number.isNaN(estimatedTokensPerPage)) {
-            logger.error('VITE_BDA_TOKENS_PER_PAGE must be a valid number');
-            return; // Skip this entry in forEach
-          }
-          const totalTokens = pages * estimatedTokensPerPage;
+          logger.debug(`📄 Extracted page count from Blueprint-mode ${key}: ${pages} pages`);
+          const totalTokens = pages * UI_CONSTANTS.bdaTokensPerPage;
           data.summarizationTokens += totalTokens;
           data.summarizationRequests += estimateRequestsFromTokens(totalTokens, 'Summarization');
         }
         // Also check for PageCount field in metrics (common pattern)
-        if (metrics.pages && !key.startsWith('BDAProject/')) {
+        if (metrics.pages && !key.startsWith('BDAProject/') && !key.startsWith('TextractInsights/')) {
           const pageCount = Number(metrics.pages) || 0;
           data.avgPages = Math.max(data.avgPages, pageCount);
           logger.debug(`📄 Extracted page count from ${key}.pages: ${pageCount} pages`);
@@ -1252,7 +1248,7 @@ const CapacityPlanningLayout = () => {
 
   // Capacity planning sizes the pipeline (Textract + Bedrock) only. Every stack
   // deploys the unified pattern, and the calculator's API names the pipeline
-  // `PATTERN-2`; BDA mode is not supported (see the BDA alert below).
+  // `PATTERN-2`; Blueprint mode is not supported (see the BDA alert below).
   const getDeployedPattern = () => {
     if (deploymentSettings?.IDPPattern && String(deploymentSettings.IDPPattern).split(' ')[0].toLowerCase() === 'unified') {
       return 'PATTERN-2';
@@ -2225,16 +2221,14 @@ const CapacityPlanningLayout = () => {
           </Alert>
         )}
 
-        {isBdaModeConfig(configuration as Record<string, unknown> | null) && (
+        {usesAwsBlueprints(configuration as Record<string, unknown> | null) && (
           <Alert type="warning">
-            <strong>⚠️ BDA mode is not supported.</strong> This configuration profile processes documents with Bedrock Data Automation (
-            <code>use_bda: true</code>). Capacity planning sizes the pipeline mode steps (OCR, Classification, Extraction, Assessment,
-            Summarization) only, so its quota requirements do not apply to this profile, and Calculate Capacity Requirements is disabled.
+            <BlueprintModeNotSupported configuration={configuration as Record<string, unknown> | null} />
           </Alert>
         )}
 
         {configuration &&
-          !isBdaModeConfig(configuration as Record<string, unknown>) &&
+          !usesAwsBlueprints(configuration as Record<string, unknown>) &&
           !classificationModelOf(configuration?.classification) && (
             <Alert type="warning">
               <strong>⚠️ No classification model configured.</strong> Configure models in <strong>View/Edit Configuration</strong> for
@@ -2316,7 +2310,7 @@ const CapacityPlanningLayout = () => {
                         header: (
                           <div>
                             <div>OCR</div>
-                            <div style={{ fontSize: '0.8em', color: '#2f3b4a', fontWeight: 'normal' }}>
+                            <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                               Model: {configuration?.ocr?.model_id || 'Not configured'}
                             </div>
                           </div>
@@ -2339,7 +2333,7 @@ const CapacityPlanningLayout = () => {
                   header: (
                     <div>
                       <div>Classification</div>
-                      <div style={{ fontSize: '0.8em', color: '#2f3b4a', fontWeight: 'normal' }}>
+                      <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                         Model: {classificationModelOf(configuration?.classification) || 'Not configured'}
                       </div>
                     </div>
@@ -2362,7 +2356,7 @@ const CapacityPlanningLayout = () => {
                   header: (
                     <div>
                       <div>Extraction</div>
-                      <div style={{ fontSize: '0.8em', color: '#2f3b4a', fontWeight: 'normal' }}>
+                      <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                         Model: {configuration?.extraction?.model || 'Not configured'}
                       </div>
                     </div>
@@ -2383,7 +2377,7 @@ const CapacityPlanningLayout = () => {
                   header: (
                     <div>
                       <div>Assessment</div>
-                      <div style={{ fontSize: '0.8em', color: '#2f3b4a', fontWeight: 'normal' }}>
+                      <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                         Model: {(configuration?.extraction?.confidence?.model ?? configuration?.assessment?.model) || 'Not configured'}
                       </div>
                     </div>
@@ -2404,7 +2398,7 @@ const CapacityPlanningLayout = () => {
                   header: (
                     <div>
                       <div>Summarization</div>
-                      <div style={{ fontSize: '0.8em', color: '#2f3b4a', fontWeight: 'normal' }}>
+                      <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
                         Model: {configuration?.summarization?.model || 'Not configured'}
                       </div>
                     </div>
@@ -2864,7 +2858,7 @@ const CapacityPlanningLayout = () => {
           variant="primary"
           onClick={calculateCapacityRequirements}
           loading={loading}
-          disabled={!selectedConfigVersion || !configuration || isBdaModeConfig(configuration as Record<string, unknown>)}
+          disabled={!selectedConfigVersion || !configuration || usesAwsBlueprints(configuration as Record<string, unknown>)}
         >
           {!selectedConfigVersion ? 'Loading configuration profile...' : 'Calculate Capacity Requirements'}
         </Button>
@@ -2933,7 +2927,9 @@ const CapacityPlanningLayout = () => {
                       <li>No token usage configured (check Expected Token Usage section)</li>
                       <li>All OCR token values are zero</li>
                       <li>Backend calculation returned empty quota requirements</li>
-                      <li>The configuration profile runs in BDA mode, which capacity planning does not support</li>
+                      <li>
+                        <FormattedMessage {...blueprintModeMessages.noQuotaCause} />
+                      </li>
                     </ul>
                     <div>
                       <strong>Debug info:</strong>
@@ -3029,7 +3025,7 @@ const CapacityPlanningLayout = () => {
                           cell: (item) => (
                             <div>
                               <div style={{ fontWeight: 'bold' }}>{item.modelId}</div>
-                              <div style={{ fontSize: '12px', color: '#687078' }}>Used for: {item.stepsUsed}</div>
+                              <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>Used for: {item.stepsUsed}</div>
                             </div>
                           ),
                           width: 250,
@@ -3053,7 +3049,7 @@ const CapacityPlanningLayout = () => {
                           cell: (item) => {
                             // Only show status if TPM is used (not "-")
                             if (item.totalRequiredTPM === '-') {
-                              return <span style={{ color: '#687078' }}>N/A</span>;
+                              return <span style={{ color: colorTextStatusInactive }}>N/A</span>;
                             }
                             const badge = item.needsIncreaseTPM ? (
                               <Badge color="red">✗ Insufficient</Badge>
@@ -3065,7 +3061,7 @@ const CapacityPlanningLayout = () => {
                               <div>
                                 <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>{badge}</div>
                                 {utilizationText && (
-                                  <div style={{ fontSize: '12px', color: '#687078' }}>
+                                  <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                                     {item.needsIncreaseTPM ? `${utilizationText} of current` : `${utilizationText} utilization`}
                                   </div>
                                 )}
@@ -3092,7 +3088,7 @@ const CapacityPlanningLayout = () => {
                           cell: (item) => {
                             // Only show status if RPM is used (not "-")
                             if (item.totalRequiredRPM === '-') {
-                              return <span style={{ color: '#687078' }}>N/A</span>;
+                              return <span style={{ color: colorTextStatusInactive }}>N/A</span>;
                             }
                             const badge = item.needsIncreaseRPM ? (
                               <Badge color="red">✗ Insufficient</Badge>
@@ -3104,7 +3100,7 @@ const CapacityPlanningLayout = () => {
                               <div>
                                 <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>{badge}</div>
                                 {utilizationText && (
-                                  <div style={{ fontSize: '12px', color: '#687078' }}>
+                                  <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                                     {item.needsIncreaseRPM ? `${utilizationText} of current` : `${utilizationText} utilization`}
                                   </div>
                                 )}
@@ -3133,7 +3129,7 @@ const CapacityPlanningLayout = () => {
                   return Object.entries(detailedByModel).map(([modelId, steps], index) => (
                     <div key={modelId} style={{ marginTop: index > 0 ? '32px' : '0' }}>
                       <Box padding={{ vertical: 's', horizontal: 'm' }}>
-                        <div style={{ fontSize: '16px', fontWeight: 'bold', color: '#0972D3' }}>Model: {modelId}</div>
+                        <div style={{ fontSize: '16px', fontWeight: 'bold', color: colorTextAccent }}>Model: {modelId}</div>
                       </Box>
                       <Table
                         columnDefinitions={[
@@ -3159,7 +3155,7 @@ const CapacityPlanningLayout = () => {
                             id: 'statusTPM',
                             header: 'TPM Status',
                             cell: (item) => {
-                              if (item.requiredTPM === '-') return <span style={{ color: '#687078' }}>N/A</span>;
+                              if (item.requiredTPM === '-') return <span style={{ color: colorTextStatusInactive }}>N/A</span>;
                               const needsIncrease = item.statusTPM.includes('⚠️') || item.statusTPM.includes('Increase Needed');
                               return needsIncrease ? <Badge color="red">✗ Insufficient</Badge> : <Badge color="green">✓ Sufficient</Badge>;
                             },
@@ -3181,7 +3177,7 @@ const CapacityPlanningLayout = () => {
                             id: 'statusRPM',
                             header: 'RPM Status',
                             cell: (item) => {
-                              if (item.requiredRPM === '-') return <span style={{ color: '#687078' }}>N/A</span>;
+                              if (item.requiredRPM === '-') return <span style={{ color: colorTextStatusInactive }}>N/A</span>;
                               const needsIncrease = item.statusRPM.includes('⚠️') || item.statusRPM.includes('Increase Needed');
                               return needsIncrease ? <Badge color="red">✗ Insufficient</Badge> : <Badge color="green">✓ Sufficient</Badge>;
                             },
@@ -3236,7 +3232,7 @@ const CapacityPlanningLayout = () => {
                     }
 
                     // Open AWS Service Quotas console for Bedrock service using current region
-                    const region = import.meta.env.VITE_AWS_REGION;
+                    const region = getRuntimeConfig().region;
 
                     if (region) {
                       // User has AWS region - direct to Service Quotas console
@@ -3273,8 +3269,8 @@ const CapacityPlanningLayout = () => {
                   <div
                     style={{
                       height: '350px',
-                      background: '#f9f9f9',
-                      border: '1px solid #d5dbdb',
+                      background: colorBackgroundCellShaded,
+                      border: `1px solid ${colorBorderDividerDefault}`,
                       borderRadius: '4px',
                       position: 'relative',
                       padding: '30px',
@@ -3290,7 +3286,7 @@ const CapacityPlanningLayout = () => {
                             left: '5px',
                             top: '25px',
                             fontSize: '10px',
-                            color: '#687078',
+                            color: colorTextBodySecondary,
                           }}
                         >
                           Max
@@ -3301,7 +3297,7 @@ const CapacityPlanningLayout = () => {
                             left: '5px',
                             top: '65px',
                             fontSize: '10px',
-                            color: '#687078',
+                            color: colorTextBodySecondary,
                           }}
                         >
                           50%
@@ -3312,7 +3308,7 @@ const CapacityPlanningLayout = () => {
                             left: '5px',
                             top: '125px',
                             fontSize: '10px',
-                            color: '#687078',
+                            color: colorTextBodySecondary,
                           }}
                         >
                           0
@@ -3434,7 +3430,7 @@ const CapacityPlanningLayout = () => {
                                       left: `${leftPos}px`,
                                       width: '50px',
                                       height: `${ocrHeight}px`,
-                                      background: '#9333ea', // Purple for OCR
+                                      background: colorChartsPaletteCategorical1, // OCR
                                       borderRadius: '3px 3px 0 0',
                                       cursor: 'pointer',
                                     }}
@@ -3449,7 +3445,7 @@ const CapacityPlanningLayout = () => {
                                       left: `${leftPos}px`,
                                       width: '50px',
                                       height: `${classificationHeight}px`,
-                                      background: '#f59e0b', // Orange for classification
+                                      background: colorChartsPaletteCategorical2, // Classification
                                       borderRadius:
                                         classificationHeight > 0 && !(configuration?.ocr?.backend === 'bedrock') ? '3px 3px 0 0' : '0',
                                       cursor: 'pointer',
@@ -3467,7 +3463,7 @@ const CapacityPlanningLayout = () => {
                                       left: `${leftPos}px`,
                                       width: '50px',
                                       height: `${extractionHeight}px`,
-                                      background: '#10b981', // Green for extraction
+                                      background: colorChartsPaletteCategorical3, // Extraction
                                       cursor: 'pointer',
                                     }}
                                     title={`Hour ${hourData.hour}: Extraction ${formatNumber(hourData.extractionTokens)} tokens`}
@@ -3486,7 +3482,7 @@ const CapacityPlanningLayout = () => {
                                       left: `${leftPos}px`,
                                       width: '50px',
                                       height: `${assessmentHeight}px`,
-                                      background: '#3b82f6', // Blue for assessment
+                                      background: colorChartsPaletteCategorical4, // Assessment
                                       cursor: 'pointer',
                                     }}
                                     title={`Hour ${hourData.hour}: Assessment ${formatNumber(hourData.assessmentTokens)} tokens`}
@@ -3506,7 +3502,7 @@ const CapacityPlanningLayout = () => {
                                       left: `${leftPos}px`,
                                       width: '50px',
                                       height: `${summarizationHeight}px`,
-                                      background: '#ef4444', // Red for summarization
+                                      background: colorChartsPaletteCategorical5, // Summarization
                                       borderRadius: '3px 3px 0 0',
                                       cursor: 'pointer',
                                     }}
@@ -3519,7 +3515,7 @@ const CapacityPlanningLayout = () => {
                                     bottom: '35px',
                                     left: `${leftPos - 10}px`,
                                     fontSize: '12px',
-                                    color: '#687078',
+                                    color: colorTextBodySecondary,
                                     width: '70px',
                                     textAlign: 'center',
                                   }}
@@ -3532,7 +3528,7 @@ const CapacityPlanningLayout = () => {
                                     bottom: `${70 + height}px`,
                                     left: `${leftPos - 15}px`,
                                     fontSize: '11px',
-                                    color: '#232f3e',
+                                    color: colorTextBodyDefault,
                                     fontWeight: '600',
                                     width: '80px',
                                     textAlign: 'center',
@@ -3552,7 +3548,7 @@ const CapacityPlanningLayout = () => {
                             bottom: '5px',
                             right: '10px',
                             fontSize: '8px',
-                            color: '#687078',
+                            color: colorTextBodySecondary,
                           }}
                         >
                           {(() => {
@@ -3562,14 +3558,14 @@ const CapacityPlanningLayout = () => {
                               <>
                                 {isBedrockOcr && (
                                   <>
-                                    <span style={{ color: '#9333ea' }}>■</span> OCR
+                                    <span style={{ color: colorChartsPaletteCategorical1 }}>■</span> OCR
                                     <span style={{ marginLeft: '8px' }} />
                                   </>
                                 )}
-                                <span style={{ color: '#f59e0b' }}>■</span> Classification
-                                <span style={{ color: '#10b981', marginLeft: '8px' }}>■</span> Extraction
-                                <span style={{ color: '#3b82f6', marginLeft: '8px' }}>■</span> Assessment
-                                <span style={{ color: '#ef4444', marginLeft: '8px' }}>■</span> Summarization
+                                <span style={{ color: colorChartsPaletteCategorical2 }}>■</span> Classification
+                                <span style={{ color: colorChartsPaletteCategorical3, marginLeft: '8px' }}>■</span> Extraction
+                                <span style={{ color: colorChartsPaletteCategorical4, marginLeft: '8px' }}>■</span> Assessment
+                                <span style={{ color: colorChartsPaletteCategorical5, marginLeft: '8px' }}>■</span> Summarization
                               </>
                             );
                           })()}
@@ -3582,7 +3578,7 @@ const CapacityPlanningLayout = () => {
                           alignItems: 'center',
                           justifyContent: 'center',
                           height: '100%',
-                          color: '#687078',
+                          color: colorTextEmpty,
                           fontSize: '14px',
                         }}
                       />
@@ -3591,7 +3587,7 @@ const CapacityPlanningLayout = () => {
 
                   {/* Peak Hour Analysis */}
                   {hasCalculated && (
-                    <div style={{ marginTop: '15px', padding: '10px', background: '#f9f9f9', borderRadius: '4px' }}>
+                    <div style={{ marginTop: '15px', padding: '10px', background: colorBackgroundCellShaded, borderRadius: '4px' }}>
                       <div style={{ fontWeight: '600', marginBottom: '8px' }}>📈 Peak Hour Analysis</div>
                       {(() => {
                         const hourlyBreakdown: Record<number, HourlyBreakdown> = {};
@@ -3783,7 +3779,7 @@ const CapacityPlanningLayout = () => {
                                   flex: 1,
                                   position: 'relative',
                                   height: '28px',
-                                  background: '#f0f0f0',
+                                  background: colorBackgroundProgressBarDefault,
                                   borderRadius: '4px',
                                   overflow: 'visible',
                                 }}
@@ -3796,7 +3792,7 @@ const CapacityPlanningLayout = () => {
                                     top: 0,
                                     bottom: 0,
                                     width: `${Math.max(procWidth, 2)}%`,
-                                    backgroundColor: '#0972D3',
+                                    backgroundColor: colorChartsPaletteCategorical1,
                                     borderRadius: queueVal > 0 ? '4px 0 0 4px' : '4px',
                                     zIndex: 2,
                                   }}
@@ -3811,7 +3807,7 @@ const CapacityPlanningLayout = () => {
                                       top: 0,
                                       bottom: 0,
                                       width: `${Math.max(queueWidth, 1)}%`,
-                                      backgroundColor: '#f89256',
+                                      backgroundColor: colorChartsStatusMedium,
                                       borderRadius: '0 4px 4px 0',
                                       zIndex: 2,
                                     }}
@@ -3826,7 +3822,7 @@ const CapacityPlanningLayout = () => {
                                     top: '-4px',
                                     bottom: '-4px',
                                     width: '2px',
-                                    backgroundColor: '#d13212',
+                                    backgroundColor: colorChartsThresholdNegative,
                                     zIndex: 3,
                                   }}
                                   title={`SLA Target: ${maxAllowed}s`}
@@ -3840,7 +3836,7 @@ const CapacityPlanningLayout = () => {
                                     transform: 'translateY(-50%)',
                                     fontSize: '12px',
                                     fontWeight: '600',
-                                    color: exceedsLimit ? '#d13212' : '#037f0c',
+                                    color: exceedsLimit ? colorTextStatusError : colorTextStatusSuccess,
                                     zIndex: 4,
                                     whiteSpace: 'nowrap',
                                     paddingLeft: '6px',
@@ -3849,14 +3845,23 @@ const CapacityPlanningLayout = () => {
                                   {formatFixed(totalVal, 1)}s {exceedsLimit ? '❌' : '✅'}
                                 </div>
                               </div>
-                              <div style={{ minWidth: '200px', fontSize: '12px', color: '#5f6b7a' }}>{percentile.description}</div>
+                              <div style={{ minWidth: '200px', fontSize: '12px', color: colorTextBodySecondary }}>
+                                {percentile.description}
+                              </div>
                             </div>
                           );
                         });
                       })()}
                       {/* Legend */}
                       <div
-                        style={{ display: 'flex', gap: '16px', fontSize: '12px', color: '#5f6b7a', marginTop: '4px', paddingLeft: '132px' }}
+                        style={{
+                          display: 'flex',
+                          gap: '16px',
+                          fontSize: '12px',
+                          color: colorTextBodySecondary,
+                          marginTop: '4px',
+                          paddingLeft: '132px',
+                        }}
                       >
                         <span>
                           <span
@@ -3864,7 +3869,7 @@ const CapacityPlanningLayout = () => {
                               display: 'inline-block',
                               width: '12px',
                               height: '12px',
-                              backgroundColor: '#0972D3',
+                              backgroundColor: colorChartsPaletteCategorical1,
                               borderRadius: '2px',
                               marginRight: '4px',
                               verticalAlign: 'middle',
@@ -3878,7 +3883,7 @@ const CapacityPlanningLayout = () => {
                               display: 'inline-block',
                               width: '12px',
                               height: '12px',
-                              backgroundColor: '#f89256',
+                              backgroundColor: colorChartsStatusMedium,
                               borderRadius: '2px',
                               marginRight: '4px',
                               verticalAlign: 'middle',
@@ -3892,7 +3897,7 @@ const CapacityPlanningLayout = () => {
                               display: 'inline-block',
                               width: '2px',
                               height: '14px',
-                              backgroundColor: '#d13212',
+                              backgroundColor: colorChartsThresholdNegative,
                               marginRight: '4px',
                               verticalAlign: 'middle',
                             }}
@@ -3910,7 +3915,7 @@ const CapacityPlanningLayout = () => {
                           <div style={{ fontSize: '16px', fontWeight: '600' }}>
                             {results.latencyDistribution.actualProcessingTime || results.latencyDistribution.baseLatency}
                           </div>
-                          <div style={{ fontSize: '12px', color: '#5f6b7a' }}>
+                          <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                             Measured from{' '}
                             {results.latencyDistribution.dataSource === 'document_timestamps' ? 'document timestamps' : 'Lambda durations'}
                           </div>
@@ -3918,7 +3923,7 @@ const CapacityPlanningLayout = () => {
                         <div>
                           <Box variant="awsui-key-label">Queue Delay</Box>
                           <div style={{ fontSize: '16px', fontWeight: '600' }}>{results.latencyDistribution.queueLatency || '0.00s'}</div>
-                          <div style={{ fontSize: '12px', color: '#5f6b7a' }}>
+                          <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                             {parseFloat(String(results.latencyDistribution.queueLatency)) > 0
                               ? 'Time waiting in queue before processing'
                               : 'No queue delay measured (QueuedTime/WorkflowStartTime timestamps needed)'}
@@ -3939,12 +3944,12 @@ const CapacityPlanningLayout = () => {
                                   style={{
                                     fontSize: '16px',
                                     fontWeight: '600',
-                                    color: quotaOverloaded ? '#d13212' : '#037f0c',
+                                    color: quotaOverloaded ? colorTextStatusError : colorTextStatusSuccess,
                                   }}
                                 >
                                   {quotaOverloaded ? '⚠️ Quota Exceeded' : '✅ Within Quota'}
                                 </div>
-                                <div style={{ fontSize: '12px', color: '#5f6b7a' }}>
+                                <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>
                                   {quotaOverloaded ? 'Request quota increases above' : 'All model quotas sufficient'}
                                 </div>
                               </>
@@ -3954,7 +3959,7 @@ const CapacityPlanningLayout = () => {
                         <div>
                           <Box variant="awsui-key-label">SLA Target</Box>
                           <div style={{ fontSize: '16px', fontWeight: '600' }}>{results.latencyDistribution.maxAllowed}</div>
-                          <div style={{ fontSize: '12px', color: '#5f6b7a' }}>Maximum acceptable processing time</div>
+                          <div style={{ fontSize: '12px', color: colorTextBodySecondary }}>Maximum acceptable processing time</div>
                         </div>
                       </ColumnLayout>
                     </Box>

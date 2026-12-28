@@ -1209,13 +1209,61 @@ def test_put_refuses_an_unusable_prefix_and_an_unknown_conflict_mode():
     assert store.list() == []
 
 
+#: The entry field each keyword argument of ``PrefixMappingStore.put`` sets.
+_PUT_ARGUMENT_FIELDS = {
+    "config_revision": "configRevision",
+    "metadata_precedence": "metadataPrecedence",
+    "enabled": "enabled",
+    "description": "description",
+}
+
+
+def _fill_to_one_below_the_cap(store, put_args):
+    """Store ``MAX_MAPPINGS - 1`` mappings, the first through ``store.put``.
+
+    The rest are copies of the entry that put stored, each with the prefix,
+    profile and keyword arguments ``put_args(n)`` gives it, written into the
+    aggregate in one update. Putting them one by one cost a transaction each over
+    a growing item and change log, and the entry the store writes is the same
+    either way, because each copy is the store's own.
+    """
+    prefix, profile, kwargs = put_args(0)
+    first = store.put(prefix, profile, **kwargs)
+    # The field map agrees with the entry put itself stored.
+    for argument, value in kwargs.items():
+        assert first[_PUT_ARGUMENT_FIELDS[argument]] == value, argument
+    entries = [first]
+    for n in range(1, MAX_MAPPINGS - 1):
+        prefix, profile, kwargs = put_args(n)
+        unknown = set(kwargs) - set(_PUT_ARGUMENT_FIELDS)
+        assert not unknown, f"no entry field is known for put argument(s) {unknown}"
+        entries.append(
+            normalize_entry(
+                {
+                    **first,
+                    "prefix": prefix,
+                    "configProfile": profile,
+                    **{_PUT_ARGUMENT_FIELDS[k]: v for k, v in kwargs.items()},
+                }
+            )
+        )
+    store.table.update_item(
+        Key=PrefixMappingStore.index_key(),
+        UpdateExpression=f"SET {store.ENTRIES_ATTRIBUTE} = :m",
+        ExpressionAttributeValues={":m": sort_entries(entries)},
+    )
+    assert len(store.list()) == MAX_MAPPINGS - 1
+
+
 @pytest.mark.unit
 @mock_aws
 def test_the_mapping_count_is_capped_at_write_time():
     """The aggregate item is on the ingest path, so overflow would be an outage."""
     store = PrefixMappingStore(_make_table())
-    for n in range(MAX_MAPPINGS):
-        store.put(f"p{n}/", "lending")
+    _fill_to_one_below_the_cap(store, lambda n: (f"p{n}/", "lending", {}))
+    # The last one the cap allows is still written through the store.
+    store.put(f"p{MAX_MAPPINGS - 1}/", "lending")
+    assert len(store.list()) == MAX_MAPPINGS
     with pytest.raises(ValueError, match=str(MAX_MAPPINGS)):
         store.put("one-too-many/", "lending")
     assert len(store.list()) == MAX_MAPPINGS
@@ -1363,13 +1411,18 @@ def test_an_over_length_description_is_refused_with_a_message_naming_the_limit()
 @mock_aws
 def test_a_full_mapping_set_stays_well_inside_the_dynamodb_item_limit():
     store = PrefixMappingStore(_make_table())
-    for n in range(MAX_MAPPINGS):
-        store.put(
+
+    def put_args(n):
+        return (
             f"tenant-{n:03d}/business-unit/invoices/incoming/",
             f"profile-for-tenant-{n:03d}",
-            config_revision=n,
-            description="D" * 500,
+            {"config_revision": n, "description": "D" * 500},
         )
+
+    _fill_to_one_below_the_cap(store, put_args)
+    prefix, profile, kwargs = put_args(MAX_MAPPINGS - 1)
+    store.put(prefix, profile, **kwargs)
+    assert len(store.list()) == MAX_MAPPINGS
     item = (
         boto3.resource("dynamodb", region_name="us-east-1")
         .Table(TABLE)

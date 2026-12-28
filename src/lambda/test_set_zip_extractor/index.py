@@ -1,6 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
+import json
 import logging
 import os
 import zipfile
@@ -8,6 +9,7 @@ import tempfile
 from urllib.parse import unquote_plus
 
 import boto3
+from botocore.exceptions import ClientError
 from idp_common import s3_targets
 
 logger = logging.getLogger()
@@ -281,33 +283,164 @@ def _extract_uploaded_zip(bucket, test_set_id, zip_key):
                     "unlabeled test set awaiting draft labels"
                 )
             
-            # Both roles, through classify_zip_entry for the relative path. These two
-            # loops carried the same leading-slash split as the partition above, so
-            # fixing only the partition would have let a root-level zip pass validation
-            # and then write nothing: len(parts) == 2 was false and the put_object was
-            # skipped in silence.
-            for role, files in (('input', input_files), ('baseline', baseline_files)):
-                for file_info in files:
-                    _role, relative_path = classify_zip_entry(file_info.filename)
-                    if not relative_path:
-                        # classify_zip_entry already accepted it into this list, so an
-                        # empty relative path is a bug in that function, not a bad zip.
-                        logger.warning(
-                            f"No path below {role}/ for {file_info.filename}; skipping"
-                        )
-                        continue
+            # Inputs first, then baselines, both through classify_zip_entry for the
+            # relative path. These loops carried the same leading-slash split as the
+            # partition above, so fixing only the partition would have let a root-level
+            # zip pass validation and then write nothing: len(parts) == 2 was false and
+            # the put_object was skipped in silence.
+            #
+            # A document already in the set is skipped, with its baselines from the
+            # archive, as every other add source does (the file copier's
+            # _split_existing_members): the set's copy may carry labels drafted or
+            # reviewed there. And no baseline is written into the label folder of a
+            # document already in the set, whichever archive input it is matched to:
+            # the rule is about where a write lands, not about how an entry is named.
+            members = _set_members(bucket, test_set_id)
+            skipped = set()
+            added = 0
+            for file_info in input_files:
+                _role, relative_path = classify_zip_entry(file_info.filename)
+                if not relative_path:
+                    # classify_zip_entry already accepted it into this list, so an
+                    # empty relative path is a bug in that function, not a bad zip.
+                    logger.warning(f"No path below input/ for {file_info.filename}; skipping")
+                    continue
+                dest_key = f"{test_set_id}/input/{relative_path}"
+                if relative_path in members or not _put_new_object(
+                    bucket, dest_key, zip_ref.read(file_info.filename)
+                ):
+                    skipped.add(relative_path)
+                    members.add(relative_path)
+                    logger.info(f"Already in the set, left as it is: {dest_key}")
+                    continue
+                added += 1
+                logger.info(f"Extracted input file: {file_info.filename} -> {dest_key}")
 
-                    dest_key = f"{test_set_id}/{role}/{relative_path}"
-                    s3.put_object(
-                        Bucket=bucket,
-                        Key=dest_key,
-                        Body=zip_ref.read(file_info.filename)
+            input_relatives = {
+                classify_zip_entry(f.filename)[1] for f in input_files
+            } - {''}
+            for file_info in baseline_files:
+                _role, relative_path = classify_zip_entry(file_info.filename)
+                if not relative_path:
+                    logger.warning(f"No path below baseline/ for {file_info.filename}; skipping")
+                    continue
+                owners = _baseline_owners(relative_path, input_relatives, input_names)
+                if (owners and owners <= skipped) or _under_member(
+                    relative_path, members
+                ):
+                    logger.info(
+                        f"Baseline for a document already in the set, not written: "
+                        f"{file_info.filename}"
                     )
-                    logger.info(f"Extracted {role} file: {file_info.filename} -> {dest_key}")
-    
+                    continue
+                dest_key = f"{test_set_id}/baseline/{relative_path}"
+                s3.put_object(
+                    Bucket=bucket,
+                    Key=dest_key,
+                    Body=_strip_label_provenance(
+                        relative_path, zip_ref.read(file_info.filename)
+                    ),
+                )
+                logger.info(f"Extracted baseline file: {file_info.filename} -> {dest_key}")
+
+            # Logged rather than stored, as the file copier does with its summary.
+            summary = f"Added {added} files"
+            if skipped:
+                summary += f" ({len(skipped)} already in the set)"
+            logger.info(f"Test set {test_set_id}: {summary}")
+
     # Delete original ZIP file
     s3.delete_object(Bucket=bucket, Key=zip_key)
     logger.info(f"Deleted original ZIP file: {zip_key}")
+
+
+_PRECONDITION_FAILED_CODES = frozenset({'412', 'PreconditionFailed'})
+
+#: Label keys only the server writes. A label written through the API has its
+#: ``_editHistory`` built from the verified caller and its ``labelSource`` stamped
+#: by the review path, so a label arriving in an archive carries neither and is
+#: reported as uploaded ground truth.
+SERVER_OWNED_LABEL_KEYS = ('_editHistory', 'labelSource')
+
+
+def _error_code(error):
+    return str(error.response.get('Error', {}).get('Code', ''))
+
+
+def _set_members(bucket, test_set_id):
+    """The documents already in the set, as paths relative to its ``input/`` folder.
+
+    One listing rather than a lookup per entry. Any error propagates and fails the
+    archive before anything is written, so an unreadable set is never taken for an
+    empty one.
+    """
+    prefix = f"{test_set_id}/input/"
+    members = set()
+    paginator = s3.get_paginator('list_objects_v2')
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        for obj in page.get('Contents', []):
+            relative = obj['Key'][len(prefix):]
+            if relative and not relative.endswith('/'):
+                members.add(relative)
+    return members
+
+
+def _under_member(relative_path, members):
+    """Whether a baseline path lies in the label folder of a document in ``members``."""
+    parts = relative_path.split('/')
+    return any('/'.join(parts[:i]) in members for i in range(1, len(parts)))
+
+
+def _put_new_object(bucket, key, body):
+    """Write ``key`` only if nothing is there; False when something already is.
+
+    The second guard after :func:`_set_members`, for a document another add
+    writes between the listing and this write.
+    """
+    try:
+        s3.put_object(Bucket=bucket, Key=key, Body=body, IfNoneMatch='*')
+        return True
+    except ClientError as e:
+        if _error_code(e) in _PRECONDITION_FAILED_CODES:
+            return False
+        raise
+
+
+def _baseline_owners(relative_path, input_relatives, input_names):
+    """The archive's input documents a baseline entry belongs to.
+
+    A baseline lives under ``baseline/<input relative path>/...``, so a path prefix
+    names its document exactly. Failing that, the extractor's name rule
+    (:func:`_match_baseline_name`) gives the input filename, which may belong to
+    more than one input in different folders; all of them are returned.
+    """
+    prefixed = {r for r in input_relatives if relative_path.startswith(f"{r}/")}
+    if prefixed:
+        return prefixed
+    name = _match_baseline_name(relative_path.split('/'), input_names)
+    if not name:
+        return set()
+    return {r for r in input_relatives if r.split('/')[-1] == name}
+
+
+def _strip_label_provenance(relative_path, body):
+    """A baseline ``result.json`` without the keys only the server writes.
+
+    Any other file, or a body that is not a JSON object, is returned unchanged.
+    """
+    if not relative_path.endswith('result.json'):
+        return body
+    try:
+        label = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return body
+    if not isinstance(label, dict) or not any(
+        k in label for k in SERVER_OWNED_LABEL_KEYS
+    ):
+        return body
+    for key in SERVER_OWNED_LABEL_KEYS:
+        label.pop(key, None)
+    return json.dumps(label).encode('utf-8')
 
 
 def _count_test_set_files(bucket, test_set_id):

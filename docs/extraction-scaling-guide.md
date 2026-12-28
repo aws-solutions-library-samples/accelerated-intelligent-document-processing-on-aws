@@ -1,5 +1,6 @@
 ---
 title: "Extraction Scaling Guide"
+description: "Simple vs advanced (agentic) mode limits by document/list size; where each hits limits and how to choose"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -146,6 +147,19 @@ OCR and classification billed (about $1.05). The 1,600-row,
 What fills the request is mostly page images rather than OCR text, so the limit is
 closer to a page count than a row count. Unlike truncation, this fails loudly (the
 document errors out rather than returning partial data).
+
+Bedrock limits a request's total **size** as well as its tokens, and reports both with
+the same *Input is too long* wording, so a long scanned section can be refused on a
+model with a 1M-token window. On one model in one Region, 49 scanned pages were accepted
+at 31.1 MB of base64 image data and refused at 32.0 MB with the token count unchanged.
+The accelerator now holds one request's page images under 25,000,000 base64 bytes by
+re-encoding them, first at lower JPEG quality and then smaller, in a fixed number of
+steps; each re-encoded page is recorded in the section's `metadata.image_downscale`.
+A section that still does not fit fails with `ExtractionInputTooLarge` naming the byte
+limit rather than the token window. Advanced mode attaches only a shard's pages to each
+request, so it is the remedy here as well, and it holds every request of the agent's
+conversation to the same budget, including the copies of pages the agent adds by
+viewing them.
 
 ## Advanced mode: limits are cost and downstream steps, not completeness
 Advanced (agentic sharding) returned every row, with every row confidence-scored, at

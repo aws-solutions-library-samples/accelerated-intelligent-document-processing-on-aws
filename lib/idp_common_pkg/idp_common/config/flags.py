@@ -42,3 +42,19 @@ def flag_is_true(value: Any, *, default: bool = False) -> bool:
             return False
         return default
     return default
+
+
+def blueprint_mode_value(config: Any) -> Any:
+    """The raw Blueprint mode flag of a configuration dict, as stored.
+
+    ``use_aws_blueprints``, or ``use_bda`` (its name before Blueprint mode served
+    two services) when only that is present, or ``None``. For readers of a dict
+    that may not have been through the migration chain: an event payload, a
+    DynamoDB row, a delta. Pass the result through ``flag_is_true`` or the
+    reader's own coercion, as for any other flag.
+    """
+    if not isinstance(config, dict):
+        return getattr(config, "use_aws_blueprints", None)
+    if "use_aws_blueprints" in config:
+        return config["use_aws_blueprints"]
+    return config.get("use_bda")

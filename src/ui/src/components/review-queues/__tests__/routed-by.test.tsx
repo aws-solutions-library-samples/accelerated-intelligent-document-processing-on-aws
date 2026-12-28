@@ -134,6 +134,19 @@ describe('saveAnswers', () => {
     expect(sent().query).toBe(saveReviewAnswers);
     expect(sent().variables).toEqual({ objectKey: 'in/w2.pdf', cycleId: 'c1', answers: '{"approve_change":true}', baseRevision: 2 });
   });
+
+  it('sends the edits of the drafts as JSON with the answers, as Submit and Reject do', async () => {
+    graphql.mockResolvedValue({
+      data: { saveReviewAnswers: { revision: 1 }, completeReviewItem: { objectKey: 'k' }, rejectReviewItem: { objectKey: 'k' } },
+    });
+    const drafts = { letter: 'Dear Dr Lee' };
+
+    await saveAnswers(ITEM, {}, 0, drafts);
+    await completeItem(ITEM, { answers: {}, drafts });
+    await rejectItem(ITEM, 'Illegible', undefined, {}, drafts);
+
+    for (const [call] of graphql.mock.calls) expect(call.variables.drafts).toBe('{"letter":"Dear Dr Lee"}');
+  });
 });
 
 describe('rejectItem', () => {

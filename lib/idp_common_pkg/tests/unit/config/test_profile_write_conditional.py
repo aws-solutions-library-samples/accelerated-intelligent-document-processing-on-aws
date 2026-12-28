@@ -105,7 +105,7 @@ class TestConditionalProfileWrites:
                 state["interleaved"] = True
                 other.save_configuration(
                     CONFIG_TYPE_CONFIG,
-                    IDPConfig(notes="theirs", use_bda=True),
+                    IDPConfig(notes="theirs", use_aws_blueprints=True),
                     version=PROFILE,
                 )
             return config
@@ -118,7 +118,7 @@ class TestConditionalProfileWrites:
         guard_calls = []
 
         def guard(before, after, profile):
-            guard_calls.append(before.use_bda)
+            guard_calls.append(before.use_aws_blueprints)
 
         manager.handle_update_custom_configuration(
             {"notes": "mine"}, version=PROFILE, write_guard=guard
@@ -126,7 +126,7 @@ class TestConditionalProfileWrites:
 
         stored = manager.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
         assert stored.notes == "mine"
-        assert stored.use_bda is True
+        assert stored.use_aws_blueprints is True
         # The guard judged the configuration the save actually replaced.
         assert guard_calls[-1] is True
 
@@ -316,6 +316,40 @@ class TestConditionalProfileWrites:
             )
 
         assert manager.get_configuration(CONFIG_TYPE_CONFIG, "brand-new") is None
+
+    def test_an_update_that_must_create_the_profile_does_not_overwrite_it(
+        self, monkeypatch
+    ):
+        manager = self._manager(monkeypatch)
+
+        with pytest.raises(PermissionError, match="may only create it"):
+            manager.handle_update_custom_configuration(
+                {"notes": "replaced", "saveAsVersion": True},
+                version=PROFILE,
+                must_be_new=True,
+            )
+
+        assert self._notes(manager) == "first"
+
+    def test_an_update_that_must_create_the_profile_creates_it(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+
+        manager.handle_update_custom_configuration(
+            {"notes": "new", "saveAsVersion": True},
+            version="brand-new",
+            must_be_new=True,
+        )
+
+        assert manager.get_configuration(CONFIG_TYPE_CONFIG, "brand-new").notes == "new"
+
+    def test_the_create_check_reports_existence(self, monkeypatch):
+        manager = self._manager(monkeypatch)
+
+        assert manager.profile_write_check(PROFILE, None).exists is True
+        missing = manager.profile_write_check("brand-new", None)
+        assert missing.exists is False
+        assert missing.refusal is None
+        assert "only an Admin" in (manager.profile_write_refusal("brand-new") or "")
 
     def test_a_restore_overlapping_another_save_is_redone_against_it(self, monkeypatch):
         manager = self._manager(monkeypatch)

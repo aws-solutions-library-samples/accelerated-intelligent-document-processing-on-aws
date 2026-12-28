@@ -528,7 +528,7 @@ storyboards:
     - Accuracy and cost are measured before a change ships
     - Open source and serverless, in your own AWS account
     not_shown:
-    - BDA mode (one configuration switch; named in the Configuration chapter)
+    - Blueprint mode (one configuration switch; named in the Configuration chapter)
     - Discovery, deployment, GovCloud and Terraform (named in the closing only)
     - The CLI and SDK in a terminal (the recorder captures the browser; the page embeds the
       existing IDP CLI video)
@@ -776,3 +776,257 @@ storyboards:
     docs: docs/human-review.md#2-review-process
     category: Web User Interface
     last_recorded: null
+
+  - id: pii-tokenize-and-restore
+    title: Tokenize PII, restore real values
+    source: 'Feature docs/extensions/pii-anonymizer.md — Tokenize and restore mode (#2503; PRs #2546, #2547, #2548, #2549)'
+    audience: Teams in regulated settings that cannot send original document content to a generative model
+    hook: >-
+      We'll process a document without its personal data ever reaching a model. Then
+      we'll show a reviewer the real values, and only the reviewer.
+    persona: Admin
+    duration_target: '2:15'
+    fixtures:
+      - A synthetic two-page bank statement letter processed to COMPLETED under a
+        tokenize-and-restore profile with value_protection set (its fields hold
+        tokens such as [PII_CITY_0001]), processed after the tokenized review
+        image shipped so its pages show tokens rather than the blank placeholder.
+        Hard-reload the tab first so it runs the current web UI.
+      - The demo user in the PiiRevealer group plus Admin (ux_test_session.py
+        setup --group Admin, then add PiiRevealer).
+      - A base profile with no existing <base>__pii_tokens profile
+        (lending-package-sample). Delete the profile the demo creates afterwards.
+      - Start on Extensions → PII Anonymization → Config Pairing, side navigation
+        closed.
+    chapters:
+      - label: A tokenize profile from an existing one
+        say: >-
+          We start in the PII Anonymization extension. We pick the profile we
+          already process with, and choose the mode Tokenize and restore.
+        do:
+          - Base configuration profile → lending-package-sample.
+          - Mode → Tokenize and restore.
+      - label: Detection without a generative model
+        say: >-
+          Personal data is found after OCR with Amazon Comprehend and regular
+          expressions, so no model is needed to find it. Page images are replaced
+          by a placeholder, which means no page pixels reach a model either.
+        do:
+          - Leave Comprehend and Regex selected, and Text only page images. Scroll
+            so the fields are on screen.
+      - label: Custom patterns are checked as you type
+        say: >-
+          We can add our own patterns for identifiers the built-in methods don't
+          know. A pattern that could hang the tokenizer is caught before it's
+          saved.
+        do:
+          - Type a nested-quantifier pattern; the error appears and Save is
+            disabled.
+          - Replace it with a loan-number pattern (LN- followed by 8 digits).
+      - label: One profile, ready to use
+        say: >-
+          Saving creates one new profile, which stays inactive until we choose it.
+          The wizard also tells us what it changed in the copy, such as sending
+          text only to classification.
+        do:
+          - Save tokenize profile; let the "Saved, with warnings" panel settle.
+      - label: What the pipeline sees
+        say: >-
+          Here is a statement that was processed under a profile like this one. On
+          the page and in the fields, each personal value is replaced by its token,
+          and the rest of the statement stays readable. The models received only a
+          blank placeholder.
+        do:
+          - pause; open the document's Edit view; wait for the tokenized page image
+            (review-image.jpg) and the fields; resume.
+      - label: Show real values
+        say: >-
+          A reviewer in the PiiRevealer group gets one extra switch. Turning it on
+          shows the real values and the original page. Each opening is recorded in
+          an audit table.
+        do:
+          - Turn on Show real values; wait for the original page and the
+            "Real values are shown" notice.
+      - label: Corrections go back as tokens
+        say: >-
+          The reviewer can correct a value while seeing the real data. When the
+          edit is applied, it's turned back into a token, so a real value is never
+          saved in the results.
+        do:
+          - Change ZIP Code to 62704-1234 → Apply edits.
+          - Turn Show real values off; the ZIP field now reads [PII_ZIP_0002].
+    closing: >-
+      That's tokenize and restore. Models see tokens, and the real values stay with
+      the people allowed to see them. See the PII
+      Anonymization guide, under Tokenize and restore mode.
+    takeaways:
+      - Personal data is found after OCR with Comprehend and regex, so no model is needed
+      - Models get tokens and a blank page; reviewers see each value's token in place on the page
+      - Restored results with the real values are written at the end of processing
+      - PiiRevealer reviewers can see real values on demand, and each view is audited
+      - Corrections made with real values are saved back as tokens
+    not_shown:
+      - The restored result files in the extension's restricted bucket (not
+        browsable in the web UI)
+      - Retention, and what the toggle shows after it expires
+      - The masked page-image mode, and LLM detection
+      - Activating the profile and processing a document (minutes of waiting);
+        the demo uses a document processed beforehand
+    docs: docs/extensions/pii-anonymizer.md#tokenize-and-restore-mode
+    category: Access Control & Tenant Isolation
+    last_recorded:
+      date: '2026-12-15'
+      version: 0.6.19.dev1
+
+  - id: textract-insights-config-results-test-studio
+    title: Amazon Textract Insights in the IDP Accelerator
+    source: CHANGELOG [Unreleased] Added — Blueprint mode runs on Amazon Bedrock Data Automation
+      or Amazon Textract Insights; Textract Insights is an OCR backend in Pipeline mode
+    audience: Solution builders choosing a processing service for their documents
+    hook: Amazon Textract Insights is now built into the accelerator. We'll turn it on in a
+      configuration and look at a document it processed. Then we'll use Test Studio to compare
+      it with Bedrock Data Automation and with Pipeline mode, on accuracy and cost.
+    persona: Admin
+    duration_target: '3:45'
+    fixtures:
+    - The stack-managed lending-package-textract-insights profile, synced to a Textract Insights
+      project, and samples/lending_package.pdf processed under it (textract-insights/ prefix).
+    - 'realkie-fcc-verified-blueprint-bda and realkie-fcc-verified-blueprint-textract-insights:
+      copies of realkie-fcc-verified with use_aws_blueprints true and blueprint_service set,
+      each synced (Textract Insights from the UI, since the CLI needs botocore 1.44.8 or later).'
+    - realkie-fcc-verified-textract-insights (Pipeline mode, ocr.backend textract-insights)
+      for the last segment.
+    - 'Display-only scripts installed after every reload: one replaces the signed-in email and
+      the account id, one draws the highlight box and arrow.'
+    - 'Three RealKIE-FCC-Verified runs with ''3-way'' in the context: realkie-fcc-verified (Pipeline
+      mode) and the two Blueprint-mode copies. A Textract Insights document that runs for hours
+      (see docs/textract-insights.md Limitations) can be stopped so the run finishes.'
+    recording_method: 'See Recording in .claude/skills/product-demo/SKILL.md: one mark per beat
+      listed in the steps, set up and highlighted while paused, mark before resume.'
+    chapters:
+    - label: Choose the blueprint service
+      say: Blueprint mode hands a whole document to an AWS managed service. The service splits
+        it, classifies it and extracts its fields in one step. A new setting, Blueprint service,
+        chooses that service. It can be Amazon Bedrock Data Automation or Amazon Textract Insights.
+        This lending profile uses Textract Insights.
+      do:
+      - 'Beat ''Blueprint mode'' (one mark, saying: Blueprint mode hands a whole document to
+        an AWS managed service. The service splits it, classifies it and extracts its fields
+        in one step.): Configuration → lending-package-textract-insights; highlight the Use
+        AWS managed blueprints field.'
+      - 'Beat ''Choose the blueprint service'' (one mark, saying: A new setting, Blueprint service,
+        chooses that service. It can be Amazon Bedrock Data Automation or Amazon Textract Insights.
+        This lending profile uses Textract Insights.): Open the Blueprint service dropdown;
+        highlight the field with withListbox so the box covers both options.'
+    - label: One blueprint per document class
+      say: Sync blueprints creates a Textract Insights project for the profile, with one blueprint
+        for each document class. This profile's project is linked and synced. We run the sync
+        from the Actions menu, and run it again whenever the classes change.
+      do:
+      - 'Beat ''One blueprint per document class'' (one mark, saying: Sync blueprints creates
+        a Textract Insights project for the profile, with one blueprint for each document class.
+        This profile''s project is linked and synced.): Scroll to top; highlight the Blueprint
+        project linked banner.'
+      - 'Beat ''Sync from the Actions menu'' (one mark, saying: We run the sync from the Actions
+        menu, and run it again whenever the classes change.): Open Actions; highlight Sync blueprints
+        to project. Do not run it.'
+    - label: A processed document
+      say: This lending package was processed on that profile. Its details name the service
+        that processed it. Textract Insights split the package into six documents and classified
+        each one.
+      do:
+      - 'Beat ''A processed lending package'' (one mark, saying: This lending package was processed
+        on that profile. Its details name the service that processed it.): Open textract-insights/lending_package.pdf;
+        highlight Blueprint service in Document Details.'
+      - 'Beat ''Split and classified'' (one mark, saying: Textract Insights split the package
+        into six documents and classified each one.): Highlight the Document Sections table.'
+    - label: Confidence and location
+      say: Each extracted value has a confidence score and a location on the page. Here the
+        employer name is outlined on the W-2. A value below its confidence threshold is shown
+        in red, so a reviewer knows to check it.
+      do:
+      - 'Beat ''Confidence and location'' (one mark, saying: Each extracted value has a confidence
+        score and a location on the page. Here the employer name is outlined on the W-2.): Section
+        5 (W2) → Edit Data; click Highlight employer_name; highlight the field and the red box
+        on the image.'
+      - 'Beat ''Low confidence is flagged'' (one mark, saying: A value below its confidence
+        threshold is shown in red, so a reviewer knows to check it.): Highlight the employer_address
+        confidence line.'
+    - label: What it cost
+      say: The estimated cost lists the pages under Textract Insights' own metering keys. All
+        six pages matched a blueprint, so they're billed at the custom rate.
+      do:
+      - 'Beat ''What it cost'' (one mark, saying: The estimated cost lists the pages under Textract
+        Insights'' own metering keys. All six pages matched a blueprint, so they''re billed
+        at the custom rate.): Reports → Estimated Cost; highlight the two TextractInsights rows.'
+    - label: Three ways, one test set
+      say: To compare the options, we use Test Studio with Real K I E. It's a public test set
+        of seventy-five invoices from the Federal Communications Commission, with verified labels.
+        We ran the test set three times, each under its own profile. Pipeline mode uses Amazon
+        Textract to read the text and a language model to extract the fields. The other two
+        are Blueprint mode, once on each service. Pipeline mode and Bedrock Data Automation
+        finished all seventy-five documents. Textract Insights finished seventy-four, because
+        one long invoice did not complete.
+      do:
+      - 'Beat ''The Real K I E test set'' (one mark, saying: To compare the options, we use
+        Test Studio with Real K I E. It''s a public test set of seventy-five invoices from the
+        Federal Communications Commission, with verified labels.): Test Executions → choose
+        RealKIE-FCC-Verified; highlight Select Test Set.'
+      - 'Beat ''Three ways to process it'' (one mark, saying: We ran the test set three times,
+        each under its own profile. Pipeline mode uses Amazon Textract to read the text and
+        a language model to extract the fields. The other two are Blueprint mode, once on each
+        service.): Open Configuration Profile; highlight realkie-fcc-verified and the two realkie-fcc-verified-blueprint
+        options.'
+      - 'Beat ''All three runs'' (one mark, saying: Pipeline mode and Bedrock Data Automation
+        finished all seventy-five documents. Textract Insights finished seventy-four, because
+        one long invoice did not complete.): Filter Test Results by ''3-way''; highlight the
+        three rows. The counts are the recorded runs''; re-read them on a re-record.'
+    - label: Compare accuracy and cost
+      say: We select all three runs and open the comparison. Because one run has a document
+        fewer, cost per page is the fair measure. All three cost about four cents a page. On
+        this test set, Pipeline mode scored highest, at 0.814. Textract Insights followed at
+        0.808, and Bedrock Data Automation at 0.800. The configuration comparison shows the
+        two settings that separate the runs. One turns Blueprint mode on, and the other chooses
+        the service that runs it.
+      do:
+      - 'Beat ''Compare the runs'' (one mark, saying: We select all three runs and open the
+        comparison.): Select the three rows; highlight Test Comparison (3).'
+      - 'Beat ''Cost per page'' (one mark, saying: Because one run has a document fewer, cost
+        per page is the fair measure. All three cost about four cents a page.): Open the comparison
+        (about 40 s to load, while paused); highlight Avg Cost/Page.'
+      - 'Beat ''Accuracy'' (one mark, saying: On this test set, Pipeline mode scored highest,
+        at 0.814. Textract Insights followed at 0.808, and Bedrock Data Automation at 0.800.):
+        Highlight Average Weighted Overall Score. The figures are the recorded runs''; re-read
+        them on a re-record.'
+      - 'Beat ''What differs'' (one mark, saying: The configuration comparison shows the two
+        settings that separate the runs. One turns Blueprint mode on, and the other chooses
+        the service that runs it.): Scroll to Configuration Comparison; box the use_aws_blueprints
+        and blueprint_service rows separately, finding each by its first cell (the notes row
+        also contains the text use_aws_blueprints).'
+    - label: Also an OCR backend
+      say: Textract Insights can also run just the OCR step in Pipeline mode. That takes one
+        setting, the OCR backend.
+      do:
+      - 'Beat ''Also an OCR backend'' (one mark, saying: Textract Insights can also run just
+        the OCR step in Pipeline mode. That takes one setting, the OCR backend.): Configuration
+        → realkie-fcc-verified-textract-insights → OCR; highlight OCR backend.'
+    closing: Textract Insights is one setting away, as the service behind Blueprint mode or
+      as an OCR backend. Test Studio measures what each option does for your own documents.
+      See the Amazon Textract Insights page of the documentation.
+    takeaways:
+    - Blueprint service chooses Bedrock Data Automation or Amazon Textract Insights per profile
+    - Sync blueprints turns your existing classes into a Textract Insights project
+    - Results keep per-field confidence and locations, and pages are metered per service
+    - Test Studio compares Pipeline mode and both Blueprint services on your own documents
+    - Textract Insights can also be the OCR step of Pipeline mode
+    not_shown:
+    - 'ExtractBench Pro in Blueprint mode: many of its classes exceed blueprint field limits,
+      and the account''s BDA blueprint quota was full.'
+    - The long RealKIE invoice's Textract Insights job, which fails after about 2 hours (reported
+      to the service).
+    - Region availability and account access for Textract Insights (in the docs).
+    docs: docs/textract-insights.md
+    category: Configuration & Management
+    last_recorded:
+      date: '2026-12-18'
+      version: 0.6.19.dev2

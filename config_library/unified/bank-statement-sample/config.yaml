@@ -3,9 +3,9 @@
 
 # All settings not explicitly defined here are inherited from system defaults.
 
-use_bda: false
+use_aws_blueprints: false
 
-notes: "Bank statement sample settings. Set use_bda: true for BDA mode."
+notes: "Bank statement sample settings. Set use_aws_blueprints: true for Blueprint mode."
 
 chat:
   # Chat-with-Document: inherits defaults from system base-chat.yaml.

@@ -214,7 +214,12 @@ Examples:
             output_template = str(project_root / ".aws-sam" / "idp-govcloud.yaml")
             generator = HeadlessTemplateTransformer(verbose=args.verbose)
             update_govcloud = "us-gov" in args.region
-            if not generator.transform(input_template, output_template, update_govcloud_config=update_govcloud):
+            try:
+                ok = generator.transform(input_template, output_template, update_govcloud_config=update_govcloud)
+            except _mod.TemplateFormatError as error:
+                print(f"❌ Headless template generation failed: {error}")
+                sys.exit(1)
+            if not ok:
                 print("❌ Headless template generation failed")
                 sys.exit(1)
 

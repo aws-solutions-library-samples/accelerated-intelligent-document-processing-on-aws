@@ -219,9 +219,9 @@ def _extract_config_params(config):
             params["ocr.backend"] = str(backend)
 
     # BDA flag
-    use_bda = config.get("use_bda")
-    if use_bda is not None:
-        params["use_bda"] = str(use_bda)
+    use_aws_blueprints = config.get("use_aws_blueprints", config.get("use_bda"))
+    if use_aws_blueprints is not None:
+        params["use_aws_blueprints"] = str(use_aws_blueprints)
 
     # Classification settings. These are what make one experiment
     # distinguishable from another: `granularity` decides how many calls are

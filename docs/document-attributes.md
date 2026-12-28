@@ -1,5 +1,6 @@
 ---
 title: "Document Attributes"
+description: "Attach caller-supplied key-value attributes (account id, claim number) at upload and get them back with the results"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -34,7 +35,13 @@ aws s3 cp statement.pdf s3://<input-bucket>/accounts/statement.pdf \
 
 This document carries `account_id: ACME-0042` and `claim_number: C-77`. Values on
 this route are always strings, and S3 limits all of an object's user metadata to
-2 KB.
+2 KB. A header's leading and trailing whitespace is stripped in transit, so a value
+that starts or ends with whitespace does not arrive as it was sent, and SigV4 signs
+runs of spaces as one, so a value holding two spaces in a row may not either. Send
+such a value in a sidecar. The SDK, the CLI and the upload API do that for you; a
+document they uploaded before they did is indexed under the trimmed value, and
+lookup matches a value exactly, so re-upload such a document to index it under the
+value as sent.
 
 ### S3 upload: a JSON sidecar
 
@@ -76,7 +83,8 @@ client.batch.process(directory="./statements/", attributes={"source": "portal"})
 ```
 
 The SDK chooses the transport itself: inline metadata when the set can be
-reproduced exactly that way, otherwise the sidecar. Invalid attributes raise
+reproduced exactly that way, otherwise the sidecar. A string value with leading,
+trailing or repeated whitespace always goes in the sidecar. Invalid attributes raise
 `IDPConfigurationError` before anything is uploaded.
 
 ### CLI
@@ -126,8 +134,14 @@ presigned POST's signed fields and policy conditions, so the browser cannot chan
 or add an attribute after signing. It chooses the transport the way the SDK does:
 inline metadata when the set fits, counting the configuration keys in S3's 2 KB
 limit, otherwise a sidecar, which the API writes beside the document's key before
-returning the POST and names in the signed `idp-attributes-uri` field. If a POST
-is never used, a sidecar the API wrote stays in the input bucket until something
+returning the POST and names in the signed `idp-attributes-uri` field. The POST
+also carries the SHA-256 of that sidecar in a signed `idp-attributes-sha256` field,
+and intake uses the sidecar only if its bytes still hash to that value: if another
+`uploadDocument` call for the same key has written a different sidecar since, the
+document arrives without the sidecar's attributes and with the
+`ingest_attributes_dropped` warning, rather than with the other call's attributes.
+An S3 upload or SDK upload that sets no `idp-attributes-sha256` metadata is read as
+before. If a POST is never used, a sidecar the API wrote stays in the input bucket until something
 deletes it.
 
 ### MCP `process` tool
@@ -199,9 +213,18 @@ has no tracking record left are they read from the object by the same rules.
 A copy the stack derives from a document carries its attributes too. The
 [PII anonymizer](./feature-platform.md)'s redacted copy is processed as a document
 of its own, so the hook writes the original's attributes as a sidecar beside the
-copy and names it in the copy's metadata, and intake reads them back by the same
-rules. The attributes are carried unchanged: they are producer-supplied
-identifiers, not document content, so the anonymizer does not redact them.
+copy and names it in the copy's metadata. When a sidecar cannot be used (the
+copy's key is not printable ASCII, or the sidecar cannot be written), it puts
+them in the copy's inline metadata instead, if the set fits there by the rules
+the SDK uses, except that a value with leading, trailing or repeated whitespace is
+inlined with it collapsed rather than losing the set (the Redaction Report shows
+**Carried, trimmed**). Intake reads them back by the same rules. The attributes are carried without redaction: they are
+producer-supplied identifiers, not document content, so the anonymizer does not
+redact them. Carrying them is best-effort: a set that does not fit inline
+metadata is lost when a sidecar cannot be used. The copy then processes without
+attributes, and the anonymizer's
+Redaction Report shows **Dropped** in its **Attributes** column for that
+document.
 
 ## Looking documents up by attribute
 

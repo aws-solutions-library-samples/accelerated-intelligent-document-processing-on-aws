@@ -339,7 +339,7 @@ class TestBuildFromLocalCode:
         assert "Build complete" not in out
         # Actionable: how to produce the variant, and how to deploy it once made.
         assert (
-            "idp-cli publish --source-dir /src/project --region us-west-2 --govcloud"
+            "idp-cli publish --region us-west-2 --source-dir /src/project --govcloud"
             in out
         )
         assert "--template-file /src/project/.aws-sam/idp-govcloud.yaml" in out

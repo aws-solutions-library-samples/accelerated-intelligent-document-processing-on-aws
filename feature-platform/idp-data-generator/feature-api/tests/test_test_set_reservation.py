@@ -90,6 +90,8 @@ def api(aws, monkeypatch):
     mod._QUEUE_URL = sqs.create_queue(QueueName=_QUEUE_NAME)["QueueUrl"]
     mod._sqs = sqs
     mod._dynamodb = boto3.resource("dynamodb", region_name=_REGION)
+    # The Author posting here has no UsersTable row, so is unrestricted.
+    monkeypatch.setattr(mod, "_caller_allowed_versions", lambda claims: None)
     return mod
 
 
@@ -387,6 +389,10 @@ class TestTheProcessorReleasesAnUnusedClaim:
             def get_raw_configuration(self, _kind, _version):
                 return raw_config
 
+            def profile_write_check(self, _profile, _scope):
+                # A new profile the unrestricted Author may create.
+                return cm.ProfileWriteCheck(None, exists=False)
+
         schema = {"$id": "W2", "type": "object", "properties": {"a": {}}}
         monkeypatch.setattr(cm, "ConfigurationManager", _Config)
         monkeypatch.setattr(
@@ -490,6 +496,61 @@ class TestTheProcessorReleasesAnUnusedClaim:
         assert saves == []
         assert _row(aws, "w2-synthetic")["status"] == "GENERATING"
 
+    def test_a_hook_only_refusal_fails_once_and_releases_the_claim(
+        self, api, processor, aws, monkeypatch
+    ):
+        """A save refused because the class would break a hook-only profile (#2611)
+        cannot succeed on redelivery either: the job fails with the refusal, SQS is
+        not asked to retry, and the new set is released rather than left GENERATING."""
+        import idp_common.config.configuration_manager as cm
+
+        claimed = self._claim(api)
+        real_merge = processor.bootstrap_mod.merge_class_into_version
+        invocations = self._real_job(processor, monkeypatch)
+        monkeypatch.setattr(
+            processor.bootstrap_mod, "merge_class_into_version", real_merge
+        )
+        failed = []
+        monkeypatch.setattr(
+            processor,
+            "_status",
+            lambda job_id, status, **k: (
+                failed.append(k) if status == "FAILED" else None
+            ),
+        )
+        refusal = (
+            "Configuration profile 'new' was not saved: This profile is hook-only ..."
+        )
+
+        class _HookOnlyConfig:
+            def profile_write_check(self, _profile, _scope):
+                # The writer may write it, so the refusal under test is
+                # the one the write itself makes.
+                return cm.ProfileWriteCheck(None, exists=True)
+
+            def get_raw_configuration(self, _kind, _version):
+                return None
+
+            def list_config_versions(self, raise_errors=False):
+                return []
+
+            def save_raw_configuration(self, *args, **kwargs):
+                raise cm.ConfigurationValidationError(refusal)
+
+        monkeypatch.setattr(cm, "ConfigurationManager", _HookOnlyConfig)
+        job = {
+            **claimed,
+            "preauthoredSchema": {"$id": "W2", "type": "object", "properties": {}},
+            "targetVersion": "new",
+        }
+
+        out = processor.handler(_record(job), None)
+
+        assert out == {"batchItemFailures": []}
+        assert invocations == []
+        assert failed == [{"error": refusal}]
+        assert _row(aws, "w2-synthetic")["status"] == "FAILED"
+
     def test_a_refused_target_profile_fails_once_and_releases_the_claim(
         self, api, processor, aws, monkeypatch
     ):
@@ -505,6 +566,11 @@ class TestTheProcessorReleasesAnUnusedClaim:
         saves = []
 
         class _ManagedConfig:
+            def profile_write_check(self, _profile, _scope):
+                # The writer may write it, so the refusal under test is
+                # the one the write itself makes.
+                return cm.ProfileWriteCheck(None, exists=True)
+
             def get_raw_configuration(self, _kind, _version):
                 return {"classes": []}
 

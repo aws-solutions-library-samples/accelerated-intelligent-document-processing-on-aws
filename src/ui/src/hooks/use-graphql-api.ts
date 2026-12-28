@@ -21,7 +21,7 @@ import { DOCUMENT_LIST_SHARDS_PER_DAY, LATEST_PERIODS } from '../components/docu
 import { Document } from '../types/documents';
 import { describeApiError, isNetworkError } from './utils/graphql-error';
 
-// Under the HTTP API transport there are no GraphQL subscriptions; the document
+// Under the REST API transport there are no GraphQL subscriptions; the document
 // list is kept fresh by polling instead. AppSync deployments keep using
 // subscriptions (real-time) unchanged.
 const DOCUMENT_LIST_POLL_INTERVAL_MS = 5000;

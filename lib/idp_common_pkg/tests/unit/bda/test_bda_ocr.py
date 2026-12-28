@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 
 """
-Unit tests for BDA-as-OCR conversion (idp_common.bda.bda_ocr).
+Unit tests for BDA-as-OCR conversion (idp_common.ocr.bda_ocr).
 """
 
 # ruff: noqa: E402, I001
@@ -13,7 +13,7 @@ import pytest
 
 from unittest.mock import MagicMock
 
-from idp_common.bda.bda_ocr import (
+from idp_common.ocr.bda_ocr import (
     OCR_PROJECT_NAME_SUFFIX,
     _map_point,
     _normalize_corners,

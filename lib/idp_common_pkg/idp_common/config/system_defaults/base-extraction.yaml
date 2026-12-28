@@ -36,6 +36,11 @@ extraction:
     max_concurrent_batches: 10            # >1 enables sharding (upper bound on parallelism & shard count)
     shard_token_budget: 0                 # 0 = auto-size from model context window (minus context_buffer)
     max_pages_per_shard: 5                # page ceiling/shard (timeout-critical; fixed, not model-derived)
+    single_agent_token_limit: 12000       # a section with at most this many OCR tokens goes to one agent (0 = off; see #2873)
+    single_agent_page_limit: 30           # ...and at most this many pages (0 = no page ceiling)
+    correction_pass:
+      enabled: false                      # opt-in (#2876): one more agent corrects a sharded section's merged result
+      model_id: ""                        # empty = the extraction model
     table_parsing:
       enabled: true                         # Enable deterministic table parser tool
       max_empty_line_gap: 3                 # Tolerate page breaks and OCR noise
@@ -62,6 +67,16 @@ extraction:
     # an error. Keep true in production; set false only to measure how often
     # forcing is actually honored.
     fallback_to_prompt: true
+  # Constrain the reply with Bedrock structured outputs instead (#1785): the class
+  # schema goes on the request as a JSON Schema and constrained decoding
+  # guarantees the reply matches it. Claude models only, and schemas within its
+  # limits. OFF by default: it constrains the SHAPE, not the values, and on long
+  # invoices it lost line items unless the list's description asked for every row.
+  # Where it applies it replaces the forced tool; where it cannot apply the section
+  # runs as it would with this off, and the reason is recorded in the section's
+  # metadata.structured_output.
+  structured_output:
+    enabled: false
   # Detect a section that holds SEVERAL records of the same class when the
   # model returned only one of them (GitHub #753 / #565). One extra integer is
   # requested in the same inference and stripped from the result; when the answer
@@ -110,8 +125,10 @@ extraction:
     #     sections, where you want a warning on every affected section.
     #
     # Detection NEVER changes the extracted data or a class's schema flags.
-    # Covers Simple extraction (prompt and forced-tool paths) and the unsharded
-    # Advanced (agentic) call; sharded agentic sections are not probed (#772).
+    # Covers Simple extraction (prompt and forced-tool paths) and Advanced
+    # (agentic) extraction. On a sharded section each shard counts its own pages
+    # and the section reports the largest count as a lower bound ("at least N",
+    # #772).
     enabled: false
     # The question put to the model, as the description of the auxiliary count
     # property. {DOCUMENT_CLASS} is substituted with the section's class.

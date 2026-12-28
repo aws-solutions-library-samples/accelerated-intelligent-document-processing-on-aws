@@ -6,6 +6,7 @@ tests can monkeypatch. Importing it has no side effects — all AWS/subprocess
 work lives inside functions guarded by `if __name__ == "__main__"`.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -43,23 +44,61 @@ if _IDP_COMMON_DIR.is_dir() and str(_IDP_COMMON_DIR) not in sys.path:
 #: tests inherit them too, and a test calling main() would then act as the weekly
 #: run it is sitting in: on the eu-central-1 schedule, `IDP_TEST_REGION` made six
 #: tests fail and the run never reached its deploy. A test that needs one sets it.
+#:
+#: Every variable named `IDP_*` is cleared by prefix (CI_RUN_SELECTOR_PREFIXES),
+#: not only the names listed here. A schedule's variables live in the GitLab
+#: project's settings, outside this tree, and a list could only ever name the
+#: ones some rule in .gitlab-ci.yml happens to read: the weekly Terraform VPC
+#: schedule's `IDP_TERRAFORM_VPC` is read by no `rules:` expression (only by the
+#: drivers and inline job script), so it was missing from the list and failed the
+#: tests that read it in that schedule's first run. The list still names each
+#: selector a CI rule reads, which test_ci_run_selectors.py requires, and is the
+#: only route for one outside the prefix. test_ci_run_selectors.py derives the
+#: `$CI_PIPELINE_SOURCE == "schedule" && $IDP_...` rule variables from the file
+#: and fails on one neither the prefix nor the list covers.
 CI_RUN_SELECTORS = (
     "CI_PIPELINE_SOURCE",
     "IDP_TEST_REGION",
     "IDP_RUN_PROBES",
     "IDP_IAC",
     "IDP_RUN_TERRAFORM_MIGRATION",
+    "IDP_RUN_TERRAFORM_UPGRADE",
+    "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION",
+    "IDP_RUN_CFN_UPGRADE",
+    "IDP_RUN_LOAD_PROBE",
+    "IDP_EDGE_SWEEP",
+    "IDP_TERRAFORM_VPC",
 )
+
+#: Every environment variable whose name starts with one of these is cleared
+#: before each test. `IDP_` is this project's namespace for every setting the
+#: drivers and the product read, so no test here may depend on one it did not set.
+CI_RUN_SELECTOR_PREFIXES = ("IDP_",)
+
+
+def inherited_run_selectors(environ):
+    """The names in ``environ`` the autouse fixture below clears."""
+    return sorted(
+        name
+        for name in environ
+        if name in CI_RUN_SELECTORS or name.startswith(CI_RUN_SELECTOR_PREFIXES)
+    )
 
 
 @pytest.fixture(autouse=True)
 def _no_inherited_run_selectors(monkeypatch):
-    for name in CI_RUN_SELECTORS:
+    for name in inherited_run_selectors(os.environ):
         monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
-def cbd():
+def real_stack_delete_confirmation():
+    """Request this to let `cbd`'s cleanup_stack read the stack's status for real
+    (through whatever boto3 client the test installs) instead of the stub below."""
+
+
+@pytest.fixture
+def cbd(request, monkeypatch):
     """Import (and reset per-test global state on) the harness module."""
     import codebuild_deployment as module
 
@@ -68,6 +107,19 @@ def cbd():
     module.ABORT_TESTS.clear()
     if hasattr(module._thread_local, "never_abort"):
         del module._thread_local.never_abort
+    # cleanup_stack reads the stack's status back after its delete and polls a
+    # stack still deleting for up to STACK_DELETE_CONFIRM_SECONDS (#2753). A test
+    # that reaches it without installing a CloudFormation client would, with
+    # credentials in the environment, poll a real account for that long; so the
+    # stack reads as deleted unless the test asks for the real read.
+    if "real_stack_delete_confirmation" not in request.fixturenames:
+        monkeypatch.setattr(
+            module,
+            "_confirm_stack_deleted",
+            lambda stack_name: module.teardown_sweeps.StackDeleteOutcome(
+                stack_name, "DELETE_COMPLETE"
+            ),
+        )
     yield module
     module.ABORT_TESTS.clear()
     if hasattr(module._thread_local, "never_abort"):
@@ -106,7 +158,9 @@ def _assert_first_party_provenance(packages):
             for package in packages:
                 assert_resolves_in(package, __file__)
         finally:
-            _sys.path.pop(0)
+            # By value: assert_resolves_in puts this checkout's roots first on
+            # sys.path, so position 0 is no longer the entry added above.
+            _sys.path.remove(str(gate.parent))
         return
 
 

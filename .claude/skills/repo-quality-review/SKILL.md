@@ -129,7 +129,7 @@ ASSESSED with the reason**, never dropped.
 
 | # | Dimension | Evidence to gather, and where |
 |---|---|---|
-| 1 | **Architecture & design** | Resource count per stack vs the 500-resource CloudFormation limit (measurement A) — `template.yaml` is the one to watch. Nested-stack boundaries in `nested/` and `patterns/unified/`; whether `nested/api-resolvers/` is still cohesive or a dumping ground. Coupling: which Lambdas import `idp_common` vs vendor a copy (`**/vendored/`, `**/vendor/`). Whether the unified `use_bda` flag genuinely unified the two modes or just co-located them (`patterns/unified/statemachine/workflow.asl.json` — the BDA branch, the pipeline branch, the shared tail) |
+| 1 | **Architecture & design** | Resource count per stack vs the 500-resource CloudFormation limit (measurement A) — `template.yaml` is the one to watch. Nested-stack boundaries in `nested/` and `patterns/unified/`; whether `nested/api-resolvers/` is still cohesive or a dumping ground. Coupling: which Lambdas import `idp_common` vs vendor a copy (`**/vendored/`, `**/vendor/`). Whether the unified `use_aws_blueprints` flag genuinely unified the two modes or just co-located them (`patterns/unified/statemachine/workflow.asl.json` — the BDA branch, the pipeline branch, the shared tail) |
 | 2 | **Security** | IAM wildcard census (measurement E) and whether each `Resource: "*"` carries a `reason:` in cfn-nag/checkov metadata. Authorization decision points: `lib/idp_common_pkg/idp_common/config_scope.py` is the canonical fail-closed contract — find every caller and check each honours it. `scripts/tests/test_iam_privilege_escalation.py` and `scripts/tests/test_config_revision_read_grants.py` are the existing structural gates; read what they *don't* cover. Log redaction (Class 2 worked example). SRT suppressions in `scripts/srt/issues.json` and dep-audit triage in `scripts/security/dep_audit_allowlist.json` — each needs a specific justification, not a bulk waiver |
 | 3 | **Test strategy & coverage** | Registered vs quarantined test roots (measurement C) and what each quarantine reason costs. Which suites CI actually runs vs which only `make test` runs (measurement G) — a suite outside both `test-cicd` and `test-packages-cicd` runs on no PR. Structural gates in `scripts/tests/` are this repo's strongest asset; inventory them and note which enumerate from the source and which carry a hardcoded list (Class 2). `docs/testing.md` is the published per-method map; check it against reality |
 | 4 | **Observability** | Alarm inventory and action wiring (measurement D) — an alarm whose topic has no subscriber is decoration. Lambda-to-LogGroup ratio per template (measurement D2) and whether the gaps are the deliberate custom-resource-only ones `scripts/tests/test_lambda_log_groups.py` enforces. Metric namespace consistency (`scripts/tests/test_metric_namespace_alignment.py`). X-Ray annotation correctness (Class 2 worked example). Whether a failure that matters is *visible*: dead-letter queues with no alarm, `logger.error` on a fail-open path with no metric |
@@ -396,10 +396,11 @@ done | sort -k1 -r
 
 Last measured: `template.yaml` 58 functions / 56 log groups;
 `nested/api-resolvers/` 31 / 33; `feature-platform/main-stack-extensions/` 9 / 6;
-`nested/bedrockkb/` **5 functions / 0 log groups**. The bedrockkb gap is
-*deliberate* — those are custom-resource-only Lambdas that keep Lambda's
-auto-created group, and `scripts/tests/test_lambda_log_groups.py` asserts exactly
-that. Do not report it. It is in the known-non-defects list for that reason.
+`nested/bedrockkb/` 5 functions / 0 log groups. Those figures predate #2626, which
+gave every `nested/bedrockkb` handler and every feature-platform install hook a log
+group of its own, so re-measure rather than comparing against them. A function with
+no log group in any stack of the main deployment is now a finding:
+`scripts/tests/test_lambda_log_groups.py` exempts none there.
 
 Across all 30 templates there are **158** `AWS::Logs::LogGroup` resources, of which
 **84** declare no `LogGroupName` and so take CloudFormation's generated
@@ -459,9 +460,11 @@ Two things a line grep is *not* wrong about, so do not repeat them as criticisms
 matches `!If`-wrapped statements perfectly well, because it reads lines and does not
 care that the statement is a branch of a condition rather than a member of the
 `Statement` list — all six such statements here have plain scalar lines and all six
-match. And only one template in the tree contains a `ZipFile:` block at all, with no
-wildcard line inside it, so embedded Lambda source is a hazard in principle and not a
-present source of error.
+match. And only one template in the tree embeds Lambda source in a `ZipFile:` block,
+with no wildcard line inside it; every image-owning stack's `ImageBootstrapFunction`
+has a `ZipFile:` too, but in the source template it holds only the
+`<IMAGE_BOOTSTRAP_CODE_TOKEN>` the publish replaces. So embedded Lambda source is a
+hazard in principle and not a present source of error.
 
 ```bash
 python3 - <<'PY'
@@ -1122,7 +1125,6 @@ the pass in the date column and then withdrawn after investigation.
 |---|---|---|
 | 2026-09 | Byte-identical vendored module copies under `src/lambda/chat_stream_processor/vendored/` | A deliberate SAM packaging workaround: the two Lambdas cannot share a directory at build time. It is **guarded** — a vendored-in-sync test fails if the copy drifts from the original — and the sync is asserted in CI. Copying without a guard would be a Class 2 finding; this one has the guard |
 | 2026-09 | `reportUnsupportedDunderAll` warnings against `lib/idp_common_pkg/idp_common/__init__.py` | The module is a deliberate **PEP 562 lazy loader** (`__getattr__`), which is the documented pattern for keeping Lambda package size down — `__all__` names attributes that exist only on access. The warning is the type checker not modelling the pattern, not a defect |
-| 2026-09 | `nested/bedrockkb/` declaring 5 Lambda functions and 0 `AWS::Logs::LogGroup` resources | Deliberate: those are custom-resource-only Lambdas that run during a stack operation and keep Lambda's auto-created log group, an accepted retention cost. `scripts/tests/test_lambda_log_groups.py` asserts exactly this shape |
 | 2026-09 | `last_exception` in `lib/idp_common_pkg/idp_common/bedrock/client.py` looks like a swallowed error | It is dead but harmless, and it is a **Python semantics trap a fresh reviewer will re-derive from scratch** — which is why it is here rather than left to be rediscovered. The three sites (`:1554`, `:2058`, `:2603`) are *function parameters*, not local variables, on the recursive retry helpers `_invoke_with_retry`, `_generate_embedding_with_retry` and `_invoke_lambda_hook_with_retry`; each is threaded down the recursion at the `last_exception=e` call sites and **never loaded** (verified by AST: zero `Name`-in-`Load` occurrences). Nothing is swallowed because every exhaustion path ends in a **bare `raise`** (`:1706` and `:1792` in the first helper, `:2165`, `:2746` and `:2768`), which re-raises the exception currently being handled in that frame — i.e. the most recent attempt's — which is what the parameter was presumably meant to supply. Dead code worth deleting; not an error-handling defect |
 | 2026-09 | "108 of 109 log groups are encrypted", i.e. one unencrypted log group | The **figure** is withdrawn as a conflation of two different statistics over the same population, and it carries a **scope trap** worth recording: 106 of 109 declare `KmsKeyId` and 108 of 109 take `RetentionInDays` from a parameter, and the denominator 109 only reproduces if you restrict to `template.yaml` (56), `patterns/unified/template.yaml` (20) and `nested/api-resolvers/template.yaml` (33). Against `scripts/discover_templates.sh cfn`'s **30** templates it is **158** log groups, 131 with `KmsKeyId` and 145 parameterised — so quoting "109" without naming the three-template scope is not reproducible. ⚠️ **Only the statistic is withdrawn, not the gap.** `HttpApiDispatcherLogGroup` (`nested/api-resolvers/template.yaml:2876`) is the sole exception on retention (hardcoded `30`) and one of *three* on encryption, and unlike the other two (`StacknameCheckFunctionLogGroup`, `ReadPreviousIDPPatternFunctionLogGroup`, which each carry a `cfn_nag` W84 suppression and a `checkov:skip` with a reason) it carries no suppression, comment or test saying the deviation is deliberate. That is a live finding, addressed by PR **#973** |
 | 2026-09 | `TEMPLATES` in `scripts/tests/test_lambda_log_groups.py:113` and `CMK_TEMPLATES` in `scripts/tests/test_log_group_encryption.py:143` are hardcoded template inventories with no cross-check | Both files **do** enumerate from the tree — each through one `scripts/tests/repo_files.py` `tracked_paths` call, at `:792` and `:514` — and both carry universe-closure tests, so a template added to the repo and not to the list fails rather than being silently uncovered. The lists are a second filter on an already-derived set, not the record of what should be there. They were reported because the Class 2 inventory search's `WALKS` pattern did not know about `tracked_paths`, which is the repo's third content-discovery helper after `discover_templates.sh` and `run_all_tests.py`; the pattern now names it. If you see either of these come back `ONLY RECORD` again, the regex has gone stale, not the tests |

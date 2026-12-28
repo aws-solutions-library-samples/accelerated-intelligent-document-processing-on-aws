@@ -5,23 +5,26 @@
  * Calls the HOST's API directly from the feature UI through the host's
  * REST-backed, GraphQL-shaped client (`window.IdpFeatureHost.generateClient`).
  *
- * AppSync was removed from the accelerator — the host UI now POSTs operations
- * to a REST dispatcher (`/op/<field>`). The host exposes its shim client as a
- * window global (see src/ui/src/components/feature-page/feature-host-globals.ts)
- * so features use the SAME transport, carrying the user's Cognito token and
- * group memberships. (Calling `aws-amplify/api`'s generateClient().graphql()
- * here instead throws "No GraphQL endpoint configured in Amplify.configure()".)
+ * The host UI sends each operation as a `POST /op/<field>` to the host's API
+ * Gateway REST API, where a dispatcher Lambda routes it by field name. The
+ * client keeps the `graphql({ query, variables })` call shape, and the host
+ * exposes it as a window global (see
+ * src/ui/src/components/feature-page/feature-host-globals.ts) so features use
+ * the same transport, carrying the user's Cognito token and group memberships.
+ * (Calling `aws-amplify/api`'s generateClient().graphql() here instead throws
+ * "No GraphQL endpoint configured in Amplify.configure()", because the host
+ * configures no GraphQL endpoint in Amplify.)
  *
  * We use this for the Rules Discovery flow, which is built entirely on host
  * mutations/queries (uploadDiscoveryDocument, listDiscoveryJobs,
  * getConfigVersion). The feature contributes the UI; the host owns the
  * discovery pipeline and the config it writes to.
  *
- * NOTE on auth: uploadDiscoveryDocument is restricted to the Admin/Author
- * Cognito groups (enforced server-side in the host's resolvers). A
- * Reviewer-role user will get an authorization error — the RulesDiscoveryView
- * surfaces that as a friendly "needs Admin or Author" message rather than a
- * raw GraphQL error.
+ * NOTE on auth: listDiscoveryJobs and uploadDiscoveryDocument are restricted
+ * to the Admin/Author Cognito groups (enforced server-side by the host), so the
+ * Rules Discovery tab is shown to those groups only (discoveryAccess.ts). If a
+ * call is refused anyway, the RulesDiscoveryView surfaces that as a friendly
+ * "needs Admin or Author" message rather than the host API's raw error text.
  */
 
 // Minimal structural type for the bits of the host client we use.
@@ -85,8 +88,9 @@ const UPLOAD_DISCOVERY_DOCUMENT = /* GraphQL */ `
 // NOTE: select only fields that exist on DiscoveryJobListItem in the host
 // schema. There is NO `discoveryType` field on that type — rules jobs are
 // distinguished by `jobType == 'rules'` (the host's discovery_upload_resolver
-// sets jobType='rules' for discoveryType='rules'). Selecting a non-existent
-// field makes AppSync reject the whole query with a validation error.
+// sets jobType='rules' for discoveryType='rules'). The REST transport returns
+// the resolver's whole result regardless of the selection set, so the list
+// below documents what this view reads rather than restricting the response.
 const LIST_DISCOVERY_JOBS = /* GraphQL */ `
   query ListDiscoveryJobs {
     listDiscoveryJobs {
@@ -111,6 +115,7 @@ const GET_CONFIG_VERSION = /* GraphQL */ `
       success
       Custom
       Default
+      error { message }
     }
   }
 `;
@@ -138,10 +143,12 @@ type GraphQLResult<T> = { data?: T; errors?: Array<{ message: string }> };
 /**
  * Turn anything thrown by `client.graphql(...)` into a readable message.
  *
- * Amplify does NOT reject with an `Error` — it rejects with a plain object
- * `{ data, errors: [{ message }] }`. A naive `String(e)` on that yields the
- * useless `[object Object]`. Call this in every catch so the UI shows the
- * real GraphQL error text instead.
+ * The host's REST client does NOT reject with an `Error` on a network failure
+ * or a non-2xx response — it rejects with a plain object
+ * `{ errors: [{ message, errorType }] }`. A naive `String(e)` on that yields
+ * the useless `[object Object]`. Call this in every catch so the UI shows the
+ * host API's error text instead. (`unwrap` and `getClient` throw real
+ * `Error`s, which pass through unchanged.)
  */
 export function graphqlErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -233,10 +240,34 @@ export interface PolicyClass {
 }
 
 /**
+ * Parse one of getConfigVersion's `Custom` / `Default` values into an object.
+ * Over the host's REST dispatcher these arrive as JSON objects (the resolver
+ * returns dicts and nothing re-encodes them); a JSON string is accepted too,
+ * because that is the declared AWSJSON shape. Anything else throws, so a bad
+ * read is reported rather than shown as "no policy classes".
+ */
+function parseConfigValue(value: unknown, label: string): Record<string, unknown> {
+  if (value === undefined || value === null || value === '') return {};
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      throw new Error(`${label} is not valid JSON`);
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label} is not a configuration object`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
  * Read the config version the discovery job wrote into and pull out the
  * `policy_classes`. Each class carries `x-aws-idp-policy-type` plus a
- * `rule_properties` map (ruleName -> { description }). The configuration
- * resolver returns Custom/Default as JSON-encoded strings.
+ * `rule_properties` map (ruleName -> { description }). `Custom` holds the
+ * version's own overrides and `Default` the stack baseline, so the version's
+ * `policy_classes` win when it has them. A refusal (`success: false`) throws.
  */
 export async function getPolicyClasses(versionName: string): Promise<PolicyClass[]> {
   const result = await getClient().graphql({
@@ -244,16 +275,21 @@ export async function getPolicyClasses(versionName: string): Promise<PolicyClass
     variables: { versionName },
   });
   const data = unwrap<{
-    getConfigVersion?: { success: boolean; Custom?: string; Default?: string };
+    getConfigVersion?: {
+      success: boolean;
+      Custom?: unknown;
+      Default?: unknown;
+      error?: { message?: string };
+    };
   }>(result);
-  const raw = data.getConfigVersion?.Custom || data.getConfigVersion?.Default;
-  if (!raw) return [];
-  let config: Record<string, unknown>;
-  try {
-    config = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return [];
+  const r = data.getConfigVersion;
+  if (!r?.success) {
+    throw new Error(r?.error?.message || `Could not read ${versionName}`);
   }
+  const custom = parseConfigValue(r.Custom, `${versionName}: Custom`);
+  const config = Array.isArray(custom.policy_classes)
+    ? custom
+    : parseConfigValue(r.Default, `${versionName}: Default`);
   const policyClasses = config.policy_classes;
   if (!Array.isArray(policyClasses)) return [];
   return policyClasses.map((pc) => {

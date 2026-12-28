@@ -175,6 +175,18 @@ def _queue_url_from_arn(arn: str) -> Optional[str]:
     return f"{endpoint}/{account}/{name}"
 
 
+def _caller_writer() -> dict:
+    """The signed-in user's authority to write a profile, carried on the job.
+
+    The generator's processor applies the host's profile-write rule with it to the
+    profile it writes, which for a job is known only once its schema is authored.
+    Raises PermissionError when no caller is recorded or their scope cannot be read.
+    """
+    from idp_common.agents.common import caller_context
+
+    return caller_context.profile_writer()
+
+
 def _enqueue_generation(queue_url: str, message: dict) -> None:
     import boto3
 
@@ -305,15 +317,25 @@ def create_config_version_impl(schema_text: str, version_name: str = "") -> str:
     try:
         schema = json.loads(schema_text)
     except json.JSONDecodeError:
-        return json.dumps({"error": "schema_text is not valid JSON"})
+        return json.dumps(
+            {
+                "activated": False,
+                "refused": False,
+                "error": "schema_text is not valid JSON",
+            }
+        )
 
     version = version_name or bootstrap_mod._default_version_name(schema)
     config_manager = ConfigurationManager()
+    from idp_common.config.configuration_manager import ConfigurationValidationError
+
     try:
         bootstrap_mod.merge_class_into_version(
             schema, version, config_manager=config_manager
         )
-    except bootstrap_mod.ProtectedProfileError as e:
+    except (bootstrap_mod.ProtectedProfileError, ConfigurationValidationError) as e:
+        # A refused save (a stack-managed profile, or a hook-only profile the
+        # class would break, #2611) is written for the user: pass it on.
         return json.dumps(
             {
                 "config_version": version,
@@ -348,7 +370,9 @@ def activate_config_version_impl(version_name: str) -> str:
     from idp_common.synthesis import bootstrap as bootstrap_mod
 
     if not version_name:
-        return json.dumps({"activated": False, "error": "version_name is required"})
+        return json.dumps(
+            {"activated": False, "refused": False, "error": "version_name is required"}
+        )
     config_manager = ConfigurationManager()
     try:
         bootstrap_mod.refuse_protected_profile(
@@ -382,7 +406,14 @@ def activate_config_version_impl(version_name: str) -> str:
         return json.dumps({"config_version": version_name, "activated": True})
     except Exception as e:
         logger.error(f"Error activating config version '{version_name}': {e}")
-        return json.dumps({"activated": False, "error": str(e)})
+        return json.dumps(
+            {
+                "config_version": version_name,
+                "activated": False,
+                "refused": False,
+                "error": str(e),
+            }
+        )
 
 
 def set_processing_options_impl(
@@ -479,14 +510,22 @@ def request_document_generation_impl(
             {"enqueued": False, "reason": f"The schema cannot be generated from: {e}"}
         )
 
+    from idp_common.config import profile_writer
     from idp_common.config.configuration_manager import ConfigurationManager
     from idp_common.synthesis import bootstrap as bootstrap_mod
 
     try:
+        writer = _caller_writer()
+        config_manager = ConfigurationManager()
         bootstrap_mod.refuse_protected_profile(
-            config_version, config_manager=ConfigurationManager()
+            config_version, config_manager=config_manager
         )
-    except bootstrap_mod.ProtectedProfileError as e:
+        refusal = profile_writer.write_refusal(
+            config_version, writer, config_manager=config_manager
+        )
+        if refusal:
+            raise profile_writer.ProfileWriteRefused(refusal)
+    except (bootstrap_mod.ProtectedProfileError, PermissionError) as e:
         return json.dumps({"enqueued": False, "refused": True, "reason": str(e)})
     except Exception:
         logger.error(f"Could not check profile '{config_version}'", exc_info=True)
@@ -509,6 +548,7 @@ def request_document_generation_impl(
         "scenario": scenario or "",
         "generateDocs": True,
         "preauthoredSchema": schema,
+        "writer": writer,
     }
     _enqueue_generation(queue_url, message)
     return json.dumps(
@@ -601,6 +641,18 @@ def generate_from_existing_config_impl(
             }
         )
 
+    from idp_common.config import profile_writer
+
+    # Checked before the profile is read, so a profile outside the caller's scope
+    # is refused the same way whether or not it exists.
+    try:
+        writer = _caller_writer()
+        refusal = profile_writer.read_refusal(version_name, writer)
+    except PermissionError as e:
+        refusal = str(e)
+    if refusal:
+        return json.dumps({"enqueued": False, "refused": True, "reason": refusal})
+
     config_manager = ConfigurationManager()
     raw = config_manager.get_raw_configuration("Config", version_name)
     if not raw:
@@ -642,6 +694,7 @@ def generate_from_existing_config_impl(
         "augment": augment,
         "scenario": scenario or "",
         "generateDocs": True,
+        "writer": writer,
     }
     _enqueue_generation(queue_url, message)
     return json.dumps(
@@ -808,8 +861,10 @@ def set_processing_options(
             it as it is.
         long_tables: True when a document can hold a long list of rows (more than
             about a page of line items, transactions or log entries): extraction
-            then uses the advanced engine, which keeps every row but is slower and
-            costs more per document. False for short documents. Omit to leave it.
+            then uses the advanced engine, which kept every row in the long-table
+            benchmarks and, with the Sonnet 4.6 control model, was cheaper from
+            about 100 rows; it is slower and costs more on short documents. False
+            for short documents. Omit to leave it.
     """
     return set_processing_options_impl(
         version_name, documents_per_file, summaries, long_tables
@@ -836,7 +891,9 @@ def request_document_generation(
         config_version: The config version the schema is written into and the
             test set is attached to. Pass one saved in this conversation.
             'default' and stack-managed profiles are refused before anything
-            is queued: the result then has "refused": true and a "reason".
+            is queued, and so is a profile the user may not write (one outside
+            their configuration scope, or a new one their scope does not let
+            them create): the result then has "refused": true and a "reason".
             For a class already in another profile, use
             generate_from_existing_config instead.
         doc_count: Number of documents to generate.
@@ -897,6 +954,8 @@ def generate_from_existing_config(
 
     Args:
         version_name: The existing config version to read the class schema from.
+            A profile outside the user's configuration scope is refused before
+            anything is read: the result then has "refused": true and a "reason".
         class_name: The document class within that version to generate.
         doc_count: Number of documents to generate.
         threshold: Quality threshold (1-10).

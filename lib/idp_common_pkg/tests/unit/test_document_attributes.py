@@ -11,6 +11,7 @@ lower-cases user-metadata names the way S3 does, which is the behaviour the
 inline route's name mapping depends on.
 """
 
+import hashlib
 import json
 import logging
 import math
@@ -414,6 +415,12 @@ def test_sidecar_keys_are_recognised():
         ({"amount": 3}, True),  # non-strings cannot go inline
         ({"name": "Zoë"}, True),  # non-ASCII cannot go inline
         ({f"k{i:02d}": "x" * 100 for i in range(30)}, True),  # over S3's 2 KB
+        # A header's surrounding whitespace is stripped in transit, and SigV4
+        # signs it collapsed, so a padded value cannot go inline.
+        ({"account_id": " ACME-0042 "}, True),
+        ({"note": "trailing "}, True),
+        ({"note": "two  spaces"}, True),
+        ({"note": "one space"}, False),
     ],
 )
 def test_encoded_upload_round_trips_through_intake(attrs, expect_sidecar):
@@ -431,6 +438,30 @@ def test_encoded_upload_round_trips_through_intake(attrs, expect_sidecar):
     assert doc.attributes == attrs
     assert doc.config_version == "v1"
     assert doc.processing_issues == []
+
+
+@pytest.mark.unit
+@mock_aws
+def test_a_padded_value_round_trips_when_the_transport_trims_headers():
+    """moto keeps a header's whitespace, so the test above would pass with a padded
+    value inline. A real receiver strips it; this models that on the inline
+    names, so the value survives only if it travelled in the sidecar."""
+    s3 = _s3()
+    key = "in/padded.pdf"
+    attrs = {"account_id": "  ACME-0042 ", "region": "eu"}
+    metadata, body = da.encode_for_upload(attrs, {"config-version": "v1"})
+    metadata = {
+        name: (" ".join(v.split()) if name.startswith(da.METADATA_PREFIX) else v)
+        for name, v in metadata.items()
+    }
+    if body is not None:
+        s3.put_object(Bucket=BUCKET, Key=key + da.SIDECAR_SUFFIX, Body=body)
+        metadata[da.SIDECAR_URI_METADATA_KEY] = (
+            f"s3://{BUCKET}/{key}{da.SIDECAR_SUFFIX}"
+        )
+    s3.put_object(Bucket=BUCKET, Key=key, Body=b"%PDF", Metadata=metadata)
+    doc = Document.from_s3_event(_event(key), "out")
+    assert doc.attributes == attrs
 
 
 # --------------------------------------------------------------------------- #
@@ -871,3 +902,53 @@ def test_the_documents_own_sidecar_is_read():
     )
     assert intake.attributes == {"account_id": "mine"}
     assert da.sidecar_key_for("in/doc.pdf") == "in/doc.pdf" + da.SIDECAR_SUFFIX
+
+
+_OWN_SIDECAR_URI = f"s3://{BUCKET}/in/doc.pdf" + da.SIDECAR_SUFFIX
+_SIGNED_BODY = b'{"account_id": "mine"}'
+
+
+def _read_signed(body, digest):
+    metadata = {da.SIDECAR_URI_METADATA_KEY: _OWN_SIDECAR_URI}
+    if digest is not None:
+        metadata[da.SIDECAR_SHA256_METADATA_KEY] = digest
+    return da.read_object_attributes(
+        metadata, BUCKET, _RecordingS3(body), document_key="in/doc.pdf"
+    )
+
+
+@pytest.mark.unit
+def test_a_sidecar_that_no_longer_matches_its_upload_is_dropped():
+    """The upload was signed with one sidecar's hash and the object at that key
+    now holds another (a later mint for the same key wrote it): the sidecar is
+    dropped, with one drop entry, rather than taken as this upload's."""
+    intake = _read_signed(
+        b'{"account_id": "someone-else"}', da.sidecar_sha256(_SIGNED_BODY)
+    )
+    assert intake.attributes == {}
+    ((what, reason),) = intake.dropped
+    assert what == "(sidecar)"
+    assert "does not match" in reason
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "digest",
+    [
+        hashlib.sha256(_SIGNED_BODY).hexdigest(),
+        hashlib.sha256(_SIGNED_BODY).hexdigest().upper(),
+    ],
+    ids=["lower", "upper"],
+)
+def test_a_sidecar_matching_its_upload_is_read(digest):
+    intake = _read_signed(_SIGNED_BODY, digest)
+    assert intake.attributes == {"account_id": "mine"}
+    assert intake.dropped == []
+
+
+@pytest.mark.unit
+def test_a_sidecar_with_no_signed_hash_is_read_as_before():
+    """The SDK and the PII anonymizer write sidecars without the hash."""
+    intake = _read_signed(_SIGNED_BODY, None)
+    assert intake.attributes == {"account_id": "mine"}
+    assert intake.dropped == []

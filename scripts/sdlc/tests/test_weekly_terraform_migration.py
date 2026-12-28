@@ -285,6 +285,7 @@ def _deploy_role_statements():
     subs = {
         "AWS::Partition": "aws",
         "AWS::AccountId": "123456789012",
+        "AWS::Region": "us-east-1",
         "ManagedStackNamePrefix": cbd.MANAGED_STACK_NAME_PREFIX,
         "AWS::StackName": "idp-1111-235959-iam",
     }
@@ -775,6 +776,8 @@ def test_the_age_gate_outlasts_the_drivers_longest_phase():
 
 def test_main_hands_the_migration_runs_to_the_stack_sweep(monkeypatch):
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     seen = {}
     for sweep in cbd.STARTUP_SWEEPS:

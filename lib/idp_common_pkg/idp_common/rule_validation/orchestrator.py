@@ -6,6 +6,7 @@ Rule validation summarization service extracted from existing service.py.
 Contains only existing summarization methods, no new functionality.
 """
 
+import functools
 import json
 import logging
 import numbers
@@ -505,6 +506,7 @@ class RuleValidationOrchestratorService:
                         top_p=summary_config.top_p,
                         top_k=summary_config.top_k,
                         max_tokens=summary_config.max_tokens,
+                        model_lambda_hook_arn=summary_config.model_lambda_hook_arn,
                     )
                     tasks.append(task)
                     task_metadata.append(
@@ -567,6 +569,7 @@ class RuleValidationOrchestratorService:
         top_p: float = 0.01,
         top_k: float = 20.0,
         max_tokens: int = 4096,
+        model_lambda_hook_arn: Optional[str] = None,
     ) -> Optional[dict]:
         """
         Summarize a single rule with semaphore control.
@@ -584,6 +587,7 @@ class RuleValidationOrchestratorService:
                 top_k=top_k,
                 max_tokens=max_tokens,
                 context="RuleValidation",
+                model_lambda_hook_arn=model_lambda_hook_arn,
             )
 
             # Parse response
@@ -630,6 +634,7 @@ class RuleValidationOrchestratorService:
         top_p: float = 0.1,
         max_tokens: Optional[int] = None,
         context: str = "RuleValidation",
+        model_lambda_hook_arn: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Async wrapper for bedrock.invoke_model with metering tracking.
@@ -640,18 +645,24 @@ class RuleValidationOrchestratorService:
 
         loop = asyncio.get_event_loop()
 
+        # ``model_lambda_hook_arn`` is used by the client only when ``model_id`` is
+        # ``LambdaHook``; it is a keyword because it follows ``service_tier`` in
+        # the client's signature.
         response = await loop.run_in_executor(
             None,
-            bedrock.invoke_model,
-            model_id,
-            system_prompt,
-            [{"text": content}],
-            temperature,
-            top_k,
-            top_p,
-            max_tokens,
-            None,
-            context,
+            functools.partial(
+                bedrock.invoke_model,
+                model_id,
+                system_prompt,
+                [{"text": content}],
+                temperature,
+                top_k,
+                top_p,
+                max_tokens,
+                None,
+                context,
+                model_lambda_hook_arn=model_lambda_hook_arn,
+            ),
         )
 
         # Track metering (following extraction/rule validation service pattern)
@@ -937,6 +948,7 @@ class RuleValidationOrchestratorService:
                 top_k=cv_config.top_k,
                 max_tokens=cv_config.max_tokens,
                 context="Z3ValueExtraction",
+                model_lambda_hook_arn=cv_config.model_lambda_hook_arn,
             )
 
         response_text = bedrock.extract_text_from_response(response)
@@ -954,9 +966,12 @@ class RuleValidationOrchestratorService:
             response_dict = json.loads(response_text)
             return response_dict.get("values", {})
         except json.JSONDecodeError:
+            # The response restates values from the document: DEBUG only.
             logger.error(
-                f"Failed to parse Z3 value extraction response: {response_text[:200]}"
+                f"Failed to parse the Z3 value extraction response as JSON "
+                f"({len(response_text)} characters)"
             )
+            logger.debug(f"Unparsed Z3 value extraction response: {response_text}")
             return {}
 
     def _run_z3_validation(
@@ -1109,7 +1124,12 @@ class RuleValidationOrchestratorService:
             extracted_values = await self._extract_z3_values_from_facts(
                 rule_json_data, all_facts, rule_description
             )
+            # The values come from the document: INFO names the parameters only.
             logger.info(
+                f"Z3 rule_id='{rule_id}': LLM extracted values for "
+                f"{sorted(extracted_values)}"
+            )
+            logger.debug(
                 f"Z3 rule_id='{rule_id}': LLM extracted values: {extracted_values}"
             )
 

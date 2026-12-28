@@ -13,9 +13,10 @@ import re
 import sys
 import types
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
+from tests.unit._handler_loading import modules_stubbed
 
 from idp_common.agents.common.chat_text import PANEL_CONTEXT_PATTERN, visible_chat_text
 
@@ -84,7 +85,7 @@ def _load_processor(relative: str):
         module = stubs.setdefault(name, types.ModuleType(name))
         setattr(module, attr, MagicMock())
     path = _repo_root() / relative
-    with patch.dict(sys.modules, stubs):
+    with modules_stubbed(stubs):
         spec = importlib.util.spec_from_file_location(
             f"panel_context_{path.stem}", path
         )

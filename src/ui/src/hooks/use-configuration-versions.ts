@@ -1,7 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useContext } from 'react';
+import { createIntl, defineMessages, IntlContext, type IntlShape } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import {
@@ -12,11 +13,30 @@ import {
 } from '../graphql/generated';
 import useConfiguration from './use-configuration';
 import useUserRole from './use-user-role';
+import { publishConfigVersions } from './use-active-profile-hook-only';
 import { scopeAllows } from '../utils/config-scope';
 import type { ConfigVersion } from '../components/test-studio/utils/configVersionUtils';
 
 const client = generateClient();
 const logger = new ConsoleLogger('useConfigurationVersions');
+
+const messages = defineMessages<{ activeProfile: { readonly name: string } }>({
+  activeProfile: {
+    id: 'common.configProfileOptions.active',
+    defaultMessage: '{name} (Active)',
+    description:
+      'An entry of a configuration profile list (Upload Documents, the Reprocess and Skip All Reviews by profile dialogs and others): the active profile, the one newly uploaded documents use. {name} is the profile name, shown as it is.',
+  },
+});
+
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+/**
+ * The label of the active profile in a profile list, in the UI's language. Without an
+ * `IntlProvider` (a bare hook test) it is the English.
+ */
+export const activeProfileLabel = (intl: IntlShape | null, name: string): string =>
+  (intl ?? englishIntl).formatMessage(messages.activeProfile, { name });
 
 interface VersionOption {
   label: string;
@@ -33,16 +53,19 @@ interface UseConfigurationVersionsReturn {
   fetchVersions: () => Promise<ConfigVersion[] | null>;
   fetchVersion: (versionName: string) => Promise<{ schema: unknown; default: unknown; custom: unknown }>;
   setActiveVersion: (versionName: string) => Promise<Record<string, unknown>>;
+  /** `warnings`: what the saved profile will not do, although the save was accepted. */
   saveAsNewVersion: (
     configuration: Record<string, unknown>,
     versionName: string,
     description: string,
-  ) => Promise<{ success: boolean; error?: string }>;
+  ) => Promise<{ success: boolean; error?: string; warnings?: string[] }>;
   getVersionOptions: () => VersionOption[];
   deleteVersion: (versionName: string, skipRefresh?: boolean) => Promise<Record<string, unknown>>;
 }
 
 const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
+  // The UI language when there is a provider; a bare hook test gets the English labels.
+  const intl = useContext(IntlContext) as IntlShape | null;
   const [allVersions, setAllVersions] = useState<ConfigVersion[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -90,6 +113,8 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
         fetchedVersions.map((v) => ({ name: v.versionName, description: v.description, created: v.created, isActive: v.isActive })),
       );
       setAllVersions(fetchedVersions);
+      // The app's one answer to "is the active profile hook-only?" follows every read.
+      publishConfigVersions(fetchedVersions);
       return fetchedVersions;
     } catch (err: unknown) {
       logger.error('Error fetching configuration profiles:', err);
@@ -158,7 +183,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
     configuration: Record<string, unknown>,
     versionName: string,
     description: string,
-  ): Promise<{ success: boolean; error?: string }> => {
+  ): Promise<{ success: boolean; error?: string; warnings?: string[] }> => {
     try {
       // Check if version name is "default"
       if (versionName === 'default') {
@@ -197,17 +222,28 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
         saveAsVersion: true,
       };
 
-      // Use the same format as regular updateConfiguration calls with saveAsVersion flag
-      const success = await updateConfiguration(versionName, configWithFlag, description);
+      // Use the same format as regular updateConfiguration calls with saveAsVersion flag.
+      // The reason a save fails (a validation refusal, for example) and the
+      // warnings of one that succeeds are returned to the caller to show (#2365).
+      const reported: { error?: string; warnings?: string[] } = {};
+      const success = await updateConfiguration(versionName, configWithFlag, description, {
+        onError: (message) => {
+          reported.error = message;
+        },
+        onWarnings: (warnings) => {
+          reported.warnings = warnings;
+        },
+      });
 
+      // Every caller has its own message for a failure that gives no reason.
       if (!success) {
-        throw new Error('Failed to save as new version');
+        return { success: false, error: reported.error };
       }
 
       // Refresh versions list after saving new version
       await fetchVersions();
 
-      return { success: true };
+      return { success: true, warnings: reported.warnings };
     } catch (err) {
       logger.error('Error saving as new version for', versionName, ':', err);
       throw err;
@@ -250,6 +286,8 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
   // Sorted alphanumerically by version name (numeric-aware, so "v2" sorts
   // before "v10") to give the picklists a stable, predictable order.
   const getVersionOptions = (): VersionOption[] => {
+    const name = (version: ConfigVersion): string =>
+      version.isActive ? activeProfileLabel(intl, version.versionName) : version.versionName;
     return [...versions]
       .sort((a, b) => a.versionName.localeCompare(b.versionName, undefined, { numeric: true, sensitivity: 'base' }))
       .map((version) => {
@@ -257,9 +295,7 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
           version.description && version.description.length > 50 ? `${version.description.substring(0, 50)}...` : version.description;
 
         return {
-          label: version.isActive
-            ? `${version.versionName} (Active)${truncatedDescription ? ` - ${truncatedDescription}` : ''}`
-            : `${version.versionName}${truncatedDescription ? ` - ${truncatedDescription}` : ''}`,
+          label: `${name(version)}${truncatedDescription ? ` - ${truncatedDescription}` : ''}`,
           value: version.versionName,
         };
       });

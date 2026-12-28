@@ -40,8 +40,10 @@ load, and never describe a capability the stack does not have deployed.
 5. **Prepare fixtures and rehearse unrecorded.** Processing takes minutes; the demo
    should open on a finished state, and every click should already have landed
    once before the recorder is running.
-6. **Record**, one `mark --say` per chapter.
-7. **Render, watch the pacing and click tables, re-take if needed.**
+6. **Record a beat at a time**: set the screen and highlight the part the line is
+   about while paused, then `mark --say`, then `resume` (see Recording).
+7. **Render, check a still from every beat and the click table, re-take if
+   needed.**
 8. **Hand over**: the mp4, the docs entry draft, and the saved storyboard.
 
 Only steps 3 and 4 block on the user. Everything else runs to completion.
@@ -225,7 +227,7 @@ session directory, the video included, or attach any of it to a PR**, and do not
 paste `render`'s click table or warnings into anything you share. The one
 exception is the finished `demo.mp4` the user chooses to publish: the user, not
 you, drags it into a GitHub comment box to get its asset URL for
-`docs/demo-videos.md` (step 5 under After stop), and nothing else from the session
+`docs/demo-videos.md` (step 6 under After stop), and nothing else from the session
 goes with it.
 
 ---
@@ -238,15 +240,18 @@ goes with it.
     --title "Editing test sets in place" --subtitle "Version 0.6.9" \
     --url-contains cloudfront \
     --say "<the hook — one or two sentences>"
+./scripts/ux_recorder.py pause
 
-# before EACH chapter:
-./scripts/ux_recorder.py mark "<chapter label>" --say "<chapters[].say>"
-#   ... then the MCP clicks / fills for that chapter
-
-./scripts/ux_recorder.py pause      # around any wait you could not pre-empt
+# for EACH beat (see below), while paused:
+#   1. MCP clicks, fills and scrolls that put the screen in its state
+#   2. evaluate_script: await window.__hl({...}) around what the line is about
+./scripts/ux_recorder.py mark "<beat label>" --say "<one or two sentences>"
 ./scripts/ux_recorder.py resume
+sleep <the line's length plus about a second>
+./scripts/ux_recorder.py pause
 
-./scripts/ux_recorder.py stop --say "<the closing line: the takeaway and where to read more>"
+./scripts/ux_recorder.py resume
+./scripts/ux_recorder.py stop --say "<the closing line: the takeaway and the page to see>"
 ```
 
 `--kind demo` is what makes this a demo: no persona on the title card, the
@@ -254,15 +259,85 @@ goes with it.
 card read from `demo.md`, and `demo.mp4` / `demo.srt` as the outputs. The session
 directory is `scratch/ux-recordings/demo-<title>-<timestamp>/`.
 
-`mark` goes **before** the action: the renderer holds the frame until the narrator
-has started, then the click lands. Use the MCP `click` for anything the viewer
-should see happen — a programmatic `element.click()` from `evaluate_script` fires
-no mousedown, so the cursor overlay draws nothing and Cloudscape popovers ignore
-it. Scrolling a wide table with `scrollTo({behavior: 'smooth'})` from a script is
-fine and reads well on camera. Keep the pace of a person watching, not of the
-model driving — one idea per chapter, five to eight chapters, and `take_snapshot`
-(not screenshots) between actions so nothing flashes on screen that the viewer
-should not see.
+### Record a beat at a time, with the screen set before the line starts
+
+Every browser action takes the MCP tools a few seconds, so a narration line started
+before the action plays over the previous screen: the viewer hears about the
+Blueprint service while still looking at the toggle above it. So each chapter is
+recorded as **beats**, one idea and one highlight each, and every beat is set up
+while the recorder is paused. In order:
+
+1. **Pause**, then make the screen what the line describes: navigate, open the
+   menu or dropdown, scroll, wait for loading to finish. A full reload removes the
+   two page scripts below; install them again before going on.
+2. **Highlight** the element the line is about (next section), and check the call
+   returned `inView: true`.
+3. **`mark` while still paused**, then **`resume`**. This order is load-bearing:
+   `resume` captures the current screen as a new frame, and a frame belongs to the
+   segment of the last mark before it. Resuming first gives that frame — the new
+   screen — to the previous beat, and the renderer pads a segment with its last
+   frame, so the previous line plays over the next beat's screen. Measured: with
+   `mark` before `resume` the new screen appears within 0.2 s of its beat starting.
+4. **Hold** for the length of the line plus about a second (a sentence is roughly
+   2.5 words a second at the `95%` rate `render` uses), then **pause** again.
+
+Within one beat the screen does not change, so the picture and the voice cannot
+drift. A dropdown or menu that the line is about is opened during set-up and is
+already open when the line starts; the viewer sees the result of the click rather
+than the click. That is the trade for alignment, and it is the right one: a voice
+describing a screen the viewer cannot see yet is what makes a demo hard to follow.
+
+Use the MCP `click` for set-up clicks — a programmatic `element.click()` from
+`evaluate_script` fires no mousedown, so Cloudscape popovers and dropdowns ignore
+it. `take_snapshot` to a file between actions finds the next uid without putting a
+screenshot in the transcript. A chapter in the storyboard is usually two to four
+beats, and the storyboard lists them in its `do` steps.
+
+### Highlight what each line is about
+
+Every beat highlights the part of the screen its line refers to: the field, the
+table rows, the menu item, the cell. A viewer looking at a full page cannot tell
+which of forty controls "this setting" is. `scripts/demo_overlay/highlight.js` draws
+an orange box, and optionally an arrow, that follows the element as the page
+scrolls. Install it with `evaluate_script` (`sourcePath` set to that file) after
+every full page load, then call it per beat:
+
+```javascript
+// a form field: label, help text and control
+async () => await window.__hl({text: 'Blueprint service', exact: true,
+                               closest: '.compact-form-field', arrow: 'left'})
+// a field with its dropdown open: include the list, or the box cuts across the options
+async () => await window.__hl({text: 'Blueprint service', exact: true,
+                               closest: '.compact-form-field', withListbox: true,
+                               arrow: 'left', noScroll: true})
+// two table rows boxed together
+async () => await window.__hl({selector: 'tr', text: 'Avg Cost/Page',
+                               also: [{selector: 'tr', text: 'Total Cost'}],
+                               pad: 4, arrow: 'left'})
+```
+
+The file's header lists every option. Rules that came from watching recordings:
+
+- **The box covers the whole thing the line names.** For a field, the field and
+  not only its label; for an open picklist, every option (`withListbox`); for a
+  set of rows, all of them (`also`). A box that cuts through the item being
+  discussed reads as pointing at something else.
+- **It is on screen in full.** By default `__hl` scrolls an element that is not
+  fully in the viewport to the middle of it. A result with `inView: false` means
+  the viewer would be told about something they cannot see; fix the scroll before
+  the `mark`.
+- **One box per beat.** `__hl` clears the previous box unless `keep: true`. Keep
+  is for a second box that belongs to the same line, such as a value and its
+  location on the page image.
+- **Take a screenshot of a new kind of highlight once while paused** before relying
+  on it. A box is a DOM overlay, so nothing in the snapshot tells you it landed in
+  the right place.
+
+`scripts/demo_overlay/redact.js` is the other page script: it replaces every email
+address the page shows with `user@example.com` and the account id inside an ARN
+with `111122223333`, display-only, and keeps doing so as the page re-renders.
+Install it after every full page load too, and check a screenshot before resuming.
+It does not make other content safe to show; the Privacy section still applies.
 
 **Clicks are drawn where they landed.** `status` counts clicks that hit nothing
 interactive; `render` prints the click table. In a demo, a click on the wrong
@@ -273,7 +348,7 @@ minutes) rather than ship a ring drawn on the page header.
 
 The opening line is the hook: what the viewer will be able to do after watching.
 Each chapter says the *why* before the *what*. The closing line states the
-takeaway and names the doc to read. No stack names, ids, emails, selectors or the
+takeaway and names the doc to see. No stack names, ids, emails, selectors or the
 word "click". No findings and no hedging — a demo shows what the product does; if
 something needs a caveat, it goes in `not_shown` and the docs entry, not the voice
 track.
@@ -302,6 +377,26 @@ Read each `say` line aloud before recording. Rewrite it if a full stop could
 replace the "and" or the comma without changing the meaning, or if you would have
 to take a breath and add words to say it naturally.
 
+### Write for the voice, not the page
+
+The narration is spoken by Polly, which reads the text as written. Some words come
+out wrong:
+
+- **"Read" before a noun is read as "red"** ("Read more on the Textract Insights
+  page"). Use "See" in the closing line: "See the Amazon Textract Insights page of
+  the documentation."
+- **A name spoken as letters: separate them with spaces, not hyphens.** Measured
+  with the generative `Ruth` voice at the render's `95%` rate: "Real K-I-E" puts a
+  pause of 0.15 to 0.22 s before each letter, which sounds halting, while "Real K I E"
+  says the letters in one run with no internal pause. The caption shows the text as
+  written, so write the spaced form in both.
+- **Figures read as numbers.** "0.806" is said as "zero point eight oh six"; round
+  ("about four cents a page") when the exact digits do not matter.
+
+When a word is new or unusual, synthesize the line alone before recording and
+listen to it, or ask the user to; a mispronounced product name is a re-render, not
+a re-record (edit `narration.md`, and only that line is re-synthesised).
+
 ---
 
 ## After stop
@@ -318,7 +413,14 @@ to take a breath and add words to say it naturally.
    line means less speed-up), then re-run the dry run.
 4. `AWS_PROFILE=default ./scripts/ux_recorder.py render --voice Ruth`, then watch
    the mp4 length against the target and check the click table.
-5. Write `<session>/docs-entry.md` — a ready-to-paste section for
+5. **Check every beat in the video, not only the length.** Take one still about
+   1.5 s after each chapter time in `demo.md` (`ffmpeg -ss <t> -i demo.mp4
+   -frames:v 1`), tile them, and look: each still must show its own beat's screen
+   with its box in place. A still showing the next beat's screen means a `mark`
+   came after its `resume`; a still with no box means the highlight was drawn
+   after the `mark`. Either is a re-take of that recording's order, since the
+   footage itself cannot be fixed by editing narration.
+6. Write `<session>/docs-entry.md` — a ready-to-paste section for
    `docs/demo-videos.md` in the shape that page already uses:
 
    ```markdown
@@ -335,7 +437,7 @@ to take a breath and add words to say it naturally.
    Say which category heading of `docs/demo-videos.md` it belongs under. The
    upload itself is manual: GitHub only mints asset URLs from a comment box, so the
    skill drafts the entry and the user attaches the file.
-6. Update the storyboard's `last_recorded` with the date and the version shown in
+7. Update the storyboard's `last_recorded` with the date and the version shown in
    the navigation.
 
 ---
@@ -367,6 +469,10 @@ Repeat the privacy caveat if the recording shows anything beyond shipped samples
   qualify.
 - **Don't show what is not deployed.** Blocked is a valid result; invented is not.
 - **Don't commit anything under `scratch/`**, and leave uploading the mp4 to the
-  user (step 5 under After stop).
+  user (step 6 under After stop).
 - **Don't hide, minimize or resize the recorded tab** while recording, and don't
   record with DevTools or a bearer token in frame.
+- **Don't start a line before its screen is ready.** Set up and highlight while
+  paused, `mark`, then `resume`; never `mark` and then act.
+- **Don't leave a beat unhighlighted**, or highlight only part of what the line
+  names.
