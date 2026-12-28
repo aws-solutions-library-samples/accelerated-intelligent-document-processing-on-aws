@@ -76,8 +76,8 @@ from typing import Any, Dict, Optional, Tuple
 import boto3
 from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import ClientError
-from cognito_groups import groups_from_claim
 
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config import profile_writer
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
@@ -164,9 +164,9 @@ _TEST_STUDIO_GROUPS = ("Admin", "Author", "Annotator")
 def _caller_groups(event: Dict[str, Any]) -> list:
     """Cognito groups from the HTTP API JWT authorizer claims.
 
-    Read with ``cognito_groups.groups_from_claim``, a byte-identical copy of the
-    host's parser (this function carries no ``idp_common``), so the bracketed
-    form and a malformed claim read exactly as they do on the host.
+    Read with the host's parser, ``idp_common.cognito_groups.groups_from_claim``,
+    so the bracketed form and a malformed claim read exactly as they do on the
+    host.
     """
     claims = (
         event.get("requestContext", {})
@@ -327,8 +327,9 @@ def _profile_write_refusal(profile: str, writer: Dict[str, Any]) -> Optional[str
         return None
     from idp_common.config.configuration_manager import ConfigurationManager
 
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
     return profile_writer.write_refusal(
-        profile, writer, config_manager=ConfigurationManager()
+        profile, writer, config_manager=ConfigurationManager(region=region)
     )
 
 

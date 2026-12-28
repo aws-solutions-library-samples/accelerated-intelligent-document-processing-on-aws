@@ -143,7 +143,7 @@ def scoped(aws, monkeypatch):
     mod.TENANT_GRANT_SOURCE_PARAMETER = ""
     mod._host_mode_cache.clear()
     profiles = _Profiles(existing={"claims-a", "exact-one", "other"})
-    monkeypatch.setattr(cm, "ConfigurationManager", lambda: profiles)
+    monkeypatch.setattr(cm, "ConfigurationManager", lambda **_: profiles)
     return mod
 
 
@@ -291,7 +291,7 @@ class TestTheProcessor:
     def _run(processor, monkeypatch, job, profiles):
         import idp_common.config.configuration_manager as cm
 
-        monkeypatch.setattr(cm, "ConfigurationManager", lambda: profiles)
+        monkeypatch.setattr(cm, "ConfigurationManager", lambda **_: profiles)
         monkeypatch.setattr(
             processor.bootstrap_mod,
             "resolve_schema",
