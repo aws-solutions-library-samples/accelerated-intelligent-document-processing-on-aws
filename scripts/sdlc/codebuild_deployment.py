@@ -518,8 +518,9 @@ STARTUP_SWEEPS = (
         fails_run=True,
         why=(
             "Fatal. The ceiling is five VPCs per region and this sweep is the "
-            "only thing that removes the `<run stack>-apigw-vpc` stacks a failed "
-            "run's VPC test leaves behind, so an inert sweep walks the account into a "
+            "only thing that removes the historical `<run stack>-apigw-vpc` "
+            "stacks left by the older harness that stood up a VPC per run, so "
+            "an inert sweep walks the account into a "
             "bound that fails every VPC-requiring deploy — and VPC teardown has "
             "its own orphaned-ENI mode, so what it leaves gets harder to remove "
             "the longer it sits. The limit is stated in this reaper's own stuck- "
@@ -10763,10 +10764,9 @@ def _report_age_unestablishable(names, consequence):
         )
 
 
-# Only reap *-apigw-vpc stacks older than this. A manual/local PRIVATE-VPC
-# test can legitimately be running concurrently with a CI job; a young stack
-# may be that in-flight test, so the age gate prevents this reaper from
-# deleting a VPC that is still in use. Historical leaks are always far older.
+# Only reap <run stack>-apigw-vpc stacks older than this, so a run still
+# tearing its VPC stack down is never raced. Historical leaks are always far
+# older.
 APIGW_VPC_STALE_AGE_SECONDS = 2 * 3600
 
 
@@ -10780,9 +10780,9 @@ def cleanup_stale_apigw_test_vpcs():
     is not one this harness created and is left for whoever deployed it.
     Left unchecked these hold VPCs until the account hits its quota.
 
-    Age-gated (APIGW_VPC_STALE_AGE_SECONDS): a manual VPC test could be running
-    concurrently, so only stacks older than the threshold are deleted — never a
-    possibly-in-flight one. The gate fails CLOSED and its skip is reported in
+    Age-gated (APIGW_VPC_STALE_AGE_SECONDS): only stacks older than the
+    threshold are deleted, so a run still tearing its VPC stack down is never
+    raced. The gate fails CLOSED and its skip is reported in
     its own counter: a stack whose `CreationTime` the listing did not carry has
     an age that cannot be established, which is not the same claim as being old
     enough to delete (#1445).
@@ -10842,7 +10842,7 @@ def cleanup_stale_apigw_test_vpcs():
                     skipped_young += 1
                     print(
                         f"[{name}] skipping — only {age / 60:.0f}m old "
-                        f"(may be an in-flight manual VPC test)"
+                        f"(its run may still be tearing it down)"
                     )
     except Exception as e:  # noqa: BLE001
         return _sweep_finding(

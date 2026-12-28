@@ -3828,11 +3828,12 @@ anyway. Those gates keep an item the listing did not date and name it, on a
 line of their own, as one whose age could not be established, so a resource of
 that stack is counted on the long-lived line rather than named on that one.
 
-The BDA, IAM-role and IAM-policy reapers do not consult the set at all. Each
-deletes only names that carry a run prefix whose run has no surviving stack,
-and `scripts/sdlc/tests/test_startup_sweep_outcomes.py` computes for every
-member that no name opening with it carries one, and measures on each of the
-three reapers that none of those names is reaped with no run live. Those names
+The BDA, Textract Insights, IAM-role, IAM-policy, KMS-key and apigw test-VPC
+reapers do not consult the set at all. Each deletes only names that carry a
+run prefix, the first five only when that run has no surviving stack, and
+`scripts/sdlc/tests/test_startup_sweep_outcomes.py` computes for every member
+that no name opening with it carries one, and measures on each of those
+reapers that none of those names is reaped with no run live. Those names
 include the stack's BDA-as-OCR project, `idp-ux-nightly_OCR_StdOutput`, its
 pre-stack's service role and, where the stack deploys a bastion host, that
 host's role, `idp-ux-nightlyBastionHost-Role`, whose name has no separator at
