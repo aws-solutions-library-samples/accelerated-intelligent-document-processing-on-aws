@@ -580,6 +580,12 @@ const apiErrorCodeMessages = defineMessages<Record<string, { readonly detail: st
     description:
       "Error text the server sent as the code LIVE_ITEM followed by a detail, shown in the message for a failed call. The code means the step of the case already has an item in review. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
   },
+  MALWARE_GATE: {
+    id: 'common.apiError.code.malwareGate',
+    defaultMessage: 'MALWARE_GATE: {detail}',
+    description:
+      "Error text the server sent as the code MALWARE_GATE followed by a detail, shown in the message for a failed call, such as Process Changes. The code means the malware scan holds the document or refused it (its status could not be read, its file is still being scanned, it was aborted before the scan's verdict, or the scan refused it), so it cannot be processed again. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
   NOT_ASSIGNED: {
     id: 'common.apiError.code.notAssigned',
     defaultMessage: 'NOT_ASSIGNED: {detail}',
@@ -694,6 +700,12 @@ const apiErrorCodeMessages = defineMessages<Record<string, { readonly detail: st
     description:
       "Error text the server sent as the code REVIEW_UNAVAILABLE followed by a detail, shown in the message for a failed call. The code means the stack has no review queues. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
   },
+  RUN_IN_PROGRESS: {
+    id: 'common.apiError.code.runInProgress',
+    defaultMessage: 'RUN_IN_PROGRESS: {detail}',
+    description:
+      "Error text the server sent as the code RUN_IN_PROGRESS followed by a detail, shown in the message for a failed call, such as Process Changes. The code means the document is being processed, so a new run waits until that run finishes or is aborted. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is.",
+  },
   STALE_ANSWERS: {
     id: 'common.apiError.code.staleAnswers',
     defaultMessage: 'STALE_ANSWERS: {detail}',
@@ -723,8 +735,11 @@ const apiErrorCodeMessages = defineMessages<Record<string, { readonly detail: st
 /** The server's generic text for an unexpected error, which carries the id its log lines are found by. */
 const INTERNAL_ERROR_TEXT = /^An unexpected server error occurred\. Request ID: (.+)$/;
 
-/** A line of server text that starts with a code: `CODE: detail`. */
-const CODED_LINE = /^([A-Z][A-Z_]+): (.*)$/;
+/**
+ * A line of server text that starts with a code: `CODE: detail`. scripts/tests/test_server_error_code_labels.py
+ * reads this pattern and fails when it would not read a code the backend can send, such as one with a digit.
+ */
+const CODED_LINE = /^([A-Z][A-Z0-9_]+): (.*)$/;
 
 const serverErrorMessages = defineMessages<{ internal: { readonly requestId: string } }>({
   internal: {

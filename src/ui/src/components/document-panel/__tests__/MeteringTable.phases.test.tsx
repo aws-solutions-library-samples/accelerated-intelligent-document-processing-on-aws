@@ -78,7 +78,7 @@ describe('the Estimated Cost phases', () => {
     expect(text).not.toContain('OCR Subtotal');
   });
 
-  it('labels every phase the backend meters, including the seven that had no message', async () => {
+  it('labels every phase the backend meters, including the eight that had no message', async () => {
     const phases = [
       'Evaluation',
       'ExtractionEscalation',
@@ -87,6 +87,7 @@ describe('the Estimated Cost phases', () => {
       'Routing',
       'ApplyReviewChanges',
       'PolicyClassification',
+      'Z3ValueExtraction',
     ];
     const metering = Object.fromEntries(phases.map((p) => [`${p}/bedrock/m`, { outputTokens: 10 }]));
     const fr = Object.fromEntries(
