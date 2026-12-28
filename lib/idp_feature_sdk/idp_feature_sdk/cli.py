@@ -1976,7 +1976,8 @@ def init_cmd(
 
     Copies the template into <PROJECT_DIR> and substitutes the placeholder
     featureId / displayName / version literals throughout (feature.yaml,
-    template.yaml, package.json, entry.tsx, App.tsx, handler.py, README.md).
+    template.yaml, package.json, App.tsx, handler.py, README.md). The UI's
+    entry.tsx reads them from feature.yaml at build time.
     Skips node_modules/, dist/, __pycache__/. Refuses to overwrite an
     existing directory.
     """
