@@ -22223,6 +22223,10 @@
     "defaultMessage": "Usage Breakdown Comparison",
     "description": "Heading of the table on the page comparing test runs that compares how much of each service and unit the runs used."
   },
+  "testStudio.configVersion.notAvailable": {
+    "defaultMessage": "N/A",
+    "description": "Shown in place of a configuration profile name (in Test Studio, the document list and panel, and Discovery) when the document, run or job records none. Not applicable; keep it as short."
+  },
   "testStudio.createTestSetWizard.generateWritersOnly": {
     "defaultMessage": "Generating synthetic documents is available to Admins and Authors.",
     "description": "Note under the source choices of the create-test-set wizard, shown when the Test Set Generator is installed but the user is not an Admin or Author, so the generate choice is not offered."

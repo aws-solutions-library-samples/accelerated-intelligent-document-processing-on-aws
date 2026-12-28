@@ -23,7 +23,7 @@
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
     "files": 109,
-    "findings": 2828
+    "findings": 2826
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -33,7 +33,8 @@
     "2026-11-12: develop's Quick Start tour fix, merged while this PR was open, added one hardcoded string to src/ui/src/contexts/guidedTour.tsx (42 -> 43). Recorded at merge time rather than converted: the foundation PR converts no screens; the tour is converted with the app-shell conversion PR (#1770).",
     "Bringing develop into backlog/staging-ab: the MCP Configuration page (McpConfigurationLayout.tsx), its navigation entry (navigation.tsx, 2 strings) and one Agent Chat string (AgentChatLayout.tsx) were written on the staging branch before the string-debt ratchet reached it, so they predate the gate on that branch. Converting them to react-intl messages is follow-up work, not part of a merge.",
     "useSchemaValidation.ts: the class-shape messages (must be object, must be string, must have required property) were already shown to users untranslated, as Ajv's own English messages; they became literals when the check was rewritten as plain code so it runs under a CSP without unsafe-eval. Converting this file's messages to react-intl is separate work.",
-    "Quick Start's agent-only attachment note (sent inside a panel-context block the chat does not show) now has a refused variant; it stays English per src/ui/src/i18n/README.md"
+    "Quick Start's agent-only attachment note (sent inside a panel-context block the chat does not show) now has a refused variant; it stays English per src/ui/src/i18n/README.md",
+    "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts: a configuration profile as the Test Studio CSV and JSON downloads and the document list's Excel export write it (the profile with its revision, N/A when there is none, (deleted) when it is gone), English by design; the screens show it through formatConfigVersionLink's messages (#2267)"
   ],
   "stringDebt": {
     "src/ui/src/api/presign-batch.ts": 1,
@@ -51,7 +52,7 @@
     "src/ui/src/components/config-prefix-mappings/ConfigPrefixMappingsLayout.tsx": 83,
     "src/ui/src/components/config-prefix-mappings/TenantsSection.tsx": 60,
     "src/ui/src/components/config-prefix-mappings/tools-panel.tsx": 24,
-    "src/ui/src/components/configuration-layout/ConfigBuilder.tsx": 7,
+    "src/ui/src/components/configuration-layout/ConfigBuilder.tsx": 5,
     "src/ui/src/components/configuration-layout/ConfigurationComparison.tsx": 2,
     "src/ui/src/components/configuration-layout/ConfigurationLayout.tsx": 1,
     "src/ui/src/components/configuration-layout/PromptPreview.tsx": 12,
@@ -126,7 +127,7 @@
     "src/ui/src/components/test-studio/testSetVersionOptions.ts": 2,
     "src/ui/src/components/test-studio/tools-panel.tsx": 15,
     "src/ui/src/components/test-studio/useGenerateSyntheticForm.tsx": 67,
-    "src/ui/src/components/test-studio/utils/configVersionUtils.tsx": 1,
+    "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts": 1,
     "src/ui/src/components/upload-document/UploadDocumentPanel.tsx": 2,
     "src/ui/src/components/user-management/UserManagementLayout.tsx": 8,
     "src/ui/src/hooks/use-config-prefix-mappings.ts": 6,
