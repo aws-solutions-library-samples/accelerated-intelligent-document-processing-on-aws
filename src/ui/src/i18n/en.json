@@ -11619,9 +11619,17 @@
     "defaultMessage": "IN_SERVICE",
     "description": "Fine-tuning job status IN_SERVICE as stored, shown in a badge or status indicator. English shows the stored value; a translation may spell it out."
   },
+  "customModels.status.pending": {
+    "defaultMessage": "PENDING",
+    "description": "Fine-tuning job status PENDING as stored, shown in a badge or status indicator. English shows the stored value; a translation may spell it out."
+  },
   "customModels.status.stopped": {
     "defaultMessage": "STOPPED",
     "description": "Fine-tuning job status STOPPED as stored, shown in a badge or status indicator. English shows the stored value; a translation may spell it out."
+  },
+  "customModels.status.stopping": {
+    "defaultMessage": "STOPPING",
+    "description": "Fine-tuning job status STOPPING as stored, shown in a badge or status indicator. English shows the stored value; a translation may spell it out."
   },
   "customModels.status.training": {
     "defaultMessage": "TRAINING",

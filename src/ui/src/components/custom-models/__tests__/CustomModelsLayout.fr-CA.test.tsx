@@ -249,6 +249,16 @@ describe('the Status column', () => {
     renderWithIntl(<CustomModelsLayout />, FR_CA);
     expect(await screen.findByText('SOMETHING_NEW')).toBeInTheDocument();
   });
+
+  // The API's FinetuningJobStatus enum also sends PENDING (which the resolver reports for an empty, CREATING
+  // or unknown stored status) and STOPPING: both are catalog labels, not the stored value.
+  it.each(['PENDING', 'STOPPING'])('shows the API status %s as its catalog label in the Status column', async (status) => {
+    respond([job('a', 'job-a', status)]);
+    const { container } = renderWithIntl(<CustomModelsLayout />, FR_CA);
+    await screen.findByText('job-a');
+    expect(table().findRows()[0].getElement().textContent).toContain(`⟦${status}⟧`);
+    expect(textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'job-a'], attributes: ['aria-label'] })).toEqual([]);
+  });
 });
 
 describe('plurals on the Custom Models page', () => {

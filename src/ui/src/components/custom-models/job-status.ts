@@ -3,9 +3,11 @@
 import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 
 // One message per fine-tuning job status the pages know, whose English IS the stored value, so the
-// UI reads like the CLI and the SDK; a translation may spell it out. A status not listed here
-// (a newer server's) shows as stored.
+// UI reads like the CLI and the SDK; a translation may spell it out. They cover every value of the
+// API's FinetuningJobStatus enum (nested/api-resolvers/src/api/schema.graphql), PENDING and STOPPING
+// included, and the older stored values; a status not listed here (a newer server's) shows as stored.
 const statusMessages = defineMessages<{
+  PENDING: NoMessageValues;
   COMPLETED: NoMessageValues;
   IN_PROGRESS: NoMessageValues;
   TRAINING: NoMessageValues;
@@ -17,9 +19,16 @@ const statusMessages = defineMessages<{
   VALIDATING: NoMessageValues;
   FAILED: NoMessageValues;
   ERROR: NoMessageValues;
+  STOPPING: NoMessageValues;
   STOPPED: NoMessageValues;
   CANCELLED: NoMessageValues;
 }>({
+  PENDING: {
+    id: 'customModels.status.pending',
+    defaultMessage: 'PENDING',
+    description:
+      'Fine-tuning job status PENDING as stored, shown in a badge or status indicator. English shows the stored value; a translation may spell it out.',
+  },
   COMPLETED: {
     id: 'customModels.status.completed',
     defaultMessage: 'COMPLETED',
@@ -85,6 +94,12 @@ const statusMessages = defineMessages<{
     defaultMessage: 'ERROR',
     description:
       'Fine-tuning job status ERROR as stored, shown in a badge or status indicator. English shows the stored value; a translation may spell it out.',
+  },
+  STOPPING: {
+    id: 'customModels.status.stopping',
+    defaultMessage: 'STOPPING',
+    description:
+      'Fine-tuning job status STOPPING as stored, shown in a badge or status indicator. English shows the stored value; a translation may spell it out.',
   },
   STOPPED: {
     id: 'customModels.status.stopped',
