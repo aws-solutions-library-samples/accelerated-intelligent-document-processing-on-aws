@@ -1892,7 +1892,7 @@
     "sourceHash": "169ad8d891d26cfe"
   },
   "capacityPlanning.quota.notApplicable": {
-    "message": "S. O.",
+    "message": "S. O.",
     "sourceHash": "e2f79e5b60330bba"
   },
   "capacityPlanning.quota.ofCurrent": {
@@ -27296,7 +27296,7 @@
     "sourceHash": "fe45f3a1addc213e"
   },
   "userManagement.pageLoading": {
-    "message": "Chargement de la gestion des utilisateurs...",
+    "message": "Chargement de la gestion des utilisateurs…",
     "sourceHash": "7acdfe8478c8b5c1"
   },
   "userManagement.refresh": {
@@ -27424,7 +27424,7 @@
     "sourceHash": "bf1e104fb3c88c51"
   },
   "userManagement.table.loading": {
-    "message": "Chargement des utilisateurs...",
+    "message": "Chargement des utilisateurs…",
     "sourceHash": "904e120b676c8733"
   },
   "userManagement.table.noTenantBadge": {
