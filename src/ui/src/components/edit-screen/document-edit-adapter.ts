@@ -63,8 +63,11 @@ export interface DirectEditDocument {
 export interface DocumentEditModel {
   document: DirectEditDocument | null;
   loading: boolean;
-  /** Why the read failed: `'NOT_FOUND'`, the error's own text, or `'load-failed'` when it gave none. */
-  loadError: string | null;
+  /**
+   * Why the read failed: `'NOT_FOUND'`, the error thrown (the page words it, so a `UiError` or the
+   * server's coded text reads in the UI's language), or `'load-failed'` when what was thrown was not an Error.
+   */
+  loadError: Error | 'NOT_FOUND' | 'load-failed' | null;
   reload: () => Promise<void>;
   /** The same read as `reload`, for Refresh: a failed read throws (a missing document still shows as not found). */
   refresh: () => Promise<void>;
@@ -92,7 +95,7 @@ export const useDocumentEdit = (objectKey: string, seed?: { document: RawDocumen
   const [document, setDocument] = useState<DirectEditDocument | null>(() => (seed ? mapDocument(seed.document) : null));
   const [loading, setLoading] = useState(!seed);
   const seeded = useRef(!!seed);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<DocumentEditModel['loadError']>(null);
   // Each section's result as loaded or last saved: what an edit is compared with.
   const originals = useRef<Record<string, Record<string, unknown>>>({});
   // The sha256 of each section result's text as loaded or last saved, and of its baseline
@@ -117,7 +120,7 @@ export const useDocumentEdit = (objectKey: string, seed?: { document: RawDocumen
       } catch (err) {
         logger.error('getDocument failed', err);
         if (rethrow) throw err;
-        setLoadError(err instanceof Error ? err.message : 'load-failed');
+        setLoadError(err instanceof Error ? err : 'load-failed');
       } finally {
         setLoading(false);
       }
