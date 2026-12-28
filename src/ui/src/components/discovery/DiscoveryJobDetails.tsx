@@ -41,7 +41,8 @@ import { formatConfigVersionLink } from '../test-studio/utils/configVersionUtils
 import type { ConfigVersion } from '../test-studio/utils/configVersionUtils';
 import { useFormatters } from '../../i18n/format';
 import { FormattedMessage, defineMessages, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
-import { formatSaid, say, SaidError, saidOfError, type Said } from './localizedText';
+import { formatSaid, say, saidOfError, type Said } from './localizedText';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import { PIPELINE_STEP_KEYS, pipelineStepLabel } from './pipelineSteps';
 
 const client = generateClient();
@@ -509,7 +510,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
       }
     } catch (err: any) {
       console.error('Failed to load job:', err);
-      setError(say(messages.loadFailed, { message: err.message }));
+      setError(say(messages.loadFailed, { message: saidOfError(err) }));
     } finally {
       setLoading(false);
     }
@@ -602,7 +603,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
       default:
         return (
           <StatusIndicator type="in-progress">
-            {job.statusMessage ||
+            {(job.statusMessage && describeServerText(job.statusMessage, intl)) ||
               pipelineStepLabel(intl, job.currentStep) ||
               job.currentStep ||
               intl.formatMessage(messages.statusInProgress)}
@@ -629,11 +630,11 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
     try {
       const res = await client.graphql({ query: getConfigVersion, variables: { versionName: job.version } });
       const cfg = (res as any)?.data?.getConfigVersion;
-      if (!cfg?.success) throw cfg?.error?.message ? new Error(cfg.error.message) : new SaidError(say(messages.hintLoadVersionFailed));
+      if (!cfg?.success) throw cfg?.error?.message ? new Error(cfg.error.message) : new UiError(messages.hintLoadVersionFailed);
       const custom = typeof cfg.Custom === 'string' ? JSON.parse(cfg.Custom) : cfg.Custom || {};
       const currentClasses = Array.isArray(custom.classes) ? custom.classes : [];
       const { classes: next, found, changed } = applyMultiInstance(currentClasses, multiInstanceHint.class_name);
-      if (!found) throw new SaidError(say(messages.hintClassNotFound, { className: multiInstanceHint.class_name, version: job.version }));
+      if (!found) throw new UiError(messages.hintClassNotFound, { className: multiInstanceHint.class_name, version: job.version });
       if (!changed) {
         setApplyState('unchanged');
         return;
@@ -648,7 +649,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
         },
       });
       const out = (upd as any)?.data?.updateConfiguration;
-      if (!out?.success) throw out?.error?.message ? new Error(out.error.message) : new SaidError(say(messages.hintUpdateFailed));
+      if (!out?.success) throw out?.error?.message ? new Error(out.error.message) : new UiError(messages.hintUpdateFailed);
       setApplyState('applied');
     } catch (e) {
       setApplyState('error');
@@ -779,7 +780,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
       {/* Error Alert */}
       {job.errorMessage && (
         <Alert type="error" header={intl.formatMessage(messages.errorHeader)}>
-          {job.errorMessage}
+          {describeServerText(job.errorMessage, intl)}
         </Alert>
       )}
 
@@ -900,7 +901,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
             </Box>
             {job.statusMessage && (
               <Box fontSize="body-s" color="text-body-secondary">
-                {job.statusMessage}
+                {describeServerText(job.statusMessage, intl)}
               </Box>
             )}
             {discoveryWarnings.length > 0 && (
@@ -975,7 +976,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
           <SpaceBetween size="s">
             {job.discoveredClassName && <Badge color="green">{job.discoveredClassName}</Badge>}
             <Box fontSize="body-s" color="text-body-secondary">
-              {job.statusMessage ||
+              {(job.statusMessage && describeServerText(job.statusMessage, intl)) ||
                 (job.status === 'OPTIMIZATION_COMPLETED'
                   ? intl.formatMessage(messages.optimizationCompleted)
                   : intl.formatMessage(messages.optimizationFailed))}
@@ -1008,7 +1009,7 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
             </Header>
           }
         >
-          <StatusIndicator type="in-progress">{job.statusMessage}</StatusIndicator>
+          <StatusIndicator type="in-progress">{describeServerText(job.statusMessage, intl)}</StatusIndicator>
         </Container>
       )}
     </SpaceBetween>

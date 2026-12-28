@@ -373,6 +373,68 @@ describe('DiscoveryPanel under fr-CA', () => {
     expect(calls()).toBe(before);
   });
 
+  describe("the server's text and a caught error, worded when drawn", () => {
+    // The French of the backend's codes and generic error, as PR 1's catalog has them.
+    const WITH_CODES = {
+      ...markedCatalog(),
+      'common.apiError.code.staleEdit': 'Modification périmée : {detail}',
+      'common.apiError.internal': 'Une erreur serveur inattendue s’est produite. ID de requête : {requestId}',
+    };
+    const FR_CODES = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: WITH_CODES } as const;
+
+    it("words a code and the generic error in a job's error and status message, and finds them by the text shown", async () => {
+      respond([
+        job('coded', 'FAILED', { errorMessage: 'STALE_EDIT: stale detail' }),
+        job('generic', 'FAILED', { errorMessage: 'An unexpected server error occurred. Request ID: req-1' }),
+        job('running', 'IN_PROGRESS', { statusMessage: 'STALE_EDIT: running detail' }),
+      ]);
+      const view = renderPanel('classes', FR_CODES);
+      await screen.findByText(/Modification périmée : running detail/);
+      expect(view.container.textContent).toContain('Modification périmée : stale detail');
+      expect(view.container.textContent).toContain('Une erreur serveur inattendue s’est produite. ID de requête : req-1');
+      expect(view.container.textContent).not.toContain('STALE_EDIT');
+      const filter = createWrapper(view.container).findTable()!.findTextFilter()!;
+      act(() => filter.findInput().setInputValue('périmée'));
+      await waitFor(() => expect(createWrapper(view.container).findTable()!.findRows()).toHaveLength(1));
+      act(() => filter.findInput().setInputValue(''));
+      const requests = graphql.mock.calls.length;
+      view.setLocale('en');
+      await screen.findByText('STALE_EDIT: running detail');
+      expect(graphql.mock.calls.length).toBe(requests);
+    });
+
+    it('shows the message of an Amplify { errors } rejection in an upload result, not [object Object], and rewords it on a switch', async () => {
+      const view = renderPanel('classes', FR_CODES);
+      await jobsLoaded();
+      choosePdf(view.container);
+      graphql.mockImplementation(async ({ query }: { query: string }) => {
+        if (query === 'uploadDiscoveryDocument') throw { errors: [{ message: 'STALE_EDIT: upload detail' }] };
+        if (query === 'listDiscoveryJobs') return { data: { listDiscoveryJobs: { DiscoveryJobs: [] } } };
+        return { data: {} };
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Start Discovery/ }));
+      });
+      await screen.findByText(/Modification périmée : upload detail/);
+      expect(view.container.textContent).not.toContain('[object Object]');
+      view.setLocale('en');
+      await screen.findByText('Upload process failed: STALE_EDIT: upload detail');
+    });
+
+    it('rewords a ground truth file that is not valid JSON on a language switch', async () => {
+      const view = renderPanel();
+      await jobsLoaded();
+      choosePdf(view.container);
+      await screen.findByText(/⟦Discovery Mode⟧/);
+      const truth = view.container.querySelectorAll('input[type="file"]')[1] as HTMLInputElement;
+      fireEvent.change(truth, { target: { files: [new File(['{'], 'truth.json', { type: 'application/json' })] } });
+      await screen.findByText(/⟦Invalid JSON format in ground truth file: ⟧/);
+      expect(view.container.textContent).toMatch(/ground truth file: ⟧⟦/);
+      view.setLocale('en');
+      await screen.findByText(/^Invalid JSON format in ground truth file: (?!.*⟦)/);
+    });
+  });
+
   it('shows only catalog text on the Policy Discovery tab', async () => {
     const { container } = renderPanel('rules');
     await jobsLoaded();

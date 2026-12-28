@@ -48,7 +48,7 @@ import { useNavigate } from 'react-router';
 import { DISCOVERY_JOB_PATH } from '../../routes/constants';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
-import { formatSaid, say, type Said } from './localizedText';
+import { formatSaid, say, saidOfError, type Said } from './localizedText';
 import { isReplaceOnActive, replaceGuardMessages } from './replaceGuard';
 import { pipelineStepLabel } from './pipelineSteps';
 import { DEFAULT_TIME_RANGE, timeRangeOptions } from './timeRanges';
@@ -59,7 +59,7 @@ import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
 import { useFormatters } from '../../i18n/format';
 import { FormattedMessage, defineMessages, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
 import useUserRole from '../../hooks/use-user-role';
-import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import { useProfileCreateAbility } from '../common/profileCreateScope';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 import { ownDiscoveryUploadFolder, ownUploadFolderMessages, prefixForBucket } from './ownUploadFolder';
@@ -897,7 +897,7 @@ const MultiDocDiscoveryPanel = () => {
       setS3Prefix('');
     } catch (err: any) {
       console.error('Failed to start discovery:', err);
-      setError(err?.errors?.[0]?.message || err?.message || say(messages.startFailed));
+      setError(err instanceof UiError ? saidOfError(err) : err?.errors?.[0]?.message || err?.message || say(messages.startFailed));
     } finally {
       setStarting(false);
       setUploading(false);
@@ -920,7 +920,7 @@ const MultiDocDiscoveryPanel = () => {
       const refused = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
       if (refused) {
         console.error('Failed to delete jobs:', refused.reason);
-        setError(say(messages.deleteFailed, { message: extractGraphQLErrorMessage(refused.reason) }));
+        setError(say(messages.deleteFailed, { message: saidOfError(refused.reason) }));
       }
     } finally {
       setIsDeleting(false);
@@ -996,7 +996,7 @@ const MultiDocDiscoveryPanel = () => {
 
     // FAILED: show error
     if (item.status === 'FAILED') {
-      const errorMsg = item.errorMessage || intl.formatMessage(messages.unknownError);
+      const errorMsg = item.errorMessage ? describeServerText(item.errorMessage, intl) : intl.formatMessage(messages.unknownError);
       return (
         <ExpandableSection variant="footer" headerText={intl.formatMessage(messages.showErrorDetails)} defaultExpanded={false}>
           <Box fontSize="body-s" color="text-status-error">
@@ -1070,6 +1070,9 @@ const MultiDocDiscoveryPanel = () => {
         (job.currentStep || '').toLowerCase().includes(search) ||
         getCurrentStepLabel(job).toLowerCase().includes(search) ||
         (job.errorMessage || '').toLowerCase().includes(search) ||
+        describeServerText(job.errorMessage || '', intl)
+          .toLowerCase()
+          .includes(search) ||
         (job.documentKey || '').toLowerCase().includes(search) ||
         classNames.includes(search);
       if (!matchesText) return false;

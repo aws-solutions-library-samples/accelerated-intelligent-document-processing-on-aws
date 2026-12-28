@@ -64,4 +64,29 @@ describe('usePolicyGroupChange load error', () => {
     const { result } = renderHook(() => usePolicyGroupChange(OPTIONS));
     await waitFor(() => expect(result.current.loadError).toBe('Access denied'));
   });
+
+  it("words the server's code in its reason, and the message of an Amplify { errors } rejection, in the language shown", async () => {
+    graphql.mockResolvedValue({ data: { getConfigVersion: { success: false, error: { message: 'STALE_EDIT: read detail' } } } });
+    const view = renderHookWithIntl(
+      () => {
+        const intl = useIntl();
+        const { loadError } = usePolicyGroupChange(OPTIONS);
+        return { text: loadError === null ? null : formatSaid(intl, loadError) };
+      },
+      {
+        locale: 'fr-CA',
+        enabledLocales: ['en', 'fr-CA'],
+        messages: { ...markedCatalog(), 'common.apiError.code.staleEdit': 'Modification périmée : {detail}' },
+      },
+    );
+    await waitFor(() => expect(view.result.current.text).toBe('Modification périmée : read detail'));
+    view.setLocale('en');
+    await waitFor(() => expect(view.result.current.text).toBe('STALE_EDIT: read detail'));
+    expect(graphql).toHaveBeenCalledTimes(1);
+
+    graphql.mockReset();
+    graphql.mockRejectedValue({ errors: [{ message: 'denied by the API' }] });
+    const { result } = renderHook(() => usePolicyGroupChange(OPTIONS));
+    await waitFor(() => expect(result.current.loadError).toBe('denied by the API'));
+  });
 });

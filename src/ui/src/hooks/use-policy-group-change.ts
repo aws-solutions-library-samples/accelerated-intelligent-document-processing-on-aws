@@ -19,7 +19,8 @@ import {
   type GroupLookup,
   type PolicyGroupMode,
 } from '../components/discovery/policyGroup';
-import { say, SaidError, saidOfError, type Said } from '../components/discovery/localizedText';
+import { saidOfError, type Said } from '../components/discovery/localizedText';
+import { UiError } from './utils/graphql-error';
 
 const client = generateClient();
 
@@ -86,7 +87,7 @@ const usePolicyGroupChange = ({ enabled, version, policyGroup }: Options): Polic
           ?.getConfigVersion;
         if (!cfg?.success) {
           if (cfg?.error?.message) throw new Error(cfg.error.message);
-          throw new SaidError(say(messages.profileUnreadable));
+          throw new UiError(messages.profileUnreadable);
         }
         if (!cancelled) setPolicyClasses(readPolicyClasses(cfg.Custom));
       } catch (e) {

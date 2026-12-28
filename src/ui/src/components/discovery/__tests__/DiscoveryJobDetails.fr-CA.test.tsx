@@ -318,6 +318,81 @@ describe('a language switch on the Discovery job page', () => {
   });
 });
 
+describe("the server's text and a caught error on the Discovery job page, worded when drawn", () => {
+  // The French of the backend's codes and generic error, as PR 1's catalog has them.
+  const WITH_CODES = {
+    locale: 'fr-CA',
+    enabledLocales: ['en', 'fr-CA'],
+    messages: {
+      ...markedCatalog(),
+      'common.apiError.code.staleEdit': 'Modification périmée : {detail}',
+      'common.apiError.internal': 'Une erreur serveur inattendue s’est produite. ID de requête : {requestId}',
+    },
+  } as const;
+
+  it("words a code in the job's error, status message and optimization result, and the generic error", async () => {
+    respond({ status: 'FAILED', errorMessage: 'STALE_EDIT: failed detail', statusMessage: 'STALE_EDIT: status detail' });
+    const failed = renderJob(WITH_CODES);
+    await screen.findByText('Modification périmée : failed detail');
+    expect(failed.container.textContent).not.toContain('STALE_EDIT');
+    failed.unmount();
+
+    respond({ status: 'IN_PROGRESS', statusMessage: 'An unexpected server error occurred. Request ID: req-9' });
+    const running = renderJob(WITH_CODES);
+    await screen.findAllByText('Une erreur serveur inattendue s’est produite. ID de requête : req-9');
+    running.unmount();
+
+    respond({
+      status: 'OPTIMIZATION_COMPLETED',
+      documentKey: 'document/invoice.pdf',
+      discoveredClassName: 'invoice_class',
+      statusMessage: 'STALE_EDIT: optimized detail',
+    });
+    const optimized = renderJob(WITH_CODES);
+    await screen.findAllByText('Modification périmée : optimized detail');
+    optimized.unmount();
+
+    respond({ status: 'COMPLETED', discoveredClassName: 'invoice_class', statusMessage: 'STALE_EDIT: done detail' });
+    const done = renderJob(WITH_CODES);
+    await screen.findByText('Modification périmée : done detail');
+    const loads = () => graphql.mock.calls.filter(([arg]) => arg.query === 'listDiscoveryJobs').length;
+    const before = loads();
+    done.setLocale('en');
+    await screen.findByText('STALE_EDIT: done detail');
+    expect(loads()).toBe(before);
+  });
+
+  it('shows the message of an Amplify { errors } rejection on a failed load, and rewords it on a switch', async () => {
+    graphql.mockRejectedValue({ errors: [{ message: 'STALE_EDIT: load detail' }] });
+    const view = renderJob(WITH_CODES);
+    await screen.findByText(/Modification périmée : load detail/);
+    expect(view.container.textContent).not.toContain('undefined');
+    view.setLocale('en');
+    await screen.findByText('Failed to load job: STALE_EDIT: load detail');
+  });
+
+  it("words the server's own reason for a refused apply", async () => {
+    respond(
+      {
+        status: 'COMPLETED',
+        documentKey: 'document/invoice.pdf',
+        discoveredClassName: 'invoice_class',
+        statusMessage: 'Extracted 3 fields',
+        multiInstanceHint: HINT,
+      },
+      { getConfigVersion: { data: { getConfigVersion: { success: false, error: { message: 'STALE_EDIT: apply detail' } } } } },
+    );
+    const view = renderJob(WITH_CODES);
+    await screen.findByText('Extracted 3 fields');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Enable several records per section/ }));
+    });
+    await screen.findByText('Modification périmée : apply detail');
+    view.setLocale('en');
+    await screen.findByText('STALE_EDIT: apply detail');
+  });
+});
+
 describe('Discovery job help panel under fr-CA', () => {
   it('shows only catalog text', async () => {
     const { container } = renderWithIntl(<JobToolsPanel />, FR_CA);

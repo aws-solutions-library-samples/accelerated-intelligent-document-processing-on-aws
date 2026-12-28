@@ -366,6 +366,72 @@ describe('MultiDocDiscoveryPanel under fr-CA', () => {
   });
 });
 
+describe("the server's text and a caught error on the Multiple Documents tab, worded when drawn", () => {
+  // The French of the backend's codes and generic error, as PR 1's catalog has them.
+  const WITH_CODES = {
+    locale: 'fr-CA',
+    enabledLocales: ['en', 'fr-CA'],
+    messages: {
+      ...markedCatalog(),
+      'common.apiError.code.staleEdit': 'Modification périmée : {detail}',
+      'common.apiError.internal': 'Une erreur serveur inattendue s’est produite. ID de requête : {requestId}',
+    },
+  } as const;
+
+  const renderCoded = () =>
+    renderWithIntl(
+      <MemoryRouter>
+        <MultiDocDiscoveryPanel />
+      </MemoryRouter>,
+      WITH_CODES,
+    );
+
+  it("words a code and the generic error in a failed job's error, and finds the job by the text shown", async () => {
+    const failed = { ...JOBS[0], jobId: 'coded-job', status: 'FAILED', errorMessage: 'STALE_EDIT: stale detail' };
+    const generic = {
+      ...JOBS[0],
+      jobId: 'generic-job',
+      status: 'FAILED',
+      errorMessage: 'An unexpected server error occurred. Request ID: req-2',
+    };
+    graphql.mockImplementation(async ({ query }: { query: string }) => {
+      if (query === 'listDiscoveryJobs') return { data: { listDiscoveryJobs: { DiscoveryJobs: [failed, generic] } } };
+      return { data: {} };
+    });
+    const { container } = renderCoded();
+    await screen.findByText('Modification périmée : stale detail');
+    expect(container.textContent).toContain('Une erreur serveur inattendue s’est produite. ID de requête : req-2');
+    expect(container.textContent).not.toContain('STALE_EDIT');
+    const table = createWrapper(container).findTable()!;
+    act(() => table.findTextFilter()!.findInput().setInputValue('périmée'));
+    await waitFor(() => expect(table.findRows()).toHaveLength(1));
+  });
+
+  it('shows the message of an Amplify { errors } rejection of a start, and rewords it on a switch', async () => {
+    const view = renderCoded();
+    await jobsLoaded();
+    const profile = createWrapper(view.container).findSelect()!;
+    act(() => profile.openDropdown());
+    act(() => profile.selectOptionByValue('staging'));
+    fireEvent.change(view.container.querySelector('input[placeholder="documents/my-collection/"]') as HTMLInputElement, {
+      target: { value: 'docs/' },
+    });
+    graphql.mockImplementation(async ({ query }: { query: string }) => {
+      if (query === 'startMultiDocDiscovery') throw { errors: [{ message: 'STALE_EDIT: start detail' }] };
+      if (query === 'listDiscoveryJobs') return { data: { listDiscoveryJobs: { DiscoveryJobs: JOBS } } };
+      return { data: {} };
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Start Discovery/ }));
+    });
+    await screen.findByText('Modification périmée : start detail');
+    const before = graphql.mock.calls.length;
+    view.setLocale('en');
+    await screen.findByText('STALE_EDIT: start detail');
+    expect(graphql.mock.calls.length).toBe(before);
+  });
+});
+
 describe('MultiDocDiscoveryPanel in English', () => {
   it('finds a job by the step label the Current Step column shows, and by the stored key', async () => {
     const view = render(

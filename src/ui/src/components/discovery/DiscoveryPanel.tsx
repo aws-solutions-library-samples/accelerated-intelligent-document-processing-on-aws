@@ -38,7 +38,7 @@ import { parseMultiInstanceHint } from './multiInstanceHint';
 import { sortJobs } from './sortJobs';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
-import { formatSaid, say, SaidError, saidOfError, type Said } from './localizedText';
+import { formatSaid, say, saidOfError, type Said } from './localizedText';
 import { isReplaceOnActive, replaceGuardMessages } from './replaceGuard';
 import { DEFAULT_TIME_RANGE, timeRangeOptions } from './timeRanges';
 import { getJsonValidationError } from '../common/utilities';
@@ -58,7 +58,7 @@ import PolicyGroupField from './PolicyGroupField';
 import PolicyGroupChangeField from './PolicyGroupChangeField';
 import usePolicyGroupChange from '../../hooks/use-policy-group-change';
 import useUserRole from '../../hooks/use-user-role';
-import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import { useProfileCreateAbility } from '../common/profileCreateScope';
 import { writableProfileMessages, writableProfileOptions } from './writableProfiles';
 
@@ -991,8 +991,9 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
         setError(null);
         setIsValidatingJson(false);
       } catch (jsonError) {
-        const friendlyError = getJsonValidationError(jsonError as { message?: string; toString: () => string });
-        setError(say(messages.groundTruthInvalid, { message: friendlyError }));
+        // Worded when drawn, from the parser's own message, so a language switch rewords it.
+        const parseError = jsonError as { message?: string; toString: () => string };
+        setError(say(messages.groundTruthInvalid, { message: (shown) => getJsonValidationError(parseError, shown) }));
         setGroundTruthFile(null);
         setIsValidatingJson(false);
         e.target.value = '';
@@ -1033,7 +1034,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       if (!uploadResponse.ok) {
         const errorText = await uploadResponse.text().catch(() => UNREADABLE_ERROR_RESPONSE);
         console.error(`Upload failed: ${errorText}`);
-        throw new SaidError(say(messages.uploadHttpError, { status: uploadResponse.status }));
+        throw new UiError(messages.uploadHttpError, { status: uploadResponse.status });
       }
 
       statusArray.push({
@@ -1127,7 +1128,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       const docGroundTruthPresignedUrl = uploadResult.groundTruthPresignedUrl;
 
       if (!docUsePost) {
-        throw new SaidError(say(messages.putNotSupported));
+        throw new UiError(messages.putNotSupported);
       }
 
       // Phase 2: Upload document to S3
@@ -1182,7 +1183,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       if (refused) throw refused.reason;
     } catch (err) {
       console.error('Error deleting discovery jobs:', err);
-      setError(say(messages.deleteFailed, { message: extractGraphQLErrorMessage(err) }));
+      setError(say(messages.deleteFailed, { message: saidOfError(err) }));
     } finally {
       setIsDeleting(false);
     }
@@ -1247,7 +1248,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
             {optHint && <Badge color="blue">{intl.formatMessage(messages.recordsInSample, { count: optHint.instance_count })}</Badge>}
           </SpaceBetween>
           <Box fontSize="body-s" color="text-body-secondary" margin={{ top: 'xxs' }}>
-            {item.statusMessage || intl.formatMessage(messages.optimizationCompleted)}
+            {item.statusMessage ? describeServerText(item.statusMessage, intl) : intl.formatMessage(messages.optimizationCompleted)}
           </Box>
         </Box>
       );
@@ -1257,7 +1258,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     if (item.status === 'OPTIMIZATION_COMPLETED') {
       return (
         <Box fontSize="body-s" color="text-body-secondary">
-          {item.statusMessage || intl.formatMessage(messages.optimizationCompleted)}
+          {item.statusMessage ? describeServerText(item.statusMessage, intl) : intl.formatMessage(messages.optimizationCompleted)}
         </Box>
       );
     }
@@ -1266,14 +1267,14 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     if (item.status === 'COMPLETED') {
       return (
         <Box fontSize="body-s" color="text-body-secondary">
-          {item.statusMessage || intl.formatMessage(messages.discoveryCompleted)}
+          {item.statusMessage ? describeServerText(item.statusMessage, intl) : intl.formatMessage(messages.discoveryCompleted)}
         </Box>
       );
     }
 
     // FAILED: show error message prominently
     if (item.status === 'FAILED' || item.status === 'OPTIMIZATION_FAILED') {
-      const errorMsg = item.errorMessage || item.statusMessage || intl.formatMessage(messages.unknownError);
+      const errorMsg = describeServerText(item.errorMessage || item.statusMessage || '', intl) || intl.formatMessage(messages.unknownError);
       return (
         <ExpandableSection
           variant="footer"
@@ -1291,7 +1292,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     if (item.status === 'OPTIMIZATION_IN_PROGRESS') {
       return (
         <Box fontSize="body-s" color="text-body-secondary">
-          <StatusIndicator type="in-progress">{item.statusMessage || intl.formatMessage(messages.optimizingBlueprint)}</StatusIndicator>
+          <StatusIndicator type="in-progress">{item.statusMessage ? describeServerText(item.statusMessage, intl) : intl.formatMessage(messages.optimizingBlueprint)}</StatusIndicator>
         </Box>
       );
     }
@@ -1300,7 +1301,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     if (item.statusMessage) {
       return (
         <Box fontSize="body-s" color="text-body-secondary">
-          <StatusIndicator type="in-progress">{item.statusMessage}</StatusIndicator>
+          <StatusIndicator type="in-progress">{describeServerText(item.statusMessage, intl)}</StatusIndicator>
         </Box>
       );
     }
@@ -1353,7 +1354,8 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
         (job.status || '').toLowerCase().includes(search) ||
         statusLabel(job.status || '').toLowerCase().includes(search) ||
         (job.discoveredClassName || '').toLowerCase().includes(search) ||
-        (job.errorMessage || '').toLowerCase().includes(search)
+        (job.errorMessage || '').toLowerCase().includes(search) ||
+        describeServerText(job.errorMessage || '', intl).toLowerCase().includes(search)
       );
       if (!matchesText) return false;
     }
