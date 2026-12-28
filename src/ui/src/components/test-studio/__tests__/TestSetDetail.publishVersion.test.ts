@@ -216,7 +216,8 @@ describe('the test set table', () => {
   });
 
   it("still reports each set's version at a glance", () => {
-    expect(TEST_SETS).toMatch(/id: 'version',\n {6}header: 'Version'/);
+    expect(TEST_SETS).toMatch(/id: 'version',\n {6}header: intl\.formatMessage\(messages\.columnVersion\)/);
+    expect(TEST_SETS).toMatch(/columnVersion: \{\n\s+id: '[\w.]+',\n\s+defaultMessage: 'Version'/);
     expect(TEST_SETS).toMatch(/item\.activeReference/);
   });
 

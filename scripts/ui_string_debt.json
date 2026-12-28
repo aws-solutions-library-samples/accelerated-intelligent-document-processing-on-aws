@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 90,
-    "findings": 2216
+    "files": 89,
+    "findings": 2153
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -111,7 +111,6 @@
     "src/ui/src/components/test-studio/TestComparison.export.ts": 37,
     "src/ui/src/components/test-studio/TestResultsList.export.ts": 8,
     "src/ui/src/components/test-studio/TestRunner.export.ts": 1,
-    "src/ui/src/components/test-studio/TestSets.tsx": 63,
     "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts": 1,
     "src/ui/src/components/upload-document/UploadDocumentPanel.tsx": 2,
     "src/ui/src/components/user-management/UserManagementLayout.tsx": 8,

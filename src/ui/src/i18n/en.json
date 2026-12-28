@@ -26231,6 +26231,78 @@
     "defaultMessage": "No filter",
     "description": "Option of the \"Modified after\" drop-down when picking files for a test set by file pattern: files of any age match."
   },
+  "testStudio.testSets.actions": {
+    "defaultMessage": "Actions",
+    "description": "Menu button of the Test Sets page with the actions on the selected test sets. Short."
+  },
+  "testStudio.testSets.addDocuments": {
+    "defaultMessage": "Add documents",
+    "description": "Item of the Actions menu of the Test Sets page that opens a submenu of ways to add documents to the selected set."
+  },
+  "testStudio.testSets.adminsOnly": {
+    "defaultMessage": "Administrators only",
+    "description": "Reason shown beside the disabled \"From files in a bucket\" item of the Test Sets page’s Actions menu for a user who is not an Admin."
+  },
+  "testStudio.testSets.browseDocuments": {
+    "defaultMessage": "Browse documents",
+    "description": "Item of the Actions menu of the Test Sets page: opens the selected set’s page."
+  },
+  "testStudio.testSets.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Edit Test Set and delete confirmation dialogs of the Test Sets page that closes them without a change."
+  },
+  "testStudio.testSets.columnClassType": {
+    "defaultMessage": "Classification Type",
+    "description": "Column header of the Test Sets table: the document classification type of the set (single class, multi class, packet splitting)."
+  },
+  "testStudio.testSets.columnCreated": {
+    "defaultMessage": "Created",
+    "description": "Column header of the Test Sets table: the date the set was created."
+  },
+  "testStudio.testSets.columnDescription": {
+    "defaultMessage": "Description",
+    "description": "Column header of the Test Sets table: the test set description."
+  },
+  "testStudio.testSets.columnFilePattern": {
+    "defaultMessage": "File Pattern",
+    "description": "Column header of the Test Sets table: the file pattern the set was created from, if any."
+  },
+  "testStudio.testSets.columnFiles": {
+    "defaultMessage": "Files",
+    "description": "Column header of the Test Sets table: the number of documents in the set. Short."
+  },
+  "testStudio.testSets.columnId": {
+    "defaultMessage": "Test Set ID",
+    "description": "Column header of the Test Sets table: the test set id."
+  },
+  "testStudio.testSets.columnLabels": {
+    "defaultMessage": "Labels",
+    "description": "Column header of the Test Sets table: the state of the set’s ground-truth labels."
+  },
+  "testStudio.testSets.columnName": {
+    "defaultMessage": "Test Set Name",
+    "description": "Column header of the Test Sets table: the test set name, a link to its page."
+  },
+  "testStudio.testSets.columnSource": {
+    "defaultMessage": "Source",
+    "description": "Column header of the Test Sets table: where the documents came from (synthetic, uploaded, mixed)."
+  },
+  "testStudio.testSets.columnStatus": {
+    "defaultMessage": "Status",
+    "description": "Column header of the Test Sets table: the state of the set (being copied, completed, failed, ...)."
+  },
+  "testStudio.testSets.columnVersion": {
+    "defaultMessage": "Version",
+    "description": "Column header of the Test Sets table: the published version runs are scored against."
+  },
+  "testStudio.testSets.createTestSet": {
+    "defaultMessage": "Create test set",
+    "description": "Primary button of the Test Sets page that opens the Create test set wizard."
+  },
+  "testStudio.testSets.delete": {
+    "defaultMessage": "Delete",
+    "description": "Item of the Actions menu of the Test Sets page: asks to delete the selected sets."
+  },
   "testStudio.testSets.delete.notDeleted": {
     "defaultMessage": "Failed to delete test sets: {reason}",
     "description": "Error shown on the Test Sets page when none of the selected test sets was deleted. {reason} is the server’s message."
@@ -26242,6 +26314,82 @@
   "testStudio.testSets.delete.partlyDeleted": {
     "defaultMessage": "Deleted {deleted} of {total, plural, one {# test set} other {# test sets}}. {reason}",
     "description": "Error shown on the Test Sets page when a delete of several test sets removed some and not others. {reason} is the server’s message naming each test set that was refused (busy) or failed, and why."
+  },
+  "testStudio.testSets.deleteConfirmButton": {
+    "defaultMessage": "Delete",
+    "description": "Button of the delete confirmation dialog of the Test Sets page that deletes the selected test sets."
+  },
+  "testStudio.testSets.deleteHeader": {
+    "defaultMessage": "Confirm Delete",
+    "description": "Heading of the dialog of the Test Sets page that asks to confirm deleting the selected test sets."
+  },
+  "testStudio.testSets.deleteQuestion": {
+    "defaultMessage": "{count, plural, one {Are you sure you want to delete the following test set?} other {Are you sure you want to delete the following test sets?}}",
+    "description": "Question of the delete confirmation dialog of the Test Sets page, above the list of the selected sets. {count} is how many are selected (at least 1)."
+  },
+  "testStudio.testSets.deleted": {
+    "defaultMessage": "Successfully deleted {count, plural, one {# test set} other {# test sets}}",
+    "description": "Success message on the Test Sets page after a delete. {count} is the number of test sets deleted (at least 1)."
+  },
+  "testStudio.testSets.descriptionTooLong": {
+    "defaultMessage": "Description cannot exceed 500 characters",
+    "description": "Error in the Edit Test Set dialog of the Test Sets page, and under its Description field, when the description is longer than 500 characters."
+  },
+  "testStudio.testSets.editClassTypeHelp": {
+    "defaultMessage": "Specify the type of documents in this test set",
+    "description": "Help under the document classification type drop-down of the Edit Test Set dialog of the Test Sets page."
+  },
+  "testStudio.testSets.editClassTypeLabel": {
+    "defaultMessage": "Document Classification Type",
+    "description": "Label of the document classification type drop-down of the Edit Test Set dialog of the Test Sets page."
+  },
+  "testStudio.testSets.editDescriptionHelp": {
+    "defaultMessage": "Optional description for this test set",
+    "description": "Help under the description field of the Edit Test Set dialog of the Test Sets page."
+  },
+  "testStudio.testSets.editDescriptionLabel": {
+    "defaultMessage": "Description",
+    "description": "Label of the description field of the Edit Test Set dialog of the Test Sets page."
+  },
+  "testStudio.testSets.editDescriptionPlaceholder": {
+    "defaultMessage": "Test set description",
+    "description": "Placeholder of the description field of the Edit Test Set dialog of the Test Sets page."
+  },
+  "testStudio.testSets.editDetails": {
+    "defaultMessage": "Edit details",
+    "description": "Item of the Actions menu of the Test Sets page: opens the Edit Test Set dialog for the selected set."
+  },
+  "testStudio.testSets.editHeader": {
+    "defaultMessage": "Edit Test Set",
+    "description": "Heading of the Edit Test Set dialog of the Test Sets page."
+  },
+  "testStudio.testSets.editNameLabel": {
+    "defaultMessage": "Test Set Name",
+    "description": "Label of the read-only name field of the Edit Test Set dialog of the Test Sets page."
+  },
+  "testStudio.testSets.emptyBody": {
+    "defaultMessage": "No test sets to display.",
+    "description": "Text under the title of the empty Test Sets table."
+  },
+  "testStudio.testSets.emptyTitle": {
+    "defaultMessage": "No test sets",
+    "description": "Bold title of the empty Test Sets table."
+  },
+  "testStudio.testSets.failedWhy": {
+    "defaultMessage": "FAILED — why?",
+    "description": "Status in the Status column of the Test Sets table when creating the set failed with a reason; clicking it opens the reason. FAILED is the status, in capitals in English."
+  },
+  "testStudio.testSets.fromBucket": {
+    "defaultMessage": "From files in a bucket",
+    "description": "Item of the \"Add documents\" submenu of the Test Sets page: pick files in an S3 bucket by file pattern."
+  },
+  "testStudio.testSets.fromProcessed": {
+    "defaultMessage": "From processed documents",
+    "description": "Item of the \"Add documents\" submenu of the Test Sets page: pick documents the solution already processed."
+  },
+  "testStudio.testSets.fromZip": {
+    "defaultMessage": "From a zip upload",
+    "description": "Item of the \"Add documents\" submenu of the Test Sets page: upload a zip of documents."
   },
   "testStudio.testSets.generation.completed": {
     "defaultMessage": "Synthetic data generation complete: \"{name}\".",
@@ -26270,6 +26418,130 @@
   "testStudio.testSets.generation.unnamedJob": {
     "defaultMessage": "Synthetic documents",
     "description": "Name a test set row on the Test Sets page is listed under while a synthetic-document generation job started elsewhere (for example from Quick Start) runs without a test set name or configuration version."
+  },
+  "testStudio.testSets.heading": {
+    "defaultMessage": "Test Sets ({count, number})",
+    "description": "Heading of the Test Sets page. {count} is the number of test sets listed."
+  },
+  "testStudio.testSets.labelDraft": {
+    "defaultMessage": "Draft (machine)",
+    "description": "Badge in the Labels column of the Test Sets table: the labels are machine drafts not yet reviewed. Short."
+  },
+  "testStudio.testSets.labelLabeled": {
+    "defaultMessage": "Labeled",
+    "description": "Badge in the Labels column of the Test Sets table: every document has reviewed ground truth. Short."
+  },
+  "testStudio.testSets.labelUnlabeled": {
+    "defaultMessage": "Unlabeled",
+    "description": "Badge in the Labels column of the Test Sets table: the set has documents without ground truth. Short."
+  },
+  "testStudio.testSets.labeling": {
+    "defaultMessage": "Labeling",
+    "description": "Status in the Labels column of the Test Sets table while a draft-labeling job runs for the set. Short."
+  },
+  "testStudio.testSets.labelingFailed": {
+    "defaultMessage": "Labeling failed",
+    "description": "Status in the Labels column of the Test Sets table when the set’s draft-labeling job failed. Short."
+  },
+  "testStudio.testSets.loadFailed": {
+    "defaultMessage": "Failed to load test sets: {reason}",
+    "description": "Error on the Test Sets page when the list could not be loaded. {reason} is the error text, usually from the server and untranslated, or the unknown-error text."
+  },
+  "testStudio.testSets.loadFailedUnknown": {
+    "defaultMessage": "Failed to load test sets: Unknown error",
+    "description": "Error on the Test Sets page when the list could not be loaded and the failure carried no message."
+  },
+  "testStudio.testSets.loading": {
+    "defaultMessage": "Loading test sets...",
+    "description": "Text of the Test Sets table while the list loads."
+  },
+  "testStudio.testSets.noneSelected": {
+    "defaultMessage": "No test set selected",
+    "description": "Error in the Edit Test Set dialog of the Test Sets page when the user saves with no test set selected."
+  },
+  "testStudio.testSets.pageDescription": {
+    "defaultMessage": "Manage test sets for document processing",
+    "description": "Description under the \"Test Sets\" heading of the Test Sets page."
+  },
+  "testStudio.testSets.refresh": {
+    "defaultMessage": "Refresh test set list",
+    "description": "Screen-reader label of the refresh icon button of the Test Sets page."
+  },
+  "testStudio.testSets.refreshFailed": {
+    "defaultMessage": "Failed to refresh test sets: {reason}",
+    "description": "Error on the Test Sets page when the refresh button failed to reload the list. {reason} is the error text, usually from the server, untranslated."
+  },
+  "testStudio.testSets.save": {
+    "defaultMessage": "Save",
+    "description": "Button of the Edit Test Set dialog of the Test Sets page that saves the changes."
+  },
+  "testStudio.testSets.sourceMixed": {
+    "defaultMessage": "Mixed",
+    "description": "Badge in the Source column of the Test Sets table: some documents were generated and some uploaded. Short."
+  },
+  "testStudio.testSets.sourceSynthetic": {
+    "defaultMessage": "Synthetic",
+    "description": "Badge in the Source column of the Test Sets table: the documents were generated. Short."
+  },
+  "testStudio.testSets.sourceUploaded": {
+    "defaultMessage": "Uploaded",
+    "description": "Badge in the Source column of the Test Sets table: the documents were uploaded or picked from a bucket. Short."
+  },
+  "testStudio.testSets.statusCompleted": {
+    "defaultMessage": "COMPLETED",
+    "description": "Status of a test set in the Status column of the Test Sets table: ready to use. Shown in capitals in English."
+  },
+  "testStudio.testSets.statusCopying": {
+    "defaultMessage": "COPYING",
+    "description": "Status of a test set in the Status column of the Test Sets table: its documents are being copied in. Shown in capitals in English."
+  },
+  "testStudio.testSets.statusFailed": {
+    "defaultMessage": "FAILED",
+    "description": "Status of a test set in the Status column of the Test Sets table: creating it failed, with no reason recorded. Shown in capitals in English."
+  },
+  "testStudio.testSets.statusQueued": {
+    "defaultMessage": "QUEUED",
+    "description": "Status of a test set in the Status column of the Test Sets table: waiting for its documents to be copied. Shown in capitals in English."
+  },
+  "testStudio.testSets.statusUpdating": {
+    "defaultMessage": "UPDATING",
+    "description": "Status of a test set in the Status column of the Test Sets table: documents are being added. Shown in capitals in English."
+  },
+  "testStudio.testSets.updateFailed": {
+    "defaultMessage": "Failed to update test set: {reason}",
+    "description": "Error in the Edit Test Set dialog of the Test Sets page when the save failed. {reason} is the error text, usually from the server, untranslated."
+  },
+  "testStudio.testSets.updateNoData": {
+    "defaultMessage": "Failed to update test set - no data returned",
+    "description": "Error in the Edit Test Set dialog of the Test Sets page when the server answered the save without the updated test set."
+  },
+  "testStudio.testSets.updated": {
+    "defaultMessage": "Successfully updated test set \"{name}\"",
+    "description": "Success message on the Test Sets page after the Edit Test Set dialog saved. {name} is the test set name."
+  },
+  "testStudio.testSets.updatedNotice": {
+    "defaultMessage": "Test set \"{name}\" updated — now {count, plural, one {# document} other {# documents}}.",
+    "description": "Success message on the Test Sets page when documents finished being added to a test set. {name} is the test set name; {count} is the number of documents it now holds."
+  },
+  "testStudio.testSets.updatingBadge": {
+    "defaultMessage": "Updating...",
+    "description": "Badge in the Status column of the Test Sets table while documents are being added to the set. Short."
+  },
+  "testStudio.testSets.versionActive": {
+    "defaultMessage": "v{version}",
+    "description": "Badge in the Version column of the Test Sets table: the active reference version. {version} is its number; v abbreviates version."
+  },
+  "testStudio.testSets.versionBehind": {
+    "defaultMessage": "· latest v{version}",
+    "description": "Note after the version badge in the Version column of the Test Sets table when a newer version is published than the active reference. {version} is the latest version number. The middle dot separates it from the badge."
+  },
+  "testStudio.testSets.versionDraft": {
+    "defaultMessage": "draft",
+    "description": "Value of the Version column of the Test Sets table when the set has no published version yet. Lower case in English."
+  },
+  "testStudio.testSets.versionNoRef": {
+    "defaultMessage": "v{version} (no ref)",
+    "description": "Badge in the Version column of the Test Sets table when versions are published but none is the active reference. {version} is the latest version number; \"ref\" abbreviates reference."
   },
   "testStudio.toolsPanel.featureComparison": {
     "defaultMessage": "<strong>Comparison:</strong> Compare results across multiple test runs to measure the impact of configuration changes",

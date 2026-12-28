@@ -93,7 +93,8 @@ describe('adding processed documents', () => {
     expect(DETAIL).toMatch(/\{ id: 'add-processed', text: intl\.formatMessage\(messages\.addFromProcessed\) \}/);
     expect(DETAIL).toMatch(/defaultMessage: 'From processed documents'/);
     expect(DETAIL).toMatch(/detail\.id === 'add-processed'\) setAddDocsMode\('documents'\)/);
-    expect(TEST_SETS).toMatch(/\{ id: 'docs-processed', text: 'From processed documents' \}/);
+    expect(TEST_SETS).toMatch(/\{ id: 'docs-processed', text: intl\.formatMessage\(messages\.fromProcessed\) \}/);
+    expect(TEST_SETS).toMatch(/fromProcessed: \{\n\s+id: '[\w.]+',\n\s+defaultMessage: 'From processed documents'/);
     expect(TEST_SETS).toMatch(/setAddDocsMode\('documents'\)/);
   });
 
@@ -127,7 +128,8 @@ describe('importing by file pattern', () => {
   it('is not offered to Authors on any of the three surfaces', () => {
     expect(WIZARD).toMatch(/s\.value !== 'existing-files' \|\| isAdmin/);
     expect(WIZARD).toMatch(/Importing by file pattern from a bucket is available to administrators\./);
-    expect(TEST_SETS).toMatch(/id: 'docs-pattern', text: 'From files in a bucket', disabled: !isAdmin/);
+    expect(TEST_SETS).toMatch(/id: 'docs-pattern',\n\s+text: intl\.formatMessage\(messages\.fromBucket\),\n\s+disabled: !isAdmin,/);
+    expect(TEST_SETS).toMatch(/fromBucket: \{\n\s+id: '[\w.]+',\n\s+defaultMessage: 'From files in a bucket'/);
     expect(DETAIL).toMatch(/id: 'add-pattern',\s*text: intl\.formatMessage\(messages\.addFromBucket\),\s*disabled: !isAdmin,/);
   });
 });
