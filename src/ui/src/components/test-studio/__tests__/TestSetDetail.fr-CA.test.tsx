@@ -303,7 +303,7 @@ describe("a test set's page under fr-CA", () => {
     server.searchTruncated = false;
     const filter = createWrapper(document.body).findTable()!.findTextFilter()!.findInput();
     act(() => filter.setInputValue('alp'));
-    await screen.findByText(/⟦\(⟧4⟦ of ⟧73⟦ matching\)⟧/);
+    await screen.findByText(/⟦\(⟧4⟦ of ⟧73⟦ matching⟧⟦\)⟧/);
     expect(screen.getByText(/⟦Sorting orders this page of matches, not all of them\.⟧/)).toBeInTheDocument();
     expect(outside(percentages().concat('alp'))).toEqual([]);
 
@@ -318,7 +318,7 @@ describe("a test set's page under fr-CA", () => {
     await screen.findByText(/⟦\(⟧4⟦\+ matching\)⟧/);
     server.searchTruncated = false;
     act(() => filter.setInputValue('alpha.'));
-    await screen.findByText(/⟦\(⟧4⟦ matching\)⟧/);
+    await screen.findByText(/⟦\(⟧4⟦ matching⟧⟦\)⟧/);
 
     server.documents = [];
     server.matchCount = 0;

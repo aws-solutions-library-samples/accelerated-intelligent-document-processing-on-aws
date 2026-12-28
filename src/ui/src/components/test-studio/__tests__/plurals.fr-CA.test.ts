@@ -3,7 +3,7 @@
 
 /**
  * Every plural message the Test Studio screens added for French (Canada), formatted from the real
- * catalog at 0, 1 and 2. French puts 0 and 1 in `one`, so each case also pins how 0 reads: as a
+ * catalog at 0, 1 and 2, and each count review-pr2.md B1 made a plural so its French agrees. French puts 0 and 1 in `one`, so each case also pins how 0 reads: as a
  * count, not as « ce document ». The other arguments hold sample values; the run statuses are the
  * catalog's, as the Abort dialog passes them.
  */
@@ -391,6 +391,87 @@ const CASES: [string, string, Record<string, string | number>, [string, string, 
       'Jeu de tests «\u00a0Factures\u00a0» mis à jour — il contient maintenant 0 document.',
       'Jeu de tests «\u00a0Factures\u00a0» mis à jour — il contient maintenant 1 document.',
       'Jeu de tests «\u00a0Factures\u00a0» mis à jour — il contient maintenant 2 documents.',
+    ],
+  ],
+  ['testStudio.testSetDetail.counterMatching', 'matches', {}, ['(0 correspondant)', '(1 correspondant)', '(2 correspondants)']],
+  [
+    'testStudio.testSetDetail.counterRowsOfMatching',
+    'matches',
+    { shown: 3 },
+    ['(3 sur 0 correspondant)', '(3 sur 1 correspondant)', '(3 sur 2 correspondants)'],
+  ],
+  [
+    'testStudio.annotationWorkspace.statusNote',
+    'completed',
+    { total: 2000 },
+    ['0 document terminé sur 2\u00a0000', '1 document terminé sur 2\u00a0000', '2 documents terminés sur 2\u00a0000'],
+  ],
+  [
+    'testStudio.annotationWorkspace.statusNote',
+    'total',
+    { completed: 0 },
+    ['0 document terminé sur 0', '0 document terminé sur 1', '0 document terminé sur 2'],
+  ],
+  [
+    'testStudio.annotationWorkspace.orderingCovers',
+    'inspected',
+    { total: 2000 },
+    [
+      'L’ordre porte sur le 0 document examiné jusqu’ici, et non sur l’ensemble des 2\u00a0000.',
+      'L’ordre porte sur le 1 document examiné jusqu’ici, et non sur l’ensemble des 2\u00a0000.',
+      'L’ordre porte sur les 2 documents examinés jusqu’ici, et non sur l’ensemble des 2\u00a0000.',
+    ],
+  ],
+  [
+    'testStudio.testSetDetail.labelingCompleteWithSkips',
+    'skipped',
+    { labeled: 3 },
+    [
+      'Génération des ébauches d’étiquettes terminée — 3 documents étiquetés, 0 ignoré (vérité terrain déjà présente). Révisez d’abord les documents qui ont le plus d’alertes de confiance, puis publiez une version pour les figer comme vérité terrain.',
+      'Génération des ébauches d’étiquettes terminée — 3 documents étiquetés, 1 ignoré (vérité terrain déjà présente). Révisez d’abord les documents qui ont le plus d’alertes de confiance, puis publiez une version pour les figer comme vérité terrain.',
+      'Génération des ébauches d’étiquettes terminée — 3 documents étiquetés, 2 ignorés (vérité terrain déjà présente). Révisez d’abord les documents qui ont le plus d’alertes de confiance, puis publiez une version pour les figer comme vérité terrain.',
+    ],
+  ],
+  [
+    'testStudio.reviewEffort.degenerateBody',
+    'bins',
+    {},
+    [
+      'Seulement 0 tranche de confiance sur 10 contient des observations; trier les documents les moins fiables d’abord est donc presque arbitraire. Tout réviser est le choix le plus sûr.',
+      'Seulement 1 tranche de confiance sur 10 contient des observations; trier les documents les moins fiables d’abord est donc presque arbitraire. Tout réviser est le choix le plus sûr.',
+      'Seulement 2 tranches de confiance sur 10 contiennent des observations; trier les documents les moins fiables d’abord est donc presque arbitraire. Tout réviser est le choix le plus sûr.',
+    ],
+  ],
+  [
+    'testStudio.reviewEffort.descriptionNoDraftsOf',
+    'inspected',
+    { testSetId: 'factures-2026', setDocs: 9 },
+    [
+      'factures-2026 · aucune ébauche d’étiquettes parmi 0 document échantillonné sur 9',
+      'factures-2026 · aucune ébauche d’étiquettes parmi 1 document échantillonné sur 9',
+      'factures-2026 · aucune ébauche d’étiquettes parmi 2 documents échantillonnés sur 9',
+    ],
+  ],
+  [
+    'testStudio.reviewEffort.sampledOf',
+    'inspected',
+    { setDocs: 9 },
+    ['0 échantillonné sur 9 documents', '1 échantillonné sur 9 documents', '2 échantillonnés sur 9 documents'],
+  ],
+  [
+    'testStudio.reviewEffort.sampledOfTotal',
+    'sampled',
+    { total: 9 },
+    ['0 échantillonné sur 9 documents', '1 échantillonné sur 9 documents', '2 échantillonnés sur 9 documents'],
+  ],
+  [
+    'testStudio.annotationWorkspace.preparingBody',
+    'ready',
+    { total: 9 },
+    [
+      'Lecture des étiquettes des documents de ce jeu de tests (0 document prêt sur 9). Cette opération a lieu une seule fois, en arrière-plan; cette page s’actualise d’elle-même.',
+      'Lecture des étiquettes des documents de ce jeu de tests (1 document prêt sur 9). Cette opération a lieu une seule fois, en arrière-plan; cette page s’actualise d’elle-même.',
+      'Lecture des étiquettes des documents de ce jeu de tests (2 documents prêts sur 9). Cette opération a lieu une seule fois, en arrière-plan; cette page s’actualise d’elle-même.',
     ],
   ],
 ];

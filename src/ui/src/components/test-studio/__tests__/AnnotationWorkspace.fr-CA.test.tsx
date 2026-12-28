@@ -218,7 +218,7 @@ describe('the test set queue page under fr-CA', () => {
     await screen.findByText(/⟦Test set: ⟧Invoices set/);
     await screen.findByText(/⟦measurements — partially measured on this set⟧/);
     expect(screen.getByText(/⟦This link refers to version ⟧1⟦, which is closed⟧/)).toBeInTheDocument();
-    expect(screen.getByText(/⟦Ordering covers the ⟧2⟦ documents examined so far/)).toBeInTheDocument();
+    expect(screen.getByText(/⟦Ordering covers ⟧⟦the ⟧2⟦ documents⟧⟦ examined so far/)).toBeInTheDocument();
     expect(screen.getByText(/⟦ after the recommended review⟧/)).toBeInTheDocument();
     expect(screen.getByText('⟦v⟧1⟦ → v⟧2')).toBeInTheDocument();
     expect(outside(container)).toEqual([]);

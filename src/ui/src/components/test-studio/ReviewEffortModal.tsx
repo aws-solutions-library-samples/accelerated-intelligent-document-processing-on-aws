@@ -330,9 +330,9 @@ const messages = defineMessages<{
   descriptionNoDraftsOf: {
     id: 'testStudio.reviewEffort.descriptionNoDraftsOf',
     defaultMessage:
-      '{testSetId} · no draft labels among {inspected, number} of {setDocs, plural, one {# document} other {# documents}} sampled',
+      '{testSetId} · no draft labels among {inspected, plural, one {#} other {#}} of {setDocs, plural, one {# document} other {# documents}} sampled',
     description:
-      "Description under the Set up team annotation dialog's title when the sample held no draft labels. {testSetId} is the test set's id; {inspected} is the number of documents read; {setDocs} is the set's size.",
+      "Description under the Set up team annotation dialog's title when the sample held no draft labels. {testSetId} is the test set's id; {inspected} is the number of documents read, a plural so that a translation can agree its words with it (the English is the same in both branches); {setDocs} is the set's size.",
   },
   descriptionNoDraftsFirst: {
     id: 'testStudio.reviewEffort.descriptionNoDraftsFirst',
@@ -406,9 +406,9 @@ const messages = defineMessages<{
   degenerateBody: {
     id: 'testStudio.reviewEffort.degenerateBody',
     defaultMessage:
-      'Only {bins, number} of 10 confidence bins carry observations, so ranking documents worst-first is close to arbitrary. Reviewing everything is the safer choice.',
+      '{bins, plural, one {Only # of 10 confidence bins carry observations} other {Only # of 10 confidence bins carry observations}}, so ranking documents worst-first is close to arbitrary. Reviewing everything is the safer choice.',
     description:
-      'Body of a warning in the Set up team annotation dialog. {bins} is how many of the 10 confidence ranges (bins) of the curve have measurements.',
+      'Body of a warning in the Set up team annotation dialog. {bins} is how many of the 10 confidence ranges (bins) of the curve have measurements, a plural so that a translation can agree its words with it (the English is the same in both branches).',
   },
   overconfidentHeader: {
     id: 'testStudio.reviewEffort.overconfidentHeader',
@@ -616,8 +616,9 @@ const messages = defineMessages<{
   },
   sampledOf: {
     id: 'testStudio.reviewEffort.sampledOf',
-    defaultMessage: 'sampled {inspected, number} of {setDocs, plural, one {# document} other {# documents}}',
-    description: "A fact under the Reliability table heading. {inspected} is the number of documents read; {setDocs} is the set's size.",
+    defaultMessage: 'sampled {inspected, plural, one {#} other {#}} of {setDocs, plural, one {# document} other {# documents}}',
+    description:
+      "A fact under the Reliability table heading. {inspected} is the number of documents read, a plural so that a translation can agree its words with it (the English is the same in both branches); {setDocs} is the set's size.",
   },
   sampledFirst: {
     id: 'testStudio.reviewEffort.sampledFirst',
@@ -627,9 +628,9 @@ const messages = defineMessages<{
   },
   sampledOfTotal: {
     id: 'testStudio.reviewEffort.sampledOfTotal',
-    defaultMessage: 'sampled {sampled, number} of {total, plural, one {# document} other {# documents}}',
+    defaultMessage: 'sampled {sampled, plural, one {#} other {#}} of {total, plural, one {# document} other {# documents}}',
     description:
-      'A fact under the Reliability table heading. {sampled} is the number of documents sampled; {total} the number with draft labels.',
+      'A fact under the Reliability table heading. {sampled} is the number of documents sampled, a plural so that a translation can agree its words with it (the English is the same in both branches); {total} the number with draft labels.',
   },
   noObservations: {
     id: 'testStudio.reviewEffort.noObservations',

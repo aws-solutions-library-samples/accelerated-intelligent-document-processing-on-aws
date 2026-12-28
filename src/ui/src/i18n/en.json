@@ -23076,7 +23076,7 @@
     "description": "Header of the error on a test set's queue page for a user whose role may not open it."
   },
   "testStudio.annotationWorkspace.orderingCovers": {
-    "defaultMessage": "Ordering covers the {inspected, number} documents examined so far, not all {total, number}.",
+    "defaultMessage": "Ordering covers {inspected, plural, one {the # document} other {the # documents}} examined so far, not all {total, number}.",
     "description": "Note under Key Metrics on a test set's queue page when the worst-first order rests on part of the set. {inspected} is the number of documents examined; {total} the set's documents."
   },
   "testStudio.annotationWorkspace.pageDescription": {
@@ -23088,8 +23088,8 @@
     "description": "Note under the Pending figure on a test set's queue page (the figure is a number of documents)."
   },
   "testStudio.annotationWorkspace.preparingBody": {
-    "defaultMessage": "Reading the labels of this test set's documents ({ready, number} of {total, number} ready). This happens once, in the background; this page refreshes itself.",
-    "description": "Body of the notice on a test set's queue page while the document summaries are being built. {ready} is the number of documents ready; {total} the set's documents."
+    "defaultMessage": "Reading the labels of this test set's documents ({ready, plural, one {#} other {#}} of {total, number} ready). This happens once, in the background; this page refreshes itself.",
+    "description": "Body of the notice on a test set's queue page while the document summaries are being built. {ready} is the number of documents ready, a plural so that a translation can agree its words with it (the English is the same in both branches); {total} the set's documents."
   },
   "testStudio.annotationWorkspace.preparingHeader": {
     "defaultMessage": "Preparing this queue",
@@ -23168,8 +23168,8 @@
     "description": "Option of the status filter of a test set's queue table: list the documents assigned to an Annotator."
   },
   "testStudio.annotationWorkspace.statusNote": {
-    "defaultMessage": "{completed, number} of {total, number} documents completed",
-    "description": "Note under the Status figure on a test set's queue page. {completed} is the number of documents completed; {total} the set's documents."
+    "defaultMessage": "{completed, plural, one {#} other {#}} of {total, plural, one {# document} other {# documents}} completed",
+    "description": "Note under the Status figure on a test set's queue page. {completed} is the number of documents completed, a plural so that a translation can agree its words with it (the English is the same in both branches); {total} the set's documents."
   },
   "testStudio.annotationWorkspace.statusUnassigned": {
     "defaultMessage": "Not assigned",
@@ -26004,8 +26004,8 @@
     "description": "Note in the Set up team annotation dialog on which confidence curve the estimate rests. {config} is the name of a configuration profile."
   },
   "testStudio.reviewEffort.degenerateBody": {
-    "defaultMessage": "Only {bins, number} of 10 confidence bins carry observations, so ranking documents worst-first is close to arbitrary. Reviewing everything is the safer choice.",
-    "description": "Body of a warning in the Set up team annotation dialog. {bins} is how many of the 10 confidence ranges (bins) of the curve have measurements."
+    "defaultMessage": "{bins, plural, one {Only # of 10 confidence bins carry observations} other {Only # of 10 confidence bins carry observations}}, so ranking documents worst-first is close to arbitrary. Reviewing everything is the safer choice.",
+    "description": "Body of a warning in the Set up team annotation dialog. {bins} is how many of the 10 confidence ranges (bins) of the curve have measurements, a plural so that a translation can agree its words with it (the English is the same in both branches)."
   },
   "testStudio.reviewEffort.degenerateHeader": {
     "defaultMessage": "Confidence barely varies across this set",
@@ -26024,8 +26024,8 @@
     "description": "Description under the Set up team annotation dialog's title when the sample held no draft labels and the set's size is not known beyond it. {testSetId} is the test set's id; {inspected} is the number of documents read."
   },
   "testStudio.reviewEffort.descriptionNoDraftsOf": {
-    "defaultMessage": "{testSetId} · no draft labels among {inspected, number} of {setDocs, plural, one {# document} other {# documents}} sampled",
-    "description": "Description under the Set up team annotation dialog's title when the sample held no draft labels. {testSetId} is the test set's id; {inspected} is the number of documents read; {setDocs} is the set's size."
+    "defaultMessage": "{testSetId} · no draft labels among {inspected, plural, one {#} other {#}} of {setDocs, plural, one {# document} other {# documents}} sampled",
+    "description": "Description under the Set up team annotation dialog's title when the sample held no draft labels. {testSetId} is the test set's id; {inspected} is the number of documents read, a plural so that a translation can agree its words with it (the English is the same in both branches); {setDocs} is the set's size."
   },
   "testStudio.reviewEffort.ece": {
     "defaultMessage": "ECE {value}",
@@ -26156,12 +26156,12 @@
     "description": "A fact under the Reliability table heading, when the set's size is not known beyond the sample. {inspected} is the number of documents read."
   },
   "testStudio.reviewEffort.sampledOf": {
-    "defaultMessage": "sampled {inspected, number} of {setDocs, plural, one {# document} other {# documents}}",
-    "description": "A fact under the Reliability table heading. {inspected} is the number of documents read; {setDocs} is the set's size."
+    "defaultMessage": "sampled {inspected, plural, one {#} other {#}} of {setDocs, plural, one {# document} other {# documents}}",
+    "description": "A fact under the Reliability table heading. {inspected} is the number of documents read, a plural so that a translation can agree its words with it (the English is the same in both branches); {setDocs} is the set's size."
   },
   "testStudio.reviewEffort.sampledOfTotal": {
-    "defaultMessage": "sampled {sampled, number} of {total, plural, one {# document} other {# documents}}",
-    "description": "A fact under the Reliability table heading. {sampled} is the number of documents sampled; {total} the number with draft labels."
+    "defaultMessage": "sampled {sampled, plural, one {#} other {#}} of {total, plural, one {# document} other {# documents}}",
+    "description": "A fact under the Reliability table heading. {sampled} is the number of documents sampled, a plural so that a translation can agree its words with it (the English is the same in both branches); {total} the number with draft labels."
   },
   "testStudio.reviewEffort.showMath": {
     "defaultMessage": "Show the math — target a specific label accuracy",
@@ -26660,8 +26660,8 @@
     "description": "Column header of a test set's Documents table: the file size. Tight."
   },
   "testStudio.testSetDetail.counterMatching": {
-    "defaultMessage": "({matches, number} matching)",
-    "description": "Counter beside the Documents table header of a test set's page under a search: {matches} documents of the set match. Tight."
+    "defaultMessage": "({matches, plural, one {# matching} other {# matching}})",
+    "description": "Counter beside the Documents table header of a test set's page under a search: {matches} documents of the set match. It is a plural so that a translation can agree its words with the number; the English is the same in both branches. Tight."
   },
   "testStudio.testSetDetail.counterMatchingAtLeast": {
     "defaultMessage": "({matches, number}+ matching)",
@@ -26672,8 +26672,8 @@
     "description": "Counter beside the Documents table header of a test set's page: the number of documents shown. Tight."
   },
   "testStudio.testSetDetail.counterRowsOfMatching": {
-    "defaultMessage": "({shown, number} of {matches, number} matching)",
-    "description": "Counter beside the Documents table header of a test set's page under a search: {shown} documents on this page of the {matches} that match. Tight."
+    "defaultMessage": "({shown, number} of {matches, plural, one {# matching} other {# matching}})",
+    "description": "Counter beside the Documents table header of a test set's page under a search: {shown} documents on this page of the {matches} that match. {matches} is a plural so that a translation can agree its words with the number; the English is the same in both branches. Tight."
   },
   "testStudio.testSetDetail.counterRowsOfMatchingAtLeast": {
     "defaultMessage": "({shown, number} of {matches, number}+ matching)",
@@ -26768,8 +26768,8 @@
     "description": "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels."
   },
   "testStudio.testSetDetail.labelingCompleteWithSkips": {
-    "defaultMessage": "Draft labeling complete — {labeled, plural, one {# document} other {# documents}} labeled, {skipped, number} skipped (already had ground truth). Review the documents with the most confidence alerts first, then publish a version to freeze them as ground truth.",
-    "description": "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels; {skipped} how many were left out because they already had ground truth."
+    "defaultMessage": "Draft labeling complete — {labeled, plural, one {# document} other {# documents}} labeled, {skipped, plural, one {# skipped} other {# skipped}} (already had ground truth). Review the documents with the most confidence alerts first, then publish a version to freeze them as ground truth.",
+    "description": "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels; {skipped} how many were left out because they already had ground truth, a plural so that a translation can agree its words with the number (the English is the same in both branches)."
   },
   "testStudio.testSetDetail.labelingFailed": {
     "defaultMessage": "Draft labeling failed.",

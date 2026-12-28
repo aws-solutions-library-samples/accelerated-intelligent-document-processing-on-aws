@@ -23076,8 +23076,8 @@
     "sourceHash": "43bcf17e560d1222"
   },
   "testStudio.annotationWorkspace.orderingCovers": {
-    "message": "L’ordre porte sur les {inspected, number} documents examinés jusqu’ici, et non sur l’ensemble des {total, number}.",
-    "sourceHash": "17ecdbe00801def3"
+    "message": "L’ordre porte sur {inspected, plural, one {le # document examiné} other {les # documents examinés}} jusqu’ici, et non sur l’ensemble des {total, number}.",
+    "sourceHash": "bb879c8c752ec0a2"
   },
   "testStudio.annotationWorkspace.pageDescription": {
     "message": "Révisez d’abord les documents qui ont le plus d’alertes de confiance — chaque correction élimine les erreurs les plus probables.",
@@ -23088,8 +23088,8 @@
     "sourceHash": "00c790f79853c072"
   },
   "testStudio.annotationWorkspace.preparingBody": {
-    "message": "Lecture des étiquettes des documents de ce jeu de tests ({ready, number} sur {total, number} prêts). Cette opération a lieu une seule fois, en arrière-plan; cette page s’actualise d’elle-même.",
-    "sourceHash": "00b831e06d185d5d"
+    "message": "Lecture des étiquettes des documents de ce jeu de tests ({ready, plural, one {# document prêt} other {# documents prêts}} sur {total, number}). Cette opération a lieu une seule fois, en arrière-plan; cette page s’actualise d’elle-même.",
+    "sourceHash": "336e98baccbf94c0"
   },
   "testStudio.annotationWorkspace.preparingHeader": {
     "message": "Préparation de cette file d’attente",
@@ -23168,8 +23168,8 @@
     "sourceHash": "8191888dd97cae12"
   },
   "testStudio.annotationWorkspace.statusNote": {
-    "message": "{completed, number} documents terminés sur {total, number}",
-    "sourceHash": "33eb5527f86d237b"
+    "message": "{completed, plural, one {# document terminé} other {# documents terminés}} sur {total, plural, one {#} other {#}}",
+    "sourceHash": "99f1e79cd9f2ec8e"
   },
   "testStudio.annotationWorkspace.statusUnassigned": {
     "message": "Non attribués",
@@ -26004,8 +26004,8 @@
     "sourceHash": "191cedf7a13816f8"
   },
   "testStudio.reviewEffort.degenerateBody": {
-    "message": "Seulement {bins, number} des 10 tranches de confiance contiennent des observations; trier les documents les moins fiables d’abord est donc presque arbitraire. Tout réviser est le choix le plus sûr.",
-    "sourceHash": "a8af3c7e55ea4ea3"
+    "message": "{bins, plural, one {Seulement # tranche de confiance sur 10 contient} other {Seulement # tranches de confiance sur 10 contiennent}} des observations; trier les documents les moins fiables d’abord est donc presque arbitraire. Tout réviser est le choix le plus sûr.",
+    "sourceHash": "6205480eae7488de"
   },
   "testStudio.reviewEffort.degenerateHeader": {
     "message": "La confiance varie très peu dans ce jeu",
@@ -26024,8 +26024,8 @@
     "sourceHash": "e8a5e60c8ee5a006"
   },
   "testStudio.reviewEffort.descriptionNoDraftsOf": {
-    "message": "{testSetId} · aucune ébauche d’étiquettes parmi {inspected, number} documents échantillonnés sur {setDocs, plural, one {#} other {#}}",
-    "sourceHash": "cd69955c5d0e61f1"
+    "message": "{testSetId} · aucune ébauche d’étiquettes parmi {inspected, plural, one {# document échantillonné} other {# documents échantillonnés}} sur {setDocs, plural, one {#} other {#}}",
+    "sourceHash": "222cc54732d59c01"
   },
   "testStudio.reviewEffort.ece": {
     "message": "ECE {value}",
@@ -26156,12 +26156,12 @@
     "sourceHash": "73d2e01345f695a9"
   },
   "testStudio.reviewEffort.sampledOf": {
-    "message": "{inspected, number} échantillonnés sur {setDocs, plural, one {# document} other {# documents}}",
-    "sourceHash": "65d9eef6ecc5c43b"
+    "message": "{inspected, plural, one {# échantillonné} other {# échantillonnés}} sur {setDocs, plural, one {# document} other {# documents}}",
+    "sourceHash": "b78e6bf9a3e1c866"
   },
   "testStudio.reviewEffort.sampledOfTotal": {
-    "message": "{sampled, number} échantillonnés sur {total, plural, one {# document} other {# documents}}",
-    "sourceHash": "85a6e49be5b2ab5a"
+    "message": "{sampled, plural, one {# échantillonné} other {# échantillonnés}} sur {total, plural, one {# document} other {# documents}}",
+    "sourceHash": "3961b9f489218a41"
   },
   "testStudio.reviewEffort.showMath": {
     "message": "Afficher le calcul — viser une exactitude des étiquettes précise",
@@ -26660,8 +26660,8 @@
     "sourceHash": "1af851907331c0ed"
   },
   "testStudio.testSetDetail.counterMatching": {
-    "message": "({matches, number} correspondants)",
-    "sourceHash": "f562a8a02d9722f3"
+    "message": "({matches, plural, one {# correspondant} other {# correspondants}})",
+    "sourceHash": "8d654144552477e9"
   },
   "testStudio.testSetDetail.counterMatchingAtLeast": {
     "message": "({matches, number}+ correspondants)",
@@ -26672,8 +26672,8 @@
     "sourceHash": "129bbf4d20671ba7"
   },
   "testStudio.testSetDetail.counterRowsOfMatching": {
-    "message": "({shown, number} sur {matches, number} correspondants)",
-    "sourceHash": "58bd9d417f484944"
+    "message": "({shown, number} sur {matches, plural, one {# correspondant} other {# correspondants}})",
+    "sourceHash": "4bb8a877f8aa4716"
   },
   "testStudio.testSetDetail.counterRowsOfMatchingAtLeast": {
     "message": "({shown, number} sur {matches, number}+ correspondants)",
@@ -26768,8 +26768,8 @@
     "sourceHash": "b99dd7e02ae16e81"
   },
   "testStudio.testSetDetail.labelingCompleteWithSkips": {
-    "message": "Génération des ébauches d’étiquettes terminée — {labeled, plural, one {# document étiqueté} other {# documents étiquetés}}, {skipped, number} ignorés (vérité terrain déjà présente). Révisez d’abord les documents qui ont le plus d’alertes de confiance, puis publiez une version pour les figer comme vérité terrain.",
-    "sourceHash": "6cbaa42f0ac32579"
+    "message": "Génération des ébauches d’étiquettes terminée — {labeled, plural, one {# document étiqueté} other {# documents étiquetés}}, {skipped, plural, one {# ignoré} other {# ignorés}} (vérité terrain déjà présente). Révisez d’abord les documents qui ont le plus d’alertes de confiance, puis publiez une version pour les figer comme vérité terrain.",
+    "sourceHash": "2a5354633368bc88"
   },
   "testStudio.testSetDetail.labelingFailed": {
     "message": "Échec de la génération des ébauches d’étiquettes.",

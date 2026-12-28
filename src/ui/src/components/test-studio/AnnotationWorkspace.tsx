@@ -411,9 +411,9 @@ const messages = defineMessages<{
   },
   statusNote: {
     id: 'testStudio.annotationWorkspace.statusNote',
-    defaultMessage: '{completed, number} of {total, number} documents completed',
+    defaultMessage: '{completed, plural, one {#} other {#}} of {total, plural, one {# document} other {# documents}} completed',
     description:
-      "Note under the Status figure on a test set's queue page. {completed} is the number of documents completed; {total} the set's documents.",
+      "Note under the Status figure on a test set's queue page. {completed} is the number of documents completed, a plural so that a translation can agree its words with it (the English is the same in both branches); {total} the set's documents.",
   },
   metricPending: {
     id: 'testStudio.annotationWorkspace.metricPending',
@@ -504,7 +504,8 @@ const messages = defineMessages<{
   },
   orderingCovers: {
     id: 'testStudio.annotationWorkspace.orderingCovers',
-    defaultMessage: 'Ordering covers the {inspected, number} documents examined so far, not all {total, number}.',
+    defaultMessage:
+      'Ordering covers {inspected, plural, one {the # document} other {the # documents}} examined so far, not all {total, number}.',
     description:
       "Note under Key Metrics on a test set's queue page when the worst-first order rests on part of the set. {inspected} is the number of documents examined; {total} the set's documents.",
   },
@@ -533,9 +534,9 @@ const messages = defineMessages<{
   preparingBody: {
     id: 'testStudio.annotationWorkspace.preparingBody',
     defaultMessage:
-      "Reading the labels of this test set's documents ({ready, number} of {total, number} ready). This happens once, in the background; this page refreshes itself.",
+      "Reading the labels of this test set's documents ({ready, plural, one {#} other {#}} of {total, number} ready). This happens once, in the background; this page refreshes itself.",
     description:
-      "Body of the notice on a test set's queue page while the document summaries are being built. {ready} is the number of documents ready; {total} the set's documents.",
+      "Body of the notice on a test set's queue page while the document summaries are being built. {ready} is the number of documents ready, a plural so that a translation can agree its words with it (the English is the same in both branches); {total} the set's documents.",
   },
   loadingQueue: {
     id: 'testStudio.annotationWorkspace.loadingQueue',

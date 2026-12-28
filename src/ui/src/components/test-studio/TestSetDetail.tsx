@@ -554,9 +554,9 @@ const messages = defineMessages<{
   },
   counterMatching: {
     id: 'testStudio.testSetDetail.counterMatching',
-    defaultMessage: '({matches, number} matching)',
+    defaultMessage: '({matches, plural, one {# matching} other {# matching}})',
     description:
-      "Counter beside the Documents table header of a test set's page under a search: {matches} documents of the set match. Tight.",
+      "Counter beside the Documents table header of a test set's page under a search: {matches} documents of the set match. It is a plural so that a translation can agree its words with the number; the English is the same in both branches. Tight.",
   },
   counterMatchingAtLeast: {
     id: 'testStudio.testSetDetail.counterMatchingAtLeast',
@@ -566,9 +566,9 @@ const messages = defineMessages<{
   },
   counterRowsOfMatching: {
     id: 'testStudio.testSetDetail.counterRowsOfMatching',
-    defaultMessage: '({shown, number} of {matches, number} matching)',
+    defaultMessage: '({shown, number} of {matches, plural, one {# matching} other {# matching}})',
     description:
-      "Counter beside the Documents table header of a test set's page under a search: {shown} documents on this page of the {matches} that match. Tight.",
+      "Counter beside the Documents table header of a test set's page under a search: {shown} documents on this page of the {matches} that match. {matches} is a plural so that a translation can agree its words with the number; the English is the same in both branches. Tight.",
   },
   counterRowsOfMatchingAtLeast: {
     id: 'testStudio.testSetDetail.counterRowsOfMatchingAtLeast',
@@ -617,9 +617,9 @@ const messages = defineMessages<{
   labelingCompleteWithSkips: {
     id: 'testStudio.testSetDetail.labelingCompleteWithSkips',
     defaultMessage:
-      'Draft labeling complete — {labeled, plural, one {# document} other {# documents}} labeled, {skipped, number} skipped (already had ground truth). Review the documents with the most confidence alerts first, then publish a version to freeze them as ground truth.',
+      'Draft labeling complete — {labeled, plural, one {# document} other {# documents}} labeled, {skipped, plural, one {# skipped} other {# skipped}} (already had ground truth). Review the documents with the most confidence alerts first, then publish a version to freeze them as ground truth.',
     description:
-      "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels; {skipped} how many were left out because they already had ground truth.",
+      "Notice on a test set's page when draft labeling finished. {labeled} is how many documents got draft labels; {skipped} how many were left out because they already had ground truth, a plural so that a translation can agree its words with the number (the English is the same in both branches).",
   },
   sortByName: {
     id: 'testStudio.testSetDetail.sortByName',
