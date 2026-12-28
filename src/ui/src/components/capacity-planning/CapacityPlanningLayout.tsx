@@ -35,6 +35,7 @@ import useConfiguration from '../../hooks/use-configuration';
 import { blueprintService, blueprintServiceName, isBlueprintMeteringKey, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useUserRole from '../../hooks/use-user-role';
+import { describeServerText } from '../../hooks/utils/graphql-error';
 import useSettingsContext from '../../contexts/settings';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import useDocumentsContext from '../../contexts/documents';
@@ -2012,12 +2013,15 @@ const localizeResult = (result: CapacityResult | null, intl: IntlShape): Capacit
       return shown(m(resultMessages.noDocumentConfigurations), zeroTotals);
     case 'zeroDocsPerHour':
       return shown(m(resultMessages.zeroDocsPerHour), zeroTotals);
-    case 'calculationFailed':
-      // The service's own text, when it sent one, is shown as it came.
-      return shown(result.errorMessage || m(resultMessages.calculationFailedError), [
+    case 'calculationFailed': {
+      // The service's own text, when it sent one, is shown as it came, with the codes PR 1's
+      // describeServerText knows worded in the UI's language.
+      const sent = result.errorMessage ? describeServerText(result.errorMessage, intl) : '';
+      return shown(sent || m(resultMessages.calculationFailedError), [
         field(resultMessages.statusLabel, resultMessages.calculationFailedValue),
-        field(resultMessages.errorLabel, result.errorMessage || m(resultMessages.unknownError)),
+        field(resultMessages.errorLabel, sent || m(resultMessages.unknownError)),
       ]);
+    }
     case 'serviceUnavailable':
       return shown(m(resultMessages.serviceUnavailableError), [
         field(resultMessages.statusLabel, resultMessages.serviceUnavailableValue),

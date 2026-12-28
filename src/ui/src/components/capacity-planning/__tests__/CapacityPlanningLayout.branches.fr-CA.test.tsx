@@ -431,6 +431,21 @@ describe('Capacity Planning calculation errors in fr-CA', () => {
     expect(outsideCatalog(container, ['5', 'Quota lookup denied', ...DEBUG_VALUES])).toEqual([]);
   });
 
+  it("words the service's generic error from the catalog when the calculation fails with it", async () => {
+    ctx.graphql.mockResolvedValue({
+      data: { calculateCapacity: { success: false, errorMessage: 'An unexpected server error occurred. Request ID: r-4' } },
+    });
+    const user = userEvent.setup();
+    const { container } = renderWithIntl(<CapacityPlanningLayout />, FR);
+    await screen.findByText(/⟦Capacity Planning⟧/);
+    await populateAndSchedule(user, '5');
+    await calculate(user);
+    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    expect((await screen.findAllByText(/⟦An unexpected server error occurred\. Request ID: ⟧r-4/)).length).toBeGreaterThan(0);
+    expectBanners();
+    expect(outsideCatalog(container, ['5', 'r-4', ...DEBUG_VALUES])).toEqual([]);
+  });
+
   it('shows the catalog texts when the calculation fails without a message', async () => {
     ctx.graphql.mockResolvedValue({ data: { calculateCapacity: { success: false } } });
     const user = userEvent.setup();
