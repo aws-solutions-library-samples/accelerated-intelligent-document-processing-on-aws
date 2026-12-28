@@ -55,7 +55,9 @@ configuration revision it is processed with. A revision that holds no `routing`
 section, such as one saved before routing tables existed, routes with the table the
 `default` profile holds, as it takes every setting it lacks from `default` (see
 [Selecting a revision for processing or testing](./configuration-profiles.md#selecting-a-revision-for-processing-or-testing)):
-the built-in routing rules unless an Admin changed `default`'s.
+the built-in routing rules unless an Admin changed `default`'s. A `routing` section
+whose tables are all at hook points has no table at the Review Routing step, and that
+step then runs the [built-in routing rules](#the-built-in-routing-rules).
 
 The Review Routing step's table is evaluated once per run, by the **Review
 Routing** step, which comes after policy rule validation and before summarization,
@@ -601,7 +603,7 @@ routing:
     - id: ocr-quality
       label: Poor scans
       stage: post_ocr
-      order: 20                      # After the OCR scoring hook, which has order 10
+      order: 100                     # After the point's hooks with order 100 or lower
       rules:
         - id: poor-scan
           conditions:
@@ -653,20 +655,27 @@ How a table at a hook point runs:
   so a document run again from `classification` after OCR keeps its OCR.
 - Tables at `post_extraction` run in the order the `tables` list holds them. The
   `extraction.postHook` hooks run once per section, before them.
-- A table fails closed. When it can't be evaluated, the document can't run again
-  where its outcome says, or its override doesn't apply, the document ends as
-  `FAILED` with the reason. The document carries the reason as a processing issue
-  (`routing_table_failed`), which the web UI shows and `idp-cli status` prints, and
-  the execution history names the table too. A hook's `onError` setting doesn't
-  apply to a table, and a hook that stops the hooks after it (`skip-remaining`)
-  doesn't stop a table.
+- A table at `post_ocr` that can run the document again can't come before the
+  [PII tokenizer](./extensions/pii-anonymizer.md#tokenize-and-restore-mode). It would
+  end the run before the tokenizer replaced the personal data, and the next run would
+  read the original text. A save refuses it and names the order to use: the
+  tokenizer's or higher. On the same order the tokenizer runs first.
+- A table fails closed. When it can't be evaluated, a result it needs can't be
+  read, the document can't run again where its outcome says, or its override doesn't
+  apply, the document ends as `FAILED` with the reason. The document carries the
+  reason as a processing issue (`routing_table_failed`), which the web UI shows and
+  `idp-cli status` prints, and the execution history names the table too. A hook's
+  `onError` setting doesn't apply to a table, and a hook that stops the hooks after
+  it (`skip-remaining`) doesn't stop a table.
 - When the table's engine can't answer for a moment (throttled, timed out, or its
-  execution environment failed), the table is tried again before the document
+  execution environment failed), or a section's result or the policy rule validation
+  summary can't be read for a moment, the table is tried again before the document
   stops. [Engines](#engines) gives the tries. At the points other than
   `post_extraction`, the dispatcher makes them itself, so the point's Lambda hooks
   don't run again.
 - A table that is off (`enabled: false`) is kept and not evaluated. A hook point
-  with no table on runs nothing new.
+  with no table on runs nothing new. When every table at the Review Routing step is
+  off, that step runs no routing rule, the built-in ones included.
 - Each table a document runs is one call to the Review Routing step's Lambda. The
   document's usage counts it under `Routing`, whatever the table answers.
 - A document runs again once per chain, as at the Review Routing step. On the run
@@ -1026,6 +1035,10 @@ On the table:
 - A routing rule's **Actions** menu has **Edit**, **Duplicate** (a copy under a new
   id, right after it), **Move up**, **Move down** and **Delete**, which asks before
   it removes the routing rule. Dragging a routing rule by its handle reorders too.
+- With no table at the Review Routing step, the tab says that the step uses the
+  [built-in routing rules](#the-built-in-routing-rules), and saves no table for them.
+- An empty table at that step replaces the built-in routing rules, so every document
+  gets the default outcome. **Restore built-in routing rules** puts them in the table.
 - **More actions** has **Import DMN**, **Export DMN 1.5**, **Export DMN 1.3** (see
   [DMN XML export and import](#dmn-xml-export-and-import)) and **Restore built-in
   routing rules**.
@@ -1158,7 +1171,9 @@ A file holds one table. An export writes the Review Routing step's table, or the
 table `--table-id` names. An import keeps the id in the file, or takes the one
 `--table-id` gives. An upload replaces the profile's whole `routing` section, so
 pass the profile's configuration with `--config-file` to keep its other tables:
-the imported table replaces the one with its id, or is added.
+the imported table replaces the one with its id, or is added. Without it, uploading a
+table at a hook point leaves the profile no table at the Review Routing step, so the
+built-in routing rules run there.
 
 The file holds one decision with one decision table, hit policy `FIRST`. Each
 input column is one input of this page written as a call (`reviewed`,
@@ -1220,7 +1235,9 @@ Routing Rules tab keeps the value when you edit the table. The engine is part of
 the stack whether or not `EnableWorkflows` is on, so no stack setting is needed. A
 headless stack has no review queues and no engine. There, `idp-cli config-upload`
 and the SDK refuse a table at a hook point that names `kie`, because a table there
-stops a document it can't evaluate, and it would stop every document.
+stops a document it can't evaluate, and it would stop every document. In Asia
+Pacific (New Zealand) and Asia Pacific (Taipei), where Lambda has no SnapStart, the
+engine runs without it, so the first call after a quiet spell takes longer.
 
 The two engines route a document alike. The DMN engine reads a value as `builtin`
 does: a numeric text such as `"1500.75"` as its number, an ISO date-time as its
@@ -1233,16 +1250,18 @@ does.
 With `kie`, the Review Routing step's Lambda calls the engine's Lambda once per
 table it evaluates. When the engine can't answer for a moment, the table is tried
 again first: the call to the engine's Lambda failed, or the Lambda's execution
-environment did (the **Retried** column below). The tries wait 10 seconds, then 2.5
-times longer each time, up to 8 times:
+environment did (the **Retried** column below). It is tried up to 5 more times,
+waiting 10 seconds and then 2.5 times longer each time, about 11 minutes in all. The
+document keeps its place among the documents being processed at the same time while
+it waits:
 
 - At the Review Routing step, the step raises `TransientError`, and the state
-  machine runs it again with the `RoutingStep` state's retry policy.
+  machine runs it again.
 - At `post_extraction`, the `PostExtractionRoutingStep` state is run again the same
   way.
 - At the other hook points, the pipeline hooks dispatcher calls the table again
-  itself, so the point's Lambda hooks don't run twice. It stops trying when its
-  15-minute limit is near, which gives a table there about 10 minutes.
+  itself, so the point's Lambda hooks don't run twice. It stops sooner when its own
+  15-minute limit is near.
 
 When the engine still can't answer after the last try, or answered with a refusal
 or an error of its own, the table can't be evaluated:
@@ -1261,14 +1280,10 @@ can count several times (see [Logs and metrics](#logs-and-metrics)):
 | `code` | Meaning | Retried |
 |---|---|---|
 | `NOT_CONFIGURED` | The routing function has no engine to call (`IDP_DMN_ENGINE_FUNCTION` is not set) | No |
-| `INVOKE_FAILED` | The call to the engine's Lambda failed, for example throttled or timed out | Yes |
+| `INVOKE_FAILED` | The call to the engine's Lambda failed | When the cause passes by itself: throttled, timed out, a dropped connection, or a function a stack update is still creating. Not for a missing permission, a KMS key Lambda can't use, or a request that is invalid or too large |
 | `ENGINE_ERROR` | The engine's Lambda failed: an unhandled error, a timeout or out of memory | Only when its execution environment failed (an `errorType` starting `Runtime.`, such as a process that exited) |
 | `MODEL_REFUSED`, `COMPILE_FAILED`, `BAD_REQUEST` | The engine refused the table | No |
 | `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it | No |
-
-A call that fails for a reason that doesn't pass, such as a missing permission, is
-retried too, so its documents reach the Default queue, or stop, only after the
-retries run out.
 
 The engine's own alarms, on its Lambda's errors and throttles, notify the stack's
 alerts topic.
@@ -1506,7 +1521,7 @@ routing:
     - id: ocr-quality                # A table at a hook point
       label: Poor scans
       stage: post_ocr                # post_ocr | post_classification | post_extraction | post_rule_validation
-      order: 20                      # Among the point's hooks, lower first; 100 when not set
+      order: 100                     # Among the point's hooks, lower first; 100 when not set
       hit_policy: FIRST
       engine: builtin
       rules:

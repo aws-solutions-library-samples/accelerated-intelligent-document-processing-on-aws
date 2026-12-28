@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import ClientError
 
 from idp_common.config.routing_models import (
     RoutingAction,
@@ -27,6 +28,7 @@ from idp_common.config.routing_models import (
     queue_actions,
 )
 from idp_common.config.routing_validation import MAX_HOOK_RESULT_BYTES
+from idp_common.models import Section
 from idp_common.review_queues import routing_step
 from idp_common.review_queues.hook_results import HookResults
 from idp_common.review_queues.routing_step import (
@@ -39,6 +41,7 @@ from idp_common.review_queues.routing_step import (
     test_table,
 )
 from idp_common.review_queues.statuses import QueueItemState
+from idp_common.utils.transient_errors import TransientError
 
 pytestmark = pytest.mark.unit
 
@@ -1038,3 +1041,154 @@ class TestTheFailureOnTheRow:
         )
 
         assert documents.get_document("missing.pdf") is None
+
+
+class _SectionS3:
+    """Section results by URI; an error stands for a read that failed."""
+
+    def __init__(self, *results):
+        self.results = {f"s3://o/{n}.json": r for n, r in enumerate(results, start=1)}
+
+    def get_json_content(self, uri):
+        result = self.results[uri]
+        if isinstance(result, Exception):
+            raise result
+        return {"inference_result": result}
+
+
+def _s3_error(code):
+    return ClientError({"Error": {"Code": code, "Message": "secret"}}, "GetObject")
+
+
+class TestAReadThatFailed:
+    """A table at a hook point does not decide on a value it could not read: a cause
+    that passes is tried again, any other stops the document."""
+
+    def _decide(self, *results, conditions=None):
+        document = _document()
+        document.sections = [
+            Section(
+                section_id=str(n),
+                classification=name,
+                page_ids=["1"],
+                extraction_result_uri=f"s3://o/{n}.json",
+            )
+            for n, name in enumerate(["Invoice", "W2"][: len(results)], start=1)
+        ]
+        table = RoutingTable(
+            id="big",
+            stage="post_extraction",
+            rules=[
+                RoutingRule(
+                    id="over",
+                    conditions=conditions
+                    or [
+                        RoutingCondition(
+                            input="field_value", path="Invoice:Total", test="> 1000"
+                        )
+                    ],
+                    actions=_run_from(),
+                )
+            ],
+        )
+        config = _config(table)
+        config.classes = [
+            {
+                "$id": name,
+                "x-aws-idp-document-type": name,
+                "type": "object",
+                "properties": {"Total": {"type": "number"}},
+            }
+            for name in ("Invoice", "W2")
+        ]
+        return decide_at_hook(
+            document,
+            config,
+            stage="post_extraction",
+            mode="pipeline",
+            execution_arn="arn:run",
+            run_plan=None,
+            s3=_SectionS3(*results),
+            rerun_check=lambda *args: "",
+        )
+
+    def test_a_readable_section_decides(self):
+        assert self._decide({"Total": 5000}).decision == "rerun"
+
+    @pytest.mark.parametrize("code", ["SlowDown", "ServiceUnavailable"])
+    def test_a_throttled_read_is_tried_again(self, code):
+        with pytest.raises(TransientError) as raised:
+            self._decide(_s3_error(code))
+
+        assert code in str(raised.value)
+        assert "secret" not in str(raised.value)
+
+    @pytest.mark.parametrize("code", ["AccessDenied", "NoSuchKey"])
+    def test_any_other_failed_read_stops_the_document(self, code):
+        with pytest.raises(RoutingTableError) as raised:
+            self._decide(_s3_error(code))
+
+        assert "the result of section 1 could not be read" in str(raised.value)
+        assert code in str(raised.value)
+        assert "secret" not in str(raised.value)
+
+    def test_a_section_of_another_class_is_not_needed(self):
+        assert self._decide({"Total": 5000}, _s3_error("SlowDown")).decision == "rerun"
+
+    def test_a_count_over_the_document_needs_every_section(self):
+        with pytest.raises(TransientError):
+            self._decide(
+                {"Total": 5000},
+                _s3_error("SlowDown"),
+                conditions=[
+                    RoutingCondition(input="extraction_failed_count", test="> 0")
+                ],
+            )
+
+    def test_a_policy_summary_that_cannot_be_read_is_not_no_verdict(self):
+        table = RoutingTable(
+            id="failed",
+            stage="post_rule_validation",
+            rules=[
+                RoutingRule(
+                    id="any",
+                    conditions=[
+                        RoutingCondition(input="failed_policy_rule_count", test="> 0")
+                    ],
+                    actions=_run_from(),
+                )
+            ],
+        )
+        document = _document(
+            rule_validation_result=SimpleNamespace(output_uri="s3://o/1.md")
+        )
+
+        with pytest.raises(TransientError, match="policy rule validation summary"):
+            decide_at_hook(
+                document,
+                _config(table),
+                stage="post_rule_validation",
+                mode="pipeline",
+                execution_arn="arn:run",
+                run_plan=None,
+                s3=_SectionS3(_s3_error("SlowDown")),
+                rerun_check=lambda *args: "",
+            )
+
+    def test_the_review_routing_step_still_reads_it_as_no_value(self):
+        """That step has a queue to fall back to; its reader is not strict."""
+        from idp_common.review_queues.routing_inputs import InputReader
+
+        document = _document()
+        document.sections = [
+            Section(
+                section_id="1",
+                classification="Invoice",
+                extraction_result_uri="s3://o/1.json",
+            )
+        ]
+        reader = InputReader(
+            document, _config(), "pipeline", s3=_SectionS3(_s3_error("SlowDown"))
+        )
+
+        assert reader.facts()["1"].readable is False

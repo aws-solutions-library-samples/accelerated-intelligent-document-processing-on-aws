@@ -214,6 +214,10 @@ class TestAfterTheSectionMap:
             "execution_input.$": "$$.Execution.Input",
             "hook_stage": "post_extraction",
             "hook_results.$": "$.HookResults",
+            "retry_count.$": "$$.State.RetryCount",
+            "transient_retry_limit": TOP["RoutingStep"]["Parameters"][
+                "transient_retry_limit"
+            ],
         }
         assert step["ResultPath"] == "$.RoutingResult"
         assert step["Next"] == "CheckPostExtractionRoutingDecision"

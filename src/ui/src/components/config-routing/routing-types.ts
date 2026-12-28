@@ -4,8 +4,8 @@
 // The `routing` section of a configuration profile, as the Routing Rules tab edits it, and
 // the catalogue of what a condition can test, with the stages each input has a value at.
 // routing-inputs.json is generated from ROUTING_INPUTS in
-// idp_common/config/routing_validation.py by
-// scripts/generate_run_step_catalog.py (never edited by hand). The server validates a
+// idp_common/config/routing_validation.py, and the built-in table from the system
+// defaults, by scripts/generate_run_step_catalog.py (never edited by hand). The server validates a
 // saved section again; nothing here decides what is valid.
 import catalog from './routing-inputs.json';
 import { REVIEW_ROUTING_STAGE, STAGES, isHookStage } from './routing-stages';
@@ -260,13 +260,11 @@ const asRule = (value: unknown): RoutingRule => {
   };
 };
 
-const DEFAULT_TABLE_ID = 'review-routing';
-
 const asTable = (value: unknown): RoutingTable => {
   const table = asRecord(value);
   const order = asNumber(table.order);
   return {
-    id: typeof table.id === 'string' && table.id ? table.id : DEFAULT_TABLE_ID,
+    id: typeof table.id === 'string' && table.id ? table.id : catalog.builtin_table.id,
     // The new settings are kept only when the profile has them, so a profile that has
     // none saves as it was read.
     ...(typeof table.label === 'string' ? { label: table.label } : {}),
@@ -275,7 +273,9 @@ const asTable = (value: unknown): RoutingTable => {
     ...(order === undefined ? {} : { order }),
     hit_policy: typeof table.hit_policy === 'string' && table.hit_policy ? table.hit_policy : 'FIRST',
     engine: typeof table.engine === 'string' && table.engine ? table.engine : 'builtin',
-    rules: (Array.isArray(table.rules) ? table.rules : []).map(asRule),
+    // A table that names no rules holds the built-in ones, as on the server; an empty list
+    // is a table an Admin emptied.
+    rules: (Array.isArray(table.rules) ? table.rules : catalog.builtin_table.rules).map(asRule),
     default_outcome: asDefaultOutcome(table.default_outcome),
   };
 };
@@ -305,10 +305,22 @@ export const withRules = (routing: RoutingConfig, rules: RoutingRule[], index = 
   tables: routing.tables.map((table, position) => (position === index ? { ...table, rules } : table)),
 });
 
-/** The built-in routing rules of the system defaults that a table does not have, in their order. */
+/** The routing rules the Review Routing step runs for a section that has no table there. */
+export const BUILT_IN_RULES: readonly RoutingRule[] = catalog.builtin_table.rules.map(asRule);
+
+/**
+ * The rules of a section's table at the Review Routing step (the enabled one, else the
+ * first there), or the built-in ones when it has none, as the server runs.
+ */
+const reviewRoutingRules = (routing: RoutingConfig): readonly RoutingRule[] => {
+  const atStep = routing.tables.filter((table) => table.stage === REVIEW_ROUTING_STAGE);
+  return (atStep.find((table) => table.enabled !== false) ?? atStep[0])?.rules ?? BUILT_IN_RULES;
+};
+
+/** The built-in routing rules of `default`'s table that a table does not have, in their order. */
 export const missingBuiltInRules = (table: Pick<RoutingTable, 'rules'>, defaults: unknown): RoutingRule[] => {
   const present = new Set(table.rules.map((rule) => rule.id));
-  return (readRouting(defaults).tables[0]?.rules ?? []).filter((rule) => isBuiltIn(rule) && !present.has(rule.id));
+  return reviewRoutingRules(readRouting(defaults)).filter((rule) => isBuiltIn(rule) && !present.has(rule.id));
 };
 
 /**

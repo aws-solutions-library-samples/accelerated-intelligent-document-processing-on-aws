@@ -686,3 +686,92 @@ class TestOverridesTheProfileDoesNotUse:
             self._warnings(overrides, settings, {**run_from, "profile": "careful"})
             == []
         )
+
+
+_TOKENIZER = "arn:aws:lambda:us-east-1:111122223333:function:tokenizer"
+
+
+def _pii_config(
+    table_order=20,
+    hook=None,
+    action=_RUN_FROM,
+    default=(),
+    **over,
+):
+    table = _hook_table(actions=[action] if action else [], order=table_order, **over)
+    table["default_outcome"] = {"actions": list(default)}
+    hook = {"arn": _TOKENIZER, "featureId": "pii-anonymizer", **(hook or {})}
+    return IDPConfig.model_validate(
+        {
+            "classes": _CLASSES,
+            "ocr": {"postHook": [hook]},
+            "routing": {"tables": [_review_table(), table]},
+        }
+    )
+
+
+class TestATableBeforeThePiiTokenizer:
+    """A table after OCR that runs the document again ends the run before a later
+    tokenizer hook, and the next run starts with the untokenized text."""
+
+    @pytest.mark.parametrize(
+        "action",
+        [
+            _RUN_FROM,
+            {
+                "type": "run_from",
+                "start_at": "classification",
+                "overrides": {"extraction.top_p": 0.2},
+            },
+        ],
+        ids=["another profile", "overrides only"],
+    )
+    def test_it_is_refused_with_the_order_to_use(self, action):
+        with pytest.raises(ConfigurationValidationError) as raised:
+            validate_routing(_pii_config(action=action))
+
+        message = str(raised.value)
+        assert "ocr-quality" in message
+        assert "order is 20 and the tokenizer's 100" in message
+        assert "order 100 or higher" in message
+
+    @pytest.mark.parametrize("order", [100, 101])
+    def test_the_same_order_or_a_higher_one_is_accepted(self, order):
+        """On a tie the dispatcher runs the hook first."""
+        validate_routing(_pii_config(table_order=order))
+
+    def test_the_default_outcome_counts(self):
+        with pytest.raises(ConfigurationValidationError, match="PII tokenizer"):
+            validate_routing(_pii_config(action=None, default=[_RUN_FROM]))
+
+    def test_the_value_protection_function_is_the_tokenizer_too(self):
+        config = _pii_config(hook={"featureId": "renamed"})
+        validate_routing(config)
+        config.value_protection.arn = _TOKENIZER + ":live"
+
+        with pytest.raises(ConfigurationValidationError, match="PII tokenizer"):
+            validate_routing(config)
+
+    @pytest.mark.parametrize(
+        "over",
+        [
+            {"enabled": False},
+            {"hook": {"enabled": False}},
+            {"hook": {"featureId": "ocr-scorer"}},
+            {"action": None},
+        ],
+        ids=["table off", "tokenizer off", "another hook", "never runs again"],
+    )
+    def test_what_cannot_pass_the_tokenizer_is_accepted(self, over):
+        validate_routing(_pii_config(**over))
+
+    def test_a_save_that_only_moves_the_tokenizer_is_checked(self):
+        """`routing` is not in the write, and the stored table now comes first."""
+        from idp_common.config.configuration_manager import ConfigurationManager
+
+        config = _pii_config()
+        check = ConfigurationManager._validate_routing
+
+        with pytest.raises(ConfigurationValidationError, match="PII tokenizer"):
+            check(config, {"ocr": {"postHook": [{"arn": _TOKENIZER}]}}, None)
+        check(config, {"ocr": {"backend": "textract"}}, None)

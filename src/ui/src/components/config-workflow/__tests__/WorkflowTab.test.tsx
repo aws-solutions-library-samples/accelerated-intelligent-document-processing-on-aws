@@ -149,31 +149,14 @@ describe('the label of an edge that runs a document again', () => {
 });
 
 describe('the Review Routing step with no table there', () => {
-  it('draws the built-in routing rules of the system defaults, which it runs', () => {
-    const defaults = {
-      tables: [
-        {
-          id: 'review-routing',
-          rules: [
-            {
-              id: 'builtin-confidence-alerts',
-              label: 'Confidence alerts',
-              conditions: [{ input: 'confidence_alert_count', test: '> 0' }],
-              actions: [{ type: 'review_queue', queue: 'default' }],
-            },
-            { id: 'custom', label: 'Not built in', conditions: [], actions: [] },
-          ],
-        },
-      ],
-    };
+  it('draws the built-in routing rules, which it runs', () => {
     renderTab({
       onOpen: vi.fn(),
-      defaults,
       formValues: { ...FORM, hitl: { enabled: true }, routing: { tables: [{ id: 'review-routing', stage: 'post_ocr', rules: [] }] } },
     });
 
-    expect(screen.getByRole('button', { name: /^1 · Confidence alerts, → default/ })).toBeTruthy();
-    expect(screen.queryByText(/Not built in/)).toBeNull();
+    expect(screen.getByRole('button', { name: /^1 · Failed extractions, → default/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^2 · Confidence alerts, → default/ })).toBeTruthy();
   });
 });
 

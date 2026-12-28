@@ -976,6 +976,30 @@ class TestFailsClosed:
 
         assert client.names() == [ROUTING_ARN] * mod._TABLE_ATTEMPTS
 
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "AccessDeniedException",
+            "KMSAccessDeniedException",
+            "RequestTooLargeException",
+        ],
+    )
+    def test_an_invoke_that_is_refused_is_not_tried_again(self, monkeypatch, mod, code):
+        class _Refused(Exception):
+            response = {"Error": {"Code": code}}
+
+        def refused(event):
+            raise _Refused("no")
+
+        client, _ = _wire(
+            monkeypatch, mod, _row(tables=[_table()]), {ROUTING_ARN: refused}
+        )
+
+        with pytest.raises(mod.HookFatalError):
+            _dispatch(mod)
+
+        assert client.names() == [ROUTING_ARN]
+
     def test_a_transient_failure_waits_on_the_post_extraction_schedule(
         self, monkeypatch, mod
     ):

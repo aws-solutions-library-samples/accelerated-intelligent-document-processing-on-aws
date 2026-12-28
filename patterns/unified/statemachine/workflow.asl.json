@@ -2256,14 +2256,16 @@
     },
     "PostExtractionRoutingStep": {
       "Type": "Task",
-      "Comment": "Evaluates the profile's routing tables at post_extraction (idp_common.review_queues.routing_step.decide_at_hook), in the order the profile lists them. They are not among the per-section postExtraction hooks, which run once per section, so their order is not used. They read the section inputs of RoutingStep and the results of the earlier hooks ($.HookResults). The answer is continue or rerun. No Catch: a table that cannot be evaluated fails the run, as a routing table fails closed.",
+      "Comment": "Evaluates the profile's routing tables at post_extraction (idp_common.review_queues.routing_step.decide_at_hook), in the order the profile lists them. They are not among the per-section postExtraction hooks, which run once per section, so their order is not used. They read the section inputs of RoutingStep and the results of the earlier hooks ($.HookResults). The answer is continue or rerun. No Catch: a table that cannot be evaluated fails the run, as a routing table fails closed. retry_count and transient_retry_limit are RoutingStep's: on the last try the handler puts the reason on the document's row before it fails.",
       "Resource": "${RoutingLambdaArn}",
       "Parameters": {
         "execution_arn.$": "$$.Execution.Id",
         "document.$": "$.Result.document",
         "execution_input.$": "$$.Execution.Input",
         "hook_stage": "post_extraction",
-        "hook_results.$": "$.HookResults"
+        "hook_results.$": "$.HookResults",
+        "retry_count.$": "$$.State.RetryCount",
+        "transient_retry_limit": 5
       },
       "ResultPath": "$.RoutingResult",
       "Retry": [
@@ -2935,14 +2937,14 @@
     },
     "RoutingStep": {
       "Type": "Task",
-      "Comment": "Review routing (idp_common.review_queues.routing_step). It runs after policy rule validation and its hook, so a routing rule can read the policy outcome. It answers hold (the document was placed in a review queue), continue, rejected, or rerun (a routing rule's run_from action runs the document again from a step under another profile). No Catch: a document whose routing cannot be decided must not go on to final output unreviewed, so a failure here fails the run, which can be started again. A legacy-HITL or Test Studio document always continues. retry_count and transient_retry_limit tell the handler whether a TransientError it raises will be retried: a routing table whose engine could not answer for a moment raises one while retries are left, and falls back to the Default queue (or, after a review, continues) on the last attempt. transient_retry_limit is the TransientError retrier's MaxAttempts, and patterns/unified/tests/test_workflow_transient_retry.py keeps the two equal.",
+      "Comment": "Review routing (idp_common.review_queues.routing_step). It runs after policy rule validation and its hook, so a routing rule can read the policy outcome. It answers hold (the document was placed in a review queue), continue, rejected, or rerun (a routing rule's run_from action runs the document again from a step under another profile). No Catch: a document whose routing cannot be decided must not go on to final output unreviewed, so a failure here fails the run, which can be started again. A legacy-HITL or Test Studio document always continues. retry_count and transient_retry_limit tell the handler whether a TransientError it raises will be retried: a routing table whose engine could not answer for a moment raises one while retries are left, and falls back to the Default queue (or, after a review, continues) on the last attempt. transient_retry_limit is below the TransientError retrier's MaxAttempts on purpose: 5 retries wait about 11 minutes and 8 about 2.8 hours, and the run holds a concurrency slot while it waits. patterns/unified/tests/test_workflow_transient_retry.py checks the bound.",
       "Resource": "${RoutingLambdaArn}",
       "Parameters": {
         "execution_arn.$": "$$.Execution.Id",
         "document.$": "$.RuleValidationOrchestrationResult.document",
         "execution_input.$": "$$.Execution.Input",
         "retry_count.$": "$$.State.RetryCount",
-        "transient_retry_limit": 8
+        "transient_retry_limit": 5
       },
       "ResultPath": "$.RoutingResult",
       "Retry": [

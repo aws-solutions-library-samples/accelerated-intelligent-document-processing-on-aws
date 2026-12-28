@@ -532,8 +532,7 @@ describe('a profile with no table at the Review Routing step', () => {
       ],
     },
   });
-  const BUILT_IN = [rule('builtin-confidence-alerts', 'Confidence alerts', 'default')];
-  const graph = buildWorkflowGraph(MOVED, { showDisabled: false, builtInRules: BUILT_IN });
+  const graph = buildWorkflowGraph(MOVED, { showDisabled: false });
   const columnOf = (decision: string) => graph.columns.find((column) => column.decision === decision)?.rows;
 
   it("keeps the moved table's rows in its own column, apart from those of the Review Routing step", () => {
@@ -547,18 +546,26 @@ describe('a profile with no table at the Review Routing step', () => {
     const [hold, ...rows] = columnOf('review_routing') ?? [];
 
     expect(hold).toMatch(/^hold:/);
-    expect(rows.map((row) => say(nodeOf(graph, row).title))).toEqual(['1 · Confidence alerts', 'Default outcome']);
+    expect(rows.map((row) => say(nodeOf(graph, row).title))).toEqual([
+      '1 · Failed extractions',
+      '2 · Confidence alerts',
+      '3 · Missing required fields',
+      'Default outcome',
+    ]);
     expect(say(nodeOf(graph, rows[0]).outcome)).toBe('→ default');
-    expect(edgesOf(graph, 'queue')).toEqual([[rows[0], 'queue:default']]);
+    expect(edgesOf(graph, 'queue')).toEqual(rows.slice(0, 3).map((row) => [row, 'queue:default']));
   });
 
-  it('draws its default outcome alone when the built-in rules are not known', () => {
-    const [, ...rows] = buildWorkflowGraph(MOVED, { showDisabled: false }).columns.find(
-      (column) => column.decision === 'review_routing',
-    )!.rows;
+  it('draws the built-in routing rules of a table that names none, and none for an emptied one', () => {
+    const rowsWith = (table: Rec): number =>
+      buildWorkflowGraph(profile({ hitl: { enabled: true }, routing: { tables: [{ id: 'mine', ...table }] } }), {
+        showDisabled: false,
+      })
+        .columns.find((column) => column.decision === 'review_routing')!
+        .rows.filter((row) => row.startsWith('rule:')).length;
 
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatch(/^default:/);
+    expect(rowsWith({})).toBe(3);
+    expect(rowsWith({ rules: [] })).toBe(0);
   });
 
   it('keeps the rows of a table whose id is the key the Review Routing step uses', () => {
@@ -567,7 +574,7 @@ describe('a profile with no table at the Review Routing step', () => {
         hitl: { enabled: true },
         routing: { tables: [{ id: 'built-in', stage: 'post_ocr', rules: [], default_outcome: { actions: [] } }] },
       }),
-      { showDisabled: false, builtInRules: BUILT_IN },
+      { showDisabled: false },
     );
 
     const ocrRows = named.columns.find((column) => column.decision === 'table:built-in')?.rows ?? [];

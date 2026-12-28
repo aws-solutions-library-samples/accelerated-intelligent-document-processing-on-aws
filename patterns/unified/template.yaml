@@ -7941,7 +7941,9 @@ Resources:
   # PipelineHooksDispatcherFunction - invoked from the SFN at each pipeline
   # extension point. Reads `Configuration#System#PipelineHooks` from the
   # ConfigurationTable and fans out to feature-registered hook Lambdas.
-  # Zero-cost when no hooks are registered (one DDB GetItem + return).
+  # Costs little when nothing is registered: one DynamoDB GetItem, and at the three
+  # hook points a routing table can run at, one more for `Config#default` when the
+  # profile has no routing section.
   ##########################################################################
   PipelineHooksDispatcherFunctionRole:
     Type: AWS::IAM::Role

@@ -68,6 +68,42 @@ CODE_ENGINE_ERROR = "ENGINE_ERROR"
 #: unhandled exception of the engine's own, or a timeout, is not retried.
 RUNTIME_ERROR_PREFIX = "Runtime."
 
+#: Lambda ``Invoke`` errors that pass by themselves, beside the ones
+#: ``idp_common.utils.transient_errors`` knows for every service (throttling, a bare
+#: 5xx, a timeout, a dropped connection). ``ResourceNotFoundException`` is here for a
+#: stack update that is still creating the engine or its alias: an engine that stays
+#: missing costs the caller's retries, which are bounded. Every other error is final,
+#: among them a missing permission, a KMS key Lambda cannot use, and a request that is
+#: invalid or too large: the same call fails the same way.
+RETRYABLE_INVOKE_ERRORS = frozenset(
+    {
+        "ServiceException",
+        "ResourceNotFoundException",
+        "ResourceNotReadyException",
+        "ResourceConflictException",
+        "CodeArtifactUserPendingException",
+        "SnapStartNotReadyException",
+        "SnapStartTimeoutException",
+        "ENINotReadyException",
+        "EC2UnexpectedException",
+        "SubnetIPAddressLimitReachedException",
+    }
+)
+
+
+def _call_can_succeed_later(error: Exception) -> bool:
+    """Whether a call to the engine that raised ``error`` can succeed in a moment."""
+    from botocore.exceptions import ClientError
+
+    from idp_common.utils.transient_errors import is_transient_error
+
+    if (
+        isinstance(error, ClientError)
+        and error.response.get("Error", {}).get("Code") in RETRYABLE_INVOKE_ERRORS
+    ):
+        return True
+    return is_transient_error(error)
+
 
 class EngineRefusal(EngineError):
     """The engine refused the models or the request. ``code`` and ``findings`` say why."""
@@ -277,8 +313,8 @@ class KieEngine:
             EngineError: the engine could not answer: it is not configured, the call
                 failed, the engine refused the model, or the decision did not evaluate.
                 ``code`` says which, and ``retry_later`` whether the same call can
-                succeed in a moment (a failed call, or an engine environment that
-                failed).
+                succeed in a moment (a call that failed for a cause that passes, or
+                an engine environment that failed).
         """
         model = table_model(table)
         values = {
@@ -299,13 +335,14 @@ class KieEngine:
         except EngineError:
             raise
         except Exception as error:  # noqa: BLE001 — the call failed: kept as the cause
-            # The call did not reach the engine (throttled, timed out, a connection
-            # that failed): the same call can succeed in a moment.
+            # The call did not reach the engine. Throttled, timed out or a connection
+            # that failed, the same call can succeed in a moment; denied or refused,
+            # it cannot.
             raise EngineError(
                 f"the kie engine could not be called for table {table.id!r}: {error}",
                 engine=KIE,
                 code=CODE_INVOKE_FAILED,
-                retry_later=True,
+                retry_later=_call_can_succeed_later(error),
             ) from error
         decision = evaluation.decisions.get(MODEL_DECISION)
         if decision is None or decision.status != "SUCCEEDED":
