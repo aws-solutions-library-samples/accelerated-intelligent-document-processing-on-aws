@@ -11,6 +11,7 @@
 
 import React from 'react';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { I18n } from 'aws-amplify/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -215,6 +216,28 @@ describe('DiscoveryJobDetails under fr-CA', () => {
     expect(container.textContent).toContain('⟦Multi-Document Job⟧');
   });
 
+  it('shows the pipeline step label, not the raw key, as the status of a running job with no status message', async () => {
+    respond({ status: 'EMBEDDING', jobType: 'multi-document', currentStep: 'EMBEDDING', documentKey: 'prefix/docs/' });
+    const { container } = renderJob();
+    await screen.findAllByText(/⟦Generating Embeddings⟧/);
+    const summaryStatus = createWrapper(container).findAllStatusIndicators()[0].getElement().textContent;
+    expect(summaryStatus).toBe('⟦Generating Embeddings⟧');
+    check(container);
+  });
+
+  it('shows a step the page has no label for as stored, and the in-progress label when there is no step', async () => {
+    respond({ status: 'MYSTERY', jobType: 'multi-document', currentStep: 'MYSTERY_STEP', documentKey: 'prefix/docs/' });
+    const first = renderJob();
+    await screen.findAllByText('MYSTERY_STEP');
+    expect(createWrapper(first.container).findAllStatusIndicators()[0].getElement().textContent).toBe('MYSTERY_STEP');
+    first.unmount();
+
+    respond({ status: 'MYSTERY', jobType: 'multi-document', documentKey: 'prefix/docs/' });
+    const second = renderJob();
+    await screen.findAllByText(/⟦In Progress⟧/);
+    expect(createWrapper(second.container).findAllStatusIndicators()[0].getElement().textContent).toBe('⟦In Progress⟧');
+  });
+
   it('shows catalog text for a failed job and for an optimization result', async () => {
     respond({ status: 'FAILED', jobType: 'multi-document', errorMessage: 'Model refused the request', totalDocuments: 7 });
     const failed = renderJob();
@@ -305,6 +328,23 @@ describe('Discovery job help panel under fr-CA', () => {
 });
 
 describe('DiscoveryJobDetails in English', () => {
+  it('shows the step label as the status of a running job with no status message', async () => {
+    const { IntlProvider } = await import('react-intl');
+    const { render } = await import('@testing-library/react');
+    respond({ status: 'CLUSTERING', jobType: 'multi-document', currentStep: 'CLUSTERING', documentKey: 'prefix/docs/' });
+    const view = render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <MemoryRouter initialEntries={['/job/job-1234']}>
+          <Routes>
+            <Route path="/job/:jobId" element={<DiscoveryJobDetails />} />
+          </Routes>
+        </MemoryRouter>
+      </IntlProvider>,
+    );
+    await screen.findByText('Discovery Job Details');
+    expect(createWrapper(view.container).findAllStatusIndicators()[0].getElement().textContent).toBe('Clustering Documents');
+  });
+
   it('words the page as before', async () => {
     const { IntlProvider } = await import('react-intl');
     const { render } = await import('@testing-library/react');

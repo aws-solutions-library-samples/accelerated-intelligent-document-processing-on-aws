@@ -602,7 +602,10 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
       default:
         return (
           <StatusIndicator type="in-progress">
-            {job.statusMessage || job.currentStep || intl.formatMessage(messages.statusInProgress)}
+            {job.statusMessage ||
+              pipelineStepLabel(intl, job.currentStep) ||
+              job.currentStep ||
+              intl.formatMessage(messages.statusInProgress)}
           </StatusIndicator>
         );
     }
