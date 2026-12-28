@@ -22783,6 +22783,130 @@
     "defaultMessage": "The value of {field} in the configuration file {file} must be {expected, select, boolean {true or false} url {an absolute http or https URL} other {text}}.",
     "description": "Shown under the heading when a setting has the wrong kind of value. {field} is the setting name as written in the file (not translated); {file} is the file name; {expected} selects what the value must be: a boolean, a URL, or text."
   },
+  "schemaBuilder.badge.arrayOfClass": {
+    "defaultMessage": "array[{className}]",
+    "description": "Type badge of a list attribute whose items are of another class, in the attribute list and the selection bar of the schema builder. {className} is the class name, shown as stored."
+  },
+  "schemaBuilder.badge.arrayOfObject": {
+    "defaultMessage": "array[object]",
+    "description": "Type badge of a list attribute whose items are objects defined inline, in the attribute list and the selection bar of the schema builder. The word in brackets is the JSON Schema type object."
+  },
+  "schemaBuilder.badge.arrayOfType": {
+    "defaultMessage": "array[{type}]",
+    "description": "Type badge of a list attribute whose items have a simple type, in the attribute list and the selection bar of the schema builder. {type} is the JSON Schema type of the items, shown as stored (such as string or number)."
+  },
+  "schemaBuilder.badge.documentType": {
+    "defaultMessage": "Document Type",
+    "description": "Badge beside a class name in the Document Schema builder (selection bar and class list) that marks the class as a document type, one the system can recognize."
+  },
+  "schemaBuilder.badge.policyType": {
+    "defaultMessage": "Policy Type",
+    "description": "Badge beside a class name in the Policy Schema builder (selection bar and class list) that marks the class as a policy type."
+  },
+  "schemaBuilder.badge.typeAny": {
+    "defaultMessage": "any",
+    "description": "Type badge of an attribute or rule that declares no type, in the attribute list and the selection bar of the schema builder."
+  },
+  "schemaBuilder.badge.typeArray": {
+    "defaultMessage": "array",
+    "description": "Type badge of a list attribute that does not say what its items are, in the attribute list and the selection bar of the schema builder."
+  },
+  "schemaBuilder.canvas.addFirst": {
+    "defaultMessage": "{kind, select, rule {Add first rule} other {Add first attribute}}",
+    "description": "Button shown in the middle column of the schema builder when the selected class is empty. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab."
+  },
+  "schemaBuilder.canvas.badgeConst": {
+    "defaultMessage": "const",
+    "description": "Badge beside an attribute or rule in the schema builder list: it has a fixed value (the JSON Schema const keyword), on the attribute or on the items of a list."
+  },
+  "schemaBuilder.canvas.badgeDeprecated": {
+    "defaultMessage": "deprecated",
+    "description": "Badge beside an attribute or rule in the schema builder list: its JSON Schema deprecated keyword is set."
+  },
+  "schemaBuilder.canvas.badgeEnum": {
+    "defaultMessage": "enum",
+    "description": "Badge beside an attribute or rule in the schema builder list: its value must be one of a list (the JSON Schema enum keyword), on the attribute or on the items of a list."
+  },
+  "schemaBuilder.canvas.badgeIfThen": {
+    "defaultMessage": "if/then",
+    "description": "Badge beside an attribute or rule in the schema builder list: it has a condition (the JSON Schema if, then and else keywords)."
+  },
+  "schemaBuilder.canvas.badgeReadOnly": {
+    "defaultMessage": "read-only",
+    "description": "Badge beside an attribute or rule in the schema builder list: its JSON Schema readOnly keyword is set."
+  },
+  "schemaBuilder.canvas.badgeRequired": {
+    "defaultMessage": "required",
+    "description": "Badge beside an attribute or rule in the schema builder list: it is listed in the required keyword of its class, so the value must be present."
+  },
+  "schemaBuilder.canvas.badgeWriteOnly": {
+    "defaultMessage": "write-only",
+    "description": "Badge beside an attribute or rule in the schema builder list: its JSON Schema writeOnly keyword is set."
+  },
+  "schemaBuilder.canvas.collapseDetails": {
+    "defaultMessage": "Collapse details",
+    "description": "Screen reader label of the arrow that hides the nested content of an expanded attribute or rule in the schema builder list."
+  },
+  "schemaBuilder.canvas.conditional": {
+    "defaultMessage": "<strong>Conditional:</strong> {hasElse, select, true {if/then/else} other {if/then}}",
+    "description": "Line shown when an attribute with a condition is expanded in the schema builder list. {hasElse} is true when the condition also has an else branch, otherwise false. if, then and else are JSON Schema keywords."
+  },
+  "schemaBuilder.canvas.dragCancel": {
+    "defaultMessage": "{kind, select, rule {Move cancelled. Rule {name} stays at position {position} of {total}.} other {Move cancelled. Attribute {name} stays at position {position} of {total}.}}",
+    "description": "Screen reader announcement when the move of an attribute or rule in the schema builder list is cancelled with Escape. {kind} is rule or attribute; {name} is its name, shown as stored; {position} and {total} are its place and the list length, counted from 1."
+  },
+  "schemaBuilder.canvas.dragEndMoved": {
+    "defaultMessage": "{kind, select, rule {Dropped rule {name}. It is now at position {position} of {total}.} other {Dropped attribute {name}. It is now at position {position} of {total}.}}",
+    "description": "Screen reader announcement when an attribute or rule is dropped on another place in the schema builder list and moves there. {kind} is rule or attribute; {name} is its name, shown as stored; {position} and {total} are its new place and the list length, counted from 1."
+  },
+  "schemaBuilder.canvas.dragEndNowhere": {
+    "defaultMessage": "{kind, select, rule {Dropped rule {name} outside the list. It stays at position {position} of {total}.} other {Dropped attribute {name} outside the list. It stays at position {position} of {total}.}}",
+    "description": "Screen reader announcement when an attribute or rule is dropped outside the schema builder list, so nothing moves. {kind} is rule or attribute; {name} is its name, shown as stored; {position} and {total} are its place and the list length, counted from 1."
+  },
+  "schemaBuilder.canvas.dragEndSame": {
+    "defaultMessage": "{kind, select, rule {Dropped rule {name} where it was. It stays at position {position} of {total}.} other {Dropped attribute {name} where it was. It stays at position {position} of {total}.}}",
+    "description": "Screen reader announcement when an attribute or rule is dropped back on its own place in the schema builder list, so nothing moves. {kind} is rule or attribute; {name} is its name, shown as stored; {position} and {total} are its place and the list length, counted from 1."
+  },
+  "schemaBuilder.canvas.dragInstructions": {
+    "defaultMessage": "{kind, select, rule {To pick up a rule, press the space bar or Enter. While dragging, use the up and down arrow keys to move the rule in the list. Press the space bar or Enter again to drop it in its new position, or press Escape to cancel.} other {To pick up an attribute, press the space bar or Enter. While dragging, use the up and down arrow keys to move the attribute in the list. Press the space bar or Enter again to drop it in its new position, or press Escape to cancel.}}",
+    "description": "Screen reader instructions read when the drag handle of an attribute or rule in the schema builder list receives focus. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab."
+  },
+  "schemaBuilder.canvas.dragOver": {
+    "defaultMessage": "{kind, select, rule {Rule {name} is over position {position} of {total}.} other {Attribute {name} is over position {position} of {total}.}}",
+    "description": "Screen reader announcement while an attribute or rule is dragged over a place in the schema builder list. {kind} is rule or attribute; {name} is its name, shown as stored; {position} and {total} are the place it is over and the list length, counted from 1."
+  },
+  "schemaBuilder.canvas.dragOverNowhere": {
+    "defaultMessage": "{kind, select, rule {Rule {name} is not over a place where it can be dropped.} other {Attribute {name} is not over a place where it can be dropped.}}",
+    "description": "Screen reader announcement while an attribute or rule is dragged outside the schema builder list. {kind} is rule or attribute; {name} is its name, shown as stored."
+  },
+  "schemaBuilder.canvas.dragStart": {
+    "defaultMessage": "{kind, select, rule {Picked up rule {name}, position {position} of {total}.} other {Picked up attribute {name}, position {position} of {total}.}}",
+    "description": "Screen reader announcement when an attribute or rule is picked up in the schema builder list. {kind} is rule or attribute; {name} is its name, shown as stored; {position} and {total} are its place in the list and the list length, counted from 1."
+  },
+  "schemaBuilder.canvas.editDescription": {
+    "defaultMessage": "{kind, select, rule {Click a rule to view and modify its properties. Use the drag handle to reorder, or click the expand arrow to preview nested content.} other {Click an attribute to view and modify its properties. Use the drag handle to reorder, or click the expand arrow to preview nested content.}}",
+    "description": "Description under the heading of the list in the middle column of the schema builder, when it can be edited. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab."
+  },
+  "schemaBuilder.canvas.expandDetails": {
+    "defaultMessage": "Expand details",
+    "description": "Screen reader label of the arrow that shows the nested content of an attribute or rule in the schema builder list."
+  },
+  "schemaBuilder.canvas.heading": {
+    "defaultMessage": "{kind, select, rule {Rules ({count, number})} other {Attributes ({count, number})}}",
+    "description": "Heading of the list in the middle column of the schema builder. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab; {count} is how many the selected class has."
+  },
+  "schemaBuilder.canvas.noClassSelected": {
+    "defaultMessage": "No Class Selected",
+    "description": "Heading of the middle column of the schema builder when no class is selected."
+  },
+  "schemaBuilder.canvas.noClassSelectedBody": {
+    "defaultMessage": "{kind, select, rule {Select or create a class to start defining rules} other {Select or create a class to start defining attributes}}",
+    "description": "Text under the No Class Selected heading in the schema builder. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab."
+  },
+  "schemaBuilder.canvas.noneDefined": {
+    "defaultMessage": "{kind, select, rule {No rules defined yet.} other {No attributes defined yet.}}",
+    "description": "Shown in the middle column of the schema builder when the selected class has nothing in it. {kind} is rule on the Policy Schema tab and attribute on the Document Schema tab."
+  },
   "schemaBuilder.canvas.readOnlyAttributes": {
     "defaultMessage": "Click an attribute to view its properties, or click the expand arrow to preview nested content.",
     "description": "Description under the Attributes heading of the Document Schema editor when the configuration profile is read-only, so attributes cannot be changed or reordered."
@@ -22790,6 +22914,14 @@
   "schemaBuilder.canvas.readOnlyRules": {
     "defaultMessage": "Click a rule to view its properties, or click the expand arrow to preview nested content.",
     "description": "Description under the Rules heading of the Policy Schema editor when the configuration profile is read-only, so rules cannot be changed or reordered."
+  },
+  "schemaBuilder.canvas.remove": {
+    "defaultMessage": "Remove {name}",
+    "description": "Screen reader label of the close button that removes an attribute or rule from the schema builder list. {name} is the attribute or rule name, shown as stored."
+  },
+  "schemaBuilder.canvas.schemaCount": {
+    "defaultMessage": "{count, plural, one {# schema} other {# schemas}}",
+    "description": "Count shown after the composition keyword (oneOf, anyOf or allOf) when an attribute is expanded in the schema builder list. {count} is how many alternative schemas the keyword lists."
   },
   "schemaBuilder.constraints.array.advancedHeader": {
     "defaultMessage": "Advanced: Pattern Matching (Contains)",
