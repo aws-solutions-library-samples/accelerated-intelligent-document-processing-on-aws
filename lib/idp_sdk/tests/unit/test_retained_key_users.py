@@ -265,6 +265,65 @@ def test_a_deleted_stack_reports_its_key_and_the_nested_table_using_it(aws):
     }
 
 
+def test_a_nested_stack_whose_listing_fails_once_reports_nothing(aws):
+    """A throttled listing of a nested stack must not yield a report for the part
+    that was read: the stacks below it, which could hold a table still using the
+    key, were never read. The report is withheld (None, and the CLI prints the
+    generic steps)."""
+    key = _key()
+    grandchild = NESTED_ID.replace("/2", "/3")
+    _table(NESTED_TABLE, key["arn"])
+    stacks = {
+        ROOT_ID: [
+            _resource(
+                "CustomerManagedEncryptionKey",
+                key["id"],
+                "AWS::KMS::Key",
+                "DELETE_SKIPPED",
+            ),
+            _resource(
+                "FeaturePlatformStack",
+                NESTED_ID,
+                "AWS::CloudFormation::Stack",
+                "DELETE_COMPLETE",
+            ),
+        ],
+        NESTED_ID: [
+            _resource(
+                "Inner", grandchild, "AWS::CloudFormation::Stack", "DELETE_COMPLETE"
+            )
+        ],
+        grandchild: [
+            _resource(
+                "CustomTable",
+                "custom-name-table",
+                "AWS::DynamoDB::Table",
+                "DELETE_SKIPPED",
+            )
+        ],
+    }
+    failed = []
+
+    class FlakyCfn(FakeCfn):
+        def get_paginator(self, name):
+            inner = super().get_paginator(name)
+
+            class Paginator:
+                def paginate(self, StackName):
+                    if StackName == NESTED_ID and not failed:
+                        failed.append(StackName)
+                        raise RuntimeError("Throttling: Rate exceeded")
+                    return inner.paginate(StackName=StackName)
+
+            return Paginator()
+
+    _table("custom-name-table", key["arn"])
+    deployer = StackDeployer(region=REGION)
+    deployer.cfn = FlakyCfn(stacks)
+
+    assert deployer.retained_kms_keys(ROOT_ID) is None
+
+
 def test_a_stack_that_kept_no_key_reports_nothing(aws):
     deployer = StackDeployer(region=REGION)
     deployer.cfn = FakeCfn({ROOT_ID: []})

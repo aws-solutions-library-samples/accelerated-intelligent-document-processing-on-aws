@@ -2269,7 +2269,6 @@ class StackDeployer:
             stack_name = stack_identifier
             if stack_identifier.startswith("arn:"):
                 stack_name = stack_identifier.split("/")[1]
-            stacks = [stack_identifier, *self._get_nested_stacks(stack_identifier)]
             keys: List[str] = []
             retained: Dict[str, List[Dict]] = {"dynamodb_tables": [], "s3_buckets": []}
             kinds = {
@@ -2277,15 +2276,24 @@ class StackDeployer:
                 "AWS::S3::Bucket": "s3_buckets",
             }
             paginator = self.cfn.get_paginator("list_stack_resources")
-            for stack in stacks:
+            # Walked here rather than with _get_nested_stacks, which returns what
+            # it read so far when a nested list fails: a nested stack left unread
+            # could hold a table still using the key, so any failure is None.
+            stacks = [stack_identifier]
+            while stacks:
+                stack = stacks.pop()
                 for page in paginator.paginate(StackName=stack):
                     for r in page.get("StackResourceSummaries", []):
+                        kind = r.get("ResourceType")
+                        if kind == "AWS::CloudFormation::Stack":
+                            if r.get("PhysicalResourceId"):
+                                stacks.append(r["PhysicalResourceId"])
+                            continue
                         if r.get("ResourceStatus") in (
                             "DELETE_COMPLETE",
                             "DELETE_IN_PROGRESS",
                         ) or not r.get("PhysicalResourceId"):
                             continue
-                        kind = r.get("ResourceType")
                         if kind == "AWS::KMS::Key":
                             keys.append(r["PhysicalResourceId"])
                         elif kind in kinds:
