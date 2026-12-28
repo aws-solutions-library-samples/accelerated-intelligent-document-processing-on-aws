@@ -637,12 +637,16 @@ describe('the More actions menu', () => {
 });
 
 describe('an empty table', () => {
-  it('says every document gets the default outcome and offers to restore the built-in routing rules', async () => {
+  it('says that the built-in routing rules do not run, and offers to restore the built-in routing rules', async () => {
     const onChange = await renderTab({ routing: section([]) });
 
     const empty = table().findEmptySlot()!.getElement();
     expect(within(empty).getByText('No routing rules')).toBeTruthy();
-    expect(within(empty).getByText('Every document gets the default outcome.')).toBeTruthy();
+    expect(
+      within(empty).getByText(
+        'Every document gets the default outcome. This table replaces the built-in routing rules, so they do not run.',
+      ),
+    ).toBeTruthy();
     fireEvent.click(within(empty).getByRole('button', { name: 'Restore built-in routing rules' }));
 
     expect(lastRules(onChange).map((rule) => rule.id)).toEqual([

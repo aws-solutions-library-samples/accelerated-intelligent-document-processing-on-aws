@@ -21483,6 +21483,10 @@
     "message": "라우팅 규칙 {id} 편집",
     "sourceHash": "32162dca2ec17be3"
   },
+  "routing.layout.emptyAtReviewRouting": {
+    "message": "모든 문서에 기본 결과가 적용됩니다. 이 테이블이 기본 제공 라우팅 규칙을 대체하므로 기본 제공 규칙은 실행되지 않습니다.",
+    "sourceHash": "cbcf7c165041c74a"
+  },
   "routing.layout.emptyDescription": {
     "message": "모든 문서에 기본 결과가 적용됩니다.",
     "sourceHash": "dd57bf340a880236"
