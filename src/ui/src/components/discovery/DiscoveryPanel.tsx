@@ -50,7 +50,8 @@ import { SUPPORTED_DISCOVERY_EXTENSIONS } from '../common/constants';
 import PdfPageSelector from './PdfPageSelector';
 import type { PageRange } from './PdfPageSelector';
 import CreateConfigProfileModal from '../common/CreateConfigProfileModal';
-import { useFormatters } from '../../i18n/format';
+import { formatFixed as formatFixedIn, useFormatters } from '../../i18n/format';
+import type { Locale } from '../../i18n/locales';
 import { FormattedMessage, defineMessages, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { discoveryWarningMessages, parseDiscoveryWarnings } from './discovery-warnings';
 import { isGroupWithReplace, normalizePolicyGroup, policyGroupMessages, policyGroupProblem, uploadGroupVariables } from './policyGroup';
@@ -755,7 +756,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   // Only the profiles this user may save into; the server refuses the others.
   const profileOptions = roleKnown ? writableProfileOptions(getVersionOptions(), versions, isAdmin) : [];
   const noWritableProfile = roleKnown && !versionsLoading && versions.length > 0 && profileOptions.length === 0;
-  const { formatDateTime, formatFixed, formatNumber } = useFormatters();
+  const { formatDateTime, formatNumber } = useFormatters();
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [groundTruthFile, setGroundTruthFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -1132,8 +1133,9 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       }
 
       // Phase 2: Upload document to S3
-      const fileSizeMB = formatFixed(documentFile.size / (1024 * 1024), 1);
-      setUploadPhase(say(messages.uploadingDocument, { size: fileSizeMB }));
+      // The number is kept and formatted when drawn, so a language switch during the upload reformats it.
+      const fileSizeMB = documentFile.size / (1024 * 1024);
+      setUploadPhase(say(messages.uploadingDocument, { size: (shown) => formatFixedIn(fileSizeMB, shown.locale as Locale, 1) }));
 
       await uploadFileToS3(documentFile, docPresignedUrl, docObjectKey, 'document', newUploadStatus);
 

@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
 import { formatDateTime } from '../../../i18n/format';
+import { setFixtureCatalog } from '../../../test-utils/i18nCatalogsMock';
 
 const { graphql, settingsState } = vi.hoisted(() => ({
   graphql: vi.fn(),
@@ -371,6 +372,30 @@ describe('DiscoveryPanel under fr-CA', () => {
     view.setLocale('en');
     await screen.findByText('Upload process failed: Server returned PUT method which is not supported. Please update your backend code.');
     expect(calls()).toBe(before);
+  });
+
+  it('formats the size of the file being uploaded when drawn, so a language switch reformats it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => undefined)),
+    );
+    const view = renderPanel('classes', { locale: 'en', enabledLocales: ['en', 'fr-CA'] });
+    await jobsLoaded();
+    const input = view.container.querySelector('input[type="file"]') as HTMLInputElement;
+    const big = new File([new Uint8Array(1.5 * 1024 * 1024)], 'rider.pdf', { type: 'application/pdf' });
+    fireEvent.change(input, { target: { files: [big] } });
+    const profile = createWrapper(view.container).findSelect()!;
+    await waitFor(() => expect(profile.findTrigger().getElement().textContent).toContain('production'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Start Discovery/ }));
+    });
+    await screen.findByText('Uploading document to S3 (1.5 MB)...');
+    // English has no catalog of its own: register the marked French one before the switch.
+    setFixtureCatalog('fr-CA', markedCatalog());
+    view.setLocale('fr-CA');
+    await screen.findByText('⟦Uploading document to S3 (⟧1,5⟦ MB)...⟧');
+    view.setLocale('en');
+    await screen.findByText('Uploading document to S3 (1.5 MB)...');
   });
 
   describe("the server's text and a caught error, worded when drawn", () => {
