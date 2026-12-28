@@ -79,4 +79,9 @@ describe("the test set page's plurals in English", () => {
       expect(inFlux(status)).toBe(`This test set is ${status.toLowerCase()}. Wait for it to finish before recording a version.`);
     }
   });
+
+  it('shows the thousands separator at 1,200', () => {
+    expect(format('counterRowsOfTotal', { shown: 1200, total: 1500 })).toBe('(1,200 of 1,500)');
+    expect(format('removed', { count: 1200 })).toBe('Removed 1,200 documents.');
+  });
 });
