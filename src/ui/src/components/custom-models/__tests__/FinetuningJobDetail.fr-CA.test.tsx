@@ -150,7 +150,9 @@ describe('the fine-tuning job page under fr-CA', () => {
   it('shows only catalog text on the Overview tab', async () => {
     const { container } = page();
     await screen.findByText(/⟦Job Details⟧/);
-    expect(textOutsideCatalog(container, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]);
+    // Since PR 1's take-in the LocaleProvider loads Cloudscape's French on its own, after the catalog: under a
+    // loaded run the breadcrumb's path button can still read "Show path" when the page's text is in. Wait for it.
+    await waitFor(() => expect(textOutsideCatalog(container, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]));
   });
 
   it('shows only catalog text on the Configuration tab', async () => {
