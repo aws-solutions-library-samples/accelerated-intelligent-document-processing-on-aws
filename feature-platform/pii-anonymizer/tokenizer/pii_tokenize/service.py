@@ -651,11 +651,20 @@ def remove_page_artifacts(
     targets: List[Dict[str, str]] = []
     seen: set = set()
 
+    def own(key: str, list_prefix: str, exact: Optional[str]) -> bool:
+        if exact is not None:
+            return key == exact
+        # A page artifact is `<input key>/pages/<page id>/<file>`. A deeper key is a
+        # document stored beneath this one (`<input key>/pages/<name>/pages/...`,
+        # `.../runs/<id>/manifest.json`), whose outputs the Output bucket cannot
+        # otherwise tell apart, so it is left (document_versions.is_own_output).
+        return key[len(list_prefix) :].count("/") == 1
+
     def collect(list_prefix: str, exact: Optional[str] = None) -> None:
         try:
             for entry in _versions_under(s3, buckets.output, list_prefix, since):
                 ident = (entry["Key"], entry["VersionId"])
-                if (exact is None or entry["Key"] == exact) and ident not in seen:
+                if own(entry["Key"], list_prefix, exact) and ident not in seen:
                     seen.add(ident)
                     targets.append(entry)
         except Exception as exc:  # noqa: BLE001 - the other keys are still removed
