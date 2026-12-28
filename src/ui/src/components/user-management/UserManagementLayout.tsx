@@ -860,7 +860,7 @@ const UserManagementLayout = (): React.JSX.Element => {
         setUsers(usersList);
       } catch (err) {
         logger.error('Failed to load users:', err);
-        setError(intl.formatMessage(messages.loadUsersFailed, { error: getErrorMessage(err) }));
+        setError(intl.formatMessage(messages.loadUsersFailed, { error: getErrorMessage(err, intl) }));
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -910,7 +910,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       await loadUsers();
     } catch (err) {
       logger.error('Failed to create user:', err);
-      setError(intl.formatMessage(messages.createFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.createFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
     }
@@ -965,7 +965,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       await loadUsers();
     } catch (err) {
       logger.error('Failed to update user scope:', err);
-      setError(intl.formatMessage(messages.updateScopeFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.updateScopeFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
     }
@@ -996,7 +996,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       await loadUsers();
     } catch (err) {
       logger.error('Failed to delete user:', err);
-      setError(intl.formatMessage(messages.deleteFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.deleteFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
       setDeleting(false);

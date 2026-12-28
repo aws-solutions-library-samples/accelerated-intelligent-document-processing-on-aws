@@ -5,6 +5,8 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import { generateClient } from '../../api/client-shim';
 import { Modal, Box, SpaceBetween, Button, FormField, Input, Select, Checkbox, Alert } from '@cloudscape-design/components';
 import { activeProfileLabel } from '../../hooks/use-configuration-versions';
+import { describeServerText } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { setClassificationModel } from '../../utils/classification-config';
 
 const messages = defineMessages<{
@@ -229,7 +231,8 @@ const messages = defineMessages<{
 });
 
 // An error that is already the element to show, so a text this dialog wrote follows the language
-// chosen after it was raised, while a server text stays as the server sent it.
+// chosen after it was raised, while a server text stays as the server sent it, with the codes PR 1's
+// describeServerText knows worded in the UI's language.
 class ShownError extends Error {
   constructor(readonly shown: React.ReactNode) {
     super(typeof shown === 'string' ? shown : 'ShownError');
@@ -421,7 +424,13 @@ const CreateConfigVersionModal = ({
 
       const configData = configResponse.data.getConfigVersion;
       if (!configData?.success) {
-        throw new ShownError(configData?.error?.message || <FormattedMessage {...messages.fetchSourceFailed} />);
+        throw new ShownError(
+          configData?.error?.message ? (
+            describeServerText(configData.error.message, intl)
+          ) : (
+            <FormattedMessage {...messages.fetchSourceFailed} />
+          ),
+        );
       }
 
       // Parse the Default and Custom configs
@@ -495,14 +504,22 @@ const CreateConfigVersionModal = ({
           const errorDetails = validationErrors.map((e) => `${e.field}: ${e.message}`).join('; ');
           throw new ShownError(<FormattedMessage {...messages.validationFailed} values={{ details: errorDetails }} />);
         }
-        throw new ShownError(updateData?.error?.message || <FormattedMessage {...messages.createFailed} />);
+        throw new ShownError(
+          updateData?.error?.message ? describeServerText(updateData.error.message, intl) : <FormattedMessage {...messages.createFailed} />,
+        );
       }
 
       onSuccess(newVersionName);
     } catch (err) {
       console.error('Error creating configuration profile:', err);
       setError(
-        err instanceof ShownError ? err.shown : err instanceof Error ? err.message : <FormattedMessage {...messages.unexpectedError} />,
+        err instanceof ShownError ? (
+          err.shown
+        ) : err instanceof Error ? (
+          getErrorMessage(err, intl)
+        ) : (
+          <FormattedMessage {...messages.unexpectedError} />
+        ),
       );
     } finally {
       setCreating(false);

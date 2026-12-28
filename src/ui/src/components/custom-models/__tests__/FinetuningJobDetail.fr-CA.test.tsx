@@ -220,6 +220,21 @@ describe('the fine-tuning job page under fr-CA', () => {
     expect(screen.getByText('⟦Error⟧')).toBeInTheDocument();
   });
 
+  it("words the server's generic error from the catalog when a delete is refused with it", async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const sent = 'An unexpected server error occurred. Request ID: r-1';
+    respond(JOB, (query) => (query.includes('DeleteFinetuningJob') ? Promise.reject(new Error(sent)) : undefined));
+    page();
+    await screen.findByText(/⟦Job Details⟧/);
+    act(() => buttonByText(/⟦Delete⟧/).click());
+    await modalWith(/Delete Fine-tuning Job/);
+    const confirm = createWrapper(document.body).findAllModals()[0].findFooter()!.findAllButtons()[1];
+    act(() => confirm.click());
+    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-1')).toBeInTheDocument();
+    expect(textOutsideCatalog(createWrapper(document.body).findFlashbar()!.getElement(), { allowed: ['r-1'] })).toEqual([]);
+  });
+
   it('falls back to a catalog sentence when a refused delete gives no reason', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     respond(JOB, (query) => (query.includes('DeleteFinetuningJob') ? Promise.reject(new Error('')) : undefined));
@@ -346,6 +361,26 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     setName(dialog, 'my-config');
     submit(dialog);
     expect(await screen.findByText('Quota reached.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a refused create', 'UpdateConfiguration', { data: { updateConfiguration: { success: false, error: { message: 'SERVER' } } } }],
+    ['an unreadable source', 'GetConfigVersion(', { data: { getConfigVersion: { success: false, error: { message: 'SERVER' } } } }],
+    ['an unexpected failure', 'UpdateConfiguration', 'THROW'],
+  ])("words the server's generic error from the catalog for %s", async (_label, call, answer) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const sent = 'An unexpected server error occurred. Request ID: r-2';
+    respond(JOB, (query) => {
+      if (!query.includes(call)) return undefined;
+      if (answer === 'THROW') return Promise.reject(new Error(sent));
+      return JSON.parse(JSON.stringify(answer).replace('SERVER', sent));
+    });
+    const { dialog } = await open();
+    await pickSource(dialog);
+    setName(dialog, 'my-config');
+    submit(dialog);
+    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-2')).toBeInTheDocument();
   });
 
   it('falls back to a catalog sentence when the server gives no reason', async () => {

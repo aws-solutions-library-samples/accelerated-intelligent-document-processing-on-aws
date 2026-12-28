@@ -726,7 +726,7 @@ const CustomModelsLayout = (): React.JSX.Element => {
       // may not delete; the generic text only when there is none.
       addNotification(
         'error',
-        getErrorMessage(error) || <FormattedMessage {...messages.deleteJobFailed} />,
+        getErrorMessage(error, intl) || <FormattedMessage {...messages.deleteJobFailed} />,
         <FormattedMessage {...messages.errorHeader} />,
       );
     }

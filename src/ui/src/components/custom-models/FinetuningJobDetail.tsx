@@ -563,7 +563,7 @@ const FinetuningJobDetail = (): React.JSX.Element => {
       // may not delete; the generic text only when there is none.
       addNotification(
         'error',
-        getErrorMessage(error) || <FormattedMessage {...messages.deleteFailed} />,
+        getErrorMessage(error, intl) || <FormattedMessage {...messages.deleteFailed} />,
         <FormattedMessage {...messages.errorHeader} />,
       );
     }

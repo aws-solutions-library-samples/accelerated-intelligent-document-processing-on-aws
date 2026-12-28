@@ -154,6 +154,23 @@ describe('Custom Models page under fr-CA, notifications and states the main test
     expect(screen.queryByText('⟦Failed to delete fine-tuning job.⟧')).not.toBeInTheDocument();
   });
 
+  it("words the server's generic error from the catalog when a delete is refused with it", async () => {
+    const sent = 'An unexpected server error occurred. Request ID: r-1';
+    respond({
+      DeleteFinetuningJob: () => {
+        throw new Error(sent);
+      },
+    });
+    renderWithIntl(<CustomModelsLayout />, FR_CA);
+    await screen.findByText('invoice-extraction-v1');
+    const table = createWrapper(document.body).findTable()!;
+    act(() => table.findRows()[0].find('button[aria-label="⟦Delete job⟧"]')!.click());
+    const dialog = await modalWith(/Delete Fine-tuning Job/);
+    act(() => dialog.findFooter()!.findAllButtons()[1].click());
+    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-1')).toBeInTheDocument();
+  });
+
   it('shows the catalog badge for a completed job that is not deployed yet, in the deployment column', async () => {
     respond({
       ListFinetuningJobs: () => ({
