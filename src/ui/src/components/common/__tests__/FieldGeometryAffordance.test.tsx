@@ -219,6 +219,22 @@ describe('a section that can only partly be shown on the page', () => {
     expect(screen.queryByText(/with a value but no bounding box/)).not.toBeInTheDocument();
   });
 
+  it('keeps the value count when the section has a box, even if no displayed field does', async () => {
+    // The line follows the rows' own predicate, not the caption's numerator. A
+    // box recorded at a path the editor no longer shows makes the caption read
+    // 0 of 2 while each valued row says its value was not found on the page,
+    // which is the case the count is for.
+    renderSection({
+      value: { A: 'ACME', B: '42' },
+      explainabilityInfo: [{ A: { confidence: 0.9 }, B: { confidence: 0.9 }, Gone: { confidence: 0.9, geometry: box() } }],
+    });
+
+    expect(screen.getByText(/^0 of 2 fields have a bounding box$/)).toBeInTheDocument();
+    expect(screen.getByText('Fields with a value but no bounding box: 2')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Why A has no bounding box/i }));
+    expect(screen.getByText(/Value not found in the page text/i)).toBeInTheDocument();
+  });
+
   it('scopes the value count to the section while a filter hides fields', () => {
     // The count is of the whole section, and a filter can hide the field it
     // counts, so under a filter it says so, as the coverage line above it does.

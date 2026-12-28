@@ -2048,10 +2048,10 @@ hundreds, so the count tells you whether there is one to look for before you rea
 every row. Open that field's **Why _field_ has no bounding box** control to see
 which cause applies.
 
-When the first line reads *"0 of N"* there is no second line: nothing in the
-section was located, which is a section-wide outcome (no assessment data recorded,
-or geometry turned off) rather than values that each failed to be placed on the
-page, and the rows' controls say which.
+There is no second line when the section has no bounding box anywhere, or no
+assessment data was recorded for it: that is a section-wide outcome (geometry
+turned off, or the assessment skipped) rather than values that each failed to be
+placed on the page, and the rows' controls say which.
 
 ### `ocr_only` (default) — OCR grounding via `pageData.json`
 

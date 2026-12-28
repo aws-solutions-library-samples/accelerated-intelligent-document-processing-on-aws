@@ -201,13 +201,13 @@ const messages = defineMessages<{
     id: 'documents.formField.coverageUnlocatedValues',
     defaultMessage: 'Fields with a value but no bounding box: {count}',
     description:
-      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none and the section has a bounding box somewhere: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
   },
   coverageUnlocatedValuesInSection: {
     id: 'documents.formField.coverageUnlocatedValuesInSection',
     defaultMessage: 'Fields in this section with a value but no bounding box: {count}',
     description:
-      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none and the Show fields menu leaves some fields out: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none, the section has a bounding box somewhere, and the Show fields menu leaves some fields out: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
   },
   itemCount: {
     id: 'documents.formField.itemCount',
@@ -1733,9 +1733,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       looking into; a value with no box is the one a reader asks
                       about, and on a long section it is a handful of rows among
                       hundreds. A count rather than a cause, for the reason below.
-                      Not when nothing is located: every value would be counted for
-                      a cause shared by the whole section, which each row states. */}
-                  {coverage.located > 0 && coverage.located < coverage.total && (
+                      Not when the rows give a cause shared by the whole section
+                      (nothing recorded, or no box anywhere in it): every value would
+                      be counted for it. Gated on the predicate the rows use. */}
+                  {Boolean(explainabilityInfo) && geometryAvailable && coverage.located < coverage.total && (
                     <div>
                       {/* Scoped to the section under a filter, like the line above:
                           the counted field may be one the filter hides. */}
