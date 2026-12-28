@@ -38,12 +38,13 @@ const EN = en as Record<string, { defaultMessage: string }>;
 const format = (id: string, values: Record<string, string | number>): string =>
   english.formatMessage({ id, defaultMessage: EN[id].defaultMessage }, values);
 
-/** The tree the wizard showed before the conversion, as one literal. */
+/** The tree the wizard showed before the conversion, with the note moved onto its own line under baseline/. */
 const OLD_TREE = `my-test-set.zip
 ├── input/
 │   ├── document1.pdf
 │   └── document2.pdf
-└── baseline/                    (omit for "documents only")
+└── baseline/
+    (omit for "documents only")
     ├── document1.pdf/
     │   └── sections/1/result.json
     └── document2.pdf/

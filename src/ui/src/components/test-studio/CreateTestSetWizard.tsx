@@ -421,7 +421,7 @@ const messages = defineMessages<{
     id: 'testStudio.createTestSetWizard.zipStructureBaselineNote',
     defaultMessage: '(omit for "documents only")',
     description:
-      'Note at the end of the baseline/ line of the zip folder tree in the Create test set wizard: leave the baseline/ folder out for the "Upload documents only" source. Keep the parentheses.',
+      'Note on the line under baseline/ in the zip folder tree in the Create test set wizard: leave the baseline/ folder out for the "Upload documents only" source. Keep the parentheses.',
   },
   bucketLabel: {
     id: 'testStudio.createTestSetWizard.bucketLabel',
@@ -690,16 +690,11 @@ interface CreateTestSetWizardProps {
 
 /**
  * The folder tree a zip must have, as file and folder names, split around the note at
- * the end of the baseline/ line (`messages.zipStructureBaselineNote`, the one part to
- * translate). The names are what the zip extractor reads, so they stay as they are.
+ * the line under baseline/ (`messages.zipStructureBaselineNote`, the one part to
+ * translate, on a line of its own so a long translation never follows a name). The names are what the zip extractor reads, so they stay as they are.
  */
-const ZIP_TREE_UNTIL_NOTE = [
-  'my-test-set.zip',
-  '├── input/',
-  '│   ├── document1.pdf',
-  '│   └── document2.pdf',
-  '└── baseline/                    ',
-].join('\n');
+const ZIP_TREE_UNTIL_NOTE =
+  ['my-test-set.zip', '├── input/', '│   ├── document1.pdf', '│   └── document2.pdf', '└── baseline/'].join('\n') + '\n    ';
 const ZIP_TREE_AFTER_NOTE = [
   '',
   '    ├── document1.pdf/',

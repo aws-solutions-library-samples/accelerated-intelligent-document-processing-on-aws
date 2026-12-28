@@ -23965,7 +23965,7 @@
   },
   "testStudio.createTestSetWizard.zipStructureBaselineNote": {
     "defaultMessage": "(omit for \"documents only\")",
-    "description": "Note at the end of the baseline/ line of the zip folder tree in the Create test set wizard: leave the baseline/ folder out for the \"Upload documents only\" source. Keep the parentheses."
+    "description": "Note on the line under baseline/ in the zip folder tree in the Create test set wizard: leave the baseline/ folder out for the \"Upload documents only\" source. Keep the parentheses."
   },
   "testStudio.deleteTestModal.cancel": {
     "defaultMessage": "Cancel",

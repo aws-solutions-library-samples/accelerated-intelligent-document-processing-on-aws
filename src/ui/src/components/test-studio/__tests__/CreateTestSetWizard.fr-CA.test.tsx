@@ -196,6 +196,21 @@ describe('the Create test set wizard under fr-CA', () => {
     expect(outside(['bad/name'])).toEqual([]);
   });
 
+  it('draws the zip structure with the translated note on a line of its own', async () => {
+    renderWizard();
+    await chooseSource('upload-labeled');
+    next();
+    await screen.findByText(/⟦Zip file⟧/);
+    act(() => createWrapper(document.body).findExpandableSection()!.findExpandButton().click());
+    await screen.findByText(/⟦\(omit for "documents only"\)⟧/);
+    const lines = (document.querySelector('pre')?.textContent ?? '').split('\n');
+    const noteLines = lines.filter((line) => line.includes('⟦'));
+    expect(noteLines).toHaveLength(1);
+    // No drawing line holds a tree entry and the note: the note is not after a name.
+    expect(noteLines[0]).not.toMatch(/[├└│]|\.pdf|input\/|baseline\/|\.json/);
+    expect(lines.filter((line) => /[├└]/.test(line) && !line.includes('⟦')).length).toBeGreaterThan(5);
+  });
+
   it('takes the upload Review step, the submit errors and the created message from the catalog', async () => {
     const fetchMock = vi.fn(async () => ({ ok: false, status: 403, statusText: 'Forbidden' }));
     vi.stubGlobal('fetch', fetchMock);
