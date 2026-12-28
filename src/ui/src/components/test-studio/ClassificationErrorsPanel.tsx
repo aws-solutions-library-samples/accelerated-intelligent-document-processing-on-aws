@@ -226,14 +226,20 @@ const predictedSplit = (intl: IntlShape, sections: PredictedSectionSummary[], co
   return (
     <span>
       {groups.map(({ name, size }) => (size > 1 ? `${name} ×${size}` : name)).join(' | ')}
+      {/* The table does not wrap its cells, so the notes under the classes wrap themselves: « les 5 premières des
+          11 sections prédites » is wider than the column in French (review round 3, S1). */}
       {count > sections.length && (
         <Box variant="small" color="text-body-secondary" display="block">
-          <FormattedMessage {...messages.firstSections} values={{ shown: sections.length, count }} />
+          <span style={{ whiteSpace: 'normal' }}>
+            <FormattedMessage {...messages.firstSections} values={{ shown: sections.length, count }} />
+          </span>
         </Box>
       )}
       {incomplete && (
         <Box variant="small" color="text-body-secondary" display="block">
-          <FormattedMessage {...messages.somePagesNotRecorded} />
+          <span style={{ whiteSpace: 'normal' }}>
+            <FormattedMessage {...messages.somePagesNotRecorded} />
+          </span>
         </Box>
       )}
     </span>
