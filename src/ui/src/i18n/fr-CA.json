@@ -10056,7 +10056,7 @@
     "sourceHash": "1da58ee7c6822f0c"
   },
   "discovery.panel.waitingInQueue": {
-    "message": "En attente dans la file d’attente…",
+    "message": "En file d’attente…",
     "sourceHash": "670ce55de685a3fe"
   },
   "discovery.pdfPageSelector.addRange": {

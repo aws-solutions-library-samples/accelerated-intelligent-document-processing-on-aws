@@ -133,7 +133,10 @@ describe('the fr-CA terms one glossary row settles', () => {
     }
     expect(say('configuration.versionsTable.columnCreated')).toBe('Créé');
     // A queued job, and a status that reads as a bare noun like its column's others.
-    expect(say('discovery.multiDoc.waitingInQueue')).toBe('En file d’attente…');
+    // Both tabs show the same English for a queued job; it reads one way on both.
+    for (const id of ['discovery.multiDoc.waitingInQueue', 'discovery.panel.waitingInQueue']) {
+      expect(say(id), id).toBe('En file d’attente…');
+    }
     expect(say('discovery.multiDoc.statusAnalyzing')).toBe('ANALYSE');
     // One French form for JSON Schema in the contains rule, and the inspector's help in the imperative.
     expect(say('schemaBuilder.constraints.contains.modeCustom')).toMatch(/^Schéma JSON /);
