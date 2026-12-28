@@ -2207,33 +2207,9 @@
     "defaultMessage": "Schedule Updated",
     "description": "Heading of a success notification after rows were added to the schedule."
   },
-  "capacityPlanning.steps.assessment": {
-    "defaultMessage": "Assessment",
-    "description": "Name of a processing step. Short."
-  },
-  "capacityPlanning.steps.classification": {
-    "defaultMessage": "Classification",
-    "description": "Name of a processing step. Short."
-  },
   "capacityPlanning.steps.escalation": {
     "defaultMessage": "Escalation",
     "description": "Name of a processing step in the quota tables: re-extraction with a stronger model after a validation failure. Short."
-  },
-  "capacityPlanning.steps.evaluation": {
-    "defaultMessage": "Evaluation",
-    "description": "Name of a processing step in the quota tables. Short."
-  },
-  "capacityPlanning.steps.extraction": {
-    "defaultMessage": "Extraction",
-    "description": "Name of a processing step. Short."
-  },
-  "capacityPlanning.steps.ocr": {
-    "defaultMessage": "OCR",
-    "description": "Name of a processing step, in column headers, legends and quota tables. OCR stays as is. Short."
-  },
-  "capacityPlanning.steps.summarization": {
-    "defaultMessage": "Summarization",
-    "description": "Name of a processing step. Short."
   },
   "capacityPlanning.tokens.average": {
     "defaultMessage": "📊 <strong>Average Load:</strong> {tokens} tokens/hour across {count, plural, one {# active hour} other {# active hours}}",

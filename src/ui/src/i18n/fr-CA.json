@@ -2207,33 +2207,9 @@
     "message": "Horaire mis à jour",
     "sourceHash": "19901fd629816cab"
   },
-  "capacityPlanning.steps.assessment": {
-    "message": "Évaluation de la confiance",
-    "sourceHash": "7808eeeb45dfa074"
-  },
-  "capacityPlanning.steps.classification": {
-    "message": "Classification",
-    "sourceHash": "72f049954fdd06c8"
-  },
   "capacityPlanning.steps.escalation": {
     "message": "Escalade",
     "sourceHash": "35615b824542ec09"
-  },
-  "capacityPlanning.steps.evaluation": {
-    "message": "Évaluation",
-    "sourceHash": "163e44b102626149"
-  },
-  "capacityPlanning.steps.extraction": {
-    "message": "Extraction",
-    "sourceHash": "3ded2af71d1e6250"
-  },
-  "capacityPlanning.steps.ocr": {
-    "message": "OCR",
-    "sourceHash": "5e5bea5354e3f22e"
-  },
-  "capacityPlanning.steps.summarization": {
-    "message": "Synthèse",
-    "sourceHash": "30f5b09d7e66bc25"
   },
   "capacityPlanning.tokens.average": {
     "message": "📊 <strong>Charge moyenne :</strong> {tokens} jetons/heure sur {count, plural, one {# heure active} other {# heures actives}}",

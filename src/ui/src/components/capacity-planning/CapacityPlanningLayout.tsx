@@ -61,6 +61,7 @@ import { statusLabel } from '../common/object-status-renderer';
 import { QUOTA_NOT_READ_PREFIX, quotaNotReadWarnings } from './quota-warnings';
 import DateRangeModal from '../common/DateRangeModal';
 import NoConfigProfilesInScopeAlert from '../common/NoConfigProfilesInScopeAlert';
+import { phaseMessages } from '../common/phase-labels';
 import { parseMetering } from '../../graphql/awsjson-parsers';
 import { chooseOpeningProfile, isProfileReadable } from '../../utils/readable-profile';
 import { classificationModelOf } from '../../utils/classification-config';
@@ -1927,51 +1928,25 @@ const latencyMessages = defineMessages<{
   },
 });
 
-const stepMessages = defineMessages<{
-  ocr: NoMessageValues;
-  classification: NoMessageValues;
-  extraction: NoMessageValues;
-  assessment: NoMessageValues;
-  summarization: NoMessageValues;
-  evaluation: NoMessageValues;
-  escalation: NoMessageValues;
-}>({
-  ocr: {
-    id: 'capacityPlanning.steps.ocr',
-    defaultMessage: 'OCR',
-    description: 'Name of a processing step, in column headers, legends and quota tables. OCR stays as is. Short.',
-  },
-  classification: {
-    id: 'capacityPlanning.steps.classification',
-    defaultMessage: 'Classification',
-    description: 'Name of a processing step. Short.',
-  },
-  extraction: {
-    id: 'capacityPlanning.steps.extraction',
-    defaultMessage: 'Extraction',
-    description: 'Name of a processing step. Short.',
-  },
-  assessment: {
-    id: 'capacityPlanning.steps.assessment',
-    defaultMessage: 'Assessment',
-    description: 'Name of a processing step. Short.',
-  },
-  summarization: {
-    id: 'capacityPlanning.steps.summarization',
-    defaultMessage: 'Summarization',
-    description: 'Name of a processing step. Short.',
-  },
-  evaluation: {
-    id: 'capacityPlanning.steps.evaluation',
-    defaultMessage: 'Evaluation',
-    description: 'Name of a processing step in the quota tables. Short.',
-  },
-  escalation: {
-    id: 'capacityPlanning.steps.escalation',
-    defaultMessage: 'Escalation',
-    description: 'Name of a processing step in the quota tables: re-extraction with a stronger model after a validation failure. Short.',
-  },
-});
+// The processing steps the calculator names, as PR 1's phase helper words them (ruling 26: no second set of
+// phase keys): OCR, Classification, Extraction, Assessment, Summarization and Evaluation are its keys, with the
+// same English. Escalation is the calculator's own name for a step the helper knows as ExtractionEscalation, so it
+// keeps its own message.
+const stepMessages = {
+  ocr: phaseMessages.OCR,
+  classification: phaseMessages.Classification,
+  extraction: phaseMessages.Extraction,
+  assessment: phaseMessages.Assessment,
+  summarization: phaseMessages.Summarization,
+  evaluation: phaseMessages.Evaluation,
+  ...defineMessages<{ escalation: NoMessageValues }>({
+    escalation: {
+      id: 'capacityPlanning.steps.escalation',
+      defaultMessage: 'Escalation',
+      description: 'Name of a processing step in the quota tables: re-extraction with a stronger model after a validation failure. Short.',
+    },
+  }),
+};
 
 // The calculator names the steps in English; a known name is shown in the language chosen.
 const STEP_MESSAGES: Record<string, MessageDescriptor> = {
