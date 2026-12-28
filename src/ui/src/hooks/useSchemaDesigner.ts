@@ -107,7 +107,7 @@ const pageContentRegexOf = (schema: JsonSchemaProperty): Record<string, unknown>
   return pattern ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: pattern } : {};
 };
 
-/** Appended to a list attribute's name to name the class made from its inline items (a generated technical name, not shown as text). */
+/** Appended to a list attribute's name to name the class made from its inline items (a stored configuration value, which the screen shows unchanged). */
 const EXTRACTED_ITEM_SUFFIX = 'Item';
 
 /**
