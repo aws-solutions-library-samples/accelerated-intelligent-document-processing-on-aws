@@ -62,8 +62,9 @@ type SyncNote = { readonly text: string } | { readonly said: MessageDescriptor }
 
 // The start of the server's text when a class sync fails, matched and stripped to list the class errors.
 const SYNC_CLASSES_ERROR_PREFIX = 'Failed to sync classes: ';
-// The file name the export starts from when no profile is open: a file name, kept as it is in every language.
-const DEFAULT_EXPORT_FILE_NAME = 'configuration';
+// The file name the export starts from when no profile is open: a file name, kept as it is in every language
+// (docs/web-ui.md, "What stays English"). The dialog shows it, so its name is not ALL-CAPS.
+const defaultExportFileName = 'configuration';
 /** The views of the profile's view switch; the first is the default. */
 const VIEW_MODES: readonly ViewMode[] = ['form', 'json', 'yaml'];
 
@@ -1148,7 +1149,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
   // Update description when version changes
   useEffect(() => {
     setVersionDescription(currentVersion?.description || '');
-    setExportFileName(currentVersionName || DEFAULT_EXPORT_FILE_NAME); // Update export filename when version changes
+    setExportFileName(currentVersionName || defaultExportFileName); // Update export filename when version changes
   }, [currentVersion?.description, currentVersionName]);
 
   // Handle URL query parameter for version selection
@@ -1210,7 +1211,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
   const [saveAsVersionError, setSaveAsVersionError] = useState<string | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('json');
-  const [exportFileName, setExportFileName] = useState(currentVersionName || DEFAULT_EXPORT_FILE_NAME);
+  const [exportFileName, setExportFileName] = useState(currentVersionName || defaultExportFileName);
   const [extractionSchema, setExtractionSchema] = useState<unknown[] | null>(null);
   const [ruleSchema, setRuleSchema] = useState<unknown[] | null>(null);
   const [highlightClassName, setHighlightClassName] = useState<string | null>(() => {

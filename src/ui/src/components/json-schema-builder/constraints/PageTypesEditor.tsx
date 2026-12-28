@@ -125,8 +125,11 @@ const messages = defineMessages<{
   },
 });
 
-/** The identifier a new page type is stored with: written into the configuration and referenced by name, so it stays English. */
-const NEW_PAGE_TYPE_NAME_PREFIX = 'PageType';
+/**
+ * The identifier a new page type is stored with: written into the configuration and referenced by name, so it stays
+ * English. The editor shows it, so its name is not ALL-CAPS and the string-debt gate counts it.
+ */
+const newPageTypeNamePrefix = 'PageType';
 
 /**
  * PageTypesEditor
@@ -145,7 +148,7 @@ const PageTypesEditor = ({ pageTypes = [], onChange }: PageTypesEditorProps): Re
   const handleAdd = (): void => {
     const next: PageTypeEntry = {
       id: crypto.randomUUID(),
-      name: `${NEW_PAGE_TYPE_NAME_PREFIX}${pageTypes.length + 1}`,
+      name: `${newPageTypeNamePrefix}${pageTypes.length + 1}`,
       description: '',
       [X_AWS_IDP_PAGE_CONTENT_REGEX]: '',
     };

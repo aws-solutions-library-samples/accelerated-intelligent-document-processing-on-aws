@@ -54,19 +54,22 @@ import {
   X_AWS_IDP_MULTI_INSTANCE,
 } from '../../constants/schemaConstants';
 
-// Line breaks and the fixed pieces of the prompt text assembled below. They are what the model
+// Line breaks and separators of the prompt text assembled below. They are what the model
 // receives (and what the Python assembly writes), so they stay as the backend has them.
 const NEWLINE = '\n';
 const BLANK_LINE = '\n\n';
 const CLASS_LIST_DESCRIPTION_OPEN = '  \t[ ';
 const CLASS_LIST_DESCRIPTION_CLOSE = ' ]';
-const NO_SCHEMA_ATTRIBUTES = '(no schema)';
-const ATTRIBUTES_OVERFLOW_OPEN = ', ...(+';
-const ATTRIBUTES_OVERFLOW_CLOSE = ' more)';
-const CLASS_BLOCK_OPEN = '<class name="';
-const CLASS_BLOCK_DESCRIPTION = '">\n  <description>';
-const CLASS_BLOCK_ATTRIBUTES = '</description>\n  <attributes>';
-const CLASS_BLOCK_CLOSE = '</attributes>\n</class>';
+// The prompt text's own words and markup. The preview shows them and the model receives them as the
+// backend writes them, so they stay English by design (docs/web-ui.md, "What stays English"). Their
+// names are not ALL-CAPS, so the string-debt gate counts them.
+const noSchemaAttributes = '(no schema)';
+const attributesOverflowOpen = ', ...(+';
+const attributesOverflowClose = ' more)';
+const classBlockOpen = '<class name="';
+const classBlockDescription = '">\n  <description>';
+const classBlockAttributes = '</description>\n  <attributes>';
+const classBlockClose = '</attributes>\n</class>';
 
 // ─── Messages ────────────────────────────────────────────────────────────────
 
@@ -1695,15 +1698,14 @@ function formatClassAndAttributeNamesAndDescriptions(classes: ClassSchema[]): st
       const attrNames = getAttributeNamesForClass(cls);
       let attrsText: string;
       if (attrNames.length === 0) {
-        attrsText = NO_SCHEMA_ATTRIBUTES;
+        attrsText = noSchemaAttributes;
       } else if (attrNames.length > MAX_ATTRIBUTES_PER_CLASS) {
         const overflow = attrNames.length - MAX_ATTRIBUTES_PER_CLASS;
-        attrsText =
-          attrNames.slice(0, MAX_ATTRIBUTES_PER_CLASS).join(', ') + ATTRIBUTES_OVERFLOW_OPEN + overflow + ATTRIBUTES_OVERFLOW_CLOSE;
+        attrsText = attrNames.slice(0, MAX_ATTRIBUTES_PER_CLASS).join(', ') + attributesOverflowOpen + overflow + attributesOverflowClose;
       } else {
         attrsText = attrNames.join(', ');
       }
-      return CLASS_BLOCK_OPEN + className + CLASS_BLOCK_DESCRIPTION + description + CLASS_BLOCK_ATTRIBUTES + attrsText + CLASS_BLOCK_CLOSE;
+      return classBlockOpen + className + classBlockDescription + description + classBlockAttributes + attrsText + classBlockClose;
     })
     .join('\n');
 }

@@ -107,8 +107,11 @@ const pageContentRegexOf = (schema: JsonSchemaProperty): Record<string, unknown>
   return pattern ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: pattern } : {};
 };
 
-/** Appended to a list attribute's name to name the class made from its inline items (a stored configuration value, which the screen shows unchanged). */
-const EXTRACTED_ITEM_SUFFIX = 'Item';
+/**
+ * Appended to a list attribute's name to name the class made from its inline items (a stored configuration value,
+ * which the screen shows unchanged). Shown, so its name is not ALL-CAPS and the string-debt gate counts it.
+ */
+const extractedItemSuffix = 'Item';
 
 /**
  * Extract a human-readable name from a JSON Schema $id field.
@@ -198,7 +201,7 @@ const extractInlineObjectsToClasses = (
         !propSchema.items.$ref
       ) {
         // Extract array item object to a shared class
-        const className = propName.endsWith('s') ? propName.slice(0, -1) : propName + EXTRACTED_ITEM_SUFFIX;
+        const className = propName.endsWith('s') ? propName.slice(0, -1) : propName + extractedItemSuffix;
         const classId = `class-${timestamp}-extracted-${className}`;
 
         // Recursively extract nested objects
