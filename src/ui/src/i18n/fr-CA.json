@@ -1468,15 +1468,15 @@
     "sourceHash": "71ae4743f6817d9d"
   },
   "common.pageGrouping.dragOverBefore": {
-    "message": "La page {id} est sur la page {before} dans la section {section}. La déposer ici la place avant la page {before}. {others, plural, =0 {} one {# autre page sélectionnée se déplace avec elle.} other {# autres pages sélectionnées se déplacent avec elle.}}",
+    "message": "La page {id} est au-dessus de la page {before} dans la section {section}. La déposer ici la place avant la page {before}. {others, plural, =0 {} one {# autre page sélectionnée se déplace avec elle.} other {# autres pages sélectionnées se déplacent avec elle.}}",
     "sourceHash": "a9254beb68e1a203"
   },
   "common.pageGrouping.dragOverInOrder": {
-    "message": "La page {id} est sur la section {section}. La déposer ici la place dans cette section, dans l’ordre du document. {others, plural, =0 {} one {# autre page sélectionnée se déplace avec elle.} other {# autres pages sélectionnées se déplacent avec elle.}}",
+    "message": "La page {id} est au-dessus de la section {section}. La déposer ici la place dans cette section, dans l’ordre du document. {others, plural, =0 {} one {# autre page sélectionnée se déplace avec elle.} other {# autres pages sélectionnées se déplacent avec elle.}}",
     "sourceHash": "95cdcb7c05e6ebfa"
   },
   "common.pageGrouping.dragOverNothing": {
-    "message": "La page {id} n’est pas sur un emplacement où elle peut être déposée.",
+    "message": "La page {id} n’est pas au-dessus d’un emplacement où elle peut être déposée.",
     "sourceHash": "b6d376530bc17818"
   },
   "common.pageGrouping.dragStart": {
@@ -8944,7 +8944,7 @@
     "sourceHash": "03d3ba93c632c26d"
   },
   "discovery.multiDoc.intro": {
-    "message": "Téléversez une collection de documents à classe unique (PDF, PNG, JPG, TIFF) — chaque document ne doit contenir qu’un seul type de document (pas de paquets à plusieurs sections). Le système utilisera l’IA pour identifier automatiquement les types de document en regroupant les documents similaires, puis générera un JSON Schema pour chaque classe découverte. Vous pouvez fournir les documents au moyen d’un chemin S3 ou téléverser un fichier zip.<strong> Au moins 2 documents par classe attendue sont requis</strong> — les groupes de moins de 2 documents sont filtrés comme du bruit.",
+    "message": "Téléversez une collection de documents à classe unique (PDF, PNG, JPG, TIFF) — chaque document ne doit contenir qu’un seul type de document (pas de paquets multisections). Le système utilisera l’IA pour identifier automatiquement les types de document en regroupant les documents similaires, puis générera un schéma JSON pour chaque classe découverte. Vous pouvez fournir les documents au moyen d’un chemin S3 ou téléverser un fichier zip.<strong> Au moins 2 documents par classe attendue sont requis</strong> — les groupes de moins de 2 documents sont filtrés comme du bruit.",
     "sourceHash": "53601c75e844e9f8"
   },
   "discovery.multiDoc.jobProperties": {
@@ -9352,7 +9352,7 @@
     "sourceHash": "8c764064a5038550"
   },
   "discovery.panel.modeSingleDescription": {
-    "message": "Découvrir une classe à partir de l’ensemble du document, avec vérité terrain facultative",
+    "message": "Découvrez une classe à partir de l’ensemble du document, avec vérité terrain facultative",
     "sourceHash": "692ea2aa55a84acc"
   },
   "discovery.panel.optimizationCompleted": {
@@ -9516,7 +9516,7 @@
     "sourceHash": "91f5d9639080f3ac"
   },
   "discovery.panel.uploadSucceeded": {
-    "message": "{type} : {file} Téléversé avec succès",
+    "message": "{type} : {file} Téléversement réussi",
     "sourceHash": "615cbd26f3ca8910"
   },
   "discovery.panel.uploadTypeDocument": {
@@ -23588,7 +23588,7 @@
     "sourceHash": "18a5f4b52e4c2aeb"
   },
   "schemaBuilder.constraints.array.maxContainsDescription": {
-    "message": "Nombre maximal d’éléments pouvant correspondre au schéma contains. Laissez vide pour aucune limite.",
+    "message": "Nombre maximal d’éléments pouvant correspondre au schéma contains. Laissez vide pour ne fixer aucune limite.",
     "sourceHash": "be9e0affb141192c"
   },
   "schemaBuilder.constraints.array.maxContainsLabel": {
@@ -23600,7 +23600,7 @@
     "sourceHash": "8841ee8b9b8f430c"
   },
   "schemaBuilder.constraints.array.maxItemsDescription": {
-    "message": "Nombre maximal d’éléments permis dans le tableau. Laissez vide pour aucune limite.",
+    "message": "Nombre maximal d’éléments permis dans le tableau. Laissez vide pour ne fixer aucune limite.",
     "sourceHash": "95dfab7f0c38d2d6"
   },
   "schemaBuilder.constraints.array.maxItemsLabel": {
@@ -24176,7 +24176,7 @@
     "sourceHash": "08308917e3ba3bb3"
   },
   "schemaBuilder.diagram.arrayOfItem": {
-    "message": "array[item]",
+    "message": "array[élément]",
     "sourceHash": "54a946a7084a1a86"
   },
   "schemaBuilder.diagram.arrayOfType": {
@@ -24388,7 +24388,7 @@
     "sourceHash": "60a190020820fe73"
   },
   "schemaBuilder.inspector.extractionModelHelp": {
-    "message": "Remplace le modèle d’extraction global pour cette classe. S’il est défini, ce modèle est utilisé au lieu du paramètre global extraction.model. Sélectionnez la valeur vide pour utiliser le modèle par défaut.",
+    "message": "Remplacez le modèle d’extraction global pour cette classe. S’il est défini, ce modèle est utilisé au lieu du paramètre global extraction.model. Sélectionnez la valeur vide pour utiliser le modèle par défaut.",
     "sourceHash": "dfc4641bb22ad29e"
   },
   "schemaBuilder.inspector.extractionModelLabel": {
@@ -24576,7 +24576,7 @@
     "sourceHash": "6401916c18aaedb4"
   },
   "schemaBuilder.inspector.systemPromptHelp": {
-    "message": "Remplace l’invite système d’extraction globale pour cette classe. Si elle est définie, cette invite est utilisée au lieu du paramètre global extraction.system_prompt. Laissez vide pour utiliser la valeur par défaut.",
+    "message": "Remplacez l’invite système d’extraction globale pour cette classe. Si elle est définie, cette invite est utilisée au lieu du paramètre global extraction.system_prompt. Laissez vide pour utiliser la valeur par défaut.",
     "sourceHash": "b2d90535ced3bc80"
   },
   "schemaBuilder.inspector.systemPromptLabel": {
@@ -24584,7 +24584,7 @@
     "sourceHash": "e38c74eca85c3e81"
   },
   "schemaBuilder.inspector.taskPromptHelp": {
-    "message": "Remplace l’invite de tâche d’extraction globale pour cette classe. Laissez vide pour utiliser la valeur par défaut. Prend en charge les mêmes espaces réservés que l’invite de tâche globale : '{'DOCUMENT_CLASS'}', '{'ATTRIBUTE_NAMES_AND_DESCRIPTIONS'}', '{'FEW_SHOT_EXAMPLES'}', '{'DOCUMENT_TEXT'}', '{'DOCUMENT_IMAGE'}' et <'<'CACHEPOINT>>.",
+    "message": "Remplacez l’invite de tâche d’extraction globale pour cette classe. Laissez vide pour utiliser la valeur par défaut. Prend en charge les mêmes espaces réservés que l’invite de tâche globale : '{'DOCUMENT_CLASS'}', '{'ATTRIBUTE_NAMES_AND_DESCRIPTIONS'}', '{'FEW_SHOT_EXAMPLES'}', '{'DOCUMENT_TEXT'}', '{'DOCUMENT_IMAGE'}' et <'<'CACHEPOINT>>.",
     "sourceHash": "20f3fff3e81151dd"
   },
   "schemaBuilder.inspector.taskPromptLabel": {
