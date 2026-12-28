@@ -47,5 +47,12 @@
   "stats": "paired over documents: each arm's two runs averaged per document, then mean difference and two standard errors"
  },
  "pricing_yaml_sha256": "4ba0c351a85f",
+ "derived_figures": {
+  "expected_values": "counted as the leaves of each document's expected_output in the dataset at the pinned revision: payment_remittance_01 13480, payroll_audit_packet_01 8966, insurance_schedule_01 3805, utility_invoice_02 3409, demand_response_settlement_01 2480, customs_entry_7501_01 2268, show_entry_check_01 1406",
+  "page_sizes": "from the dataset PDFs: time_location_chart_02 160.6 x 31.9 in, wireline_log_03 8.5 x 182.5 in, one page each",
+  "page_images": "the stored OCR page images of advanced-r1 (pages/1/image.jpg): time_location_chart_02 2601 x 517 px, wireline_log_03 168 x 3601 px; the default ceiling is DEFAULT_TARGET_WIDTH/HEIGHT 2600 x 3600 in idp_common/ocr/service.py",
+  "ocr_text": "the stored Textract responses of advanced-r1 (pages/1/rawText.json): wireline_log_03 no LINE block, time_location_chart_02 four LINE blocks of tick marks",
+  "run_to_run_examples": "per_doc in summary.json; the differing values were read from each run's section result.json"
+ },
  "guidance_results": "benchmarks/results/guidance/EX-17.json (Test Studio run IDs, weighted accuracy, tokens, usage; Finding pinned)"
 }
