@@ -1870,7 +1870,7 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(
             "components/test-studio/AddProcessedDocumentsModal.tsx",
             "Add 2 documents",
-            source="`Add ${selectedCount}",
+            source="defaultMessage: 'Add {count, plural, one {# document} other {# documents}}'",
             inside_dialog=True,
         ),
     ),
@@ -1923,8 +1923,10 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(_SECTION_EDITOR, "Edit Page Grouping", kind="claims_first"),
     ),
     "ClaimTestSetDocument": (
-        Shipped(_ANNOTATE, "Claim (2)", source="`Claim (${claimable.length})`"),
-        Shipped(_ANNOTATE, "Claim", source="text: 'Claim'"),
+        Shipped(
+            _ANNOTATE, "Claim (2)", source="defaultMessage: 'Claim ({count, number})'"
+        ),
+        Shipped(_ANNOTATE, "Claim", source="defaultMessage: 'Claim'"),
         Shipped(_FRAME, "Claim"),
         Shipped(_EDIT_PAGE, "Claim"),
     ),
@@ -2040,8 +2042,8 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "GenerateDraftLabels": (
         Shipped(
             "components/test-studio/GenerateDraftLabelsModal.tsx",
-            "Label 3 document(s)",
-            source="`Label ${targetCount} document(s)`",
+            "Label 3 documents",
+            source="defaultMessage: 'Label {count, plural, one {# document} other {# documents}}'",
         ),
         Shipped(
             "components/test-studio/GenerateDraftLabelsModal.tsx",
@@ -2120,10 +2122,13 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
         Shipped(
             "components/test-studio/RemoveDocumentsModal.tsx",
             "Remove 2 documents",
-            source="Remove {count} {noun}",
+            source="defaultMessage: 'Remove {count, plural, one {# document} other {# documents}}'",
         ),
         Shipped(
-            _ANNOTATE, "Delete", source='header="Delete document"', inside_dialog=True
+            _ANNOTATE,
+            "Delete",
+            source="defaultMessage: 'Delete document'",
+            inside_dialog=True,
         ),
     ),
     "ReprocessDocument": (
@@ -2264,9 +2269,11 @@ MUTATION_CONTROLS: dict[str, tuple[Shipped, ...]] = {
     "TakeOverReviewItem": (Shipped(_PRODUCTION_MODEL, "Take over"),),
     "UnassignTestSetDocuments": (
         Shipped(
-            _ANNOTATE, "Unassign (2)", source="`Unassign (${unassignable.length})`"
+            _ANNOTATE,
+            "Unassign (2)",
+            source="defaultMessage: 'Unassign ({count, number})'",
         ),
-        Shipped(_ANNOTATE, "Unassign", source="'Unassign'"),
+        Shipped(_ANNOTATE, "Unassign", source="defaultMessage: 'Unassign'"),
     ),
     "UnsubscribeFeature": (
         Shipped(
@@ -2622,10 +2629,12 @@ CLAIM_CALL_SITES: dict[tuple[str, str], tuple[Shipped, ...]] = {
     ),
     (_QUEUE, "ReviewQueuePage.claimNext"): (Shipped(_QUEUE, "Next item"),),
     (_ANNOTATE, "AnnotationQueuePage.handleClaim"): (
-        Shipped(_ANNOTATE, "Claim", source="text: 'Claim'"),
+        Shipped(_ANNOTATE, "Claim", source="defaultMessage: 'Claim'"),
     ),
     (_ANNOTATE, "AnnotationQueuePage.handleBulkClaim"): (
-        Shipped(_ANNOTATE, "Claim (2)", source="`Claim (${claimable.length})`"),
+        Shipped(
+            _ANNOTATE, "Claim (2)", source="defaultMessage: 'Claim ({count, number})'"
+        ),
     ),
 }
 

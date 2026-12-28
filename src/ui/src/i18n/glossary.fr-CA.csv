@@ -2,6 +2,7 @@ en,fr-CA,note
 abort,interrompre,"Verb; stopping a document's processing or a test run before it ends (Abort: Interrompre; ABORTED: INTERROMPU, or INTERROMPUE for a test run), as the Abort dialog reads. Never abandonner."
 accepted reasons,motifs d’acceptation,"Noun phrase, plural; a queue's reasons for a completed review."
 access key,clé d’accès,Noun.
+accuracy,exactitude,"Noun; the metric, correct results over all results (Accuracy: Exactitude; Average Accuracy: Exactitude moyenne; Page Level Accuracy: Exactitude au niveau de la page). Never précision, which is precision."
 admin,administrateur,Role name; masculine generic. Alternative: administrateur ou administratrice.
 administrator,administrateur,Noun; masculine generic. Inclusive alternative: administrateur ou administratrice.
 agent,agent,Noun in this UI (AI agent); masculine generic. Alternative: agent conversationnel for chat context.
@@ -25,6 +26,7 @@ attribute,attribut,"Noun; a field of a document class in the schema editors (Add
 attribute lookup,recherche par attribut,Noun phrase; feminine. Finding documents by an indexed document attribute.
 attribute mapping,mappage d’attribut,Noun phrase; a configuration attribute mapping.
 attributes,attributs,"Noun, plural; see attribute."
+audit sample,échantillon de contrôle,Noun phrase; the random spot-check of a test set’s documents that worst-first review would not open (Audit sample: Échantillon de contrôle).
 authentication,authentification,Noun.
 author,auteur,Role name; masculine generic.
 AWS Lambda,AWS Lambda,"Product name, unchanged."
@@ -38,6 +40,7 @@ blueprint project,projet de plans,"Noun phrase; the project, on Amazon Bedrock D
 bounding box,zone de délimitation,Noun phrase; alternative: cadre de délimitation.
 bounding boxes,zones de délimitation,"Noun phrase, plural."
 breadcrumbs,chemin de navigation,"Noun, UI nav; alternative: fil d’Ariane."
+bucket,compartiment,"Noun; an Amazon S3 bucket (Source Bucket: Compartiment source; the evaluation baseline bucket: le compartiment de la référence d’évaluation), as the AWS documentation in French names it."
 capacity planning,planification de la capacité,Noun phrase.
 case,dossier,"Noun; a workflow case, one business process a workflow runs, such as a claim or a loan application. Never cas."
 cases,dossiers,"Noun, plural."
@@ -45,7 +48,7 @@ change history,historique des modifications,Noun phrase.
 chat history,historique de clavardage,Noun phrase.
 checklist,liste de vérification,"Noun; a review queue's list of yes/no items, replaced by its questionnaire."
 circuit breaker,disjoncteur,"Noun; software pattern, kept as the French pattern name."
-claim,prendre en charge,"Verb; a reviewer or Annotator taking a review queue item or a Test Studio document to work on it (Claim: Prendre en charge; Claimed: pris en charge; a claim, the noun: une prise en charge). Never réclamer, nor prendre alone. An insurance claim is une réclamation; an identity provider's claim is une revendication."
+claim,prendre en charge,"Verb; a reviewer or Annotator taking a review item or a Test Studio document to work on it (Claim: Prendre en charge; Claimed: pris en charge; the noun: une prise en charge). Never réclamer, nor prendre alone. An insurance claim is une réclamation; an identity provider's claim is une revendication."
 class,classe,Noun (document or page class); never a verb in this UI.
 classification,classification,Noun.
 classification method,méthode de classification,Noun phrase.
@@ -83,6 +86,7 @@ document type,type de document,"Noun phrase; a class marked as one the system re
 document types,types de document,"Noun phrase, plural; see document type."
 document viewer,visionneuse de documents,"Noun phrase (the viewer component, not the Viewer role)."
 downstream processing,traitement en aval,Noun phrase.
+draft labels,ébauches d’étiquettes,"Noun phrase, plural; the labels a model drafts for a test set before a person reviews them (Generate draft labels: Générer des ébauches d’étiquettes; Draft (machine): Ébauche (machine))."
 e-mail,courriel,Noun; OQLF. Alternative: adresse courriel for e-mail address.
 e-mail address,adresse courriel,Noun phrase.
 earlier reviews,révisions précédentes,"Noun phrase, plural."
@@ -107,6 +111,7 @@ failed policy rules,règles de politique non respectées,"Noun phrase, plural."
 few-shot examples,exemples d’apprentissage,"Noun phrase, plural; a class's sample documents shown to the model inside the prompt."
 field edits,modifications des champs,"Noun phrase, plural; saved changes to extracted field values."
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
+file pattern,motif de fichier,"Noun phrase; a test set’s glob over file names, such as *.pdf (File Pattern: Motif de fichier; a broad pattern: un motif large). See pattern; never patron."
 filter pattern,modèle de filtre,"Noun phrase; a CloudWatch Logs filter pattern, as the AWS documentation in French names it. Not a deployment pattern (patron)."
 forced tool,outil forcé,"Noun phrase; a schema enforcement that makes the model answer through one tool, in extraction and in the classification packet calls (Schema Enforcement: Forced Tool: Application du schéma : outil forcé; the option Forced tool: Outil forcé). Never outil imposé."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
@@ -124,6 +129,7 @@ job ID,identifiant du travail,Noun phrase.
 jobs,travaux,"Noun, plural."
 JSON viewer,visionneuse JSON,Noun phrase (component); every viewer component is une visionneuse. Never visualiseur.
 knowledge base,base de connaissances,Noun phrase; feature name translated per decision.
+labels,étiquettes,"Noun, plural; the ground-truth values of a test set’s documents (current labels: étiquettes actuelles; labeled: étiquetés). A field’s or a control’s label is un libellé."
 learn more,en savoir plus,Fixed UI phrase.
 loading profiles,chargement des profils,Noun phrase (gerund as noun).
 malware,maliciel,Noun; OQLF.
@@ -158,6 +164,7 @@ policy rules,règles de politique,"Noun phrase, plural; see policy rule."
 policy schema,schéma de politique,Noun phrase.
 policy type,type de politique,"Noun phrase; a policy class marked as one rule validation applies (the Policy Type badge: Type de politique)."
 post-processing hook,point d’ancrage de post-traitement,Noun phrase; alternative: crochet de post-traitement. Team to confirm.
+precision,précision,"Noun; the metric TP/(TP+FP), how many predicted matches are correct (Precision: Précision). Never for accuracy, which is exactitude."
 prefix mapping,mappage des préfixes,Noun phrase; alternative: correspondance des préfixes.
 previous page,page précédente,Noun phrase.
 processing settings,paramètres de traitement,Noun phrase.
@@ -173,6 +180,7 @@ queues,files d’attente,"Noun, plural."
 Quick Start,démarrage rapide,"Feature name, translated. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
 reason,motif,"Noun; the reason given for an action, picked from a reason list or written (Reason, Choose a reason, the reasons an item was queued). Never raison. Raison stays in running text that says why (the log gives the reason)."
 reason code,code de motif,Noun phrase; alternative: code de raison.
+recall,rappel,"Noun; the metric TP/(TP+FN), how many actual matches were found (Recall: Rappel). Never a verb in this UI."
 record,enregistrement,"Noun; one instance of a class inside a section (Records per section: Enregistrements par section; Record array: Tableau d’enregistrements), as the multi-instance detection settings already read."
 records,enregistrements,"Noun, plural; see record."
 Region,région,"AWS Region, also any region of a page; noun. Lowercase on purpose: Translate capitalizes it where the English is capitalized."
@@ -219,6 +227,7 @@ Show when,Afficher si,"Name of a question's display condition in a questionnaire
 side navigation,navigation latérale,Noun phrase.
 side panel,panneau latéral,Noun phrase.
 single agent token limit,limite de jetons pour un seul agent,"Noun phrase; the Advanced extraction setting below which a section goes to one agent instead of being sharded."
+split accuracy,exactitude du fractionnement,"Noun phrase; the evaluation metric of how a packet was split into documents (Split Accuracy With Order: Exactitude du fractionnement avec ordre). In these metrics a split is un fractionnement (Total Splits: Total des fractionnements; Correctly Split With Order: Fractionnements corrects avec ordre)."
 stack,pile,Noun; CloudFormation stack = pile (AWS fr-CA). Alternative: pile de ressources.
 stack-managed profile,profil géré par la pile,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 standard class,classe standard,"Noun phrase; a class imported from the standard class catalog (Import Standard Class: Importer une classe standard)."
@@ -239,6 +248,7 @@ test execution,exécution de test,Noun phrase; alternative: exécution d’essai
 test executions,exécutions de test,"Noun phrase, plural."
 test run,exécution de test,Noun phrase; alternative: série d’essais. Duplicate target with test execution intended.
 test set,jeu de tests,Noun phrase; alternative: ensemble de tests.
+Test Set Generator,Générateur de jeux de tests,"Extension name, as its catalog entry names it in French (Canada)."
 test sets,jeux de tests,"Noun phrase, plural."
 Test Studio,Studio de test,Feature name. Team decides between translation and keeping English name Test Studio. Alternative: Studio d’essais.
 test studio documents,documents du Studio de test,Noun phrase; follows Test Studio decision.
@@ -249,6 +259,7 @@ tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.
 unknown error,erreur inconnue,Noun phrase.
 unread messages,messages non lus,Noun phrase.
+upload,téléverser,"Verb; sending a file from the computer to the stack (Upload: Téléverser; an upload: un téléversement), as the rest of the UI reads. Never charger, nor télécharger, which is download."
 user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisation.
 user management,gestion des utilisateurs,Noun phrase; masculine generic. Alternative: gestion des comptes.
 user name,nom d’utilisateur,Noun phrase.
@@ -257,3 +268,5 @@ version history,historique des versions,Noun phrase.
 viewer,lecteur,"Role name; masculine generic. Never visualiseur or visionneuse: a viewer component (document viewer, PDF viewer, JSON viewer) is une visionneuse."
 web UI,interface Web,Noun phrase; OQLF writes Web with capital in noun use.
 workflow,flux de travail,Noun; alternative: processus.
+worst-first,les moins fiables d’abord,Adverb phrase; the order that puts a test set’s documents with the most confidence alerts first (Sort worst-first: Trier les moins fiables d’abord; worst-first review: la révision des moins fiables d’abord).
+zip file,fichier zip,Noun phrase; an archive of documents to upload (Zip File: Fichier zip; a zip alone is also un fichier zip). Keep folder names such as input/ and baseline/ as written.

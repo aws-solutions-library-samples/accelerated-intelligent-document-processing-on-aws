@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import { DownloadOptionsModal, DownloadProgressModal } from '../DocumentDownloadModals';
 import type { ExportErrorEntry, ExportProgress } from '../document-export';
+import { hydrationErrorEntry } from '../../document-list/DocumentList.export';
 
 vi.mock('virtual:i18n-catalogs', () => import('../../../test-utils/i18nCatalogsMock'));
 
@@ -25,6 +26,8 @@ const FR = {
     '{count, plural, one {# élément n’a pas pu être inclus} other {# éléments n’ont pas pu être inclus}}',
   'documents.downloadProgress.files': '{completed, number} sur {total, plural, one {# fichier traité} other {# fichiers traités}}',
   'documents.downloadProgress.stage.generatingPercent': 'Génération de l’archive… {ratio, number, ::percent}',
+  'documents.export.detailsPath': '(détails du document)',
+  'documents.export.detailsUnavailable': 'Impossible de récupérer les détails du document',
 };
 const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: FR } as const;
 
@@ -82,6 +85,24 @@ const progressDialogs = (
   </>
 );
 
+/** A bulk export's dialog with the entry of a document whose details could not be fetched. */
+const detailsDialog = (
+  <DownloadProgressModal
+    visible
+    progress={{ completed: 0, total: 1, currentFile: '', errors: [hydrationErrorEntry('doc/a.pdf')] }}
+    errors={[hydrationErrorEntry('doc/a.pdf')]}
+    isFinished={false}
+    onCancel={noop}
+    onClose={noop}
+  />
+);
+
+/** The text of each item the dialog could not include. */
+const skippedItems = () =>
+  createWrapper()
+    .findAllAlerts()
+    .flatMap((alert) => Array.from(alert.getElement().querySelectorAll('li'), (li) => li.textContent));
+
 const modalTitles = () =>
   createWrapper()
     .findAllModals()
@@ -124,6 +145,16 @@ describe('the download dialogs under fr-CA', () => {
     expect(screen.getByText('0 sur 2 fichiers traités')).toBeInTheDocument();
     expect(stageLines()).toContainEqual(expect.stringMatching(/^Génération de l’archive… 45\s%$/));
   });
+
+  it('words an entry the UI wrote itself in French, while the manifest keeps its English', async () => {
+    renderWithIntl(detailsDialog, FR_CA);
+    await waitFor(() =>
+      expect(skippedItems()).toEqual(['doc/a.pdf → (détails du document): Impossible de récupérer les détails du document']),
+    );
+    expect(hydrationErrorEntry('doc/a.pdf').message).toBe(
+      'Could not fetch document details — only document attributes were exported for this document',
+    );
+  });
 });
 
 describe('the download dialogs under en', () => {
@@ -138,5 +169,12 @@ describe('the download dialogs under en', () => {
     expect(screen.getByText('0 of 1 file processed')).toBeInTheDocument();
     expect(screen.getByText('0 of 2 files processed')).toBeInTheDocument();
     expect(stageLines()).toContain('Generating archive… 45%');
+  });
+
+  it('shows an entry the UI wrote itself as before', () => {
+    renderWithIntl(detailsDialog);
+    expect(skippedItems()).toEqual([
+      'doc/a.pdf → (document details): Could not fetch document details — only document attributes were exported for this document',
+    ]);
   });
 });

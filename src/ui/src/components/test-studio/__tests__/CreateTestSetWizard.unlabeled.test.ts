@@ -18,11 +18,16 @@ import { describe, expect, it } from 'vitest';
 
 const WIZARD = readFileSync(join(__dirname, '..', 'CreateTestSetWizard.tsx'), 'utf-8');
 
-/** The text of the Alert rendered when the Input bucket is selected. */
+/** The English of the message the Alert rendered when the Input bucket is selected shows. */
 const inputBucketNote = (): string => {
-  const match = WIZARD.match(/bucket\.value === 'input' && \(\s*<Alert type="info">([\s\S]*?)<\/Alert>/);
+  const match = WIZARD.match(
+    /bucket\.value === 'input' && \(\s*<Alert type="info">\s*<FormattedMessage \{\.\.\.messages\.(\w+)\} \/>\s*<\/Alert>/,
+  );
   expect(match, 'could not find the Input-bucket note').not.toBeNull();
-  return (match as RegExpMatchArray)[1].replace(/\s+/g, ' ').trim();
+  const key = (match as RegExpMatchArray)[1];
+  const start = WIZARD.indexOf(`  ${key}: {`);
+  const body = WIZARD.slice(start, WIZARD.indexOf('  },', start));
+  return (/defaultMessage:\s*'([^']*)'/.exec(body)?.[1] ?? '').replace(/\s+/g, ' ').trim();
 };
 
 describe('CreateTestSetWizard Input-bucket note', () => {

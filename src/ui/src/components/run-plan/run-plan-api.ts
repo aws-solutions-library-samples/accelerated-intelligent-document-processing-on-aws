@@ -5,6 +5,7 @@
 // reprocessed from, the steps the run that ends a review will do, and the steps
 // Process Changes will run.
 import { generateClient } from '../../api/client-shim';
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 import {
   getProcessChangesPlan as getProcessChangesPlanQuery,
   getReprocessOptions as getReprocessOptionsQuery,
@@ -22,7 +23,7 @@ import type {
 const client = generateClient();
 
 const required = <T>(value: T | null | undefined, field: string): T => {
-  if (value == null) throw new Error(`${field} returned no result`);
+  if (value == null) throw new UiError(raisedErrorMessages.noResult, { operation: field });
   return value;
 };
 

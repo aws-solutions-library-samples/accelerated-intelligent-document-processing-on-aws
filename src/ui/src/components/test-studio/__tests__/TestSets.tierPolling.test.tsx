@@ -45,6 +45,7 @@ vi.mock('../GenerateSyntheticDataModal', () => ({ default: () => null }));
 vi.mock('../CreateTestSetWizard', () => ({ default: () => null }));
 vi.mock('../AddDocumentsModals', () => ({ default: () => null }));
 vi.mock('../TestSetDetail', () => ({
+  labelAccuracyLegendTrigger: { id: 'testStudio.testSetDetail.legendTrigger', defaultMessage: 'Est. label accuracy' },
   LabelAccuracyLegend: () => null,
   renderLabelAccuracy: (entry?: { tier?: string | null } | null) => (entry?.tier ? `tier:${entry.tier}` : 'no tier'),
 }));

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import React from 'react';
 import { Modal, Box, SpaceBetween, Button } from '@cloudscape-design/components';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 interface DeleteTestItem {
   testRunId?: string;
@@ -16,9 +17,51 @@ interface DeleteTestModalProps {
   onDismiss: () => void;
   onConfirm: () => void;
   selectedItems: DeleteTestItem[];
-  itemType: 'test run' | 'test set';
+  itemType: 'testRun' | 'testSet';
   loading?: boolean;
 }
+
+const messages = defineMessages<{
+  header: NoMessageValues;
+  cancel: NoMessageValues;
+  delete: NoMessageValues;
+  confirmRuns: { readonly count: number };
+  confirmSets: { readonly count: number };
+  unknownItem: NoMessageValues;
+}>({
+  header: {
+    id: 'testStudio.deleteTestModal.header',
+    defaultMessage: 'Confirm Delete',
+    description: 'Title of the dialog that confirms deleting the test runs selected on the Test Studio results list.',
+  },
+  cancel: {
+    id: 'testStudio.deleteTestModal.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes the delete dialog of Test Studio without deleting anything.',
+  },
+  delete: {
+    id: 'testStudio.deleteTestModal.delete',
+    defaultMessage: 'Delete',
+    description: 'Primary button of the delete dialog of Test Studio: deletes the items it lists. Short.',
+  },
+  confirmRuns: {
+    id: 'testStudio.deleteTestModal.confirmRuns',
+    defaultMessage:
+      '{count, plural, one {Are you sure you want to delete the following test run?} other {Are you sure you want to delete the following test runs?}}',
+    description: 'Question above the list of test runs in the delete dialog of the Test Studio results list. {count} is how many it lists.',
+  },
+  confirmSets: {
+    id: 'testStudio.deleteTestModal.confirmSets',
+    defaultMessage:
+      '{count, plural, one {Are you sure you want to delete the following test set?} other {Are you sure you want to delete the following test sets?}}',
+    description: 'Question above the list of test sets in the delete dialog of Test Studio. {count} is how many it lists.',
+  },
+  unknownItem: {
+    id: 'testStudio.deleteTestModal.unknownItem',
+    defaultMessage: 'Unknown',
+    description: 'Stand-in name in the list of the Test Studio delete dialog for an item that has no id and no name.',
+  },
+});
 
 const DeleteTestModal = ({
   visible,
@@ -28,40 +71,40 @@ const DeleteTestModal = ({
   itemType,
   loading = false,
 }: DeleteTestModalProps): React.JSX.Element => {
+  const intl = useIntl();
   const itemCount = selectedItems.length;
-  const isMultiple = itemCount > 1;
 
   const getItemDisplay = (item: DeleteTestItem): React.JSX.Element => {
-    if (itemType === 'test run') {
+    if (itemType === 'testRun') {
       return (
         <>
           <strong>{item.testRunId}</strong> ({item.testSetName})
         </>
       );
     }
-    if (itemType === 'test set') {
+    if (itemType === 'testSet') {
       return (
         <>
           <strong>{item.name}</strong> ({item.filePattern})
         </>
       );
     }
-    return <strong>{item.id || item.name || 'Unknown'}</strong>;
+    return <strong>{item.id || item.name || intl.formatMessage(messages.unknownItem)}</strong>;
   };
 
   return (
     <Modal
       visible={visible}
       onDismiss={onDismiss}
-      header="Confirm Delete"
+      header={intl.formatMessage(messages.header)}
       footer={
         <Box float="right">
           <SpaceBetween direction="horizontal" size="xs">
             <Button variant="link" onClick={onDismiss}>
-              Cancel
+              <FormattedMessage {...messages.cancel} />
             </Button>
             <Button variant="primary" loading={loading} onClick={onConfirm}>
-              Delete
+              <FormattedMessage {...messages.delete} />
             </Button>
           </SpaceBetween>
         </Box>
@@ -69,8 +112,7 @@ const DeleteTestModal = ({
     >
       <Box>
         <div>
-          Are you sure you want to delete the following {itemType}
-          {isMultiple ? 's' : ''}?
+          <FormattedMessage {...(itemType === 'testSet' ? messages.confirmSets : messages.confirmRuns)} values={{ count: itemCount }} />
         </div>
         <ul style={{ marginTop: '10px' }}>
           {selectedItems.map((item) => (

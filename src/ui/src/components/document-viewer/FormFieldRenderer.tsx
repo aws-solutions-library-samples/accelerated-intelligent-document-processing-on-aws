@@ -25,6 +25,7 @@ import FieldGeometryAffordance from '../common/FieldGeometryAffordance';
 import { hasAnyDrawableGeometry, summariseGeometryCoverage } from '../common/geometry-coverage';
 import { useFormatters } from '../../i18n/format';
 import { listEditing, missingFields, nullFillKind, type StructureEditing } from '../common/structure-edits';
+import { DOCUMENT_DATA_ROOT_KEY } from '../edit-screen/field-focus';
 
 /** Stands in at every level below the root, which does not render the count. */
 const EMPTY_COVERAGE = { located: 0, total: 0 };
@@ -277,7 +278,7 @@ const messages = defineMessages<{
 // root and undefined segments are ignored, and numeric segments become
 // "[index]" subscripts on the preceding field name.
 const buildComparisonKey = (path: (string | number)[]): string => {
-  const segments = path.filter((p) => p !== undefined && p !== 'Document Data');
+  const segments = path.filter((p) => p !== undefined && p !== DOCUMENT_DATA_ROOT_KEY);
   let key = '';
   for (const seg of segments) {
     if (typeof seg === 'number') {
@@ -540,7 +541,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
     // Get confidence information from explainability data (for all fields)
     // Filter out structural keys from the path for explainability lookup
     // We need to remove top-level keys like 'inference_result', 'explainability_info', 'Document Data', etc.
-    const structuralKeys = ['inference_result', 'inferenceResult', 'explainability_info', 'Document Data'];
+    const structuralKeys = ['inference_result', 'inferenceResult', 'explainability_info', DOCUMENT_DATA_ROOT_KEY];
     let filteredPath = path.filter((pathSegment: string) => !structuralKeys.includes(pathSegment) && typeof pathSegment !== 'undefined');
 
     // Remove the field name itself from the path if it's the last element
@@ -573,10 +574,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
       : true;
 
     // If filter is active and no matches in subtree, hide this field (except root)
-    if (shouldFilterEval && !hasMismatchInSubtree && fieldKey !== 'Document Data') {
+    if (shouldFilterEval && !hasMismatchInSubtree && fieldKey !== DOCUMENT_DATA_ROOT_KEY) {
       return null;
     }
-    if (shouldFilterConfidence && !hasConfidenceAlertInSubtree && fieldKey !== 'Document Data') {
+    if (shouldFilterConfidence && !hasConfidenceAlertInSubtree && fieldKey !== DOCUMENT_DATA_ROOT_KEY) {
       return null;
     }
 
@@ -816,11 +817,11 @@ const FormFieldRenderer = memo<Record<string, any>>(
     // Check if this specific field has been edited (for visual highlighting)
     // Note: path already INCLUDES the current field key (from recursive calls like path={[...path, key]})
     // So we should NOT add fieldKey again - just filter the path to exclude array indices and structural keys
-    const trackingPath = path.filter((p: unknown) => typeof p !== 'number' && p !== undefined && p !== 'Document Data');
+    const trackingPath = path.filter((p: unknown) => typeof p !== 'number' && p !== undefined && p !== DOCUMENT_DATA_ROOT_KEY);
     const fieldPathStr = trackingPath.join('.');
     // Same path with indices kept, so one edited table row does not speak for the
     // whole column. See the editedFieldPaths prop.
-    const exactPathStr = path.filter((p: unknown) => p !== undefined && p !== 'Document Data').join('.');
+    const exactPathStr = path.filter((p: unknown) => p !== undefined && p !== DOCUMENT_DATA_ROOT_KEY).join('.');
     const isPredictionChanged = editedFieldPaths
       ? (editedFieldPaths as { has: (key: string) => boolean }).has(exactPathStr)
       : predictionChanges.has(fieldPathStr);

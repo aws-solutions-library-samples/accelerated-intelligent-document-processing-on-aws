@@ -45,6 +45,8 @@ const messages = defineMessages<{
   reextractedDocument: { readonly documentClass: string };
   reextractFailedSection: Failure;
   reextractFailedDocument: Failure;
+  reextractNoJob: NoMessageValues;
+  reextractNoReason: NoMessageValues;
   saveGroupingFailed: Failure;
   pagesMovedHeader: { readonly count: number; readonly ids: string };
   pagesMovedBody: Bold;
@@ -122,6 +124,18 @@ const messages = defineMessages<{
     defaultMessage: 'Could not re-extract this document: {error}',
     description:
       "Error in the section editor of a test-set item's edit page when Re-extract failed on a document with one section. {error} is why, as the request reported it, shown as is.",
+  },
+  reextractNoJob: {
+    id: 'editScreen.testSetSlots.reextractNoJob',
+    defaultMessage: 'No job returned',
+    description:
+      'Why Re-extract failed in the section editor of a test-set item\'s edit page, after "Could not re-extract this section:" or "Could not re-extract this document:": the server started no re-extraction job and gave no reason.',
+  },
+  reextractNoReason: {
+    id: 'editScreen.testSetSlots.reextractNoReason',
+    defaultMessage: 'Re-extraction failed',
+    description:
+      'Why Re-extract failed in the section editor of a test-set item\'s edit page, after "Could not re-extract this section:" or "Could not re-extract this document:": the re-extraction job failed and the server gave no reason.',
   },
   saveGroupingFailed: {
     id: 'editScreen.testSetSlots.saveGroupingFailed',
@@ -567,7 +581,7 @@ export const useTestSetEditorSlots = ({
       logger.error('Re-grouping failed:', err);
       // Worded with this render's intl when the board's Save runs this: the board shows the
       // text of the error it catches.
-      throw new Error(intl.formatMessage(messages.saveGroupingFailed, { error: getErrorMessage(err) }));
+      throw new Error(intl.formatMessage(messages.saveGroupingFailed, { error: getErrorMessage(err, intl) }));
     }
 
     // Which sections actually changed, compared before the reload replaces the refs.
@@ -649,7 +663,7 @@ export const useTestSetEditorSlots = ({
         },
       });
       const job = started.data?.reextractTestSetDocument;
-      if (!job?.jobId) throw new Error('No job returned');
+      if (!job?.jobId) throw new Error(intl.formatMessage(messages.reextractNoJob));
 
       const deadline = Date.now() + REEXTRACT_TIMEOUT_MS;
       let status = job.status;
@@ -657,7 +671,7 @@ export const useTestSetEditorSlots = ({
         await new Promise((resolve) => setTimeout(resolve, REEXTRACT_POLL_MS));
         const polled = await client.graphql({ query: getDraftLabelJob, variables: { testSetId, jobId: job.jobId } });
         status = polled.data?.getDraftLabelJob?.status ?? status;
-        if (status === 'FAILED') throw new Error(polled.data?.getDraftLabelJob?.error || 'Re-extraction failed');
+        if (status === 'FAILED') throw new Error(polled.data?.getDraftLabelJob?.error || intl.formatMessage(messages.reextractNoReason));
       }
       if (status === 'RUNNING') {
         // Not an error: the job is still running and the harvest is idempotent.
@@ -674,7 +688,7 @@ export const useTestSetEditorSlots = ({
       setReextractNote({ kind: authored ? 'authored' : 'reextracted', sectionId, target, documentClass: documentClassType });
     } catch (err) {
       logger.error('Re-extraction failed:', err);
-      setReextractFailure({ target, error: getErrorMessage(err) });
+      setReextractFailure({ target, error: getErrorMessage(err, intl) });
     } finally {
       setIsReextracting(false);
     }

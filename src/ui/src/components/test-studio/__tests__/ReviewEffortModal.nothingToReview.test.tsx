@@ -18,11 +18,18 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const graphql = vi.fn();
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: (...a: unknown[]) => graphql(...a) }) }));
 vi.mock('../../../graphql/generated', () => ({ estimateReviewEffort: 'estimateReviewEffort' }));
+
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
 
 // Imported after the mocks, which vitest hoists.
 import ReviewEffortModal, { type ReviewEffortEstimate } from '../ReviewEffortModal';
@@ -69,6 +76,7 @@ const renderWith = async (totalDocs: number, inspectedDocs = 3, setDocs = 3, who
   graphql.mockResolvedValue({ data: { estimateReviewEffort: estimate(totalDocs, inspectedDocs, setDocs, wholeSetInspected) } });
   render(
     <ReviewEffortModal visible testSetId="docsplit" onDismiss={() => {}} onContinue={onContinue} onReviewDocuments={onReviewDocuments} />,
+    { wrapper: English },
   );
   await waitFor(() => expect(graphql).toHaveBeenCalled());
   // The header gains its " · " detail only once the estimate has arrived.
@@ -137,7 +145,8 @@ describe('ReviewEffortModal with nothing to review', () => {
     // everything that test asserts is absent, so its absence there is the gate.
     await renderWith(3);
     expect(screen.queryByText('Nothing to review')).toBeNull();
-    expect(screen.getByText(/3 document\(s\) with draft labels · choose how much to review/)).toBeTruthy();
+    // "document(s)" is now a plural: "3 documents".
+    expect(screen.getByText(/3 documents with draft labels · choose how much to review/)).toBeTruthy();
     expect(screen.getByText(/Rough estimate/)).toBeTruthy();
     expect(screen.getByText('How much should annotators review?')).toBeTruthy();
     expect(screen.getByText(/Show the math/)).toBeTruthy();

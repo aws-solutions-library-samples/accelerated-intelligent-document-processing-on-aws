@@ -7,9 +7,18 @@
  * and whether the set will be left empty.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render as baseRender, screen, type RenderOptions } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it, vi } from 'vitest';
+
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+
+const render = (ui: React.ReactElement, options?: RenderOptions) => baseRender(ui, { wrapper: English, ...options });
 
 import RemoveDocumentsModal from '../RemoveDocumentsModal';
 import type { TestSetDocumentItem } from '../TestSetDetail';
