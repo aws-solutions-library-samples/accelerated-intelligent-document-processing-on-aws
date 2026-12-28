@@ -158,7 +158,10 @@ passed; its start time is unknown then, so every version and delete marker under
 `pages/` path is deleted, an earlier run's included. The cleanup lists the document's
 pages once and deletes them a thousand objects per call. The tokenizer also stops 90
 seconds before its Lambda timeout, so a document too large to finish in time is
-cleaned up instead of being left by the timeout.
+cleaned up instead of being left by the timeout. Only the document's own page
+artifacts, `<input key>/pages/<page id>/<file>`, are deleted: a document uploaded
+beneath its key (`<input key>/pages/<name>`) keeps its outputs, which sit deeper
+under the same path.
 
 Nothing is kept for a retry because none is needed: reprocessing the document from
 the beginning (or with `resume`, which starts it there) runs OCR and the tokenizer

@@ -927,7 +927,7 @@ class TestRetainedReportOutput:
     tested against the shape the SDK produces rather than a hand-written one."""
 
     @staticmethod
-    def _output(report):
+    def _output(report, retained_kms_keys=None):
         import io
 
         from rich.console import Console
@@ -936,7 +936,7 @@ class TestRetainedReportOutput:
         with patch.object(
             cli_module, "console", Console(file=buf, width=400, color_system=None)
         ):
-            cli_module._print_retained(report)
+            cli_module._print_retained(report, retained_kms_keys)
         return buf.getvalue()
 
     @staticmethod
@@ -999,6 +999,31 @@ class TestRetainedReportOutput:
             f"aws kms schedule-key-deletion --key-id {key_id} "
             "--pending-window-in-days 7"
         ) in out
+
+    def test_a_key_the_retained_table_still_uses_gets_no_deletion_command(self):
+        """The Terraform delete keeps InstalledFeaturesTable as well, encrypted
+        with the kept key; the note names it instead of the deletion command."""
+        key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
+        table = "tfidp-FeaturePlatformStack-InstalledFeaturesTable-1798"
+        out = self._output(
+            self._report(
+                (
+                    "awscc_kms_key",
+                    "customer_managed_encryption_key",
+                    {"id": key_id, "key_id": key_id},
+                ),
+                retained=["awscc_kms_key.customer_managed_encryption_key"],
+            ),
+            {
+                "kms_keys_retained": [key_id],
+                "kms_key_users": {
+                    key_id: {"users": [f"DynamoDB table {table}"], "unchecked": []}
+                },
+            },
+        )
+        assert "KMS key kept" in out
+        assert f"DynamoDB table {table}" in out
+        assert "schedule-key-deletion" not in out
 
     def test_no_kms_note_without_a_retained_key(self):
         out = self._output(

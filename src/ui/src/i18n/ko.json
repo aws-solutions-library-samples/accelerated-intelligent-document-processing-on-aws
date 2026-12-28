@@ -10127,6 +10127,14 @@
     "message": "이 섹션의 {total, plural, other {필드 #개}} 중 {located}개에 경계 상자가 있습니다",
     "sourceHash": "3ba475b04d059541"
   },
+  "documents.formField.coverageUnlocatedValues": {
+    "message": "값은 있지만 경계 상자가 없는 필드: {count}",
+    "sourceHash": "630c8766c789c7c6"
+  },
+  "documents.formField.coverageUnlocatedValuesInSection": {
+    "message": "이 섹션에서 값은 있지만 경계 상자가 없는 필드: {count}",
+    "sourceHash": "f549fba4e411a67c"
+  },
   "documents.formField.edited": {
     "message": "✏️ 편집됨",
     "sourceHash": "65885306fd099228"

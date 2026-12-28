@@ -316,6 +316,61 @@ def test_a_non_admin_gets_the_error_and_no_frames(name, case, error, role):
     assert error in text, f"{name} lost the error itself for a {role}"
 
 
+def _cut_inside_the_second_frame(message: str) -> int:
+    """The length that cuts ``message`` inside the path of its second frame."""
+    return message.index("/opt/python/") + len("/opt/python/idp_")
+
+
+@pytest.mark.parametrize("role", sorted(OTHER_ROLES))
+@pytest.mark.parametrize(
+    "message",
+    [
+        "[ERROR] ValueError: bad page\n" + PY_TRACE,
+        json.dumps({"level": "ERROR", "exception": PY_TRACE}),
+    ],
+    ids=["plain", "json"],
+)
+def test_a_log_line_cut_inside_a_frame_keeps_no_part_of_its_path(message, role):
+    """The tool truncates each message to ``max_log_message_length`` before its
+    output is redacted, so the last frame can arrive cut inside its path."""
+    from idp_common.monitoring.cloudwatch_logs_service import _truncate_message
+
+    mod = f"{TOOLS}.cloudwatch_tool"
+    max_length = _cut_inside_the_second_frame(message)
+
+    def search(**kwargs: Any) -> Dict[str, Any]:
+        cut = _truncate_message(message, kwargs["log_message_max_length"])
+        return {
+            "total_events": 1,
+            "log_groups_searched": 1,
+            "all_results": [
+                {"log_group": "/Stack/lambda/F", "events": [{"message": cut}]}
+            ],
+        }
+
+    with ExitStack() as stack, caller_scope(OTHER_ROLES[role]):
+        stack.enter_context(patch(f"{mod}.authorize_stack_wide_read"))
+        stack.enter_context(patch(f"{mod}._get_stack_name", return_value="Stack"))
+        stack.enter_context(
+            patch(
+                f"{mod}._get_params",
+                return_value={
+                    "lookback_hours": 24,
+                    "max_log_events": 10,
+                    "max_log_groups": 20,
+                    "max_log_message_length": max_length,
+                    "settings_cache_ttl_seconds": 300,
+                },
+            )
+        )
+        stack.enter_context(patch(f"{mod}.search_stack_wide", side_effect=search))
+        text = json.dumps(search_cloudwatch_logs(), default=str)
+
+    assert "[truncated]" in text, "the case did not reach the truncation"
+    assert "/opt/python" not in text
+    assert FRAME_PATHS[0] not in text
+
+
 @pytest.mark.parametrize("name,case,error", CASES, ids=[c[0] for c in CASES])
 def test_an_admin_gets_every_frame(name, case, error):
     text = _run(case, ADMIN)
