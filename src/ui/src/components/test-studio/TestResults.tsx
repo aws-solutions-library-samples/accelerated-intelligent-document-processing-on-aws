@@ -46,6 +46,7 @@ import OmittedDetailNotice from './OmittedDetailNotice';
 import RunConfigExportAlert from './RunConfigExportAlert';
 import { configForRun, fetchRunConfig, loadRunConfig, type RunConfig, type RunConfigProblem } from './runConfigExport';
 import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
+import { phaseLabel } from '../common/phase-labels';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
@@ -523,7 +524,7 @@ const messages = defineMessages<{
     id: 'testStudio.results.cost.subtotal',
     defaultMessage: '{context} Subtotal',
     description:
-      'Subtotal row of the estimated cost table. {context} is the processing step the costs belong to, such as OCR, as the service reports it.',
+      'Subtotal row of the estimated cost table. {context} is the processing step the costs belong to, as the Context column names it, such as OCR.',
   },
   costTotal: {
     id: 'testStudio.results.cost.total',
@@ -1785,7 +1786,7 @@ const ComprehensiveBreakdown = ({
                   // Add subtotal row for every context
                   finalItems.push({
                     context: '',
-                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: item.context }),
+                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: phaseLabel(item.context, intl) }),
                     unit: '',
                     value: '',
                     unitCost: '',
@@ -1816,7 +1817,7 @@ const ComprehensiveBreakdown = ({
               {
                 id: 'context',
                 header: intl.formatMessage(messages.costContext),
-                cell: (item) => (item.isSubtotal || item.isTotal ? '' : item.context),
+                cell: (item) => (item.isSubtotal || item.isTotal ? '' : phaseLabel(item.context, intl)),
               },
               {
                 id: 'serviceApi',

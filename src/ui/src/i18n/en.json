@@ -23633,7 +23633,7 @@
   },
   "testStudio.comparison.cost.subtotal": {
     "defaultMessage": "{context} Subtotal",
-    "description": "Subtotal row of the cost table on the page comparing test runs. {context} is the processing step, such as OCR, shown as it is."
+    "description": "Subtotal row of the cost table on the page comparing test runs. {context} is the processing step, as the Context column names it, such as OCR."
   },
   "testStudio.comparison.cost.total": {
     "defaultMessage": "Total",
@@ -25597,7 +25597,7 @@
   },
   "testStudio.results.cost.subtotal": {
     "defaultMessage": "{context} Subtotal",
-    "description": "Subtotal row of the estimated cost table. {context} is the processing step the costs belong to, such as OCR, as the service reports it."
+    "description": "Subtotal row of the estimated cost table. {context} is the processing step the costs belong to, as the Context column names it, such as OCR."
   },
   "testStudio.results.cost.total": {
     "defaultMessage": "Total",

@@ -7,7 +7,7 @@
  * the services and units the run metered) and the numbers and amounts `Intl` formats. That covers
  * the rows the page names from a backend key (the accuracy breakdown, the split classification
  * and graded packet metrics), the information icons' accessible labels, and the cost breakdown's
- * Not priced, N/A and em-dash cells.
+ * phases, subtotal rows and Not priced, N/A and em-dash cells.
  */
 
 import React from 'react';
@@ -79,7 +79,6 @@ const ALLOWED = [
   'lending',
   'a.pdf',
   'b.pdf',
-  'Extraction',
   'bedrock/claude',
   'textract/analyze',
   'textract/detect',

@@ -27,6 +27,7 @@ import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText, type ConfigVersion as UtilsConfigVersion } from './utils/configVersionUtils';
 import MetricInfo, { ACCURACY_BREAKDOWN_METRIC_MAP, SPLIT_METRIC_MAP, metricRowName } from './utils/MetricInfo';
 import { comparisonCsv } from './TestComparison.export';
+import { phaseLabel } from '../common/phase-labels';
 import {
   averageWeightedScoreOf,
   calculateAvgCostPerPage,
@@ -473,7 +474,7 @@ const messages = defineMessages<{
     id: 'testStudio.comparison.cost.subtotal',
     defaultMessage: '{context} Subtotal',
     description:
-      'Subtotal row of the cost table on the page comparing test runs. {context} is the processing step, such as OCR, shown as it is.',
+      'Subtotal row of the cost table on the page comparing test runs. {context} is the processing step, as the Context column names it, such as OCR.',
   },
   costTotal: {
     id: 'testStudio.comparison.cost.total',
@@ -2082,7 +2083,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   const contextItems = tableItems.filter((i) => i.context === item.context);
                   const subtotalRow: CostComparisonRow = {
                     context: '',
-                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: item.context }),
+                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: phaseLabel(item.context, intl) }),
                     unit: '',
                     isSubtotal: true,
                   };
@@ -2127,7 +2128,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     {
                       id: 'context',
                       header: intl.formatMessage(messages.columnContext),
-                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : item.context),
+                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : phaseLabel(item.context, intl)),
                       width: 180,
                     },
                     {
@@ -2247,7 +2248,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     {
                       id: 'context',
                       header: intl.formatMessage(messages.columnContext),
-                      cell: (item: Record<string, string>) => item.context,
+                      cell: (item: Record<string, string>) => phaseLabel(item.context, intl),
                       width: 180,
                     },
                     {

@@ -87,7 +87,6 @@ const ALLOWED = [
   'a.pdf',
   'b.pdf',
   'invoice_number',
-  'OCR',
   'textract/detect_document_text',
   'pages',
   'ExactComparator',
