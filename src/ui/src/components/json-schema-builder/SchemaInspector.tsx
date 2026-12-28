@@ -31,6 +31,8 @@ import PolicyUploadHistory from './PolicyUploadHistory';
 import { reviewedMark, specificityFlag, specificityMessages, type PolicyRuleFinding } from './utils/specificity';
 import PageTypesEditor, { PageTypeEntry } from './constraints/PageTypesEditor';
 import {
+  localizeOptions,
+  MODEL_OVERRIDE_DEFAULT_LABEL,
   TYPE_OPTIONS,
   EVALUATION_THRESHOLD_DEFAULTS,
   EVALUATION_MATCH_THRESHOLD_DEFAULTS,
@@ -561,12 +563,17 @@ const SchemaInspector = ({
   const hookOnly = useEditedProfileHookOnly();
   const hookOnlyOverride = (key: string): boolean => hookOnly && isHookableSchemaKey(key);
   const overrideOptions = (key: string) =>
-    hookOnlyOverride(key)
-      ? [
-          ...EXTRACTION_MODEL_OVERRIDE_OPTIONS.filter((option) => option.value === ''),
-          { label: HOOK_ONLY_POLICY.lambdaHookModel, value: HOOK_ONLY_POLICY.lambdaHookModel },
-        ]
-      : EXTRACTION_MODEL_OVERRIDE_OPTIONS;
+    localizeOptions(
+      intl,
+      hookOnlyOverride(key)
+        ? [
+            ...EXTRACTION_MODEL_OVERRIDE_OPTIONS.filter((option) => option.value === ''),
+            { label: HOOK_ONLY_POLICY.lambdaHookModel, value: HOOK_ONLY_POLICY.lambdaHookModel },
+          ]
+        : EXTRACTION_MODEL_OVERRIDE_OPTIONS,
+    );
+  const typeOptions = localizeOptions(intl, TYPE_OPTIONS);
+  const validationEngineOptions = localizeOptions(intl, VALIDATION_ENGINE_OPTIONS);
   const overrideConstraint = (key: string): string | undefined =>
     hookOnlyOverride(key) ? intl.formatMessage(hookOnlyFieldMessages.schemaOverride) : undefined;
   const overrideWarning = (key: string, value: unknown): string | undefined =>
@@ -801,7 +808,7 @@ const SchemaInspector = ({
                               label: selectedClass[X_AWS_IDP_EXTRACTION_MODEL] as string,
                               value: selectedClass[X_AWS_IDP_EXTRACTION_MODEL] as string,
                             }
-                          : { label: '(Use global default)', value: '' }
+                          : { label: intl.formatMessage(MODEL_OVERRIDE_DEFAULT_LABEL), value: '' }
                       }
                       onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_EXTRACTION_MODEL]: detail.selectedOption.value || undefined })}
                       options={overrideOptions(X_AWS_IDP_EXTRACTION_MODEL)}
@@ -827,7 +834,7 @@ const SchemaInspector = ({
                               label: selectedClass[X_AWS_IDP_EXTRACTION_ESCALATION_MODEL] as string,
                               value: selectedClass[X_AWS_IDP_EXTRACTION_ESCALATION_MODEL] as string,
                             }
-                          : { label: '(Use global default)', value: '' }
+                          : { label: intl.formatMessage(MODEL_OVERRIDE_DEFAULT_LABEL), value: '' }
                       }
                       onChange={({ detail }) =>
                         onUpdateClass({ [X_AWS_IDP_EXTRACTION_ESCALATION_MODEL]: detail.selectedOption.value || undefined })
@@ -989,9 +996,9 @@ const SchemaInspector = ({
           <Select
             readOnly={readOnly}
             selectedOption={
-              TYPE_OPTIONS.find((opt) => opt.value === selectedAttribute.type) ||
+              typeOptions.find((opt) => opt.value === selectedAttribute.type) ||
               // If no type but has $ref, assume it's an object reference
-              (selectedAttribute.$ref ? TYPE_OPTIONS.find((opt) => opt.value === 'object') : null) ||
+              (selectedAttribute.$ref ? typeOptions.find((opt) => opt.value === 'object') : null) ||
               null
             }
             onChange={({ detail }) => {
@@ -1007,7 +1014,7 @@ const SchemaInspector = ({
               }
               onUpdate(updates);
             }}
-            options={TYPE_OPTIONS}
+            options={typeOptions}
           />
         </FormField>
 
@@ -1230,17 +1237,17 @@ const SchemaInspector = ({
               selectedOption={(() => {
                 const currentValue = selectedAttribute[X_AWS_IDP_VALIDATION_ENGINE] as string | undefined;
                 // If value exists and is valid, use it
-                const validOption = VALIDATION_ENGINE_OPTIONS.find((opt) => opt.value === currentValue);
+                const validOption = validationEngineOptions.find((opt) => opt.value === currentValue);
                 if (validOption) {
                   return validOption;
                 }
                 // Default display: "Semantic (LLM)" when field is absent or invalid
-                return VALIDATION_ENGINE_OPTIONS[0];
+                return validationEngineOptions[0];
               })()}
               onChange={({ detail }) => {
                 onUpdate({ [X_AWS_IDP_VALIDATION_ENGINE]: detail.selectedOption.value });
               }}
-              options={VALIDATION_ENGINE_OPTIONS}
+              options={validationEngineOptions}
             />
           </FormField>
         )}
@@ -1343,7 +1350,7 @@ const SchemaInspector = ({
 
             // Filter available methods by the property's type, resolving a bare
             // `$ref` to its target first (#906) and never returning an empty list.
-            const availableMethods = availableEvaluationMethods(selectedAttribute, availableClasses);
+            const availableMethods = localizeOptions(intl, availableEvaluationMethods(selectedAttribute, availableClasses));
 
             const currentMethod = selectedAttribute[X_AWS_IDP_EVALUATION_METHOD] as string | undefined;
 

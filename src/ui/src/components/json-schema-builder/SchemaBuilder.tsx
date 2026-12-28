@@ -19,7 +19,13 @@ import { useSchemaDesigner } from '../../hooks/useSchemaDesigner';
 import { useSchemaValidation } from '../../hooks/useSchemaValidation';
 import { useDebounce } from '../../hooks/useDebounce';
 import { useIntl } from 'react-intl';
-import { TYPE_OPTIONS, X_AWS_IDP_DOCUMENT_TYPE, X_AWS_IDP_RULE_ID, X_AWS_IDP_SPECIFICITY_REVIEWED } from '../../constants/schemaConstants';
+import {
+  localizeOptions,
+  TYPE_OPTIONS,
+  X_AWS_IDP_DOCUMENT_TYPE,
+  X_AWS_IDP_RULE_ID,
+  X_AWS_IDP_SPECIFICITY_REVIEWED,
+} from '../../constants/schemaConstants';
 import SchemaCanvas from './SchemaCanvas';
 import SchemaInspector from './SchemaInspector';
 import SchemaPreviewTabs from './SchemaPreviewTabs';
@@ -335,7 +341,10 @@ const SchemaBuilder = ({
   };
 
   // Use TYPE_OPTIONS from constants, filtering to commonly used types
-  const attributeTypeOptions = TYPE_OPTIONS.filter((opt) => ['string', 'number', 'boolean', 'object', 'array'].includes(opt.value));
+  const attributeTypeOptions = localizeOptions(
+    intl,
+    TYPE_OPTIONS.filter((opt) => ['string', 'number', 'boolean', 'object', 'array'].includes(opt.value)),
+  );
 
   const handleEditClass = (cls: SchemaClass): void => {
     if (readOnly) return;
