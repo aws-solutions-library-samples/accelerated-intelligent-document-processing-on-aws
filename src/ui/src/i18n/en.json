@@ -22235,6 +22235,62 @@
     "defaultMessage": "Remove {value}",
     "description": "Accessible label of the dismiss button of one value token of the Enum field in the schema builder. {value} is the value, shown as stored."
   },
+  "schemaBuilder.inspector.arrayItemClass": {
+    "defaultMessage": "Class: {name}",
+    "description": "Option of the Array Item Type drop-down of a list attribute in the schema builder: the items are objects of a class. {name} is the class name, shown as stored."
+  },
+  "schemaBuilder.inspector.arrayItemSimple": {
+    "defaultMessage": "Simple ({type})",
+    "description": "Option of the Array Item Type drop-down of a list attribute in the schema builder: the items are plain values. {type} is the JSON Schema type keyword of the items, shown as stored (string, number)."
+  },
+  "schemaBuilder.inspector.arrayItemTypeHelp": {
+    "defaultMessage": "Define what each item in the array should be",
+    "description": "Help under the Array Item Type drop-down of a list attribute in the schema builder."
+  },
+  "schemaBuilder.inspector.arrayItemTypeLabel": {
+    "defaultMessage": "Array Item Type",
+    "description": "Label of the drop-down that picks what the items of a list attribute are, in the schema builder."
+  },
+  "schemaBuilder.inspector.assessmentHeader": {
+    "defaultMessage": "Assessment Configuration",
+    "description": "Sub-heading of the assessment settings of an attribute in the schema builder."
+  },
+  "schemaBuilder.inspector.attributeNameLabel": {
+    "defaultMessage": "Attribute Name",
+    "description": "Label of the name field of an attribute in the schema builder."
+  },
+  "schemaBuilder.inspector.baselineHeader": {
+    "defaultMessage": "Evaluation Configuration (Baseline Accuracy)",
+    "description": "Sub-heading of the evaluation settings of an attribute, used when comparing extraction with a baseline, in the schema builder."
+  },
+  "schemaBuilder.inspector.classDescriptionHelp": {
+    "defaultMessage": "Describe the purpose of this class",
+    "description": "Help under the description field of a class in the schema builder."
+  },
+  "schemaBuilder.inspector.classDescriptionLabel": {
+    "defaultMessage": "Class Description",
+    "description": "Label of the description field of a class in the schema builder."
+  },
+  "schemaBuilder.inspector.classDescriptionPlaceholder": {
+    "defaultMessage": "Describe what this class represents",
+    "description": "Placeholder of the description field of a class in the schema builder."
+  },
+  "schemaBuilder.inspector.classInspector": {
+    "defaultMessage": "Class Inspector: {name}",
+    "description": "Heading of the inspector of a selected document class in the schema builder. {name} is the class name, shown as stored."
+  },
+  "schemaBuilder.inspector.confidenceHelp": {
+    "defaultMessage": "Minimum confidence score for extraction quality - triggers alert if below this threshold (0-1)",
+    "description": "Help under the Confidence Threshold field of an attribute in the schema builder. (0-1) is the range accepted."
+  },
+  "schemaBuilder.inspector.confidenceLabel": {
+    "defaultMessage": "Confidence Threshold",
+    "description": "Label of the field holding the confidence threshold of an attribute, in the schema builder."
+  },
+  "schemaBuilder.inspector.confidencePlaceholder": {
+    "defaultMessage": "e.g., 0.9",
+    "description": "Example shown in the empty Confidence Threshold field of an attribute in the schema builder. The number is an example."
+  },
   "schemaBuilder.inspector.decisionModelDescription.help": {
     "defaultMessage": "Used instead of the class description when a decision model names the sections. Describe what the first page looks like, in a short phrase that tells this class apart from the others.",
     "description": "Help under the Decision Model Description field of a document class in the schema builder."
@@ -22247,13 +22303,429 @@
     "defaultMessage": "e.g., a typed formal letter with a salutation and a signature",
     "description": "Example text shown in the empty Decision Model Description field of a document class in the schema builder."
   },
+  "schemaBuilder.inspector.defaultValue": {
+    "defaultMessage": "Default: {value}",
+    "description": "Placeholder of a threshold field of an attribute in the schema builder. {value} is the default number, written with a decimal point as the field itself writes it."
+  },
+  "schemaBuilder.inspector.descriptionLabel": {
+    "defaultMessage": "Description",
+    "description": "Label of the description field of a policy rule in the schema builder."
+  },
+  "schemaBuilder.inspector.documentExportNote": {
+    "defaultMessage": "This class will be exported as a standalone JSON schema. Each document type schema will only include $defs for classes it actually references, keeping schemas minimal and focused.",
+    "description": "Notice under the Document Type checkbox of a class marked as a document type, in the schema builder. $defs is the JSON Schema keyword and stays as it is."
+  },
+  "schemaBuilder.inspector.documentNameRegexHelpDocument": {
+    "defaultMessage": "Pattern to match document ID/name. When matched, instantly classifies all pages as this type (single-class configs only). Use case-insensitive patterns like (?i).*(invoice|bill).*",
+    "description": "Help under the Document Name Regex field of a document type class in the schema builder. The regular expression after \"like\" is an example and stays as it is."
+  },
+  "schemaBuilder.inspector.documentNameRegexHelpPolicy": {
+    "defaultMessage": "Pattern to match document ID/name. When matched, instantly classifies all pages as this type policy (single-class configs only). Use case-insensitive patterns like (?i).*(bank[_ -]?statement).*",
+    "description": "Help under the Document Name Regex field of a policy type class in the schema builder. The regular expression after \"like\" is an example and stays as it is."
+  },
+  "schemaBuilder.inspector.documentNameRegexLabel": {
+    "defaultMessage": "Document Name Regex",
+    "description": "Label of the field holding a regular expression matched against the document name, on a document type class in the schema builder."
+  },
+  "schemaBuilder.inspector.documentNameRegexPlaceholderDocument": {
+    "defaultMessage": "e.g., (?i).*(invoice|bill).*",
+    "description": "Example shown in the empty Document Name Regex field of a document type class in the schema builder. The regular expression stays as it is."
+  },
+  "schemaBuilder.inspector.documentNameRegexPlaceholderPolicy": {
+    "defaultMessage": "e.g., (?i).*(bank[_ -]?statement).*",
+    "description": "Example shown in the empty Document Name Regex field of a policy type class in the schema builder. The regular expression stays as it is."
+  },
+  "schemaBuilder.inspector.documentTypeDescription": {
+    "defaultMessage": "Document types become top-level schemas. Shared classes are reusable definitions.",
+    "description": "Help under the Document Type checkbox of a class in the schema builder."
+  },
+  "schemaBuilder.inspector.documentTypeLabel": {
+    "defaultMessage": "Document Type",
+    "description": "Label of the checkbox field marking a class as a top-level document type, and title of the notice that explains it, in the schema builder."
+  },
+  "schemaBuilder.inspector.escalationModelHelp": {
+    "defaultMessage": "When Schema Validation is enabled with Fail Action 'escalate', failing fields for this class are re-extracted with this stronger model. Overrides the global extraction.agentic.validation.escalation_model. Select empty to use the global default.",
+    "description": "Help under the Escalation Model Override drop-down of a document class in the schema builder. Schema Validation and Fail Action are setting names of the configuration editor, and 'escalate' is the value of that setting. extraction.agentic.validation.escalation_model is a configuration setting name and stays as it is."
+  },
+  "schemaBuilder.inspector.escalationModelLabel": {
+    "defaultMessage": "Escalation Model Override (Optional)",
+    "description": "Label of the drop-down that picks the model used to re-extract failing fields of a document class, in the schema builder."
+  },
+  "schemaBuilder.inspector.escalationModelPlaceholder": {
+    "defaultMessage": "Select escalation model override",
+    "description": "Placeholder of the Escalation Model Override drop-down of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.evaluationConfigHeader": {
+    "defaultMessage": "Evaluation Configuration",
+    "description": "Sub-heading of the evaluation settings of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.evaluationMethodHelp": {
+    "defaultMessage": "Comparison algorithm for baseline accuracy assessment",
+    "description": "Help under the Evaluation Method drop-down of an attribute in the schema builder."
+  },
+  "schemaBuilder.inspector.evaluationMethodLabel": {
+    "defaultMessage": "Evaluation Method",
+    "description": "Label of the drop-down that picks how an attribute is compared with its baseline value, in the schema builder."
+  },
+  "schemaBuilder.inspector.evaluationMethodPlaceholder": {
+    "defaultMessage": "Select evaluation method",
+    "description": "Placeholder of the Evaluation Method drop-down of an attribute in the schema builder."
+  },
+  "schemaBuilder.inspector.evaluationThresholdHelp": {
+    "defaultMessage": "Minimum similarity score to consider a baseline match (0-1)",
+    "description": "Help under the Evaluation Threshold field of an attribute in the schema builder. (0-1) is the range accepted."
+  },
+  "schemaBuilder.inspector.evaluationThresholdLabel": {
+    "defaultMessage": "Evaluation Threshold",
+    "description": "Label of the field holding the minimum similarity score of an attribute, in the schema builder."
+  },
+  "schemaBuilder.inspector.evaluationWeightHelp": {
+    "defaultMessage": "Field importance for business criticality (1.0=normal, 2.0=critical, 0.5=optional)",
+    "description": "Help under the Evaluation Weight field of an attribute in the schema builder. The numbers are example weights."
+  },
+  "schemaBuilder.inspector.evaluationWeightLabel": {
+    "defaultMessage": "Evaluation Weight",
+    "description": "Label of the field holding how much an attribute counts in the evaluation score, in the schema builder."
+  },
+  "schemaBuilder.inspector.excludeCheckbox": {
+    "defaultMessage": "Skip downstream processing for this class",
+    "description": "Text of the checkbox that has the pipeline skip a document class, in the schema builder."
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "defaultMessage": "When checked, sections classified as this class are SKIPPED by downstream stages (extraction, assessment, summarization, policy rule validation, evaluation). Use for static boilerplate pages (instructions, legal notices, cover pages) that carry no extractable data.",
     "description": "Help under the Exclude from Processing checkbox of a document class in the schema builder."
   },
+  "schemaBuilder.inspector.excludeLabel": {
+    "defaultMessage": "Exclude from Processing (Optional)",
+    "description": "Label of the checkbox field that has the pipeline skip a document class, in the schema builder."
+  },
+  "schemaBuilder.inspector.exclusionReasonHelp": {
+    "defaultMessage": "Short category shown in the UI Sections panel as a \"Skipped: '<'reason>\" badge and in the evaluation markdown report. Common values: \"instructions\", \"legal\", \"cover-page\", \"boilerplate\". Only used when \"Exclude from Processing\" is checked.",
+    "description": "Help under the Exclusion Reason field of a document class in the schema builder. \"Skipped: <reason>\" shows the badge text, in which <reason> stands for the reason typed. The quoted common values are example reasons; \"Exclude from Processing\" is the label of the checkbox above."
+  },
+  "schemaBuilder.inspector.exclusionReasonLabel": {
+    "defaultMessage": "Exclusion Reason (Optional)",
+    "description": "Label of the field holding the short reason a document class is skipped, in the schema builder."
+  },
+  "schemaBuilder.inspector.exclusionReasonPlaceholder": {
+    "defaultMessage": "e.g., instructions",
+    "description": "Example shown in the empty Exclusion Reason field of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.extractionModelHelp": {
+    "defaultMessage": "Override the global extraction model for this class. When set, this model is used instead of the global extraction.model setting. Select empty to use the default.",
+    "description": "Help under the Extraction Model Override drop-down of a document class in the schema builder. extraction.model is a configuration setting name and stays as it is."
+  },
+  "schemaBuilder.inspector.extractionModelLabel": {
+    "defaultMessage": "Extraction Model Override (Optional)",
+    "description": "Label of the drop-down that picks the extraction model of a document class, in the schema builder."
+  },
+  "schemaBuilder.inspector.extractionModelPlaceholder": {
+    "defaultMessage": "Select model override",
+    "description": "Placeholder of the Extraction Model Override drop-down of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.goToClass": {
+    "defaultMessage": "Go to {name} class",
+    "description": "Button under the class drop-down of an attribute in the schema builder that opens the referenced class. {name} is the class name, shown as stored."
+  },
+  "schemaBuilder.inspector.hungarianNote": {
+    "defaultMessage": "Stickler uses the Hungarian algorithm to find the optimal pairing between expected and actual list items. The match threshold you set applies to individual item comparisons.",
+    "description": "Notice under the Hungarian Matching title in the schema builder. Stickler is the name of the evaluation library and Hungarian the name of the algorithm."
+  },
+  "schemaBuilder.inspector.hungarianTitle": {
+    "defaultMessage": "Hungarian Matching",
+    "description": "Title of the notice shown when an attribute is a list of objects compared with the Hungarian method, in the schema builder. Hungarian is the name of the algorithm."
+  },
+  "schemaBuilder.inspector.isDocumentType": {
+    "defaultMessage": "This is a document type",
+    "description": "Text of the checkbox that marks a class as a document type in the schema builder."
+  },
+  "schemaBuilder.inspector.isPolicyType": {
+    "defaultMessage": "This is a policy type",
+    "description": "Text of the checkbox that marks a policy class as a policy type in the schema builder."
+  },
+  "schemaBuilder.inspector.matchThresholdHelp": {
+    "defaultMessage": "Minimum score for matching items in the array (0-1). Stickler uses Hungarian algorithm to find optimal item pairing.",
+    "description": "Help under the Match Threshold field of a list attribute in the schema builder. Stickler is the name of the evaluation library and Hungarian the name of the algorithm."
+  },
+  "schemaBuilder.inspector.matchThresholdLabel": {
+    "defaultMessage": "Match Threshold",
+    "description": "Label of the field holding the minimum score for matching two items of a list of objects, in the schema builder."
+  },
+  "schemaBuilder.inspector.missingPageHeader": {
+    "defaultMessage": "Missing-Page Handling",
+    "description": "Sub-heading of the settings of an attribute that depend on which page types are present, in the schema builder."
+  },
+  "schemaBuilder.inspector.noSelectionBody": {
+    "defaultMessage": "Select a class or attribute from the canvas to edit its properties",
+    "description": "Text of the inspector of the schema builder when no class or attribute is selected."
+  },
+  "schemaBuilder.inspector.noSelectionHeader": {
+    "defaultMessage": "No Selection",
+    "description": "Heading of the inspector of the schema builder when no class or attribute is selected."
+  },
+  "schemaBuilder.inspector.overallMatchHelp": {
+    "defaultMessage": "Minimum weighted score for document-level baseline evaluation match (0-1)",
+    "description": "Help under the Overall Match Threshold field of a document class in the schema builder. (0-1) is the range accepted."
+  },
+  "schemaBuilder.inspector.overallMatchLabel": {
+    "defaultMessage": "Overall Match Threshold",
+    "description": "Label of the field holding the document-level match threshold of a document class used in baseline evaluation, in the schema builder."
+  },
+  "schemaBuilder.inspector.pageContentRegexHelpDocument": {
+    "defaultMessage": "Pattern to match page text content. When matched during page-level classification, classifies the page as this type. Use case-insensitive patterns like (?i)(invoice\\s+number|amount\\s+due)",
+    "description": "Help under the Page Content Regex field of a document type class in the schema builder. The regular expression after \"like\" is an example and stays as it is."
+  },
+  "schemaBuilder.inspector.pageContentRegexHelpPolicy": {
+    "defaultMessage": "Pattern to match page text content. When matched, classifies the document as this policy. Use case-insensitive patterns like (?i)(statement\\s+period|account\\s+summary)",
+    "description": "Help under the Page Content Regex field of a policy type class in the schema builder. The regular expression after \"like\" is an example and stays as it is."
+  },
+  "schemaBuilder.inspector.pageContentRegexLabel": {
+    "defaultMessage": "Page Content Regex",
+    "description": "Label of the field holding a regular expression matched against the text of a page, on a document type class in the schema builder."
+  },
+  "schemaBuilder.inspector.pageContentRegexPlaceholderDocument": {
+    "defaultMessage": "e.g., (?i)(invoice\\s+number|bill\\s+to)",
+    "description": "Example shown in the empty Page Content Regex field of a document type class in the schema builder. The regular expression stays as it is."
+  },
+  "schemaBuilder.inspector.pageContentRegexPlaceholderPolicy": {
+    "defaultMessage": "e.g., (?i)(statement\\s+period)",
+    "description": "Example shown in the empty Page Content Regex field of a policy type class in the schema builder. The regular expression stays as it is."
+  },
+  "schemaBuilder.inspector.policyClassDescriptionLabel": {
+    "defaultMessage": "Policy Class Description",
+    "description": "Label of the description field of a policy class in the schema builder."
+  },
+  "schemaBuilder.inspector.policyClassProperties": {
+    "defaultMessage": "Policy Class Properties",
+    "description": "Heading of the inspector of a selected policy class in the Policy Schema tab."
+  },
+  "schemaBuilder.inspector.policyExportNote": {
+    "defaultMessage": "This class will be exported as a standalone JSON schema. Each policy type schema will only include $defs for classes it actually references, keeping schemas minimal and focused.",
+    "description": "Notice under the Policy Type checkbox of a policy class marked as a policy type, in the schema builder. $defs is the JSON Schema keyword and stays as it is."
+  },
+  "schemaBuilder.inspector.policyTypeDescription": {
+    "defaultMessage": "Policy types become top-level schemas. Uncheck this for non-policy-type classes.",
+    "description": "Help under the Policy Type checkbox of a policy class in the schema builder."
+  },
+  "schemaBuilder.inspector.policyTypeLabel": {
+    "defaultMessage": "Policy Type",
+    "description": "Label of the checkbox field marking a policy class as a top-level policy type, and title of the notice that explains it, in the schema builder."
+  },
+  "schemaBuilder.inspector.promptPlaceholder": {
+    "defaultMessage": "Use global default",
+    "description": "Placeholder of the empty extraction system prompt and task prompt override fields of a document class in the schema builder."
+  },
+  "schemaBuilder.inspector.propertyInspector": {
+    "defaultMessage": "Property Inspector: {name}",
+    "description": "Heading of the inspector of a selected attribute in the schema builder. {name} is the attribute name, shown as stored."
+  },
+  "schemaBuilder.inspector.refClassHelp": {
+    "defaultMessage": "Link to a reusable class definition instead of defining properties inline",
+    "description": "Help under the Reference Existing Class drop-down of an object attribute in the schema builder."
+  },
+  "schemaBuilder.inspector.refClassLabel": {
+    "defaultMessage": "Reference Existing Class (Optional)",
+    "description": "Label of the drop-down that makes an object attribute refer to a class, in the schema builder."
+  },
+  "schemaBuilder.inspector.refClassNone": {
+    "defaultMessage": "None (inline properties)",
+    "description": "First option of the Reference Existing Class drop-down of an object attribute in the schema builder: no reference, the properties are declared in the attribute."
+  },
+  "schemaBuilder.inspector.refClassPlaceholder": {
+    "defaultMessage": "Select a class to reference",
+    "description": "Placeholder of the Reference Existing Class drop-down of an object attribute in the schema builder."
+  },
+  "schemaBuilder.inspector.requiredField": {
+    "defaultMessage": "Required field",
+    "description": "Text of the checkbox that marks an attribute as required, in the schema builder."
+  },
+  "schemaBuilder.inspector.ruleDescriptionHelp": {
+    "defaultMessage": "Describe what information this rule validates and provide specific instructions.",
+    "description": "Help under the description field of a policy rule in the schema builder."
+  },
+  "schemaBuilder.inspector.ruleDescriptionPlaceholder": {
+    "defaultMessage": "e.g., Validates that the patient consent form is properly signed",
+    "description": "Example shown in the empty description field of a policy rule in the schema builder."
+  },
+  "schemaBuilder.inspector.ruleIdHelp": {
+    "defaultMessage": "Unique identifier for this rule (e.g., coverage_income_ratio)",
+    "description": "Help under the Rule ID field of a policy rule in the schema builder. coverage_income_ratio is an example identifier and stays as it is."
+  },
+  "schemaBuilder.inspector.ruleIdLabel": {
+    "defaultMessage": "Rule ID",
+    "description": "Label of the field holding the identifier of a policy rule, in the schema builder."
+  },
+  "schemaBuilder.inspector.ruleIdPlaceholder": {
+    "defaultMessage": "e.g., coverage_income_ratio",
+    "description": "Example shown in the empty Rule ID field of a policy rule in the schema builder. The identifier stays as it is."
+  },
+  "schemaBuilder.inspector.ruleNameLabel": {
+    "defaultMessage": "Rule Name",
+    "description": "Label of the name field of a policy rule in the schema builder."
+  },
+  "schemaBuilder.inspector.ruleProperties": {
+    "defaultMessage": "Rule Properties",
+    "description": "Heading of the inspector of a selected policy rule in the Policy Schema tab."
+  },
+  "schemaBuilder.inspector.ruleTypeHelp": {
+    "defaultMessage": "The type of data this rule outputs",
+    "description": "Help under the type drop-down of a policy rule in the schema builder."
+  },
+  "schemaBuilder.inspector.ruleTypeLabel": {
+    "defaultMessage": "Rule Output Data Type",
+    "description": "Label of the type drop-down of a policy rule in the schema builder."
+  },
+  "schemaBuilder.inspector.sharedClassNote": {
+    "defaultMessage": "This class is available to be referenced by document types and other classes. It will only appear in the $defs section of schemas that reference it.",
+    "description": "Notice for a class that is not a document type in the schema builder. $defs is the JSON Schema keyword and stays as it is."
+  },
+  "schemaBuilder.inspector.sharedClassTitle": {
+    "defaultMessage": "Shared Class",
+    "description": "Title of the notice shown for a class that is not a document type in the schema builder."
+  },
+  "schemaBuilder.inspector.sourcePageTypesEmpty": {
+    "defaultMessage": "No page types declared on the parent class",
+    "description": "Text of the Source Page Types multi-select of an attribute in the schema builder when its class declares no page types."
+  },
+  "schemaBuilder.inspector.sourcePageTypesHelp": {
+    "defaultMessage": "Page sub-types this property is sourced from. If none of the selected page types are present in a section, the property is treated as MISSING per extraction.missing_field_handling config (instead of being silently empty/BLANK).",
+    "description": "Help under the Source Page Types multi-select of an attribute in the schema builder. MISSING and BLANK are values of the extraction output and stay as they are. extraction.missing_field_handling is a configuration setting name and stays as it is."
+  },
+  "schemaBuilder.inspector.sourcePageTypesLabel": {
+    "defaultMessage": "Source Page Types (Optional)",
+    "description": "Label of the multi-select that picks the page types an attribute is sourced from, in the schema builder."
+  },
+  "schemaBuilder.inspector.sourcePageTypesPlaceholder": {
+    "defaultMessage": "Select page types where this field appears",
+    "description": "Placeholder of the Source Page Types multi-select of an attribute in the schema builder."
+  },
+  "schemaBuilder.inspector.systemPromptHelp": {
+    "defaultMessage": "Override the global extraction system prompt for this class. When set, this prompt is used instead of the global extraction.system_prompt setting. Leave blank to use the default.",
+    "description": "Help under the Extraction System Prompt Override field of a document class in the schema builder. extraction.system_prompt is a configuration setting name and stays as it is."
+  },
+  "schemaBuilder.inspector.systemPromptLabel": {
+    "defaultMessage": "Extraction System Prompt Override (Optional)",
+    "description": "Label of the field holding the extraction system prompt of a document class, in the schema builder."
+  },
+  "schemaBuilder.inspector.taskPromptHelp": {
+    "defaultMessage": "Override the global extraction task prompt for this class. Leave blank to use the default. Supports the same placeholders as the global task prompt: '{'DOCUMENT_CLASS'}', '{'ATTRIBUTE_NAMES_AND_DESCRIPTIONS'}', '{'FEW_SHOT_EXAMPLES'}', '{'DOCUMENT_TEXT'}', '{'DOCUMENT_IMAGE'}', and <'<'CACHEPOINT>>.",
+    "description": "Help under the Extraction Task Prompt Override field of a document class in the schema builder. The upper-case names in braces and <<CACHEPOINT>> are prompt placeholders that must stay exactly as written, braces and angle brackets included."
+  },
+  "schemaBuilder.inspector.taskPromptLabel": {
+    "defaultMessage": "Extraction Task Prompt Override (Optional)",
+    "description": "Label of the field holding the extraction task prompt of a document class, in the schema builder."
+  },
+  "schemaBuilder.inspector.typeHelp": {
+    "defaultMessage": "JSON Schema type for this attribute",
+    "description": "Help under the type drop-down of an attribute in the schema builder. JSON Schema is the name of the standard."
+  },
+  "schemaBuilder.inspector.typeLabel": {
+    "defaultMessage": "Type",
+    "description": "Label of the type drop-down of an attribute in the schema builder."
+  },
   "schemaBuilder.inspector.unresolvedRef": {
     "defaultMessage": "This attribute refers to {refs}, which {count, plural, one {is} other {are}} not resolved here: no definition of this class and no class of the configuration has that name, or the reference does not point into this class’s definitions (#/$defs/…). The editor and extraction cannot tell what it holds.",
     "description": "Warning in the schema builder inspector when the selected attribute uses a JSON Schema $ref that cannot be resolved. {refs} is a comma-separated list of the references, such as #/$defs/Address; {count} is how many."
+  },
+  "schemaBuilder.inspector.usedInHelp": {
+    "defaultMessage": "{count, plural, one {This class is referenced by # attribute} other {This class is referenced by # attributes}}",
+    "description": "Help under the Used In label of a class in the schema builder. {count} is the number of attributes of other classes that reference it."
+  },
+  "schemaBuilder.inspector.usedInLabel": {
+    "defaultMessage": "Used In",
+    "description": "Label of the list of attributes that reference the selected class, in the schema builder."
+  },
+  "schemaBuilder.inspector.validationEngineHelp": {
+    "defaultMessage": "Choose the engine for validating this rule",
+    "description": "Help under the Validation Engine drop-down of a policy rule in the schema builder."
+  },
+  "schemaBuilder.inspector.validationEngineLabel": {
+    "defaultMessage": "Validation Engine",
+    "description": "Label of the drop-down that picks how a policy rule is checked, in the schema builder."
+  },
+  "schemaBuilder.multiInstance.collides": {
+    "defaultMessage": "This class already declares a top-level <strong>instances</strong> property, which the wrapper would shadow. Rename it first — the configuration will be rejected on save.",
+    "description": "Warning in the Resulting shape notice of a document class in the schema builder. The <strong> tags mark a property name: \"instances\" is the name of the wrapper property and stays as it is."
+  },
+  "schemaBuilder.multiInstance.description": {
+    "defaultMessage": "How many separate records of this class can end up in one section? Sections are split by CLASS, so several records of the SAME class can land together — and then a single-record schema returns only the first.",
+    "description": "Help under the Records per section choice of a document class in the schema builder. CLASS and SAME are capitalised for emphasis. A section is a run of pages of one class."
+  },
+  "schemaBuilder.multiInstance.designateAvailable": {
+    "defaultMessage": "Your schema already has an array of records. Name it and the section reports how many it found. No change to extraction output.",
+    "description": "Explanation under the \"Several — this class already lists them\" option of the Records per section choice of a document class in the schema builder."
+  },
+  "schemaBuilder.multiInstance.designateLabel": {
+    "defaultMessage": "Several — this class already lists them",
+    "description": "Second option of the Records per section choice of a document class in the schema builder: the class already has a list property holding the records. The phrase after the dash is quoted in the Resulting shape warning, so keep the two worded alike."
+  },
+  "schemaBuilder.multiInstance.designateUnavailable": {
+    "defaultMessage": "Unavailable: this class has no array-of-objects property to designate.",
+    "description": "Explanation under the disabled \"Several — this class already lists them\" option when the class has no list of objects."
+  },
+  "schemaBuilder.multiInstance.label": {
+    "defaultMessage": "Records per section",
+    "description": "Label of the choice, on a document class in the schema builder, of how many records of the class one section can hold."
+  },
+  "schemaBuilder.multiInstance.notArrayOfObjects": {
+    "defaultMessage": "{name} (not an array of objects)",
+    "description": "Option of the Record array drop-down of a document class in the schema builder when the stored property cannot hold records. {name} is the property name, shown as stored."
+  },
+  "schemaBuilder.multiInstance.oneDescription": {
+    "defaultMessage": "The normal case. Nothing changes.",
+    "description": "Explanation under the One record option of the Records per section choice of a document class in the schema builder."
+  },
+  "schemaBuilder.multiInstance.oneLabel": {
+    "defaultMessage": "One record",
+    "description": "First option of the Records per section choice of a document class in the schema builder: a section holds one record."
+  },
+  "schemaBuilder.multiInstance.recordArrayDescription": {
+    "defaultMessage": "The top-level array-of-objects property that holds one entry per record.",
+    "description": "Help under the Record array drop-down of a document class in the schema builder."
+  },
+  "schemaBuilder.multiInstance.recordArrayLabel": {
+    "defaultMessage": "Record array",
+    "description": "Label of the drop-down that picks which list property of the class holds the records, in the schema builder."
+  },
+  "schemaBuilder.multiInstance.recordArrayPlaceholder": {
+    "defaultMessage": "Select the record array",
+    "description": "Placeholder of the Record array drop-down of a document class in the schema builder."
+  },
+  "schemaBuilder.multiInstance.recordArrayRequired": {
+    "defaultMessage": "Select which array holds the records — until then this class saves as “One record”.",
+    "description": "Message under the Record array drop-down of a document class in the schema builder while no list is chosen. “One record” is the first option of the Records per section choice; keep the two worded alike."
+  },
+  "schemaBuilder.multiInstance.resultingShape": {
+    "defaultMessage": "Resulting shape",
+    "description": "Header of the notice under the Records per section choice that shows the shape the extraction output gets when the class is wrapped in a list of records."
+  },
+  "schemaBuilder.multiInstance.shape": {
+    "defaultMessage": "instances[ ] → {className} → '{' {fields} '}'",
+    "description": "Sketch of the extraction output shape when a class is wrapped in a list of records, shown in code style in the schema builder. \"instances\" is the name of the wrapper property and stays as it is. {className} is the class name, or the word for a document when it has none. {fields} is the comma-separated names of the first fields of the class, or a phrase for \"your fields\", with an ellipsis when there are more. The braces around {fields} are literal."
+  },
+  "schemaBuilder.multiInstance.shapeDocument": {
+    "defaultMessage": "Document",
+    "description": "Name shown in the sketch of the output shape of a wrapped class in the schema builder when the class has no name."
+  },
+  "schemaBuilder.multiInstance.shapeFields": {
+    "defaultMessage": "your fields",
+    "description": "Text shown in the sketch of the output shape of a wrapped class in the schema builder when the class has no fields."
+  },
+  "schemaBuilder.multiInstance.single": {
+    "defaultMessage": "Each entry is one complete record with all of this class's fields. Evaluation baselines for this class must be migrated to the same shape, or its accuracy will read as ~0.",
+    "description": "Note in the Resulting shape notice of a document class in the schema builder, when wrapping the class in a list of records is safe."
+  },
+  "schemaBuilder.multiInstance.synthesizeDescription": {
+    "defaultMessage": "Your schema describes one record; extraction returns a list of them. Changes the output shape — evaluation baselines must be migrated.",
+    "description": "Explanation under the \"Several — wrap my single-record class\" option of the Records per section choice of a document class in the schema builder."
+  },
+  "schemaBuilder.multiInstance.synthesizeLabel": {
+    "defaultMessage": "Several — wrap my single-record class",
+    "description": "Third option of the Records per section choice of a document class in the schema builder: the extraction wraps the class in a list of records."
+  },
+  "schemaBuilder.multiInstance.wrapper": {
+    "defaultMessage": "This class's top level is nothing but the array <strong>{arrayName}</strong>, so it already looks like a packet of records — you would get <strong>instances[i].{arrayName}[j]</strong>, one level too many. Choose <strong>this class already lists them</strong> instead.",
+    "description": "Warning in the Resulting shape notice of a document class in the schema builder. {arrayName} is the name of the class's only property, shown as stored. \"instances[i]\" and \"[j]\" are code and stay as they are. The last bold phrase quotes the option \"Several — this class already lists them\"; keep the two worded alike."
   },
   "schemaBuilder.ref.validation.dangling": {
     "defaultMessage": "The {className} class refers to {ref} at {location}, but no definition of that class and no class of the configuration has that name, so the configuration cannot be saved. Point it at a class that exists, or remove the reference.",
@@ -22299,13 +22771,69 @@
     "defaultMessage": "The row key of \"{field}\" names {fields}, which its rows do not have. Available: {available}.",
     "description": "Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names."
   },
+  "schemaBuilder.ruleJson.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button under the RuleJSON editor of a policy rule in the schema builder that closes the editor without keeping the edit."
+  },
+  "schemaBuilder.ruleJson.configured": {
+    "defaultMessage": "RuleJSON configured",
+    "description": "Status shown in the RuleJSON section of a policy rule in the schema builder when the rule already has RuleJSON. RuleJSON is a product term."
+  },
+  "schemaBuilder.ruleJson.descriptionRequired": {
+    "defaultMessage": "Rule description is required. Add a description first.",
+    "description": "Error shown under the RuleJSON field of a policy rule in the schema builder when Generate RuleJSON is clicked while the rule has no description. RuleJSON is a product term."
+  },
+  "schemaBuilder.ruleJson.edit": {
+    "defaultMessage": "Edit",
+    "description": "Button in the RuleJSON section of a policy rule in the schema builder that opens the RuleJSON text for editing."
+  },
+  "schemaBuilder.ruleJson.fieldDescription": {
+    "defaultMessage": "SMT-LIB constraints generated from the rule description. Required for Z3 validation.",
+    "description": "Help under the RuleJSON section label of a policy rule in the schema builder. SMT-LIB is the name of a constraint language and Z3 the name of the solver."
+  },
+  "schemaBuilder.ruleJson.fieldLabel": {
+    "defaultMessage": "RuleJSON (Symbolic Z3)",
+    "description": "Label of the RuleJSON section of a policy rule that uses the Symbolic (Z3) validation engine, in the schema builder. RuleJSON and Z3 are product terms."
+  },
+  "schemaBuilder.ruleJson.generate": {
+    "defaultMessage": "Generate RuleJSON",
+    "description": "Button in the RuleJSON section of a policy rule in the schema builder that has the service write the rule's RuleJSON from its description. RuleJSON is a product term."
+  },
   "schemaBuilder.ruleJson.generateAction": {
     "defaultMessage": "generate RuleJSON",
     "description": "Infinitive verb phrase completing \"Failed to …\" or \"You do not have permission to …\", when generating the RuleJSON (SMT-LIB constraints for the Z3 solver) of a policy rule failed. RuleJSON is a product term."
   },
+  "schemaBuilder.ruleJson.generateFailed": {
+    "defaultMessage": "Failed to generate RuleJSON",
+    "description": "Error shown in the RuleJSON section of a policy rule in the schema builder when generating RuleJSON failed and the server gave no reason. RuleJSON is a product term."
+  },
+  "schemaBuilder.ruleJson.generateTooltip": {
+    "defaultMessage": "Translates the natural language rule description into formal SMT-LIB constraints that the Z3 solver uses for deterministic validation",
+    "description": "Tooltip of the Generate RuleJSON button of a policy rule in the schema builder. SMT-LIB is the name of a constraint language and Z3 the name of the solver."
+  },
+  "schemaBuilder.ruleJson.invalidJson": {
+    "defaultMessage": "Invalid JSON. Please fix syntax errors before saving.",
+    "description": "Error shown under the RuleJSON editor of a policy rule in the schema builder when the edited text is not valid JSON and Save was clicked."
+  },
   "schemaBuilder.ruleJson.notConfigured": {
     "defaultMessage": "No RuleJSON is configured for this rule.",
     "description": "Shown in place of the Generate RuleJSON button to a user whose role cannot generate it, when the Z3 policy rule has no RuleJSON yet. RuleJSON is a product term."
+  },
+  "schemaBuilder.ruleJson.regenerate": {
+    "defaultMessage": "Regenerate",
+    "description": "Button in the RuleJSON section of a policy rule in the schema builder that generates the RuleJSON again from the rule description."
+  },
+  "schemaBuilder.ruleJson.remove": {
+    "defaultMessage": "Remove",
+    "description": "Link button in the RuleJSON section of a policy rule in the schema builder that deletes the rule's RuleJSON."
+  },
+  "schemaBuilder.ruleJson.save": {
+    "defaultMessage": "Save",
+    "description": "Button under the RuleJSON editor of a policy rule in the schema builder that keeps the edited RuleJSON."
+  },
+  "schemaBuilder.ruleJson.translating": {
+    "defaultMessage": "Translating rule to SMT-LIB constraints...",
+    "description": "Progress text beside a spinner in the RuleJSON section of a policy rule in the schema builder while RuleJSON is being generated. SMT-LIB is the name of a constraint language."
   },
   "schemaConstants.decisionQuestionType.choice": {
     "defaultMessage": "Choice",
