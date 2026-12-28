@@ -21999,6 +21999,10 @@
     "defaultMessage": "Comparator Changes",
     "description": "Heading of the table on the page comparing test runs that lists the attributes evaluated differently between runs."
   },
+  "testStudio.comparison.comparator.unknown": {
+    "defaultMessage": "unknown",
+    "description": "Shown in a run's cell of the Comparator Changes table in place of the comparator's name, when the run recorded none. Lowercase, like the comparator names it stands in for."
+  },
   "testStudio.comparison.config.column.setting": {
     "defaultMessage": "Config",
     "description": "Header of the first column of the Configuration Comparison table: the name of a configuration setting."
