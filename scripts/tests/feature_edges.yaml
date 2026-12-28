@@ -445,6 +445,8 @@ edges:
         detail: the users-table scope row and its SUB# pointer item
       - kind: library-import
         detail: idp_common.config_scope (find_scope_row, normalize_scope)
+      - kind: library-import
+        detail: idp_common.cognito_groups (groups_from_claim)
       - kind: host-parameter
         detail: the /<stack>/tenant-isolation-mode and /<stack>/tenant-grant-source parameters
     sides:
@@ -452,9 +454,11 @@ edges:
         - feature-platform/idp-data-generator/feature-api/handler.py
       profile-scoping:
         - lib/idp_common_pkg/idp_common/config_scope.py
+        - lib/idp_common_pkg/idp_common/cognito_groups.py
         - feature-platform/main-stack-extensions/template.yaml
     sites:
       - import:idp-data-generator:idp_common.config_scope
+      - import:idp-data-generator:idp_common.cognito_groups
     docs:
       - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
     tests:
