@@ -66,8 +66,8 @@ with its v0.6.14 counterpart.
 ### Scope of this edition
 
 Every number in the sections below is measured on v0.6.16, explicitly marked as carried
-over from an earlier edition, or, in §2d and §8, marked as measured on a later
-development build.
+over from an earlier edition, or marked where it appears (§2d, §5.5 and §8 among them)
+as measured on a later development build.
 
 | Section | On v0.6.16? | Data |
 |---|---|---|
@@ -209,9 +209,10 @@ Headline results at v0.6.16:
     26-document ExtractBench Pro sample with Claude Sonnet 5.5 and confidence on, Simple
     scored mean value F1 **55.2 and 51.5** in two runs against Advanced's **36.5 and 36.4**,
     16.9 ± 14.3 points ahead on the paired difference, at about the same cost per document
-    ($1.06 to $1.12 against $0.92 to $1.04), with no document failed. Advanced was ahead
-    only on the three documents Simple flagged `extraction_incomplete`. The opt-in
-    correction pass added 3.0 ± 3.1 points for 28% more cost.
+    ($1.06 to $1.12 against $0.92 to $1.04), with no document failed. Advanced's clear
+    wins were the three documents Simple flagged `extraction_incomplete`; it was also
+    ahead, by 3 to 11 points, on three others. The opt-in correction pass added
+    3.0 ± 3.1 points for 28% more cost.
 
 > **What changed between releases** is tracked separately in the
 > [Release Audit Trail](releases/) — this paper focuses on *choosing a configuration at the
@@ -703,7 +704,10 @@ with the document's own terminology ([Benchmark Datasets](../idp-fundamentals/be
 **What ran.** The 26-document stratified sample (`extractbenchpro-stratified`, 688 pages,
 1 to 56 pages a document) through Test Studio, with the stack-managed `extractbenchpro`
 profile as shipped: Claude Sonnet 5.5 extraction, one class per document matched by file
-name, and separate confidence scoring with Amazon Nova Lite and escalation. Three arms,
+name, and separate confidence scoring with Amazon Nova Lite and escalation. The profile's
+Sonnet 5.5 overrides the solution-wide default extraction model, Claude Sonnet 5; every
+other setting is the solution default, which is what "the shipped defaults" means in this
+subsection's title. Three arms,
 two runs each, started in two overlapping waves of one run per arm:
 
 - **Simple**: the profile unchanged.
@@ -752,16 +756,18 @@ on 6, and by **24.7 ± 13.6 points of cell accuracy**. The stack's weighted accu
 table states the same figures with unpaired standard errors. At about the same cost per
 document, the arm to use on documents like these is Simple.
 
-**Where Advanced wins is the documents whose answer Simple could not finish.** On three
+**Advanced's large wins are the documents whose answer Simple could not finish.** On three
 documents Simple returned almost nothing, value F1 0.0 to 2.5, and flagged each
 `extraction_incomplete` in both runs: the two largest in the sample,
 `payment_remittance_01` and `payroll_audit_packet_01` (13,480 and 8,966 expected values),
 and `show_entry_check_01` (1,406). Advanced, with ten shards each, scored 23.8 to 65.1 on
 them. Size alone does not predict it: Simple scored 99.4 to 100 on the next four largest
 documents (2,268 to 3,805 values). The flag does: no other document carried it in either
-run. Of the other 23 documents, 17 were sharded, and shards lose the values that depend
-on more than one part of a document, which is the failure #2878 set out to fix: the
-12,000-token default keeps only the short sections whole.
+run. Advanced was also ahead, by 2.8 to 10.8 points, on three documents the single-agent
+default sent to one agent (`fund_structure_file_01`, `med_gas_shutdown_notice_01` and
+`water_loss_audit_02`). Of the other 23 documents, 17 were sharded, and shards lose the
+values that depend on more than one part of a document, which is the failure #2878 set
+out to fix: the 12,000-token default keeps only the short sections whole.
 
 **The correction pass is a small gain that two runs do not establish.** It changed 12 and
 9 of the 20 sharded sections in its two runs and reported no corrections on the others.
