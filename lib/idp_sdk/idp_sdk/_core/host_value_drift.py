@@ -59,16 +59,36 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Un
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from idp_sdk._core.stack_info import CLIENT_VALUE_NAMES, CONTRACT_REVISION_NAME
+from idp_sdk._core.stack_info import (
+    CLIENT_VALUE_NAMES,
+    CONTRACT_REVISION_NAME,
+    DEPLOYMENT_TOOL_NAME,
+)
 
 #: The root every host's parameters sit under (idp_feature_sdk.host_values.ROOT).
 ROOT = "/idp"
 CONTRACT_VERSION_NAME = "ContractVersion"
-#: Names under ``/idp/<host>/`` that no extension can read, so a change to one
-#: cannot leave an extension on a stale value: the contract version and revision
-#: and the client values idp-cli reads (issue #2880).
+#: The extension Terraform runner's state bucket and permissions boundary, and the
+#: marketplace simulator's control endpoint: contract values the host publishes
+#: under ``/idp/<host>/`` (``idp_feature_sdk.host_values``, which this package does
+#: not import).
+RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
+RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
+SIMULATOR_CONTROL_ENDPOINT_NAME = "FeaturePlatformSimulatorControlEndpoint"
+#: Names under ``/idp/<host>/`` that are not host values, so a change to one
+#: cannot leave an extension on a stale value: the contract values
+#: (``idp_feature_sdk.host_values.CONTRACT_NAMES``) and the client values idp-cli
+#: reads (issue #2880).
 NOT_HOST_VALUES = frozenset(
-    (CONTRACT_VERSION_NAME, CONTRACT_REVISION_NAME, *CLIENT_VALUE_NAMES)
+    (
+        CONTRACT_VERSION_NAME,
+        DEPLOYMENT_TOOL_NAME,
+        CONTRACT_REVISION_NAME,
+        *CLIENT_VALUE_NAMES,
+        RUNNER_STATE_BUCKET_NAME,
+        RUNNER_PERMISSIONS_BOUNDARY_NAME,
+        SIMULATOR_CONTROL_ENDPOINT_NAME,
+    )
 )
 #: The extension template parameter that selects the source of its host values.
 SOURCE_PARAMETER = "HostValueSource"
@@ -875,9 +895,8 @@ def template_body(cfn: Any, stack_id: str) -> str:
 
 
 def names_read_by_template(text: str) -> Set[str]:
-    return {m.group("name") for m in _READ_BY_TEMPLATE.finditer(text or "")} - {
-        CONTRACT_VERSION_NAME
-    }
+    names = {m.group("name") for m in _READ_BY_TEMPLATE.finditer(text or "")}
+    return names - NOT_HOST_VALUES
 
 
 def load_extension(cfn: Any, row: Dict[str, Any], host_region: str) -> Extension:

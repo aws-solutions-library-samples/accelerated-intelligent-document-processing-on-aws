@@ -1296,9 +1296,16 @@ existing controls; their **JSON Editor** tab still edits the whole result.
 
 ### Working the queue collaboratively
 
-- **One shared queue per set.** Every annotator pulls from the same worst-first
-  list; there is no manual assignment.
-- **Claim to lock.** Opening a document claims it. A document claimed by someone
+- **One shared queue per set.** Every annotator works from the same worst-first
+  list. An Admin can also assign documents: select them and choose **Assign to…**
+  to give them to one of the Annotators listed on the queue, or **Unassign** to
+  release them; the **Annotators** table shows who holds what. The queue's
+  **Settings** set its eligible Annotators and a time limit, which only schedules a
+  reminder to the assigned Annotator: an assignment does not expire.
+- **Claim to lock.** A document opens read-only until you choose **Claim**, from its
+  row, from the edit screen's notice, or with **Claim (n)** for several selected
+  documents; it is then assigned to you (see the
+  [Annotator guide](review-queues.md#annotator-guide)). A document claimed by someone
   else drops out of everyone else's "next in queue", so parallel annotators
   self-partition without colliding — and the work self-balances, since whoever
   finishes first takes the next worst document.
@@ -1311,8 +1318,7 @@ existing controls; their **JSON Editor** tab still edits the whole result.
 Documents with no labels at all sort **first** — an unlabeled document is the
 least trustworthy thing in the set, not the most.
 
-Not yet supported: explicit per-annotator assignment, multi-reviewer agreement
-and adjudication, and review time-boxes.
+Not yet supported: multi-reviewer agreement and adjudication.
 
 ### Correcting a misclassified document
 

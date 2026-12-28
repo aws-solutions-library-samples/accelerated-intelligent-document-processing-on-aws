@@ -646,9 +646,11 @@ extraction:
   | Gain, in points | +12.6 | +19.1 |
   | Correction time per document, median (longest) | 72 s (244 s) | 77 s (241 s) |
 
-  The two sharded runs differed by 0.7 points, and no document fell. The pass added about $0.35 to $0.44 a document, 42 to 53% of the sharded run's Bedrock cost. The largest gains were on documents whose values need several parts of the document; the three largest documents moved by 6 points at most, and a document whose shards returned wrong values in rows they did extract did not improve, since the pass fills empty values and settles conflicts rather than re-extracting rows. Two caveats: on three documents the filled values changed how the evaluator aligned list rows, so the corrected result was scored over 0.1 to 3.5% more or fewer values than the sharded one (without those three documents the gains are +14.2 and +21.6); and it is one model on 26 documents. The prototype did not re-score the values it changed, which the built-in pass does. Turn it on where accuracy on long sharded sections is worth that cost, and measure it on your own documents.
+  The two sharded runs differed by 0.7 points, and no document fell. The pass added about $0.35 to $0.44 a document, 42 to 53% of the sharded run's Bedrock cost. The largest gains were on documents whose values need several parts of the document; the three largest documents moved by 6 points at most, and a document whose shards returned wrong values in rows they did extract did not improve, since the pass fills empty values and settles conflicts rather than re-extracting rows. Two caveats: on three documents the filled values changed how the evaluator aligned list rows, so the corrected result was scored over 0.1 to 3.5% more or fewer values than the sharded one (without those three documents the gains are +14.2 and +21.6); and it is one model on 26 documents. The prototype did not re-score the values it changed, which the built-in pass does, and the built-in pass measured over the same sample gained much less (below).
 
   **The built-in pass on Claude Sonnet 5, the default extraction model.** Run in-process on eight sections of the same sample that the default plan shards (14 to 51 pages), with Sonnet 5 extracting and correcting (us-west-2, December 2026), the pass ran on six and skipped two, of 34 and 51 pages, whose prompts came to about 65,000 and 79,000 estimated tokens, with the reason recorded. On the six, the Stickler weighted score of the merged result went from a mean of 0.12 to 0.23 with the corrections applied (four sections improved, two were unchanged, none fell); the pass cost $0.17 to $0.73 a section at the prices in `pricing.yaml`, which was 36% to 280% on top of the section's other Bedrock cost, and took 84 to 362 seconds. Its largest request was 85,262 tokens, 43% of the window. Six sections is a small sample: read these figures as showing that the pass runs on the default model, not as its expected gain.
+
+  **The built-in pass over the whole sample.** On a stack deployed from the development build in December 2026, two runs of the same 26-document sample with Claude Sonnet 5.5, Nova Lite confidence and every other setting at its default, the pass changed 12 and 9 of the 20 sections the default plan shards (the prototype counted 24 multi-shard documents because its runs sharded every section; the 12,000-token single-agent default keeps four of those whole). Paired against two runs without it, value F1 on those 20 documents rose by 4.3 points (two standard errors 3.4) and cell accuracy by 3.4 (4.0), for 47% more Bedrock cost over the whole run, and the longest document took about twice as long. That is much less than the prototype gained, and within or at the edge of the run-to-run noise, so leave the pass off unless a measurement on your own documents shows a gain. The runs, and how Simple and Advanced extraction compare on the same sample, are in [Configuration Guidance](benchmarking/config-guidance.md#2d-extractbench-pro-simple-and-advanced-extraction-at-the-shipped-defaults).
 
 See [Large-Document Guidance](#8-large-document-guidance) for choosing between
 Simple + separate confidence and Advanced sharding.
@@ -2038,6 +2040,23 @@ fields the section **displays**, which is not always the number the assessment
 recorded data for: a field with no entry still has a row, still carries a control,
 and still counts.
 
+When some fields have no box, a second line says how many of them still hold a
+value — *"Fields with a value but no bounding box: 1"*, or *"Fields in this
+section with a value …"* while the **Show fields** menu hides some fields, since
+the count is always of the whole section. Most fields without a box are empty,
+which is the first cause above and needs no looking into. A value with no box is
+the case worth asking about, and in a long section it can be one row among
+hundreds, so the count tells you whether there is one to look for before you read
+every row. It counts every value with no box, so a value the assessment
+recorded nothing for counts as well as one that could not be matched to the page,
+except in the two section-wide cases below. Open that field's **Why _field_ has
+no bounding box** control to see which cause applies.
+
+There is no second line when no bounding box was recorded for the section at
+all, or no assessment data was recorded for it: that is a section-wide outcome
+(geometry turned off, or the assessment skipped) rather than values that each
+failed to be placed on the page, and the rows' controls say which.
+
 ### `ocr_only` (default) — OCR grounding via `pageData.json`
 
 In `ocr_only` mode the model is **not** asked for boxes at all. Each field's
@@ -2861,6 +2880,7 @@ For large documents and big tables:
 - **Advanced (agentic) extraction is the better fit above about 400 list rows.** It shards both extraction **and** confidence assessment into token-/page-budgeted ranges, bounding each inference's context and preventing read-timeout / context-overflow failures, and it returned every row with every row confidence-scored at every size measured, up to 3,200 rows, at the benchmark's control model ([config-guidance §3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size)). For 100+ page documents prefer `runtime: step_functions` and raise `max_concurrent_batches` (e.g. 10). For large tables specifically, enable **table parsing** (§1) when OCR emits Markdown tables.
 - **Simple + `separate` confidence still handles large lists** via [large-list batching](#large-list-batching-list_batch_size) (`list_batch_size`) — full per-cell confidence and geometry with no extra configuration. This is the direct replacement for the retired granular assessment.
 - **Rule of thumb:** a document that is large only because it contains a long *list* (e.g. a 300-row bank statement) is well served by Simple + separate + batching. A document with a **very large single section** (dense multi-page narrative or multiple large tables) is better served by **Advanced sharding**, which also splits the extraction work, not just the confidence pass.
+- **A section whose values depend on several of its parts is better served by Simple, until Simple cannot finish it.** Where a value is counted under a rule stated on another page, read off a chart, or decoded with the document's own terms, one Simple request sees the whole section and a shard sees five pages. On the ExtractBench Pro sample (sections of 1 to 56 pages), Simple at the defaults scored 55.2 and 51.5 mean value F1 in two runs against Advanced's 36.5 and 36.4, at about the same cost. Advanced's clear wins were the three documents where Simple flagged `extraction_incomplete`, and it was also ahead, by 3 to 11 points, on three sections it read with one agent ([config-guidance §2d](./benchmarking/config-guidance.md#2d-extractbench-pro-simple-and-advanced-extraction-at-the-shipped-defaults)). Use that flag to move a document to Advanced.
 - **Large-document guidance.** The [sharding defaults](#scalable-extraction-for-large-documents-sharding) are tuned to work out-of-the-box on large documents. The largest document the benchmark suite has measured is 66 pages and 3,200 rows, on which advanced mode at the default model returned every row on all three repeats ([config-guidance](./benchmarking/config-guidance.md#largest-document-tested-66-pages-3200-rows)); larger documents have not been measured.
 
 For corpora where large tables are expected — in practice anything beyond ~400 rows

@@ -214,6 +214,7 @@ const ConfigPairingView: React.FC<{
         initiatingName,
         built.config,
         `PII tokenize-and-restore of ${base.value} — tokens after OCR, restored results at the end.`,
+        base.value,
       );
       setResult({
         initiating: initiatingName,
@@ -249,6 +250,7 @@ const ConfigPairingView: React.FC<{
         companionName,
         companion,
         `PII companion of ${base.value} — processes the redacted copy (preprocessing off).`,
+        base.value,
       );
 
       // Initiating: base + a GENERIC preprocessing hook (single, flat: arn/args
@@ -281,6 +283,7 @@ const ConfigPairingView: React.FC<{
         initiatingName,
         initiating,
         `PII ${mode.label} of ${base.value} — redacts before processing.`,
+        base.value,
       );
 
       setResult({

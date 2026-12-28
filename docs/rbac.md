@@ -591,7 +591,10 @@ Scope entries are matched against the profile name with two deliberate rules:
 - **A set scope fails closed.** A profile or document with no name to match against
   is denied, not admitted. In particular, a scoped user does **not** see documents
   that carry no `ConfigVersion` (documents processed before profile stamping,
-  or whose stamp failed) — an unnamed object cannot be proven in scope.
+  or whose stamp failed) — an unnamed object cannot be proven in scope. The
+  Analytics agent's reporting rows follow a different rule, because the reporting
+  writer records an unstamped document under the profile `default` (see
+  [Analytics queries return only the caller's rows](#analytics-queries-return-only-the-callers-rows)).
 
 Entries may be exact names (`lending`) or **glob patterns** (`lending-*`,
 `uc?-prod`). Patterns exist for deployments that predate revision history and encode
@@ -1490,10 +1493,12 @@ from the stored profile rather than from the request, so it holds on every route
 that writes a profile's configuration: `updateConfiguration` in every mode,
 `restoreConfigProfileRevision`, `labelConfigProfileRevision` (a label keeps a
 revision from retention pruning), `syncBdaIdp` (every direction, since
-`cleanup_orphaned` records the profile's BDA link too), and discovery
+`cleanup_orphaned` records the profile's BDA link too), discovery
 (`uploadDiscoveryDocument` when it creates a
 job, `startMultiDocDiscovery` and `uploadMultiDocDiscoveryZip`), where it is
-checked before any upload URL is issued and before **Replace** clears anything.
+checked before any upload URL is issued and before **Replace** clears anything,
+and the Test Set Generator extension, which writes a document class into a profile
+(see [Who can write which profile](./extensions/idp-data-generator.md#who-can-write-which-profile)).
 A non-Admin is refused with **403**, or on `syncBdaIdp` with that resolver's
 in-band `Unauthorized` result, or for a name outside their scope with
 `updateConfiguration`'s in-band `Unauthorized` result, which names their scope and
