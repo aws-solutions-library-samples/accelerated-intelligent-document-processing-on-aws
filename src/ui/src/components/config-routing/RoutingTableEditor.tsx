@@ -125,6 +125,7 @@ const messages = defineMessages<{
   deleteConfirm: NoMessageValues;
   emptyTitle: NoMessageValues;
   emptyDescription: NoMessageValues;
+  emptyAtReviewRouting: NoMessageValues;
   defaultOutcomeLabel: NoMessageValues;
   defaultOutcomeDescription: NoMessageValues;
   defaultQueueLabel: NoMessageValues;
@@ -366,6 +367,12 @@ const messages = defineMessages<{
     id: 'routing.layout.emptyDescription',
     defaultMessage: 'Every document gets the default outcome.',
     description: 'Text shown in the routing table when it has no routing rule.',
+  },
+  emptyAtReviewRouting: {
+    id: 'routing.layout.emptyAtReviewRouting',
+    defaultMessage: 'Every document gets the default outcome. This table replaces the built-in routing rules, so they do not run.',
+    description:
+      'Text shown in the routing table of the Review Routing step when it has no routing rule. A button under it restores the built-in routing rules.',
   },
   defaultOutcomeLabel: {
     id: 'routing.layout.defaultOutcomeLabel',
@@ -1276,7 +1283,7 @@ const RoutingTableEditor = ({
                 empty={
                   <TableEmptyState
                     title={intl.formatMessage(messages.emptyTitle)}
-                    description={intl.formatMessage(messages.emptyDescription)}
+                    description={intl.formatMessage(atReviewRouting ? messages.emptyAtReviewRouting : messages.emptyDescription)}
                     action={
                       readOnly || missingBuiltIns.length === 0 ? undefined : (
                         <Button onClick={restoreBuiltIns}>{intl.formatMessage(messages.restoreBuiltIn)}</Button>
