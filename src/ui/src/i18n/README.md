@@ -95,6 +95,17 @@ intl.formatMessage(messages.count, { count: rows.length });
   (`components/agent-chat/panelContext.ts`): it stays English, counted by the string-debt gate,
   with a comment at its builder, and what the user sees instead is a message of its own, such as
   `agentChat.quickStart.attachedDocuments`, or nothing.
+- **Errors the UI raises.** An error the UI's own code throws where `intl` does not reach (an API
+  module, a helper) is a `UiError` from `hooks/utils/graphql-error.ts`:
+  `new UiError(descriptor, values)`. Its `message` is the English, for the log; the code that shows
+  it words it in the UI's language with `wordedWith(intl)`. An error thrown where `intl` is in scope
+  can carry `intl.formatMessage(...)` as its text instead.
+- **Showing an error.** A screen shows an error through `describeApiError`,
+  `extractGraphQLErrorMessage` or `getErrorMessage`, given `intl`: a `UiError` is worded once, with
+  `wordedWith`, and the server's text goes through `describeServerText`, which words the codes the
+  server puts before its text and its generic error, and leaves any other text as sent. In English
+  the text is unchanged. Code that reads a code out of the text, or matches it, calls them without
+  `intl`, which gives the text as raised or as sent.
 
 ### Cloudscape and Amplify strings
 

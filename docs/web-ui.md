@@ -1321,8 +1321,7 @@ once more.
   settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
-  for dragging a page, and the error shown when the grouping cannot be saved on the document page
-  or on a document's edit page;
+  for dragging a page;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
