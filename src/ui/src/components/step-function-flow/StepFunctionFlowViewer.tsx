@@ -36,6 +36,7 @@ import { useFormatters } from '../../i18n/format';
 
 import './StepFunctionFlowViewer.css';
 import { colorTextStatusError } from '@cloudscape-design/design-tokens';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 
 const client = generateClient();
 const logger = new ConsoleLogger('StepFunctionFlowViewer');
@@ -610,7 +611,9 @@ const StepFunctionFlowViewer = ({
     return (
       <Modal visible={visible} onDismiss={onDismiss} header={intl.formatMessage(messages.title)} size="max">
         <Alert type="error" header={intl.formatMessage(messages.loadErrorHeader)}>
-          {String(error.message || intl.formatMessage(messages.loadErrorFallback))}
+          {error.message || Array.isArray(error.errors)
+            ? extractGraphQLErrorMessage(error, intl)
+            : intl.formatMessage(messages.loadErrorFallback)}
         </Alert>
       </Modal>
     );

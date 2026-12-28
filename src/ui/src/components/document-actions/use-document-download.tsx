@@ -12,7 +12,7 @@ import type { ActionBarMenu } from '../common/ActionBar';
 import { DownloadOptionsModal, DownloadProgressModal } from '../document-panel/DocumentDownloadModals';
 import { exportDocument, isBaselineAvailable, triggerBrowserDownload } from '../document-panel/document-export';
 import type { ExportErrorEntry, ExportProgress, ExportScope } from '../document-panel/document-export';
-import { UiError } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 const logger = new ConsoleLogger('DocumentDownload');
 
@@ -117,7 +117,7 @@ export const useDocumentDownload = (
         logger.error('Document export failed:', err);
         setErrorMessage(
           intl.formatMessage(messages.failed, {
-            error: (err instanceof UiError ? err.wordedWith(intl) : (err as Error).message) || intl.formatMessage(messages.unknownError),
+            error: getErrorMessage(err, intl) || intl.formatMessage(messages.unknownError),
           }),
         );
       }

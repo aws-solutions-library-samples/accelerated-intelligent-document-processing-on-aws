@@ -44,6 +44,7 @@ import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
 import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
 import { documentDetailHref } from '../../routes/constants';
 import useFileTokenFormatters from '../common/useFileTokenFormatters';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 
 const client = generateClient();
 
@@ -723,7 +724,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           newUploadStatus.push({
             file: file.name,
             status: 'error',
-            error: err instanceof Error ? err.message : String(err),
+            error: extractGraphQLErrorMessage(err, intl),
           });
         }
 
@@ -732,7 +733,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       }, Promise.resolve() as Promise<void>);
     } catch (err) {
       console.error('Error in overall upload process:', err);
-      setError(intl.formatMessage(messages.uploadFailed, { error: err instanceof Error ? err.message : String(err) }));
+      setError(intl.formatMessage(messages.uploadFailed, { error: extractGraphQLErrorMessage(err, intl) }));
     } finally {
       if (uploadedFiles.length > 0) setSelectedFiles((files) => files.filter((f) => !uploadedFiles.includes(f)));
       setIsUploading(false);
@@ -760,9 +761,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
         try {
           versionToUse = await importConfigVersion(activeSample.configId);
         } catch (importErr) {
-          setError(
-            intl.formatMessage(messages.importFailed, { error: importErr instanceof Error ? importErr.message : String(importErr) }),
-          );
+          setError(intl.formatMessage(messages.importFailed, { error: extractGraphQLErrorMessage(importErr, intl) }));
           setIsUploading(false);
           return;
         }
@@ -778,7 +777,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
         setUploadStatus([{ file: activeSample.name, status: 'error', error: result.error }]);
       }
     } catch (err) {
-      setError(intl.formatMessage(messages.uploadFailed, { error: err instanceof Error ? err.message : String(err) }));
+      setError(intl.formatMessage(messages.uploadFailed, { error: extractGraphQLErrorMessage(err, intl) }));
     } finally {
       setIsUploading(false);
     }

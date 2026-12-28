@@ -526,7 +526,7 @@ const messages = defineMessages<{
     id: 'documents.evaluationReport.documentNotScored.bodyWithReason',
     defaultMessage: 'No section had an extractable schema ({reason}), so accuracy figures would be meaningless and are omitted.',
     description:
-      'Text of the notice in Reports › Evaluation Report on the document page when no section of the document could be scored. {reason} is the reason the evaluation recorded, as it writes it.',
+      'Text of the notice in Reports › Evaluation Report on the document page when no section of the document could be scored. {reason} is the reason the evaluation recorded: its own label for a known reason (such as no extractable schema), else the reason as recorded.',
   },
   extractionTile: {
     id: 'documents.evaluationReport.tile.extraction',

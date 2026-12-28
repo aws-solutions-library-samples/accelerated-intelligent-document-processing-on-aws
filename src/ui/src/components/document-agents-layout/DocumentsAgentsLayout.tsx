@@ -10,6 +10,7 @@ import { submitAgentQuery, getAgentJobStatus, onAgentJobComplete } from '../../g
 import { useAnalyticsContext } from '../../contexts/analytics';
 import type { AnalyticsError } from '../../types/analytics';
 import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 
@@ -154,7 +155,7 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
               }
             } catch (fetchError) {
               logger.error('Error fetching job details:', fetchError);
-              updateAnalyticsState({ error: { message: messages.fetchFailed, detail: (fetchError as Error).message } });
+              updateAnalyticsState({ error: { message: messages.fetchFailed, detail: getErrorMessage(fetchError, intl) } });
             }
           } else {
             logger.error('Received invalid completion notification. Full response:', JSON.stringify(subscriptionData, null, 2));
@@ -166,7 +167,7 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
         error: (err: Record<string, unknown>) => {
           logger.error('Subscription error:', err);
           logger.error('Error details:', JSON.stringify(err, null, 2));
-          updateAnalyticsState({ error: { message: messages.subscriptionError, detail: (err as unknown as Error).message } });
+          updateAnalyticsState({ error: { message: messages.subscriptionError, detail: getErrorMessage(err, intl) } });
         },
       });
 
@@ -174,7 +175,7 @@ const DocumentsAgentsLayout = (): React.JSX.Element => {
       return sub;
     } catch (err) {
       logger.error('Error setting up subscription:', err);
-      updateAnalyticsState({ error: { message: messages.subscriptionSetupFailed, detail: (err as Error).message } });
+      updateAnalyticsState({ error: { message: messages.subscriptionSetupFailed, detail: getErrorMessage(err, intl) } });
       return null;
     }
   };

@@ -6,6 +6,7 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { listSampleDocuments as listSampleDocumentsOp, uploadSampleDocument as uploadSampleDocumentOp } from '../graphql/generated';
+import { extractGraphQLErrorMessage } from './utils/graphql-error';
 
 export interface SampleDocument {
   id: string;
@@ -62,7 +63,8 @@ const useSampleDocuments = (): UseSampleDocumentsReturn => {
       return (response.samples?.filter((s): s is NonNullable<typeof s> => s !== null) ?? []) as SampleDocument[];
     } catch (err: unknown) {
       logger.error('Error listing sample documents:', err);
-      const message = err instanceof Error ? err.message : String(err);
+      // The server's text, with its codes worded in the UI's language.
+      const message = extractGraphQLErrorMessage(err, intl);
       setError(message);
       return [];
     } finally {
@@ -95,7 +97,8 @@ const useSampleDocuments = (): UseSampleDocumentsReturn => {
       };
     } catch (err: unknown) {
       logger.error('Error uploading sample document:', err);
-      const message = err instanceof Error ? err.message : String(err);
+      // The server's text, with its codes worded in the UI's language.
+      const message = extractGraphQLErrorMessage(err, intl);
       setError(message);
       return { success: false, objectKeys: [], error: message };
     } finally {

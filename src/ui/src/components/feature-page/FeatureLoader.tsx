@@ -9,7 +9,7 @@ import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 
 import type { FeatureContext, FeatureHostContext, FeatureRegistration } from '../../types/feature-platform';
 import { useFeatureToolsActions } from '../../contexts/feature-tools';
 import { getFeatureRegistration, loadFeatureBundle } from './feature-bundle';
-import { UiError } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 const logger = new ConsoleLogger('FeatureLoader');
 
@@ -112,7 +112,7 @@ const FeatureLoader: React.FC<FeatureLoaderProps> = ({ featureId, uiBundlePath, 
   if (error) {
     return (
       <Alert type="error" header={<FormattedMessage {...messages.loadError} />}>
-        {error instanceof UiError ? error.wordedWith(intl) : error.message}
+        {getErrorMessage(error, intl)}
       </Alert>
     );
   }

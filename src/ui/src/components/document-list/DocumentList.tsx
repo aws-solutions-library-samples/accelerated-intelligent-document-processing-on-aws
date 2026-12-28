@@ -38,7 +38,7 @@ import type { ExportErrorEntry, ExportProgress, ExportScope } from '../document-
 import { hydrationErrorEntry } from './DocumentList.export';
 import { DownloadOptionsModal, DownloadProgressModal } from '../document-panel/DocumentDownloadModals';
 import { claimReview, releaseReview } from '../../graphql/generated';
-import { UiError } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { claimSelectedReviews, type ClaimedReview } from './claim-selected-reviews';
 import { releaseSelectedReviews, type ReleasedReview } from './release-selected-reviews';
 
@@ -656,7 +656,7 @@ const DocumentList = (): React.JSX.Element => {
         logger.error('Bulk document export failed:', err);
         setErrorMessage(
           intl.formatMessage(messages.downloadFailed, {
-            error: (err instanceof UiError ? err.wordedWith(intl) : (err as Error).message) || intl.formatMessage(messages.unknownError),
+            error: getErrorMessage(err, intl) || intl.formatMessage(messages.unknownError),
           }),
         );
       }

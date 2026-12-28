@@ -131,6 +131,27 @@ describe('useSampleDocuments words its own error', () => {
     expect(result).toEqual({ success: false, objectKeys: [], error: 'Échec du téléversement du document exemple' });
   });
 
+  it('words a coded server refusal in French (Canada) under fr-CA', async () => {
+    graphql.mockRejectedValue({ errors: [{ message: 'NOT_FOUND: no sample sample-1' }] });
+    const hook = renderHook(() => useSampleDocuments(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <IntlProvider
+          locale="fr-CA"
+          defaultLocale="en"
+          messages={{ 'common.apiError.code.notFound': 'Introuvable : {detail}' }}
+          onError={onIntlError}
+        >
+          {children}
+        </IntlProvider>
+      ),
+    });
+    let result: Awaited<ReturnType<typeof hook.result.current.uploadSample>> | undefined;
+    await act(async () => {
+      result = await hook.result.current.uploadSample('sample-1', '');
+    });
+    expect(result?.error).toBe('Introuvable : no sample sample-1');
+  });
+
   it('as before under en, and shows the server’s reason as sent', async () => {
     graphql.mockResolvedValue({ data: { uploadSampleDocument: { success: false, error: null } } });
     const hook = renderHook(() => useSampleDocuments(), { wrapper: inEnglish });
