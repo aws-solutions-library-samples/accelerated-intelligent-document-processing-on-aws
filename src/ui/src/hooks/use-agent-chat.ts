@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef } from 'react';
-import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 
@@ -32,6 +32,8 @@ const uiMessages = defineMessages<{
   sendFailed: NoMessageValues;
   accessDenied: { readonly error: string };
   loadFailed: NoMessageValues;
+  noStreamingCredentials: NoMessageValues;
+  replyTimedOut: NoMessageValues;
 }>({
   chartTitle: {
     id: 'agentChat.session.chartTitle',
@@ -64,7 +66,29 @@ const uiMessages = defineMessages<{
     defaultMessage: 'Failed to load chat session. Please try again.',
     description: 'Error above the Agent Chat messages when a previous conversation could not be loaded.',
   },
+  noStreamingCredentials: {
+    id: 'agentChat.session.noStreamingCredentials',
+    defaultMessage: 'No AWS credentials available for streaming.',
+    description:
+      "Error above the Agent Chat messages when a message could not be sent because the browser's session has no AWS credentials to stream the answer with.",
+  },
+  replyTimedOut: {
+    id: 'agentChat.session.replyTimedOut',
+    defaultMessage: 'Timed out waiting for the assistant response. The request may still be processing — try reloading the chat session.',
+    description:
+      'Error above the Agent Chat messages when the answer did not arrive in time; it may still come, and reloading the conversation shows it.',
+  },
 });
+
+/** An error the hook raises itself: its `message` is the English, and the hook words it in the UI's language when it reports it. */
+class ChatRaisedError extends Error {
+  readonly descriptor: TypedMessageDescriptor<NoMessageValues>;
+
+  constructor(descriptor: TypedMessageDescriptor<NoMessageValues>) {
+    super(String(descriptor.defaultMessage));
+    this.descriptor = descriptor;
+  }
+}
 const client = generateClient();
 // Chat responses are delivered by streaming from the Lambda Function URL when
 // one is configured (runtime config streamUrl). When it is absent — e.g. AWS GovCloud,
@@ -974,7 +998,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
         // stream ends (final/error already applied via addMessage).
         const creds = credentialsRef.current as StreamCredentials | undefined;
         if (!creds?.accessKeyId) {
-          throw new Error('No AWS credentials available for streaming.');
+          throw new ChatRaisedError(uiMessages.noStreamingCredentials);
         }
         await streamChat({
           path: '/chat/agent',
@@ -1048,9 +1072,7 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
               id: `assistant-${reply.timestamp}`,
             } as unknown as ChatMessage);
           } else {
-            throw new Error(
-              'Timed out waiting for the assistant response. The request may still be processing — try reloading the chat session.',
-            );
+            throw new ChatRaisedError(uiMessages.replyTimedOut);
           }
         } catch (pollErr) {
           // A cancelled/aborted poll (session switch, unmount, cancel) is not an
@@ -1078,7 +1100,9 @@ const useAgentChat = (config: Partial<AgentChatConfig> = {}): UseAgentChatReturn
       // Extract detailed error message from GraphQL errors
       const gqlErr = err as { errors?: { message: string; errorType?: string }[]; message?: string };
       let errorMessage = intl.formatMessage(uiMessages.sendFailed);
-      if (gqlErr.errors && gqlErr.errors.length > 0) {
+      if (err instanceof ChatRaisedError) {
+        errorMessage = intl.formatMessage(err.descriptor);
+      } else if (gqlErr.errors && gqlErr.errors.length > 0) {
         const firstError = gqlErr.errors[0];
         if (firstError.errorType === 'Unauthorized') {
           errorMessage = intl.formatMessage(uiMessages.accessDenied, { error: String(firstError.message) });

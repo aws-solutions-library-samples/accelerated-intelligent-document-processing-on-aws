@@ -95,6 +95,8 @@ const messages = defineMessages<{
   connectionLost: NoMessageValues;
   sendFailed: NoMessageValues;
   accessDenied: { readonly error: string };
+  noStreamingCredentials: NoMessageValues;
+  replyTimedOut: NoMessageValues;
 }>({
   title: {
     id: 'documents.chat.title',
@@ -180,7 +182,29 @@ const messages = defineMessages<{
     description:
       'Error in the document chat panel when the user may not chat with the document. {error} is the reason the server gave, in English.',
   },
+  noStreamingCredentials: {
+    id: 'documents.chat.noStreamingCredentials',
+    defaultMessage: 'No AWS credentials available for streaming.',
+    description:
+      "Error in the document chat panel when a message could not be sent because the browser's session has no AWS credentials to stream the answer with.",
+  },
+  replyTimedOut: {
+    id: 'documents.chat.replyTimedOut',
+    defaultMessage: 'Timed out waiting for the response. The request may still be processing — reopen the document to see the answer.',
+    description:
+      'Error in the document chat panel when the answer did not arrive in time; the answer may still come, and reopening the document shows it.',
+  },
 });
+
+/** An error the panel raises itself: its `message` is the English, and the panel words it in the UI's language where it shows it. */
+class PanelRaisedError extends Error {
+  readonly descriptor: TypedMessageDescriptor<NoMessageValues>;
+
+  constructor(descriptor: TypedMessageDescriptor<NoMessageValues>) {
+    super(String(descriptor.defaultMessage));
+    this.descriptor = descriptor;
+  }
+}
 
 /**
  * Generate a RFC-4122 v4 UUID. Uses the browser's crypto API when available
@@ -568,7 +592,7 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
         // stream ends (final/error already applied via handleUpdate).
         const creds = currentCredentials as StreamCredentials | undefined;
         if (!creds?.accessKeyId) {
-          throw new Error('No AWS credentials available for streaming.');
+          throw new PanelRaisedError(messages.noStreamingCredentials);
         }
         await streamChat({
           path: '/chat/document',
@@ -621,9 +645,7 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
             modelId: lambdaHook ? LAMBDA_HOOK_MODEL : effectiveModelId,
           } as ChatDocumentUpdate);
         } else {
-          throw new Error(
-            'Timed out waiting for the response. The request may still be processing — reopen the document to see the answer.',
-          );
+          throw new PanelRaisedError(messages.replyTimedOut);
         }
       } else {
         await client.graphql({
@@ -644,7 +666,9 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
       // Extract a useful error message.
       const gqlErr = err as { errors?: { message: string; errorType?: string }[]; message?: string };
       let errorMessage: PanelError = { message: messages.sendFailed };
-      if (gqlErr.errors && gqlErr.errors.length > 0) {
+      if (err instanceof PanelRaisedError) {
+        errorMessage = { message: err.descriptor };
+      } else if (gqlErr.errors && gqlErr.errors.length > 0) {
         const firstError = gqlErr.errors[0];
         if (firstError.errorType === 'Unauthorized') {
           // String(): an error without a message read "undefined" here before; ICU would print nothing.

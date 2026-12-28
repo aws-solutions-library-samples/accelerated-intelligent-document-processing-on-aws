@@ -307,6 +307,14 @@
     "defaultMessage": "Failed to load chat session. Please try again.",
     "description": "Error above the Agent Chat messages when a previous conversation could not be loaded."
   },
+  "agentChat.session.noStreamingCredentials": {
+    "defaultMessage": "No AWS credentials available for streaming.",
+    "description": "Error above the Agent Chat messages when a message could not be sent because the browser's session has no AWS credentials to stream the answer with."
+  },
+  "agentChat.session.replyTimedOut": {
+    "defaultMessage": "Timed out waiting for the assistant response. The request may still be processing — try reloading the chat session.",
+    "description": "Error above the Agent Chat messages when the answer did not arrive in time; it may still come, and reloading the conversation shows it."
+  },
   "agentChat.session.sendFailed": {
     "defaultMessage": "Failed to send message. Please try again.",
     "description": "Error above the Agent Chat messages when a message could not be sent and the server gave no reason."
@@ -1279,6 +1287,10 @@
     "defaultMessage": "Choose start date, selected date is {selectedDate}",
     "description": "Screen-reader label of the calendar button of the start date field. {selectedDate} is the selected date as the date picker reads it."
   },
+  "common.dateRangeFields.dateFormat": {
+    "defaultMessage": "YYYY/MM/DD",
+    "description": "Format hint under the start and end date fields, and their placeholder: year, month and day, in that order, with slashes. The date picker reads this order in every language."
+  },
   "common.dateRangeFields.endDate": {
     "defaultMessage": "End date",
     "description": "Label of the end date field of a date range."
@@ -1718,6 +1730,10 @@
   "common.propertyFilter.date": {
     "defaultMessage": "Date",
     "description": "Screen-reader label of the date field in the filter editor of a date column."
+  },
+  "common.propertyFilter.datePlaceholder": {
+    "defaultMessage": "YYYY/MM/DD",
+    "description": "Placeholder of a filter's date field: year, month and day, in that order, with slashes. The field reads this order in every language."
   },
   "common.propertyFilter.dismiss": {
     "defaultMessage": "Dismiss",
@@ -9142,6 +9158,14 @@
   "documents.chat.model.placeholder": {
     "defaultMessage": "Select a chat model",
     "description": "Placeholder of the chat model picker."
+  },
+  "documents.chat.noStreamingCredentials": {
+    "defaultMessage": "No AWS credentials available for streaming.",
+    "description": "Error in the document chat panel when a message could not be sent because the browser's session has no AWS credentials to stream the answer with."
+  },
+  "documents.chat.replyTimedOut": {
+    "defaultMessage": "Timed out waiting for the response. The request may still be processing — reopen the document to see the answer.",
+    "description": "Error in the document chat panel when the answer did not arrive in time; the answer may still come, and reopening the document shows it."
   },
   "documents.chat.send": {
     "defaultMessage": "Send",
