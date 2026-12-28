@@ -42,7 +42,7 @@ change history,historique des modifications,Noun phrase.
 chat history,historique de clavardage,Noun phrase.
 checklist,liste de vérification,"Noun; a review queue's list of yes/no items, replaced by its questionnaire."
 circuit breaker,disjoncteur,"Noun; software pattern, kept as the French pattern name."
-claim,prendre en charge,"Verb; a reviewer or Annotator taking a review queue item or a Test Studio document to work on it (Claim: Prendre en charge; Claimed: pris en charge; a claim, the noun: une prise en charge). Never réclamer, nor prendre alone. An insurance claim is une réclamation; an identity provider's claim is une revendication."
+claim,prendre en charge,"Verb; a reviewer or Annotator taking a review item or a Test Studio document to work on it (Claim: Prendre en charge; Claimed: pris en charge; the noun: une prise en charge). Never réclamer, nor prendre alone. An insurance claim is une réclamation; an identity provider's claim is une revendication."
 class,classe,Noun (document or page class); never a verb in this UI.
 classification,classification,Noun.
 classification method,méthode de classification,Noun phrase.
