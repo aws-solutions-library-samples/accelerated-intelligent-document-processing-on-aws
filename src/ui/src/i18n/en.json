@@ -24645,7 +24645,7 @@
   },
   "testStudio.metricInfo.aurocIncludingEmpty": {
     "defaultMessage": "AUROC over every scored field, including fields the extractor returned empty. AUROC above leaves empty predictions out, so a large gap means the confidence scorer ranks missed fields wrongly",
-    "description": "Text of the information icon beside the AUROC_INCLUDING_EMPTY metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+    "description": "Text of the information icon beside the \"AUROC incl. Empty Values\" row in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
   },
   "testStudio.metricInfo.avgAccuracy": {
     "defaultMessage": "Average Accuracy - mean accuracy across all documents in the test run",
@@ -24689,7 +24689,7 @@
   },
   "testStudio.metricInfo.emptyPredictions": {
     "defaultMessage": "Fields the extractor returned no value for, how many of them were wrong (a value was expected), and the AUROC over those fields alone. Below 0.5 means missed fields score higher than correctly empty ones",
-    "description": "Text of the information icon beside the EMPTY_PREDICTIONS metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
+    "description": "Text of the information icon beside the \"Empty Predictions\" row in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written."
   },
   "testStudio.metricInfo.excludedDocs": {
     "defaultMessage": "Documents excluded from scoring because every section was classified into a class with no extractable schema (either no attributes defined in the config, or the class was auto-classified but never configured). These docs are not included in the histogram, the lowest-scores table, or the run-level average — nothing was extracted and nothing was expected to be extracted, so a 0.000 score would misrepresent extraction quality.",

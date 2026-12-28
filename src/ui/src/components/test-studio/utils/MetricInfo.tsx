@@ -50,14 +50,14 @@ const descriptions = defineMessages({
     defaultMessage:
       'AUROC over every scored field, including fields the extractor returned empty. AUROC above leaves empty predictions out, so a large gap means the confidence scorer ranks missed fields wrongly',
     description:
-      'Text of the information icon beside the AUROC_INCLUDING_EMPTY metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written.',
+      'Text of the information icon beside the "AUROC incl. Empty Values" row in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written.',
   },
   emptyPredictions: {
     id: 'testStudio.metricInfo.emptyPredictions',
     defaultMessage:
       'Fields the extractor returned no value for, how many of them were wrong (a value was expected), and the AUROC over those fields alone. Below 0.5 means missed fields score higher than correctly empty ones',
     description:
-      'Text of the information icon beside the EMPTY_PREDICTIONS metric in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written.',
+      'Text of the information icon beside the "Empty Predictions" row in the Test Studio test results and comparison tables. Abbreviations such as TP, FP, AUROC and ECE are kept as written.',
   },
   ece: {
     id: 'testStudio.metricInfo.ece',
@@ -451,8 +451,8 @@ const METRIC_CONFIGS: Record<MetricKey, MetricConfig> = {
   totalSplits: { description: descriptions.totalSplits },
 };
 
-// Backend key to MetricInfo key mappings (exported for use in TestResults and TestComparison)
-export const ACCURACY_METRIC_MAP: Record<string, MetricKey> = {
+// Backend key to MetricInfo key mappings; TestResults and TestComparison use ACCURACY_BREAKDOWN_METRIC_MAP below
+const ACCURACY_METRIC_MAP: Record<string, MetricKey> = {
   accuracy: 'accuracy',
   precision: 'precision',
   recall: 'recall',
