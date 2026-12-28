@@ -4364,7 +4364,7 @@
     "sourceHash": "409e75c09fccad5d"
   },
   "configSchema.chat.modelParams.reasoningEffort.description": {
-    "message": "Effort de raisonnement des modèles capables de raisonner : OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh) et OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Détermine à quel point le modèle raisonne avant de répondre. Cette liste réunit les valeurs de toutes les familles; une valeur que votre modèle n’accepte pas est abandonnée avec un avertissement plutôt qu’envoyée. Un effort plus élevé coûte davantage de jetons de sortie pour un faible gain de précision en extraction (mesuré); un effort moindre est donc généralement préférable. Ignoré par Nova, Sonnet 4.5 et Haiku 4.5 - notez que les deux Haiku diffèrent : Haiku 5.5 accepte l’effort et utilise medium par défaut.",
+    "message": "Effort de raisonnement des modèles capables de raisonner : OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh) et OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Détermine à quel point le modèle raisonne avant de répondre. Cette liste réunit les valeurs de toutes les familles; une valeur que votre modèle n’accepte pas est abandonnée avec un avertissement plutôt qu’envoyée. Un effort plus élevé coûte davantage de jetons de sortie pour un faible gain d’exactitude en extraction (mesuré); un effort moindre est donc généralement préférable. Ignoré par Nova, Sonnet 4.5 et Haiku 4.5 - notez que les deux Haiku diffèrent : Haiku 5.5 accepte l’effort et utilise medium par défaut.",
     "sourceHash": "b46e961f1692ea85"
   },
   "configSchema.chat.modelParams.reasoningEffort.title": {
@@ -6104,7 +6104,7 @@
     "sourceHash": "ffb197997fb8cc8c"
   },
   "configSchema.enableBlueprintOptimization.description": {
-    "message": "Optimiser automatiquement les plans à l’aide des données de vérité terrain pendant la découverte afin d’améliorer la précision de l’extraction (Amazon Bedrock Data Automation seulement)",
+    "message": "Optimiser automatiquement les plans à l’aide des données de vérité terrain pendant la découverte afin d’améliorer l’exactitude de l’extraction (Amazon Bedrock Data Automation seulement)",
     "sourceHash": "ce367827dec65e03"
   },
   "configSchema.enableBlueprintOptimization.label": {
@@ -6112,7 +6112,7 @@
     "sourceHash": "144806a598652e32"
   },
   "configSchema.evaluation.description": {
-    "message": "Compare les résultats d’extraction aux données de vérité terrain de référence pour mesurer la précision.",
+    "message": "Compare les résultats d’extraction aux données de vérité terrain de référence pour mesurer l’exactitude.",
     "sourceHash": "64393212cce66acd"
   },
   "configSchema.evaluation.enabled.description": {
@@ -6124,7 +6124,7 @@
     "sourceHash": "92c1cdfdf4cb9cf6"
   },
   "configSchema.evaluation.llmMethod.description": {
-    "message": "Modèle et invites utilisés pour noter la précision de l’extraction par rapport à la vérité terrain (LLM comme juge).",
+    "message": "Modèle et invites utilisés pour noter l’exactitude de l’extraction par rapport à la vérité terrain (LLM comme juge).",
     "sourceHash": "58e00253c033e1a5"
   },
   "configSchema.evaluation.llmMethod.model.description": {
@@ -6156,7 +6156,7 @@
     "sourceHash": "409e75c09fccad5d"
   },
   "configSchema.evaluation.llmMethod.modelParams.reasoningEffort.description": {
-    "message": "Effort de raisonnement des modèles capables de raisonner : OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh) et OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Détermine à quel point le modèle raisonne avant de répondre. Cette liste réunit les valeurs de toutes les familles; une valeur que votre modèle n’accepte pas est abandonnée avec un avertissement plutôt qu’envoyée. Un effort plus élevé coûte davantage de jetons de sortie pour un faible gain de précision en extraction (mesuré); un effort moindre est donc généralement préférable. Ignoré par Nova, Sonnet 4.5 et Haiku 4.5 - notez que les deux Haiku diffèrent : Haiku 5.5 accepte l’effort et utilise medium par défaut.",
+    "message": "Effort de raisonnement des modèles capables de raisonner : OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh) et OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Détermine à quel point le modèle raisonne avant de répondre. Cette liste réunit les valeurs de toutes les familles; une valeur que votre modèle n’accepte pas est abandonnée avec un avertissement plutôt qu’envoyée. Un effort plus élevé coûte davantage de jetons de sortie pour un faible gain d’exactitude en extraction (mesuré); un effort moindre est donc généralement préférable. Ignoré par Nova, Sonnet 4.5 et Haiku 4.5 - notez que les deux Haiku diffèrent : Haiku 5.5 accepte l’effort et utilise medium par défaut.",
     "sourceHash": "b46e961f1692ea85"
   },
   "configSchema.evaluation.llmMethod.modelParams.reasoningEffort.title": {
@@ -7364,7 +7364,7 @@
     "sourceHash": "a6fa972e87470142"
   },
   "configSchema.ocr.image.preprocessing.description": {
-    "message": "Applique un prétraitement par binarisation adaptative pour améliorer la précision de l’OCR sur les documents à l’éclairage inégal ou à faible contraste. Avertissement : peut légèrement augmenter le temps de traitement.",
+    "message": "Applique un prétraitement par binarisation adaptative pour améliorer l’exactitude de l’OCR sur les documents à l’éclairage inégal ou à faible contraste. Avertissement : peut légèrement augmenter le temps de traitement.",
     "sourceHash": "804162f0e3e1dd13"
   },
   "configSchema.ocr.image.preprocessing.label": {
@@ -7492,7 +7492,7 @@
     "sourceHash": "59ce50803d76c1f7"
   },
   "configSchema.ocr.reasoningEffort.description": {
-    "message": "Effort de raisonnement des modèles capables de raisonner : OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh) et OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Détermine à quel point le modèle raisonne avant de répondre. Cette liste réunit les valeurs de toutes les familles; une valeur que votre modèle n’accepte pas est abandonnée avec un avertissement plutôt qu’envoyée. Un effort plus élevé coûte davantage de jetons de sortie pour un faible gain de précision en extraction (mesuré); un effort moindre est donc généralement préférable. Ignoré par Nova, Sonnet 4.5 et Haiku 4.5 - notez que les deux Haiku diffèrent : Haiku 5.5 accepte l’effort et utilise medium par défaut.",
+    "message": "Effort de raisonnement des modèles capables de raisonner : OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh) et OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Détermine à quel point le modèle raisonne avant de répondre. Cette liste réunit les valeurs de toutes les familles; une valeur que votre modèle n’accepte pas est abandonnée avec un avertissement plutôt qu’envoyée. Un effort plus élevé coûte davantage de jetons de sortie pour un faible gain d’exactitude en extraction (mesuré); un effort moindre est donc généralement préférable. Ignoré par Nova, Sonnet 4.5 et Haiku 4.5 - notez que les deux Haiku diffèrent : Haiku 5.5 accepte l’effort et utilise medium par défaut.",
     "sourceHash": "b46e961f1692ea85"
   },
   "configSchema.ocr.reasoningEffort.title": {
@@ -7988,7 +7988,7 @@
     "sourceHash": "409e75c09fccad5d"
   },
   "configSchema.summarization.modelParams.reasoningEffort.description": {
-    "message": "Effort de raisonnement des modèles capables de raisonner : OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh) et OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Détermine à quel point le modèle raisonne avant de répondre. Cette liste réunit les valeurs de toutes les familles; une valeur que votre modèle n’accepte pas est abandonnée avec un avertissement plutôt qu’envoyée. Un effort plus élevé coûte davantage de jetons de sortie pour un faible gain de précision en extraction (mesuré); un effort moindre est donc généralement préférable. Ignoré par Nova, Sonnet 4.5 et Haiku 4.5 - notez que les deux Haiku diffèrent : Haiku 5.5 accepte l’effort et utilise medium par défaut.",
+    "message": "Effort de raisonnement des modèles capables de raisonner : OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh) et OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Détermine à quel point le modèle raisonne avant de répondre. Cette liste réunit les valeurs de toutes les familles; une valeur que votre modèle n’accepte pas est abandonnée avec un avertissement plutôt qu’envoyée. Un effort plus élevé coûte davantage de jetons de sortie pour un faible gain d’exactitude en extraction (mesuré); un effort moindre est donc généralement préférable. Ignoré par Nova, Sonnet 4.5 et Haiku 4.5 - notez que les deux Haiku diffèrent : Haiku 5.5 accepte l’effort et utilise medium par défaut.",
     "sourceHash": "b46e961f1692ea85"
   },
   "configSchema.summarization.modelParams.reasoningEffort.title": {
@@ -12132,11 +12132,11 @@
     "sourceHash": "f7b19afcde965ea4"
   },
   "documents.evaluationReport.documentNotScored.body": {
-    "message": "Aucune section n’avait de schéma extractible, donc les chiffres de précision n’auraient aucun sens et sont omis.",
+    "message": "Aucune section n’avait de schéma extractible, donc les chiffres d’exactitude n’auraient aucun sens et sont omis.",
     "sourceHash": "b791640448e45f7f"
   },
   "documents.evaluationReport.documentNotScored.bodyWithReason": {
-    "message": "Aucune section n’avait de schéma extractible ({reason}), donc les chiffres de précision seraient dénués de sens et sont omis.",
+    "message": "Aucune section n’avait de schéma extractible ({reason}), donc les chiffres d’exactitude seraient dénués de sens et sont omis.",
     "sourceHash": "549bc1d7b8a356ce"
   },
   "documents.evaluationReport.documentNotScored.header": {
@@ -12336,7 +12336,7 @@
     "sourceHash": "074a8a59ed8dea8b"
   },
   "documents.evaluationReport.help.pageLevel": {
-    "message": "<b>Précision au niveau de la page</b> — la classe prédite de chaque page par rapport à sa classe attendue, sans tenir compte du regroupement des pages.",
+    "message": "<b>Exactitude au niveau de la page</b> — la classe prédite de chaque page par rapport à sa classe attendue, sans tenir compte du regroupement des pages.",
     "sourceHash": "5dc5d5ab04a75130"
   },
   "documents.evaluationReport.help.semantic": {
@@ -12348,11 +12348,11 @@
     "sourceHash": "5c89791cc5c00be3"
   },
   "documents.evaluationReport.help.splitWithOrder": {
-    "message": "<b>Précision du découpage (avec ordre)</b> — la même chose, et l’ordre des pages doit correspondre exactement. La plus stricte des trois.",
+    "message": "<b>Exactitude de fractionnement (avec ordre)</b> — la même chose, et l’ordre des pages doit correspondre exactement. La plus stricte des trois.",
     "sourceHash": "fafb8ead1b4a1f7b"
   },
   "documents.evaluationReport.help.splitWithoutOrder": {
-    "message": "<b>Précision de fractionnement (sans ordre)</b> — une section attendue compte comme correcte lorsqu’une section prédite a le même ensemble de pages et la même classe.",
+    "message": "<b>Exactitude de fractionnement (sans ordre)</b> — une section attendue compte comme correcte lorsqu’une section prédite a le même ensemble de pages et la même classe.",
     "sourceHash": "c4430a3a44d2b678"
   },
   "documents.evaluationReport.help.weighting": {
@@ -12576,7 +12576,7 @@
     "sourceHash": "9f5fa583443f380c"
   },
   "documents.evaluationReport.tile.extraction": {
-    "message": "Précision d’extraction",
+    "message": "Exactitude d’extraction",
     "sourceHash": "e8987e97419870f9"
   },
   "documents.evaluationReport.tile.extractionHint": {
@@ -17676,7 +17676,7 @@
     "sourceHash": "fe4c16a887ab73fc"
   },
   "guidedTour.step.customModels.content": {
-    "message": "Affinez des modèles de classification spécialisés sur vos propres types de documents pour une plus grande précision.",
+    "message": "Affinez des modèles de classification spécialisés sur vos propres types de documents pour une plus grande exactitude.",
     "sourceHash": "57f22dd01c65ac12"
   },
   "guidedTour.step.customModels.title": {
@@ -17732,7 +17732,7 @@
     "sourceHash": "409ad01d381fb62d"
   },
   "guidedTour.step.testExecutions.content": {
-    "message": "Exécutez une configuration par rapport à un jeu de tests et examinez les résultats de précision et de confiance ici.",
+    "message": "Exécutez une configuration par rapport à un jeu de tests et examinez les résultats d’exactitude et de confiance ici.",
     "sourceHash": "5d80a83194e8d764"
   },
   "guidedTour.step.testExecutions.title": {
@@ -17740,7 +17740,7 @@
     "sourceHash": "f3f2d897f021b914"
   },
   "guidedTour.step.testSets.content": {
-    "message": "Gérer les jeux de tests étiquetés pour mesurer la précision de l’extraction.",
+    "message": "Gérez les jeux de tests étiquetés pour mesurer l’exactitude de l’extraction.",
     "sourceHash": "3f4ac03f7fff8843"
   },
   "guidedTour.step.testSets.title": {
@@ -25376,7 +25376,7 @@
     "sourceHash": "7c2d5f9b7158c6fd"
   },
   "testStudio.comparison.omittedDetail.headlineComplete": {
-    "message": "La précision, la confiance moyenne, le score pondéré moyen et le coût total sont complets pour chaque exécution de test.",
+    "message": "L’exactitude, la confiance moyenne, le score pondéré moyen et le coût total sont complets pour chaque exécution de test.",
     "sourceHash": "2e3e4338ba73603c"
   },
   "testStudio.comparison.omittedDetail.leftOut": {
@@ -26372,7 +26372,7 @@
     "sourceHash": "0ddaeae14d5da194"
   },
   "testStudio.results.omittedDetail.body": {
-    "message": "{count, plural, one {L’élément suivant de cette exécution n’est pas affiché, car ses données sont trop volumineuses pour être enregistrées ou renvoyées avec le reste des résultats : {parts}.} other {Les éléments suivants de cette exécution ne sont pas affichés, car leurs données sont trop volumineuses pour être enregistrées ou renvoyées avec le reste des résultats : {parts}.}} Sa précision, sa confiance moyenne, son score pondéré moyen et son coût total sont complets.",
+    "message": "{count, plural, one {L’élément suivant de cette exécution n’est pas affiché, car ses données sont trop volumineuses pour être enregistrées ou renvoyées avec le reste des résultats : {parts}.} other {Les éléments suivants de cette exécution ne sont pas affichés, car leurs données sont trop volumineuses pour être enregistrées ou renvoyées avec le reste des résultats : {parts}.}} Son exactitude, sa confiance moyenne, son score pondéré moyen et son coût total sont complets.",
     "sourceHash": "16edaa34b325fc8e"
   },
   "testStudio.results.omittedDetail.classificationErrors": {
