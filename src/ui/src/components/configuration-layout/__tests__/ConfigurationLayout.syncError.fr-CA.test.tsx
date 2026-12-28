@@ -154,4 +154,31 @@ describe('a refused blueprint sync under fr-CA', () => {
     expect(alert().getElement().textContent).toContain(CODED);
     expect(state.syncBlueprints).toHaveBeenCalledTimes(1);
   });
+
+  it('shows the error of a partly done sync, a coded text, in French', async () => {
+    state.syncBlueprints.mockResolvedValue({
+      data: { syncBlueprints: { success: true, message: 'Synced', error: { type: 'PARTIAL_SYNC_ERROR', message: CODED } } },
+    });
+    await renderAs(['Author']);
+    const menu = actionsMenu();
+    menu.openDropdown();
+    menu.findItemById('sync-to-bda')!.click();
+    await settle();
+    const dialog = createWrapper(document.body)
+      .findAllModals()
+      .find((m) => m.isVisible())!;
+    const buttons = dialog.findFooter()!.findAllButtons();
+    buttons[buttons.length - 1].click();
+    await settle();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+
+    const alert = createWrapper(document.body)
+      .findAllAlerts()
+      .find((a) => (a.getElement().textContent ?? '').includes('project is not linked'))!;
+    const text = alert.getElement().textContent ?? '';
+    expect(text).toContain('⟦');
+    expect(text).not.toContain(CODED);
+  });
 });

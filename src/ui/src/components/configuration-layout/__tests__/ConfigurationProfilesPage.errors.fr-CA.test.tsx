@@ -4,7 +4,8 @@
 /**
  * The Configuration Profiles list under fr-CA: the text of a failed library listing that is not an `Error`
  * (an Amplify `{ errors }` rejection) is read through PR 1's helpers, so a coded text reads in French
- * and the line never shows "undefined"; the warnings a created profile's save returned are worded the same way.
+ * and the line never shows "undefined"; the warnings a created profile's save returned, and the error of a
+ * blueprint sync run before an activation, are worded the same way.
  */
 
 import { act } from '@testing-library/react';
@@ -128,5 +129,40 @@ describe('the Configuration Profiles list under fr-CA', () => {
       expect(state.setSuccessMessage.mock.calls.at(-1)?.[0]).toContain('⟦');
     });
     expect(state.setSuccessMessage.mock.calls.at(-1)?.[0]).toContain('⟦BAD_ARGUMENT: ⟧the rule is empty. B.');
+  });
+
+  it.each([
+    [
+      'a refused sync with a coded text',
+      { success: false, error: { message: 'BAD_ARGUMENT: the project is not linked' } },
+      '⟦BAD_ARGUMENT: ⟧the project is not linked',
+    ],
+    [
+      'a partly done sync with a coded text',
+      { success: true, error: { type: 'PARTIAL_SYNC_ERROR', message: 'BAD_ARGUMENT: one class' } },
+      '⟦BAD_ARGUMENT: ⟧one class',
+    ],
+  ])('shows %s in French before the activation', async (_name, answer, expected) => {
+    state.fetchVersion.mockResolvedValue({ schema: {}, default: JSON.stringify({ use_aws_blueprints: true }), custom: '' });
+    state.graphql.mockResolvedValue({ data: { syncBlueprints: answer } });
+    renderPage();
+    await act(async () => {
+      await state.table.onActivateVersion('bda-profile');
+    });
+    await flush();
+    const modal = createWrapper(document.body)
+      .findAllModals()
+      .find((m) => m.isVisible())!;
+    const buttons = modal.findFooter()!.findAllButtons();
+    await act(async () => {
+      buttons[buttons.length - 1].click();
+    });
+    await flush();
+    await flush();
+
+    const alerts = createWrapper(document.body)
+      .findAllAlerts()
+      .map((a) => a.getElement().textContent ?? '');
+    expect(alerts.some((t) => t.includes(expected))).toBe(true);
   });
 });

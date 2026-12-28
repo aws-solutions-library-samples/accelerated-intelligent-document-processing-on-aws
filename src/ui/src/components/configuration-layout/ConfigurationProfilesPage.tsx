@@ -676,9 +676,11 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
     try {
       const response = await requestBdaSync({ versionName, direction: 'idp_to_bda', syncMode: 'replace' });
       if (!response?.success) {
-        setSyncError(String(response?.error?.message || response?.message || intl.formatMessage(messages.syncFailedGeneric)));
+        setSyncError(
+          describeServerText(String(response?.error?.message || response?.message || intl.formatMessage(messages.syncFailedGeneric)), intl),
+        );
       } else if (response.error?.type === 'PARTIAL_SYNC_ERROR') {
-        setSyncError(response.error.message ?? null);
+        setSyncError(response.error.message ? describeServerText(response.error.message, intl) : null);
       }
     } catch (err) {
       logger.error('Sync error:', err);
