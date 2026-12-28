@@ -2038,6 +2038,23 @@ fields the section **displays**, which is not always the number the assessment
 recorded data for: a field with no entry still has a row, still carries a control,
 and still counts.
 
+When some fields have no box, a second line says how many of them still hold a
+value — *"Fields with a value but no bounding box: 1"*, or *"Fields in this
+section with a value …"* while the **Show fields** menu hides some fields, since
+the count is always of the whole section. Most fields without a box are empty,
+which is the first cause above and needs no looking into. A value with no box is
+the case worth asking about, and in a long section it can be one row among
+hundreds, so the count tells you whether there is one to look for before you read
+every row. It counts every value with no box, so a value the assessment
+recorded nothing for counts as well as one that could not be matched to the page,
+except in the two section-wide cases below. Open that field's **Why _field_ has
+no bounding box** control to see which cause applies.
+
+There is no second line when no bounding box was recorded for the section at
+all, or no assessment data was recorded for it: that is a section-wide outcome
+(geometry turned off, or the assessment skipped) rather than values that each
+failed to be placed on the page, and the rows' controls say which.
+
 ### `ocr_only` (default) — OCR grounding via `pageData.json`
 
 In `ocr_only` mode the model is **not** asked for boxes at all. Each field's
