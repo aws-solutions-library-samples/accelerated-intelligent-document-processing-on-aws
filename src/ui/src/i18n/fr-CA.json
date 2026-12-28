@@ -4432,7 +4432,7 @@
     "sourceHash": "942087cc2d41e013"
   },
   "configPrefixMappings.layout.shadowed": {
-    "message": "Ne s’applique pas sous <prefixes></prefixes> — une correspondance plus longue l’emporte à cet endroit.",
+    "message": "Ne s’applique pas sous <prefixes></prefixes> — une correspondance plus longue l’emporte là.",
     "sourceHash": "0929cc9f5d00ac6b"
   },
   "configPrefixMappings.layout.test.failed": {
