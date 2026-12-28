@@ -617,12 +617,6 @@ const DateTimeCell = ({ value }: { value: string }): React.JSX.Element => {
   return <>{Number.isNaN(date.getTime()) ? value : formatDateTime(date)}</>;
 };
 
-/**
- * `canWorkReviewQueues` links a queued document's In Review status to its queue item,
- * the same destination as the document page's Review button. `linkConfiguration` links
- * a document's profile to its Configuration page, for a caller who opens that page. Without `intl` the
- * headers and cell labels are the English source text.
- */
 /*
  * Column widths and their headers. A header is Noto Sans Bold at the default 14 px font, and a sortable
  * header cell takes 56 px beside its text: 20 px before it (the cell's and its content's padding) and 36 px
@@ -633,6 +627,12 @@ const DateTimeCell = ({ value }: { value: string }): React.JSX.Element => {
  * confiance » 142.2, « Champs obligatoires manquants » 227.3, « Problèmes de traitement » 174.9, « Statut de
  * la révision » 139.8, « Responsable de la révision » 184.2, « Révision terminée par » 154.0. The other
  * headers fit at their width in both languages.
+ */
+/**
+ * `canWorkReviewQueues` links a queued document's In Review status to its queue item,
+ * the same destination as the document page's Review button. `linkConfiguration` links
+ * a document's profile to its Configuration page, for a caller who opens that page. Without `intl` the
+ * headers and cell labels are the English source text.
  */
 export const COLUMN_DEFINITIONS_MAIN = (
   versions: ConfigVersion[] = [],
