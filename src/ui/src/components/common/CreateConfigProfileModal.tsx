@@ -211,7 +211,11 @@ const CreateConfigProfileModal = ({
 }: CreateConfigProfileModalProps): React.JSX.Element => {
   const intl = useIntl();
   const { versions, getVersionOptions, fetchVersion, saveAsNewVersion } = useConfigurationVersions();
-  const [selectedSource, setSelectedSource] = useState<SelectProps.Option | null>(null);
+  // The source profile's name is kept, not its option: an option's label can be catalog text
+  // ("production (Active)"), which must follow a language switch.
+  const [selectedSourceName, setSelectedSourceName] = useState<string | null>(null);
+  const sourceOptions = getVersionOptions();
+  const selectedSource: SelectProps.Option | null = sourceOptions.find((option) => option.value === selectedSourceName) ?? null;
   const [newVersionName, setNewVersionName] = useState('');
   const [description, setDescription] = useState('');
   const [creating, setCreating] = useState(false);
@@ -232,12 +236,12 @@ const CreateConfigProfileModal = ({
     const preselect = defaultSourceVersion
       ? options.find((o) => o.value === defaultSourceVersion)
       : options.find((o) => versions.find((v) => v.versionName === o.value)?.isActive) || options[0];
-    setSelectedSource(preselect || null);
+    setSelectedSourceName(preselect?.value ?? null);
     // Intentionally scoped to open events (visible / defaultSourceVersion).
   }, [visible, defaultSourceVersion]);
 
   const validate = useCallback((): DialogError | null => {
-    if (!selectedSource) return { message: messages.selectSourceError };
+    if (!selectedSourceName) return { message: messages.selectSourceError };
     const name = newVersionName.trim();
     if (!name) return { message: messages.enterNameError };
     if (!/^[a-zA-Z0-9._-]+$/.test(name)) {
@@ -250,7 +254,7 @@ const CreateConfigProfileModal = ({
     }
     if (scopeError) return scopeError;
     return null;
-  }, [selectedSource, newVersionName, versions, scopeError]);
+  }, [selectedSourceName, newVersionName, versions, scopeError]);
 
   const handleCreate = async () => {
     const validationError = validate();
@@ -263,7 +267,7 @@ const CreateConfigProfileModal = ({
     try {
       // Fetch the source profile's full config (Default + Custom) and deep-merge
       // so the new profile inherits the source's classes and settings.
-      const { default: def, custom } = await fetchVersion(selectedSource!.value!);
+      const { default: def, custom } = await fetchVersion(selectedSourceName!);
       const defaultConfig = (typeof def === 'string' ? JSON.parse(def || '{}') : def || {}) as Record<string, unknown>;
       const customConfig = (typeof custom === 'string' ? JSON.parse(custom || '{}') : custom || {}) as Record<string, unknown>;
       const fullConfig = deepMerge(defaultConfig, customConfig);
@@ -272,10 +276,10 @@ const CreateConfigProfileModal = ({
       // `copyOf` names the source, so routing rules copied from it unchanged
       // are saved with a warning where the save checks would refuse them (#2365).
       const result = await saveAsNewVersion(
-        { ...fullConfig, copyOf: selectedSource!.value },
+        { ...fullConfig, copyOf: selectedSourceName },
         name,
         // Worded once, now, in the language of the person creating the profile, and stored as written.
-        description.trim() || intl.formatMessage(messages.copiedFrom, { name: String(selectedSource!.value) }),
+        description.trim() || intl.formatMessage(messages.copiedFrom, { name: selectedSourceName! }),
       );
       if (!result.success) {
         console.error('Error creating configuration profile:', result.error);
@@ -326,8 +330,8 @@ const CreateConfigProfileModal = ({
         <FormField label={intl.formatMessage(messages.sourceLabel)} description={intl.formatMessage(messages.sourceDescription)}>
           <Select
             selectedOption={selectedSource}
-            onChange={({ detail }) => setSelectedSource(detail.selectedOption)}
-            options={getVersionOptions()}
+            onChange={({ detail }) => setSelectedSourceName(detail.selectedOption.value ?? null)}
+            options={sourceOptions}
             placeholder={intl.formatMessage(messages.sourcePlaceholder)}
             filteringType="auto"
             empty={intl.formatMessage(messages.sourceEmpty)}

@@ -765,7 +765,12 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
   const [discoveryJobs, setDiscoveryJobs] = useState<DiscoveryJob[]>([]);
   const [isLoadingJobs, setIsLoadingJobs] = useState(false);
   const [isValidatingJson, setIsValidatingJson] = useState(false);
-  const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
+  // The chosen profile's name is kept, not its option: an option's label can be catalog text
+  // ("production (Active)"), which must follow a language switch.
+  const [selectedVersionName, setSelectedVersionName] = useState<string | null>(null);
+  const selectedVersion: SelectProps.Option | null = selectedVersionName
+    ? (profileOptions.find((option) => option.value === selectedVersionName) ?? { label: selectedVersionName, value: selectedVersionName })
+    : null;
   // Save mode: 'augment' (default) adds to the profile's existing schema;
   // 'replace' clears it first so discovery rebuilds the schema from scratch.
   const [saveMode, setSaveMode] = useState<'augment' | 'replace'>('augment');
@@ -810,26 +815,26 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
     // The default is chosen once the role is known, so an Admin is not given a
     // non-Admin's default while their role loads.
     if (!roleKnown) return;
-    if (!isAdmin && selectedVersion && !profileOptions.some((option) => option.value === selectedVersion.value)) {
-      setSelectedVersion(null);
+    if (!isAdmin && selectedVersionName && !profileOptions.some((option) => option.value === selectedVersionName)) {
+      setSelectedVersionName(null);
       return;
     }
-    if (versions.length > 0 && !selectedVersion) {
+    if (versions.length > 0 && !selectedVersionName) {
       const versionOptions = profileOptions;
       const activeVersion = versions.find((version) => version.isActive);
       if (activeVersion) {
         const activeVersionOption = versionOptions.find((option) => option.value === activeVersion.versionName);
         if (activeVersionOption) {
-          setSelectedVersion(activeVersionOption);
+          setSelectedVersionName(activeVersionOption.value ?? null);
           return;
         }
       }
       // Fallback: select first available (scoped) version
       if (versionOptions.length > 0) {
-        setSelectedVersion(versionOptions[0]);
+        setSelectedVersionName(versionOptions[0].value ?? null);
       }
     }
-  }, [versions, selectedVersion, profileOptions, isAdmin, roleKnown]);
+  }, [versions, selectedVersionName, profileOptions, isAdmin, roleKnown]);
 
   // Debounced status update to prevent rapid DOM changes
   const debouncedSetUploadStatus = useCallback((statusArray: UploadStatusItem[]) => {
@@ -1488,7 +1493,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
             <SpaceBetween size="xs" direction="horizontal" alignItems="end">
               <Select
                 selectedOption={selectedVersion}
-                onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
+                onChange={({ detail }) => setSelectedVersionName(detail.selectedOption.value ?? null)}
                 options={profileOptions}
                 placeholder={
                   noWritableProfile
@@ -1891,7 +1896,7 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
         onCreated={async (versionName) => {
           setShowCreateVersionModal(false);
           await fetchVersions();
-          setSelectedVersion({ label: versionName, value: versionName });
+          setSelectedVersionName(versionName);
         }}
       />
     </SpaceBetween>

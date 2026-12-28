@@ -35,18 +35,26 @@ vi.mock('../../../graphql/generated', () => ({
 }));
 vi.mock('../../../contexts/settings', () => ({ default: () => settingsState }));
 
-const { versionsHook } = vi.hoisted(() => {
-  const versions = [
+const { versions } = vi.hoisted(() => ({
+  versions: [
     { versionName: 'default', isActive: false, adminOnlyWrite: true },
     { versionName: 'production', isActive: true, adminOnlyWrite: false },
     { versionName: 'staging', isActive: false, adminOnlyWrite: false },
-  ];
-  const options = versions.map((v) => ({ value: v.versionName, label: v.versionName }));
-  const getVersionOptions = () => options;
-  const fetchVersions = () => undefined;
-  return { versionsHook: () => ({ versions, loading: false, getVersionOptions, fetchVersions }) };
+  ],
+}));
+// The real hook words the active profile's option label ("production (Active)") from the catalog: here the label is
+// marked under fr-CA, read from the UI's intl each time the options are built, so an option kept in state would keep
+// the old language.
+vi.mock('../../../hooks/use-configuration-versions', async () => {
+  const { useIntl } = await import('react-intl');
+  const useConfigurationVersions = () => {
+    const intl = useIntl();
+    const getVersionOptions = () =>
+      versions.map((v) => ({ value: v.versionName, label: intl.locale === 'fr-CA' ? `⟦${v.versionName}⟧` : v.versionName }));
+    return { versions, loading: false, getVersionOptions, fetchVersions: () => undefined };
+  };
+  return { default: useConfigurationVersions };
 });
-vi.mock('../../../hooks/use-configuration-versions', () => ({ default: versionsHook }));
 vi.mock('../../../hooks/use-user-role', () => ({
   default: () => ({ isAdmin: true, canWrite: true, loading: false, sessionError: false }),
 }));
@@ -242,6 +250,32 @@ describe('DiscoveryPanel under fr-CA', () => {
     act(() => profile.selectOptionByValue('staging'));
     await screen.findByText(/immediately, before discovery runs/);
     expect(textOutsideCatalog(container, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]);
+  });
+
+  it('words the chosen profile in the new language on a language switch, and resets and requests nothing', async () => {
+    const view = renderPanel();
+    await jobsLoaded();
+    const profile = createWrapper(view.container).findSelect()!;
+    const trigger = () => profile.findTrigger().getElement().textContent;
+    // The active profile is chosen by default.
+    await waitFor(() => expect(trigger()).toContain('⟦production⟧'));
+    act(() => profile.openDropdown());
+    act(() => profile.selectOptionByValue('staging'));
+    fireEvent.click(screen.getByLabelText(/Replace existing schema/));
+    await screen.findByText(/immediately, before discovery runs/);
+    expect(trigger()).toContain('⟦staging⟧');
+    const requests = graphql.mock.calls.length;
+
+    view.setLocale('en');
+    await waitFor(() => expect(trigger()).toContain('staging'));
+    expect(trigger()).not.toContain('⟦');
+    // The save mode and the profile are kept: the replace warning still names the profile.
+    await screen.findByText(/Replace mode removes all existing document classes in profile/);
+    expect(view.container.textContent).toContain('staging');
+    expect(graphql.mock.calls.length).toBe(requests);
+
+    view.setLocale('fr-CA');
+    await waitFor(() => expect(trigger()).toContain('⟦staging⟧'));
   });
 
   it('shows catalog text in the table preferences dialog and the time range drop-down', async () => {

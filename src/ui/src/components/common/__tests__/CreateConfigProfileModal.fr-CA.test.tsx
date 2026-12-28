@@ -25,14 +25,22 @@ const PROFILES = [
 ];
 const fetchVersion = vi.fn();
 const saveAsNewVersion = vi.fn();
-vi.mock('../../../hooks/use-configuration-versions', () => ({
-  default: () => ({
-    versions: PROFILES,
-    getVersionOptions: () => PROFILES.map((p) => ({ label: p.versionName, value: p.versionName })),
-    fetchVersion,
-    saveAsNewVersion,
-  }),
-}));
+// The real hook words a profile's option label (" (Active)") from the catalog: here the label is marked under fr-CA,
+// read from the UI's intl each time the options are built, so an option kept in state would keep the old language.
+vi.mock('../../../hooks/use-configuration-versions', async () => {
+  const { useIntl } = await import('react-intl');
+  const useConfigurationVersions = () => {
+    const intl = useIntl();
+    return {
+      versions: PROFILES,
+      getVersionOptions: () =>
+        PROFILES.map((p) => ({ label: intl.locale === 'fr-CA' ? `⟦${p.versionName}⟧` : p.versionName, value: p.versionName })),
+      fetchVersion,
+      saveAsNewVersion,
+    };
+  };
+  return { default: useConfigurationVersions };
+});
 vi.mock('../../../hooks/use-user-role', () => ({
   default: () => ({ isAdmin: true, isAuthor: false, allowedConfigVersions: null, loading: false }),
 }));
@@ -154,6 +162,39 @@ describe('CreateConfigProfileModal across a language switch', () => {
       await screen.findByText('A configuration profile named "lending" already exists. Please choose a different name.'),
     ).toBeInTheDocument();
     expect(saveAsNewVersion).not.toHaveBeenCalled();
+  });
+});
+
+describe('CreateConfigProfileModal source profile across a language switch', () => {
+  it('words the chosen source in the new language, resets nothing, and creates from the profile name, not the label', async () => {
+    saveAsNewVersion.mockResolvedValue({ success: true });
+    const view = renderWithIntl(
+      <CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={vi.fn()} />,
+      FR_CA,
+    );
+    await screen.findByText(/⟦Create New Configuration Profile⟧/);
+    const trigger = () => createWrapper(document.body).findSelect()!.findTrigger().getElement().textContent;
+    expect(trigger()).toContain('⟦lending⟧');
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText(/⟦e\.g\., my-custom-config⟧/), 'lending-copy');
+
+    view.setLocale('en');
+    await waitFor(() => expect(trigger()).toContain('lending'));
+    expect(trigger()).not.toContain('⟦');
+    expect(screen.getByPlaceholderText('e.g., my-custom-config')).toHaveValue('lending-copy');
+    expect(fetchVersion).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Create profile' }));
+    await waitFor(() => expect(saveAsNewVersion).toHaveBeenCalled());
+    expect(fetchVersion).toHaveBeenCalledWith('lending');
+    expect(saveAsNewVersion.mock.calls[0][0]).toMatchObject({ copyOf: 'lending' });
+    expect(saveAsNewVersion.mock.calls[0][2]).toBe('Copied from lending');
+  });
+
+  it('preselects the active profile, or the first, when no source is named', async () => {
+    renderWithIntl(<CreateConfigProfileModal visible onDismiss={vi.fn()} onCreated={vi.fn()} />, FR_CA);
+    await screen.findByText(/⟦Create New Configuration Profile⟧/);
+    expect(createWrapper(document.body).findSelect()!.findTrigger().getElement().textContent).toContain('⟦lending⟧');
   });
 });
 
