@@ -5,8 +5,9 @@
  *
  * Column headers, section headings and the words in the cells stay English on purpose, in every
  * language of the page: the files are read by other tools and people, and the import on this page
- * parses the same headers back. Numbers are plain (no digit grouping), so a file reads the same
- * under every language. Nothing here is a message and nothing here formats for the screen.
+ * parses the same headers back. Numbers are written as en-US, as the page wrote them under English
+ * before it showed other languages, so a file reads the same in every language and browser.
+ * Nothing here is a message and nothing here formats for the screen.
  */
 
 export interface DocumentConfig {
