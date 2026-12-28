@@ -1031,6 +1031,262 @@
     "defaultMessage": "<strong>⚠️ Blueprint mode is not supported.</strong> This configuration profile processes documents with {service} (<code>use_aws_blueprints: true</code>). Capacity planning sizes the Pipeline mode steps (OCR, Classification, Extraction, Assessment, Summarization) only, so its quota requirements do not apply to this profile, and Calculate Capacity Requirements is disabled.",
     "description": "Warning on the Capacity Planning page when the chosen configuration profile is in Blueprint mode. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights. <code> marks a configuration setting, which stays as is. \"Calculate Capacity Requirements\" names a button."
   },
+  "capacityPlanning.documentPicker.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button in the footer of the Select Documents dialog. Closes it without using the selection. Short."
+  },
+  "capacityPlanning.documentPicker.clearFilter": {
+    "defaultMessage": "Clear filter",
+    "description": "Button under \"No matches\" in the Select Documents dialog. Empties the text filter. Short."
+  },
+  "capacityPlanning.documentPicker.column.documentClass": {
+    "defaultMessage": "Document Class",
+    "description": "Column header of the document table in the Select Documents dialog: the document class (type) of the document. Short."
+  },
+  "capacityPlanning.documentPicker.column.documentId": {
+    "defaultMessage": "Document ID",
+    "description": "Column header of the document table in the Select Documents dialog. The identifier of the document (its object key). Short."
+  },
+  "capacityPlanning.documentPicker.column.pages": {
+    "defaultMessage": "Pages",
+    "description": "Column header of the document table in the Select Documents dialog: the average number of pages. Short."
+  },
+  "capacityPlanning.documentPicker.column.status": {
+    "defaultMessage": "Status",
+    "description": "Column header of the document table in the Select Documents dialog: the processing status of the document. Short."
+  },
+  "capacityPlanning.documentPicker.column.submitted": {
+    "defaultMessage": "Submitted Date/Time",
+    "description": "Column header of the document table in the Select Documents dialog: when the document was submitted. Short."
+  },
+  "capacityPlanning.documentPicker.column.tokenUsage": {
+    "defaultMessage": "Token Usage",
+    "description": "Column header of the document table in the Select Documents dialog: tokens the processing steps used. Short."
+  },
+  "capacityPlanning.documentPicker.emptyBody": {
+    "defaultMessage": "No processed documents with metering data available.",
+    "description": "Text under \"No documents found\" in the document table of the Select Documents dialog."
+  },
+  "capacityPlanning.documentPicker.emptyTitle": {
+    "defaultMessage": "No documents found",
+    "description": "Bold line shown in the document table of the Select Documents dialog when there are no documents."
+  },
+  "capacityPlanning.documentPicker.filterAria": {
+    "defaultMessage": "Filter documents",
+    "description": "Accessible name of the text filter above the document table in the Select Documents dialog."
+  },
+  "capacityPlanning.documentPicker.filterPlaceholder": {
+    "defaultMessage": "Find documents",
+    "description": "Placeholder of the text filter above the document table in the Select Documents dialog. Short."
+  },
+  "capacityPlanning.documentPicker.intro": {
+    "defaultMessage": "Select documents to automatically populate token usage values from their metering data. You can select multiple documents - if multiple documents have the same document class, the last selected will be used.",
+    "description": "Explanation at the top of the Select Documents dialog."
+  },
+  "capacityPlanning.documentPicker.loadPeriod": {
+    "defaultMessage": "Load: {period}",
+    "description": "Button in the header of the Select Documents dialog that opens the time-period menu. {period} is the chosen period, such as \"1 day\" or \"2024-01-01 → 2024-01-31\". Short."
+  },
+  "capacityPlanning.documentPicker.loading": {
+    "defaultMessage": "Loading documents",
+    "description": "Text shown in the document table of the Select Documents dialog while documents load."
+  },
+  "capacityPlanning.documentPicker.matchCount": {
+    "defaultMessage": "{count, plural, one {# match} other {# matches}}",
+    "description": "Result count shown beside the text filter in the Select Documents dialog. {count} is the number of documents that match."
+  },
+  "capacityPlanning.documentPicker.multiSectionBadge": {
+    "defaultMessage": "Multi-section",
+    "description": "Badge next to a document class in the Select Documents dialog, for a document made of sections of several document types. Quoted by the explanation above the table."
+  },
+  "capacityPlanning.documentPicker.multiSectionNote": {
+    "defaultMessage": "<strong>Multi-section documents:</strong> Documents with a \"Multi-section\" badge contain multiple document types (e.g., a packet with W2, Paystub, and Bank Statement). When selected, these create one row per document type with token values divided equally as estimates.",
+    "description": "Note under the explanation in the Select Documents dialog. <strong> marks the lead-in. \"Multi-section\" quotes the badge shown in the Document Class column; keep the two the same. W2 is a US tax form."
+  },
+  "capacityPlanning.documentPicker.nextPage": {
+    "defaultMessage": "Next page",
+    "description": "Accessible name of the next-page button of the document table pagination."
+  },
+  "capacityPlanning.documentPicker.noMatchBody": {
+    "defaultMessage": "No documents match the filter criteria.",
+    "description": "Text under \"No matches\" in the document table of the Select Documents dialog."
+  },
+  "capacityPlanning.documentPicker.noMatchTitle": {
+    "defaultMessage": "No matches",
+    "description": "Bold line shown in the document table of the Select Documents dialog when the text filter matches no document."
+  },
+  "capacityPlanning.documentPicker.pageNumber": {
+    "defaultMessage": "Page {pageNumber}",
+    "description": "Accessible name of a page-number button of the document table pagination. {pageNumber} is the page, such as 2."
+  },
+  "capacityPlanning.documentPicker.period.custom": {
+    "defaultMessage": "Custom range...",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog. Opens a dialog to choose a start and an end date."
+  },
+  "capacityPlanning.documentPicker.period.day1": {
+    "defaultMessage": "1 day",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog: the last day. Also the text shown on the menu button when no period matches."
+  },
+  "capacityPlanning.documentPicker.period.days2": {
+    "defaultMessage": "2 days",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog: the last 2 days."
+  },
+  "capacityPlanning.documentPicker.period.days30": {
+    "defaultMessage": "30 days",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog: the last 30 days."
+  },
+  "capacityPlanning.documentPicker.period.hrs2": {
+    "defaultMessage": "2 hrs",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog: documents from the last 2 hours. Short; \"hrs\" is an abbreviation of hours."
+  },
+  "capacityPlanning.documentPicker.period.hrs4": {
+    "defaultMessage": "4 hrs",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog: the last 4 hours. Short; \"hrs\" is an abbreviation of hours."
+  },
+  "capacityPlanning.documentPicker.period.hrs8": {
+    "defaultMessage": "8 hrs",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog: the last 8 hours. Short; \"hrs\" is an abbreviation of hours."
+  },
+  "capacityPlanning.documentPicker.period.week1": {
+    "defaultMessage": "1 week",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog: the last week."
+  },
+  "capacityPlanning.documentPicker.period.weeks2": {
+    "defaultMessage": "2 weeks",
+    "description": "Item of the \"Load\" time-period menu in the Select Documents dialog: the last 2 weeks."
+  },
+  "capacityPlanning.documentPicker.previousPage": {
+    "defaultMessage": "Previous page",
+    "description": "Accessible name of the previous-page button of the document table pagination."
+  },
+  "capacityPlanning.documentPicker.refresh": {
+    "defaultMessage": "Refresh documents",
+    "description": "Accessible name of the icon-only refresh button in the header of the Select Documents dialog."
+  },
+  "capacityPlanning.documentPicker.selectAll": {
+    "defaultMessage": "select all",
+    "description": "Accessible name of the checkbox in the header of the document table that selects every row."
+  },
+  "capacityPlanning.documentPicker.selectRow": {
+    "defaultMessage": "select {documentId}",
+    "description": "Accessible name of the checkbox of one row in the document table. {documentId} is the document identifier, which stays as is."
+  },
+  "capacityPlanning.documentPicker.selectedCounter": {
+    "defaultMessage": "({count, plural, one {# selected} other {# selected}})",
+    "description": "Counter beside the title of the Select Documents dialog while documents are selected. {count} is the number selected, such as 3. English says selected for any count; a translation makes it agree."
+  },
+  "capacityPlanning.documentPicker.selectionGroup": {
+    "defaultMessage": "Document selection",
+    "description": "Accessible name of the group of selection checkboxes of the document table."
+  },
+  "capacityPlanning.documentPicker.title": {
+    "defaultMessage": "Select Documents to Populate Tokens",
+    "description": "Title of the dialog opened by \"Populate tokens from Documents\" on the Capacity Planning page."
+  },
+  "capacityPlanning.documentPicker.tokens.assessment": {
+    "defaultMessage": "<strong>Assessment:</strong> {tokens}",
+    "description": "Cell of the Token Usage column in the Select Documents dialog. {tokens} is a formatted number such as 1,250. <strong> marks the label. Assessment names a processing step."
+  },
+  "capacityPlanning.documentPicker.tokens.classification": {
+    "defaultMessage": "<strong>Classification:</strong> {tokens}",
+    "description": "Cell of the Token Usage column in the Select Documents dialog. {tokens} is a formatted number such as 1,250. <strong> marks the label. Classification names a processing step."
+  },
+  "capacityPlanning.documentPicker.tokens.extraction": {
+    "defaultMessage": "<strong>Extraction:</strong> {tokens}",
+    "description": "Cell of the Token Usage column in the Select Documents dialog. {tokens} is a formatted number such as 1,250. <strong> marks the label. Extraction names a processing step."
+  },
+  "capacityPlanning.documentPicker.tokens.ocr": {
+    "defaultMessage": "<strong>OCR:</strong> {tokens}",
+    "description": "Cell of the Token Usage column in the Select Documents dialog. {tokens} is a formatted number such as 1,250. <strong> marks the label. OCR names the text-recognition step."
+  },
+  "capacityPlanning.documentPicker.tokens.summarization": {
+    "defaultMessage": "<strong>Summarization:</strong> {tokens}",
+    "description": "Cell of the Token Usage column in the Select Documents dialog. {tokens} is a formatted number such as 1,250. <strong> marks the label. Summarization names a processing step."
+  },
+  "capacityPlanning.documentPicker.totalCounter": {
+    "defaultMessage": "({count})",
+    "description": "Counter beside the title of the Select Documents dialog while no document is selected. {count} is the number of documents listed."
+  },
+  "capacityPlanning.documentPicker.useSelectedFooter": {
+    "defaultMessage": "Use Selected Documents ({count})",
+    "description": "Primary button in the footer of the Select Documents dialog. Uses the selected documents. {count} is the number selected. Short."
+  },
+  "capacityPlanning.documentPicker.useSelectedHeader": {
+    "defaultMessage": "Use Selected ({count})",
+    "description": "Button in the header of the Select Documents dialog. Uses the selected documents. {count} is the number selected. Short."
+  },
+  "capacityPlanning.documentTypes.addType": {
+    "defaultMessage": "+ Add Document Type",
+    "description": "Button under the token table. Adds an empty row. Keep the leading plus sign. Short."
+  },
+  "capacityPlanning.documentTypes.assessmentPlaceholder": {
+    "defaultMessage": "Assessment tokens",
+    "description": "Placeholder of the assessment tokens input of the token table. Short."
+  },
+  "capacityPlanning.documentTypes.classificationPlaceholder": {
+    "defaultMessage": "Classification tokens",
+    "description": "Placeholder of the classification tokens input of the token table. Short."
+  },
+  "capacityPlanning.documentTypes.colAvgPages": {
+    "defaultMessage": "<line>Avg Pages/</line><line>Doc</line>",
+    "description": "Column header of the token table: average pages per document, on two lines. Each <line> is one line; keep both tags. Short."
+  },
+  "capacityPlanning.documentTypes.colDocumentType": {
+    "defaultMessage": "<line>Document</line><line>Type</line>",
+    "description": "Column header of the token table, written on two lines. Each <line> is one line; keep both tags. Short."
+  },
+  "capacityPlanning.documentTypes.empty": {
+    "defaultMessage": "No document configurations",
+    "description": "Text shown in the token table when it has no row."
+  },
+  "capacityPlanning.documentTypes.exportCsv": {
+    "defaultMessage": "Export CSV",
+    "description": "Button under the token table. Downloads the table as a CSV file. Short."
+  },
+  "capacityPlanning.documentTypes.extractionPlaceholder": {
+    "defaultMessage": "Extraction tokens",
+    "description": "Placeholder of the extraction tokens input of the token table. Short."
+  },
+  "capacityPlanning.documentTypes.heading": {
+    "defaultMessage": "Expected Token Usage by Document Type",
+    "description": "Heading of the first section of the Capacity Planning page. Other messages name this section as \"Expected Token Usage\"."
+  },
+  "capacityPlanning.documentTypes.importCsv": {
+    "defaultMessage": "Import CSV",
+    "description": "Button under the token table. Fills the table from a CSV file the user picks. Short."
+  },
+  "capacityPlanning.documentTypes.info": {
+    "defaultMessage": "<strong>Token Usage Configuration:</strong> Enter the expected number of tokens per document type for each processing step. These values represent the tokens used for OCR (when using Bedrock), classification, extraction, assessment, and summarization. You can manually enter expected values, or use the \"Populate tokens from Documents\" button below to auto-fill from actual processed documents.",
+    "description": "Information banner under the section heading. \"Populate tokens from Documents\" quotes a button of the same page; keep the two the same. OCR and Bedrock stay as is."
+  },
+  "capacityPlanning.documentTypes.modelLine": {
+    "defaultMessage": "Model: {model}",
+    "description": "Small line under a step name in a column header of the token table. {model} is the model identifier of that step, or \"Not configured\". The identifier stays as is."
+  },
+  "capacityPlanning.documentTypes.ocrPlaceholder": {
+    "defaultMessage": "OCR tokens",
+    "description": "Placeholder of the OCR tokens input of the token table. OCR stays as is. Short."
+  },
+  "capacityPlanning.documentTypes.pagesPlaceholder": {
+    "defaultMessage": "Pages",
+    "description": "Placeholder of the average pages input of the token table. Short."
+  },
+  "capacityPlanning.documentTypes.populate": {
+    "defaultMessage": "Populate tokens from Documents",
+    "description": "Button under the token table. Opens a dialog to choose processed documents whose token use fills the table. Quoted by the information banner above."
+  },
+  "capacityPlanning.documentTypes.removeRow": {
+    "defaultMessage": "Remove document configuration",
+    "description": "Accessible name of the icon button that removes a row of the token table."
+  },
+  "capacityPlanning.documentTypes.selectType": {
+    "defaultMessage": "Select document type",
+    "description": "Placeholder of a document type drop-down on the Capacity Planning page."
+  },
+  "capacityPlanning.documentTypes.summarizationPlaceholder": {
+    "defaultMessage": "Summarization tokens",
+    "description": "Placeholder of the summarization tokens input of the token table. Short."
+  },
   "capacityPlanning.escalationRate.description": {
     "defaultMessage": "Share of documents assumed to fail validation and be re-extracted with the escalation model. Used only until enough processed documents are available to measure the rate from metering. The results say which rate was used.",
     "description": "Help text under the escalation rate field on the capacity planning page."
@@ -1043,6 +1299,634 @@
     "defaultMessage": "Default: 15",
     "description": "Placeholder of the empty escalation rate field. 15 is the percentage the planner uses when the field is left empty."
   },
+  "capacityPlanning.exportImport.filenamePrompt": {
+    "defaultMessage": "Enter filename for export:",
+    "description": "Text of a native prompt that asks for the name of the file to download. Used by both export buttons of the Capacity Planning page."
+  },
+  "capacityPlanning.exportImport.importedConfigs": {
+    "defaultMessage": "Imported {count, plural, one {# document configuration} other {# document configurations}}",
+    "description": "Text of a native alert after importing the token table from CSV. {count} is the number of rows imported."
+  },
+  "capacityPlanning.exportImport.importedSlots": {
+    "defaultMessage": "Imported {count, plural, one {# schedule entry} other {# schedule entries}}",
+    "description": "Text of a native alert after importing the processing schedule from CSV. {count} is the number of entries imported."
+  },
+  "capacityPlanning.exportImport.ocrColumnMissing": {
+    "defaultMessage": "Error: OCR tokens column is missing from CSV file.{br}{br}When Bedrock OCR is configured, your CSV must include an \"OCR\" column.{br}Expected columns: Document Type, Average Pages, OCR Tokens, Classification Tokens, ...{br}{br}Please add the OCR tokens column to your CSV file.",
+    "description": "Text of a native alert. {br} is a line break; keep each one. The column names in the \"Expected columns\" line are the English headers the import reads and must stay English; \"OCR\" is a column name and stays as is."
+  },
+  "capacityPlanning.exportImport.ocrTokensRequired": {
+    "defaultMessage": "Error: OCR tokens are required in CSV when Bedrock OCR is configured.{br}{br}Please ensure all rows have valid numeric OCR token values in the third column of your CSV file.{br}{br}Example CSV format:{br}Document Type,Avg Pages,OCR Tokens,Classification Tokens,...{br}Invoice,2,1500,800,...",
+    "description": "Text of a native alert. {br} is a line break; keep each one. The two lines after \"Example CSV format:\" are a sample file and stay English."
+  },
+  "capacityPlanning.exportImport.parseError": {
+    "defaultMessage": "Error parsing CSV file. Please check format.",
+    "description": "Text of a native alert when a CSV file of the token table could not be read."
+  },
+  "capacityPlanning.exportImport.quotasSufficient": {
+    "defaultMessage": "All quotas are currently sufficient for your capacity requirements.",
+    "description": "Text of a native alert when \"Request Quota Increases\" is chosen and no quota needs an increase."
+  },
+  "capacityPlanning.exportImport.scheduleParseError": {
+    "defaultMessage": "Error parsing CSV file. Please check format. Expected format: Hour,Document Type,Docs Per Hour",
+    "description": "Text of a native alert when a schedule CSV file could not be read. Keeps the line break. The header after \"Expected format:\" is the English header the import reads and stays English."
+  },
+  "capacityPlanning.exportImport.tooFewRows": {
+    "defaultMessage": "Error: CSV file must have at least a header row and one data row.",
+    "description": "Text of a native alert shown when an imported CSV file has fewer than two lines. Used for both CSV imports of the Capacity Planning page."
+  },
+  "capacityPlanning.latency.allSufficient": {
+    "defaultMessage": "All model quotas sufficient",
+    "description": "Small line under the Within Quota status."
+  },
+  "capacityPlanning.latency.barTotal": {
+    "defaultMessage": "{seconds}s {mark}",
+    "description": "Total at the end of a bar. {seconds} is seconds with one decimal; {mark} is a check or cross emoji that says whether the SLA is met."
+  },
+  "capacityPlanning.latency.baseTime": {
+    "defaultMessage": "Base Processing Time",
+    "description": "Label of a summary column under the chart. Short."
+  },
+  "capacityPlanning.latency.d50": {
+    "defaultMessage": "50% of documents complete within",
+    "description": "Description beside the P50 bar. The time follows in the bar."
+  },
+  "capacityPlanning.latency.d75": {
+    "defaultMessage": "75% of documents complete within",
+    "description": "Description beside the P75 bar."
+  },
+  "capacityPlanning.latency.d90": {
+    "defaultMessage": "90% of documents complete within",
+    "description": "Description beside the P90 bar."
+  },
+  "capacityPlanning.latency.d95": {
+    "defaultMessage": "95% of documents complete within",
+    "description": "Description beside the P95 bar."
+  },
+  "capacityPlanning.latency.d99": {
+    "defaultMessage": "99% of documents complete within",
+    "description": "Description beside the P99 bar."
+  },
+  "capacityPlanning.latency.expected": {
+    "defaultMessage": "<strong>Expected Processing Times:</strong> Based on actual processing metrics from your processed documents",
+    "description": "Lead line of the latency section."
+  },
+  "capacityPlanning.latency.heading": {
+    "defaultMessage": "Processing Latency Distribution",
+    "description": "Heading of the latency section. Quoted by other messages of the page."
+  },
+  "capacityPlanning.latency.legendProcessing": {
+    "defaultMessage": "Processing",
+    "description": "Legend entry of the latency chart. Short."
+  },
+  "capacityPlanning.latency.legendQueue": {
+    "defaultMessage": "Queue Delay",
+    "description": "Legend entry of the latency chart. Short."
+  },
+  "capacityPlanning.latency.legendSla": {
+    "defaultMessage": "SLA Target ({value})",
+    "description": "Legend entry of the latency chart. {value} is the maximum latency as the service wrote it, such as 60.0s. SLA stays as is."
+  },
+  "capacityPlanning.latency.measuredFrom": {
+    "defaultMessage": "Measured from {source, select, documentTimestamps {document timestamps} other {Lambda durations}}",
+    "description": "Small line under the base processing time. The source is document timestamps or Lambda durations; Lambda is an AWS product name."
+  },
+  "capacityPlanning.latency.overload": {
+    "defaultMessage": "<strong>🚨 Quota Overload Detected:</strong> Scheduled demand exceeds available quota capacity. This will cause indefinite queue growth if sustained.",
+    "description": "Error banner, first paragraph."
+  },
+  "capacityPlanning.latency.overloadAction": {
+    "defaultMessage": "<strong>Action Required:</strong> Review the \"Total Quota Requirements by Model\" table below and request quota increases for models showing \"✗ Insufficient\" status.",
+    "description": "Error banner, third paragraph. The two quoted texts are a table heading and a badge of the same page; keep them the same as those."
+  },
+  "capacityPlanning.latency.overloadNote": {
+    "defaultMessage": "<strong>Queue Delay Note:</strong> The queue delays shown above are historical (from actual processed documents). If overload persists, future queue delays will grow continuously until quotas are increased or demand is reduced.",
+    "description": "Error banner, second paragraph."
+  },
+  "capacityPlanning.latency.p50": {
+    "defaultMessage": "P50 (Median)",
+    "description": "Name of a percentile bar of the latency chart. P50 stays as is. Short."
+  },
+  "capacityPlanning.latency.p75": {
+    "defaultMessage": "P75",
+    "description": "Name of a percentile bar of the latency chart. Short."
+  },
+  "capacityPlanning.latency.p90": {
+    "defaultMessage": "P90",
+    "description": "Name of a percentile bar of the latency chart. Short."
+  },
+  "capacityPlanning.latency.p95": {
+    "defaultMessage": "P95",
+    "description": "Name of a percentile bar of the latency chart. Short."
+  },
+  "capacityPlanning.latency.p99": {
+    "defaultMessage": "P99 (Worst Case)",
+    "description": "Name of a percentile bar of the latency chart. P99 stays as is. Short."
+  },
+  "capacityPlanning.latency.perfWarning": {
+    "defaultMessage": "<strong>⚠️ Performance Warning:</strong> Your P99 latency exceeds the configured SLA target. Consider increasing Bedrock quotas or reducing document volume during peak hours.",
+    "description": "Warning banner. P99 and SLA stay as is; Bedrock is an AWS product name."
+  },
+  "capacityPlanning.latency.processingTip": {
+    "defaultMessage": "Processing: {seconds}s",
+    "description": "Tooltip of the processing part of a bar. {seconds} is a number of seconds with one decimal; s is the unit."
+  },
+  "capacityPlanning.latency.queueDelay": {
+    "defaultMessage": "Queue Delay",
+    "description": "Label of a summary column under the chart. Short."
+  },
+  "capacityPlanning.latency.queueNone": {
+    "defaultMessage": "No queue delay measured (QueuedTime/WorkflowStartTime timestamps needed)",
+    "description": "Small line under the queue delay when it is zero. QueuedTime and WorkflowStartTime are field names and stay as is."
+  },
+  "capacityPlanning.latency.queueTip": {
+    "defaultMessage": "Queue: {seconds}s",
+    "description": "Tooltip of the queue part of a bar. {seconds} is a number of seconds with one decimal; s is the unit."
+  },
+  "capacityPlanning.latency.queueWaiting": {
+    "defaultMessage": "Time waiting in queue before processing",
+    "description": "Small line under the queue delay when it is above zero."
+  },
+  "capacityPlanning.latency.quotaExceeded": {
+    "defaultMessage": "⚠️ Quota Exceeded",
+    "description": "Status text when a model quota is lower than the plan needs. Keep the leading emoji."
+  },
+  "capacityPlanning.latency.quotaStatus": {
+    "defaultMessage": "Quota Status",
+    "description": "Label of a summary column under the chart. Short."
+  },
+  "capacityPlanning.latency.range12h": {
+    "defaultMessage": "Last 12 hours",
+    "description": "Option of the time range drop-down of the latency section."
+  },
+  "capacityPlanning.latency.range24h": {
+    "defaultMessage": "Last 24 hours",
+    "description": "Option of the time range drop-down of the latency section. The default."
+  },
+  "capacityPlanning.latency.range2d": {
+    "defaultMessage": "Last 2 days",
+    "description": "Option of the time range drop-down of the latency section."
+  },
+  "capacityPlanning.latency.range30d": {
+    "defaultMessage": "Last 30 days",
+    "description": "Option of the time range drop-down of the latency section."
+  },
+  "capacityPlanning.latency.range4h": {
+    "defaultMessage": "Last 4 hours",
+    "description": "Option of the time range drop-down of the latency section."
+  },
+  "capacityPlanning.latency.range7d": {
+    "defaultMessage": "Last 7 days",
+    "description": "Option of the time range drop-down of the latency section."
+  },
+  "capacityPlanning.latency.rangeAll": {
+    "defaultMessage": "All time",
+    "description": "Option of the time range drop-down of the latency section."
+  },
+  "capacityPlanning.latency.requestAbove": {
+    "defaultMessage": "Request quota increases above",
+    "description": "Small line under the Quota Exceeded status."
+  },
+  "capacityPlanning.latency.seconds": {
+    "defaultMessage": "{seconds}s",
+    "description": "A number of seconds. {seconds} is a number with two decimals; s is the unit."
+  },
+  "capacityPlanning.latency.slaHint": {
+    "defaultMessage": "Maximum acceptable processing time",
+    "description": "Small line under the SLA Target."
+  },
+  "capacityPlanning.latency.slaTarget": {
+    "defaultMessage": "SLA Target",
+    "description": "Label of a summary column under the chart. SLA stays as is. Short."
+  },
+  "capacityPlanning.latency.slaTip": {
+    "defaultMessage": "SLA Target: {seconds}s",
+    "description": "Tooltip of the marker line. {seconds} is the maximum latency in seconds; SLA stays as is."
+  },
+  "capacityPlanning.latency.withinQuota": {
+    "defaultMessage": "✅ Within Quota",
+    "description": "Status text when the quotas cover the plan. Keep the leading emoji."
+  },
+  "capacityPlanning.layout.active": {
+    "defaultMessage": "Active",
+    "description": "Badge next to the profile name in the banner, shown when the chosen profile is the active one. Short."
+  },
+  "capacityPlanning.layout.beta": {
+    "defaultMessage": "Beta",
+    "description": "Badge next to the page heading. Short."
+  },
+  "capacityPlanning.layout.betaFeature": {
+    "defaultMessage": "<strong>🚀 Beta Feature:</strong> Capacity Planning is currently in beta. We're actively improving this feature based on user feedback.",
+    "description": "First paragraph of the information banner about the beta status of the Capacity Planning page. <strong> marks the lead-in."
+  },
+  "capacityPlanning.layout.betaHelp": {
+    "defaultMessage": "<strong>Help us improve:</strong> Share your feedback, report issues, or request enhancements on <link>GitHub Issues</link>. We appreciate your input!",
+    "description": "Second paragraph of the beta banner. <link> is a link to the project's issue list on GitHub; \"GitHub Issues\" is a product name and stays as is."
+  },
+  "capacityPlanning.layout.exportPlan": {
+    "defaultMessage": "Export Capacity Plan",
+    "description": "Button in the header of the Capacity Planning page. Downloads a CSV file with the whole plan. Short."
+  },
+  "capacityPlanning.layout.noClassificationModel": {
+    "defaultMessage": "<strong>⚠️ No classification model configured.</strong> Configure models in <strong>View/Edit Configuration</strong> for accurate calculations.",
+    "description": "Warning banner shown when the profile has no classification model. \"View/Edit Configuration\" names a page; <strong> marks bold text."
+  },
+  "capacityPlanning.layout.notLoaded": {
+    "defaultMessage": "<strong>⚠️ Configuration not loaded.</strong> Please visit the <strong>View/Edit Configuration</strong> tab first to load your configuration profile, then return to Capacity Planning.",
+    "description": "Warning banner shown when no configuration is loaded. \"View/Edit Configuration\" names a tab of the application; <strong> marks bold text."
+  },
+  "capacityPlanning.layout.profileLabel": {
+    "defaultMessage": "Configuration Profile",
+    "description": "Label of the configuration profile drop-down in the header of the Capacity Planning page."
+  },
+  "capacityPlanning.layout.profileNote": {
+    "defaultMessage": "Token calculations and processing times are loaded from the selected configuration profile. Update models in <strong>View/Edit Configuration</strong> to see changes reflected immediately, or select a different configuration profile above.",
+    "description": "Help text in the success banner. \"View/Edit Configuration\" names a page of the application; <strong> marks it."
+  },
+  "capacityPlanning.layout.profilesLoading": {
+    "defaultMessage": "Loading profiles...",
+    "description": "Placeholder and loading text of the configuration profile drop-down while profiles load."
+  },
+  "capacityPlanning.layout.selectProfile": {
+    "defaultMessage": "Select configuration profile",
+    "description": "Placeholder of the configuration profile drop-down when no profile is chosen."
+  },
+  "capacityPlanning.layout.title": {
+    "defaultMessage": "Capacity Planning",
+    "description": "Page heading. A \"Beta\" badge follows it."
+  },
+  "capacityPlanning.layout.usingProfile": {
+    "defaultMessage": "<strong>✓</strong> Using configuration profile: <badge>{profile}</badge>",
+    "description": "Success banner at the top of the Capacity Planning page. {profile} is the profile name, which stays as is and is shown in a badge (<badge>). <strong> marks the check mark."
+  },
+  "capacityPlanning.populate.addTypesInConfig": {
+    "defaultMessage": "Add document types in View/Edit Configuration first",
+    "description": "Description under the \"No document types configured\" option in the Expected Token Usage document type drop-down. \"View/Edit Configuration\" names a page."
+  },
+  "capacityPlanning.populate.addTypesInTokens": {
+    "defaultMessage": "Add document types in Expected Token Usage section first",
+    "description": "Description under the \"No document types configured\" option in the Processing Schedule document type drop-down. \"Expected Token Usage\" names a section of the page."
+  },
+  "capacityPlanning.populate.configureSchedule": {
+    "defaultMessage": "Configure processing schedule for {documentType}",
+    "description": "Description under a document type option in the Processing Schedule drop-down. {documentType} is the document class name, which stays as is."
+  },
+  "capacityPlanning.populate.configureTypesFirst": {
+    "defaultMessage": "Please configure document types in the Expected Token Usage section first.",
+    "description": "Body of a warning notification when \"Add all document types at 9 AM\" is chosen before any document type is configured. \"Expected Token Usage\" names a section of the page."
+  },
+  "capacityPlanning.populate.manyHeader": {
+    "defaultMessage": "Documents Updated",
+    "description": "Heading of the notifications after populating tokens from several documents."
+  },
+  "capacityPlanning.populate.manyMulti": {
+    "defaultMessage": "{count, plural, one {# multi-section document was} other {# multi-section documents were}} included. Token values for multi-section documents are divided equally among their document classes.",
+    "description": "Second line of the same notification. {count} is how many of the selected documents are multi-section."
+  },
+  "capacityPlanning.populate.manyPopulated": {
+    "defaultMessage": "Populated token usage for {count, plural, one {<strong># document</strong>} other {<strong># documents</strong>}}",
+    "description": "First line of an information notification after populating tokens from several documents, some multi-section. {count} is the number of documents. <strong> marks the count and noun."
+  },
+  "capacityPlanning.populate.manySuccess": {
+    "defaultMessage": "Token usage populated for {count, plural, one {# document} other {# documents}}",
+    "description": "Body of a success notification after populating tokens from several documents. {count} is the number of documents."
+  },
+  "capacityPlanning.populate.manyWarning": {
+    "defaultMessage": "⚠️ Note: Multi-section token estimates may vary from actual per-class usage.",
+    "description": "Warning line at the end of the notification after populating tokens from several documents."
+  },
+  "capacityPlanning.populate.missingMetering": {
+    "defaultMessage": "Documents may be missing metering information.",
+    "description": "Small text under the document status breakdown in an error notification on the Capacity Planning page."
+  },
+  "capacityPlanning.populate.moreErrors": {
+    "defaultMessage": "... and {count, plural, one {# more error} other {# more errors}}",
+    "description": "Last item of the list of skipped-document reasons, when more than five exist. {count} is how many are not listed."
+  },
+  "capacityPlanning.populate.multiHeader": {
+    "defaultMessage": "Multi-Section Document",
+    "description": "Heading of the information notification after populating tokens from a multi-section document."
+  },
+  "capacityPlanning.populate.multiPopulated": {
+    "defaultMessage": "Multi-section document populated: <strong>{documentKey}</strong>",
+    "description": "First line of an information notification after populating tokens from one multi-section document. {documentKey} is the document identifier, which stays as is. <strong> marks it."
+  },
+  "capacityPlanning.populate.multiRows": {
+    "defaultMessage": "Created {count, plural, one {# row} other {# rows}} (one per document class: {classes}). Token values are divided equally as an estimate.",
+    "description": "Second line of the notification after populating tokens from a multi-section document. {count} is the number of rows added (2 or more); {classes} is a comma-separated list of document class names, which stay as is."
+  },
+  "capacityPlanning.populate.multiWarning": {
+    "defaultMessage": "⚠️ Note: Actual token usage per class may vary. These are averaged estimates from the total document tokens.",
+    "description": "Warning line at the end of the notification after populating tokens from a multi-section document."
+  },
+  "capacityPlanning.populate.noClassification": {
+    "defaultMessage": "Document \"{documentKey}\" has no classification. Please ensure documents are classified before using for capacity planning.",
+    "description": "Reason a document cannot be used to populate tokens, listed in a warning notification. {documentKey} is the document identifier (an object key), which stays as is."
+  },
+  "capacityPlanning.populate.noDocumentsHeader": {
+    "defaultMessage": "No documents available",
+    "description": "Heading of a warning notification on the Capacity Planning page when no document can be used to populate tokens."
+  },
+  "capacityPlanning.populate.noMeteringHeader": {
+    "defaultMessage": "No Metering Data Found",
+    "description": "Heading of an error notification on the Capacity Planning page when no document carries metering data."
+  },
+  "capacityPlanning.populate.noMeteringTitle": {
+    "defaultMessage": "No documents with metering data found.",
+    "description": "First line of an error notification on the Capacity Planning page when no document carries metering data."
+  },
+  "capacityPlanning.populate.noTypesConfigured": {
+    "defaultMessage": "No document types configured",
+    "description": "Disabled option of the document type drop-downs when no type is available."
+  },
+  "capacityPlanning.populate.noTypesHeader": {
+    "defaultMessage": "No Document Types",
+    "description": "Heading of that warning notification."
+  },
+  "capacityPlanning.populate.noneInPeriod": {
+    "defaultMessage": "No processed documents were found in the Document List period. Choose a longer period there, then try again.",
+    "description": "Warning notification on the Capacity Planning page after \"Populate tokens from Documents\" when the document list is empty. \"Document List\" names another page."
+  },
+  "capacityPlanning.populate.notConfigured": {
+    "defaultMessage": "Not configured",
+    "description": "Shown in place of a model name when no model is configured for a processing step."
+  },
+  "capacityPlanning.populate.processingErrorHeader": {
+    "defaultMessage": "Processing Error",
+    "description": "Heading of an error notification on the Capacity Planning page when reading document data failed."
+  },
+  "capacityPlanning.populate.processingFailed": {
+    "defaultMessage": "Failed to process document data. Please try again.",
+    "description": "Body of an error notification on the Capacity Planning page when reading document data failed."
+  },
+  "capacityPlanning.populate.samplingNote": {
+    "defaultMessage": "Read {readCount, plural, one {# completed document} other {# completed documents}}; {olderCount, plural, one {# older one has} other {# older ones have}} not been read yet. Choose Populate again to read them.",
+    "description": "Note above the document table in the Select Documents dialog. {readCount} is the number of completed documents read now (such as 25); {olderCount} is how many older ones were not read. \"Populate\" names the button \"Populate tokens from Documents\"."
+  },
+  "capacityPlanning.populate.selectDocumentType": {
+    "defaultMessage": "-- Select Document Type --",
+    "description": "First, disabled option of the document type drop-downs on the Capacity Planning page. Keep the leading and trailing dashes."
+  },
+  "capacityPlanning.populate.singleClassNote": {
+    "defaultMessage": "Note: Capacity planning only supports single-class documents with types defined in your configuration.",
+    "description": "Small text at the end of the warning notification about skipped documents on the Capacity Planning page."
+  },
+  "capacityPlanning.populate.singleHeader": {
+    "defaultMessage": "Updated {documentType}",
+    "description": "Heading of a success notification after populating tokens from one document. {documentType} is a document class name, which stays as is."
+  },
+  "capacityPlanning.populate.singlePopulated": {
+    "defaultMessage": "Token usage populated from document: {documentKey}",
+    "description": "Body of a success notification after populating tokens from one document. {documentKey} is the document identifier, which stays as is."
+  },
+  "capacityPlanning.populate.skippedCount": {
+    "defaultMessage": "{count, plural, one {# document was} other {# documents were}} skipped due to validation errors:",
+    "description": "First line of a warning notification on the Capacity Planning page. {count} is the number of documents skipped. A list of reasons follows."
+  },
+  "capacityPlanning.populate.skippedHeader": {
+    "defaultMessage": "Some documents were skipped",
+    "description": "Heading of a warning notification on the Capacity Planning page about documents that could not be read."
+  },
+  "capacityPlanning.populate.skippedUnreadable": {
+    "defaultMessage": "{unreadable, plural, one {# of {total} recent documents could not be read and was left out. Try again to include it.} other {# of {total} recent documents could not be read and were left out. Try again to include them.}}",
+    "description": "Body of a warning notification on the Capacity Planning page. {unreadable} documents out of {total} could not be fetched; both are numbers such as 3 and 25, and {unreadable} is at least 1."
+  },
+  "capacityPlanning.populate.statusBreakdown": {
+    "defaultMessage": "Document status breakdown:",
+    "description": "Line above a list of document statuses and their counts, in an error notification on the Capacity Planning page."
+  },
+  "capacityPlanning.populate.statusCount": {
+    "defaultMessage": "{status}: {count}",
+    "description": "One item of the document status breakdown. {status} is the document status label, such as COMPLETED; {count} is how many documents have it."
+  },
+  "capacityPlanning.populate.stillLoading": {
+    "defaultMessage": "Documents are still loading. Try again in a moment.",
+    "description": "Warning notification on the Capacity Planning page after \"Populate tokens from Documents\" when the document list has not finished loading."
+  },
+  "capacityPlanning.populate.typeProcessing": {
+    "defaultMessage": "{documentType} document processing",
+    "description": "Description under a document type option when the document class has no description. {documentType} is the document class name, which stays as is."
+  },
+  "capacityPlanning.populate.unknownValidation": {
+    "defaultMessage": "Unknown validation error",
+    "description": "Reason shown in a warning notification on the Capacity Planning page when a document was skipped for a reason that has no text."
+  },
+  "capacityPlanning.populate.validationHeader": {
+    "defaultMessage": "Capacity Planning Validation",
+    "description": "Heading of a warning notification on the Capacity Planning page about documents skipped for validation errors."
+  },
+  "capacityPlanning.processing.apiUnavailable": {
+    "defaultMessage": "<strong>⚠️ API Unavailable - Using Local Calculations:</strong> {error}",
+    "description": "Warning banner shown when the calculation service gave no result. {error} is the reason: text from the service as it came, or a sentence of this page."
+  },
+  "capacityPlanning.processing.apiUnavailableHelp": {
+    "defaultMessage": "The capacity calculation service is temporarily unavailable. Showing estimated values based on your configuration. Please try again later for precise calculations.",
+    "description": "Second paragraph of the same warning banner."
+  },
+  "capacityPlanning.processing.calculate": {
+    "defaultMessage": "Calculate Capacity Requirements",
+    "description": "Primary button of the Capacity Planning page. Starts the calculation. Quoted by the Blueprint-mode warning."
+  },
+  "capacityPlanning.processing.equalsMinutes": {
+    "defaultMessage": "= {minutes} minutes",
+    "description": "Shown beside the maximum latency input. {minutes} is the same value converted to minutes with one decimal, such as 1.5."
+  },
+  "capacityPlanning.processing.equalsMinutesEmpty": {
+    "defaultMessage": "= -- minutes",
+    "description": "Shown beside the maximum latency input while it is empty. Keep the two dashes."
+  },
+  "capacityPlanning.processing.heading": {
+    "defaultMessage": "Processing Configuration",
+    "description": "Heading of the third section of the Capacity Planning page."
+  },
+  "capacityPlanning.processing.loadingProfile": {
+    "defaultMessage": "Loading configuration profile...",
+    "description": "Text of the calculate button while no profile is loaded yet."
+  },
+  "capacityPlanning.processing.maxLatencyConstraint": {
+    "defaultMessage": "Enter a value between 1 and 3600 seconds (1 hour). For example: 60 = 1 minute, 300 = 5 minutes.",
+    "description": "Constraint text under the maximum latency input."
+  },
+  "capacityPlanning.processing.maxLatencyDescription": {
+    "defaultMessage": "Maximum acceptable processing time per document in seconds. This is the SLA threshold - documents should complete within this time. Use the Processing Latency Distribution chart below to see what percentage of documents meet your SLA.",
+    "description": "Help text under the maximum latency label. \"Processing Latency Distribution\" names a chart of the same page; SLA stays as is."
+  },
+  "capacityPlanning.processing.maxLatencyLabel": {
+    "defaultMessage": "Max Latency per Document (seconds)",
+    "description": "Label of the maximum latency input."
+  },
+  "capacityPlanning.processing.maxLatencyPlaceholder": {
+    "defaultMessage": "Enter seconds (e.g., 60 for 1 minute)",
+    "description": "Placeholder of the maximum latency input."
+  },
+  "capacityPlanning.processing.quickReference": {
+    "defaultMessage": "<strong>Quick reference:</strong> 60s = 1 min | 120s = 2 min | 300s = 5 min | 600s = 10 min | 900s = 15 min | 3600s = 1 hour",
+    "description": "Second paragraph of the information banner. Keep the vertical bars and the pattern; s is the unit for seconds."
+  },
+  "capacityPlanning.processing.understanding": {
+    "defaultMessage": "<strong>Understanding Max Latency:</strong> This is the maximum time (in seconds) that a single document should take to process end-to-end. After calculating capacity, check the <strong>Processing Latency Distribution</strong> section to see what percentage of your documents will complete within this SLA target (P50, P75, P90, P95, P99 percentiles).",
+    "description": "Information banner. \"Processing Latency Distribution\" names a section of the same page. P50 to P99 are percentile names; SLA stays as is."
+  },
+  "capacityPlanning.quota.apiRequired": {
+    "defaultMessage": "API Required",
+    "description": "Shown in place of a current quota that was not read from AWS. Short."
+  },
+  "capacityPlanning.quota.byModelHeading": {
+    "defaultMessage": "Total Quota Requirements by Model",
+    "description": "Heading of the table of quotas totalled by model. Quoted by a banner of the same page."
+  },
+  "capacityPlanning.quota.byModelInfo": {
+    "defaultMessage": "These are the aggregated quota values you should request in AWS Service Quotas. Each model's total includes all processing steps (OCR, Classification, Extraction, Assessment, Summarization). Both TPM (Tokens per Minute) and RPM (Requests per Minute) quotas may need to be increased.",
+    "description": "Information banner above the quota table. TPM and RPM are abbreviations of tokens and requests per minute; they are also column headers."
+  },
+  "capacityPlanning.quota.byModelNote": {
+    "defaultMessage": "<strong>Note:</strong> All calculated quotas include a 10% safety buffer to account for burst traffic, token/request variations, and system overhead.",
+    "description": "Second paragraph of that banner."
+  },
+  "capacityPlanning.quota.causeEmpty": {
+    "defaultMessage": "Backend calculation returned empty quota requirements",
+    "description": "Possible cause."
+  },
+  "capacityPlanning.quota.causeNoTokens": {
+    "defaultMessage": "No token usage configured (check Expected Token Usage section)",
+    "description": "Possible cause. \"Expected Token Usage\" names a section of the page."
+  },
+  "capacityPlanning.quota.causeOcrZero": {
+    "defaultMessage": "All OCR token values are zero",
+    "description": "Possible cause. OCR stays as is."
+  },
+  "capacityPlanning.quota.colCurrentRpm": {
+    "defaultMessage": "Current RPM",
+    "description": "Column header: requests per minute the account allows. RPM stays as is. Short."
+  },
+  "capacityPlanning.quota.colCurrentTpm": {
+    "defaultMessage": "Current TPM",
+    "description": "Column header: tokens per minute the account allows. TPM stays as is. Short."
+  },
+  "capacityPlanning.quota.colModel": {
+    "defaultMessage": "Model",
+    "description": "Column header of the quota tables. Short."
+  },
+  "capacityPlanning.quota.colRequiredRpm": {
+    "defaultMessage": "Required RPM",
+    "description": "Column header: requests per minute the plan needs. RPM stays as is. Short."
+  },
+  "capacityPlanning.quota.colRequiredTpm": {
+    "defaultMessage": "Required TPM",
+    "description": "Column header: tokens per minute the plan needs. TPM stays as is. Short."
+  },
+  "capacityPlanning.quota.colStatusRpm": {
+    "defaultMessage": "RPM Status",
+    "description": "Column header: whether the RPM quota is enough. RPM stays as is. Short."
+  },
+  "capacityPlanning.quota.colStatusTpm": {
+    "defaultMessage": "TPM Status",
+    "description": "Column header: whether the TPM quota is enough. TPM stays as is. Short."
+  },
+  "capacityPlanning.quota.colStep": {
+    "defaultMessage": "Processing Step",
+    "description": "Column header of the detailed quota table. Short."
+  },
+  "capacityPlanning.quota.debugCalculated": {
+    "defaultMessage": "Has calculated: {value}",
+    "description": "Debugging line. {value} is true or false, which stay as is."
+  },
+  "capacityPlanning.quota.debugInfo": {
+    "defaultMessage": "<strong>Debug info:</strong>",
+    "description": "Lead-in of a few debugging lines in the warning."
+  },
+  "capacityPlanning.quota.debugLength": {
+    "defaultMessage": "Quota requirements length: {count}",
+    "description": "Debugging line. {count} is a number."
+  },
+  "capacityPlanning.quota.debugOcr": {
+    "defaultMessage": "Document configs with OCR tokens: {count}",
+    "description": "Debugging line. {count} is a number. OCR stays as is."
+  },
+  "capacityPlanning.quota.debugSuccess": {
+    "defaultMessage": "Results success: {value}",
+    "description": "Debugging line. {value} is true or false, which stay as is."
+  },
+  "capacityPlanning.quota.detailedHeading": {
+    "defaultMessage": "Detailed Requirements by Processing Step",
+    "description": "Title of a collapsible section with one quota table per model."
+  },
+  "capacityPlanning.quota.exportQuota": {
+    "defaultMessage": "Export Quota Requirements",
+    "description": "Button that downloads the quota requirements as a CSV file."
+  },
+  "capacityPlanning.quota.fullResponse": {
+    "defaultMessage": "Full API Response",
+    "description": "Summary line of a collapsible block that holds the raw answer of the service."
+  },
+  "capacityPlanning.quota.heading": {
+    "defaultMessage": "AWS Service Quota Analysis",
+    "description": "Heading of the section about AWS service quotas, shown after a calculation."
+  },
+  "capacityPlanning.quota.insufficient": {
+    "defaultMessage": "✗ Insufficient",
+    "description": "Badge: the quota is lower than the plan needs. Keep the leading mark. Quoted by a banner of the same page. Short."
+  },
+  "capacityPlanning.quota.maxAllowed": {
+    "defaultMessage": "<strong>Max Allowed Latency (seconds):</strong> {seconds}",
+    "description": "Line in the quota section. {seconds} is the maximum latency the user entered."
+  },
+  "capacityPlanning.quota.modelHeading": {
+    "defaultMessage": "Model: {model}",
+    "description": "Heading above the detailed quota table of one model. {model} is the model identifier, which stays as is."
+  },
+  "capacityPlanning.quota.noData": {
+    "defaultMessage": "No quota data available",
+    "description": "Text shown in a quota table with no row."
+  },
+  "capacityPlanning.quota.noneHeader": {
+    "defaultMessage": "No Quota Requirements Found",
+    "description": "Heading of a warning shown when the calculation returned no quota requirements."
+  },
+  "capacityPlanning.quota.noneReturned": {
+    "defaultMessage": "No quota requirements were returned from the capacity calculation.",
+    "description": "First line of that warning."
+  },
+  "capacityPlanning.quota.noneToDisplay": {
+    "defaultMessage": "No quota requirements to display",
+    "description": "Text shown when there is no quota row."
+  },
+  "capacityPlanning.quota.notApplicable": {
+    "defaultMessage": "N/A",
+    "description": "Status shown when a quota is not used. Short."
+  },
+  "capacityPlanning.quota.ofCurrent": {
+    "defaultMessage": "{percent} of current",
+    "description": "Small line under the Insufficient badge. {percent} is the share of the current quota the plan needs, such as 120%."
+  },
+  "capacityPlanning.quota.possibleCauses": {
+    "defaultMessage": "<strong>Possible causes:</strong>",
+    "description": "Lead-in of the list of possible causes."
+  },
+  "capacityPlanning.quota.requestIncreases": {
+    "defaultMessage": "Request Quota Increases",
+    "description": "Button that opens the AWS Service Quotas console."
+  },
+  "capacityPlanning.quota.review": {
+    "defaultMessage": "Review current quota against projected requirements",
+    "description": "First line of the quota section."
+  },
+  "capacityPlanning.quota.seeDebug": {
+    "defaultMessage": "Check the debug information above for details",
+    "description": "Text shown under it."
+  },
+  "capacityPlanning.quota.sufficient": {
+    "defaultMessage": "✓ Sufficient",
+    "description": "Badge: the quota covers the plan. Keep the leading mark. Short."
+  },
+  "capacityPlanning.quota.usedFor": {
+    "defaultMessage": "Used for: {steps}",
+    "description": "Small line under a model in the quota table. {steps} is a comma-separated list of processing steps."
+  },
+  "capacityPlanning.quota.utilization": {
+    "defaultMessage": "{percent} utilization",
+    "description": "Small line under the Sufficient badge. {percent} is the share of the current quota the plan uses, such as 45%."
+  },
   "capacityPlanning.quotaNotRead.body": {
     "defaultMessage": "The quota analysis below leaves out the steps that use these models.",
     "description": "Text under that heading, above the list of models whose quota could not be read. Each list item comes from the server untranslated."
@@ -1050,6 +1934,354 @@
   "capacityPlanning.quotaNotRead.header": {
     "defaultMessage": "Some Bedrock quotas could not be read",
     "description": "Heading of a warning shown above the capacity results when the service could not read one or more Bedrock model quotas from AWS Service Quotas."
+  },
+  "capacityPlanning.results.calculationFailedError": {
+    "defaultMessage": "API calculation failed",
+    "description": "Reason shown in the warning banner when the service answered with an error that has no text."
+  },
+  "capacityPlanning.results.calculationFailedValue": {
+    "defaultMessage": "Calculation Failed",
+    "description": "Value of the Status field."
+  },
+  "capacityPlanning.results.deploymentNotDetected": {
+    "defaultMessage": "Deployment settings not detected. Please ensure deployment is complete.",
+    "description": "Reason shown in the warning banner when the deployment settings could not be read."
+  },
+  "capacityPlanning.results.detailsLabel": {
+    "defaultMessage": "Details",
+    "description": "Name of a result field."
+  },
+  "capacityPlanning.results.errorLabel": {
+    "defaultMessage": "Error",
+    "description": "Name of a result field."
+  },
+  "capacityPlanning.results.heading": {
+    "defaultMessage": "Capacity Results",
+    "description": "Heading of the section with the three summary cards."
+  },
+  "capacityPlanning.results.incompleteBanner": {
+    "defaultMessage": "<strong>Calculation Incomplete:</strong> The capacity calculation completed but returned incomplete data. This may be due to missing AWS service quotas. Please check your IAM permissions and try again.",
+    "description": "Warning banner shown when the calculation returned incomplete data. IAM stays as is."
+  },
+  "capacityPlanning.results.lambdaNull": {
+    "defaultMessage": "Lambda function returned null",
+    "description": "Value of the Reason field. Lambda is an AWS product name; null stays as is."
+  },
+  "capacityPlanning.results.missingConfigurationError": {
+    "defaultMessage": "No valid document configurations found. Please ensure: {br}1. Document types are configured in \"Expected Token Usage by Document Type\" section{br}2. Each document type has \"Avg Pages/Doc\" filled in (use \"Populate tokens from Documents\" button){br}3. Processing Schedule has time slots with valid document types selected",
+    "description": "Reason shown in the warning banner when no row can be sent. {br} is a line break; keep each one and the numbering. The quoted names are a section heading, a column header and a button of the same page; keep them the same."
+  },
+  "capacityPlanning.results.missingConfigurationValue": {
+    "defaultMessage": "Missing Configuration",
+    "description": "Value of the Validation Error field."
+  },
+  "capacityPlanning.results.missingOcrTokensError": {
+    "defaultMessage": "OCR tokens are required for all document types when Bedrock OCR is configured. Please specify OCR token values in the Expected Token Usage section (0 is a valid value).",
+    "description": "Reason shown in the warning banner when OCR tokens are missing. \"Expected Token Usage\" names a section of the page."
+  },
+  "capacityPlanning.results.missingOcrTokensValue": {
+    "defaultMessage": "Missing OCR Tokens",
+    "description": "Value of the Validation Error field."
+  },
+  "capacityPlanning.results.noDocumentConfigurations": {
+    "defaultMessage": "No document configurations provided. Please add at least one document type.",
+    "description": "Reason shown in the warning banner when the token table is empty."
+  },
+  "capacityPlanning.results.reasonLabel": {
+    "defaultMessage": "Reason",
+    "description": "Name of a result field."
+  },
+  "capacityPlanning.results.serviceErrorDetails": {
+    "defaultMessage": "The calculation service encountered an error",
+    "description": "Value of the Details field."
+  },
+  "capacityPlanning.results.serviceErrorError": {
+    "defaultMessage": "Capacity calculation service is temporarily unavailable. Please try again later.",
+    "description": "Reason shown in the warning banner when the request to the service failed."
+  },
+  "capacityPlanning.results.serviceErrorValue": {
+    "defaultMessage": "Service Error",
+    "description": "Value of the Status field."
+  },
+  "capacityPlanning.results.serviceUnavailableError": {
+    "defaultMessage": "Capacity calculation service is unavailable. The Lambda function may have encountered an error.",
+    "description": "Reason shown in the warning banner when the service answered nothing. Lambda is an AWS product name."
+  },
+  "capacityPlanning.results.serviceUnavailableValue": {
+    "defaultMessage": "Service Unavailable",
+    "description": "Value of the Status field."
+  },
+  "capacityPlanning.results.statusLabel": {
+    "defaultMessage": "Status",
+    "description": "Name of a result field."
+  },
+  "capacityPlanning.results.tokensMillions": {
+    "defaultMessage": "{value}M",
+    "description": "Value of the Total Tokens card. {value} is a number of millions such as 1.25; M stands for million."
+  },
+  "capacityPlanning.results.totalDocs": {
+    "defaultMessage": "Total Docs",
+    "description": "Title of a summary card: documents per hour. Short."
+  },
+  "capacityPlanning.results.totalPages": {
+    "defaultMessage": "Total Pages",
+    "description": "Title of a summary card: pages per hour. Short."
+  },
+  "capacityPlanning.results.totalTokens": {
+    "defaultMessage": "Total Tokens",
+    "description": "Title of a summary card: tokens per hour. Short."
+  },
+  "capacityPlanning.results.unknownError": {
+    "defaultMessage": "Unknown error",
+    "description": "Value of the Error field when the service gave no text."
+  },
+  "capacityPlanning.results.validationError": {
+    "defaultMessage": "Validation Error",
+    "description": "Name of a result field for a failed check."
+  },
+  "capacityPlanning.results.zeroDocsPerHour": {
+    "defaultMessage": "Total documents per hour is 0. Please specify processing volume in the schedule.",
+    "description": "Reason shown in the warning banner when the schedule has no documents."
+  },
+  "capacityPlanning.schedule.addAll9": {
+    "defaultMessage": "Add All Document Types at 9 AM",
+    "description": "Item of the \"Add Time Slots\" menu. Short."
+  },
+  "capacityPlanning.schedule.addAll9Hint": {
+    "defaultMessage": "Create one row per document type at 9:00 AM",
+    "description": "Description under the \"Add All Document Types at 9 AM\" menu item."
+  },
+  "capacityPlanning.schedule.addSingle": {
+    "defaultMessage": "+ Add Single Time Slot",
+    "description": "Item of the \"Add Time Slots\" menu. Keep the leading plus sign. Short."
+  },
+  "capacityPlanning.schedule.addSingleHint": {
+    "defaultMessage": "Add one empty time slot row",
+    "description": "Description under the \"+ Add Single Time Slot\" menu item."
+  },
+  "capacityPlanning.schedule.addSlots": {
+    "defaultMessage": "Add Time Slots",
+    "description": "Button that opens a menu of ways to add rows to the schedule. Short."
+  },
+  "capacityPlanning.schedule.addedAt9": {
+    "defaultMessage": "Added {count, plural, one {# time slot} other {# time slots}} at 9:00 AM",
+    "description": "Body of a success notification. {count} is the number of rows added."
+  },
+  "capacityPlanning.schedule.addedBusinessHours": {
+    "defaultMessage": "Added {count, plural, one {# time slot} other {# time slots}} for business hours (8 AM - 6 PM). Update docs/hour values as needed.",
+    "description": "Body of an information notification. {count} is the number of rows added."
+  },
+  "capacityPlanning.schedule.addedFullDay": {
+    "defaultMessage": "Added {count, plural, one {# time slot} other {# time slots}} for full day (24 hours). Update docs/hour values as needed.",
+    "description": "Body of an information notification. {count} is the number of rows added."
+  },
+  "capacityPlanning.schedule.autoFilledHeader": {
+    "defaultMessage": "Schedule Auto-filled",
+    "description": "Heading of an information notification after rows were added by auto-fill."
+  },
+  "capacityPlanning.schedule.business": {
+    "defaultMessage": "Auto-fill Business Hours (8 AM - 6 PM)",
+    "description": "Item of the \"Add Time Slots\" menu. Short."
+  },
+  "capacityPlanning.schedule.businessHint": {
+    "defaultMessage": "Create rows for each document type for each business hour",
+    "description": "Description under the business hours menu item."
+  },
+  "capacityPlanning.schedule.clearAll": {
+    "defaultMessage": "Clear All",
+    "description": "Button that removes every row of the schedule. Short."
+  },
+  "capacityPlanning.schedule.cleared": {
+    "defaultMessage": "All time slots cleared",
+    "description": "Body of a success notification after \"Clear All\"."
+  },
+  "capacityPlanning.schedule.colActions": {
+    "defaultMessage": "Actions",
+    "description": "Column header of the schedule table. Short."
+  },
+  "capacityPlanning.schedule.colDocsPerHour": {
+    "defaultMessage": "Docs/Hour",
+    "description": "Column header of the schedule table: documents per hour. Short."
+  },
+  "capacityPlanning.schedule.colDocumentType": {
+    "defaultMessage": "Document Type",
+    "description": "Column header of the schedule table. Short."
+  },
+  "capacityPlanning.schedule.colHours": {
+    "defaultMessage": "Processing Hours",
+    "description": "Column header of the schedule table: the hour of the day. Short."
+  },
+  "capacityPlanning.schedule.docsPlaceholder": {
+    "defaultMessage": "Enter docs per hour",
+    "description": "Placeholder of the documents-per-hour input of the schedule table."
+  },
+  "capacityPlanning.schedule.empty": {
+    "defaultMessage": "No active processing hours configured. Add time slots with Docs/Hour > 0 to see them here.",
+    "description": "Text shown in the schedule table when it has no row. \"Docs/Hour\" quotes the column header."
+  },
+  "capacityPlanning.schedule.exportCsv": {
+    "defaultMessage": "Export Schedule CSV",
+    "description": "Button that downloads the schedule as a CSV file. Short."
+  },
+  "capacityPlanning.schedule.fullDay": {
+    "defaultMessage": "Auto-fill Full Day (24 hours)",
+    "description": "Item of the \"Add Time Slots\" menu. Short."
+  },
+  "capacityPlanning.schedule.fullDayHint": {
+    "defaultMessage": "Create rows for each document type for all 24 hours",
+    "description": "Description under the full day menu item."
+  },
+  "capacityPlanning.schedule.heading": {
+    "defaultMessage": "Processing Schedule",
+    "description": "Heading of the second section of the Capacity Planning page. Other messages name this section."
+  },
+  "capacityPlanning.schedule.importCsv": {
+    "defaultMessage": "Import Schedule CSV",
+    "description": "Button that fills the schedule from a CSV file. Short."
+  },
+  "capacityPlanning.schedule.info": {
+    "defaultMessage": "<strong>Processing Schedule Configuration:</strong> Define your expected document processing load by hour. Enter the number of documents you expect to process per hour for each time slot and document type. Leave empty if no processing is expected during that time.",
+    "description": "Information banner under the section heading."
+  },
+  "capacityPlanning.schedule.removeSlot": {
+    "defaultMessage": "Remove time slot",
+    "description": "Accessible name of the icon button that removes a row of the schedule table."
+  },
+  "capacityPlanning.schedule.resetHeader": {
+    "defaultMessage": "Schedule Reset",
+    "description": "Heading of a success notification after \"Clear All\"."
+  },
+  "capacityPlanning.schedule.selectHour": {
+    "defaultMessage": "Select processing hour",
+    "description": "Placeholder of the hour drop-down of the schedule table."
+  },
+  "capacityPlanning.schedule.updatedHeader": {
+    "defaultMessage": "Schedule Updated",
+    "description": "Heading of a success notification after rows were added to the schedule."
+  },
+  "capacityPlanning.steps.assessment": {
+    "defaultMessage": "Assessment",
+    "description": "Name of a processing step. Short."
+  },
+  "capacityPlanning.steps.classification": {
+    "defaultMessage": "Classification",
+    "description": "Name of a processing step. Short."
+  },
+  "capacityPlanning.steps.escalation": {
+    "defaultMessage": "Escalation",
+    "description": "Name of a processing step in the quota tables: re-extraction with a stronger model after a validation failure. Short."
+  },
+  "capacityPlanning.steps.evaluation": {
+    "defaultMessage": "Evaluation",
+    "description": "Name of a processing step in the quota tables. Short."
+  },
+  "capacityPlanning.steps.extraction": {
+    "defaultMessage": "Extraction",
+    "description": "Name of a processing step. Short."
+  },
+  "capacityPlanning.steps.ocr": {
+    "defaultMessage": "OCR",
+    "description": "Name of a processing step, in column headers, legends and quota tables. OCR stays as is. Short."
+  },
+  "capacityPlanning.steps.summarization": {
+    "defaultMessage": "Summarization",
+    "description": "Name of a processing step. Short."
+  },
+  "capacityPlanning.tokens.average": {
+    "defaultMessage": "📊 <strong>Average Load:</strong> {tokens} tokens/hour across {count, plural, one {# active hour} other {# active hours}}",
+    "description": "Line in the peak box. {tokens} is a formatted number; {count} is the number of hours that have a load."
+  },
+  "capacityPlanning.tokens.axisHalf": {
+    "defaultMessage": "50%",
+    "description": "Label of the middle of the vertical axis of the chart. Short."
+  },
+  "capacityPlanning.tokens.axisMax": {
+    "defaultMessage": "Max",
+    "description": "Label of the top of the vertical axis of the chart. Short."
+  },
+  "capacityPlanning.tokens.barTooltip": {
+    "defaultMessage": "Hour {hour}: {step} {tokens} tokens",
+    "description": "Tooltip of a bar segment of the chart. {hour} is the hour of the day, 0 to 23; {step} is the name of a processing step; {tokens} is a formatted number."
+  },
+  "capacityPlanning.tokens.distribution": {
+    "defaultMessage": "📊 Hourly Token Distribution",
+    "description": "Heading of the hourly token bar chart. Keep the leading emoji."
+  },
+  "capacityPlanning.tokens.heading": {
+    "defaultMessage": "Tokens per Hour Analysis",
+    "description": "Heading of the section with the hourly token chart."
+  },
+  "capacityPlanning.tokens.noHours": {
+    "defaultMessage": "No processing hours configured",
+    "description": "Text shown in that box when no hour has any load."
+  },
+  "capacityPlanning.tokens.peakHeading": {
+    "defaultMessage": "📈 Peak Hour Analysis",
+    "description": "Heading of the box under the chart. Keep the leading emoji."
+  },
+  "capacityPlanning.tokens.peakRange": {
+    "defaultMessage": "Peak: {start}-{end} ({tokens} tokens)",
+    "description": "Line in the peak box. {start} and {end} are hours such as 09:00 and 10:00; {tokens} is a formatted number."
+  },
+  "capacityPlanning.tokens.peakStep": {
+    "defaultMessage": "⚡ <strong>Peak:</strong> {step} ({tokens} tokens)",
+    "description": "Line in the peak box. {step} is the processing step with the most tokens in the peak hour; {tokens} is a formatted number."
+  },
+  "capacityPlanning.tokens.peakVsAverage": {
+    "defaultMessage": "📈 <strong>Peak vs Average:</strong> {percent} above average",
+    "description": "Line in the peak box. {percent} is a percentage such as 25.0%."
+  },
+  "capacityPlanning.tokens.thousands": {
+    "defaultMessage": "{value}K",
+    "description": "Label above a bar. {value} is a number of thousands of tokens, such as 12.5; K stands for thousand."
+  },
+  "capacityPlanning.toolsPanel.featureAlerts": {
+    "defaultMessage": "Set alerts for capacity thresholds to proactively manage scaling",
+    "description": "Third item of the feature list in the Capacity Planning help panel."
+  },
+  "capacityPlanning.toolsPanel.featurePlan": {
+    "defaultMessage": "Plan capacity for anticipated workload increases",
+    "description": "Fourth item of the feature list in the Capacity Planning help panel."
+  },
+  "capacityPlanning.toolsPanel.featureQuotas": {
+    "defaultMessage": "Monitor AWS service quotas and usage against limits",
+    "description": "Second item of the feature list in the Capacity Planning help panel."
+  },
+  "capacityPlanning.toolsPanel.featureThroughput": {
+    "defaultMessage": "View current processing throughput and utilization metrics",
+    "description": "First item of the feature list in the Capacity Planning help panel."
+  },
+  "capacityPlanning.toolsPanel.featureTiers": {
+    "defaultMessage": "Review service tier configurations and their impact on throughput",
+    "description": "Fifth item of the feature list in the Capacity Planning help panel."
+  },
+  "capacityPlanning.toolsPanel.featuresHeading": {
+    "defaultMessage": "Features",
+    "description": "Heading above the list of features in the Capacity Planning help panel."
+  },
+  "capacityPlanning.toolsPanel.header": {
+    "defaultMessage": "Capacity Planning",
+    "description": "Heading of the help panel opened from the Capacity Planning page. Also the name of the page."
+  },
+  "capacityPlanning.toolsPanel.intro": {
+    "defaultMessage": "Monitor and plan document processing capacity to ensure your system can handle current and projected workloads.",
+    "description": "Opening paragraph of the Capacity Planning help panel."
+  },
+  "capacityPlanning.toolsPanel.learnMore": {
+    "defaultMessage": "Learn more",
+    "description": "Heading above the list of documentation links in the Capacity Planning help panel. An external-link icon follows it."
+  },
+  "capacityPlanning.toolsPanel.linkCapacityPlanning": {
+    "defaultMessage": "Capacity Planning",
+    "description": "Link text to the Capacity Planning documentation page, in the help panel. Opens in a new tab."
+  },
+  "capacityPlanning.toolsPanel.linkMonitoring": {
+    "defaultMessage": "Monitoring",
+    "description": "Link text to the Monitoring documentation page, in the Capacity Planning help panel. Opens in a new tab."
+  },
+  "capacityPlanning.toolsPanel.linkServiceTiers": {
+    "defaultMessage": "Service Tiers",
+    "description": "Link text to the Service Tiers documentation page, in the Capacity Planning help panel. Opens in a new tab."
   },
   "common.apiError.failed": {
     "defaultMessage": "Failed to {action}: {error}",
