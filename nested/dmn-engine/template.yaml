@@ -68,6 +68,15 @@ Parameters:
 Conditions:
   DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
+  # Lambda has SnapStart in every commercial Region except Asia Pacific (New Zealand)
+  # and Asia Pacific (Taipei)
+  # (https://docs.aws.amazon.com/lambda/latest/dg/snapstart.html#snapstart-supported-regions).
+  # Asking for it there fails the function, and this stack is part of every deployment
+  # that has review queues, so there the engine runs without it.
+  HasSnapStart: !Not
+    - !Or
+      - !Equals [!Ref AWS::Region, ap-southeast-6]
+      - !Equals [!Ref AWS::Region, ap-east-2]
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
 
 Resources:
@@ -175,8 +184,10 @@ Resources:
       Role: !GetAtt DmnEngineFunctionRole.Arn
       Code:
         ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:dmn-engine>"
-      SnapStart:
-        ApplyOn: PublishedVersions
+      SnapStart: !If
+        - HasSnapStart
+        - ApplyOn: PublishedVersions
+        - !Ref AWS::NoValue
       TracingConfig:
         Mode: !If [EnableXRayTracingCondition, Active, PassThrough]
       LoggingConfig:

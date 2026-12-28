@@ -372,8 +372,9 @@ then places an unreviewed document in the Default queue (`evaluation_error`), lo
 message itself can quote a value the table read, so it is not logged), and counts it
 in `RoutingEngineErrors`. While the state has retries left (`retry_engine_errors`,
 which the routing handler reads from the state's `$$.State.RetryCount` and its
-`TransientError` retrier's limit), an `EngineError` with `retry_later` (a failed call,
-or an engine environment that failed) raises `TransientError` instead, with a message
+`transient_retry_limit` parameter: 5 retries, about 11 minutes), an `EngineError` with
+`retry_later` (a call that failed for a cause that passes, or an engine environment
+that failed) raises `TransientError` instead, with a message
 naming the engine and the code only, so the state retries before the fallback. The
 table's outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
