@@ -288,6 +288,22 @@ def withholds_stack_traces(function: _Tool) -> _Tool:
     return wrapper  # type: ignore[return-value]
 
 
+def profile_writer() -> Dict[str, Any]:
+    """The recorded caller's authority to write a profile, as a generation job's
+    ``writer`` (:func:`idp_common.config.profile_writer.writer_decision`).
+
+    An Admin and the operator of this process are Admins; anyone else carries their
+    resolved scope. Refuses, as every ``authorize_*`` function does, when no caller
+    was recorded or the scope cannot be resolved.
+    """
+    from idp_common.config.profile_writer import writer_decision
+
+    record = _recorded()
+    if record.operator or document_scope.is_unscoped_caller(record.claims):
+        return writer_decision(admin=True, scope=None)
+    return writer_decision(admin=False, scope=_current_config_scope(record))
+
+
 def authorize_profile(config_version: Optional[str]) -> None:
     """Refuse unless the recorded caller's scope allows the profile named."""
     record = _recorded()

@@ -180,6 +180,7 @@
         "idp_common/config/migrations/v09_to_v010.py": 100.0,
         "idp_common/config/models.py": 96.1,
         "idp_common/config/prefix_mappings.py": 98.81,
+        "idp_common/config/profile_writer.py": 100.0,
         "idp_common/config/retired_models.py": 92.31,
         "idp_common/config/revisions.py": 88.89,
         "idp_common/config/routing_models.py": 100.0,

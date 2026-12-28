@@ -113,13 +113,46 @@ A self-contained extension stack that plugs into the host contract:
   class schema, writes it into the target configuration profile, and invokes the
   AgentCore Runtime asynchronously. A job generating from a class already in a
   profile writes nothing to that profile. A target of `default` or a stack-managed
-  profile is refused, and the job fails with the reason.
+  profile is refused, and the job fails with the reason. For a caller who is not an
+  Admin, the profile is also held to the host's profile-write rule
+  ([Who can write which profile](#who-can-write-which-profile)).
 - **AgentCore Runtime** (arm64 container) — runs the SEED pipeline
   (`seed-data` + the accelerator's `idp_common.synthesis` adapter), writes the
   test set to the host Test Set bucket, and records terminal job status in the
   extension's tracking table.
 - **Job status** is feature-owned (a DynamoDB tracking table), surfaced through
   the FeatureApi.
+
+### Who can write which profile
+
+A generation job writes its document class into a configuration profile, or reads a
+class from one, and the generator applies the same rule to that profile as the
+configuration editor does. An Admin may use any profile. For an Author:
+
+- the class may be written into an existing profile only when the Author's
+  configuration scope covers it, and never into `default` or a stack-managed
+  profile;
+- a profile that does not exist yet is created only when the Author may create it:
+  an Author with no scope under any new name, an Author scoped by a pattern
+  (`claims-*`) only under a name that pattern matches, and an Author scoped to exact
+  names under none (see
+  [Who can create a profile](../configuration-profiles.md#who-can-create-a-profile));
+- generating from a class in an existing profile needs the profile to be in the
+  Author's scope.
+
+When the request names the profile (`POST /generate` with a `schema` and
+`configVersion`, or `POST /generate-from-config`), the feature API refuses it with
+**403** before anything is queued or any test set is reserved. When it does not (a
+`prompt` only, whose profile is `bootstrap-<class>` and is named only once the schema
+is written), the bootstrap processor applies the rule to that profile and the job
+fails with the reason. The feature API resolves the Author's scope from the host's
+users table the way the host does, and a scope it cannot read refuses the request.
+Quick Start's generation tools apply the same rule for the signed-in user.
+
+Each job carries that decision as `writer` (whether the caller is an Admin, and their
+configuration scope). A job queued without one, by a host or an extension from before
+this rule reached the generator and still waiting in the queue during an update, is
+held only to the `default` and stack-managed refusal, as before.
 
 ### What the generator's model can do
 
