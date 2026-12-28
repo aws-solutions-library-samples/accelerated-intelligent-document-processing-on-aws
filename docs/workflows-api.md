@@ -654,7 +654,7 @@ Where a problem involves more than one place, the pointer names one of them:
 | `requires.missing_term` | A term the workflow template requires is absent |
 | `requires.term_type` | A term the workflow template requires has another type |
 | `requires.missing_decision` | A decision the workflow template requires is in no model |
-| `dmn.<finding>` | A DMN guard finding, at `/models/<name>` in a definition or `/dmn/<name>` in a rule set: `dmn.EMPTY_MODEL`, `dmn.MODEL_TOO_LARGE`, `dmn.DTD_REFUSED`, `dmn.NOT_XML`, `dmn.NOT_DMN`, `dmn.NON_FEEL_LANGUAGE`, `dmn.NON_FEEL_FUNCTION`, `dmn.UNREADABLE_FEEL`, `dmn.EXTERNAL_FUNCTION`, `dmn.FOREIGN_IMPORT` |
+| `dmn.<finding>` | A DMN guard finding, at `/models/<name>` in a definition or `/dmn/<name>` in a rule set: `dmn.EMPTY_MODEL`, `dmn.MODEL_TOO_LARGE`, `dmn.DTD_REFUSED`, `dmn.NOT_XML`, `dmn.NOT_DMN`, `dmn.NO_MODEL_NAME`, `dmn.DUPLICATE_MODEL_NAME`, `dmn.NON_FEEL_LANGUAGE`, `dmn.NON_FEEL_FUNCTION`, `dmn.UNREADABLE_FEEL`, `dmn.EXTERNAL_FUNCTION`, `dmn.FOREIGN_IMPORT` |
 
 The `requires.*` codes come from checking a rule set against a workflow's
 `requires`. `validateDraft` does not perform that check, because it validates one
