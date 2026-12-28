@@ -22771,6 +22771,138 @@
     "defaultMessage": "Not priced",
     "description": "Shown in both the Unit Cost and the Estimated Cost columns of a Test Studio run's cost breakdown for a service the pricing configuration does not cover, so its cost is unknown. Short."
   },
+  "testStudio.generateDraftLabels.activeConfiguration": {
+    "defaultMessage": "Active configuration",
+    "description": "First option of the Configuration profile list of the Generate draft labels dialog: label with whichever configuration profile is active."
+  },
+  "testStudio.generateDraftLabels.activeDescription": {
+    "defaultMessage": "active",
+    "description": "Generate draft labels dialog, Configuration profile list: note under the name of the profile that is currently active. Lowercase, one word."
+  },
+  "testStudio.generateDraftLabels.allLabeledBody": {
+    "defaultMessage": "There is nothing to draft-label. Run a test to score the pipeline against this set instead.",
+    "description": "Body of the notice in the Generate draft labels dialog when no document of the set needs labels."
+  },
+  "testStudio.generateDraftLabels.allLabeledHeader": {
+    "defaultMessage": "Every document already has ground truth",
+    "description": "Header of the notice in the Generate draft labels dialog when no document of the set needs labels."
+  },
+  "testStudio.generateDraftLabels.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button of the Generate draft labels dialog: closes it without labeling. Short."
+  },
+  "testStudio.generateDraftLabels.columnConfidence": {
+    "defaultMessage": "Confidence",
+    "description": "Column header of the Generate draft labels dialog's document table: the document's lowest confidence. Tight."
+  },
+  "testStudio.generateDraftLabels.columnDocument": {
+    "defaultMessage": "Document",
+    "description": "Column header of the Generate draft labels dialog's document table: the document's name. Tight."
+  },
+  "testStudio.generateDraftLabels.columnExtractionLabels": {
+    "defaultMessage": "Extraction labels",
+    "description": "Column header of the Generate draft labels dialog's document table: where the document's labels came from. Tight."
+  },
+  "testStudio.generateDraftLabels.documentsToLabel": {
+    "defaultMessage": "Documents to label",
+    "description": "Label of the Generate draft labels dialog field that chooses the documents."
+  },
+  "testStudio.generateDraftLabels.extractAll": {
+    "defaultMessage": "Extract labels for every document that needs them ({count, number})",
+    "description": "Checkbox of the Generate draft labels dialog: label all {count} documents that need it."
+  },
+  "testStudio.generateDraftLabels.extractAllInSet": {
+    "defaultMessage": "Extract labels for every document in the set that needs them (of {total, number})",
+    "description": "Checkbox of the Generate draft labels dialog for a set larger than one page: label all documents that need it, out of the set's {total}."
+  },
+  "testStudio.generateDraftLabels.extractAllSkipping": {
+    "defaultMessage": "Extract labels for every document that needs them ({count, number}) — skipping {skipped, number} with existing ground truth",
+    "description": "Checkbox of the Generate draft labels dialog: label all {count} documents that need it, leaving out {skipped} that already have ground truth."
+  },
+  "testStudio.generateDraftLabels.header": {
+    "defaultMessage": "Generate draft labels",
+    "description": "Header of the dialog, opened from a test set's page, that drafts labels for its documents with a configuration."
+  },
+  "testStudio.generateDraftLabels.headerDescription": {
+    "defaultMessage": "{testSetId} · {count, plural, one {# document} other {# documents}}",
+    "description": "Under the Generate draft labels dialog's header: the test set's name, {testSetId}, and its number of documents, {count}."
+  },
+  "testStudio.generateDraftLabels.intro": {
+    "defaultMessage": "Generated labels are written to this set's ground truth immediately, as draft labels to review. Its current labels are preserved in the set's published version.",
+    "description": "First paragraph of the Generate draft labels dialog: where the drafted labels go."
+  },
+  "testStudio.generateDraftLabels.labelCount": {
+    "defaultMessage": "Label {count, plural, one {# document} other {# documents}}",
+    "description": "Confirm button of the Generate draft labels dialog. {count} is how many documents will be labeled. Short."
+  },
+  "testStudio.generateDraftLabels.labelEveryDocument": {
+    "defaultMessage": "Label every document that needs it",
+    "description": "Confirm button of the Generate draft labels dialog when every document of a set larger than one page is chosen; the server counts them. Short."
+  },
+  "testStudio.generateDraftLabels.loadFailed": {
+    "defaultMessage": "Could not load documents. Close and reopen the dialog to retry.",
+    "description": "Error in the Generate draft labels dialog when the documents to choose from could not be loaded."
+  },
+  "testStudio.generateDraftLabels.loadingDocuments": {
+    "defaultMessage": "Loading documents",
+    "description": "Shown in the Generate draft labels dialog's document table while its documents load."
+  },
+  "testStudio.generateDraftLabels.loadingProfiles": {
+    "defaultMessage": "Loading configuration profiles",
+    "description": "Shown in the Configuration profile list of the Generate draft labels dialog while the profiles load."
+  },
+  "testStudio.generateDraftLabels.loadingProfilesBelow": {
+    "defaultMessage": "Loading configuration profiles…",
+    "description": "Shown beside a spinner at the foot of the Generate draft labels dialog while the configuration profiles load."
+  },
+  "testStudio.generateDraftLabels.noDocuments": {
+    "defaultMessage": "No documents.",
+    "description": "Empty state of the Generate draft labels dialog's document table."
+  },
+  "testStudio.generateDraftLabels.notReplaceable": {
+    "defaultMessage": "Ground truth — not replaceable",
+    "description": "Generate draft labels dialog's document table, last column: the document's ground truth is uploaded or reviewed, so it cannot be chosen."
+  },
+  "testStudio.generateDraftLabels.nothingToLabel": {
+    "defaultMessage": "Nothing to label",
+    "description": "Disabled confirm button of the Generate draft labels dialog when no chosen document can be labeled. Short."
+  },
+  "testStudio.generateDraftLabels.partialNote": {
+    "defaultMessage": "Documents already carrying reviewed or uploaded ground truth are skipped. The exact number is counted server-side when the job starts, and reported on the progress banner.",
+    "description": "Note under the label-every-document checkbox of the Generate draft labels dialog, for a set larger than one page."
+  },
+  "testStudio.generateDraftLabels.profileDescription": {
+    "defaultMessage": "Which configuration to label with. Pick a different profile to compare, or to redo a run that used the wrong settings.",
+    "description": "Help under the Configuration profile field of the Generate draft labels dialog."
+  },
+  "testStudio.generateDraftLabels.profileLabel": {
+    "defaultMessage": "Configuration profile",
+    "description": "Label of the Generate draft labels dialog field that picks the configuration profile to label with."
+  },
+  "testStudio.generateDraftLabels.replaceBody": {
+    "defaultMessage": "These already carry machine-drafted labels. Re-labeling overwrites them — useful for correcting a config mistake, but any draft you have not reviewed yet will be discarded. Human-reviewed and uploaded ground truth is never replaced.",
+    "description": "Body of the warning in the Generate draft labels dialog about replacing earlier drafts."
+  },
+  "testStudio.generateDraftLabels.replaceHeader": {
+    "defaultMessage": "{count, plural, one {# document will have its draft labels replaced} other {# documents will have their draft labels replaced}}",
+    "description": "Header of the warning in the Generate draft labels dialog: {count} of the chosen documents already have machine-drafted labels."
+  },
+  "testStudio.generateDraftLabels.revisionDescription": {
+    "defaultMessage": "Defaults to the profile’s current configuration. Labels record which revision drafted them, so a later save cannot change what they were drafted with.",
+    "description": "Help under the revision field of the Generate draft labels dialog, which picks a saved revision of the configuration profile."
+  },
+  "testStudio.generateDraftLabels.selected": {
+    "defaultMessage": "{count, plural, one {# document} other {# documents}} selected. Paging keeps your selection.",
+    "description": "Generate draft labels dialog, above the document table: {count} documents are chosen."
+  },
+  "testStudio.generateDraftLabels.selectedAcrossPages": {
+    "defaultMessage": "{count, plural, one {# document} other {# documents}} selected across all pages. Paging keeps your selection.",
+    "description": "Generate draft labels dialog, above the document table of a set larger than one page: {count} documents are chosen, on any page."
+  },
+  "testStudio.generateDraftLabels.willBeReplaced": {
+    "defaultMessage": "Will be replaced",
+    "description": "Generate draft labels dialog's document table, last column: the document's machine draft will be replaced. Short."
+  },
   "testStudio.header.back": {
     "defaultMessage": "Back to Test Results",
     "description": "Button in the header of a Test Studio page that returns to the list of test runs."
