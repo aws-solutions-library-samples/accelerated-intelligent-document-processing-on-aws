@@ -77,6 +77,12 @@ from idp_common.config.routing_validation import REVIEW_RESULT_CHOICES, routing_
 from idp_common.decision_tables import evaluate
 from idp_common.decision_tables.models import DecisionResult, EngineError
 from idp_common.decision_tables.sfeel import display_values
+from idp_common.run_plan.asl import (
+    ENTRY_BEGINNING,
+    ENTRY_CLASSIFICATION,
+    ENTRY_EXTRACTION,
+)
+from idp_common.run_plan.models import RunKind
 
 from .api_models import RoutingTestResult
 from .hook_results import HookResults
@@ -308,18 +314,59 @@ def runs_tables_at(document: Any, config: Any, stage: str) -> bool:
     return not is_test_studio_document(document) and bool(hook_tables(config, stage))
 
 
+#: For each kind of run, whether it starts a chain, so that its tables may run
+#: the document again. A rule never starts a run that discards a person's edits
+#: or a finished review, and starts one run per chain. Every ``RunKind`` is
+#: listed, and a test fails for one that is not.
+_STARTS_A_CHAIN: Dict[RunKind, bool] = {
+    RunKind.NEW_UPLOAD: True,
+    # A person asked for these two, and for what they discard.
+    RunKind.REPROCESS: True,
+    RunKind.SENT_BACK: True,
+    # The run a ``run_from`` outcome asked for: the chain had its one.
+    RunKind.ROUTING_RERUN: False,
+    # A person's edits or corrections are in the results.
+    RunKind.SAVED_EDITS: False,
+    RunKind.REVIEW_COMPLETED: False,
+    RunKind.LEGACY_REVIEW: False,
+    # A person ended the review: with the machine output, or by rejecting.
+    RunKind.REVIEW_SKIPPED: False,
+    RunKind.REVIEW_REJECTED: False,
+    # The plan does not say whether the failed run was itself a run again, or
+    # whether the document holds edits.
+    RunKind.RESTART_FAILED: False,
+}
+
+#: Where a run enters that extracts every section, so it has replaced every
+#: result a person could have edited before it. A later entry, and one that
+#: extracts the named sections only, keeps results that may hold edits.
+_ENTRIES_THAT_EXTRACT_EVERY_SECTION = frozenset(
+    {ENTRY_BEGINNING, ENTRY_CLASSIFICATION, ENTRY_EXTRACTION}
+)
+
+
 def skips_run_from(run_plan: Optional[Mapping[str, Any]], *, finalizing: bool) -> bool:
     """Whether this run evaluates its tables with their ``run_from`` outcomes skipped.
 
-    A document runs again once per chain. The run a ``run_from`` outcome asked
-    for (kind ``routing_rerun``) skips them, and so does the run after a
-    completed review (kind ``review_completed``, or the review item's finalize
-    execution with no plan), so a reviewed document is not extracted again under
-    another profile. A send-back and a reprocess start a new chain, and
-    evaluate them. Every decider asks this, so they agree.
+    A routing rule never starts a run that discards a person's edits or a
+    finished review, and starts one run per chain. So ``run_from`` outcomes are
+    evaluated only on a run that starts a chain (``_STARTS_A_CHAIN``: an upload,
+    a reprocess or a send-back) and extracts every section
+    (``_ENTRIES_THAT_EXTRACT_EVERY_SECTION``), and not on a review item's
+    finalize run. A run with no plan, or of a kind this code does not know, skips
+    them: what it keeps is not known. ``run_plan`` is the ``runPlan`` block of the
+    execution input. Every decider asks this, so they agree.
     """
-    kind = (run_plan or {}).get("kind")
-    return finalizing or kind in _CHAIN_CONTINUES
+    plan = run_plan or {}
+    try:
+        starts_a_chain = _STARTS_A_CHAIN.get(RunKind(plan.get("kind")), False)
+    except ValueError:
+        starts_a_chain = False
+    return (
+        finalizing
+        or not starts_a_chain
+        or plan.get("startAt") not in _ENTRIES_THAT_EXTRACT_EVERY_SECTION
+    )
 
 
 def without_run_from(table: RoutingTable) -> RoutingTable:
@@ -327,9 +374,7 @@ def without_run_from(table: RoutingTable) -> RoutingTable:
 
     A routing rule whose action is ``run_from`` is left out, so evaluation goes on
     to the next rule, and a default outcome whose action is ``run_from`` becomes
-    no review. The run a ``run_from`` outcome asked for evaluates this table, and
-    so does the run after a review: one run again per chain, and a reviewed
-    document is not extracted again under another profile.
+    no review. ``skips_run_from`` says which runs evaluate this table.
     """
     rules = [rule for rule in table.rules if run_from_of(rule.actions) is None]
     default = table.default_outcome
@@ -913,9 +958,9 @@ def decide(
     7a. A ``run_from`` outcome answers ``rerun`` with the step, the profile and
        the overrides, and the record of the decision (``RoutedBy``), withdrawing
        a live review the same way: the run ends, and the run that follows routes
-       the document again. On that run (kind ``routing_rerun``) and on the run
-       after a review, ``run_from`` outcomes are skipped (``without_run_from``).
-       An outcome ``rerun_check`` refuses places the document in the Default
+       the document again. ``run_from`` outcomes are skipped
+       (``without_run_from``) on that run and on a run that keeps a person's edits
+       or review (``skips_run_from``). An outcome ``rerun_check`` refuses places the document in the Default
        queue, with the refusal in its reason (``rerun_unavailable``).
     8. A queue outcome places the document: in the named queue, or in the Default
        queue when that one is missing or disabled. A document whose review was
@@ -1212,13 +1257,6 @@ def decide(
     )
 
 
-#: The run kinds that continue a chain, so skip ``run_from`` outcomes:
-#: ``RunKind.ROUTING_RERUN`` and ``RunKind.REVIEW_COMPLETED``
-#: (``idp_common.run_plan.models``, not imported: the run plan block carries the
-#: value).
-_CHAIN_CONTINUES = frozenset({"routing_rerun", "review_completed"})
-
-
 def _log_hook_decision(
     stage: str,
     table_id: str,
@@ -1452,8 +1490,9 @@ def decide_at_hook(
        not route it.
     2. With no enabled table there in the document's revision (or none with that
        id), the run continues (``no_table``).
-    3. On a ``routing_rerun`` run and on the run after a review, ``run_from``
-       outcomes are skipped (``without_run_from``): one run again per chain.
+    3. On a run that keeps a person's edits or review, or that already ran again,
+       ``run_from`` outcomes are skipped (``skips_run_from``), as at the Review
+       Routing step.
     4. The tables are evaluated in turn, each with its own engine. The first
        whose outcome is ``run_from`` decides: ``rerun_check`` is asked with its
        step, profile and overrides, a live review an earlier run left behind is

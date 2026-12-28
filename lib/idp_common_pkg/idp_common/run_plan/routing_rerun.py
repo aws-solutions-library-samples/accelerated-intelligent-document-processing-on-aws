@@ -87,6 +87,7 @@ __all__ = [
     "abandon",
     "already_handed_off",
     "read_record",
+    "release_hand_off",
     "request_for",
     "rerun_check",
     "rerun_of",
@@ -239,15 +240,17 @@ def store_record(
 
 
 def _row_hand_off(document_service: Any, object_key: str) -> Mapping[str, Any]:
-    """The row's routing record and execution, read consistently: ``{}`` when
-    the row has neither."""
+    """The row's routing record, execution, status and profile, read
+    consistently: ``{}`` when there is no row."""
     item = document_service.client.get_item(
         {"PK": f"doc#{object_key}", "SK": "none"},
         consistent_read=True,
-        projection_expression="#r, #a",
+        projection_expression="#r, #a, #s, #p",
         expression_attribute_names={
             "#r": RECORD_ATTRIBUTE,
             "#a": "WorkflowExecutionArn",
+            "#s": "ObjectStatus",
+            "#p": "ConfigVersion",
         },
     )
     return item or {}
@@ -473,6 +476,45 @@ def drop_record(document_service: Any, object_key: str, token: str) -> None:
         if getattr(error, "error_code", None) == CONDITIONAL_CHECK_FAILED:
             return
         logger.warning("event=routing_rerun_record_not_removed", exc_info=True)
+
+
+def release_hand_off(
+    document_service: Any, history_store: Any, object_key: str
+) -> None:
+    """Give up a request still waiting on the row, before a person's run replaces it.
+
+    A run that ended for a ``run_from`` outcome is handed off when its event
+    arrives, which can be late (a redelivery, a dead-letter queue redrive). If the
+    document was aborted and then queued again meanwhile, the late event must not
+    take that run over. With the record gone, :func:`already_handed_off` answers
+    that the request was handled. A start that recreates the row needs no call.
+
+    The record of an aborted document goes into ``rerun_by_routing_not_run``, as
+    its event would have recorded it. Nothing is written when the row has no
+    record. A failed read or removal raises, so the caller queues nothing.
+    """
+    row = _row_hand_off(document_service, object_key)
+    stored = row.get(RECORD_ATTRIBUTE)
+    if not isinstance(stored, Mapping):
+        return
+    execution_arn = str(row.get("WorkflowExecutionArn") or "")
+    if (
+        row.get("ObjectStatus") == "ABORTED"
+        and execution_arn
+        and stored.get("token") == rerun_token(execution_arn)
+    ):
+        abandon(
+            document_service,
+            history_store,
+            object_key,
+            execution_arn,
+            reason=NOT_RUN_ABORTED,
+            message=ABORTED_MESSAGE,
+            from_profile=row.get("ConfigVersion"),
+            keep_record=True,
+        )
+    document_service.remove_attributes(object_key, [RECORD_ATTRIBUTE])
+    logger.info("event=routing_rerun_released; another run replaces it")
 
 
 def abandon(

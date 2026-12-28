@@ -770,6 +770,21 @@ class TestRunFromOverrides:
 
         assert "the profile the run uses is hook-only" in str(refused.value)
 
+    def test_a_hook_only_profile_can_name_one_that_is_not(self):
+        """Hook-only is a check on one profile. The run uses the named profile's own
+        models, which docs/lambda-hook-inference.md says, so the save is accepted."""
+        from idp_common.config.hook_only import hook_only_violations
+
+        config = _config([_rule(actions=_run_from())])
+        config.model_routing.require_lambda_hook = True
+        target = ProfileInfo("detailed", False, False, config={})
+
+        validate_routing(
+            config, profile="lean", profile_lookup={"detailed": target}.get
+        )
+
+        assert [v for v in hook_only_violations(config) if "routing" in str(v)] == []
+
     def test_twenty_overrides_is_the_limit(self):
         from idp_common.config.run_overrides import MAX_OVERRIDES
 
