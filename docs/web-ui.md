@@ -1310,18 +1310,20 @@ once more.
 
 **What stays English.** These are not translated:
 
-- the text that is not yet in the UI's message catalog on the admin, configuration and Test
-  Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
-  item's edit page and on a test set's queue page in Review Studio. The configuration editor's
+- the text that is not yet in the UI's message catalog on the admin and Test Studio screens,
+  which are only partly translated, and in what Test Studio shows on a test-set item's edit page
+  and on a test set's queue page in Review Studio. The configuration editor's
   settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
-- on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
-  for dragging a page, and the error shown when the grouping cannot be saved on the document page
-  or on a document's edit page;
+- on the **Edit Page Grouping** board, the error shown when the grouping cannot be saved on the
+  document page or on a document's edit page;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
 - the prompt a suggested chat prompt sends (its label is translated);
+- in **Preview prompts**, the text the solution adds around a configured prompt, such as the
+  forced tool's description, the class list's markup and the `Expected Schema:` label, so that the
+  preview and its token count match what the model receives;
 - in Agent Chat's tool-activity block, the working text of the Code Intelligence agent and of
   external MCP agents, which send their queries to services outside the deployment; the reply
   itself, and the working text of the Analytics and Error Analyzer agents, are in the chosen
