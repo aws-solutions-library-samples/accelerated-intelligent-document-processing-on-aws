@@ -664,6 +664,9 @@ interface User {
   isAnnotator?: boolean | null;
 }
 
+// A header that wraps when its column is narrower than its text; table headers do not wrap on their own.
+const WRAPPING_HEADER: React.CSSProperties = { whiteSpace: 'normal' };
+
 const UserManagementLayout = (): React.JSX.Element => {
   const intl = useIntl();
   const { awsConfig } = useAppContext();
@@ -1130,12 +1133,15 @@ const UserManagementLayout = (): React.JSX.Element => {
     },
     {
       id: 'allowedConfigVersions',
-      header: intl.formatMessage(messages.configScopeColumn),
+      // The two scope headers may wrap. In French (« Périmètre des profils », « Périmètre des jeux de
+      // tests ») they made the table 1,436 px wide at 1,600 px with the navigation open, in a 1,191 px
+      // box, and pushed the Actions column out of view; the English (1,203 px) fitted but for 12 px.
+      header: <span style={WRAPPING_HEADER}>{intl.formatMessage(messages.configScopeColumn)}</span>,
       cell: (item: User) => formatConfigVersions(item.allowedConfigVersions, item),
     },
     {
       id: 'allowedTestSets',
-      header: intl.formatMessage(messages.testSetScopeColumn),
+      header: <span style={WRAPPING_HEADER}>{intl.formatMessage(messages.testSetScopeColumn)}</span>,
       cell: (item: User) => {
         // Only meaningful for a user who holds Annotator; for every other role the axis is unused,
         // and rendering "All test sets" would wrongly imply they can annotate.
