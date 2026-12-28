@@ -24984,7 +24984,7 @@
     "sourceHash": "d25f055604a0ea81"
   },
   "schemaBuilder.constraints.string.patternPlaceholder": {
-    "message": "p. ex. ^\\d'{'3'}'-\\d'{'2'}'-\\d'{'4'}'$ pour le format d’un numéro de sécurité sociale américain (SSN)",
+    "message": "p. ex. ^\\d'{'3'}'-\\d'{'2'}'-\\d'{'4'}'$ pour un SSN",
     "sourceHash": "8a5dea84dcc74890"
   },
   "schemaBuilder.constraints.value.clearAll": {
@@ -25460,7 +25460,7 @@
     "sourceHash": "12e04f0325d4bc33"
   },
   "schemaBuilder.inspector.sourcePageTypesPlaceholder": {
-    "message": "Sélectionnez les types de page où ce champ apparaît",
+    "message": "Sélectionnez des types de page",
     "sourceHash": "6401916c18aaedb4"
   },
   "schemaBuilder.inspector.systemPromptHelp": {
