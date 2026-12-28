@@ -1275,6 +1275,31 @@ class TestDeleteFailureReporting:
         assert "the account's S3 buckets (AccessDenied)" in result.output
         assert "schedule-key-deletion" not in result.output
 
+    def test_a_key_missing_from_the_report_gets_no_deletion_command(self):
+        key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
+        client = self._client_returning(
+            StackDeletionResult(
+                success=True,
+                status="DELETE_COMPLETE",
+                stack_name="swept",
+                cleanup_result={
+                    "errors": [],
+                    "kms_keys_retained": [key_id],
+                    "kms_key_users": {},
+                },
+            )
+        )
+
+        with patch("idp_cli.cli.IDPClient", return_value=client):
+            result = CliRunner().invoke(
+                cli,
+                ["delete", "--stack-name", "swept", "--force", "--force-delete-all"],
+            )
+
+        assert result.exit_code == 0
+        assert f"Not checked for {key_id}" in result.output
+        assert "schedule-key-deletion" not in result.output
+
     def test_a_key_nothing_uses_gets_the_deletion_command(self):
         key_id = "1234abcd-12ab-34cd-56ef-1234567890ab"
         client = self._client_returning(

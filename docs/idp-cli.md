@@ -1144,7 +1144,11 @@ which takes in an extension stack's. It prints the `aws kms schedule-key-deletio
 command only for a key nothing it found uses. For any other key it names each table
 and bucket still encrypted with it, and anything it could not read, and prints no
 command. This runs with `--wait` and `--force-delete-all` and after a Terraform
-delete; `delete` without `--wait` cannot, and prints the steps below.
+delete; `delete` without `--wait` cannot, and prints the steps below. The
+`remove-deleted-stack-resources` sweep does not remove an `ExtensionTerraformStateBucket`,
+because CloudFormation shortens a nested stack's bucket names unpredictably; delete it
+yourself when `delete` names it.
+
 Its alias, `alias/<stack-name>-customer-encryption-key`, is deleted with the stack, so
 a new stack with the same name creates its own key and alias. The key's description
 names the stack it belonged to.

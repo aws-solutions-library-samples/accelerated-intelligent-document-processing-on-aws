@@ -78,6 +78,15 @@ class KeyUsers:
         self._key_ids[reference] = key_id
         return key_id
 
+    def _resolved(self, what: str, reference: str) -> Optional[str]:
+        """:meth:`_key_id`, recording ``what`` as unreadable when the reference
+        does not resolve: an alias deleted with its stack, or a DescribeKey the
+        caller may not call, says nothing about which key it is."""
+        key = self._key_id(reference)
+        if key is None:
+            self._unreadable[what] = f"its key {reference} could not be resolved"
+        return key
+
     def _table_key(self, name: str) -> Optional[str]:
         if name not in self._table_keys:
             key: Optional[str] = None
@@ -88,7 +97,7 @@ class KeyUsers:
                 # is DELETING here and uses no key any more.
                 if table.get("TableStatus") != "DELETING":
                     arn = (table.get("SSEDescription") or {}).get("KMSMasterKeyArn")
-                    key = self._key_id(arn) if arn else None
+                    key = self._resolved(f"{TABLE} {name}", arn) if arn else None
             except Exception as e:  # noqa: BLE001 - classified below
                 if _error_code(e) not in _NOT_FOUND:
                     self._unreadable[f"{TABLE} {name}"] = str(e)
@@ -106,7 +115,7 @@ class KeyUsers:
                     default = rule.get("ApplyServerSideEncryptionByDefault") or {}
                     reference = default.get("KMSMasterKeyID")
                     if reference:
-                        key = self._key_id(reference)
+                        key = self._resolved(f"{BUCKET} {name}", reference)
                         break
             except Exception as e:  # noqa: BLE001 - classified below
                 if _error_code(e) not in _NOT_FOUND:

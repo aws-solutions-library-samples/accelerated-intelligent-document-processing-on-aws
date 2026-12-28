@@ -707,8 +707,9 @@ def _print_retained_kms_keys(
         )
         return
     console.print(
-        "[bold]KMS key kept:[/bold] the key that encrypts the retained buckets is "
-        "retained so their data stays readable. It costs about $1 a month ($3 "
+        "[bold]KMS key kept:[/bold] the key that encrypts the deployment's retained "
+        "buckets and tables is retained so their data stays readable. It costs "
+        "about $1 a month ($3 "
         "once automatic rotation has run twice)."
     )
     if key_ids:
@@ -732,9 +733,12 @@ def _print_retained_kms_keys(
     if key_ids and key_users is not None:
         unused = []
         for key_id in key_ids:
-            found = key_users.get(key_id) or {}
-            users = found.get("users") or []
-            unchecked = found.get("unchecked") or []
+            found = key_users.get(key_id)
+            users = (found or {}).get("users") or []
+            # A key the check did not report on was not checked.
+            unchecked = (
+                (found.get("unchecked") or []) if found else ["this key (no report)"]
+            )
             if not users and not unchecked:
                 unused.append(key_id)
                 continue

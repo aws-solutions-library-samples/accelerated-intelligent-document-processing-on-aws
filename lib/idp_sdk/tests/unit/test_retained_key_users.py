@@ -149,6 +149,18 @@ def test_a_table_still_being_deleted_uses_no_key(aws):
     }
 
 
+def test_a_key_reference_that_does_not_resolve_is_unchecked(aws):
+    """A bucket naming its key by an alias deleted with the stack says nothing
+    about which key it is, so the key must not be reported as unused."""
+    key = _key()
+    _bucket(f"{STACK}-inputbucket-abc", "alias/ctm-ext1224-customer-encryption-key")
+
+    report = key_users(REGION, [key["id"]], STACK)
+
+    assert report[key["id"]]["users"] == []
+    assert report[key["id"]]["unchecked"] == [f"S3 bucket {STACK}-inputbucket-abc"]
+
+
 def test_what_could_not_be_read_is_reported_rather_than_read_as_unused(aws):
     """An access-denied describe must not make the key look safe to delete."""
     key = _key()
