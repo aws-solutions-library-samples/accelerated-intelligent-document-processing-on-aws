@@ -390,7 +390,7 @@ const TestRunner = ({
       setTestSets(testSetsData);
     } catch (err) {
       console.error('TestRunner: Failed to load test sets:', err);
-      setError(intl.formatMessage(messages.loadFailed, { error: err instanceof Error ? err.message : String(err) }));
+      setError(intl.formatMessage(messages.loadFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setTestSetsLoading(false);
     }
@@ -468,7 +468,7 @@ const TestRunner = ({
         graphQLErrors: errObj.graphQLErrors,
       });
 
-      setError(getErrorMessage(err));
+      setError(getErrorMessage(err, intl));
     } finally {
       setLoading(false);
     }

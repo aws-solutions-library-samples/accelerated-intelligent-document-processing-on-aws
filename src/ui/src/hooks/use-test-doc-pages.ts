@@ -21,6 +21,7 @@ import { defineMessages, useIntl, type IntlShape, type NoMessageValues } from 'r
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../api/client-shim';
 import { getFilePresignedUrl } from '../graphql/generated';
+import { getErrorMessage } from '../utils/errorUtils';
 
 const client = generateClient();
 const logger = new ConsoleLogger('useTestDocPages');
@@ -58,12 +59,12 @@ const messages = defineMessages<{
 /**
  * Why the pages could not be loaded, kept as data and worded while the hook renders, so the error
  * follows the current language: the load runs in an effect that may start before the catalog arrives.
- * `detail` is the browser's or the PDF reader's own text, shown as it came.
+ * `cause` is what the browser or the PDF reader threw, worded by `getErrorMessage` (its own text, as it came).
  */
 type PagesFailure =
   | { kind: 'noPresignedUrl' }
   | { kind: 'fetchFailed'; status: number; statusText: string }
-  | { kind: 'other'; detail: string };
+  | { kind: 'other'; cause: unknown };
 
 class PagesFailureError extends Error {
   constructor(readonly failure: PagesFailure) {
@@ -76,7 +77,7 @@ const formatFailure = (intl: IntlShape, failure: PagesFailure): string => {
   if (failure.kind === 'noPresignedUrl') error = intl.formatMessage(messages.noPresignedUrl);
   else if (failure.kind === 'fetchFailed')
     error = intl.formatMessage(messages.fetchFailed, { status: failure.status, statusText: failure.statusText });
-  else error = failure.detail;
+  else error = getErrorMessage(failure.cause, intl);
   return intl.formatMessage(messages.loadFailed, { error });
 };
 
@@ -192,7 +193,7 @@ const useTestDocPages = (bucket: string | undefined, inputKey: string | undefine
       } catch (err) {
         logger.error('Error rendering test document pages:', err);
         if (!cancelled) {
-          setFailure(err instanceof PagesFailureError ? err.failure : { kind: 'other', detail: (err as Error).message });
+          setFailure(err instanceof PagesFailureError ? err.failure : { kind: 'other', cause: err });
         }
       } finally {
         if (!cancelled) {

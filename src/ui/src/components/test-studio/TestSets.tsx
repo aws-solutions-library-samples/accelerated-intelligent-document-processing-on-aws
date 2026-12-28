@@ -27,6 +27,7 @@ import useUserRole from '../../hooks/use-user-role';
 import { deleteTestSets, getTestSets, estimateReviewEffort, getDraftLabelJob, updateTestSet } from '../../graphql/generated';
 import type { DocumentClassType } from '../../graphql/generated/schema-types';
 import { getErrorMessage } from '../../utils/errorUtils';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import GenerateSyntheticDataModal from './GenerateSyntheticDataModal';
 import CreateTestSetWizard from './CreateTestSetWizard';
@@ -119,7 +120,10 @@ const generationMessages = defineMessages<{
   },
 });
 
-type Notice = string | { readonly message: MessageDescriptor; readonly values?: Record<string, string | number> };
+/** A notice: text, or a message worded when shown; `reasonFrom` is an error whose text, worded when shown, is its {reason}. */
+type Notice =
+  | string
+  | { readonly message: MessageDescriptor; readonly values?: Record<string, string | number>; readonly reasonFrom?: unknown };
 
 const messages = defineMessages<{
   updatedNotice: { readonly name: string; readonly count: number };
@@ -641,7 +645,13 @@ const TestSets = (): React.JSX.Element => {
   // at mount, whose closure holds the intl of that first render.
   const [error, setError] = useState<Notice>('');
   const [successMessage, setSuccessMessage] = useState<Notice>('');
-  const noticeText = (notice: Notice): string => (typeof notice === 'string' ? notice : intl.formatMessage(notice.message, notice.values));
+  const noticeText = (notice: Notice): string =>
+    typeof notice === 'string'
+      ? notice
+      : intl.formatMessage(
+          notice.message,
+          notice.reasonFrom === undefined ? notice.values : { ...notice.values, reason: getErrorMessage(notice.reasonFrom, intl) },
+        );
   const classTypeChoices = documentClassTypeOptions(intl);
   // Sets seen mid-update, so a completion can be announced once when it lands.
   //
@@ -783,9 +793,7 @@ const TestSets = (): React.JSX.Element => {
       return new Set(backendTestSets.flatMap((ts) => (ts ? [ts.id] : [])));
     } catch (err) {
       console.error('TestSets: Failed to load test sets:', err);
-      setError(
-        err instanceof Error ? { message: messages.loadFailed, values: { reason: err.message } } : { message: messages.loadFailedUnknown },
-      );
+      setError(err instanceof Error ? { message: messages.loadFailed, reasonFrom: err } : { message: messages.loadFailedUnknown });
       return null;
     } finally {
       setInitialLoading(false);
@@ -906,7 +914,9 @@ const TestSets = (): React.JSX.Element => {
           setError(
             intl.formatMessage(generationMessages.failed, {
               name: genJobs[jobId]?.name || intl.formatMessage(generationMessages.unnamedJob),
-              reason: job.errorMessage || intl.formatMessage(generationMessages.unknownError),
+              reason: job.errorMessage
+                ? extractGraphQLErrorMessage(job.errorMessage, intl)
+                : intl.formatMessage(generationMessages.unknownError),
             }),
           );
         } else {
@@ -997,7 +1007,7 @@ const TestSets = (): React.JSX.Element => {
       setTestSets((result.data.getTestSets || []).filter((ts): ts is NonNullable<typeof ts> => ts !== null));
     } catch (err) {
       console.error('Error refreshing test sets:', err);
-      const errorMessage = getErrorMessage(err);
+      const errorMessage = getErrorMessage(err, intl);
       setError(intl.formatMessage(messages.refreshFailed, { reason: errorMessage }));
     } finally {
       setRefreshing(false);
@@ -1055,7 +1065,7 @@ const TestSets = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Error updating test set:', err);
-      const errorMessage = getErrorMessage(err);
+      const errorMessage = getErrorMessage(err, intl);
       setError(intl.formatMessage(messages.updateFailed, { reason: errorMessage }));
     } finally {
       setLoading(false);
@@ -1078,7 +1088,7 @@ const TestSets = (): React.JSX.Element => {
       setError('');
     } catch (err) {
       console.error('Error deleting test sets:', err);
-      const reason = getErrorMessage(err);
+      const reason = getErrorMessage(err, intl);
       // The server deletes each set it can and reports only the ones it refused
       // (busy) or could not finish, so the rest are already gone. Reload rather
       // than wait for a poll, which may not be running, and count what went.

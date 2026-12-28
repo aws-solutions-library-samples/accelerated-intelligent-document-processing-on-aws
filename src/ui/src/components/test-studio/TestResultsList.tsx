@@ -20,6 +20,8 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { useSearchParams } from 'react-router';
 import { generateClient } from '../../api/client-shim';
 import { getTestRuns, deleteTests, abortTestRuns } from '../../graphql/generated';
+import { getErrorMessage } from '../../utils/errorUtils';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import { abortSuccessMessages } from './abortResultMessages';
 import DeleteTestModal from './DeleteTestModal';
 import AbortTestModal from './AbortTestModal';
@@ -720,7 +722,7 @@ const TestResultsList = ({
       const typedErr = err as { errors?: Array<{ message: string }> };
       const fetchErrorMsg =
         typedErr.errors?.length && typedErr.errors.length > 0
-          ? typedErr.errors.map((e: { message: string }) => e.message).join('; ')
+          ? typedErr.errors.map((e: { message: string }) => getErrorMessage(e, intl)).join('; ')
           : intl.formatMessage(messages.loadFailed);
       setError(fetchErrorMsg);
     } finally {
@@ -826,7 +828,7 @@ const TestResultsList = ({
         // Clear success message after 5 seconds
         setTimeout(() => setSuccessMessage(null), 5000);
       } else {
-        setErrorMessage(intl.formatMessage(messages.abortFailed, { message: String(abortResult.message ?? '') }));
+        setErrorMessage(intl.formatMessage(messages.abortFailed, { message: extractGraphQLErrorMessage(abortResult.message ?? '', intl) }));
         setTimeout(() => setErrorMessage(null), 5000);
       }
 

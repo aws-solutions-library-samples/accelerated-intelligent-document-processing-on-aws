@@ -58,7 +58,7 @@ import {
 } from '../../graphql/generated';
 import useAppContext from '../../contexts/app';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { isRefusedPageToken } from '../../hooks/utils/graphql-error';
+import { extractGraphQLErrorMessage, isRefusedPageToken } from '../../hooks/utils/graphql-error';
 import ListRestartAlert from '../common/ListRestartAlert';
 import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
@@ -1632,7 +1632,13 @@ const TestSetDetail = (): React.JSX.Element => {
           text: (
             <FormattedMessage
               {...messages.generationFailed}
-              values={{ error: job.errorMessage || <FormattedMessage {...messages.unknownError} /> }}
+              values={{
+                error: job.errorMessage ? (
+                  extractGraphQLErrorMessage(job.errorMessage, intl)
+                ) : (
+                  <FormattedMessage {...messages.unknownError} />
+                ),
+              }}
             />
           ),
         });
@@ -1671,7 +1677,7 @@ const TestSetDetail = (): React.JSX.Element => {
     } catch (err) {
       logger.error('Error removing documents:', err);
       setShowRemoveModal(false);
-      setError(<FormattedMessage {...messages.removeFailed} values={{ error: getErrorMessage(err) }} />);
+      setError(<FormattedMessage {...messages.removeFailed} values={{ error: getErrorMessage(err, intl) }} />);
     } finally {
       setIsRemoving(false);
     }
@@ -1756,7 +1762,7 @@ const TestSetDetail = (): React.JSX.Element => {
       // entered, so a retry sends the same token *and* the same input. Closing it would
       // reset those to their defaults, and the retry would publish something the user never
       // chose if the first try had genuinely failed.
-      setPublishError(getErrorMessage(err));
+      setPublishError(getErrorMessage(err, intl));
     } finally {
       setIsPublishing(false);
     }
@@ -1830,7 +1836,7 @@ const TestSetDetail = (): React.JSX.Element => {
       logger.error('Error starting draft labeling:', err);
       // Surface the server's message: several are deliberate and actionable.
       const message = (err as { errors?: { message?: string }[] })?.errors?.[0]?.message;
-      setError(message || <FormattedMessage {...messages.startLabelingFailed} />);
+      setError(message ? getErrorMessage(err, intl) : <FormattedMessage {...messages.startLabelingFailed} />);
     } finally {
       setIsStartingLabels(false);
     }
@@ -1870,7 +1876,7 @@ const TestSetDetail = (): React.JSX.Element => {
           if (job.status === 'FAILED') {
             setError(
               job.error ? (
-                <FormattedMessage {...messages.labelingFailedWithReason} values={{ error: job.error }} />
+                <FormattedMessage {...messages.labelingFailedWithReason} values={{ error: extractGraphQLErrorMessage(job.error, intl) }} />
               ) : (
                 <FormattedMessage {...messages.labelingFailed} />
               ),

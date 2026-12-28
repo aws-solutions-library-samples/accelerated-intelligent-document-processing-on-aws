@@ -929,11 +929,11 @@ const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span styl
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 const settingCode = (chunks: React.ReactNode[]): React.JSX.Element => <Box variant="code">{chunks}</Box>;
 
-/** Why the last Re-Run attempt started no run; `failed` carries the service's own message. */
+/** Why the last Re-Run attempt started no run; `failed` carries the error, worded when shown. */
 type ReRunProblem =
   | { readonly kind: 'noTestSet' | 'invalidFileCount' | 'noRun' }
   | { readonly kind: 'tooManyFiles'; readonly max: number }
-  | { readonly kind: 'failed'; readonly detail: string };
+  | { readonly kind: 'failed'; readonly cause: unknown };
 
 interface CostItem {
   context: string;
@@ -1904,7 +1904,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const [results, setResults] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   // The server's text when it sent one; an empty message is worded at render, in the UI's language.
-  const [error, setError] = useState<{ readonly message: string } | null>(null);
+  // The load error: the server's text as sent (matched below to tell a run still processing), and the error itself, worded when shown.
+  const [error, setError] = useState<{ readonly message: string; readonly cause: unknown } | null>(null);
   const [reRunLoading, setReRunLoading] = useState(false);
   const [showReRunModal, setShowReRunModal] = useState(false);
   const [reRunContext, setReRunContext] = useState('');
@@ -1998,7 +1999,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       } catch (err) {
         if (!isCancelled) {
           const typedErr = err as { errors?: Array<{ message: string }> };
-          setError({ message: typedErr.errors?.[0]?.message || (err as Error).message || '' });
+          setError({ message: typedErr.errors?.[0]?.message || (err as Error).message || '', cause: err });
         }
       } finally {
         if (!isCancelled) {
@@ -2041,7 +2042,9 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
     return (
       <Container header={<Header variant="h1">{intl.formatMessage(messages.title, { runId: testRunId })}</Header>}>
         <SpaceBetween size="m">
-          <Alert type={isProcessing ? 'info' : 'error'}>{error.message || intl.formatMessage(messages.unknownError)}</Alert>
+          <Alert type={isProcessing ? 'info' : 'error'}>
+            {error.message ? getErrorMessage(error.cause, intl) : intl.formatMessage(messages.unknownError)}
+          </Alert>
           <Button onClick={handleBackClick}>{intl.formatMessage(messages.backToResults)}</Button>
         </SpaceBetween>
       </Container>
@@ -2317,7 +2320,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           console.error(`Error ${index}:`, errorItem.message);
         });
       }
-      setReRunProblem({ kind: 'failed', detail: getErrorMessage(err) });
+      setReRunProblem({ kind: 'failed', cause: err });
     } finally {
       setReRunLoading(false);
     }
@@ -2327,7 +2330,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const reRunProblemText = (problem: ReRunProblem): string => {
     switch (problem.kind) {
       case 'failed':
-        return problem.detail;
+        return getErrorMessage(problem.cause, intl);
       case 'tooManyFiles':
         return intl.formatMessage(messages.reRunTooManyFiles, { max: problem.max });
       case 'noTestSet':

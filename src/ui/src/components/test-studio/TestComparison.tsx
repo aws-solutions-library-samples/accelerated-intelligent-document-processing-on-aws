@@ -17,6 +17,7 @@ import {
 } from '@cloudscape-design/components';
 import { generateClient } from '../../api/client-shim';
 import { compareTestRuns } from '../../graphql/generated';
+import { getErrorMessage } from '../../utils/errorUtils';
 import TestStudioHeader from './TestStudioHeader';
 import { ComparisonOmittedDetailNotice } from './OmittedDetailNotice';
 import useLocalStorage from '../common/local-storage';
@@ -722,8 +723,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           const typedError = error as { errors?: Array<{ message: string }>; message?: string };
           const errorMessage =
             typedError.errors?.length && typedError.errors.length > 0
-              ? typedError.errors.map((e: { message: string }) => e.message).join('; ')
-              : typedError.message || '';
+              ? typedError.errors.map((e: { message: string }) => getErrorMessage(e, intl)).join('; ')
+              : typedError.message
+                ? getErrorMessage(typedError, intl)
+                : '';
           // An empty error shows the page's own fallback text, in the UI's language.
           setComparisonData({ error: errorMessage });
         } finally {

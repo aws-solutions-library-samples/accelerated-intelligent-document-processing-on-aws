@@ -846,7 +846,7 @@ const CreateTestSetWizard = ({
       }
     } catch (err) {
       logger.error('Error checking files:', err);
-      if (isCurrent()) setError(intl.formatMessage(messages.checkFailed, { reason: getErrorMessage(err) }));
+      if (isCurrent()) setError(intl.formatMessage(messages.checkFailed, { reason: getErrorMessage(err, intl) }));
     } finally {
       setIsChecking(false);
     }
@@ -867,7 +867,7 @@ const CreateTestSetWizard = ({
       return true;
     } catch (err) {
       logger.error('Error validating test set name:', err);
-      setError(intl.formatMessage(messages.nameCheckFailed, { reason: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.nameCheckFailed, { reason: getErrorMessage(err, intl) }));
       return false;
     }
   };
@@ -991,7 +991,7 @@ const CreateTestSetWizard = ({
       close();
     } catch (err) {
       logger.error('Error creating test set:', err);
-      setError(intl.formatMessage(messages.createFailed, { reason: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.createFailed, { reason: getErrorMessage(err, intl) }));
     } finally {
       setIsSubmitting(false);
     }
