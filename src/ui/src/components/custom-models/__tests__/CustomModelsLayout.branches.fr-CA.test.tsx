@@ -136,6 +136,36 @@ describe('Custom Models page under fr-CA, notifications and states the main test
     expect(textOutsideCatalog(flash(), { allowed: DATA })).toEqual([]);
   });
 
+  it("shows the server's reason for a refused delete as it is, under the catalog's error title", async () => {
+    respond({
+      DeleteFinetuningJob: () => {
+        throw new Error('Job is being deleted');
+      },
+    });
+    renderWithIntl(<CustomModelsLayout />, FR_CA);
+    await screen.findByText('invoice-extraction-v1');
+    const table = createWrapper(document.body).findTable()!;
+    act(() => table.findRows()[0].find('button[aria-label="⟦Delete job⟧"]')!.click());
+    const dialog = await modalWith(/Delete Fine-tuning Job/);
+    act(() => dialog.findFooter()!.findAllButtons()[1].click());
+    expect(await screen.findByText('Job is being deleted')).toBeInTheDocument();
+    expect(screen.getByText('⟦Error⟧')).toBeInTheDocument();
+    expect(screen.queryByText('⟦Failed to delete fine-tuning job.⟧')).not.toBeInTheDocument();
+  });
+
+  it('shows the catalog badge for a completed job that is not deployed yet, in the deployment column', async () => {
+    respond({
+      ListFinetuningJobs: () => ({
+        data: { listFinetuningJobs: { items: [{ ...JOB, status: 'COMPLETED' }], nextToken: null, complete: true } },
+      }),
+    });
+    const { container } = renderWithIntl(<CustomModelsLayout />, FR_CA);
+    await screen.findByText('invoice-extraction-v1');
+    const badge = createWrapper(document.body).findTable()!.findRows()[0].findAllBadges();
+    expect(badge.map((b) => b.getElement().textContent)).toContain('⟦Pending⟧');
+    expect(textOutsideCatalog(container, { allowed: [...DATA, '2026-12-01 00 h 00 min 00 s'], attributes: ['aria-label'] })).toEqual([]);
+  });
+
   it('shows the catalog sentence when the test sets cannot be loaded', async () => {
     respond({
       GetTestSets: () => {

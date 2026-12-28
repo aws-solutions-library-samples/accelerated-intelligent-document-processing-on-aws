@@ -354,7 +354,9 @@ describe('plurals on the Custom Models page', () => {
     const options = await descriptions([{ id: 't', name: 'Set', fileCount }], () =>
       renderWithIntl(<CustomModelsLayout />, { ...FR_CA, messages: FR_PLURALS }),
     );
-    expect(options[0]).toContain(text);
+    // The option's description is the last text of the option, so anchor the count and its noun to its end:
+    // « 0 document » must not be the start of « 0 documents ».
+    expect(options[0]).toMatch(new RegExp(`(^|[^\\d])${text}$`));
   });
 
   const partial = (total: number) => {
