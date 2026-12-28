@@ -283,3 +283,17 @@ def test_a_keyed_model_sharing_its_identity_with_another_refers_naming_both():
     assert outcome.event["error"]["findings"] == []
     assert "'payable_v2'" in outcome.event["error"]["message"]
     assert engine.requests == []
+
+
+def test_the_duplicate_refusal_names_every_key_sharing_the_identity():
+    xml = model("payable.dmn")
+    outcome = evaluate_decision_step(
+        models={"a": xml, "b": xml, "c": xml},
+        inputs={},
+        required=["Payable amount"],
+        model_name="b",
+        model_ref="b",
+        engine=KieEngine(invoke=RecordedEngine({"ok": True})),
+    )
+    assert outcome.event["error"]["code"] == "DUPLICATE_MODEL_NAME"
+    assert outcome.event["error"]["message"].endswith("as 'a', 'c'")
