@@ -23,6 +23,7 @@ import { Modal, Box, SpaceBetween, Button, FormField, Input, Select, Alert } fro
 import type { SelectProps } from '@cloudscape-design/components';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { deepMerge } from '../../utils/configUtils';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { useProfileCreateAbility } from './profileCreateScope';
 
 const messages = defineMessages<{
@@ -183,10 +184,10 @@ const messages = defineMessages<{
 });
 
 /**
- * The dialog's error: the server's text, shown as it is, or one of the messages above with its
- * values, worded where it is shown so it follows a language switch.
+ * The dialog's error: text already worded, an error that was thrown (worded with `getErrorMessage`), or one
+ * of the messages above with its values, worded where it is shown so it follows a language switch.
  */
-type DialogError = string | { readonly message: MessageDescriptor; readonly values?: Record<string, string> };
+type DialogError = string | Error | { readonly message: MessageDescriptor; readonly values?: Record<string, string> };
 
 interface CreateConfigProfileModalProps {
   visible: boolean;
@@ -289,7 +290,7 @@ const CreateConfigProfileModal = ({
       onCreated(name, result.warnings ?? []);
     } catch (err) {
       console.error('Error creating configuration profile:', err);
-      setError(err instanceof Error ? err.message : { message: messages.unexpectedError });
+      setError(err instanceof Error ? err : { message: messages.unexpectedError });
     } finally {
       setCreating(false);
     }
@@ -321,7 +322,11 @@ const CreateConfigProfileModal = ({
       <SpaceBetween size="l">
         {error && (
           <Alert type="error" dismissible onDismiss={() => setError(null)}>
-            {typeof error === 'string' ? error : intl.formatMessage(error.message, error.values)}
+            {typeof error === 'string'
+              ? error
+              : error instanceof Error
+                ? getErrorMessage(error, intl)
+                : intl.formatMessage(error.message, error.values)}
           </Alert>
         )}
 

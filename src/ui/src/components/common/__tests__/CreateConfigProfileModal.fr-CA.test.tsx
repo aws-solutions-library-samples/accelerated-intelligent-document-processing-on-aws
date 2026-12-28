@@ -142,6 +142,23 @@ describe('CreateConfigProfileModal under fr-CA', () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect(saveAsNewVersion.mock.calls[0][2]).toBe('⟦Copied from ⟧lending');
   });
+
+  it('words a thrown error with a server code in French, and as sent in English after a switch', async () => {
+    fetchVersion.mockRejectedValueOnce(new Error('BAD_ARGUMENT: the source is gone'));
+    const view = renderWithIntl(
+      <CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={vi.fn()} />,
+      FR_CA,
+    );
+    await screen.findByText(/⟦Create New Configuration Profile⟧/);
+    await create('new-profile');
+    await waitFor(() => expect(modal().textContent).toContain('the source is gone'));
+    expect(modal().textContent).toContain('⟦');
+    expect(modal().textContent).not.toContain('BAD_ARGUMENT: the source is gone');
+    expect(modal().textContent).not.toContain('[object Object]');
+
+    view.setLocale('en');
+    await waitFor(() => expect(modal().textContent).toContain('BAD_ARGUMENT: the source is gone'));
+  });
 });
 
 describe('CreateConfigProfileModal across a language switch', () => {

@@ -17,6 +17,7 @@ import {
 import type { InputProps } from '@cloudscape-design/components';
 import { useSchemaDesigner } from '../../hooks/useSchemaDesigner';
 import { useSchemaValidation } from '../../hooks/useSchemaValidation';
+import { describeServerText } from '../../hooks/utils/graphql-error';
 import { useDebounce } from '../../hooks/useDebounce';
 import { FormattedMessage, defineMessages, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
@@ -1071,7 +1072,7 @@ const SchemaBuilder = ({
               {aggregatedValidationErrors.map((error) => (
                 <li key={`${error.className || 'unknown'}-${error.path}-${error.message}-${error.keyword || ''}`}>
                   {error.className && <strong>{error.className}</strong>}{' '}
-                  {intl.formatMessage(messages.validationError, { path: error.path, message: error.message })}
+                  {intl.formatMessage(messages.validationError, { path: error.path, message: describeServerText(error.message, intl) })}
                 </li>
               ))}
             </ul>

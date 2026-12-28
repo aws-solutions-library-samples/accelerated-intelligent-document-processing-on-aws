@@ -22,7 +22,7 @@ import Editor, { type OnMount } from '@monaco-editor/react';
 
 import yaml from 'js-yaml';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import useConfiguration from '../../hooks/use-configuration';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
@@ -48,10 +48,17 @@ import useConfigProfileRevisions from '../../hooks/use-config-profile-revisions'
 import { deepMerge } from '../../utils/configUtils';
 import { useFormatters } from '../../i18n/format';
 import { CONFIGURATION_PATH, configurationProfilePath } from '../../routes/constants';
-import { describeApiError } from '../../hooks/utils/graphql-error';
+import { describeApiError, describeServerText } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 /** The `?tab=` value of the former Prompt Preview tab, kept so old links open the dialog. */
 const PROMPT_PREVIEW_TAB_PARAM = 'prompt-preview';
+
+/**
+ * What a blueprint sync reported: the server's text, one of the page's messages, or the call's own
+ * failure. Worded where it is shown.
+ */
+type SyncNote = { readonly text: string } | { readonly said: MessageDescriptor } | { readonly cause: unknown };
 
 // The start of the server's text when a class sync fails, matched and stripped to list the class errors.
 const SYNC_CLASSES_ERROR_PREFIX = 'Failed to sync classes: ';
@@ -1215,8 +1222,9 @@ const ConfigurationLayout = (): React.JSX.Element => {
   // BDA/IDP Sync state
   const [syncingDirection, setSyncingDirection] = useState<string | null>(null); // Track which sync is running
   const [syncSuccess, setSyncSuccess] = useState(false);
-  const [syncSuccessMessage, setSyncSuccessMessage] = useState('');
-  const [syncError, setSyncError] = useState<string | null>(null);
+  // What a sync reported, kept unworded and worded where it is shown, so it follows a language switch.
+  const [syncSuccessMessage, setSyncSuccessMessage] = useState<SyncNote | null>(null);
+  const [syncError, setSyncError] = useState<SyncNote | null>(null);
   const [bdaProjectCreating, setBdaProjectCreating] = useState(false); // Track if BDA project is being created
   const [showSyncToBdaConfirmModal, setShowSyncToBdaConfirmModal] = useState(false);
 
@@ -2173,7 +2181,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Save error:', err);
-      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: (err as Error).message }));
+      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: getErrorMessage(err, intl) }));
     } finally {
       setIsSaving(false);
     }
@@ -2240,7 +2248,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Save as version error:', err);
-      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: (err as Error).message }));
+      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: getErrorMessage(err, intl) }));
     } finally {
       setIsSaving(false);
     }
@@ -2307,7 +2315,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
     } catch (err) {
       console.error('Reset error:', err);
-      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: (err as Error).message }));
+      setSaveError(intl.formatMessage(pageMessages.errorWithMessage, { message: getErrorMessage(err, intl) }));
     } finally {
       setIsSaving(false);
     }
@@ -2322,7 +2330,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
   ): Promise<void> => {
     setSyncingDirection(direction);
     setSyncSuccess(false);
-    setSyncSuccessMessage('');
+    setSyncSuccessMessage(null);
     setSyncError(null);
 
     try {
@@ -2348,14 +2356,14 @@ const ConfigurationLayout = (): React.JSX.Element => {
           idp_to_bda: blueprintMessages.syncedTo,
           bidirectional: blueprintMessages.syncedBoth,
         }[direction];
-        setSyncSuccessMessage(String(response.message || intl.formatMessage(syncedMessage)));
+        setSyncSuccessMessage(response.message ? { text: String(response.message) } : { said: syncedMessage });
 
         // If there are partial failures, also show the error details
         const syncErr = response.error;
         if (syncErr && syncErr.type === 'PARTIAL_SYNC_ERROR') {
           // Show both success and error for partial failures
           setTimeout(() => {
-            setSyncError(syncErr.message ?? null);
+            setSyncError(syncErr.message ? { text: syncErr.message } : null);
           }, 100); // Small delay to show success first
         }
 
@@ -2378,19 +2386,19 @@ const ConfigurationLayout = (): React.JSX.Element => {
         if (!hasWarnings) {
           setTimeout(() => {
             setSyncSuccess(false);
-            setSyncSuccessMessage('');
+            setSyncSuccessMessage(null);
           }, 5000);
         }
         logger.debug('BDA/IDP sync completed successfully');
       } else {
-        const errorMsg = String(response?.error?.message || response?.message || intl.formatMessage(pageMessages.syncFailed));
-        setSyncError(errorMsg);
+        const serverText = response?.error?.message || response?.message;
+        setSyncError(serverText ? { text: String(serverText) } : { said: pageMessages.syncFailed });
         setBdaProjectCreating(false); // Clear creating status on error
-        logger.error('Sync failed:', errorMsg);
+        logger.error('Sync failed:', serverText ?? 'no reason given');
       }
     } catch (err) {
       logger.error('Sync error:', err);
-      setSyncError(describeApiError(err, messages.syncAction, intl));
+      setSyncError({ cause: err });
       setBdaProjectCreating(false); // Clear creating status on error
     } finally {
       setSyncingDirection(null);
@@ -2424,7 +2432,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
       URL.revokeObjectURL(url);
       setShowExportModal(false);
     } catch (err) {
-      setSaveError(intl.formatMessage(pageMessages.exportFailed, { message: (err as Error).message }));
+      setSaveError(intl.formatMessage(pageMessages.exportFailed, { message: getErrorMessage(err, intl) }));
     }
   };
 
@@ -2512,6 +2520,14 @@ const ConfigurationLayout = (): React.JSX.Element => {
       </Container>
     );
   }
+
+  const sayNote = (note: SyncNote): string =>
+    'text' in note
+      ? describeServerText(note.text, intl)
+      : 'said' in note
+        ? intl.formatMessage(note.said)
+        : describeApiError(note.cause, messages.syncAction, intl);
+  const syncErrorText = syncError ? sayNote(syncError) : '';
 
   return (
     <SpaceBetween size="s">
@@ -2945,11 +2961,11 @@ const ConfigurationLayout = (): React.JSX.Element => {
               dismissible
               onDismiss={() => {
                 setSyncSuccess(false);
-                setSyncSuccessMessage('');
+                setSyncSuccessMessage(null);
               }}
               header={intl.formatMessage(blueprintMessages.syncSucceededHeader)}
             >
-              {syncSuccessMessage}
+              {syncSuccessMessage && sayNote(syncSuccessMessage)}
             </Alert>
           )}
 
@@ -2963,13 +2979,13 @@ const ConfigurationLayout = (): React.JSX.Element => {
               <SpaceBetween size="s">
                 {/* SYNC_CLASSES_ERROR_PREFIX is the prefix of the server's error text, matched
                     and stripped here; only the class list after it is shown, under a message. */}
-                {syncError.includes(SYNC_CLASSES_ERROR_PREFIX.trim()) ? (
+                {syncErrorText.includes(SYNC_CLASSES_ERROR_PREFIX.trim()) ? (
                   <div>
                     <div>
                       <FormattedMessage {...pageMessages.syncFailedClasses} />
                     </div>
                     <ul style={{ marginTop: '8px', paddingLeft: '20px' }}>
-                      {syncError
+                      {syncErrorText
                         .replace(SYNC_CLASSES_ERROR_PREFIX, '')
                         .split(', ')
                         .map((classError) => (
@@ -2980,7 +2996,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                     </ul>
                   </div>
                 ) : (
-                  <div>{syncError}</div>
+                  <div>{syncErrorText}</div>
                 )}
               </SpaceBetween>
             </Alert>

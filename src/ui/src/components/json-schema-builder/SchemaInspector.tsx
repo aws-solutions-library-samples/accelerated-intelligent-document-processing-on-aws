@@ -18,7 +18,7 @@ import {
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import useUserRole from '../../hooks/use-user-role';
-import { describeApiError } from '../../hooks/utils/graphql-error';
+import { describeApiError, describeServerText } from '../../hooks/utils/graphql-error';
 import StringConstraints from './constraints/StringConstraints';
 import NumberConstraints from './constraints/NumberConstraints';
 import ArrayConstraints from './constraints/ArrayConstraints';
@@ -294,7 +294,7 @@ const RuleJsonSection: React.FC<{
   const generateErrorText = (error: GenerateError): string => {
     switch (error.kind) {
       case 'server':
-        return error.text;
+        return describeServerText(error.text, intl);
       case 'api':
         return describeApiError(error.error, ruleJsonMessages.generateAction, intl);
       default:
