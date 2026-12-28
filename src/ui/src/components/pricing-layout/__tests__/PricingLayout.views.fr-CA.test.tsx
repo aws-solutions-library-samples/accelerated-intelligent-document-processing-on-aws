@@ -130,6 +130,24 @@ describe('Pricing page views, import and Add dialog, fr-CA', () => {
     expect(textOutsideCatalog(alert, { allowed: [...DATA, detail], attributes: ['aria-label'] })).toEqual([]);
   });
 
+  it('words the note of prices that cannot be written as YAML from the catalog, in the language chosen now', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const dump = vi.spyOn(yaml, 'dump').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    try {
+      const { container, setLocale } = await setup();
+      chooseView(container, '⟦YAML View⟧');
+      const editor = (await screen.findByTestId('raw-editor')) as HTMLTextAreaElement;
+      // Set by the mount effect, before the fr-CA catalog has loaded: worded at render, it is French.
+      expect(editor.value).toBe('⟦# Error converting to YAML⟧');
+      setLocale('en');
+      await waitFor(() => expect((screen.getByTestId('raw-editor') as HTMLTextAreaElement).value).toBe('# Error converting to YAML'));
+    } finally {
+      dump.mockRestore();
+    }
+  });
+
   it('shows the import error alert of a file that is not JSON from the catalog', async () => {
     const { container } = await setup();
     const input = document.getElementById('import-pricing-file') as HTMLInputElement;

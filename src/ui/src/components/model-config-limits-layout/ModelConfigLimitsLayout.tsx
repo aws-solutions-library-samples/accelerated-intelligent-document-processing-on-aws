@@ -555,6 +555,12 @@ const messages = defineMessages<{
 const EXAMPLE_MODEL_NAME = 'Claude Sonnet 4.5';
 
 /**
+ * What the YAML view holds when the values cannot be written as YAML. The view words it at render
+ * (`yamlConvertFailed`), so the note is in the language chosen now, not the one it was set in.
+ */
+const YAML_CONVERT_FAILED = '\u0000yaml-convert-failed';
+
+/**
  * A message the page keeps as data and turns into text while it renders, so it follows a
  * language switch. A message formatted when the click happened would stay in the old language.
  */
@@ -675,7 +681,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
       setYamlContent(yaml.dump(values));
     } catch (e) {
       console.error('Error converting to YAML:', e);
-      setYamlContent(intl.formatMessage(messages.yamlConvertFailed));
+      setYamlContent(YAML_CONVERT_FAILED);
     }
   };
 
@@ -1406,7 +1412,7 @@ const ModelConfigLimitsLayout = (): React.JSX.Element => {
                 <Editor
                   height="70vh"
                   defaultLanguage="yaml"
-                  value={yamlContent}
+                  value={yamlContent === YAML_CONVERT_FAILED ? intl.formatMessage(messages.yamlConvertFailed) : yamlContent}
                   onChange={isAdmin ? handleYamlEditorChange : undefined}
                   options={{
                     minimap: { enabled: false },

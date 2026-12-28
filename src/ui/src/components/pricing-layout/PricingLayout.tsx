@@ -470,6 +470,12 @@ const messages = defineMessages<{
   },
 });
 
+/**
+ * What the YAML view holds when the prices cannot be written as YAML. The view words it at render
+ * (`yamlConvertFailed`), so the note is in the language chosen now, not the one it was set in.
+ */
+const YAML_CONVERT_FAILED = '\u0000yaml-convert-failed';
+
 const unitMessages = defineMessages<{
   inputTokens: NoMessageValues;
   outputTokens: NoMessageValues;
@@ -670,7 +676,7 @@ const PricingLayout = (): React.JSX.Element => {
         setYamlContent(yamlString);
       } catch (e) {
         console.error('Error converting to YAML:', e);
-        setYamlContent(intl.formatMessage(messages.yamlConvertFailed));
+        setYamlContent(YAML_CONVERT_FAILED);
       }
     }
   }, [pricing]);
@@ -1422,7 +1428,7 @@ const PricingLayout = (): React.JSX.Element => {
                 <Editor
                   height="70vh"
                   defaultLanguage="yaml"
-                  value={yamlContent}
+                  value={yamlContent === YAML_CONVERT_FAILED ? intl.formatMessage(messages.yamlConvertFailed) : yamlContent}
                   onChange={isAdmin ? handleYamlEditorChange : undefined}
                   options={{
                     minimap: { enabled: false },
