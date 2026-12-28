@@ -201,8 +201,23 @@ def test_against_this_repository_the_demoted_set_is_not_silently_regated(monkeyp
     assert gating == [] and len(demoted) == len(issues)
 
     monkeypatch.setattr(ci_paths, "_yaml_module", lambda: None)
-    with pytest.raises(ci_paths.ScanDependencyError):
-        ci_paths.partition_by_name_heuristic_scope(issues, PROJECT_ROOT)
+    # The parser is needed only to read a buildspec a template points its
+    # CodeBuild project at. With such a buildspec, its absence must refuse; with
+    # none (every build now runs at publish time), the answer must not change.
+    # Either way the demoted set is never silently re-gated.
+    needs_parser = any(
+        ci_paths._buildspec_refs(
+            (PROJECT_ROOT / rel).read_text(encoding="utf-8", errors="ignore")
+        )
+        for rel in sorted(tracked)
+        if rel.endswith(ci_paths._TEMPLATE_SUFFIXES) and (PROJECT_ROOT / rel).is_file()
+    )
+    if needs_parser:
+        with pytest.raises(ci_paths.ScanDependencyError):
+            ci_paths.partition_by_name_heuristic_scope(issues, PROJECT_ROOT)
+    else:
+        again = ci_paths.partition_by_name_heuristic_scope(issues, PROJECT_ROOT)
+        assert again == (gating, demoted)
 
 
 def test_the_scan_refuses_before_it_starts(no_yaml, capsys):

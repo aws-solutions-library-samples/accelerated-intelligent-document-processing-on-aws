@@ -214,13 +214,18 @@ def test_an_unreadable_junit_file_is_not_an_absence_of_failures(
     assert runner.failing_node_ids(truncated, "scripts/tests") == []
 
 
-def _fake_run(returncode: int):
-    def run(cmd, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
-        if "rev-parse" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, stdout="deadbeef\n", stderr="")
-        return subprocess.CompletedProcess(cmd, returncode)
+_REAL_POPEN = subprocess.Popen
 
-    return run
+
+def _fake_popen(returncode: int):
+    """Every pytest process has ended with ``returncode``; `git` still runs."""
+
+    def start(cmd, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+        if "pytest" not in cmd:
+            return _REAL_POPEN(cmd, *args, **kwargs)
+        return types.SimpleNamespace(returncode=returncode, poll=lambda: returncode)
+
+    return start
 
 
 @pytest.mark.parametrize(
@@ -245,7 +250,7 @@ def test_the_runner_decides_the_verdict_from_what_it_observed(
 ) -> None:
     """The gate's exit code follows the comparison, not the per-root exit codes."""
     monkeypatch.setattr(runner, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(runner.subprocess, "run", _fake_run(1 if observed else 0))
+    monkeypatch.setattr(runner.subprocess, "Popen", _fake_popen(1 if observed else 0))
     monkeypatch.setattr(runner, "failing_node_ids", lambda _xml, _root: list(observed))
     monkeypatch.setattr(
         runner,
@@ -282,7 +287,7 @@ def test_a_root_that_fails_with_no_named_test_cannot_be_declared_away(
     undeclarable case is the one where nothing was collected at all.
     """
     monkeypatch.setattr(runner, "REPORT_DIR", tmp_path)
-    monkeypatch.setattr(runner.subprocess, "run", _fake_run(2))
+    monkeypatch.setattr(runner.subprocess, "Popen", _fake_popen(2))
     monkeypatch.setattr(runner, "failing_node_ids", lambda _xml, _root: [])
     monkeypatch.setattr(runner, "declared_failures", lambda: [])
 

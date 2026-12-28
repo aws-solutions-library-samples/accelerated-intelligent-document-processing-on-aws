@@ -1,5 +1,6 @@
 ---
 title: "GovCloud Operations"
+description: "Monitoring, troubleshooting, and best practices"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

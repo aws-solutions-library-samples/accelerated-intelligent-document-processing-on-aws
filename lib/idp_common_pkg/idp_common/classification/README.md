@@ -38,6 +38,7 @@ call that uses it:
 | `combined` | `combined` | `granularity`, `page`, `packet`, `llm` (class-assigning model settings) |
 | `split_then_classify.splitting` | `split_then_classify` | `method`, `llm` (`granularity`, `page`, `packet`, `boundary_hints`, model settings), `boundary_model` (declared, not implemented) |
 | `split_then_classify.section_classification` | `split_then_classify` | `method`, `pages`, `k`, `llm` (prompts + class-assigning model settings), `embeddings`, `decision_model`, `low_confidence` |
+| `section_vectors` | always (Pipeline mode) | `enabled`, `max_pages`, `max_image_dimension`: store an embedding of each final section for agent search, after classification and outside this service (the classification function calls `idp_common.section_vectors.store_after_classification`; see `idp_common/section_vectors/README.md`) |
 | `document_shape` | always | `sectionSplitting`, `maxPagesForClassification` |
 
 A model-settings block (`ClassificationModelSettings`) is the model, its
@@ -233,9 +234,44 @@ given `fallback_class`.
 
 A packet call's reply that is not JSON — combined, or the splitting call at packet
 granularity — is re-prompted once on the same loop: the request is re-sent with a
-line asking for the JSON only, whatever the validation settings. A second reply that
-is not JSON fails the window with an error naming the document and saying the reply
-could not be parsed, so a one-window document fails with it. A reply cut off at
+line asking for the JSON only, whatever the validation settings. A reply that is JSON
+but not an object holding a `segments` array (a bare array, a string, a number, an
+object carrying other keys), or
+whose every segment `_parse_model_segments` rejected (not an object, a required key
+missing, unreadable, reversed or infinite ordinals, a `type` that is not a string, or no page of
+the document covered), raises `UnusableSegments` and is re-prompted on the same budget, with a line naming
+the required keys (no `type` for the splitting call) and the number of pages shown
+(#2695). The budget is one re-prompt per window for either slip, so a second reply
+that is not JSON, or whose segments are all unusable, fails the window with an error
+naming the document, and a one-window document fails with it. The warning for a
+segment missing a key names the missing keys and the key names the segment carried,
+cut to 40 characters and at most 20 of them; values are never logged, because a
+reply can quote document text. The same bound (`utils.LOGGED_REPLY_TEXT_CHARS` and
+`utils.LOGGED_REPLY_VALUES`, applied by `utils.logged_reply_value` and
+`utils.logged_reply_values`) applies to every value a classification log line takes
+from a reply: a class name in the packet path's parse and validation warnings and in
+the page path's parse, unknown-class, invalid-class, fallback and result lines, and in
+the split-then-classify labeling call's re-prompt and fallback lines; a
+segment's page ordinals; and a confidence, a candidate class name and a candidate
+list in `parse_confidence`, `parse_blueprint_confidence`, `parse_candidates` and
+`confidence_from_candidates`. A list or object there is logged by its type only. The
+page path's parse line names the reply's keys and its class, never the other values,
+so a `classification_reason` is not logged; the class itself, and a stored
+`validation_error`, are kept whole. A segment with unreadable ordinals is logged with
+their types rather than their values.
+`_parse_model_segments` walks a segment's range only over the ordinals that can
+resolve (1 to the number of pages the window showed), so its cost follows the
+document's size rather than the numbers in the reply; a range reaching past the
+window still covers the pages inside it. A reply holding JSON the decoder refuses
+although it is well formed (an integer longer than `sys.get_int_max_str_digits()`,
+4,300 digits by default, or nesting deeper than the recursion limit) raises
+`UnusableSegments` and gets the same re-prompt, metered, unless the reply was cut off
+at `max_tokens`, which fails the window as any cut-off reply does.
+The splitting call drops a `type` that is not a string and keeps the range. An unfenced
+bare array reaches this check as an object without `segments` (the JSON extractor
+returns its first element), and is re-prompted the same way. A reply whose `segments`
+value is empty or falsy (`[]`, `{}`, `null`, `0`, `""`), and an empty object, are not
+re-prompted. A reply cut off at
 `max_tokens` is not re-prompted, because the re-prompt would be cut off too: the
 window fails with an error saying so. A reply to a class re-prompt that cannot be
 used (not JSON, no segments, or no usable segment) keeps the answer already
@@ -265,6 +301,38 @@ because only **one** granularity has a per-page signal at all. A segment's score
 is the minimum across its pages, so building per-page sections from segments
 alone would report every page of a run as being as uncertain as its worst page —
 in the one strategy whose entire purpose is per-page granularity.
+
+### Schema enforcement on packet calls (`packet.schema_enforcement`)
+
+`schema_enforcement` on `combined.packet` and on
+`split_then_classify.splitting.llm.packet` (`none`, the default; `tool`;
+`native`) decides whether a packet call's request carries the shape of its reply.
+`idp_common.classification.schema_enforcement` owns it, and reuses the
+structured-outputs layer extraction uses rather than a second one:
+
+| Helper | Purpose |
+|---|---|
+| `build_segments_schema(class_names, require_class, confidence_mode)` | The `{"segments": [...]}` JSON Schema. Classes as an `enum` on `type` (combined call only), `ordinal_start_page` and `ordinal_end_page` as integers, `reason` (`boundary_reason` for the splitting call), and `candidates` (`topk`) or `confidence` (`verbalized`). Every key required. Property order follows the shipped prompts, because constrained decoding writes properties in schema order. |
+| `prepare_segments_schema(schema)` | `bedrock.structured_output.prepare_schema` with `max_union=0`, so every object gets `additionalProperties: false` and no required page number is made nullable. |
+| `plan_request(mode, model_id, class_names, ...)` | The extra `invoke_model` arguments: `tool_config` plus a forced `tool_choice` (tool `report_segments`), or `output_config` (`jsonSchema.name` `packet_segments`). `({}, None)` under `none`, so the default request is unchanged; `({}, reason)` when the mode cannot apply. |
+| `unsupported_reason(mode, model_id)` | The per-model gate, from `bedrock.client`: `tool_config_unsupported_reason` and `forced_tool_choice_unsupported_reason` for `tool`, `structured_output_unsupported_reason` for `native`. |
+| `structured_reply(response, request)` | The forced tool's `input`, or for `native` the reply text parsed as JSON when `stopReason` is `end_turn`; None otherwise, and the service then parses the text as under `none`. |
+| `record_rejection` / `rejected_reason` | Per-container memory of a request Bedrock rejected, keyed on the model and the request. |
+
+The service plans the request in `_packet_schema_enforcement_request` and sends it
+in `_invoke_packet_request`, both called from `_run_packet_window_call`, so the
+format re-prompt and the class re-prompt carry it too. A `ValidationException`
+on an enforced request that is not a content-filter block
+(`bedrock_utils.is_content_filter_block`), an input overflow
+(`is_input_token_overflow`) or an image rejection (`is_image_request_rejection`)
+is sent again once without enforcement and then remembered, as extraction does
+for structured outputs. A structured answer replaces only the text parse: the
+`segments` shape check, `_parse_model_segments`, class validation and
+`_place_pages_no_segment_holds` run on it unchanged.
+
+Release 0.7.0's config model ignores the key (unknown keys are dropped with a
+log line), so a stored configuration that carries it still loads after a
+rollback. Tests: `tests/unit/classification/test_packet_schema_enforcement.py`.
 
 ### Split-then-classify
 
@@ -316,7 +384,12 @@ once.
 
 With `section_classification.method: decision_model`,
 `DecisionModelSectionLabeler` (`decision_model_labeler.py`) asks each section one
-`choice` question whose options are the classes and their descriptions. With
+`choice` question whose options are the classes and their descriptions. A class's
+criterion is its `x-aws-idp-decision-model-description`
+(`DocumentType.decision_model_description`) when that is set and not blank, and its
+`description` otherwise; no other reader uses the decision-model description, so the
+LLM prompt and the reporting table descriptions keep the class description (#2040).
+With
 `decision_model.input` `text` or `both` it joins the section's first `max_pages`
 pages into one state (`Page 1:` and its text, then `Page 2:`, and so on).
 
@@ -368,7 +441,11 @@ labelled it, which is how a run's fallback rate is read back.
 
 Model calls go through `BedrockClient.generate_embedding`, whose `usage` argument
 returns the `x-amzn-bedrock-input-token-count` header, and are metered under
-`SectionClassification/bedrock/<model>`. A failed call fails its section; one the
+`SectionClassification/bedrock/<model>`. With `embeddings.model: LambdaHook` each
+call is an `embed` request to `embeddings.model_lambda_hook_arn`
+(`idp_common.bedrock.lambda_hook_protocol`), metered under
+`SectionClassification/lambda_hook/<function>` from the reply's `usage`, and the
+reference cache keys the hook's vectors by its ARN. A failed call fails its section; one the
 client still raises as transient after its own retries reaches the section pool's
 transient handling, so the step is retried, and the LLM is not called instead. Reference vectors are cached
 for the process (`REFERENCE_CACHE_SIZE`, least recently used out) keyed on the
@@ -962,7 +1039,7 @@ classes:
 
 The regex system includes comprehensive error handling:
 
-- **Compilation Errors**: Invalid regex patterns are logged and ignored, fallback to LLM
+- **Compilation Errors**: a pattern that does not compile is ignored and logged as an error, and the class falls back to LLM classification. `DocumentType` compiles through `idp_common.config.stored_patterns.compile_stored_pattern`, which catches every error `re.compile` raises for a bad pattern (`re.error`, and also `OverflowError` for an oversized repetition count and `RecursionError` for groups nested too deeply), as `PolicyClass` and the page-type resolver do. A profile save refuses such a pattern, and one over `MAX_PATTERN_LENGTH` characters (`stored_patterns.pattern_refusals`, called by `ConfigurationManager` and `validate_config`)
 - **Runtime Errors**: Regex matching failures fallback to standard classification
 - **Graceful Degradation**: System continues to work normally even with invalid patterns
 - **Detailed Logging**: Debug and error logs help with pattern troubleshooting
@@ -1166,7 +1243,10 @@ else the short-circuits still read nothing.
 packet call is never sent when no page has text and images are off, because every
 page would be the placeholder `[No text content for page N]`. `_packet_text_verdict`
 decides what happens instead, for the combined call and for the split-then-classify
-splitting call alike. With `ocr.backend: none`, or when any page's text could not be
+splitting call alike. It reads every page's text to decide, and returns that text, so
+the packet call, the splitting call and section classification send it rather than
+reading each page again. A page whose read failed is therefore not retried by those
+calls: they send its `[Error loading page N content]` placeholder. With `ocr.backend: none`, or when any page's text could not be
 read (no `parsed_text_uri`, or the read failed), the document fails, with a message
 naming the cause. Otherwise a real OCR backend read every page and found nothing,
 which is what a blank fax looks like: `_blank_packet_document` gives each page the
@@ -1730,6 +1810,15 @@ The system uses these environment variables for resolving relative paths:
 - **`ROOT_DIR`**: Root directory for local file resolution
   - Used when `CONFIGURATION_BUCKET` is not set
   - The path is treated as relative to this directory
+
+Classification examples and the embeddings labeler resolve image paths through the
+same check as extraction (`_get_image_files_from_path` in
+`idp_common.utils.few_shot_example_builder`): with `CONFIGURATION_BUCKET` set, an
+`s3://` path must be in that bucket and a key or folder must be a non-empty
+canonical relative path; inside Lambda with no `CONFIGURATION_BUCKET` every `s3://`
+path is refused; a `ROOT_DIR` path must resolve inside `ROOT_DIR`. A refused path
+becomes a text-only example (the labeler skips it). See
+[Where example images may be read from](../../../../docs/few-shot-examples.md#where-example-images-may-be-read-from).
 
 ### Benefits
 

@@ -14,6 +14,7 @@ import createWrapper, { type FormFieldWrapper } from '@cloudscape-design/compone
 import { IntlProvider } from 'react-intl';
 import { describe, expect, it, vi } from 'vitest';
 
+import { HookOnlyProfileContext } from '../../../contexts/hook-only-profile';
 import RoutingRuleModal from '../RoutingRuleModal';
 import type { RoutingRule } from '../routing-types';
 
@@ -332,5 +333,72 @@ describe('the result of an earlier hook', () => {
         .findOptions()
         .map((option) => option.getElement().getAttribute('data-value')),
     ).not.toContain('hook_result');
+  });
+});
+
+describe('a model override in a hook-only profile', () => {
+  const runFrom = (profile: string, model: string): RoutingRule => ({
+    ...RULE,
+    actions: [{ type: 'run_from', start_at: 'extraction', ...(profile ? { profile } : {}), overrides: { 'extraction.model': model } }],
+  });
+  const renderHookOnly = (rule: RoutingRule, hookOnly = true) => {
+    const onSave = vi.fn();
+    render(
+      <IntlProvider locale="en">
+        <HookOnlyProfileContext.Provider value={hookOnly}>
+          <RoutingRuleModal
+            visible
+            rule={rule}
+            otherIds={[]}
+            queues={[]}
+            classes={[]}
+            policyClasses={[]}
+            profiles={['claims', 'plain-text']}
+            currentProfile="claims"
+            onSave={onSave}
+            onDismiss={vi.fn()}
+          />
+        </HookOnlyProfileContext.Provider>
+      </IntlProvider>,
+    );
+    return onSave;
+  };
+  const valueControl = () => modal().findContent().findAttributeEditor()!.findRow(1)!.findField(2)!.findControl()!;
+  const REFUSED = 'us.amazon.nova-pro-v1:0 is not allowed in a hook-only profile, and a save is refused: choose LambdaHook.';
+
+  it('offers only LambdaHook, and refuses another model', () => {
+    const onSave = renderHookOnly(runFrom('', 'us.amazon.nova-pro-v1:0'));
+    save();
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+    const select = valueControl().findSelect()!;
+    act(() => select.openDropdown());
+    expect(
+      select
+        .findDropdown()
+        .findOptions()
+        .map((option) => option.getElement().textContent),
+    ).toEqual(['us.amazon.nova-pro-v1:0', 'LambdaHook']);
+    act(() => select.selectOptionByValue('LambdaHook'));
+    save();
+    expect(saved(onSave).actions).toEqual([{ type: 'run_from', start_at: 'extraction', overrides: { 'extraction.model': 'LambdaHook' } }]);
+  });
+
+  it('follows the rule when the action names the profile being edited', () => {
+    const onSave = renderHookOnly(runFrom('claims', 'us.amazon.nova-pro-v1:0'));
+    save();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+  });
+
+  it.each([
+    ['the run uses another profile', runFrom('plain-text', 'us.amazon.nova-pro-v1:0'), true],
+    ['the profile is not hook-only', runFrom('', 'us.amazon.nova-pro-v1:0'), false],
+  ])('takes any model when %s', (_name, rule, hookOnly) => {
+    const onSave = renderHookOnly(rule, hookOnly);
+    expect(valueControl().findInput()!.findNativeInput().getElement().value).toBe('us.amazon.nova-pro-v1:0');
+    save();
+    expect(onSave).toHaveBeenCalledTimes(1);
   });
 });

@@ -35,7 +35,9 @@ if (_GATE_DIR / "first_party_provenance.py").is_file():
 
         assert_resolves_in("idp_common", __file__)
     finally:
-        sys.path.pop(0)
+        # By value: assert_resolves_in puts this checkout's roots first on
+        # sys.path, so position 0 is no longer the entry added above.
+        sys.path.remove(str(_GATE_DIR))
 
 
 #: Modules each lambda ships its OWN copy of, which must be evicted alongside `index`.
@@ -58,7 +60,12 @@ if (_GATE_DIR / "first_party_provenance.py").is_file():
 #: `sanitize_event_for_logging` is what keeps request payloads out of the logs, and a
 #: divergence in seven of the eight copies would have been invisible to every test
 #: here, because no test ever imported them.
-PER_LAMBDA_HELPERS = ("log_sanitizer",)
+#:
+#: `feature_version_guard` is the same shape: byte-identical copies beside the three
+#: indexes whose removal operations it guards (test_feature_version_guard.py).
+#: Not every lambda ships every helper. `cognito_groups` is the group-claim parser,
+#: copied beside the three indexes that read the claim (test_cognito_groups_vendored.py).
+PER_LAMBDA_HELPERS = ("log_sanitizer", "feature_version_guard", "cognito_groups")
 
 
 def _load_module(module_dir: Path, module_alias: str):

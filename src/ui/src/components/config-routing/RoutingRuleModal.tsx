@@ -30,6 +30,7 @@ import {
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
+import { useEditedProfileHookOnly } from '../../contexts/hook-only-profile';
 import useUnsavedChangesGuard from '../../hooks/use-unsaved-changes-guard';
 import ReasonField, { byteLength } from './ReasonField';
 import RoutingConditionsEditor, { conditionProblems } from './RoutingConditionsEditor';
@@ -311,6 +312,7 @@ const RoutingRuleModal = ({
   onSave,
 }: RoutingRuleModalProps): React.JSX.Element => {
   const intl = useIntl();
+  const hookOnly = useEditedProfileHookOnly();
   const [draft, setDraft] = useState<RoutingRule>(rule ?? newRule(stage));
   const [outcome, setOutcome] = useState<OutcomeDraft>(outcomeOf((rule ?? newRule(stage)).actions));
   const [submitted, setSubmitted] = useState(false);
@@ -350,7 +352,7 @@ const RoutingRuleModal = ({
   else if (otherIds.includes(id)) idError = intl.formatMessage(messages.idTaken);
 
   const toQueue = outcome.kind === 'queue';
-  const problems = outcomeProblems(outcome, stage, blueprintMode);
+  const problems = outcomeProblems(outcome, stage, blueprintMode, { hookOnly, name: currentProfile });
   const conditionsValid = draft.conditions.every((condition) => Object.keys(conditionProblems(condition, stage)).length === 0);
   const reasonValid = !toQueue || byteLength(draft.reason) <= MAX_REASON_BYTES;
   const labelTooLong = byteLength(draft.label.trim()) > MAX_LABEL_BYTES;

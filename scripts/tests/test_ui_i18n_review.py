@@ -58,7 +58,7 @@ def source_hash(text: str) -> str:
     return digest.hexdigest()[:16]
 
 
-#: The default model's rates, as config_library/pricing.yaml has them.
+#: A pricing entry for the default model, in config_library/pricing.yaml's shape.
 PRICING = """pricing:
   - name: bedrock/us.anthropic.claude-opus-5-5
     units:
@@ -423,6 +423,9 @@ def test_the_prefix_holds_the_rules_and_the_whole_glossary(tmp_path, monkeypatch
         "attribution, réattribuer, désattribuer and non attribué; never assigner, "
         "affecter or assignation.\n"
     ) in prefix
+    # One verb per action across the UI: the 0.7.0 review found Refresh as both (#3061).
+    assert "- Refresh (reload what a page shows) is actualiser" in prefix
+    assert "never rafraîchir.\n" in prefix
     assert "never list a problem about them" in prefix
     assert (
         "en,fr-CA,note\ndocument,document,Noun.\nreview queue,file d’attente de révision,Noun phrase.\n"
@@ -430,6 +433,30 @@ def test_the_prefix_holds_the_rules_and_the_whole_glossary(tmp_path, monkeypatch
     )
     for name, meaning in MODULE.PROBLEMS.items():
         assert f"- {name}: {meaning}" in prefix
+
+
+def test_the_korean_rules_state_the_korean_decisions():
+    rules = MODULE.STYLE_RULES["ko"]
+
+    # The register, and labels without a verb ending or a period.
+    assert "-합니다/-입니다" in rules and "-하세요" in rules
+    assert "never -하십시오" in rules
+    assert "noun phrases with no verb ending and no period" in rules
+    # The paired particle after an argument whose value is unknown.
+    assert "을(를), 이(가), 은(는), 와(과), (으)로" in rules
+    # One plural category, with the counter word after the noun.
+    assert "a plural holds the other branch only" in rules
+    assert "문서 #개" in rules
+    # Words kept English on purpose.
+    assert "Job, Jobs, Task and Tasks stay English" in rules
+    # A verb, so a rule rather than a glossary row, as Assign is for French.
+    assert (
+        "Claim (a reviewer taking a review queue item to work on it) is 담당하기"
+        in rules
+    )
+    # A control named in help text reads as the control does on the screen.
+    assert "is named as the screen shows it" in rules
+    assert "while the control itself is still English" in rules
 
 
 def test_each_entry_carries_its_description_translation_and_glossary_terms(
@@ -815,7 +842,7 @@ def test_the_real_pricing_file_prices_the_default_model():
         REPO_ROOT / "config_library" / "pricing.yaml", MODULE.DEFAULT_MODEL
     )
     assert rates == MODULE.Rates(
-        input=4e-6, output=2e-5, cache_read=2e-7, cache_write=5e-6
+        input=4.4e-6, output=2.2e-5, cache_read=2.2e-7, cache_write=5.5e-6
     )
 
 

@@ -144,7 +144,12 @@ def test_a_throttle_near_the_deadline_does_not_sleep_past_it(throttled, seconds_
     clock, slept, sent = throttled
     start = clock[0]
     set_lambda_deadline_epoch(start + seconds_left)
-    with pytest.raises(ModelThrottledException):
+    # Inside the deadline reserve the agent's own guard (#2544) refuses the next
+    # model call, so the ladder can end on that stop instead of on the throttle.
+    # Either is a retryable end; what this test asserts is the sleeping.
+    from idp_common.extraction.agent_deadline import AgentDeadlineExceeded
+
+    with pytest.raises((ModelThrottledException, AgentDeadlineExceeded)):
         _extract()
     assert sent, "no request was sent"
     # Every sleep began before the deadline less its reserve and ended by it: the

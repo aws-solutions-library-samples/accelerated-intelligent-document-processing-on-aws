@@ -141,10 +141,11 @@ def test_a_suppressed_member_is_a_java_function_with_snapstart(member) -> None:
     rel, logical_id = member
     body = _resource(rel, logical_id)
     properties = body.get("Properties") or {}
-    runtime = properties.get("Runtime")
+    # An image function has no Runtime; the recipe its image is built with says it.
+    recipe = ((body.get("Metadata") or {}).get("IdpImage") or {}).get("recipe")
     assert body.get("Type") in _LAMBDA_TYPES, f"{member} is not a Lambda function"
-    assert isinstance(runtime, str) and runtime.startswith("java"), (
-        f"{member} has runtime {runtime!r}. GovCloud has SnapStart for Java only, "
+    assert recipe == "java", (
+        f"{member}'s image recipe is {recipe!r}. GovCloud has SnapStart for Java only, "
         f"not for Python or .NET, so {RULE} is a real finding for it there."
     )
     assert (properties.get("SnapStart") or {}).get("ApplyOn") == "PublishedVersions", (

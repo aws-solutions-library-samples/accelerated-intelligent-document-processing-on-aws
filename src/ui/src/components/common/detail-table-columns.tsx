@@ -20,7 +20,8 @@ const DATA_COLUMN_WIDTH_CSS = (count: number): string => `calc((100% - ${ACTIONS
 
 /**
  * The columns with their widths: Actions fixed, each visible data column an even share of
- * what is left. Hidden columns are left as they are; the table does not render them.
+ * what is left, and never less than the column's own `minWidth` when it declares one.
+ * Hidden columns are left as they are; the table does not render them.
  */
 export const fillTableColumns = <T,>(
   columns: TableProps.ColumnDefinition<T>[],
@@ -31,7 +32,9 @@ export const fillTableColumns = <T,>(
   return columns.map((c) =>
     c.id === ACTIONS_COLUMN_ID
       ? { ...c, width: ACTIONS_COLUMN_WIDTH, minWidth: ACTIONS_COLUMN_WIDTH }
-      : { ...c, width: share, minWidth: undefined },
+      : // A column's own least width is kept, so a short value it must not break (a status
+        // such as "Degraded") is not split mid-word when the shares are narrow.
+        { ...c, width: share, minWidth: c.minWidth },
   );
 };
 

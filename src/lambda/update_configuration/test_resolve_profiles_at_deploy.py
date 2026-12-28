@@ -13,9 +13,8 @@ moto's DynamoDB and S3.
 from __future__ import annotations
 
 import importlib.util
-import sys
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 
 import boto3
 import pytest
@@ -26,7 +25,6 @@ BUCKET = "deploy-sweep-bucket"
 
 
 def _load_handler() -> ModuleType:
-    sys.modules.setdefault("cfnresponse", SimpleNamespace(send=lambda *a, **k: None))
     path = Path(__file__).resolve().parent / "index.py"
     spec = importlib.util.spec_from_file_location("update_configuration_index", path)
     assert spec is not None and spec.loader is not None, f"cannot load {path}"
@@ -234,20 +232,22 @@ def test_a_failing_profile_never_fails_the_deployment(manager, monkeypatch):
 def test_the_create_and_update_path_runs_the_sweep_before_reporting_success():
     """Source-level: driving `handler` end to end needs a full stack-shaped event,
     and what matters here is only that the sweep is on the success path and ahead
-    of the response, so a deployment cannot report success before it runs."""
+    of the success answer, so a deployment cannot report success before it runs.
+    Create and Update both run ``configure``, whose ``Created`` result is the
+    SUCCESS the custom-resource contract sends."""
     import ast
 
     tree = ast.parse((Path(__file__).resolve().parent / "index.py").read_text())
-    handler = next(
-        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "handler"
+    configure = next(
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "configure"
     )
     calls = [
         n
-        for n in ast.walk(handler)
+        for n in ast.walk(configure)
         if isinstance(n, ast.Call)
         and isinstance(n.func, (ast.Name, ast.Attribute))
         and getattr(n.func, "id", getattr(n.func, "attr", None))
-        in ("resolve_user_profiles_against_default", "send")
+        in ("resolve_user_profiles_against_default", "Created")
     ]
     names = [getattr(c.func, "id", getattr(c.func, "attr", "")) for c in calls]
     sweep = [
@@ -257,8 +257,7 @@ def test_the_create_and_update_path_runs_the_sweep_before_reporting_success():
     successes = [
         c
         for c, n in zip(calls, names)
-        if n == "send"
-        and any(isinstance(a, ast.Attribute) and a.attr == "SUCCESS" for a in c.args)
+        if n == "Created" and "Successfully" in ast.unparse(c)
     ]
-    assert successes, "the handler sends no SUCCESS response"
+    assert successes, "configure answers no SUCCESS"
     assert sweep[0].lineno < min(c.lineno for c in successes)

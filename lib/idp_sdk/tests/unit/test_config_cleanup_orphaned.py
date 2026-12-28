@@ -131,6 +131,9 @@ class TestTheCleanupBranchExists:
         service.orphaned_blueprint_arns = []
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         with (
             patch.multiple(
                 "idp_common.blueprints.service",
@@ -194,7 +197,7 @@ class TestTheCountsAreReportedAsBlueprints:
 
         # The log line is asserted because an unbiased mutation of the `if not
         # succeeded:` guard around it survived every other assertion here. This is
-        # an account-wide destructive operation, so a partial failure that leaves no
+        # a destructive operation, so a partial failure that leaves no
         # trace in the logs is how it goes unnoticed on a Lambda caller with no
         # console.
         assert "did not complete" in caplog.text
@@ -217,7 +220,7 @@ class TestTheCountsAreReportedAsBlueprints:
         The service does not produce that shape today — its `success` is
         `failed_count == 0` — so this covers the belt rather than an observed bug.
         Kept because it is the direction that matters: this is a destructive
-        account-wide operation, and a future service change that reported `success`
+        destructive operation, and a future service change that reported `success`
         per-phase rather than per-blueprint would otherwise turn two undeleted
         blueprints into exit 0. Dropping `and failed == 0` left the suite green.
         """
@@ -272,6 +275,9 @@ class TestTheCountsAreReportedAsBlueprints:
         service.orphaned_blueprint_arns = []
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         with (
             patch.multiple(
                 "idp_common.blueprints.service",
@@ -296,6 +302,8 @@ class TestTheCountsAreReportedAsBlueprints:
             result = ops.sync_bda(direction="cleanup_orphaned", config_version="v1")
 
         assert result.success is False
+        # Failed after it started, so it may have changed something: not a refusal.
+        assert result.refused is False
         assert "boom" in (result.error or "")
 
 
@@ -315,7 +323,7 @@ class TestTheProfileMustExist:
     Everything above this class doubles the service too, which means it
     cannot see what the service does with a profile that does not exist — and what it
     does is reduce `get_configuration(...) is None` to `current_classes = []`, so the
-    expected-prefix set comes out empty, every blueprint carrying the stack's prefix
+    expected-prefix set comes out empty, every blueprint the stack owns
     matches nothing, and all of them are deleted with `success=True` and a deletion
     count. That answer is indistinguishable from a correct one.
 
@@ -354,7 +362,15 @@ class TestTheProfileMustExist:
         creator.list_all_blueprints_with_prefix.return_value = list(
             self.ACCOUNT_BLUEPRINTS
         )
-        creator.list_blueprints.return_value = {"blueprints": []}
+        # The profile's project is one this stack recorded and associates every
+        # blueprint, and no other project associates any: ownership is not what
+        # these tests are about (#3101 is, in idp_common's tests).
+        creator.list_blueprints.return_value = {
+            "blueprints": [
+                {"blueprintArn": bp["blueprintArn"]} for bp in self.ACCOUNT_BLUEPRINTS
+            ]
+        }
+        creator.blueprints_associated_by_projects.return_value = set()
 
         def _delete(arn, _version):
             deleted.append(arn)
@@ -375,17 +391,20 @@ class TestTheProfileMustExist:
 
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         manager.list_config_versions.return_value = [
             {"versionName": existing_profile, "isActive": active}
         ]
 
-        # `*_args, **_kwargs` on purpose: the SDK guard calls
-        # `get_configuration("Config", version=...)` positionally and the service
-        # calls `get_configuration(config_type="Config", version=...)` by keyword, and
-        # both reads go through this one double. A signature that fitted only one of
-        # them would make the other raise, which the service converts into
-        # `success: False` -- a *refusal-shaped* answer that would let the assertions
-        # below pass for the wrong reason.
+        # `*_args, **_kwargs` on purpose: the SDK guard (through
+        # `missing_profile_refusal`) and the service both call `get_configuration`
+        # by keyword today, and both reads go through this one double. A signature
+        # that fitted only one calling convention would make a future positional
+        # call raise, which the service converts into `success: False` -- a
+        # *refusal-shaped* answer that would let the assertions below pass for the
+        # wrong reason.
         def _get_configuration(*_args, version=None, **_kwargs):
             return config_item if version == existing_profile else None
 
@@ -443,6 +462,7 @@ class TestTheProfileMustExist:
 
         assert deleted == [], "not one blueprint may be deleted"
         assert result.success is False
+        assert result.refused is True
         assert result.cleanup_deleted_count == 0
         assert "lendnig" in (result.error or "")
         assert "does not exist" in (result.error or "")
@@ -511,7 +531,7 @@ class TestTheProfileMustExist:
     def test_a_profile_that_exists_with_no_classes_does_delete_everything(self, ops):
         """The distinction the refusal draws, stated as a test.
 
-        "Keep nothing" is a real instruction and deleting every prefixed blueprint is
+        "Keep nothing" is a real instruction and deleting every blueprint the stack owns is
         the right response to it. The refusal is about "could not find out what to
         keep", which arrives at the service identically. Without this test the
         refusal could be widened to cover an empty class list and nothing would
@@ -524,7 +544,15 @@ class TestTheProfileMustExist:
         creator.list_all_blueprints_with_prefix.return_value = list(
             self.ACCOUNT_BLUEPRINTS
         )
-        creator.list_blueprints.return_value = {"blueprints": []}
+        # The profile's project is one this stack recorded and associates every
+        # blueprint, and no other project associates any: ownership is not what
+        # these tests are about (#3101 is, in idp_common's tests).
+        creator.list_blueprints.return_value = {
+            "blueprints": [
+                {"blueprintArn": bp["blueprintArn"]} for bp in self.ACCOUNT_BLUEPRINTS
+            ]
+        }
+        creator.blueprints_associated_by_projects.return_value = set()
         deleted: list = []
         creator.delete_blueprint.side_effect = lambda arn, _v: (
             deleted.append(arn) or True
@@ -532,6 +560,9 @@ class TestTheProfileMustExist:
 
         manager = MagicMock()
         manager.get_bda_project_arn.return_value = PROJECT_ARN
+        manager.table.scan.return_value = {
+            "Items": [{"Configuration": "BdaProject#v1", "ProjectArn": PROJECT_ARN}]
+        }
         manager.get_configuration.return_value = empty
 
         from idp_common.blueprints.service import BlueprintService
@@ -610,3 +641,79 @@ class TestFailedCleanupArnsToleratesTheShapesItCanBeGiven:
 
     def test_a_cleanup_with_no_details_key_at_all_reports_no_arns(self):
         assert _failed_cleanup_arns({"failed_count": 0}) == []
+
+
+@pytest.mark.unit
+class TestASyncOfAProfileThatDoesNotExist:
+    """The sync directions are refused for the same inputs, before the project is
+    resolved: `linked_project_for_sync` and `get_or_create_project_for_version`
+    created a blueprint project for the mistyped name, and `bda_to_idp` in replace
+    mode then wrote a class list into `Config#<name>`, a profile nobody had."""
+
+    def _run(self, ops, direction, *, exists, asked_for="lendnig", active=True):
+        service = MagicMock()
+        service.create_blueprints_from_custom_configuration.return_value = []
+        service.orphaned_blueprint_arns = []
+        manager = MagicMock()
+        manager.get_bda_project_arn.return_value = None
+        manager.list_config_versions.return_value = [
+            {"versionName": "lending", "isActive": active}
+        ]
+        manager.get_configuration.side_effect = lambda *_a, version=None, **_k: (
+            MagicMock(classes=[]) if exists and version else None
+        )
+        linked = MagicMock(return_value=(None, "bda"))
+        with (
+            patch.multiple(
+                "idp_common.blueprints.service",
+                BlueprintService=MagicMock(return_value=service),
+            ),
+            patch("idp_common.blueprints.backend.linked_project_for_sync", linked),
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=manager,
+            ),
+        ):
+            result = ops.sync_bda(
+                direction=direction, mode="replace", config_version=asked_for
+            )
+        return result, service, linked
+
+    @pytest.mark.parametrize("direction", ["bda_to_idp", "idp_to_bda", "bidirectional"])
+    def test_a_mistyped_profile_is_refused_before_anything_is_created(
+        self, ops, direction
+    ):
+        result, service, linked = self._run(ops, direction, exists=False)
+
+        assert result.success is False
+        # Refused before anything ran, which is what lets a caller say so.
+        assert result.refused is True
+        assert "'lendnig' does not exist" in (result.error or "")
+        assert "config-list" in (result.error or "")
+        # Not reported as a cleanup.
+        assert result.cleanup_deleted_count is None
+        linked.assert_not_called()
+        service.get_or_create_project_for_version.assert_not_called()
+        service.create_blueprints_from_custom_configuration.assert_not_called()
+
+    @pytest.mark.parametrize("direction", ["bda_to_idp", "idp_to_bda", "bidirectional"])
+    def test_no_profile_named_and_none_active_is_refused(self, ops, direction):
+        result, service, linked = self._run(
+            ops, direction, exists=True, asked_for=None, active=False
+        )
+
+        assert result.success is False
+        assert result.refused is True
+        assert "needs a configuration profile" in (result.error or "")
+        linked.assert_not_called()
+        service.get_or_create_project_for_version.assert_not_called()
+
+    @pytest.mark.parametrize("direction", ["bda_to_idp", "idp_to_bda", "bidirectional"])
+    def test_a_profile_that_exists_is_synced(self, ops, direction):
+        """Control: the refusal is the absence of the profile, not the direction."""
+        result, service, linked = self._run(ops, direction, exists=True)
+
+        linked.assert_called_once()
+        service.create_blueprints_from_custom_configuration.assert_called_once()
+        assert "does not exist" not in (result.error or "")
+        assert result.refused is False

@@ -39,6 +39,10 @@ from test_malware_gate_step import (
     assert_deploy_command_is_well_formed,
 )
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -165,6 +169,8 @@ def test_main_refuses_before_any_sweep_publish_or_deploy(cbd, monkeypatch):
     monkeypatch.setenv("IDP_IAC", "terraform")
     monkeypatch.setenv("IDP_RUN_PROBES", "true")
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     published, notified = [], []
     monkeypatch.setattr(cbd, "publish_summary_to_s3", published.append)
@@ -272,6 +278,22 @@ def test_the_job_fails_on_a_refused_combination(itd, monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # Publish
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("iac", ["cloudformation", "terraform"])
+def test_the_ci_publish_leaves_out_the_dockerfile_recipe_images(cbd, iac):
+    """No CI suite deploys their extensions, and from an x86_64 runner the publish
+    would otherwise build the decider in an AWS CodeBuild build on every run."""
+    argv = shlex.split(cbd.build_publish_command("b", "p", "us-east-1", iac))
+    assert argv[0] == "IDP_SKIP_DOCKERFILE_IMAGES=1"
+    assert argv[1:3] == ["idp-cli", "publish"]
+
+
+def test_the_transform_deploy_test_leaves_them_out_too():
+    source = (
+        Path(__file__).resolve().parents[1] / "transform_deploy_test.py"
+    ).read_text()
+    assert '"IDP_SKIP_DOCKERFILE_IMAGES=1 "\n            f"idp-cli deploy' in source
 
 
 def test_publish_adds_terraform_only_in_terraform_mode(cbd):
@@ -1194,7 +1216,7 @@ def test_a_terraform_run_leaves_the_ux_review_stack_alone(cbd):
 
 @pytest.fixture(scope="module")
 def config():
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     _Loader.add_constructor(
@@ -1720,6 +1742,8 @@ def test_main_runs_the_reaper_first_and_hands_its_runs_to_the_stack_sweep(
     cbd, monkeypatch
 ):
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     calls = []
     for sweep in cbd.STARTUP_SWEEPS:
@@ -1752,6 +1776,8 @@ def test_main_runs_the_reaper_first_and_hands_its_runs_to_the_stack_sweep(
 
 def test_a_failed_state_listing_reaches_the_stack_sweep_as_unknown(cbd, monkeypatch):
     monkeypatch.setattr(cbd, "install_suite_transcript", lambda: None)
+    # Past the guard that stops a run outside CodeBuild (pytest is one).
+    monkeypatch.setattr(cbd, "local_run_refusal", lambda: None)
     monkeypatch.setattr(cbd, "read_ci_run_options", lambda *a: {})
     seen = {}
     for sweep in cbd.STARTUP_SWEEPS:
@@ -1816,6 +1842,52 @@ def test_a_dead_run_is_destroyed_from_its_saved_configuration(cbd, monkeypatch):
     seen["delete_rc"] = -1
     outcome = cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
     assert outcome["timed_out"] is True and outcome["findings"]
+
+
+@pytest.mark.parametrize(
+    ("tfvars", "extra"),
+    [
+        ('deploy_in_vpc            = "true"\n', True),
+        ('api_gateway_visibility = "PRIVATE"\n', True),
+        ('deploy_in_vpc = "false"\n', False),
+        ("", False),
+    ],
+)
+def test_a_dead_vpc_run_gets_time_for_the_eni_release_waits(
+    cbd, monkeypatch, tfvars, extra
+):
+    """Issue 3044: a VPC deployment's destroy waits 25 minutes at its end before
+    deleting the functions' roles, so the 30-minute bound would kill every reap
+    of one."""
+    s3 = _FakeS3(
+        {
+            "terraform-runs/stk/main.tf": b"# main",
+            "terraform-runs/stk/terraform.tfvars": tfvars.encode(),
+            "terraform-runs/stk/terraform.tfstate": b"{}",
+            "terraform-runs/stk/run.json": json.dumps(
+                {"module_url": MODULE_URL, "role_arn": TF_ROLE_ARN}
+            ).encode(),
+        }
+    )
+    monkeypatch.setattr(cbd, "ensure_terraform_binary", lambda: "/bin/terraform")
+    monkeypatch.setattr(cbd, "_deploy_role_is_gone", lambda arn: False)
+    monkeypatch.setattr(cbd, "run_command", lambda cmd, *a, **k: _Result(cmd, 0))
+    seen = {}
+
+    def _cleanup(result, terraform, iam=True, delete_timeout=None):
+        seen["timeout"] = delete_timeout
+        return []
+
+    monkeypatch.setattr(cbd, "cleanup_terraform_deployment", _cleanup)
+    keys = [k for k in s3.objects if isinstance(k, str)]
+    cbd._reap_terraform_run("stk", "ci-bucket", keys, s3=s3)
+    base = cbd.TERRAFORM_REAP_TIMEOUT_SECONDS
+    if extra:
+        assert seen["timeout"] >= base + 25 * 60
+        # Still bounded, well under a build's budget.
+        assert seen["timeout"] <= 90 * 60
+    else:
+        assert seen["timeout"] == base
 
 
 def test_a_dead_run_without_its_configuration_is_a_finding(cbd):
@@ -2039,3 +2111,22 @@ def test_retained_iam_roles_of_the_run_are_swept_and_no_others(cbd):
     assert cbd.retained_iam_roles("idp-1113-051052", retained) == [
         "idp-1113-051052-DOCUMENTKB-StartIngestionJob-891d5ee"
     ]
+
+
+def test_the_vpc_run_keeps_back_time_for_the_eni_release_wait(cbd):
+    """Issue 3044: the weekly Terraform VPC run's destroy waits for Lambda to
+    release the network interfaces, so the build keeps that much more back for
+    its teardown, and the parity join waits that much less."""
+    base = cbd.TERRAFORM_TEARDOWN_RESERVE_SECONDS
+    assert cbd.terraform_teardown_reserve_seconds({}) == base
+    vpc = {cbd.TERRAFORM_VPC_VARIABLE: "true"}
+    assert (
+        cbd.terraform_teardown_reserve_seconds(vpc)
+        == base + cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    )
+    assert cbd.TERRAFORM_ENI_RELEASE_SECONDS >= 25 * 60
+    assert cbd.TERRAFORM_REAP_VPC_EXTRA_SECONDS > cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    # The no-CloudFormation run always deploys into the VPC.
+    assert cbd.TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS >= (
+        80 * 60 + cbd.TERRAFORM_ENI_RELEASE_SECONDS
+    )

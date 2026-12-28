@@ -19,7 +19,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from idp_common import document_scope
 from idp_common import mcp_access as ma
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
     TENANT_GRANT_SOURCE_ENV,
@@ -598,3 +600,50 @@ def test_an_unscoped_caller_may_act_on_any_document():
         ["anything/at/all.pdf"],
         config_version_of=lambda _k: pytest.fail("no lookup for an unscoped caller"),
     )
+
+
+# --- Test Studio run documents ---------------------------------------------------
+
+
+class _RunTracking:
+    """A tracking table holding one test run, run-1, and no document rows."""
+
+    def __init__(self):
+        self.reads = 0
+
+    def get_item(self, Key, **_kwargs):
+        self.reads += 1
+        return {"Item": {"PK": Key["PK"]}} if Key["PK"] == "testrun#run-1" else {}
+
+
+@pytest.mark.parametrize("roles", [("Viewer",), ("Reviewer",)])
+def test_a_test_run_document_is_withheld_from_a_viewer_or_reviewer(roles):
+    table = _RunTracking()
+    who = caller(roles=roles)
+    assert ma.withholds_test_run_documents(who)
+    keys = ["run-1/a.pdf", "up/b.pdf", "run-1/missing.pdf"]
+    assert ma.document_keys_not_withheld(who, keys, tracking_table=table) == [
+        "up/b.pdf"
+    ]
+    # A key naming no document is refused like a run's document, under a run's
+    # folder or anywhere else, as the per-object refusal the scope rule beside it
+    # raises, so the answer does not say which runs exist.
+    for key in ("run-1/missing.pdf", "up/b.pdf"):
+        with pytest.raises(ResourceAccessDenied) as refused:
+            ma.require_document_keys_not_withheld(who, [key], tracking_table=table)
+        assert str(refused.value) == document_scope.REFUSAL
+    # A tracked production document is not refused.
+    ma.require_document_keys_not_withheld(
+        who, ["up/b.pdf"], tracking_table=table, item_of=lambda _key: {"PK": "doc#x"}
+    )
+
+
+@pytest.mark.parametrize("roles", [("Admin",), ("Author",), ("Viewer", "Author")])
+def test_a_role_with_test_studio_is_not_looked_up(roles):
+    table = _RunTracking()
+    who = caller(roles=roles)
+    assert not ma.withholds_test_run_documents(who)
+    keys = ["run-1/a.pdf"]
+    assert ma.document_keys_not_withheld(who, keys, tracking_table=table) == keys
+    ma.require_document_keys_not_withheld(who, keys, tracking_table=table)
+    assert table.reads == 0

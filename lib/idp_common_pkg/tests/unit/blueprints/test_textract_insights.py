@@ -632,7 +632,6 @@ def test_project_creation_needs_no_bootstrap_and_is_recorded_per_service(monkeyp
     from moto import mock_aws
 
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
-    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "cfg")
     monkeypatch.setenv("STACK_NAME", "stk")
     with mock_aws():
         ddb = boto3.resource("dynamodb", region_name="us-east-1")
@@ -653,6 +652,7 @@ def test_project_creation_needs_no_bootstrap_and_is_recorded_per_service(monkeyp
         svc.backend = bk.BACKEND_TEXTRACT_INSIGHTS
         svc.region = "us-east-1"
         svc.blueprint_name_prefix = "stk"
+        svc.configuration_table_name = "cfg"
         svc.blueprint_creator = _creator(client)
         arn = svc.get_or_create_project_for_version("v1")
         assert arn.endswith("project/9feca0fb6bc1")

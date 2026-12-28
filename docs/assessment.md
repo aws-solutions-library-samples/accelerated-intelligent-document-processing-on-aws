@@ -1,5 +1,6 @@
 ---
 title: "Assessment Feature"
+description: "Moved to Extraction & Confidence"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

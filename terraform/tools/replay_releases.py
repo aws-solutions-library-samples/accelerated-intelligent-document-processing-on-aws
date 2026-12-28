@@ -36,6 +36,14 @@ on one release), and exits 1 when any of them fails to translate, cannot be read
 is not in the clone. It reads only the repository's own history, so it needs a clone
 with the recorded commits in it (CI checks out full history for this job) and no
 network of its own.
+
+Each release is translated with the rename table as it applies to that release
+(:func:`renames_for`): only the entries of ``terraform/translator/renames.yaml``
+whose ``since`` is that release or an earlier one. The translator checks every
+entry it is given against the template (``to`` must exist, ``from`` must not), so
+the whole table would fail every release older than a rename. The translator
+refuses an entry with no ``since``.
+``--renames`` replays with another table.
 """
 
 from __future__ import annotations
@@ -50,8 +58,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+import yaml
+
 REPO = Path(__file__).resolve().parents[2]
 TRANSLATOR = REPO / "terraform" / "translator"
+RENAMES_FILE = TRANSLATOR / "renames.yaml"
 TAG = re.compile(r"^v0\.(5|6)\.(\d+)$")
 RELEASES_FILE = Path(__file__).resolve().with_name("replay_releases.json")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -163,6 +174,40 @@ TYPES_SNIPPET = (
 )
 
 
+def _release(text: str) -> tuple[int, ...] | None:
+    """``v0.6.15`` or ``0.6.15`` as ``(0, 6, 15)``; ``None`` for anything else."""
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)", str(text).strip())
+    return tuple(int(n) for n in m.group(1).split(".")) if m else None
+
+
+def renames_for(tag: str, renames: Path = RENAMES_FILE) -> dict:
+    """The rename table as it applies to release ``tag``: the entries whose
+    ``since`` names ``tag`` or an earlier release.
+
+    A rename exists from its ``since`` release on, so an older release's
+    template still has the ``from`` side and lacks the ``to`` side, which the
+    translator reports as two failures per entry. An entry with no ``since``
+    (which the translator refuses) is passed to no release; one whose ``since``
+    is not a release number
+    (``0.7.0-rc1``) is refused, because dropping it would skip its check."""
+    data = yaml.safe_load(renames.read_text()) if renames.is_file() else None
+    entries = (data or {}).get("renames") or []
+    release = _release(tag)
+    kept = []
+    for entry in entries:
+        if not isinstance(entry, dict) or "since" not in entry:
+            continue
+        since = _release(entry["since"])
+        if since is None:
+            raise ValueError(
+                f"{renames}: {entry.get('from')!r} has since {entry['since']!r}, "
+                "which is not a release number such as 0.7.0"
+            )
+        if release is not None and since <= release:
+            kept.append(entry)
+    return {"renames": kept}
+
+
 def classify(line: str) -> str:
     for name, pattern in CLASSES:
         if pattern.search(line):
@@ -170,11 +215,15 @@ def classify(line: str) -> str:
     return "other"
 
 
-def replay(tag: str, rev: str | None = None) -> dict:
-    """One release's result. ``rev`` is the revision to read (default: ``tag``)."""
+def replay(tag: str, rev: str | None = None, renames: Path = RENAMES_FILE) -> dict:
+    """One release's result. ``rev`` is the revision to read (default: ``tag``);
+    ``renames`` the rename table, of which the entries that apply to ``tag`` are
+    passed (:func:`renames_for`)."""
     with tempfile.TemporaryDirectory(prefix=f"idp-replay-{tag}-") as tmp:
         root = Path(tmp)
         extract(rev or tag, root)
+        table_path = root / ".replay-renames.yaml"
+        table_path.write_text(yaml.safe_dump(renames_for(tag, renames)))
         result: dict = {
             "tag": tag,
             "types": [],
@@ -204,6 +253,8 @@ def replay(tag: str, rev: str | None = None) -> dict:
                 str(root / "template.yaml"),
                 "--offline",
                 "--survey",
+                "--renames",
+                str(table_path),
                 "--out",
                 str(root / "out"),
             ],
@@ -344,14 +395,19 @@ def check_problems(results: list[dict]) -> list[str]:
     return problems
 
 
-def run_check(releases: dict[str, str], jobs: int) -> tuple[list[dict], list[str]]:
+def run_check(
+    releases: dict[str, str], jobs: int, renames: Path = RENAMES_FILE
+) -> tuple[list[dict], list[str]]:
     """Replay every listed release at its recorded commit."""
     present = {
         tag: commit for tag, commit in releases.items() if commit_present(commit)
     }
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         replayed = dict(
-            zip(present, pool.map(lambda t: replay(t, present[t]), present))
+            zip(
+                present,
+                pool.map(lambda t: replay(t, present[t], renames), present),
+            )
         )
     results = []
     for tag, commit in releases.items():
@@ -376,6 +432,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--json", type=Path, help="also write the raw results here")
     ap.add_argument(
+        "--renames",
+        type=Path,
+        default=RENAMES_FILE,
+        help="rename table whose entries apply by their `since` (default: "
+        "terraform/translator/renames.yaml)",
+    )
+    ap.add_argument(
         "--check",
         action="store_true",
         help=f"replay the releases in {RELEASES_FILE.name} at their recorded "
@@ -385,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         if args.tags:
             ap.error("--check replays the releases file; it takes no --tags")
-        results, problems = run_check(load_releases(), args.jobs)
+        results, problems = run_check(load_releases(), args.jobs, args.renames)
         if args.json:
             args.json.write_text(json.dumps(results, indent=1) + "\n")
         print(table([r for r in results if not r.get("missing")]))
@@ -398,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     tags = args.tags or release_tags()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(replay, tags))
+        results = list(pool.map(lambda t: replay(t, renames=args.renames), tags))
     if args.json:
         args.json.write_text(json.dumps(results, indent=1) + "\n")
     print(table(results))

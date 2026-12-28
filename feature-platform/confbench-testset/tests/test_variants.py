@@ -180,6 +180,22 @@ class TestCatalogPayload:
         json.dumps(variants.catalog())
 
 
+@pytest.mark.unit
+def test_the_feature_api_copy_is_identical_to_the_ingest_source():
+    """Each function's image carries only its own directory, so the feature API ships
+    a copy of the catalog. A copy that drifted would quote an admin a cost estimate
+    the ingest planner does not honour, so it must stay byte-identical."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "ingest" / "variants.py").read_bytes()
+    copy = (root / "feature-api" / "variants.py").read_bytes()
+    assert copy == source, (
+        "feature-api/variants.py differs from ingest/variants.py; edit the ingest "
+        "copy and copy it over"
+    )
+
+
 @pytest.mark.integration
 @pytest.mark.skipif(
     os.environ.get("CONFBENCH_NETWORK_TESTS") != "1",

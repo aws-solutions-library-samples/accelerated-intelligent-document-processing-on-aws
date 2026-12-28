@@ -1,0 +1,5 @@
+# The host's profile-write rule (idp_common.config.profile_writer and
+# ConfigurationManager.profile_write_check) and its configuration-scope lookup
+# (idp_common.config_scope), installed by path from this checkout, so /generate and
+# /generate-from-config decide exactly as the host's configuration routes do.
+../../../lib/idp_common_pkg[core]

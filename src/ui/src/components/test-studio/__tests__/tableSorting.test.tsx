@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import ClassificationErrorsPanel from '../ClassificationErrorsPanel';
@@ -41,17 +42,19 @@ describe('the classification errors table', () => {
   it('reorders its rows when a sortable header is clicked', async () => {
     const user = userEvent.setup();
     render(
-      <ClassificationErrorsPanel
-        classificationErrors={{
-          errors: [
-            { doc_key: 'c.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
-            { doc_key: 'a.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
-            { doc_key: 'b.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
-          ],
-          total: 3,
-        }}
-        testSetId="ts1"
-      />,
+      <IntlProvider locale="en" defaultLocale="en">
+        <ClassificationErrorsPanel
+          classificationErrors={{
+            errors: [
+              { doc_key: 'c.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
+              { doc_key: 'a.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
+              { doc_key: 'b.pdf', kind: 'class', expected_class: 'Invoice', predicted_class: 'Receipt' },
+            ],
+            total: 3,
+          }}
+          testSetId="ts1"
+        />
+      </IntlProvider>,
     );
 
     const docKeys = (): string[] =>
@@ -83,7 +86,34 @@ describe('the classification errors table', () => {
 describe('the document comparators on the set detail page', () => {
   it('orders documents by name', () => {
     const items = [doc({ objectKey: 'b.pdf' }), doc({ objectKey: 'A.pdf' }), doc({ objectKey: 'c.pdf' })];
-    expect(documentColumn(items, compareByObjectKey)).toEqual(['A.pdf', 'b.pdf', 'c.pdf']);
+    expect(
+      documentColumn(
+        items,
+        compareByObjectKey(() => 'en'),
+      ),
+    ).toEqual(['A.pdf', 'b.pdf', 'c.pdf']);
+  });
+
+  it('orders document names in the UI language', () => {
+    // French (Canada) orders accents from the end of the word: "côte" before "coté".
+    const items = [doc({ objectKey: 'coté.pdf' }), doc({ objectKey: 'côte.pdf' })];
+    expect(
+      documentColumn(
+        items,
+        compareByObjectKey(() => 'fr-CA'),
+      ),
+    ).toEqual(['côte.pdf', 'coté.pdf']);
+  });
+
+  it('keeps one comparator across a language switch, collating for the new language', () => {
+    // The sorting state holds the comparator from the click, and the table matches the sorted
+    // column by it, so the same function has to follow the switch.
+    let language = 'en';
+    const byName = compareByObjectKey(() => language);
+    const items = [doc({ objectKey: 'côte.pdf' }), doc({ objectKey: 'coté.pdf' })];
+    expect(documentColumn(items, byName)).toEqual(['coté.pdf', 'côte.pdf']);
+    language = 'fr-CA';
+    expect(documentColumn(items, byName)).toEqual(['côte.pdf', 'coté.pdf']);
   });
 
   it('sorts a document with no alert count below one with none flagged', () => {

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
+from typing import Any, Dict, List, Optional, Protocol, Set, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -229,7 +229,13 @@ class BlueprintBackend(Protocol):
         self, blueprint_arn: str, blueprint_version: Any = None
     ) -> bool: ...
 
-    def list_all_blueprints_with_prefix(self, prefix: str) -> List[Dict[str, Any]]: ...
+    def list_all_blueprints_with_prefix(
+        self, prefix: str, *, strict: bool = False
+    ) -> List[Dict[str, Any]]: ...
+
+    def blueprints_associated_by_projects(
+        self, *, except_live_of: Optional[str] = None
+    ) -> Set[str]: ...
 
 
 def create_backend(backend: str, region: Optional[str] = None) -> BlueprintBackend:

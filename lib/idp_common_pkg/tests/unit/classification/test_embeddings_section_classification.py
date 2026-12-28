@@ -426,6 +426,7 @@ def test_the_new_keys_are_inert_without_the_method():
     assert section.method == "llm"
     assert section.embeddings.model_dump() == {
         "model": "",
+        "model_lambda_hook_arn": None,
         "min_similarity": 0.0,
         "references": "examples",
         "temperature": el_default("temperature"),

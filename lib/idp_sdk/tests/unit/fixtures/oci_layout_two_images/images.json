@@ -1,0 +1,43 @@
+{
+ "schemaVersion": 1,
+ "images": [
+  {
+   "key": "fn-a",
+   "digest": "sha256:a7c7f6af0eda769cda7304874fe6f55d94fac5fc15737a01715b9fbd83fb94cf",
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "size": 552,
+   "platform": "linux/arm64",
+   "config": "sha256:d0a528e5096d6905fc8a1949757d8a59ad07d238ffc467bccb5d0da4e448c8d4",
+   "layers": [
+    {
+     "digest": "sha256:edff8244539b11f5bd07be9e04b255265eda172533aa2626df1fa4ee74e6abdd",
+     "size": 181
+    }
+   ],
+   "stacks": [
+    "template.yaml"
+   ]
+  },
+  {
+   "key": "fn-b",
+   "digest": "sha256:44411c0170d0538a91da3aba1e7a04991930ddfef2e0e2f78e7c8d3fdd3d9cb5",
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "size": 816,
+   "platform": "linux/arm64",
+   "config": "sha256:7e23182cada7049d43d57d31c3b1338eb24b0e72ba6486d33f5e0e5628a26f1d",
+   "layers": [
+    {
+     "digest": "sha256:edff8244539b11f5bd07be9e04b255265eda172533aa2626df1fa4ee74e6abdd",
+     "size": 181
+    },
+    {
+     "digest": "sha256:5416f2229d308e9d33416f95d84ae6ff8f6e1f1102b209de851f5be55da9dff3",
+     "size": 182
+    }
+   ],
+   "stacks": [
+    "template.yaml"
+   ]
+  }
+ ]
+}

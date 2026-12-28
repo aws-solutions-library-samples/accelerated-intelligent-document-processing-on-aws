@@ -86,6 +86,8 @@ interface AssignModalProps {
   currentAssignee?: string | null;
   candidates: readonly string[];
   candidatesLoading: boolean;
+  /** What the empty Annotator list says; by default, that the queue lists no Annotator. */
+  emptyMessage?: string;
   loading: boolean;
   onDismiss: () => void;
   onConfirm: (email: string) => void;
@@ -98,6 +100,7 @@ const AssignModal = ({
   currentAssignee,
   candidates,
   candidatesLoading,
+  emptyMessage,
   loading,
   onDismiss,
   onConfirm,
@@ -154,7 +157,7 @@ const AssignModal = ({
             filteringType="auto"
             statusType={candidatesLoading ? 'loading' : 'finished'}
             loadingText={intl.formatMessage(messages.loading)}
-            empty={intl.formatMessage(messages.empty)}
+            empty={emptyMessage ?? intl.formatMessage(messages.empty)}
             placeholder={intl.formatMessage(messages.placeholder)}
           />
         </FormField>

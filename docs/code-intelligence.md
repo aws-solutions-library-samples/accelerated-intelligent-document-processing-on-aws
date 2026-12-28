@@ -1,5 +1,6 @@
 ---
 title: "Code Intelligence Agent"
+description: "Chat bot for asking questions about the IDP code base and features"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

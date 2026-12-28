@@ -3,6 +3,8 @@
 import React, { useState } from 'react';
 import { Table, Box, Container, Header, Pagination, CollectionPreferences } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import useLocaleCollection from '../../hooks/use-locale-collection';
+import { compareByValue } from '../../i18n/collate';
 
 const messages = defineMessages<{
   title: NoMessageValues;
@@ -108,27 +110,30 @@ const TableDisplay = ({ tableData = null }: TableDisplayProps): React.JSX.Elemen
     pageSize: 10,
     visibleContent: ['all'],
   });
-  const [currentPageIndex, setCurrentPageIndex] = useState(1);
+  const typedTableData = tableData as TableDataType | null;
+  // Sorted by the column clicked, in the UI's language, and then paginated, so a sort orders
+  // every row rather than only the page shown.
+  const { items, collectionProps, paginationProps } = useLocaleCollection(typedTableData?.rows ?? [], {
+    sorting: {},
+    pagination: { pageSize: preferences.pageSize },
+  });
 
-  if (!tableData) {
+  if (!typedTableData) {
     return null;
   }
 
-  const typedTableData = tableData as TableDataType;
-  const { headers, rows } = typedTableData;
+  const { headers } = typedTableData;
 
-  // Convert headers to AWS UI table format
+  // Convert headers to AWS UI table format. A row's values are under `data`, which a
+  // `sortingField` cannot reach, so a sortable column compares `data[id]` itself; the
+  // `sortingField` stays so the table marks that column as the sorted one.
   const columnDefinitions = headers.map((header) => ({
     id: header.id,
     header: header.label,
     cell: (item: TableRow) => item.data[header.id] as React.ReactNode,
     sortingField: header.sortable ? header.id : undefined,
+    sortingComparator: header.sortable ? compareByValue((item: TableRow) => item.data[header.id], intl.locale) : undefined,
   }));
-
-  // Paginate the data
-  const startIndex = (currentPageIndex - 1) * preferences.pageSize;
-  const endIndex = startIndex + preferences.pageSize;
-  const paginatedItems = rows.slice(startIndex, endIndex);
 
   return (
     <Container
@@ -139,10 +144,10 @@ const TableDisplay = ({ tableData = null }: TableDisplayProps): React.JSX.Elemen
       }
     >
       <Table
+        {...collectionProps}
         columnDefinitions={columnDefinitions}
-        items={paginatedItems}
+        items={items}
         loadingText={intl.formatMessage(messages.loading)}
-        sortingDisabled={false}
         empty={
           <Box textAlign="center" color="inherit">
             <b>
@@ -153,13 +158,7 @@ const TableDisplay = ({ tableData = null }: TableDisplayProps): React.JSX.Elemen
             </Box>
           </Box>
         }
-        pagination={
-          <Pagination
-            currentPageIndex={currentPageIndex}
-            onChange={({ detail }) => setCurrentPageIndex(detail.currentPageIndex)}
-            pagesCount={Math.ceil(rows.length / preferences.pageSize)}
-          />
-        }
+        pagination={<Pagination {...paginationProps} />}
         preferences={
           <CollectionPreferences
             title={intl.formatMessage(messages.preferencesTitle)}

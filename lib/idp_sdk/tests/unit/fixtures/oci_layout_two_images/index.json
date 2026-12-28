@@ -1,0 +1,32 @@
+{
+ "schemaVersion": 2,
+ "mediaType": "application/vnd.oci.image.index.v1+json",
+ "manifests": [
+  {
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "digest": "sha256:a7c7f6af0eda769cda7304874fe6f55d94fac5fc15737a01715b9fbd83fb94cf",
+   "size": 552,
+   "annotations": {
+    "org.opencontainers.image.created": "1970-01-01T00:00:00Z",
+    "org.opencontainers.image.ref.name": "fn-a"
+   },
+   "platform": {
+    "architecture": "arm64",
+    "os": "linux"
+   }
+  },
+  {
+   "mediaType": "application/vnd.oci.image.manifest.v1+json",
+   "digest": "sha256:44411c0170d0538a91da3aba1e7a04991930ddfef2e0e2f78e7c8d3fdd3d9cb5",
+   "size": 816,
+   "annotations": {
+    "org.opencontainers.image.created": "1970-01-01T00:00:00Z",
+    "org.opencontainers.image.ref.name": "fn-b"
+   },
+   "platform": {
+    "architecture": "arm64",
+    "os": "linux"
+   }
+  }
+ ]
+}

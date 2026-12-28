@@ -1028,7 +1028,9 @@ class TestWritersKeepTheList:
 
         from idp_common.dynamodb.service import DocumentDynamoDBService
 
-        service = DocumentDynamoDBService(dynamodb_client=Mock())
+        client = Mock()
+        client.get_item.return_value = None
+        service = DocumentDynamoDBService(dynamodb_client=client)
         section = Section(
             section_id="1",
             classification="c",

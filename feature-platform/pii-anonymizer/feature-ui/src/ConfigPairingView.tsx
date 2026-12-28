@@ -29,6 +29,7 @@ import {
   Container,
   FormField,
   Header,
+  Link,
   Multiselect,
   Select,
   Textarea,
@@ -47,6 +48,7 @@ import {
 } from './hostGraphql';
 import { companionConfig } from './companionConfig';
 import { customPatternProblems, customPatternWarnings, tokenizeProfile } from './tokenizeConfig';
+import { HOOK_ONLY_DOCS_URL, hookOnlyBaseWarning } from './hookOnly';
 
 const HOOK_FEATURE_ID = 'pii-anonymizer';
 
@@ -155,6 +157,11 @@ const ConfigPairingView: React.FC<{
   const regexSelected = methods.some((m) => m.value === 'regex');
   const patternProblems = tokenize && regexSelected ? customPatternProblems(customPatterns) : [];
   const patternWarnings = tokenize && regexSelected ? customPatternWarnings(customPatterns) : [];
+  const llmSelected = methods.some((m) => m.value === 'llm');
+  const hookOnlyWarning = hookOnlyBaseWarning(
+    base ? versions.find((v) => v.versionName === base.value) : null,
+    { tokenize, methods: methods.map((m) => m.value) },
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{
@@ -201,13 +208,19 @@ const ConfigPairingView: React.FC<{
         methods: methods.map((m) => m.value),
         imageMode: imageMode.value as 'text_only' | 'masked',
         customPatterns,
+        llmModelId: model.value,
       });
       const saveWarnings = await saveConfigVersion(
         initiatingName,
         built.config,
         `PII tokenize-and-restore of ${base.value} — tokens after OCR, restored results at the end.`,
+        base.value,
       );
-      setResult({ initiating: initiatingName, companion: '', warnings: [...new Set([...built.warnings, ...saveWarnings])] });
+      setResult({
+        initiating: initiatingName,
+        companion: '',
+        warnings: [...new Set([...(hookOnlyWarning ? [hookOnlyWarning] : []), ...built.warnings, ...saveWarnings])],
+      });
       refresh();
     } catch (e) {
       setError(graphqlErrorMessage(e));
@@ -237,6 +250,7 @@ const ConfigPairingView: React.FC<{
         companionName,
         companion,
         `PII companion of ${base.value} — processes the redacted copy (preprocessing off).`,
+        base.value,
       );
 
       // Initiating: base + a GENERIC preprocessing hook (single, flat: arn/args
@@ -269,6 +283,7 @@ const ConfigPairingView: React.FC<{
         initiatingName,
         initiating,
         `PII ${mode.label} of ${base.value} — redacts before processing.`,
+        base.value,
       );
 
       setResult({
@@ -276,7 +291,7 @@ const ConfigPairingView: React.FC<{
         companion: companionName,
         // Both profiles are cloned from one base, so a warning about the base's
         // settings comes back from both saves; show it once.
-        warnings: [...new Set([...companionWarnings, ...initiatingWarnings])],
+        warnings: [...new Set([...(hookOnlyWarning ? [hookOnlyWarning] : []), ...companionWarnings, ...initiatingWarnings])],
       });
       refresh();
     } catch (e) {
@@ -359,6 +374,14 @@ const ConfigPairingView: React.FC<{
                 empty="No eligible configuration profiles found"
               />
             </FormField>
+            {hookOnlyWarning && (
+              <Alert type="warning" header="Hook-only base profile">
+                {hookOnlyWarning}{' '}
+                <Link external href={HOOK_ONLY_DOCS_URL}>
+                  What a hook-only profile does not cover
+                </Link>
+              </Alert>
+            )}
 
             <FormField label="Mode">
               <Select
@@ -381,6 +404,18 @@ const ConfigPairingView: React.FC<{
                     options={METHOD_OPTIONS}
                   />
                 </FormField>
+                {llmSelected && (
+                  <FormField
+                    label="LLM detection model"
+                    description="The model the LLM method sends each page's text to. Claude Haiku is the default."
+                  >
+                    <Select
+                      selectedOption={model}
+                      onChange={({ detail }) => setModel(detail.selectedOption as Opt)}
+                      options={modelOptions}
+                    />
+                  </FormField>
+                )}
                 <FormField label="Page images models receive">
                   <Select
                     selectedOption={imageMode}

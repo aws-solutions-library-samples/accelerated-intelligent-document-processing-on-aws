@@ -52,6 +52,7 @@ const FR = {
   'documents.formField.editedNoConfidence': 'Modifié — la confiance du modèle ne s’applique plus',
   'documents.formField.expectedBaseline': 'Attendu (référence) :',
   'documents.formField.coverage': '{located} sur {total, plural, one {# champ a} other {# champs ont}} une zone de délimitation',
+  'documents.formField.coverageUnlocatedValues': 'Champs avec une valeur, mais sans zone de délimitation\u00a0: {count}',
   'documents.formField.itemCount': '{label} ({count, plural, one {# élément} other {# éléments}})',
   'documents.jsonEditor.titleEditor': '<strong>Éditeur JSON</strong> - Afficher et modifier les données JSON brutes.',
   'documents.jsonEditor.lines': '{count, plural, one {# ligne} other {# lignes}}',
@@ -145,8 +146,8 @@ const openJsonTab = () => act(() => inPanel().findTabs()!.findTabLinkById('json'
 /** A field row of the Visual Editor tab, by the field's path. */
 const row = (path: string) => document.querySelector(`[data-field-path="${path}"]`) as HTMLElement;
 /**
- * An edited field, rendered on the field renderer itself, as its provenance test does: the renderer
- * does not pass `editedFieldPaths` on to nested fields.
+ * An edited field, rendered on the field renderer itself, as its provenance test does, so the
+ * assertion is about the renderer's own wording rather than the editor's path bookkeeping.
  */
 const editedTotal = (
   <FormFieldRenderer
@@ -197,6 +198,7 @@ describe('the section editor under fr-CA', () => {
     expect(await screen.findByText('Aucune valeur extraite, donc aucune zone de délimitation.')).toBeInTheDocument();
     expect(screen.getByText('Items (1 élément)')).toBeInTheDocument();
     expect(screen.getByText('1 sur 3 champs ont une zone de délimitation')).toBeInTheDocument();
+    expect(screen.getByText(/^Champs avec une valeur, mais sans zone de délimitation\s: 1$/)).toBeInTheDocument();
   });
 
   it('words an edited field’s badge, value label and confidence note', async () => {

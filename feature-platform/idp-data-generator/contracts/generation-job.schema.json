@@ -86,6 +86,19 @@
     "claimed": {
       "type": "boolean",
       "description": "The sender already reserved the destination test set's record for this job."
+    },
+    "writer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["admin", "scope"],
+      "description": "Who asked for the job, as the sender resolved it: whether they are an Admin, and their configuration scope (null for unrestricted). The processor applies the host's profile-write rule with it to the profile it writes or reads a class from. A job without it gets only the refusal of 'default' and stack-managed profiles.",
+      "properties": {
+        "admin": {"type": "boolean"},
+        "scope": {
+          "type": ["array", "null"],
+          "items": {"type": "string"}
+        }
+      }
     }
   }
 }

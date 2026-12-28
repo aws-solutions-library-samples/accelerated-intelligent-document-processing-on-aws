@@ -43,6 +43,7 @@ def mod(monkeypatch):
         sys.modules.pop(name, None)
     module = importlib.import_module("index")
     monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(module, "_s3", _StoredDocuments())
     yield module
     sys.path.remove(LAMBDA_DIR)
     for name in ("index", "hook_errors", "hook_point_reachability"):
@@ -133,7 +134,30 @@ def _continue(event):
     return {"decision": "continue", "reason": "default_outcome", "rule_id": ""}
 
 
-_DOC = {"document_id": "scan.pdf", "config_version": "fast", "compressed": True}
+# What a compressed reference carries of the document's identity, which the
+# dispatcher holds a returned document to.
+_IDENTITY = {
+    "input_bucket": None,
+    "input_key": "scan.pdf",
+    "output_bucket": None,
+    "workflow_execution_arn": None,
+    "test_set_id": None,
+    "submission_source": None,
+}
+_DOC = {
+    "document_id": "scan.pdf",
+    **_IDENTITY,
+    "config_version": "fast",
+    "compressed": True,
+}
+
+
+class _StoredDocuments:
+    """The bodies compressed references point at: ``scan.pdf``'s at any key."""
+
+    def get_object(self, Bucket, Key):
+        body = {"id": "scan.pdf", "input_key": "scan.pdf"}
+        return {"Body": io.BytesIO(json.dumps(body).encode("utf-8"))}
 
 
 def _dispatch(mod, point="postOcr", **event):

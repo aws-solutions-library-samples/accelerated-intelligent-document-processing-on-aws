@@ -67,6 +67,7 @@ let editor: {
   body?: unknown;
   defaultFilter?: string;
   focusRequest?: unknown;
+  structureEdits?: boolean;
 } | null = null;
 const controller = { save: vi.fn(), discard: vi.fn(), isDirty: vi.fn() };
 
@@ -368,6 +369,15 @@ beforeEach(() => {
     return server.detail.item;
   });
   server.detail = detailFor({});
+});
+
+describe('what a reviewer may change', () => {
+  it('offers no Add item, remove item or Add field: a review corrects the values a run extracted (#1325)', async () => {
+    server.detail = mine();
+    renderScreen();
+    await waitFor(() => expect(editor).not.toBeNull());
+    expect(editor!.structureEdits).toBeFalsy();
+  });
 });
 
 describe('finishing a review', () => {

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import deployment_key as dk
+import idp_common_carriers
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -108,7 +109,15 @@ def test_every_function_that_seals_page_tokens_has_the_key_and_the_grants(
         assert action in granted, f"{name} lacks {action} on the stack's key"
 
 
-def _code_dir(template_path: Path, properties: dict) -> Path | None:
+def _code_dir(
+    template_path: Path, properties: dict, body: dict | None = None
+) -> Path | None:
+    if body is not None and properties.get("PackageType") == "Image":
+        # A container image names its code in Metadata.IdpImage.source.
+        path = idp_common_carriers.function_code_dir(
+            template_path.relative_to(REPO_ROOT).as_posix(), body
+        )
+        return path if path is not None and path.is_dir() else None
     code_uri = properties.get("CodeUri")
     if not isinstance(code_uri, str):
         return None
@@ -164,8 +173,9 @@ def test_no_other_function_imports_the_codec(templates):
     importers = set()
     scanned = 0
     for path, template in templates.items():
+        resources = template.get("Resources") or {}
         for name, properties in _functions(template).items():
-            code_dir = _code_dir(path, properties)
+            code_dir = _code_dir(path, properties, resources[name])
             if code_dir is None:
                 continue
             scanned += 1

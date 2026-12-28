@@ -124,7 +124,13 @@ def _agents() -> Any:
     from idp_common.workflows.agent_steps import AgentCaller
 
     # No CloudWatch metrics: usage is recorded on the case's agent_output event.
-    return AgentCaller(BedrockClient(metrics_enabled=False), model_id)
+    # The active profile is read from CONFIGURATION_TABLE: a hook-only one refuses
+    # every agent step (model_routing.require_lambda_hook).
+    return AgentCaller(
+        BedrockClient(metrics_enabled=False),
+        model_id,
+        config_table_name=os.environ.get("CONFIGURATION_TABLE") or None,
+    )
 
 
 _RUNNER = StepRunner(

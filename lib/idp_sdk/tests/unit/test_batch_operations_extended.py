@@ -482,8 +482,10 @@ class _FakeLambda:
     """A stand-in for the Lambda client ``_process_test_set`` builds.
 
     moto cannot invoke a Lambda without Docker, so the two invocations are
-    recorded and answered here. ``function_names`` decides what ``list_functions``
-    reports, which is how the operation locates the resolver and the runner.
+    recorded and answered here. ``function_names`` are the functions the stack's
+    API-resolver nested stack owns; the ``fake_lambda`` fixture answers the
+    operation's stack lookup from them. ``get_paginator`` raises, because the
+    operation must never list every function in the account (#2894).
     """
 
     def __init__(self, function_names, runner_result=None, resolver_error=None):
@@ -491,13 +493,13 @@ class _FakeLambda:
         self.runner_result = runner_result or {"testRunId": "run-1", "filesCount": 2}
         self.resolver_error = resolver_error
         self.invocations = []
+        self.lookups = []
 
     def get_paginator(self, operation_name):
-        assert operation_name == "list_functions"
-        pages = [
-            {"Functions": [{"FunctionName": name} for name in self.function_names]}
-        ]
-        return Mock(paginate=Mock(return_value=pages))
+        raise AssertionError(
+            f"get_paginator({operation_name!r}): the test-set functions must be read "
+            "from the stack's resources, not by listing the account's functions"
+        )
 
     def invoke(self, FunctionName, Payload):  # noqa: N803 - boto3 parameter name
         self.invocations.append((FunctionName, json.loads(Payload)))
@@ -512,7 +514,15 @@ class _FakeLambda:
 @pytest.fixture
 def fake_lambda(monkeypatch, idp_stack):
     """Route ``boto3.client("lambda")`` to a fake and leave every other service on
-    moto, so the S3 listing in ``_process_test_set`` is a real one."""
+    moto, so the S3 listing in ``_process_test_set`` is a real one.
+
+    The stack lookup (``api_resolver_function``, unit-tested on its own in
+    ``test_stack_info.py``) is answered from the fake's
+    function names, a name counting as the stack's when it starts with the stack's
+    name: moto's stack has no API-resolver nested stack to describe.
+    """
+    from idp_sdk._core import stack_info
+
     real_client = boto3.client
     holder = {}
 
@@ -521,7 +531,19 @@ def fake_lambda(monkeypatch, idp_stack):
             return holder["fake"]
         return real_client(service_name, *args, **kwargs)
 
+    def lookup(cfn, stack_name, logical_id, ssm=None):
+        holder["fake"].lookups.append((stack_name, logical_id))
+        return next(
+            (
+                name
+                for name in holder["fake"].function_names
+                if name.startswith(f"{stack_name}-") and logical_id in name
+            ),
+            None,
+        )
+
     monkeypatch.setattr(boto3, "client", dispatch)
+    monkeypatch.setattr(stack_info, "api_resolver_function", lookup)
 
     def install(function_names, **kwargs):
         holder["fake"] = _FakeLambda(function_names, **kwargs)
@@ -668,11 +690,27 @@ class TestProcessTestSet:
                 number_of_files=None,
             )
 
+    def test_both_functions_are_looked_up_in_this_stack(self, client, fake_lambda):
+        """The resolver and the runner are read from this stack's resources, by
+        logical id, and nothing lists the account's functions (#2894)."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+
+        client.batch._process_test_set(
+            processor=Mock(resources={"TestSetBucket": TESTSET_BUCKET}),
+            test_set="set-a",
+            context=None,
+            number_of_files=None,
+        )
+
+        assert lambda_client.lookups == [
+            (STACK_NAME, "TestSetResolverFunction"),
+            (STACK_NAME, "TestRunnerFunction"),
+        ]
+
     def test_a_function_belonging_to_another_stack_is_not_used(
         self, client, fake_lambda
     ):
-        """Function discovery matches on the stack name being a substring of the
-        function name, so a second deployment's runner must not be picked up."""
+        """A second deployment's runner must not be picked up."""
         fake_lambda(["other-stack-TestRunnerFunction-xyz"])
 
         with pytest.raises(IDPResourceNotFoundError, match="TestRunnerFunction"):
@@ -769,6 +807,92 @@ class TestProcessTestSet:
         assert isinstance(result, BatchProcessResult)
         assert result.batch_id == "run-1"
         assert result.source == "test-set:set-a"
+
+    @pytest.mark.parametrize("method", ["process", "run"])
+    def test_a_pinned_test_set_version_reaches_the_runner_payload(
+        self, client, fake_lambda, s3, method
+    ):
+        """``testSetVersion`` is the field the web UI's ``startTestRun`` sends
+        (#2951). Without it the run is scored against the set's current labels while
+        the caller believes it was pinned. ``run`` is the deprecated spelling and
+        forwards its keyword arguments."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+        s3.put_object(Bucket=TESTSET_BUCKET, Key="set-a/input/a.pdf", Body=b"a")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            getattr(client.batch, method)(test_set="set-a", test_set_version=3)
+
+        runner_call = next(
+            payload
+            for name, payload in lambda_client.invocations
+            if "TestRunnerFunction" in name
+        )
+        assert runner_call["arguments"]["input"] == {
+            "testSetId": "set-a",
+            "testSetVersion": 3,
+        }
+
+    def test_a_test_set_version_without_a_test_set_is_refused(
+        self, client, fake_lambda, tmp_path
+    ):
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+        _write_pdf(tmp_path, "a.pdf")
+
+        with pytest.raises(IDPConfigurationError, match="only to a test set run"):
+            client.batch.process(directory=str(tmp_path), test_set_version=3)
+        assert lambda_client.invocations == []
+
+    @pytest.mark.parametrize(
+        ("stored", "warned"), [(False, True), (True, False)], ids=["none", "stored"]
+    )
+    def test_a_pinned_version_with_no_stored_labels_is_warned_about(
+        self, client, fake_lambda, s3, caplog, stored, warned
+    ):
+        """A version with no stored labels is scored against the current labels
+        while the run records the version, so the caller is told before it starts,
+        as the web UI's run form tells its user."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+        answers = iter(
+            [
+                {},  # getTestSets (auto-detection)
+                [{"version": 3, "hasStoredLabels": stored}],
+            ]
+        )
+        original = lambda_client.invoke
+
+        def invoke(FunctionName, Payload):  # noqa: N803 - boto3 parameter name
+            if "TestSetResolverFunction" in FunctionName:
+                lambda_client.invocations.append((FunctionName, json.loads(Payload)))
+                body = json.dumps(next(answers)).encode("utf-8")
+                return {"Payload": Mock(read=Mock(return_value=body))}
+            return original(FunctionName=FunctionName, Payload=Payload)
+
+        lambda_client.invoke = invoke
+
+        with caplog.at_level("WARNING"):
+            client.batch.process(test_set="set-a", test_set_version=3)
+
+        asked = [
+            payload["info"]["fieldName"]
+            for name, payload in lambda_client.invocations
+            if "TestSetResolverFunction" in name
+        ]
+        assert asked == ["getTestSets", "getTestSetVersions"]
+        assert ("version 3 has no stored labels" in caplog.text) is warned
+
+    @pytest.mark.parametrize("value", [0, -2, True, "3", 2.0])
+    def test_a_test_set_version_that_cannot_exist_is_refused_before_any_call(
+        self, client, fake_lambda, value
+    ):
+        """Refused as a configuration error before either Lambda is invoked, so a
+        typo does not start a paid run. ``True`` is an ``int`` to Python and would
+        otherwise be sent as version 1."""
+        lambda_client = fake_lambda([self.RESOLVER, self.RUNNER])
+
+        with pytest.raises(IDPConfigurationError, match="positive integer"):
+            client.batch.process(test_set="set-a", test_set_version=value)
+        assert lambda_client.invocations == []
 
 
 @pytest.mark.unit
@@ -907,6 +1031,24 @@ class TestGetStatus:
     )
     def test_the_stored_submission_time_is_parsed(self, stored, expected):
         assert _batch_started_at({"timestamp": stored}) == expected
+
+    def test_a_test_run_in_progress_starts_now_for_every_caller(self):
+        """``get_status`` and ``get_confidence`` both read this helper, so a run that
+        has not ended keeps a document not copied yet queued in both."""
+        before = datetime.now(timezone.utc)
+        record = {
+            "test_run": True,
+            "test_run_status": "RUNNING",
+            "timestamp": "2026-01-01T00:00:00Z",
+        }
+
+        started = _batch_started_at(record)
+        assert started is not None and started >= before
+        for ended in ("COMPLETE", "complete", " Failed "):
+            record["test_run_status"] = ended
+            assert _batch_started_at(record) == datetime(
+                2026, 1, 1, tzinfo=timezone.utc
+            )
 
     @pytest.mark.parametrize(
         "record",
@@ -1054,6 +1196,114 @@ class TestGetStatus:
         status = client.batch.get_status("b")
 
         assert status.documents[0].bucket is DocumentBucket.FAILED
+
+    @staticmethod
+    def _store_test_run(idp_stack, run_id, status, files, **extra):
+        table = boto3.resource("dynamodb", region_name=idp_stack).Table(TRACKING_TABLE)
+        table.put_item(
+            Item={
+                "PK": f"testrun#{run_id}",
+                "SK": "metadata",
+                "TestSetId": "fake-w2",
+                "Status": status,
+                # A run lists FilesCount before its copier writes Files, so an
+                # empty Files list still carries the count the run asked for.
+                "FilesCount": len(files) or 3,
+                "Files": files,
+                "CreatedAt": "2026-01-01T00:00:00.000000Z",
+                **extra,
+            }
+        )
+
+    @staticmethod
+    def _idle_monitor(monitor_cls, total):
+        monitor = Mock()
+        monitor.get_batch_status.return_value = {
+            "completed": [],
+            "running": [],
+            "queued": [],
+            "failed": [],
+            "all_complete": False,
+            "total": total,
+        }
+        monitor.calculate_statistics.return_value = {
+            "total": total,
+            "all_complete": False,
+        }
+        monitor_cls.return_value = monitor
+        return monitor
+
+    @patch("idp_sdk._core.progress_monitor.ProgressMonitor")
+    def test_a_test_run_is_monitored_through_its_tracking_record(
+        self, monitor_cls, client, idp_stack
+    ):
+        """#2912: ``process --test-set --monitor`` asked for a batch that did not exist.
+
+        A run still in progress passes the time of the call as the submission time,
+        so a document the copier has not reached yet reads as queued however long the
+        copying takes, rather than as failed once the grace window after the run's
+        creation has passed.
+        """
+        self._store_test_run(idp_stack, "run-1", "RUNNING", ["a.pdf", "b.pdf"])
+        monitor = self._idle_monitor(monitor_cls, 2)
+        before = datetime.now(timezone.utc)
+
+        assert client.batch.get_status("run-1").total == 2
+
+        args, kwargs = monitor.get_batch_status.call_args
+        assert args == (["run-1/a.pdf", "run-1/b.pdf"],)
+        assert kwargs["batch_started_at"] >= before
+
+    @patch("idp_sdk._core.progress_monitor.ProgressMonitor")
+    def test_an_ended_test_run_settles_from_its_creation_time(
+        self, monitor_cls, client, idp_stack
+    ):
+        self._store_test_run(idp_stack, "run-1", "COMPLETE", ["a.pdf"])
+        monitor = self._idle_monitor(monitor_cls, 1)
+
+        client.batch.get_status("run-1")
+
+        monitor.get_batch_status.assert_called_once_with(
+            ["run-1/a.pdf"],
+            batch_started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+
+    @pytest.mark.parametrize("run_status", ["QUEUED", "RUNNING", "EVALUATING", ""])
+    @patch("idp_sdk._core.progress_monitor.ProgressMonitor")
+    def test_a_test_run_not_yet_copied_is_still_in_progress(
+        self, monitor_cls, client, idp_stack, run_status
+    ):
+        """Any status outside the shared terminal set is a run that has not ended.
+
+        ``RUN_STATUS_TERMINAL`` in ``idp_common.testrun_status`` is the one
+        definition the sweeper and the queue sender use; a status it does not hold
+        must not be reported as ended.
+        """
+        self._store_test_run(idp_stack, "run-1", run_status, [])
+        monitor = self._idle_monitor(monitor_cls, 0)
+        before = datetime.now(timezone.utc)
+
+        client.batch.get_status("run-1")
+
+        args, kwargs = monitor.get_batch_status.call_args
+        assert args == ([],)
+        assert kwargs["batch_started_at"] >= before
+
+    @pytest.mark.parametrize(
+        "run_status", ["FAILED", "ABORTED", "COMPLETE", "PARTIAL_COMPLETE"]
+    )
+    def test_a_test_run_that_ended_before_copying_is_reported(
+        self, client, idp_stack, run_status
+    ):
+        """An empty run that has ended would otherwise be watched forever."""
+        self._store_test_run(
+            idp_stack, "run-1", run_status, [], Error="No input files found"
+        )
+
+        with pytest.raises(IDPProcessingError, match=run_status) as raised:
+            client.batch.get_status("run-1")
+
+        assert "No input files found" in str(raised.value)
 
 
 @pytest.mark.unit
@@ -2151,3 +2401,104 @@ class TestSingleDocumentStatusForAHeldDocument:
         page = client.batch.get_confidence("b")
 
         assert page["documents"][0]["status"] == "HITL_IN_PROGRESS"
+
+
+@pytest.mark.unit
+@pytest.mark.batch
+class TestGetDocumentsStatus:
+    """``get_documents_status`` reads document ids as document ids (#2961).
+
+    ``idp-cli status --document-id`` used to pass a document id to ``get_status``,
+    which read it as a batch id and answered "Batch not found" for every document
+    ``process --dir`` submitted. Only the lookup function is stood in for here;
+    the stack, the batch metadata and the monitor are real.
+    """
+
+    @staticmethod
+    def _lookup(answers):
+        def query(self, document_ids):
+            return [
+                {
+                    "document_id": doc,
+                    "status": answers.get(doc, "NOT_FOUND"),
+                    "workflow_arn": "",
+                    "start_time": "",
+                    "end_time": "",
+                    "duration": 0,
+                    "review": None,
+                }
+                for doc in document_ids
+            ]
+
+        return patch(
+            "idp_sdk._core.progress_monitor.ProgressMonitor._batch_query_documents",
+            query,
+        )
+
+    def test_a_document_of_a_process_batch_is_reported(self, client, s3):
+        _store_batch(s3, "cli-batch-1", ["cli-batch-1/a.pdf", "cli-batch-1/b.pdf"])
+        with self._lookup({"cli-batch-1/a.pdf": "COMPLETED"}):
+            status = client.batch.get_documents_status(["cli-batch-1/a.pdf"])
+
+        assert status.batch_id == "cli-batch-1/a.pdf"
+        assert [d.document_id for d in status.documents] == ["cli-batch-1/a.pdf"]
+        assert (status.total, status.completed, status.failed) == (1, 1, 0)
+        assert status.all_complete is True
+
+    def test_the_batch_lookup_still_refuses_a_document_id(self, client, s3):
+        """The bug's mechanism, kept: a document id is not a batch id."""
+        _store_batch(s3, "cli-batch-1", ["cli-batch-1/a.pdf"])
+        with pytest.raises(IDPResourceNotFoundError, match="Batch not found"):
+            client.batch.get_status("cli-batch-1/a.pdf")
+
+    def test_a_document_without_a_record_yet_reads_as_queued_in_its_batch_window(
+        self, client, s3
+    ):
+        """The batch's submission time is read, so a document submitted moments
+        ago whose tracking record is not written yet is queued, not failed."""
+        _store_batch(
+            s3,
+            "cli-batch-2",
+            ["cli-batch-2/a.pdf"],
+            timestamp=datetime.now(timezone.utc).isoformat(),
+        )
+        with self._lookup({}):
+            status = client.batch.get_documents_status(["cli-batch-2/a.pdf"])
+
+        assert (status.queued, status.failed) == (1, 0)
+        assert status.all_complete is False
+
+    def test_a_document_of_no_known_batch_is_still_answered(self, client):
+        with self._lookup({"uploads/x.pdf": "RUNNING"}):
+            status = client.batch.get_documents_status(["uploads/x.pdf"])
+
+        assert [d.status for d in status.documents] == ["RUNNING"]
+        assert status.in_progress == 1
+
+    def test_a_document_id_with_no_batch_prefix_reads_no_batch(self, client):
+        with (
+            self._lookup({"loose.pdf": "COMPLETED"}),
+            patch(
+                "idp_sdk._core.batch_processor.BatchProcessor.get_batch_info",
+                side_effect=AssertionError("read a batch for an id with no prefix"),
+            ),
+        ):
+            status = client.batch.get_documents_status(["loose.pdf"])
+        assert status.completed == 1
+
+    def test_unreadable_batch_metadata_still_answers(self, client):
+        """The batch read is best effort: a failure costs the grace window only."""
+        with (
+            self._lookup({}),
+            patch(
+                "idp_sdk._core.batch_processor.BatchProcessor.get_batch_info",
+                side_effect=RuntimeError("AccessDenied"),
+            ),
+        ):
+            status = client.batch.get_documents_status(["b9/a.pdf"])
+        # No submission time, so the missing record has settled as a failure.
+        assert (status.failed, status.queued) == (1, 0)
+
+    def test_no_document_id_is_a_configuration_error(self, client):
+        with pytest.raises(IDPConfigurationError, match="No document id"):
+            client.batch.get_documents_status([])

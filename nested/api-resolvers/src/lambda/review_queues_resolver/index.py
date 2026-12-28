@@ -25,6 +25,7 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import ResourceNotFound
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.configuration_manager import (
     ConfigurationManager,
     ConfigurationValidationError,
@@ -38,13 +39,14 @@ from idp_common.review_queues import (
     ReviewValidationError,
     routing_step,
 )
-from idp_common.review_queues.annotators import annotator_emails
+from idp_common.review_queues.annotators import annotator_candidates, annotator_emails
 from idp_common.review_queues.api_models import (
     ClaimNextArgs,
     CompleteArgs,
     CreateQueueArgs,
     ItemCycleArgs,
     ItemKeyArgs,
+    ListAnnotatorsArgs,
     ListMyWorkArgs,
     ListQueueItemsArgs,
     ListQueuesArgs,
@@ -65,6 +67,7 @@ from idp_common.review_queues.api_models import (
     summarize_validation_error,
 )
 from idp_common.review_queues.caller_scope import review_identity_from_claims
+from idp_common.review_queues.keys import is_case_key
 from idp_common.review_queues.models import CallerContext, QueueRef
 from idp_common.review_queues.queue_defs import DEFAULT_QUEUE_ID, QueueDefinition
 from idp_common.review_queues.service import create_review_queue_service
@@ -164,8 +167,7 @@ _DIRECT_INVOKE_KEY = "iam:direct-invoke"
 
 def _groups(event: dict) -> list:
     claims = (event.get("identity") or {}).get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    return [groups] if isinstance(groups, str) else list(groups)
+    return groups_from_claim(claims.get("cognito:groups"))
 
 
 def _caller_context(event: dict) -> CallerContext:
@@ -197,6 +199,39 @@ def _system_caller() -> CallerContext:
         groups=_ADMIN,
         is_admin=True,
         allowed_versions=None,
+    )
+
+
+def _tracking_table() -> Any:
+    """The tracking table, for :func:`_refuse_withheld_document`'s reads."""
+    return _DYNAMODB.Table(os.environ["TRACKING_TABLE"])
+
+
+def _refuse_withheld_document(caller: CallerContext, object_key: Any) -> None:
+    """Refuse a caller without Test Studio an operation on a document they are not
+    shown, before the item is looked up.
+
+    ``document_scope.refuse_withheld_document``, the rule every read of a document
+    applies: a caller holding none of Admin, Author and Annotator (a Reviewer) is
+    refused a Test Studio run's document and a key no document is tracked under,
+    with one message, so the answer does not say whether a key names a document or
+    a run's folder. Review queues are meant for production documents (routing and
+    Send to review leave out any run's document, by the same module's rule). A
+    caller holding Admin, Author or Annotator is answered with no read. The listing
+    operations, and Claim next, name no document; the service leaves a run's items
+    out of them item by item (``ReviewQueueService._test_run_item_filter``). A
+    workflow case's item (``keys.is_case_key``) names no document and is not read.
+    """
+    if not isinstance(object_key, str) or not object_key:
+        return
+    if is_case_key(object_key):
+        # A workflow case's item names a case step, not a document, so no tracking
+        # row exists for it; the service decides who may work it.
+        return
+    from idp_common import document_scope
+
+    document_scope.refuse_withheld_document(
+        caller.groups, object_key, tracking_table=_tracking_table
     )
 
 
@@ -406,12 +441,24 @@ def _queue_view(d: QueueDefinition) -> dict:
 
 def _list_annotators(c, args):
     """The members of the Cognito Annotator group: who HITL work can be assigned to.
-    Reviewers are never assigned work; they claim it."""
-    NoArgs.model_validate(args)
+    Reviewers are never assigned work; they claim it.
+
+    With ``items`` (the Assign dialog's selection), only the Annotators every one of
+    them can be assigned to: listed on the item's queue, with a configuration scope
+    that admits the item's profile. ``reassignReviewItem`` decides the same way, and
+    still refuses anyone else with ``ASSIGNEE_NOT_ELIGIBLE``.
+    """
+    a = ListAnnotatorsArgs.model_validate(args)
     pool = os.environ.get("USER_POOL_ID", "")
     if not pool:
         raise ValueError("BAD_CONFIGURATION: USER_POOL_ID is not set")
-    return annotator_emails(pool)
+    if a.items is None:
+        return annotator_emails(pool)
+    return _SERVICE.eligible_assignees(
+        c,
+        [(i.object_key, i.cycle_id) for i in a.items],
+        annotator_candidates(pool),
+    )
 
 
 def _list_queues(c, args):
@@ -614,6 +661,7 @@ def handler(event, context):
     if _SERVICE is None:
         raise RuntimeError("Review queues are not configured")
     caller = _system_caller() if direct else _caller_context(event)
+    _refuse_withheld_document(caller, args.get("objectKey"))
     try:
         return fn(caller, args)
     except ValidationError as e:

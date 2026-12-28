@@ -8,8 +8,8 @@ Description: >-
     * 2 private subnets (2 AZs) with a NAT Gateway for egress, so in-VPC
       Lambdas reach AWS service endpoints over the internet via NAT (no need
       for per-service interface endpoints in a throwaway CI VPC).
-    * A Lambda security group (443 egress) — passed as LambdaSecurityGroupId.
-    * ONE execute-api interface endpoint — the private REST API (and the Web UI
+    * A Lambda security group (443 egress) - passed as LambdaSecurityGroupId.
+    * ONE execute-api interface endpoint - the private REST API (and the Web UI
       served on it) is reachable only through this VPCE; its id is passed as
       ApiGatewayVpcEndpointId. Private DNS enabled so the regional execute-api
       hostname resolves to the endpoint inside the VPC.
@@ -157,7 +157,7 @@ Resources:
   # services via NAT) and is passed as the IDP stack's LambdaSecurityGroupId.
   LambdaSecurityGroup:
     Type: AWS::EC2::SecurityGroup
-    # checkov:skip=CKV_AWS_382: "Test VPC — permissive egress so Lambdas reach AWS services via NAT."
+    # checkov:skip=CKV_AWS_382: "Test VPC - permissive egress so Lambdas reach AWS services via NAT."
     Properties:
       GroupDescription: !Sub "${AWS::StackName} IDP Lambda SG (test)"
       VpcId: !Ref VPC
@@ -208,14 +208,14 @@ Resources:
 
 Outputs:
   VpcId:
-    Description: VPC ID — pass as the IDP stack's VpcId
+    Description: VPC ID - pass as the IDP stack's VpcId
     Value: !Ref VPC
   PrivateSubnetIds:
-    Description: Comma-separated private subnet IDs — PrivateSubnetIds / LambdaSubnetIds
+    Description: Comma-separated private subnet IDs - PrivateSubnetIds / LambdaSubnetIds
     Value: !Sub "${PrivateSubnet1},${PrivateSubnet2}"
   LambdaSecurityGroupId:
-    Description: Lambda SG — pass as LambdaSecurityGroupId
+    Description: Lambda SG - pass as LambdaSecurityGroupId
     Value: !Ref LambdaSecurityGroup
   ApiGatewayVpcEndpointId:
-    Description: execute-api interface endpoint id — pass as ApiGatewayVpcEndpointId
+    Description: execute-api interface endpoint id - pass as ApiGatewayVpcEndpointId
     Value: !Ref ExecuteApiEndpoint

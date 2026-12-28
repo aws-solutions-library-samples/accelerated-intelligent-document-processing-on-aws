@@ -74,6 +74,23 @@ describe('ConfigRevisionSelector', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('renders nothing when only the current configuration may be chosen', () => {
+    // A user who is not an Admin, on a profile only an Admin may write: the server
+    // refuses another revision there, so the picker does not offer one.
+    state.revisions = REVISIONS;
+    const { container } = render(<ConfigRevisionSelector profileName="default" value={null} onChange={vi.fn()} currentOnly />, {
+      wrapper: English,
+    });
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('clears a revision chosen before only the current configuration may be chosen', () => {
+    state.revisions = REVISIONS;
+    const onChange = vi.fn();
+    render(<ConfigRevisionSelector profileName="default" value={5} onChange={onChange} currentOnly />, { wrapper: English });
+    expect(onChange).toHaveBeenCalledWith(null);
+  });
+
   it('renders nothing when the only revision is the current one', () => {
     state.revisions = [REVISIONS[0]];
     const { container } = render(<ConfigRevisionSelector profileName="lending" value={null} onChange={vi.fn()} />, { wrapper: English });

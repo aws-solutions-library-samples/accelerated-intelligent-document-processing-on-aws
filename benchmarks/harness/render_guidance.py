@@ -110,6 +110,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from finding_pin import heading as finding_heading
 from guidance_plots import (
     ERROR_RATE_METRICS,
     LOWER_IS_BETTER,
@@ -780,7 +781,8 @@ def axis_title(key: str, metrics: dict[str, Any]) -> str:
     """A y axis in plain words, with its unit and the direction that is better."""
     m = metrics[key]
     text = m.get("axis") or (f"{m['name']} (%)" if key in SHARE_METRICS else m["name"])
-    return f"{text} {'↓' if key in LOWER_IS_BETTER else '↑'}"
+    # The columns' set, so a chart and its table agree on which way is better.
+    return f"{text} {'↓' if key in LOWER_BETTER_COLUMNS else '↑'}"
 
 
 def n_chart(entry: tuple[str, str, int]) -> str:
@@ -803,7 +805,12 @@ def cell_text(cell: Cell | None, metric: str = "") -> str:
 
 
 #: Columns where a lower figure is better; columns in NO_BEST have no better direction.
-LOWER_BETTER_COLUMNS = LOWER_IS_BETTER | {COST, "median_seconds"}
+LOWER_BETTER_COLUMNS = LOWER_IS_BETTER | {
+    COST,
+    "median_seconds",
+    "p50_seconds",
+    "p95_seconds",
+}
 NO_BEST = {"list_rows", "cached_share", "alert_rate", "errors_caught_30_random"}
 
 
@@ -2540,7 +2547,7 @@ def render_ablation(
     out.faq += [f"### {heading_of(ab)}", "", *headline]
     if too_easy:
         out.faq += [" ".join(too_easy), ""]
-    out.faq += [f"**Finding:** {answer}", ""]
+    out.faq += [f"{finding_heading(results)} {answer}", ""]
     if results:
         out.faq += render_econ(ab, reg, results, cells)
         while d and d[-1] == "":

@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
   isAdmin: true,
   settings: {} as Record<string, unknown>,
   builder: [] as Record<string, unknown>[],
-  versions: [{ versionName: 'default', isActive: true }] as Record<string, unknown>[],
+  versions: [] as Record<string, unknown>[],
   history: null as { onRestored: () => void } | null,
 }));
 
@@ -95,6 +95,12 @@ const ROUTING = {
 const CLASSES = [{ 'x-aws-idp-document-type': 'Invoice', properties: { Total: { type: 'number' } } }];
 const POLICY_CLASSES = [{ 'x-aws-idp-policy-type': 'prior_auth', rule_properties: { coverage: {} } }];
 
+const VERSIONS = [
+  { versionName: 'default', isActive: true },
+  { versionName: 'claims', isActive: false },
+  { versionName: 'lending-package-pipeline', isActive: false, managed: true },
+];
+
 const settle = () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -119,7 +125,7 @@ beforeEach(() => {
   state.history = null;
   state.isAdmin = true;
   state.settings = {};
-  state.versions = [{ versionName: 'default', isActive: true }];
+  state.versions = VERSIONS;
   state.graphql.mockReset().mockResolvedValue({
     data: {
       getConfigVersion: {
@@ -163,21 +169,28 @@ describe('the Routing Rules tab on the configuration page', () => {
   });
 
   it('can be changed by an Admin', async () => {
-    await renderPage();
+    await renderPage('claims');
 
     expect(builder().routingReadOnly).toBe(false);
   });
 
+  // `default` and the stack-managed profiles cannot be saved, so nothing on them is editable.
+  it.each(['default', 'lending-package-pipeline'])('is read-only on %s, even for an Admin', async (profile) => {
+    await renderPage(profile);
+
+    expect(builder().routingReadOnly).toBe(true);
+  });
+
   it('is read-only for another role', async () => {
     state.isAdmin = false;
-    await renderPage();
+    await renderPage('claims');
 
     expect(builder().routingReadOnly).toBe(true);
     expect(builder().routing).toEqual(ROUTING);
   });
 
   it('puts a change into the form and leaves the rest of it alone', async () => {
-    await renderPage();
+    await renderPage('claims');
     const changed = { ...ROUTING, max_consecutive_placements: 5 };
 
     act(() => builder().onRoutingChange(changed));
@@ -212,13 +225,6 @@ describe('a save the server refuses', () => {
         ? { data: { updateConfiguration: { success: false, error: { type: 'ValidationError', message: refusal } } } }
         : { data: { getConfigVersion: PROFILE } },
     );
-
-  beforeEach(() => {
-    state.versions = [
-      { versionName: 'default', isActive: true },
-      { versionName: 'claims', isActive: false },
-    ];
-  });
 
   const editAndSave = async (): Promise<typeof ROUTING> => {
     await renderPage('claims');
@@ -304,7 +310,6 @@ describe('a save the server refuses', () => {
 
 describe('Retry after a failed load', () => {
   it('loads the profile of the page again', async () => {
-    state.versions = [{ versionName: 'claims', isActive: false }];
     state.graphql.mockReset().mockResolvedValue({ data: { getConfigVersion: { success: false, error: { message: 'Throttled' } } } });
     await renderPage('claims');
     expect(screen.getByText('Error loading configuration')).toBeTruthy();
@@ -315,5 +320,24 @@ describe('Retry after a failed load', () => {
 
     const retried = state.graphql.mock.calls.at(-1)![0] as { variables: Record<string, unknown> };
     expect(retried.variables).toEqual({ versionName: 'claims' });
+  });
+});
+
+describe('the form on a profile that cannot be saved', () => {
+  // The toggles of `default` and of a stack-managed profile responded to a click, and only a
+  // greyed Save changes and the banner said the change could not be kept (#3062).
+  it.each(['default', 'lending-package-pipeline'])('is read-only on %s', async (profile) => {
+    await renderPage(profile);
+
+    expect(builder().readOnly).toBe(true);
+    expect(builder().onChange).toBeUndefined();
+    expect(builder().onResetToDefault).toBeNull();
+  });
+
+  it('is editable on a custom profile', async () => {
+    await renderPage('claims');
+
+    expect(builder().readOnly).toBe(false);
+    expect(typeof builder().onChange).toBe('function');
   });
 });

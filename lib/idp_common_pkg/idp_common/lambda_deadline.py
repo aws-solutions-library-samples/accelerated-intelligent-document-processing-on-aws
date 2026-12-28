@@ -25,7 +25,8 @@ So the rules are:
 **Why these live in a leaf module that imports only the standard library.** Both are
 needed by ladders on two sides of an import boundary. ``utils.bedrock_utils`` holds
 the decorators the streamed agentic path uses; ``bedrock/client.py`` holds the
-non-streamed ``converse``, embedding, LambdaHook and OpenAI Responses ladders. The
+``converse`` (non-streamed and streamed), embedding, LambdaHook and OpenAI
+Responses ladders. The
 second cannot reach the first cheaply: ``utils/__init__`` imports
 ``idp_common.config.models``, whose package ``__init__`` comes back through
 ``configuration_manager`` -> ``merge_utils`` -> ``idp_common.bedrock``. Measured,
@@ -140,6 +141,37 @@ def lambda_deadline_scope() -> Iterator[None]:
     finally:
         _LAMBDA_DEADLINE_EPOCH.reset(token)
         _FALLBACK_DEADLINE_EPOCH = previous_fallback
+
+
+@contextmanager
+def earlier_deadline(deadline_epoch: float | None) -> Iterator[None]:
+    """Make ``deadline_epoch`` the deadline for the block only, when it is earlier.
+
+    For a step that must stop sooner than the invocation, leaving time for what
+    follows it: every guard and ladder that reads the deadline inside the block
+    reads this one (the Advanced-extraction correction pass uses it, #2876). On
+    exit, by return or by raise, both stores hold what they held on entry, as with
+    :func:`lambda_deadline_scope`. A ``deadline_epoch`` of None, or one no earlier
+    than the deadline in force, changes nothing. It does not publish an
+    invocation's deadline, so it is not a substitute for
+    :func:`set_lambda_deadline_epoch` in a handler. It writes the process-wide
+    value as well, so a ladder running at the same time in another thread, outside
+    the block, reads the earlier deadline too; call it only where nothing else of
+    the invocation runs concurrently.
+    """
+    global _FALLBACK_DEADLINE_EPOCH
+    current = get_lambda_deadline_epoch()
+    if deadline_epoch is None or (current is not None and deadline_epoch >= current):
+        yield
+    else:
+        previous_fallback = _FALLBACK_DEADLINE_EPOCH
+        token = _LAMBDA_DEADLINE_EPOCH.set(deadline_epoch)
+        _FALLBACK_DEADLINE_EPOCH = deadline_epoch
+        try:
+            yield
+        finally:
+            _LAMBDA_DEADLINE_EPOCH.reset(token)
+            _FALLBACK_DEADLINE_EPOCH = previous_fallback
 
 
 def get_lambda_deadline_epoch() -> float | None:

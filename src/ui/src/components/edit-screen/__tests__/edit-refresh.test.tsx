@@ -30,16 +30,17 @@ vi.mock('../use-edit-exit', () => ({ default: () => vi.fn() }));
 vi.mock('../../review-queues/ReviewQueuesLayout', () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('../../../hooks/use-page-thumbnails', () => ({ default: () => ({ urls: {}, failure: null }) }));
 vi.mock('../../document-viewer/FileViewer', () => ({ default: () => <div data-testid="source-viewer" /> }));
-vi.mock('../SectionEditor', () => ({
-  default: (props: Record<string, unknown>) => {
+vi.mock('../SectionEditor', () => {
+  const SectionEditorMock = (props: Record<string, unknown>) => {
     editorProps = props;
     (props.controllerRef as { current: unknown }).current = controller;
     // The user has moved to section 2 since the page opened.
     const select = props.onSelectedSectionChange as (id: string) => void;
     React.useEffect(() => select('2'), [select]);
     return <div data-testid="editor" />;
-  },
-}));
+  };
+  return { default: SectionEditorMock };
+});
 
 import EditPage from '../EditPage';
 import EditScreen from '../EditScreen';

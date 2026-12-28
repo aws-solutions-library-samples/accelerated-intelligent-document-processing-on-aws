@@ -31,8 +31,8 @@ invisible to the gate that exists to find them. This file closes that hole from
 the other side: it strips the environment itself, in a subprocess, for the
 handler modules a test actually loads.
 
-Why a subprocess. ``patterns/unified/tests`` already runs under
-``$(PYTEST_HERMETIC)`` from ``make``, so the ambient environment is stripped
+Why a subprocess. ``make`` already runs ``patterns/unified/tests`` through
+``scripts/run_all_tests.py``, so the ambient environment is stripped
 there — but a bare ``pytest patterns/unified/tests`` on a developer machine has
 a region, and the check would pass without testing anything. Scrubbing
 explicitly in a child process makes the result the same either way. Region is

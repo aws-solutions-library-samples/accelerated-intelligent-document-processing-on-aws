@@ -44,6 +44,7 @@ describe('formattingLocale', () => {
 
   it('passes every other locale through as its own tag', () => {
     expect(formattingLocale('fr-CA')).toBe('fr-CA');
+    expect(formattingLocale('ko')).toBe('ko');
   });
 });
 
@@ -118,6 +119,30 @@ describe('under fr-CA', () => {
   it('formats a ratio as a percentage with a space before the sign', () => {
     expect(formatPercent(0.125, 'fr-CA', { fractionDigits: 1 })).toMatch(/^12,5\s%$/);
     expect(formatPercent(1, 'fr-CA', { fractionDigits: 0 })).toMatch(/^100\s%$/);
+  });
+});
+
+describe('under ko', () => {
+  // Korean keeps the Western digits, grouping and decimal point; what changes is the date
+  // order (year first, each field closed by a period), the 오전/오후 day period before the hour,
+  // and the Korean month and day words under dateStyle 'long'.
+  it('formats the date and time the Korean way', () => {
+    expect(formatDateTime(DATE, 'ko', UTC)).toMatch(/^2026\.\s10\.\s30\.\s오후\s5:40:05$/);
+    expect(formatDate(DATE, 'ko', { dateStyle: 'long', ...UTC })).toMatch(/^2026년\s10월\s30일$/);
+    expect(formatTime(DATE, 'ko', { timeStyle: 'short', ...UTC })).toMatch(/^오후\s5:40$/);
+  });
+
+  it('groups with a comma and uses a decimal point, and puts no space before the percent sign', () => {
+    expect(formatNumber(1234.56, 'ko')).toBe('1,234.56');
+    expect(formatNumber(-42.5, 'ko')).toBe('-42.5');
+    expect(formatPercent(0.125, 'ko', { fractionDigits: 1 })).toBe('12.5%');
+    expect(formatFixed(1234.5, 'ko', 2)).toBe('1,234.50');
+  });
+
+  it('shows US$ before the amount, where Korean puts its currency symbol', () => {
+    expect(formatUsDollars(0.0123, 'ko', { fractionDigits: 4 })).toBe('US$0.0123');
+    expect(formatUsDollars(1234.5, 'ko', { fractionDigits: 2 })).toBe('US$1,234.50');
+    expect(formatUsDollars(-3.5, 'ko', { fractionDigits: 2 })).toBe('-US$3.50');
   });
 });
 
@@ -198,6 +223,8 @@ describe('formatUsDollars (D13)', () => {
     ['fr-CA', 0.0123, 4],
     ['fr-CA', 1234.5, 2],
     ['fr-CA', -3.5, 2],
+    ['ko', 1234.5, 2],
+    ['ko', -3.5, 2],
     [DE_DE, 1234.5, 2],
     [EN_US, 1.5, { minimum: 2, maximum: 4 }],
   ])("alters nothing but the currency part of Intl's own output (%s, %d)", (locale, amount, fractionDigits) => {

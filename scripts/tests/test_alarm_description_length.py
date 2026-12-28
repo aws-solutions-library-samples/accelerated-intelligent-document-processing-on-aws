@@ -16,7 +16,7 @@ the first thing to notice was a stack create failing at the alarm.
 
 The length that matters is the **resolved** one, so `${AWS::StackName}` is substituted
 with the longest name a stack can carry. The 25-character cap is not arbitrary: the
-`IsStacknameLengthOK` custom resource in `template.yaml` fails the stack operation above
+`ImageBootstrapPreflight` custom resource in `template.yaml` fails a stack create above
 it, so no deployable stack has a longer name. Other `${...}` substitutions are replaced
 with a generous placeholder, since their real values are parameters this test cannot
 resolve — that keeps the check conservative rather than optimistic.
@@ -31,13 +31,17 @@ from pathlib import Path
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: CloudWatch's documented maximum for the property.
 MAX_ALARM_DESCRIPTION = 1024
 
 #: The longest stack name a deployable stack can have — enforced at deploy time by the
-#: ``IsStacknameLengthOK`` custom resource, so substituting it is the worst real case.
+#: ``ImageBootstrapPreflight`` custom resource, so substituting it is the worst real case.
 MAX_STACK_NAME_LEN = 25
 
 #: Stand-in for any other ``${Parameter}`` reference. Long enough that a description
@@ -47,7 +51,7 @@ _OTHER_SUB_PLACEHOLDER = "x" * 40
 _SUB_RE = re.compile(r"\$\{([^}]+)\}")
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """CloudFormation short-form tags are not valid YAML tags; keep the scalar."""
 
 

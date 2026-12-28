@@ -57,6 +57,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest_chain import conftest_chain, rootdir_for
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -173,39 +174,6 @@ def registered_roots() -> list[Path]:
     return [r for r in roots if r.is_dir()]
 
 
-def rootdir_for(root: Path) -> Path:
-    """The directory pytest would compute as rootdir for `pytest <root>`.
-
-    pytest walks from the argument upwards and takes the first ancestor holding an
-    inifile; `confcutdir` then defaults to that, so it is also the highest directory
-    whose `conftest.py` is loaded.
-    """
-    for candidate in (root, *root.parents):
-        if (candidate / "pytest.ini").is_file():
-            return candidate
-        if candidate == REPO_ROOT:
-            break
-    return REPO_ROOT
-
-
-def conftest_chain(root: Path) -> list[Path]:
-    """The `conftest.py` files pytest loads for `pytest <root>`, outermost first.
-
-    From the rootdir down to the root itself. Conftests *below* the root are loaded
-    too, per collected directory, and are deliberately not counted here: a control
-    present in one subdirectory does not cover the root.
-    """
-    top = rootdir_for(root)
-    chain: list[Path] = []
-    for candidate in (root, *root.parents):
-        conftest = candidate / "conftest.py"
-        if conftest.is_file():
-            chain.append(conftest)
-        if candidate == top:
-            break
-    return list(reversed(chain))
-
-
 def _is_autouse_fixture(node: ast.FunctionDef) -> bool:
     """Whether a `def` carries a `pytest.fixture(autouse=True)` decorator.
 
@@ -300,9 +268,9 @@ def test_the_rootdir_derivation_premise_still_holds():
                 offenders.append(posix)
     assert not offenders, (
         f"these files configure pytest and so move a rootdir: {sorted(offenders)}. "
-        f"`rootdir_for` in this file only looks for pytest.ini, so a tree under one "
-        f"of these sits outside the repository-root conftest's reach while this file "
-        f"still reports closure. Teach `rootdir_for` about it. #1398."
+        f"`rootdir_for` in conftest_chain.py only looks for pytest.ini, so a tree "
+        f"under one of these sits outside the repository-root conftest's reach while "
+        f"this file still reports closure. Teach `rootdir_for` about it. #1398."
     )
 
 

@@ -131,7 +131,8 @@ describe('importing by file pattern', () => {
 
 describe('an empty set', () => {
   it('cannot be run from the run form', () => {
-    expect(RUNNER).toMatch(/selectedFileCount === 0 \? 'This test set has no documents'/);
+    expect(RUNNER).toMatch(/selectedFileCount === 0\s*\? intl\.formatMessage\(messages\.noDocuments\)/);
+    expect(RUNNER).toMatch(/defaultMessage: 'This test set has no documents'/);
     expect(RUNNER).toMatch(/disabled=\{Boolean\(runDisabledReason\)\}/);
   });
 

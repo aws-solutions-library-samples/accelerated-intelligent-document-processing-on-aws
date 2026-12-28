@@ -3,9 +3,10 @@
 
 """An API Gateway S3 integration never relays S3's error document to the caller.
 
-With ``WebUIHosting=APIGateway`` the REST API serves the SPA through two
-``Type: AWS`` S3 integrations (``WebUIRootMethod`` and ``WebUIProxyMethod`` in
-``nested/api-resolvers/template.yaml``), both ``AuthorizationType: NONE``. An S3
+With ``WebUIHosting=APIGateway`` the REST API serves the SPA through a
+``Type: AWS`` S3 integration (``WebUIProxyMethod`` in
+``nested/api-resolvers/template.yaml``; the stage root, ``WebUIRootMethod``, is a
+MOCK that redirects to ``index.html``), with ``AuthorizationType: NONE``. An S3
 error body describes the signed request that failed: the bucket, the account and
 the assumed role, and for a signature mismatch the access key id, the session
 token and the canonical request. Without a response template API Gateway passes
@@ -51,8 +52,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: The methods known to integrate with S3 today. Used only to prove discovery
 #: sees them, not to scope the rule.
+#: ``WebUIRootMethod`` is not one: it is a MOCK that only redirects to
+#: ``index.html``, which ``WebUIProxyMethod`` serves.
 DISCOVERY_ANCHORS = {
-    "nested/api-resolvers/template.yaml:WebUIRootMethod",
     "nested/api-resolvers/template.yaml:WebUIProxyMethod",
 }
 #: Content types a template must be keyed under. ``application/json`` is the key

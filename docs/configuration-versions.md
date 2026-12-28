@@ -1,5 +1,6 @@
 ---
 title: "Configuration Versions (renamed)"
+description: "Moved to Configuration Profiles"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

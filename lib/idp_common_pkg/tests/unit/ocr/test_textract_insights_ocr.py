@@ -211,3 +211,206 @@ def test_the_project_name_is_valid_for_any_stack_name():
     assert tio.ocr_project_name("my stack!") == "my-stack-ocr"
     assert len(tio.ocr_project_name("a" * 200)) == 128
     assert tio.ocr_project_name("a" * 200).endswith("-ocr")
+
+
+# ------------------------------------------------- the concurrent-job limit (#2662)
+
+
+def _start_operation():
+    import botocore.session
+
+    model = botocore.session.get_session().get_service_model("textract")
+    return model.operation_model("StartDocumentInsights")
+
+
+def _job_limit_error():
+    """The error ``StartDocumentInsights`` answers when the job limit is full.
+
+    Built through botocore's Stubber from the operation's own modeled error shape,
+    so the code is the service model's spelling rather than one written here. The
+    model gives the shape no HTTP status, so the protocol's client-error default
+    (400) is used.
+    """
+    import boto3
+    from botocore.stub import Stubber
+
+    (shape,) = [
+        s for s in _start_operation().error_shapes if s.name == tio.JOB_LIMIT_ERROR_CODE
+    ]
+    status = (shape.metadata.get("error") or {}).get("httpStatusCode", 400)
+    client = boto3.client(
+        "textract",
+        region_name="us-east-1",
+        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        aws_secret_access_key="EXAMPLEKEYEXAMPLEKEYEXAMPLEKEY",
+    )
+    with Stubber(client) as stub:
+        stub.add_client_error(
+            "start_document_insights",
+            service_error_code=shape.name,
+            service_message=(
+                "Your request is using standard output configuration. Concurrent "
+                "jobs limit of 20 exceeded, 21 jobs are open."
+            ),
+            http_status_code=status,
+        )
+        try:
+            client.start_document_insights(
+                ProjectArn="arn:aws:textract:us-east-1:111122223333:project/p",
+                InputConfiguration={"S3Uri": "s3://o/i.jpg"},
+                OutputConfiguration={"S3Uri": "s3://w/o"},
+            )
+        except Exception as e:  # noqa: BLE001 - the stubbed error is the fixture
+            return e
+    raise AssertionError("the stubbed call did not raise")
+
+
+def _limited_client(failures, *statuses):
+    """A client whose first ``failures`` starts hit the job limit."""
+    client = _client(*statuses) if statuses else MagicMock()
+    error = _job_limit_error()
+    client.start_document_insights.side_effect = [error] * failures + [
+        {"JobArn": "arn:job"}
+    ]
+    return client
+
+
+@pytest.fixture
+def no_deadline():
+    from idp_common.lambda_deadline import (
+        lambda_deadline_scope,
+        set_lambda_deadline_epoch,
+    )
+
+    with lambda_deadline_scope():
+        set_lambda_deadline_epoch(None)
+        yield set_lambda_deadline_epoch
+
+
+@pytest.mark.unit
+class TestTheJobLimitIsWaitedOut:
+    def test_the_code_is_one_the_operation_models(self):
+        names = {s.name for s in _start_operation().error_shapes}
+        assert tio.JOB_LIMIT_ERROR_CODE in names
+        assert _job_limit_error().response["Error"]["Code"] == tio.JOB_LIMIT_ERROR_CODE
+
+    def test_a_full_limit_is_retried_until_a_slot_frees(self, no_deadline):
+        client = _limited_client(3, "SUCCEEDED")
+        sleeps = []
+        out = tio.run_page(
+            client,
+            "arn:p",
+            "s3://o/i.jpg",
+            "s3://w/o",
+            read_json=_reader,
+            sleep=sleeps.append,
+        )
+        assert out is EXTRACTION
+        assert client.start_document_insights.call_count == 4
+        # Exponential with jitter in [0.5, 1.0] of 2, 4, 8 seconds.
+        for slept, ceiling in zip(sleeps, (2.0, 4.0, 8.0)):
+            assert ceiling / 2 <= slept <= ceiling
+        assert len(sleeps) == 3
+
+    def test_each_wait_is_jittered(self, no_deadline, monkeypatch):
+        """Page threads that hit the limit together must not retry together."""
+        draws = iter([0.5, 0.75, 1.0])
+        monkeypatch.setattr(tio.random, "uniform", lambda a, b: next(draws))
+        sleeps = []
+        tio.run_page(
+            _limited_client(3, "SUCCEEDED"),
+            "arn:p",
+            "s3://o/i.jpg",
+            "s3://w/o",
+            read_json=_reader,
+            sleep=sleeps.append,
+        )
+        assert sleeps == [1.0, 3.0, 8.0]
+
+    def test_a_limit_that_does_not_clear_fails_as_retry_later(self, no_deadline):
+        from idp_common.utils.transient_errors import is_transient_error
+
+        client = _limited_client(1000)
+        sleeps = []
+        with pytest.raises(tio.TextractInsightsRetryLater) as raised:
+            tio.run_page(
+                client,
+                "arn:p",
+                "s3://o/i.jpg",
+                "s3://w/o",
+                read_json=_reader,
+                sleep=sleeps.append,
+                job_limit_wait_seconds=120.0,
+            )
+        assert sum(sleeps) <= 120.0
+        assert sleeps and max(sleeps) <= tio.JOB_LIMIT_MAX_BACKOFF_SECONDS
+        assert client.get_document_insights.call_count == 0
+        # The handler re-raises it as TransientError, which OCRStep retries; the
+        # service's own error stays the cause for the log.
+        assert is_transient_error(raised.value)
+        assert raised.value.__cause__.response["Error"]["Code"] == (
+            tio.JOB_LIMIT_ERROR_CODE
+        )
+        # The bare service error is not transient at the task level, which is why
+        # this backend has to say so itself.
+        assert not is_transient_error(_job_limit_error())
+
+    def test_any_other_start_error_is_raised_at_once(self, no_deadline):
+        from botocore.exceptions import ClientError
+
+        client = MagicMock()
+        client.start_document_insights.side_effect = ClientError(
+            {"Error": {"Code": "ValidationException", "Message": "bad"}},
+            "StartDocumentInsights",
+        )
+        sleeps = []
+        with pytest.raises(ClientError):
+            tio.run_page(
+                client,
+                "arn:p",
+                "s3://o/i.jpg",
+                "s3://w/o",
+                read_json=_reader,
+                sleep=sleeps.append,
+            )
+        assert sleeps == [] and client.start_document_insights.call_count == 1
+
+    def test_no_wait_begins_that_the_invocation_cannot_hold(self, no_deadline):
+        import time
+
+        # Inside DEADLINE_RESERVE_SECONDS of the end: no backoff fits.
+        no_deadline(time.time() + 20)
+        client = _limited_client(5)
+        sleeps = []
+        with pytest.raises(tio.TextractInsightsRetryLater):
+            tio.run_page(
+                client,
+                "arn:p",
+                "s3://o/i.jpg",
+                "s3://w/o",
+                read_json=_reader,
+                sleep=sleeps.append,
+            )
+        assert sleeps == [] and client.start_document_insights.call_count == 1
+
+    def test_a_running_job_is_not_waited_for_past_the_invocation(self, no_deadline):
+        import time
+
+        from idp_common.utils.transient_errors import is_transient_error
+
+        no_deadline(time.time() + 20)
+        client = MagicMock()
+        client.start_document_insights.return_value = {"JobArn": "arn:job"}
+        client.get_document_insights.return_value = {"Status": "IN_PROGRESS"}
+        sleeps = []
+        with pytest.raises(tio.TextractInsightsRetryLater) as raised:
+            tio.run_page(
+                client,
+                "arn:p",
+                "s3://o/i.jpg",
+                "s3://w/o",
+                read_json=_reader,
+                sleep=sleeps.append,
+            )
+        assert sleeps == [] and client.get_document_insights.call_count == 1
+        assert is_transient_error(raised.value)

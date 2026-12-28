@@ -247,7 +247,11 @@ def test_the_step_function_reads_definitions_and_writes_cases_and_policies(resou
         "ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["CALRUN#*"]}
     }
     props = resources["WorkflowStepsFunction"]["Properties"]
-    assert props["CodeUri"] == "src/workflow_steps/"
+    function = resources["WorkflowStepsFunction"]
+    assert (
+        function["Metadata"]["IdpImage"]["source"]
+        == "nested/workflows/src/workflow_steps"
+    )
     assert props["LoggingConfig"] == {
         "LogGroup": {"Ref": "WorkflowStepsFunctionLogGroup"}
     }

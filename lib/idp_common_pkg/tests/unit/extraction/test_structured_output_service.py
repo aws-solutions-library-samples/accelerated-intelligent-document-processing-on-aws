@@ -302,6 +302,39 @@ class TestFallbacksNeverFailTheDocument:
         assert written["metadata"]["content_filtered"] is True
         assert not so_mod._REJECTED_SCHEMAS
 
+    @pytest.mark.parametrize(
+        ("message", "raised"),
+        [
+            # Bedrock's wording for a request too long in tokens OR in bytes
+            # (#2567); the second is the per-request image cap.
+            ("Input is too long for requested model.", "ExtractionInputTooLarge"),
+            (
+                "too many images and documents: 101 + 0 > 100",
+                "ExtractionImageRejected",
+            ),
+            # A per-image rejection, which is not about the image count.
+            (
+                "image exceeds 5 MB maximum: 6000000 bytes > 5242880 bytes",
+                "ExtractionImageRejected",
+            ),
+        ],
+    )
+    def test_a_request_refused_for_its_size_is_not_sent_again(self, message, raised):
+        """#2601: removing the output format leaves the same pages and text, so a
+        second request is refused the same way. Not retried, not remembered as a
+        schema rejection, and explained by the section's handler."""
+        calls = []
+
+        def answer(**kw):
+            calls.append(kw)
+            raise _validation_error(message)
+
+        with pytest.raises(Exception) as excinfo:
+            _run(_config(), answer)
+        assert type(excinfo.value).__name__ == raised
+        assert len(calls) == 1 and "output_config" in calls[0]
+        assert not so_mod._REJECTED_SCHEMAS
+
     def test_the_rejection_is_remembered_for_the_next_section(self):
         def answer(**kw):
             if "output_config" in kw:

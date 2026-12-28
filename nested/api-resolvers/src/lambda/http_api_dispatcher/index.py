@@ -165,7 +165,7 @@ def _denial_response(message: str, control: str) -> Dict[str, Any]:
 #
 # 20s, not 26s. API Gateway's 29s clock starts when it dispatches the
 # integration, which is BEFORE this function's init — and init here is not free
-# (the idp_common base layer, plus an SSM get_parameter for FIELD_FUNCTION_MAP at
+# (importing idp_common, plus an SSM get_parameter for FIELD_FUNCTION_MAP at
 # module import). On a cold start, init + the invoke bound + building the response
 # all have to fit in 29s, so a 26s bound leaves ~3s for all of it and the labelled
 # 504 loses the race in exactly the situation it exists for. 20s leaves real
@@ -437,6 +437,12 @@ FIELD_ALIASES: Dict[str, str] = {
     "listDocumentReviewResults": "getMyReviewQueues",
     # reprocessDocument (ReprocessDocumentResolverFunction)
     "getReprocessOptions": "reprocessDocument",
+    # getExtensionTerraformConfiguration (ExtensionTerraformFunction, feature
+    # platform, Terraform host only). The function dispatches on fieldName and
+    # repeats the Admin check; on a CloudFormation stack the map entry is an empty
+    # ARN and the three fields are not routable.
+    "startExtensionTerraformRun": "getExtensionTerraformConfiguration",
+    "getExtensionTerraformRun": "getExtensionTerraformConfiguration",
     # listWorkflows (WorkflowsApiFunction, nested/workflows). The Workflow API
     # dispatches on fieldName and repeats each operation's group check itself
     # (idp_common.workflows.api.build_operations). Not routable when
@@ -634,6 +640,10 @@ CLIENT_ERROR_TYPES: Dict[str, int] = {
     "Conflict": 409,
     "ModelRefused": 400,
     "UnknownOperation": 404,
+    # idp_common.config.hook_only: whether the configuration profile is hook-only
+    # could not be read and is not known, so the feature did not run; a retry can
+    # succeed. Not the hook-only refusal itself, which resolvers raise as a 400.
+    "HookOnlyPolicyUnconfirmed": 503,
 }
 
 

@@ -150,7 +150,12 @@ _REFERENCE_RE = re.compile(
     r"\$\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)(?P<first>%%/\*)?\}"
     r"|\$(?P<bare>[A-Za-z_][A-Za-z0-9_]*)"
 )
-_SETUP_VARIABLES = ("UX_ENTRY", "UX_MODE_ARGS", "UX_ARTIFACTS")
+_SETUP_VARIABLES = (
+    "UX_ENTRY",
+    "UX_MODE_ARGS",
+    "UX_ARTIFACTS",
+    "UX_TEST_STORIES_FULL_SET_WEEKDAY",
+)
 
 
 def _setup_values(job: Mapping[str, Any]) -> dict[str, str]:
@@ -819,10 +824,13 @@ def test_the_timeouts_outlast_the_deadline_the_flows_keep_to(
     start, so the job's own timeout must be longer, or GitLab kills a run that
     would have finished."""
     assert jobs[MR_JOB]["timeout"] == "60m"
-    assert jobs[NIGHTLY_JOB]["timeout"] == "60m"
+    assert jobs[NIGHTLY_JOB]["timeout"] == "120m"
     assert jobs[DIGEST_JOB]["timeout"] == "20m"
     for name in RUN_JOBS:
         assert _minutes(jobs[name]["timeout"]) > catalogue.runs.deadline_minutes, name
+    # The weekly full-set night keeps to the longer deadline, in the same job.
+    full = catalogue.runs.full_set_deadline_minutes
+    assert _minutes(jobs[NIGHTLY_JOB]["timeout"]) > full
 
 
 @pytest.mark.unit
@@ -1391,16 +1399,31 @@ def test_the_shards_hold_the_nightly_set_inside_each_shards_time_gate(
     flows unstarted, and more shards than flows would hold a runner for nothing."""
     total = jobs[NIGHTLY_JOB]["parallel"]
     assert isinstance(total, int), total
-    (tier,) = {args.tier for args in _parsed_runs(jobs, orchestrator)[NIGHTLY_JOB]}
+    parsed = _parsed_runs(jobs, orchestrator)[NIGHTLY_JOB]
+    (tier,) = {args.tier for args in parsed}
+    (full_day,) = {args.full_set_weekday for args in parsed}
+    assert full_day, "the nightly job names no weekly full-set weekday"
     stories = orchestrator.stories
-    tiers = stories.TIERS if tier == "all" else (tier,)
-    flows = len(stories.flow_keys(catalogue, tiers=tiers))
-    runs, limits = catalogue.runs, catalogue.limits
-    per_shard = (
-        runs.deadline_minutes - runs.setup_minutes - runs.reserve_minutes
-    ) // limits.flow_minutes
-    assert per_shard >= 1, "no flow fits inside the deadline at all"
-    assert math.ceil(flows / per_shard) <= total <= flows, (flows, per_shard, total)
+    runs = catalogue.runs
+    sets = [
+        (
+            "the nightly set",
+            stories.TIERS if tier == "all" else (tier,),
+            runs.deadline_minutes,
+        ),
+        ("the weekly full set", stories.TIERS, runs.full_set_deadline_minutes),
+    ]
+    for what, tiers, deadline in sets:
+        flows = len(stories.flow_keys(catalogue, tiers=tiers))
+        per_shard = stories.flows_per_shard(catalogue, deadline)
+        assert per_shard >= 1, f"no flow of {what} fits inside its deadline at all"
+        assert math.ceil(flows / per_shard) <= total, (
+            f"{total} shards leave flows of {what} unstarted: {flows} flows at "
+            f"{per_shard} a shard need {math.ceil(flows / per_shard)}; raise "
+            "`parallel` on the nightly job or the deadline in scripts/ux_stories.toml"
+        )
+    nightly = len(stories.flow_keys(catalogue, tiers=sets[0][1]))
+    assert total <= nightly, (nightly, total)
 
 
 @pytest.mark.unit
