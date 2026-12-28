@@ -731,7 +731,9 @@ document's extraction, and is the metric of the first table in
 the metric of the measurements in
 [Extraction and confidence](../extraction-and-confidence.md). Both are means over the 26
 documents, on a 0 to 100 scale, and a document that did not finish would score 0 in
-both; none failed in any run.
+both; none failed in any run. The mean over documents is the unit here because pooling the
+cells instead weights the few documents with thousands of values over the rest; the
+pooled cell accuracy is in `summary.json` beside each mean.
 
 | Run | Value F1 | Cell accuracy | Documents failed | Cost (USD) | Median / longest seconds a document |
 |---|---|---|---|---|---|
@@ -773,6 +775,8 @@ out to fix: the 12,000-token default keeps only the short sections whole.
 9 of the 20 sharded sections in its two runs and reported no corrections on the others.
 Against Advanced, paired over the 26 documents, it moved value F1 by **+3.0 ± 3.1** and cell
 accuracy by +3.3 ± 3.6; over the 20 sharded documents alone, by +4.3 ± 3.4 and +3.4 ± 4.0.
+Pooled over every cell, its cell accuracy did not rise at all (14.7 in both runs, against
+Advanced's 15.6 and 14.6), because its gains are on documents with few values.
 It cost 28% more per run in total and 47% more in Bedrock spend, and its longest document
 took about twice as long. The prototype in
 [Extraction and confidence](../extraction-and-confidence.md) gained 12.6 and 19.1 points of

@@ -606,14 +606,14 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 
 *Bands show ±2 standard errors.*
 
-**Finding** (0.7.1-94f32a9, December 2026; data `sha256:0cc6a10ab1c7`): Keep single-pass extraction on documents like these. On ExtractBench Pro it scored 0.53 weighted accuracy against agentic's 0.34, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more total cost over its two runs; two runs do not establish that gain.
+**Finding** (0.7.1-develop-94f32a9, December 2026; data `sha256:0cc6a10ab1c7`): Keep single-pass extraction on documents like these. On ExtractBench Pro it scored 0.53 weighted accuracy against agentic's 0.34, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more total cost over its two runs; two runs do not establish that gain.
 
 <details>
 <summary>Details</summary>
 
 *Measured on each dataset's preset, not the baseline setup.*
 
-*Measured on release 0.7.1-94f32a9, December 2026, us-west-2. Source: 6 Test Studio runs, listed in `benchmarks/results/guidance/EX-17.json`.*
+*Measured on release 0.7.1-develop-94f32a9, December 2026, us-west-2. Source: 6 Test Studio runs, listed in `benchmarks/results/guidance/EX-17.json`.*
 
 Scored with the ExtractBench evaluator, single-pass scored a mean value F1 of 55.2 and 51.5 in its two runs against agentic's 36.5 and 36.4, and cell accuracy (matched values over compared values, from the stack's evaluator) of 46.3 and 42.1 against 19.8 and 19.3; no document failed in any run. Single-pass returned almost nothing on three documents, the two largest among them, and flagged each `extraction_incomplete` in both runs, where agentic scored 24 to 65; it scored 99 to 100 on the next four largest. The correction pass changed 9 to 12 of the 20 sharded sections a run and moved value F1 by 3.0 points on average, within two standard errors (3.1), for 28% more cost (the metered Bedrock, Textract and Lambda cost of its two runs against agentic's; the table's cost comes from one cold run of each and leaves Lambda out). The two single-page charts many feet long scored 0 in every run of every value: the default 2,600 by 3,600 pixel page ceiling leaves about 16 to 20 pixels per inch, OCR finds no text and the model returns every value empty.
 

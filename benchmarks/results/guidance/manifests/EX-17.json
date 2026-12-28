@@ -20,11 +20,11 @@
   "max_failed": {},
   "stack": "b71e-ebp",
   "region": "us-west-2",
-  "release": "0.7.1-94f32a9",
+  "release": "0.7.1-develop-94f32a9",
   "measured": "December 2026",
   "cache_isolated": [],
   "finding": {
-    "release": "0.7.1-94f32a9",
+    "release": "0.7.1-develop-94f32a9",
     "measured": "December 2026",
     "data": "sha256:0cc6a10ab1c7"
   }
