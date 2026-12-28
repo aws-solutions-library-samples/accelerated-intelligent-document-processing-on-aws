@@ -28,6 +28,7 @@ AWS Lambda,AWS Lambda,"Product name, unchanged."
 AWS Secrets Manager,AWS Secrets Manager,"Product name, unchanged."
 AWS Step Functions,AWS Step Functions,"Product name, unchanged."
 background job,travail en arrière-plan,Noun phrase; alternative: traitement en arrière-plan.
+base model,modèle de base,Noun phrase; the Amazon Nova model a custom model is fine-tuned from.
 Bedrock Data Automation,Bedrock Data Automation,"Product name, unchanged."
 blueprint,plan,"Noun; a document class as an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights) holds it, as in Confiance du plan."
 Blueprint mode,mode Plans,"Noun phrase; the processing mode that runs on an AWS managed blueprint service, beside Pipeline mode. Plans takes the capital, as the mode's name."
@@ -81,6 +82,7 @@ earlier reviews,révisions précédentes,"Noun phrase, plural."
 Eligible Annotators,Annotateurs admissibles,"Noun phrase, plural; the review queue setting that lists who may work a queue. Admissibles, never éligibles."
 end date,date de fin,Noun phrase.
 endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
+entitlement system,système de droits,"Noun phrase; the customer’s system that grants users their tenants through setUserTenant, as User Management reads."
 error analyzer,analyseur d’erreurs,"Noun phrase; the agent behind a document's Troubleshoot button (Dépanner)."
 error message,message d’erreur,Noun phrase.
 evaluation,évaluation,"Noun; the Evaluation step and feature, which compares a document's results with its evaluation baseline (EVALUATING: ÉVALUATION, evaluation report). Never for the Assessment step (évaluation de la confiance)."
@@ -97,12 +99,15 @@ few-shot examples,exemples d’apprentissage,"Noun phrase, plural; a class's sam
 field edits,modifications des champs,"Noun phrase, plural; saved changes to extracted field values."
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 filter pattern,modèle de filtre,"Noun phrase; a CloudWatch Logs filter pattern, as the AWS documentation in French names it. Not a deployment pattern (patron)."
+fine-tuning,réglage précis,"Noun phrase; training a base model further on labelled documents (Custom Models), as the side navigation’s Custom Models note and the Amazon Bedrock documentation in French say. A fine-tuning job is un travail de réglage précis."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
 host value,valeur de l’hôte,"Noun phrase; a value the IDP stack publishes for its installed extensions to read, such as a bucket name or the user pool. Plural: valeurs de l’hôte."
 hrs,h,Abbreviation for hours; Canadian French symbol h.
 human review,révision humaine,"Noun phrase; alternative: examen humain, vérification humaine. Team to choose."
+hyperparameters,hyperparamètres,"Noun, plural; masculine. The training settings of a fine-tuning job."
+identity provider,fournisseur d’identité,Noun phrase; the IdP a user signs in through. Its group or role claim is une revendication.
 inbox,boîte de réception,Noun; also used for reviewer task inbox. Alternative: boîte de tâches.
 input bucket,compartiment d’entrée,Noun phrase; S3 bucket = compartiment (Quebec AWS usage).
 item,élément,"Noun; a review queue item, or one entry of a list (# items: # éléments). Never article or objet."
@@ -120,12 +125,16 @@ MCP agent,agent MCP,Noun phrase.
 MCP client,client MCP,Noun phrase.
 MCP connector,connecteur MCP,Noun phrase.
 MCP server,serveur MCP,Noun phrase.
+model limits,limites du modèle,"Noun phrase, plural; the per-model token limits page (Model Limits), as the side navigation reads."
+multi-tenancy,multilocation,Noun; feminine. A stack that keeps tenants apart.
 N/A,S. O.,Abbreviation; alternative: sans objet (spelled out). Non-breaking space between S. and O. recommended.
 next page,page suivante,Noun phrase.
 no configuration,aucune configuration,Fixed UI phrase.
 no documents,aucun document,Fixed UI phrase.
 no pending reviews,aucune révision en attente,Fixed UI phrase.
 no test sets,aucun jeu de tests,Fixed UI phrase.
+object key,clé d’objet,"Noun phrase; feminine. The name of an S3 object, such as a document’s key."
+on-demand,à la demande,"Adjective phrase; an on-demand deployment or inference is billed per token, with no hourly charge."
 output bucket,compartiment de sortie,Noun phrase.
 page class,classe de page,Noun phrase.
 page grouping,regroupement de pages,Noun phrase.
@@ -141,6 +150,7 @@ policy schema,schéma de politique,Noun phrase.
 post-processing hook,point d’ancrage de post-traitement,Noun phrase; alternative: crochet de post-traitement. Team to confirm.
 prefix mapping,mappage des préfixes,Noun phrase; alternative: correspondance des préfixes.
 previous page,page précédente,Noun phrase.
+pricing,tarification,"Noun; feminine. The Pricing page and the price list it edits, as the breadcrumb reads."
 processing settings,paramètres de traitement,Noun phrase.
 production queue,file d’attente de production,Noun phrase.
 profile,profil,Noun (configuration profile); never a verb in this UI.
@@ -206,6 +216,9 @@ taken over,repris en charge,Past participle; the review history event of a take 
 task,tâche,"Noun (a reviewer work item, Home › Tasks); kept apart from job (travail)."
 task prompt,invite de tâche,Noun phrase.
 tasks,tâches,"Noun, plural."
+tenant,locataire,"Noun; a customer or business unit whose documents and configuration profiles a multi-tenant stack keeps apart, as the tenant switcher reads."
+tenant isolation,isolation des locataires,Noun phrase; feminine. Its two modes are Strict (stricte) and Off (désactivée).
+tenants,locataires,"Noun, plural."
 Terraform module,module Terraform,Noun phrase; the published package an extension is deployed from on a Terraform host.
 Terraform state,état Terraform,Noun phrase; where Terraform records what it deployed.
 test execution,exécution de test,Noun phrase; alternative: exécution d’essai.
@@ -220,6 +233,8 @@ token,jeton,Noun (a model token or an access token).
 Tokenize and restore,Tokenize and restore,"Proper noun; the name of a PII Anonymization mode, kept in English as the extension's pages show it."
 tokens,jetons,"Noun, plural."
 tool schema,schéma d’outil,Noun phrase; the input schema of a tool sent to the model.
+training data,données d’entraînement,"Noun phrase, plural; feminine. The test set a fine-tuning job learns from."
+unit price,prix unitaire,Noun phrase; the price of one pricing unit.
 unknown error,erreur inconnue,Noun phrase.
 unread messages,messages non lus,Noun phrase.
 user guide,guide de l’utilisateur,Noun phrase; alternative: guide d’utilisation.

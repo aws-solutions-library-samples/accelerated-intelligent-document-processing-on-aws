@@ -2371,6 +2371,650 @@
     "message": "Afficher tous les mappages",
     "sourceHash": "2fff39d09ab7745f"
   },
+  "configPrefixMappings.hook.deleteFailed": {
+    "message": "Échec de la suppression du mappage",
+    "sourceHash": "cf34a669d6703528"
+  },
+  "configPrefixMappings.hook.loadFailed": {
+    "message": "Échec du chargement des mappages des préfixes de configuration",
+    "sourceHash": "50fa6bac340c99d9"
+  },
+  "configPrefixMappings.hook.saveFailed": {
+    "message": "Échec de l’enregistrement du mappage",
+    "sourceHash": "096e5d039a78543c"
+  },
+  "configPrefixMappings.layout.accessDenied": {
+    "message": "Accès refusé : vous devez être administrateur pour gérer les mappages des préfixes de configuration. Un mappage détermine le profil de configuration sous lequel les documents sont traités, et donc les utilisateurs qui peuvent les voir.",
+    "sourceHash": "5cd9c9b43766cbd1"
+  },
+  "configPrefixMappings.layout.alreadyExists": {
+    "message": "Un mappage pour « {stored} » existe déjà. Utilisez Modifier sur cette ligne pour le changer — enregistrer ici remplacerait son profil, sa version épinglée et son mode de conflit.",
+    "sourceHash": "ee24063c5e96e2e4"
+  },
+  "configPrefixMappings.layout.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configPrefixMappings.layout.col.actions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "configPrefixMappings.layout.col.description": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "configPrefixMappings.layout.col.precedence": {
+    "message": "En cas de conflit",
+    "sourceHash": "7d045d9795f92253"
+  },
+  "configPrefixMappings.layout.col.prefix": {
+    "message": "Préfixe S3",
+    "sourceHash": "cc295a58a29ba470"
+  },
+  "configPrefixMappings.layout.col.profile": {
+    "message": "Profil de configuration",
+    "sourceHash": "cb61b6f147af8c47"
+  },
+  "configPrefixMappings.layout.col.updated": {
+    "message": "Dernière modification",
+    "sourceHash": "d8c5670ad98e508b"
+  },
+  "configPrefixMappings.layout.create": {
+    "message": "Créer un mappage",
+    "sourceHash": "552e4b5f121614dc"
+  },
+  "configPrefixMappings.layout.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "configPrefixMappings.layout.delete.body": {
+    "message": "Le profil <strong>{profile}</strong> ne sera plus attribué aux documents téléversés dans <code>{prefix}</code>. Les prochains téléversements à cet endroit utiliseront le profil choisi par la personne qui téléverse, ou le profil actif.",
+    "sourceHash": "bdfee47b4028351c"
+  },
+  "configPrefixMappings.layout.delete.note": {
+    "message": "Les documents déjà traités ne sont pas touchés. Si ce mappage épinglait une version, cette version reste protégée contre la rétention — la suppression du mappage ne la libère pas, car une exécution de test peut dépendre de la même version.",
+    "sourceHash": "14017b47d110c039"
+  },
+  "configPrefixMappings.layout.delete.title": {
+    "message": "Supprimer le mappage des préfixes",
+    "sourceHash": "2210d6ac71f8774a"
+  },
+  "configPrefixMappings.layout.description": {
+    "message": "Attribuez un profil de configuration à tout ce qui est téléversé sous un préfixe S3 : la destination détermine ainsi la configuration, sans que chaque personne qui téléverse ait à en préciser une.",
+    "sourceHash": "6bd6cbbe7194a514"
+  },
+  "configPrefixMappings.layout.disabledBadge": {
+    "message": "désactivé",
+    "sourceHash": "17eb3c0168d0d7b2"
+  },
+  "configPrefixMappings.layout.edit": {
+    "message": "Modifier",
+    "sourceHash": "464c4ffd019e1e96"
+  },
+  "configPrefixMappings.layout.enabled.active": {
+    "message": "Actif",
+    "sourceHash": "92340695899bd2d8"
+  },
+  "configPrefixMappings.layout.enabled.description": {
+    "message": "Un mappage désactivé ne correspond jamais, mais il est conservé pour que vous puissiez le réactiver sans perdre l’information sur la personne qui l’a créé.",
+    "sourceHash": "a5ee4bcd1cf47076"
+  },
+  "configPrefixMappings.layout.enabled.disabled": {
+    "message": "Désactivé",
+    "sourceHash": "75081b593d15cf6e"
+  },
+  "configPrefixMappings.layout.enabled.label": {
+    "message": "Activé",
+    "sourceHash": "92c1cdfdf4cb9cf6"
+  },
+  "configPrefixMappings.layout.form.conflict": {
+    "message": "Si le téléversement précise aussi un profil",
+    "sourceHash": "90d13af5ed7b93e5"
+  },
+  "configPrefixMappings.layout.form.conflictDescription": {
+    "message": "Les téléversements peuvent porter un profil dans leurs métadonnées S3 — depuis l’interface, la CLI ou le SDK. Ce paramètre détermine ce qui se passe lorsque ce profil ne concorde pas avec le mappage.",
+    "sourceHash": "880915d024f1b2e5"
+  },
+  "configPrefixMappings.layout.form.createTitle": {
+    "message": "Créer un mappage des préfixes",
+    "sourceHash": "24e7c31b485e7eee"
+  },
+  "configPrefixMappings.layout.form.descriptionHint": {
+    "message": "Facultatif. La raison d’être de ce mappage.",
+    "sourceHash": "d6cc560f88b4a2e6"
+  },
+  "configPrefixMappings.layout.form.descriptionLabel": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "configPrefixMappings.layout.form.descriptionLimit": {
+    "message": "Au plus {limit} octets — soit moins de caractères si le texte contient des accents ou des caractères non latins.",
+    "sourceHash": "6bacf0b96c3dfceb"
+  },
+  "configPrefixMappings.layout.form.editTitle": {
+    "message": "Modifier le mappage de {prefix}",
+    "sourceHash": "a4cd8dfc114a0b13"
+  },
+  "configPrefixMappings.layout.form.exactDescription": {
+    "message": "Relatif à la racine du compartiment d’entrée; une barre oblique « / » finale est retirée automatiquement. Correspond à cet objet seulement — les documents placés dans un dossier du même nom ne sont pas couverts.",
+    "sourceHash": "9f68f6759a40dba1"
+  },
+  "configPrefixMappings.layout.form.folderDescription": {
+    "message": "Relatif à la racine du compartiment d’entrée; la barre oblique « / » finale est ajoutée automatiquement. Le mappage le plus précis l’emporte : un mappage sur un sous-dossier a donc préséance sur celui de son dossier parent — avec bob/ et bob/a/, un document situé à bob/a/x.pdf est régi par bob/a/, et bob/c/x.pdf se rabat sur bob/. L’imbrication n’est pas limitée à un seul niveau, et les dossiers de même niveau n’ont jamais d’effet les uns sur les autres.",
+    "sourceHash": "834a247fcbed07a8"
+  },
+  "configPrefixMappings.layout.form.folderPath": {
+    "message": "Chemin du dossier",
+    "sourceHash": "98bca2fab915abe0"
+  },
+  "configPrefixMappings.layout.form.profile": {
+    "message": "Profil de configuration",
+    "sourceHash": "cb61b6f147af8c47"
+  },
+  "configPrefixMappings.layout.form.profileDescription": {
+    "message": "Les documents déposés ici sont traités selon ce profil.",
+    "sourceHash": "c6c48a43e9c62e48"
+  },
+  "configPrefixMappings.layout.form.profilePlaceholder": {
+    "message": "Choisissez un profil",
+    "sourceHash": "416c3478ef2c73f0"
+  },
+  "configPrefixMappings.layout.form.profilesEmpty": {
+    "message": "Aucun profil de configuration",
+    "sourceHash": "e0a6fe5b70de151c"
+  },
+  "configPrefixMappings.layout.form.profilesLoading": {
+    "message": "Chargement des profils de configuration…",
+    "sourceHash": "9d3e880ae4e8d8c4"
+  },
+  "configPrefixMappings.layout.form.revision": {
+    "message": "Version",
+    "sourceHash": "2e516d68f42f3e35"
+  },
+  "configPrefixMappings.layout.form.revisionDescription": {
+    "message": "Laissez la version publiée pour que le mappage suive les promotions, comme le fait le profil actif. Épingler une version la protège de la rétention, et elle ne changera pas tant que vous ne modifierez pas le mappage.",
+    "sourceHash": "fa13e92848aab5b2"
+  },
+  "configPrefixMappings.layout.how.body": {
+    "message": "Le <strong>préfixe correspondant le plus long l’emporte</strong>, et un mappage de clé exacte a priorité sur tout mappage des préfixes. La correspondance est <strong>sensible à la casse</strong>, comme les clés S3 — <code>Invoices/</code> et <code>invoices/</code> sont des dossiers différents. Les mappages ne s’appliquent pas aux documents que ce déploiement soumet lui-même (exécutions du Studio de test, copies caviardées des renseignements personnels), qui épinglent leur propre configuration.",
+    "sourceHash": "06b39519eb0b4359"
+  },
+  "configPrefixMappings.layout.how.header": {
+    "message": "Comment un mappage est choisi",
+    "sourceHash": "bb7a85affefa26ad"
+  },
+  "configPrefixMappings.layout.kind.exact": {
+    "message": "exact",
+    "sourceHash": "fa79d4746c21cd96"
+  },
+  "configPrefixMappings.layout.kind.prefix": {
+    "message": "préfixe",
+    "sourceHash": "e7a2e8b216e5aec3"
+  },
+  "configPrefixMappings.layout.loading": {
+    "message": "Chargement des mappages des préfixes de configuration…",
+    "sourceHash": "816271f55334a686"
+  },
+  "configPrefixMappings.layout.mappings.description": {
+    "message": "Classés dans l’ordre où la résolution les évalue : le plus précis d’abord.",
+    "sourceHash": "8f63ccf86054e197"
+  },
+  "configPrefixMappings.layout.mappings.emptyBody": {
+    "message": "Les téléversements sont traités selon le profil choisi par la personne qui téléverse, ou selon le profil actif.",
+    "sourceHash": "57230e307f58aa94"
+  },
+  "configPrefixMappings.layout.mappings.emptyTitle": {
+    "message": "Aucun mappage des préfixes",
+    "sourceHash": "646e03a5ec5cd104"
+  },
+  "configPrefixMappings.layout.mappings.loading": {
+    "message": "Chargement des mappages…",
+    "sourceHash": "b3d14f9e2a5c8f2b"
+  },
+  "configPrefixMappings.layout.mappings.title": {
+    "message": "Mappages",
+    "sourceHash": "f64ec16b0d88b0da"
+  },
+  "configPrefixMappings.layout.mode.description": {
+    "message": "Les documents arrivent dans un dossier, c’est donc presque toujours le bon choix. La clé d’objet exacte sert à épingler un objet précis.",
+    "sourceHash": "99729c5456161b60"
+  },
+  "configPrefixMappings.layout.mode.exact": {
+    "message": "Une clé d’objet exacte",
+    "sourceHash": "68413d086d4e87af"
+  },
+  "configPrefixMappings.layout.mode.exactDescription": {
+    "message": "Uniquement l’objet dont la clé correspond exactement. Ne correspond pas aux documents d’un dossier du même nom.",
+    "sourceHash": "a7d7c36a9ecfcd45"
+  },
+  "configPrefixMappings.layout.mode.folder": {
+    "message": "Un dossier et tout son contenu",
+    "sourceHash": "96b61f125d939cea"
+  },
+  "configPrefixMappings.layout.mode.folderDescription": {
+    "message": "Tout document téléversé dans ce dossier ou dans l’un de ses sous-dossiers.",
+    "sourceHash": "587164b0d30ed43e"
+  },
+  "configPrefixMappings.layout.mode.label": {
+    "message": "Ce à quoi ce mappage correspond",
+    "sourceHash": "fece0f71f506c8e7"
+  },
+  "configPrefixMappings.layout.objectKey": {
+    "message": "Clé d’objet",
+    "sourceHash": "47031aba2c7019bf"
+  },
+  "configPrefixMappings.layout.precedence.mappingDescription": {
+    "message": "Le mappage décide. Si le téléversement indique aussi un profil, ce choix est ignoré et la substitution est consignée dans le document.",
+    "sourceHash": "ed0284be73985992"
+  },
+  "configPrefixMappings.layout.precedence.mappingLabel": {
+    "message": "Le mappage l’emporte (par défaut)",
+    "sourceHash": "61856b1f365b7b06"
+  },
+  "configPrefixMappings.layout.precedence.metadataDescription": {
+    "message": "Un profil indiqué par la personne qui téléverse a priorité; le mappage s’applique seulement si aucun profil n’a été indiqué.",
+    "sourceHash": "3812b05fc78a6ce6"
+  },
+  "configPrefixMappings.layout.precedence.metadataLabel": {
+    "message": "Les métadonnées du téléversement l’emportent",
+    "sourceHash": "24abcc9f04d08ccd"
+  },
+  "configPrefixMappings.layout.precedence.rejectDescription": {
+    "message": "Un document qui indique un autre profil est refusé à l’ingestion plutôt que traité selon une supposition. Pour les préfixes où un traitement avec la mauvaise configuration est pire que l’absence de traitement.",
+    "sourceHash": "88d4d5cb402063af"
+  },
+  "configPrefixMappings.layout.precedence.rejectLabel": {
+    "message": "Refuser le conflit",
+    "sourceHash": "fab9378563d4d9fe"
+  },
+  "configPrefixMappings.layout.precedenceBadge.mapping": {
+    "message": "Mappage prioritaire",
+    "sourceHash": "5bf1954535449412"
+  },
+  "configPrefixMappings.layout.precedenceBadge.metadata": {
+    "message": "Téléversement prioritaire",
+    "sourceHash": "47268c5f7d2bade2"
+  },
+  "configPrefixMappings.layout.precedenceBadge.reject": {
+    "message": "Refuser le conflit",
+    "sourceHash": "f3d80ddc4f3cdffd"
+  },
+  "configPrefixMappings.layout.refreshAria": {
+    "message": "Actualiser les mappages",
+    "sourceHash": "ff9246ea7493cfa5"
+  },
+  "configPrefixMappings.layout.rejectWarning": {
+    "message": "Les documents téléversés ici qui nomment un profil différent seront <strong>refusés</strong> et enregistrés comme ayant échoué, avec le motif affiché sur le document. Un téléversement qui nomme le même profil n’est pas un conflit et est quand même traité.",
+    "sourceHash": "49507bb97001d895"
+  },
+  "configPrefixMappings.layout.revisionPinned": {
+    "message": "r{revision} (épinglée)",
+    "sourceHash": "f66a4414c18b0fb9"
+  },
+  "configPrefixMappings.layout.revisionPublished": {
+    "message": "Version publiée (suit les promotions)",
+    "sourceHash": "c5b5d5401f05c3c2"
+  },
+  "configPrefixMappings.layout.save": {
+    "message": "Enregistrer",
+    "sourceHash": "1509f561f2416598"
+  },
+  "configPrefixMappings.layout.savedAs.exact": {
+    "message": "Enregistré sous <strong>{stored}</strong> — uniquement l’objet dont la clé est exactement celle-ci, et rien en dessous.",
+    "sourceHash": "4d49393552ee5334"
+  },
+  "configPrefixMappings.layout.savedAs.folder": {
+    "message": "Enregistré sous <strong>{stored}</strong> — tous les objets dont la clé commence par cette valeur, y compris les documents des sous-dossiers.",
+    "sourceHash": "a25d914e53923ab0"
+  },
+  "configPrefixMappings.layout.sessionBody": {
+    "message": "Votre appartenance aux groupes n’a pas pu être lue; cette page ne peut donc pas déterminer si vous pouvez gérer les mappages des préfixes de configuration. Ce problème est généralement passager.",
+    "sourceHash": "6f097990ca4e4a1d"
+  },
+  "configPrefixMappings.layout.sessionHeader": {
+    "message": "Impossible de lire votre session",
+    "sourceHash": "a6c7e4efc0dfc9f0"
+  },
+  "configPrefixMappings.layout.sessionRetry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "configPrefixMappings.layout.shadowed": {
+    "message": "Ne s’applique pas sous <prefixes></prefixes> — une correspondance plus longue l’emporte à cet endroit.",
+    "sourceHash": "0929cc9f5d00ac6b"
+  },
+  "configPrefixMappings.layout.test.failed": {
+    "message": "Impossible de résoudre cette clé — la requête a échoué. Vérifiez que vous êtes toujours connecté, puis réessayez.",
+    "sourceHash": "ebb07e68e6103eba"
+  },
+  "configPrefixMappings.layout.test.intro": {
+    "message": "Vérifiez sous quoi un objet serait traité avant tout téléversement. Utile pour les préfixes générés par un client, qui ne ressemblent souvent pas à ce que vous attendez — un lot téléversé par le SDK arrive sous <code>my-batch-20260101-120000/</code>, et non sous <code>my-batch/</code>.",
+    "sourceHash": "4dc26d747e0d2903"
+  },
+  "configPrefixMappings.layout.test.profile": {
+    "message": "Profil <strong>{profile}</strong> ({source})",
+    "sourceHash": "5e3f4b81793214ba"
+  },
+  "configPrefixMappings.layout.test.profileRevision": {
+    "message": "Profil <strong>{profile}</strong> r{revision} ({source})",
+    "sourceHash": "5c7feb3ac9252000"
+  },
+  "configPrefixMappings.layout.test.resolve": {
+    "message": "Résoudre",
+    "sourceHash": "c8f193b315c86f3a"
+  },
+  "configPrefixMappings.layout.test.title": {
+    "message": "Tester une clé",
+    "sourceHash": "9c0e100098e076e4"
+  },
+  "configPrefixMappings.layout.title": {
+    "message": "Mappages des préfixes de configuration",
+    "sourceHash": "dbc34f9c33fa259b"
+  },
+  "configPrefixMappings.prefixRules.dotSegments": {
+    "message": "Un préfixe de mappage ne doit pas contenir de segments de chemin « . » ou « .. ».",
+    "sourceHash": "88251fe08f2e6843"
+  },
+  "configPrefixMappings.prefixRules.doubleSlash": {
+    "message": "Un préfixe de mappage ne doit pas contenir « // ». S3 traite « acme//invoices/ » comme un dossier différent de « acme/invoices/ »; le mappage ne correspondrait donc jamais.",
+    "sourceHash": "2b4a4a0c8935239c"
+  },
+  "configPrefixMappings.prefixRules.leadingSlash": {
+    "message": "Un préfixe de mappage ne doit pas commencer par « / ». Les clés S3 ne commencent pas ainsi; le mappage ne correspondrait donc jamais.",
+    "sourceHash": "920bc851fac1b1f0"
+  },
+  "configPrefixMappings.prefixRules.root": {
+    "message": "Un mappage racine n’est pas autorisé : il modifierait la configuration de chaque téléversement non mappé de ce déploiement. Le profil de configuration actif remplit déjà ce rôle.",
+    "sourceHash": "6b2bf122ff4fe5d4"
+  },
+  "configPrefixMappings.tenants.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configPrefixMappings.tenants.col.actions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "configPrefixMappings.tenants.col.description": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "configPrefixMappings.tenants.col.grantedBy": {
+    "message": "Accordé par",
+    "sourceHash": "b6f1129ef877e9af"
+  },
+  "configPrefixMappings.tenants.col.pattern": {
+    "message": "Motif de profil",
+    "sourceHash": "c9558f0d248160b8"
+  },
+  "configPrefixMappings.tenants.col.prefixes": {
+    "message": "Préfixes d’entrée",
+    "sourceHash": "6ec62e0baad7df74"
+  },
+  "configPrefixMappings.tenants.col.tenant": {
+    "message": "Locataire",
+    "sourceHash": "e23969d284c3424c"
+  },
+  "configPrefixMappings.tenants.col.updated": {
+    "message": "Dernière modification",
+    "sourceHash": "d8c5670ad98e508b"
+  },
+  "configPrefixMappings.tenants.create": {
+    "message": "Créer un locataire",
+    "sourceHash": "e841a7dc5b1649f6"
+  },
+  "configPrefixMappings.tenants.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "configPrefixMappings.tenants.delete.body": {
+    "message": "Le locataire <strong>{tenantId}</strong> ne contraindra plus les mappages ni les portées des utilisateurs pour ses dossiers et ses profils.",
+    "sourceHash": "d5eba6a2f800602c"
+  },
+  "configPrefixMappings.tenants.delete.noteLast": {
+    "message": "Les documents, les mappages des préfixes et les profils ne sont pas modifiés. Comme il s’agit du dernier locataire, une fois qu’il sera supprimé, plus aucune limite de locataire ne sera vérifiée à l’ingestion.",
+    "sourceHash": "d8d7c32be7d40149"
+  },
+  "configPrefixMappings.tenants.delete.noteMany": {
+    "message": "Les documents, les mappages des préfixes et les profils ne sont pas modifiés. En mode d’isolation stricte, les nouveaux téléversements dans les dossiers de ce locataire sont refusés jusqu’à ce qu’ils appartiennent de nouveau à un locataire.",
+    "sourceHash": "c3cc1fc5a32f6d1b"
+  },
+  "configPrefixMappings.tenants.delete.title": {
+    "message": "Supprimer le locataire",
+    "sourceHash": "d0eac86506516254"
+  },
+  "configPrefixMappings.tenants.deleteAria": {
+    "message": "Supprimer le locataire {tenantId}",
+    "sourceHash": "fb933c0fe330f7f6"
+  },
+  "configPrefixMappings.tenants.description": {
+    "message": "Un locataire possède un ensemble de dossiers du compartiment d’entrée et les profils de configuration dont le nom correspond à son motif. Les mappages, les locataires et les portées d’utilisateur qui franchiraient une limite de locataire sont refusés à l’enregistrement.",
+    "sourceHash": "4ecdcc62edd233e0"
+  },
+  "configPrefixMappings.tenants.edit": {
+    "message": "Modifier",
+    "sourceHash": "464c4ffd019e1e96"
+  },
+  "configPrefixMappings.tenants.editAria": {
+    "message": "Modifier le locataire {tenantId}",
+    "sourceHash": "951547ecb865c5b3"
+  },
+  "configPrefixMappings.tenants.editTitle": {
+    "message": "Modifier le locataire {tenantId}",
+    "sourceHash": "951547ecb865c5b3"
+  },
+  "configPrefixMappings.tenants.empty.off": {
+    "message": "Sans locataires, les mappages des préfixes et les portées d’utilisateur ne sont vérifiés par rapport à aucune limite.",
+    "sourceHash": "670b7745a5981482"
+  },
+  "configPrefixMappings.tenants.empty.strict": {
+    "message": "Aucune limite de locataire n’est encore vérifiée : les téléversements sont donc traités comme avant, tandis que les utilisateurs sans portée de configuration ne voient aucun document. Dès que le premier locataire est déclaré, tout téléversement hors des préfixes de tous les locataires est refusé à l’ingestion; déclarez-les donc tous avant de vous y fier.",
+    "sourceHash": "59fdb14fcafb030c"
+  },
+  "configPrefixMappings.tenants.empty.title": {
+    "message": "Aucun locataire",
+    "sourceHash": "9e60cfab3eff786a"
+  },
+  "configPrefixMappings.tenants.form.addPrefix": {
+    "message": "Ajouter un préfixe",
+    "sourceHash": "3d31d27ddceccdec"
+  },
+  "configPrefixMappings.tenants.form.descriptionHint": {
+    "message": "Facultatif.",
+    "sourceHash": "a9aaf97cc9e9ce8a"
+  },
+  "configPrefixMappings.tenants.form.grantedByDescription": {
+    "message": "Facultatif, séparé par des virgules. Valeurs de la revendication de groupe ou de rôle du fournisseur d’identité (par exemple une valeur de rôle d’application Entra comme tenant.acme) ou noms de droits qui accordent ce locataire lorsque le paramètre TenantGrantSource de la pile vaut IdpClaim ou Api. Une valeur ne peut accorder qu’un seul locataire.",
+    "sourceHash": "b41f550427dac611"
+  },
+  "configPrefixMappings.tenants.form.noPrefixes": {
+    "message": "Aucun préfixe",
+    "sourceHash": "e4bcd67e445cba15"
+  },
+  "configPrefixMappings.tenants.form.patternDescription": {
+    "message": "Les profils de configuration dont le nom correspond à ce motif appartiennent au locataire. Les mappages des préfixes situés dans les dossiers du locataire doivent nommer l’un d’eux, et un utilisateur dont la portée se limite à ces profils est confiné à ce locataire.",
+    "sourceHash": "bf044927bce0ea7a"
+  },
+  "configPrefixMappings.tenants.form.prefix": {
+    "message": "Préfixe",
+    "sourceHash": "74feac5eb8d98c34"
+  },
+  "configPrefixMappings.tenants.form.prefixAria": {
+    "message": "Préfixe {number}",
+    "sourceHash": "3be2f65110d15475"
+  },
+  "configPrefixMappings.tenants.form.prefixesDescription": {
+    "message": "Dossiers du compartiment d’entrée qui appartiennent à ce locataire, chacun se terminant par « / ». Ils ne doivent pas chevaucher les dossiers d’un autre locataire.",
+    "sourceHash": "0e3bd6fe48637f4a"
+  },
+  "configPrefixMappings.tenants.form.removePrefix": {
+    "message": "Supprimer",
+    "sourceHash": "c3812fc4acb861d5"
+  },
+  "configPrefixMappings.tenants.form.tenantIdDescription": {
+    "message": "Un identifiant plutôt qu’un nom d’affichage. Il ne peut pas être modifié une fois le locataire créé.",
+    "sourceHash": "7ad3820ef8ece015"
+  },
+  "configPrefixMappings.tenants.form.tenantIdLabel": {
+    "message": "Identifiant du locataire",
+    "sourceHash": "de1f5fff34138660"
+  },
+  "configPrefixMappings.tenants.grantedByApi.body": {
+    "message": "Les utilisateurs reçoivent un locataire d’un système de droits au moyen de setUserTenant ou de « idp-cli tenancy set-user-tenant », à l’aide de l’identifiant de chaque locataire. Un utilisateur qui reçoit plus d’un locataire n’en reçoit aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
+    "sourceHash": "7185d7e279af5c1e"
+  },
+  "configPrefixMappings.tenants.grantedByApi.header": {
+    "message": "Les locataires sont accordés par un système de droits",
+    "sourceHash": "11492f88452ba92b"
+  },
+  "configPrefixMappings.tenants.grantedByIdp.body": {
+    "message": "Les utilisateurs reçoivent un locataire à chaque connexion à partir de la revendication de groupe ou de rôle du fournisseur d’identité, comparée aux valeurs « Accordé par » de chaque locataire. Un utilisateur qui reçoit plus d’un locataire n’en reçoit aucun. Les administrateurs ne peuvent pas modifier les portées dans Gestion des utilisateurs. Ce comportement est défini par le paramètre TenantGrantSource de la pile.",
+    "sourceHash": "f47a4bd2b903de6d"
+  },
+  "configPrefixMappings.tenants.grantedByIdp.header": {
+    "message": "Les locataires sont accordés par le fournisseur d’identité",
+    "sourceHash": "144d83ecc6189668"
+  },
+  "configPrefixMappings.tenants.isolation.off": {
+    "message": "désactivée",
+    "sourceHash": "ca7981b46ecf2c17"
+  },
+  "configPrefixMappings.tenants.isolation.strict": {
+    "message": "stricte",
+    "sourceHash": "2e1a4c07ce94cb0c"
+  },
+  "configPrefixMappings.tenants.isolationBadge": {
+    "message": "Isolation : {mode}",
+    "sourceHash": "7ed5e48ba0fb2aea"
+  },
+  "configPrefixMappings.tenants.loading": {
+    "message": "Chargement des locataires…",
+    "sourceHash": "6fdb41249bacbb36"
+  },
+  "configPrefixMappings.tenants.off.body": {
+    "message": "Les limites des locataires sont vérifiées lors de l’enregistrement des mappages, des locataires et des portées des utilisateurs, mais les téléversements ne sont pas vérifiés à l’ingestion et les utilisateurs sans portée de configuration voient toujours tous les documents. Mettez à jour la pile avec TenantIsolationMode réglé à Strict pour appliquer les deux.",
+    "sourceHash": "68ec209ce6934b06"
+  },
+  "configPrefixMappings.tenants.off.header": {
+    "message": "Le mode d’isolation des locataires est désactivé",
+    "sourceHash": "5c43583d1dbfaeb0"
+  },
+  "configPrefixMappings.tenants.refreshAria": {
+    "message": "Actualiser les locataires",
+    "sourceHash": "ac260da820f1c467"
+  },
+  "configPrefixMappings.tenants.rule.pattern": {
+    "message": "Utilisez un radical littéral se terminant par « - », « _ » ou « . », suivi de « * » — par exemple acme-*. « acme* » correspondrait aussi à « acmecorp-invoices ».",
+    "sourceHash": "ddfb1989dbbbdf80"
+  },
+  "configPrefixMappings.tenants.rule.prefixLeadingSlash": {
+    "message": "Un préfixe ne doit pas commencer par « / ». Les clés S3 ne commencent pas ainsi.",
+    "sourceHash": "a80d57aabf2fbd1d"
+  },
+  "configPrefixMappings.tenants.rule.prefixTrailingSlash": {
+    "message": "Un préfixe de locataire est un dossier : il doit donc se terminer par « / » — sinon « acme » couvrirait aussi « acmecorp/ ».",
+    "sourceHash": "af6c405a367b7f4d"
+  },
+  "configPrefixMappings.tenants.rule.tenantId": {
+    "message": "Lettres minuscules, chiffres et traits d’union seulement, commençant par une lettre ou un chiffre (63 caractères au maximum).",
+    "sourceHash": "c6a640bc3261eac5"
+  },
+  "configPrefixMappings.tenants.save": {
+    "message": "Enregistrer le locataire",
+    "sourceHash": "8506b28648303860"
+  },
+  "configPrefixMappings.tenants.strict.body": {
+    "message": "Les utilisateurs non administrateurs sans portée de configuration ne voient aucun document, et un document n’est traité que si son dossier et son profil de configuration appartiennent au même locataire. Ce comportement est défini par le paramètre TenantIsolationMode de la pile.",
+    "sourceHash": "15fed84e0ec57c3b"
+  },
+  "configPrefixMappings.tenants.strict.header": {
+    "message": "L’isolation stricte des locataires est activée",
+    "sourceHash": "da51bd5aa7ea36bf"
+  },
+  "configPrefixMappings.tenants.title": {
+    "message": "Locataires",
+    "sourceHash": "4110fc6442e2611f"
+  },
+  "configPrefixMappings.toolsPanel.checkBody": {
+    "message": "<code>idp-cli tenancy audit</code> signale les mappages qui franchissent les limites entre locataires, les utilisateurs sans portée ou associés à plusieurs locataires, et les documents incohérents. <code>idp-cli tenancy verify</code> exécute un test réel entre locataires, puis nettoie ce qu’il a créé.",
+    "sourceHash": "51c30197f442eb88"
+  },
+  "configPrefixMappings.toolsPanel.checkHeading": {
+    "message": "Vérifier un déploiement",
+    "sourceHash": "6c38d2a562cf7dc5"
+  },
+  "configPrefixMappings.toolsPanel.isolationBody": {
+    "message": "Lorsque <code>TenantIsolationMode</code> est à <strong>Off</strong>, les déclarations évitent les erreurs de configuration, mais un utilisateur non administrateur sans portée voit quand même tous les documents. <strong>Strict</strong> fait échouer l’isolation en mode fermé : un utilisateur sans portée ne voit rien, l’ingestion refuse un document dont la clé et le profil appartiennent à des locataires différents, et les fonctionnalités qui lisent les données de plusieurs locataires sont réservées aux administrateurs.",
+    "sourceHash": "255f44b2b66bfa6b"
+  },
+  "configPrefixMappings.toolsPanel.isolationHeading": {
+    "message": "Mode d’isolation",
+    "sourceHash": "3bf16086d0850f06"
+  },
+  "configPrefixMappings.toolsPanel.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "configPrefixMappings.toolsPanel.linkMultiTenancy": {
+    "message": "Multilocation",
+    "sourceHash": "541d7d6c9a83f4c3"
+  },
+  "configPrefixMappings.toolsPanel.linkPrefixMappings": {
+    "message": "Mappages des préfixes",
+    "sourceHash": "68259f0b26f538b7"
+  },
+  "configPrefixMappings.toolsPanel.linkRbac": {
+    "message": "Contrôle d’accès basé sur les rôles (RBAC)",
+    "sourceHash": "4eaf1eb4bdaf9d8e"
+  },
+  "configPrefixMappings.toolsPanel.linkStrictIsolation": {
+    "message": "Isolation stricte des locataires",
+    "sourceHash": "e1a5cbd382c884f5"
+  },
+  "configPrefixMappings.toolsPanel.linkWhoGrants": {
+    "message": "Qui accorde un locataire",
+    "sourceHash": "eff15f4b4e377041"
+  },
+  "configPrefixMappings.toolsPanel.mappingsAdminOnly": {
+    "message": "Cette page est réservée aux administrateurs, car le profil d’un document détermine quels utilisateurs avec portée peuvent le voir : quiconque écrit un mappage décide qui voit les documents sous ce préfixe.",
+    "sourceHash": "638c02c98ebb0a81"
+  },
+  "configPrefixMappings.toolsPanel.mappingsCaseSensitive": {
+    "message": "La correspondance est sensible à la casse, un mappage désactivé ne correspond jamais, et la racine du compartiment ne peut pas être mappée.",
+    "sourceHash": "947f444908c6d843"
+  },
+  "configPrefixMappings.toolsPanel.mappingsExactKey": {
+    "message": "Une clé d’objet exacte l’emporte sur tout préfixe.",
+    "sourceHash": "237ba5d25ab5e553"
+  },
+  "configPrefixMappings.toolsPanel.mappingsHeading": {
+    "message": "Mappages des préfixes",
+    "sourceHash": "b017e16d527de482"
+  },
+  "configPrefixMappings.toolsPanel.mappingsIntro": {
+    "message": "Un mappage des préfixes attribue un profil de configuration à chaque document qui arrive sous un préfixe du compartiment d’entrée : c’est donc le dossier où arrive un document qui décide de son traitement, peu importe qui l’y a écrit.",
+    "sourceHash": "31891bdac64a7f5d"
+  },
+  "configPrefixMappings.toolsPanel.mappingsMostSpecific": {
+    "message": "La correspondance la plus précise l’emporte : le mappage d’un sous-dossier l’emporte sur celui du dossier parent.",
+    "sourceHash": "8c58faa9fd5aa97a"
+  },
+  "configPrefixMappings.toolsPanel.tenantsGrantedBy": {
+    "message": "<strong>Accordé par</strong> liste les valeurs de revendication ou de droits (par exemple un rôle d’application Entra) qui accordent le locataire lorsque le paramètre <code>TenantGrantSource</code> de la pile vaut <code>IdpClaim</code> ou <code>Api</code>. Avec <code>Manual</code>, c’est plutôt un administrateur qui définit la portée de chaque utilisateur dans Gestion des utilisateurs.",
+    "sourceHash": "9173625d8f226568"
+  },
+  "configPrefixMappings.toolsPanel.tenantsHeading": {
+    "message": "Locataires",
+    "sourceHash": "4110fc6442e2611f"
+  },
+  "configPrefixMappings.toolsPanel.tenantsIntro": {
+    "message": "Une déclaration de locataire nomme les préfixes qui appartiennent à un locataire et un motif de nom de profil, par exemple <code>clients/acme/</code> et <code>acme-*</code>. Les déclarations ne peuvent pas se chevaucher. Une fois les locataires déclarés, un mappage qui envoie le préfixe d’un locataire vers le profil d’un autre locataire est refusé, tout comme une portée d’utilisateur qui couvre deux locataires.",
+    "sourceHash": "a13765dca096715e"
+  },
+  "configPrefixMappings.toolsPanel.title": {
+    "message": "Mappages des préfixes et locataires",
+    "sourceHash": "04853f3c6ac5bf5c"
+  },
   "configSchema.agents.chatCompanion.description": {
     "message": "Configuration des agents compagnons de clavardage",
     "sourceHash": "39ed857e72732ba4"
@@ -8278,6 +8922,734 @@
   "configuration.versionsTable.wrapLinesDescription": {
     "message": "Sélectionnez cette option pour renvoyer à la ligne le texte long des cellules du tableau",
     "sourceHash": "33ba7751d0297a41"
+  },
+  "customModels.createConfigVersion.applyDescription": {
+    "message": "Sélectionnez les étapes du pipeline qui doivent utiliser l’ARN du déploiement du modèle personnalisé",
+    "sourceHash": "489708e05f98eb2f"
+  },
+  "customModels.createConfigVersion.applyLabel": {
+    "message": "Appliquer le modèle personnalisé à",
+    "sourceHash": "e92be57e4a5aeaa8"
+  },
+  "customModels.createConfigVersion.arnLabel": {
+    "message": "ARN du déploiement du modèle personnalisé",
+    "sourceHash": "c8bb28d528a8cdf0"
+  },
+  "customModels.createConfigVersion.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "customModels.createConfigVersion.classificationOption": {
+    "message": "<strong>Classification</strong> — Utiliser l’ARN du déploiement du modèle personnalisé pour l’appel qui attribue la classe (Diviser et classifier ensemble, ou Diviser d’abord, puis classifier chaque section → Classification des sections)",
+    "sourceHash": "9eafd43423ecc068"
+  },
+  "customModels.createConfigVersion.create": {
+    "message": "Créer le profil",
+    "sourceHash": "61d30d997d13f63d"
+  },
+  "customModels.createConfigVersion.createFailed": {
+    "message": "Échec de la création du profil de configuration.",
+    "sourceHash": "f82cb669ec0330f4"
+  },
+  "customModels.createConfigVersion.descriptionHelp": {
+    "message": "Description facultative du nouveau profil de configuration",
+    "sourceHash": "baaf8053b9eaf164"
+  },
+  "customModels.createConfigVersion.descriptionLabel": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "customModels.createConfigVersion.descriptionPlaceholder": {
+    "message": "Créé à partir de la configuration source avec le modèle personnalisé de « {jobName} »",
+    "sourceHash": "3c8d9e06fe6209d1"
+  },
+  "customModels.createConfigVersion.enterName": {
+    "message": "Veuillez entrer un nom pour le nouveau profil de configuration.",
+    "sourceHash": "0a8b7aa9ae385f24"
+  },
+  "customModels.createConfigVersion.extractionOption": {
+    "message": "<strong>Extraction</strong> — Définir <code>extraction.model</code> sur l’ARN du déploiement du modèle personnalisé",
+    "sourceHash": "d836acf3c60ab8c2"
+  },
+  "customModels.createConfigVersion.fetchProfilesFailed": {
+    "message": "Échec de la récupération des profils de configuration.",
+    "sourceHash": "b02bac244eb0ba33"
+  },
+  "customModels.createConfigVersion.fetchSourceFailed": {
+    "message": "Échec de la récupération de la configuration source.",
+    "sourceHash": "686d5f0482b3f606"
+  },
+  "customModels.createConfigVersion.intro": {
+    "message": "Un nouveau profil de configuration sera créé à partir d’un profil existant, et l’ARN du déploiement du modèle personnalisé sera automatiquement défini pour les étapes du pipeline sélectionnées.",
+    "sourceHash": "ba50d426c763fde8"
+  },
+  "customModels.createConfigVersion.nameConstraint": {
+    "message": "50 caractères au maximum. Ne peut pas être « default ».",
+    "sourceHash": "32a2b4afecaa8333"
+  },
+  "customModels.createConfigVersion.nameDescription": {
+    "message": "Nom unique du nouveau profil de configuration (lettres, chiffres, traits d’union, traits de soulignement)",
+    "sourceHash": "a0f81804bd7890f2"
+  },
+  "customModels.createConfigVersion.nameExists": {
+    "message": "Un profil de configuration nommé « {name} » existe déjà. Veuillez choisir un autre nom.",
+    "sourceHash": "c66abbafaad1160c"
+  },
+  "customModels.createConfigVersion.nameInvalidChars": {
+    "message": "Le nom du profil ne peut contenir que des lettres, des chiffres, des points, des traits d’union et des traits de soulignement.",
+    "sourceHash": "613fb0eaf98d816e"
+  },
+  "customModels.createConfigVersion.nameLabel": {
+    "message": "Nom du nouveau profil",
+    "sourceHash": "9d15ae67ace17ad7"
+  },
+  "customModels.createConfigVersion.namePlaceholder": {
+    "message": "p. ex., ma-config-avec-modele-personnalise",
+    "sourceHash": "c0edad4ccc1ff1b5"
+  },
+  "customModels.createConfigVersion.nameReserved": {
+    "message": "Impossible d’utiliser « default » comme nom de profil : ce nom est réservé.",
+    "sourceHash": "2d29ccaa24a4b82e"
+  },
+  "customModels.createConfigVersion.nameTooLong": {
+    "message": "Le nom du profil ne peut pas dépasser 50 caractères.",
+    "sourceHash": "dbc93541e78b8288"
+  },
+  "customModels.createConfigVersion.noStage": {
+    "message": "Veuillez sélectionner au moins une étape du pipeline (Extraction ou Classification).",
+    "sourceHash": "c31ecb77644b3c0d"
+  },
+  "customModels.createConfigVersion.selectOneStage": {
+    "message": "Veuillez sélectionner au moins une option : Extraction ou Classification.",
+    "sourceHash": "146ffb804ce5ad48"
+  },
+  "customModels.createConfigVersion.selectSource": {
+    "message": "Veuillez sélectionner un profil de configuration source.",
+    "sourceHash": "9e201ca677d5a721"
+  },
+  "customModels.createConfigVersion.sourceDescription": {
+    "message": "Sélectionnez le profil de configuration existant à copier comme base du nouveau profil",
+    "sourceHash": "63df177b8c4c4337"
+  },
+  "customModels.createConfigVersion.sourceEmpty": {
+    "message": "Aucun profil de configuration disponible",
+    "sourceHash": "1307985f5c1010a1"
+  },
+  "customModels.createConfigVersion.sourceLabel": {
+    "message": "Profil de configuration source",
+    "sourceHash": "ffe1122e88526f5f"
+  },
+  "customModels.createConfigVersion.sourceLoading": {
+    "message": "Chargement des profils de configuration…",
+    "sourceHash": "9d3e880ae4e8d8c4"
+  },
+  "customModels.createConfigVersion.sourcePlaceholder": {
+    "message": "Sélectionnez un profil de configuration",
+    "sourceHash": "3e2463df5d2d594f"
+  },
+  "customModels.createConfigVersion.title": {
+    "message": "Créer un profil de configuration avec un modèle personnalisé",
+    "sourceHash": "95694570623a70c8"
+  },
+  "customModels.createConfigVersion.unexpectedError": {
+    "message": "Une erreur inattendue s’est produite.",
+    "sourceHash": "7053d12aceb59a1f"
+  },
+  "customModels.createConfigVersion.validationFailed": {
+    "message": "Échec de la validation de la configuration : {details}",
+    "sourceHash": "d5cfef33969767f6"
+  },
+  "customModels.jobDetail.backToList": {
+    "message": "Retour aux modèles personnalisés",
+    "sourceHash": "d7baa61197218a0b"
+  },
+  "customModels.jobDetail.baseModel": {
+    "message": "Modèle de base",
+    "sourceHash": "521efb1d2fcf8c07"
+  },
+  "customModels.jobDetail.breadcrumbCustomModels": {
+    "message": "Modèles personnalisés",
+    "sourceHash": "c70336d7d67b2248"
+  },
+  "customModels.jobDetail.breadcrumbDocuments": {
+    "message": "Documents",
+    "sourceHash": "b4e929d8bcfe0418"
+  },
+  "customModels.jobDetail.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "customModels.jobDetail.completed": {
+    "message": "Terminé",
+    "sourceHash": "22a970d2e5b1cc23"
+  },
+  "customModels.jobDetail.configCreatedContent": {
+    "message": "Le profil de configuration <strong>{versionName}</strong> a été créé avec l’ARN du déploiement du modèle personnalisé. Vous pouvez le consulter et le modifier dans la page <link>Configuration</link>.",
+    "sourceHash": "541d3bef327d8900"
+  },
+  "customModels.jobDetail.configCreatedHeader": {
+    "message": "Profil de configuration créé",
+    "sourceHash": "ccce50a5df10e5d3"
+  },
+  "customModels.jobDetail.createConfigProfile": {
+    "message": "Créer un profil de configuration",
+    "sourceHash": "979fc7e09d7403b7"
+  },
+  "customModels.jobDetail.created": {
+    "message": "Créé",
+    "sourceHash": "d70b9e24bca26b40"
+  },
+  "customModels.jobDetail.customModelArn": {
+    "message": "ARN du modèle personnalisé",
+    "sourceHash": "21377966817fb779"
+  },
+  "customModels.jobDetail.customModelHeader": {
+    "message": "Modèle personnalisé",
+    "sourceHash": "8b46938101ad3634"
+  },
+  "customModels.jobDetail.customModelName": {
+    "message": "Nom du modèle personnalisé",
+    "sourceHash": "9dfe9d83888d5737"
+  },
+  "customModels.jobDetail.dataConfigHeader": {
+    "message": "Configuration des données",
+    "sourceHash": "c3bdd0d0f73fecdb"
+  },
+  "customModels.jobDetail.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "customModels.jobDetail.deleteConfirm": {
+    "message": "Voulez-vous vraiment supprimer le travail de réglage précis « {jobName} »?",
+    "sourceHash": "a4126bcc485403ff"
+  },
+  "customModels.jobDetail.deleteFailed": {
+    "message": "Échec de la suppression du travail de réglage précis.",
+    "sourceHash": "13f28c089da8f030"
+  },
+  "customModels.jobDetail.deleteTitle": {
+    "message": "Supprimer le travail de réglage précis",
+    "sourceHash": "481cc435f7c0e67b"
+  },
+  "customModels.jobDetail.deleteWarning": {
+    "message": "Cette action est irréversible. Tous les déploiements de modèle personnalisé associés seront également supprimés. Les travaux de réglage précis peuvent durer des heures et entraîner des coûts : veuillez confirmer que cette action est intentionnelle.",
+    "sourceHash": "08346922e282adfa"
+  },
+  "customModels.jobDetail.deployed": {
+    "message": "Déployé",
+    "sourceHash": "a5dc3fe9452f54e9"
+  },
+  "customModels.jobDetail.deploying": {
+    "message": "Déploiement en cours",
+    "sourceHash": "4338bdb0808bff1b"
+  },
+  "customModels.jobDetail.deploymentArn": {
+    "message": "ARN du déploiement du modèle personnalisé",
+    "sourceHash": "c8bb28d528a8cdf0"
+  },
+  "customModels.jobDetail.deploymentHeader": {
+    "message": "Déploiement à la demande",
+    "sourceHash": "bf340ee95494bf17"
+  },
+  "customModels.jobDetail.deploymentName": {
+    "message": "Nom du déploiement",
+    "sourceHash": "d88868890471c6cc"
+  },
+  "customModels.jobDetail.deploymentStatus": {
+    "message": "Statut du déploiement",
+    "sourceHash": "3eccf788f6a18ab0"
+  },
+  "customModels.jobDetail.deploymentType": {
+    "message": "Type de déploiement",
+    "sourceHash": "b4b5d250c00617a3"
+  },
+  "customModels.jobDetail.deploymentTypeValue": {
+    "message": "À la demande (paiement par jeton)",
+    "sourceHash": "fe206506bfde692f"
+  },
+  "customModels.jobDetail.errorHeader": {
+    "message": "Erreur",
+    "sourceHash": "54a0e8c17ebb21a1"
+  },
+  "customModels.jobDetail.fetchFailed": {
+    "message": "Impossible de récupérer les détails du travail de réglage précis.",
+    "sourceHash": "f2557463880a7b3c"
+  },
+  "customModels.jobDetail.hyperparametersHeader": {
+    "message": "Hyperparamètres",
+    "sourceHash": "b2467b4a23fcd637"
+  },
+  "customModels.jobDetail.inProgressBody": {
+    "message": "Ce travail de réglage précis est en cours d’exécution. La page s’actualisera automatiquement toutes les 30 secondes.",
+    "sourceHash": "6d7a31b74e8d76f7"
+  },
+  "customModels.jobDetail.inProgressHeader": {
+    "message": "Travail en cours",
+    "sourceHash": "1595511a72e87196"
+  },
+  "customModels.jobDetail.jobDeletedContent": {
+    "message": "Le travail de réglage précis a été supprimé.",
+    "sourceHash": "28a626503b8b03a2"
+  },
+  "customModels.jobDetail.jobDeletedHeader": {
+    "message": "Travail supprimé",
+    "sourceHash": "57a9f67cefc17c74"
+  },
+  "customModels.jobDetail.jobDetailsHeader": {
+    "message": "Détails du travail",
+    "sourceHash": "6cfe85387b7f4760"
+  },
+  "customModels.jobDetail.jobFailedHeader": {
+    "message": "Échec du travail",
+    "sourceHash": "f753f6d3b3fca522"
+  },
+  "customModels.jobDetail.jobId": {
+    "message": "Identifiant du travail",
+    "sourceHash": "2a5f7c3247c05462"
+  },
+  "customModels.jobDetail.jobName": {
+    "message": "Nom du travail",
+    "sourceHash": "325711f0f313b5cb"
+  },
+  "customModels.jobDetail.jobNotFound": {
+    "message": "Travail de réglage précis introuvable.",
+    "sourceHash": "fa074ecf4ad28c31"
+  },
+  "customModels.jobDetail.lastUpdated": {
+    "message": "Dernière mise à jour",
+    "sourceHash": "048c7f2ef9aa1049"
+  },
+  "customModels.jobDetail.loading": {
+    "message": "Chargement des détails du travail de réglage précis…",
+    "sourceHash": "5b20858827aa3980"
+  },
+  "customModels.jobDetail.noHyperparameters": {
+    "message": "Aucun hyperparamètre configuré.",
+    "sourceHash": "dbdb34c72288073c"
+  },
+  "customModels.jobDetail.notFoundBody": {
+    "message": "Le travail de réglage précis portant l’identifiant « {jobId} » est introuvable. Il a peut-être été supprimé, ou l’identifiant est incorrect.",
+    "sourceHash": "86969b87f2ec3b76"
+  },
+  "customModels.jobDetail.notFoundTitle": {
+    "message": "Travail de réglage précis introuvable",
+    "sourceHash": "69d2d8f0a78efcd3"
+  },
+  "customModels.jobDetail.outputDataConfig": {
+    "message": "Configuration des données de sortie",
+    "sourceHash": "e76a44e24bbd7db3"
+  },
+  "customModels.jobDetail.pending": {
+    "message": "En attente",
+    "sourceHash": "331551b0de4157c9"
+  },
+  "customModels.jobDetail.refresh": {
+    "message": "Actualiser",
+    "sourceHash": "0e91610117029a62"
+  },
+  "customModels.jobDetail.status": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "customModels.jobDetail.tabConfiguration": {
+    "message": "Configuration",
+    "sourceHash": "b332c3492d5eb10a"
+  },
+  "customModels.jobDetail.tabOverview": {
+    "message": "Aperçu",
+    "sourceHash": "d4b1ea5708dd5329"
+  },
+  "customModels.jobDetail.trainingData": {
+    "message": "Données d’entraînement",
+    "sourceHash": "66f1168578178de8"
+  },
+  "customModels.jobDetail.trainingDataConfig": {
+    "message": "Configuration des données d’entraînement",
+    "sourceHash": "7a882b0558ef506e"
+  },
+  "customModels.jobDetail.usingModel": {
+    "message": "<strong>Utilisation de ce modèle :</strong> Vous pouvez appeler ce modèle personnalisé à l’aide de l’ARN de déploiement ci-dessus avec l’API Bedrock InvokeModel. Le modèle est facturé à la demande (paiement par jeton), sans frais horaires.",
+    "sourceHash": "8d7659e9e1ebc03c"
+  },
+  "customModels.jobDetail.validationDataConfig": {
+    "message": "Configuration des données de validation",
+    "sourceHash": "472036ec995ffb2a"
+  },
+  "customModels.jobToolsPanel.detail1": {
+    "message": "Afficher le statut, la progression et la configuration du travail d’entraînement",
+    "sourceHash": "5f480edf58a65c7c"
+  },
+  "customModels.jobToolsPanel.detail2": {
+    "message": "Surveiller les mesures d’entraînement, comme la perte et l’exactitude",
+    "sourceHash": "fb16c9aee59b9ce0"
+  },
+  "customModels.jobToolsPanel.detail3": {
+    "message": "Examiner les détails des données d’entraînement et les hyperparamètres utilisés",
+    "sourceHash": "051c1297a16f1db6"
+  },
+  "customModels.jobToolsPanel.detail4": {
+    "message": "Accéder à la sortie du modèle ayant fait l’objet d’un réglage précis en vue du déploiement",
+    "sourceHash": "dce708e8148c1358"
+  },
+  "customModels.jobToolsPanel.detailsTitle": {
+    "message": "Détails",
+    "sourceHash": "45989de49fb7f66d"
+  },
+  "customModels.jobToolsPanel.docsCustomModel": {
+    "message": "Réglage précis des modèles personnalisés",
+    "sourceHash": "3887122a4cbd020a"
+  },
+  "customModels.jobToolsPanel.intro": {
+    "message": "Affichez des informations détaillées sur un travail de réglage précis donné.",
+    "sourceHash": "3e897beea651af4c"
+  },
+  "customModels.jobToolsPanel.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "customModels.jobToolsPanel.title": {
+    "message": "Détails du travail de réglage précis",
+    "sourceHash": "d4e87b56647ca744"
+  },
+  "customModels.layout.baseModelDescription": {
+    "message": "Le modèle Amazon Nova auquel appliquer le réglage précis",
+    "sourceHash": "19b5136e58571a02"
+  },
+  "customModels.layout.baseModelLabel": {
+    "message": "Modèle de base",
+    "sourceHash": "521efb1d2fcf8c07"
+  },
+  "customModels.layout.baseModelLiteDescription": {
+    "message": "Équilibre entre performance et coût",
+    "sourceHash": "7a80868e70544bcd"
+  },
+  "customModels.layout.baseModelPlaceholder": {
+    "message": "Sélectionnez un modèle de base",
+    "sourceHash": "5d2b252bb3733175"
+  },
+  "customModels.layout.baseModelProDescription": {
+    "message": "Modèle haute performance pour les tâches complexes",
+    "sourceHash": "6ff85af972f04eb6"
+  },
+  "customModels.layout.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "customModels.layout.colActions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "customModels.layout.colBaseModel": {
+    "message": "Modèle de base",
+    "sourceHash": "521efb1d2fcf8c07"
+  },
+  "customModels.layout.colCreated": {
+    "message": "Créé le",
+    "sourceHash": "d70b9e24bca26b40"
+  },
+  "customModels.layout.colDeployment": {
+    "message": "Déploiement à la demande",
+    "sourceHash": "bf340ee95494bf17"
+  },
+  "customModels.layout.colJobName": {
+    "message": "Nom du travail",
+    "sourceHash": "325711f0f313b5cb"
+  },
+  "customModels.layout.colStatus": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "customModels.layout.colTrainingData": {
+    "message": "Données d’entraînement",
+    "sourceHash": "66f1168578178de8"
+  },
+  "customModels.layout.createJob": {
+    "message": "Créer un travail de réglage précis",
+    "sourceHash": "1e54e4396440ce9f"
+  },
+  "customModels.layout.createJobFailed": {
+    "message": "Échec de la création du travail de réglage précis. Veuillez réessayer.",
+    "sourceHash": "fa3f6dcd95208182"
+  },
+  "customModels.layout.createJobSubmit": {
+    "message": "Créer le travail",
+    "sourceHash": "5963ef53ef4099ec"
+  },
+  "customModels.layout.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "customModels.layout.deleteConfirm": {
+    "message": "Voulez-vous vraiment supprimer {count, plural, one {le travail de réglage précis « {jobName} »} other {# travaux de réglage précis}}?",
+    "sourceHash": "b0bdee41bc352740"
+  },
+  "customModels.layout.deleteJobAria": {
+    "message": "Supprimer le travail",
+    "sourceHash": "be79dd9bbdf5ebc2"
+  },
+  "customModels.layout.deleteJobFailed": {
+    "message": "Échec de la suppression du travail de réglage précis.",
+    "sourceHash": "13f28c089da8f030"
+  },
+  "customModels.layout.deleteSelected": {
+    "message": "Supprimer la sélection",
+    "sourceHash": "6662750e03313bdd"
+  },
+  "customModels.layout.deleteTitle": {
+    "message": "{count, plural, one {Supprimer le travail de réglage précis} other {Supprimer les travaux de réglage précis}}",
+    "sourceHash": "11d31587d80ceb03"
+  },
+  "customModels.layout.deleteWarning": {
+    "message": "Cette action est irréversible. Les déploiements de modèles personnalisés associés seront également supprimés. Les travaux de réglage précis peuvent durer des heures et entraîner des coûts : veuillez confirmer que cette action est intentionnelle.",
+    "sourceHash": "08346922e282adfa"
+  },
+  "customModels.layout.deployed": {
+    "message": "Déployé",
+    "sourceHash": "a5dc3fe9452f54e9"
+  },
+  "customModels.layout.deploying": {
+    "message": "Déploiement…",
+    "sourceHash": "80113aa5faa090ce"
+  },
+  "customModels.layout.emptyBody": {
+    "message": "Créez un travail de réglage précis pour commencer à utiliser les modèles personnalisés.",
+    "sourceHash": "b4664cea3b7b0b98"
+  },
+  "customModels.layout.emptyTitle": {
+    "message": "Aucun travail de réglage précis",
+    "sourceHash": "e91f19a2bdd6f53f"
+  },
+  "customModels.layout.errorHeader": {
+    "message": "Erreur",
+    "sourceHash": "54a0e8c17ebb21a1"
+  },
+  "customModels.layout.fetchJobsFailed": {
+    "message": "Impossible de récupérer les travaux de réglage précis. Veuillez réessayer.",
+    "sourceHash": "8495efee35831888"
+  },
+  "customModels.layout.fetchTestSetsFailed": {
+    "message": "Impossible de récupérer les jeux de tests.",
+    "sourceHash": "5fbe24e8d5dacb73"
+  },
+  "customModels.layout.fillRequiredFields": {
+    "message": "Veuillez remplir tous les champs obligatoires.",
+    "sourceHash": "d1641a4df419e4ac"
+  },
+  "customModels.layout.infoAlert": {
+    "message": "<strong>Réglage précis de modèles personnalisés :</strong> Créez des versions des modèles Amazon Nova ayant fait l’objet d’un réglage précis à partir de vos données d’extraction de documents validées dans le Studio de test. Ces modèles peuvent améliorer la précision de l’extraction pour vos types de documents. Une fois l’entraînement terminé, le modèle personnalisé est automatiquement déployé et disponible pour l’inférence à la demande (facturation au jeton).",
+    "sourceHash": "31361b9b3911492a"
+  },
+  "customModels.layout.jobCreatedContent": {
+    "message": "Le travail de réglage précis « {jobName} » a été créé.",
+    "sourceHash": "83635f1e1b4fdc70"
+  },
+  "customModels.layout.jobCreatedHeader": {
+    "message": "Travail créé",
+    "sourceHash": "eb905bd3f2d12ad2"
+  },
+  "customModels.layout.jobDeletedContent": {
+    "message": "Le travail de réglage précis a été supprimé.",
+    "sourceHash": "28a626503b8b03a2"
+  },
+  "customModels.layout.jobDeletedHeader": {
+    "message": "Travail supprimé",
+    "sourceHash": "57a9f67cefc17c74"
+  },
+  "customModels.layout.jobNameDescription": {
+    "message": "Un nom unique pour ce travail de réglage précis",
+    "sourceHash": "e1ceef2273a97244"
+  },
+  "customModels.layout.jobNameLabel": {
+    "message": "Nom du travail",
+    "sourceHash": "325711f0f313b5cb"
+  },
+  "customModels.layout.jobNamePlaceholder": {
+    "message": "p. ex., invoice-extraction-v1",
+    "sourceHash": "7049c78b1c37d813"
+  },
+  "customModels.layout.learnMore": {
+    "message": "En savoir plus sur le réglage précis des modèles personnalisés",
+    "sourceHash": "d069565243beb26f"
+  },
+  "customModels.layout.loadingJobs": {
+    "message": "Chargement des travaux de réglage précis…",
+    "sourceHash": "f438fc09549109f6"
+  },
+  "customModels.layout.pageDescription": {
+    "message": "Effectuez le réglage précis des modèles Amazon Nova à l’aide des données de documents validées dans le Studio de test",
+    "sourceHash": "a02a189a762c4a5f"
+  },
+  "customModels.layout.partialListContent": {
+    "message": "{count, plural, one {Affichage de # travail de réglage précis. Il y en a plus que cette page ne peut en charger.} other {Affichage des # premiers travaux de réglage précis. Il y en a plus que cette page ne peut en charger.}}",
+    "sourceHash": "e54495165a297c53"
+  },
+  "customModels.layout.partialListHeader": {
+    "message": "Liste partielle",
+    "sourceHash": "86b998d17a97991a"
+  },
+  "customModels.layout.pending": {
+    "message": "En attente",
+    "sourceHash": "331551b0de4157c9"
+  },
+  "customModels.layout.previewBadge": {
+    "message": "Aperçu",
+    "sourceHash": "324b134f57c70c72"
+  },
+  "customModels.layout.refresh": {
+    "message": "Actualiser",
+    "sourceHash": "0e91610117029a62"
+  },
+  "customModels.layout.requirement1": {
+    "message": "Minimum de 100 documents validés recommandé",
+    "sourceHash": "8d951a526b595e6b"
+  },
+  "customModels.layout.requirement2": {
+    "message": "Les documents doivent avoir des résultats d’extraction révisés par une personne",
+    "sourceHash": "83542a053544ff28"
+  },
+  "customModels.layout.requirement3": {
+    "message": "L’entraînement prend généralement de 2 à 4 heures selon la taille des données",
+    "sourceHash": "adb2f6deb348a6b4"
+  },
+  "customModels.layout.requirement4": {
+    "message": "Une fois l’entraînement terminé, le modèle est disponible pour l’inférence à la demande",
+    "sourceHash": "1b649ac93c11f213"
+  },
+  "customModels.layout.requirementsTitle": {
+    "message": "Exigences relatives aux données d’entraînement :",
+    "sourceHash": "d521bc6157af7452"
+  },
+  "customModels.layout.tableHeader": {
+    "message": "Travaux de réglage précis",
+    "sourceHash": "fd51fb9b1d8b5ac6"
+  },
+  "customModels.layout.testSetDescription": {
+    "message": "Sélectionnez un jeu de tests dont les résultats d’extraction sont validés à utiliser comme données d’entraînement",
+    "sourceHash": "aa0e8065556a2350"
+  },
+  "customModels.layout.testSetLabel": {
+    "message": "Données d’entraînement (jeu de tests)",
+    "sourceHash": "323b39497c532e35"
+  },
+  "customModels.layout.testSetOptionDescription": {
+    "message": "{count, plural, one {# document} other {# documents}}",
+    "sourceHash": "7c870eab9eb7312f"
+  },
+  "customModels.layout.testSetPlaceholder": {
+    "message": "Sélectionnez un jeu de tests",
+    "sourceHash": "432f093a5d81e9a4"
+  },
+  "customModels.layout.testSetsEmpty": {
+    "message": "Aucun jeu de tests disponible",
+    "sourceHash": "a00198c3da129fa9"
+  },
+  "customModels.layout.testSetsLoading": {
+    "message": "Chargement des jeux de tests…",
+    "sourceHash": "9fbdb53388e49b7f"
+  },
+  "customModels.layout.title": {
+    "message": "Modèles personnalisés",
+    "sourceHash": "c70336d7d67b2248"
+  },
+  "customModels.layout.validationErrorHeader": {
+    "message": "Erreur de validation",
+    "sourceHash": "142762b3bdf82534"
+  },
+  "customModels.status.cancelled": {
+    "message": "ANNULÉ",
+    "sourceHash": "8ab6812a66e4ac55"
+  },
+  "customModels.status.completed": {
+    "message": "TERMINÉ",
+    "sourceHash": "c48179f5246e3cc7"
+  },
+  "customModels.status.creating": {
+    "message": "CRÉATION",
+    "sourceHash": "01009386b26c841b"
+  },
+  "customModels.status.deployed": {
+    "message": "DÉPLOYÉ",
+    "sourceHash": "521f7b77f7b3db46"
+  },
+  "customModels.status.deploying": {
+    "message": "DÉPLOIEMENT",
+    "sourceHash": "c032fa9c6d1af532"
+  },
+  "customModels.status.error": {
+    "message": "ERREUR",
+    "sourceHash": "d98ee0e5f9399db9"
+  },
+  "customModels.status.failed": {
+    "message": "ÉCHEC",
+    "sourceHash": "02bd349299173f7f"
+  },
+  "customModels.status.generatingData": {
+    "message": "GÉNÉRATION DES DONNÉES",
+    "sourceHash": "e25a79b50af010af"
+  },
+  "customModels.status.inProgress": {
+    "message": "EN COURS",
+    "sourceHash": "f66dc71453eb2be6"
+  },
+  "customModels.status.inService": {
+    "message": "EN SERVICE",
+    "sourceHash": "8d7d52890ed67ca0"
+  },
+  "customModels.status.stopped": {
+    "message": "ARRÊTÉ",
+    "sourceHash": "133c49456b650910"
+  },
+  "customModels.status.training": {
+    "message": "ENTRAÎNEMENT",
+    "sourceHash": "25806b3b4fcf4b16"
+  },
+  "customModels.status.validating": {
+    "message": "VALIDATION",
+    "sourceHash": "eb0027f902ec7548"
+  },
+  "customModels.toolsPanel.docsCustomModel": {
+    "message": "Réglage précis des modèles personnalisés",
+    "sourceHash": "3887122a4cbd020a"
+  },
+  "customModels.toolsPanel.docsNova": {
+    "message": "Réglage précis de Nova",
+    "sourceHash": "cc26af3d81378b0d"
+  },
+  "customModels.toolsPanel.feature1": {
+    "message": "Lancez des travaux de réglage précis en utilisant les résultats de votre traitement de documents comme données d’entraînement",
+    "sourceHash": "72830e81d256c62b"
+  },
+  "customModels.toolsPanel.feature2": {
+    "message": "Suivez la progression, le statut et les mesures des travaux d’entraînement",
+    "sourceHash": "f88327de1f740b3d"
+  },
+  "customModels.toolsPanel.feature3": {
+    "message": "Comparez la performance du modèle avant et après le réglage précis",
+    "sourceHash": "0b230c5f1bbf8175"
+  },
+  "customModels.toolsPanel.feature4": {
+    "message": "Gérez les déploiements et les versions des modèles ayant fait l’objet d’un réglage précis",
+    "sourceHash": "2a6ce814cd105de9"
+  },
+  "customModels.toolsPanel.feature5": {
+    "message": "Prend en charge le réglage précis d’Amazon Nova et d’autres modèles Bedrock",
+    "sourceHash": "61073d44a36cd7b7"
+  },
+  "customModels.toolsPanel.featuresTitle": {
+    "message": "Fonctionnalités",
+    "sourceHash": "5697d03daef4de9c"
+  },
+  "customModels.toolsPanel.intro": {
+    "message": "Effectuez le réglage précis de modèles personnalisés pour améliorer l’exactitude du traitement de documents pour vos types de documents particuliers.",
+    "sourceHash": "bc68d2558268cbb1"
+  },
+  "customModels.toolsPanel.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "customModels.toolsPanel.title": {
+    "message": "Modèles personnalisés",
+    "sourceHash": "c70336d7d67b2248"
   },
   "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
     "message": "Dans le compartiment de découverte, seuls vos propres téléversements peuvent être lus : utilisez un dossier sous {folder}.",
@@ -16771,6 +18143,354 @@
     "message": "Oui",
     "sourceHash": "85a39ab345d672ff"
   },
+  "modelConfigLimits.hook.loadFailed": {
+    "message": "Échec du chargement des limites de configuration du modèle : {error}",
+    "sourceHash": "e9037f66c92388ae"
+  },
+  "modelConfigLimits.hook.loadFallback": {
+    "message": "Échec du chargement des limites de configuration du modèle",
+    "sourceHash": "c3f1badb0dc4414f"
+  },
+  "modelConfigLimits.hook.parseFailed": {
+    "message": "Échec de l’analyse des limites de configuration du modèle dans la réponse du serveur",
+    "sourceHash": "64e5c59914c4a502"
+  },
+  "modelConfigLimits.hook.restoreFailed": {
+    "message": "Échec de la restauration des limites de configuration du modèle par défaut : {error}",
+    "sourceHash": "7b58c9fdbed51884"
+  },
+  "modelConfigLimits.hook.restoreFallback": {
+    "message": "Échec de la restauration des limites de configuration du modèle par défaut",
+    "sourceHash": "8c7cce1382108907"
+  },
+  "modelConfigLimits.hook.updateFailed": {
+    "message": "Échec de la mise à jour des limites de configuration du modèle : {error}",
+    "sourceHash": "e13b321886e5fb52"
+  },
+  "modelConfigLimits.hook.updateFallback": {
+    "message": "Échec de la mise à jour des limites de configuration du modèle",
+    "sourceHash": "82e971b0b78563ae"
+  },
+  "modelConfigLimits.layout.add": {
+    "message": "Ajouter",
+    "sourceHash": "9fd728c66c9a256b"
+  },
+  "modelConfigLimits.layout.addModalHeader": {
+    "message": "Ajouter un motif de modèle",
+    "sourceHash": "c4e301a504fc16eb"
+  },
+  "modelConfigLimits.layout.addPattern": {
+    "message": "Ajouter un motif",
+    "sourceHash": "9f0b9ae72e46227b"
+  },
+  "modelConfigLimits.layout.ariaDescription": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "modelConfigLimits.layout.ariaMaxInput": {
+    "message": "Nombre maximal de jetons en entrée",
+    "sourceHash": "f35ddc1162fd15d3"
+  },
+  "modelConfigLimits.layout.ariaMaxOutput": {
+    "message": "Nombre maximal de jetons en sortie",
+    "sourceHash": "397dda0799ba9f31"
+  },
+  "modelConfigLimits.layout.ariaPattern": {
+    "message": "Motif d’identifiant du modèle",
+    "sourceHash": "39880263b5802611"
+  },
+  "modelConfigLimits.layout.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "modelConfigLimits.layout.cannotSaveEmptyPattern": {
+    "message": "Impossible d’enregistrer : l’entrée {entry} a un motif vide",
+    "sourceHash": "df0e538795f8a59c"
+  },
+  "modelConfigLimits.layout.cannotSaveMaxInput": {
+    "message": "Impossible d’enregistrer : l’entrée {entry} (« {pattern} ») a une valeur max_input_tokens non valide",
+    "sourceHash": "a8b9d5a27bf3f9c6"
+  },
+  "modelConfigLimits.layout.cannotSaveMaxOutput": {
+    "message": "Impossible d’enregistrer : l’entrée {entry} (« {pattern} ») exige un entier positif pour max_output_tokens",
+    "sourceHash": "37f10270af375b9e"
+  },
+  "modelConfigLimits.layout.cannotSaveNoList": {
+    "message": "Impossible d’enregistrer : une liste « model_limits » de premier niveau est attendue",
+    "sourceHash": "df16c287c6e86191"
+  },
+  "modelConfigLimits.layout.cannotSaveValidation": {
+    "message": "Impossible d’enregistrer : les limites du modèle contiennent des erreurs de validation",
+    "sourceHash": "0bdf5c02efbf2d5a"
+  },
+  "modelConfigLimits.layout.colActions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "modelConfigLimits.layout.colDescription": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "modelConfigLimits.layout.colMaxInput": {
+    "message": "Jetons d’entrée max.",
+    "sourceHash": "68b09eaf97053df4"
+  },
+  "modelConfigLimits.layout.colMaxOutput": {
+    "message": "Jetons de sortie max.",
+    "sourceHash": "e9d8976be66033c9"
+  },
+  "modelConfigLimits.layout.colPattern": {
+    "message": "Motif d’identifiant du modèle (regex)",
+    "sourceHash": "47aedb72b2208f0f"
+  },
+  "modelConfigLimits.layout.deleteEntry": {
+    "message": "Supprimer l’entrée",
+    "sourceHash": "d2968b26e98552c9"
+  },
+  "modelConfigLimits.layout.descriptionLabel": {
+    "message": "Description (facultatif)",
+    "sourceHash": "f6cbe2f0c1f8a38b"
+  },
+  "modelConfigLimits.layout.errorDetail": {
+    "message": "Erreur : {error}",
+    "sourceHash": "51ac2e272de0cdc5"
+  },
+  "modelConfigLimits.layout.export": {
+    "message": "Exporter",
+    "sourceHash": "3664895579f0a7e6"
+  },
+  "modelConfigLimits.layout.exportConfirm": {
+    "message": "Exporter",
+    "sourceHash": "3664895579f0a7e6"
+  },
+  "modelConfigLimits.layout.exportFailed": {
+    "message": "Échec de l’exportation : {error}",
+    "sourceHash": "a6d7ef525134fec0"
+  },
+  "modelConfigLimits.layout.exportModalHeader": {
+    "message": "Exporter les limites du modèle",
+    "sourceHash": "cb77e898d768c825"
+  },
+  "modelConfigLimits.layout.fileFormat": {
+    "message": "Format de fichier",
+    "sourceHash": "d63b2b691e7e7479"
+  },
+  "modelConfigLimits.layout.fileName": {
+    "message": "Nom du fichier",
+    "sourceHash": "3efed3de9d4b5170"
+  },
+  "modelConfigLimits.layout.headingAdmin": {
+    "message": "Configuration des limites du modèle",
+    "sourceHash": "146ccb7a9e63c175"
+  },
+  "modelConfigLimits.layout.headingViewer": {
+    "message": "Afficher les limites du modèle",
+    "sourceHash": "a7373a86dbc494fe"
+  },
+  "modelConfigLimits.layout.import": {
+    "message": "Importer",
+    "sourceHash": "2cff9baabf56ca00"
+  },
+  "modelConfigLimits.layout.importErrorHeader": {
+    "message": "Erreur d’importation",
+    "sourceHash": "3b2e998a46220a57"
+  },
+  "modelConfigLimits.layout.importFailed": {
+    "message": "Échec de l’importation : {error}",
+    "sourceHash": "6133684153fb74ef"
+  },
+  "modelConfigLimits.layout.invalidFileFormat": {
+    "message": "Format de fichier non valide : une liste « model_limits » de premier niveau est attendue",
+    "sourceHash": "8329154b5c171527"
+  },
+  "modelConfigLimits.layout.invalidJson": {
+    "message": "JSON non valide : {error}",
+    "sourceHash": "0d2b45241c24aa5f"
+  },
+  "modelConfigLimits.layout.invalidYaml": {
+    "message": "YAML non valide : {error}",
+    "sourceHash": "9755c94379403b5b"
+  },
+  "modelConfigLimits.layout.loadErrorHeader": {
+    "message": "Erreur lors du chargement des limites du modèle",
+    "sourceHash": "0eee028a2be93d8f"
+  },
+  "modelConfigLimits.layout.loading": {
+    "message": "Chargement des limites du modèle…",
+    "sourceHash": "82e2f1750cd2fef5"
+  },
+  "modelConfigLimits.layout.matchedHeader": {
+    "message": "Entrée correspondante nº {entry}",
+    "sourceHash": "78713a9282f88c7a"
+  },
+  "modelConfigLimits.layout.matchedMaxInput": {
+    "message": "Jetons d’entrée max. : <strong>{value}</strong>",
+    "sourceHash": "e7f4c7a6710a9f49"
+  },
+  "modelConfigLimits.layout.matchedMaxOutput": {
+    "message": "Jetons de sortie max. : <strong>{value}</strong>",
+    "sourceHash": "6ad851658fb30f0a"
+  },
+  "modelConfigLimits.layout.matchedPattern": {
+    "message": "Motif : <code>{pattern}</code>",
+    "sourceHash": "d5b90590ff3bbbb3"
+  },
+  "modelConfigLimits.layout.maxInputDescription": {
+    "message": "Fenêtre de contexte d’entrée maximale, à titre indicatif",
+    "sourceHash": "1cf066d5df517205"
+  },
+  "modelConfigLimits.layout.maxInputLabel": {
+    "message": "Jetons d’entrée max. (facultatif)",
+    "sourceHash": "f54fc4c7d07c4751"
+  },
+  "modelConfigLimits.layout.maxOutputDescription": {
+    "message": "Nombre maximal de jetons de sortie pris en charge par le modèle",
+    "sourceHash": "87c40b4bcf99ec58"
+  },
+  "modelConfigLimits.layout.maxOutputLabel": {
+    "message": "Jetons de sortie max.",
+    "sourceHash": "397dda0799ba9f31"
+  },
+  "modelConfigLimits.layout.moveDown": {
+    "message": "Descendre",
+    "sourceHash": "40bb50da160cdc21"
+  },
+  "modelConfigLimits.layout.moveUp": {
+    "message": "Monter",
+    "sourceHash": "c66feb5eb8f217c7"
+  },
+  "modelConfigLimits.layout.noLimitsBody": {
+    "message": "Aucune entrée de limite du modèle n’a été chargée. Cliquez sur « Ajouter un motif » pour ajouter des entrées manuellement.",
+    "sourceHash": "9e4d9feb31b9dd39"
+  },
+  "modelConfigLimits.layout.noLimitsHeader": {
+    "message": "Aucune limite du modèle configurée",
+    "sourceHash": "5d1073753a1b95b1"
+  },
+  "modelConfigLimits.layout.noMatchBody": {
+    "message": "Aucune entrée ne correspond à cet identifiant du modèle. À l’exécution, le client Bedrock omet le plafond explicite de jetons maximum et s’appuie sur la valeur par défaut du modèle (correction automatique si la requête dépasse la limite réelle).",
+    "sourceHash": "d7b50cccea2d917d"
+  },
+  "modelConfigLimits.layout.noMatchHeader": {
+    "message": "Aucun motif correspondant",
+    "sourceHash": "a291060bec61f4c0"
+  },
+  "modelConfigLimits.layout.pageDescription": {
+    "message": "Configurez les limites de jetons par modèle utilisées lors de l’appel des modèles Bedrock. Les entrées sont comparées à l’identifiant du modèle <strong>dans l’ordre — le premier motif correspondant l’emporte</strong>; placez donc les motifs plus précis au-dessus des motifs plus généraux. Les modifications s’appliquent aux processus en cours d’exécution en une minute environ.",
+    "sourceHash": "8ae7c17cffbe563b"
+  },
+  "modelConfigLimits.layout.patternDescription": {
+    "message": "Expression régulière, insensible à la casse, comparée à l’identifiant du modèle Bedrock (p. ex. « claude-sonnet-4-5 », « nova-pro »). La nouvelle entrée est ajoutée en haut de la liste — le premier motif correspondant l’emporte.",
+    "sourceHash": "99b90f71a950c78b"
+  },
+  "modelConfigLimits.layout.patternLabel": {
+    "message": "Motif d’identifiant du modèle (regex)",
+    "sourceHash": "a7bb16de92e3aedb"
+  },
+  "modelConfigLimits.layout.restoreAll": {
+    "message": "Restaurer les valeurs par défaut (tout)",
+    "sourceHash": "49e35f73b3f4a12e"
+  },
+  "modelConfigLimits.layout.restoreBody": {
+    "message": "Voulez-vous vraiment restaurer toutes les limites du modèle à leurs paramètres par défaut? Toutes les modifications personnalisées des limites du modèle seront perdues.",
+    "sourceHash": "eabb2fa36875d375"
+  },
+  "modelConfigLimits.layout.restoreConfirm": {
+    "message": "Restaurer les valeurs par défaut",
+    "sourceHash": "33a3925b62344e57"
+  },
+  "modelConfigLimits.layout.restoreFailed": {
+    "message": "Échec de la restauration des limites du modèle par défaut. Veuillez réessayer.",
+    "sourceHash": "2d551d99e86ae554"
+  },
+  "modelConfigLimits.layout.restoreModalHeader": {
+    "message": "Restaurer les limites du modèle par défaut",
+    "sourceHash": "01d6c5b395254f69"
+  },
+  "modelConfigLimits.layout.retry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "modelConfigLimits.layout.save": {
+    "message": "Enregistrer les modifications",
+    "sourceHash": "dd0ae7a5cbcf2339"
+  },
+  "modelConfigLimits.layout.saveErrorHeader": {
+    "message": "Erreur lors de l’enregistrement des limites du modèle",
+    "sourceHash": "d291956aaa1cc42f"
+  },
+  "modelConfigLimits.layout.saveFailed": {
+    "message": "Échec de l’enregistrement des limites du modèle. Veuillez réessayer.",
+    "sourceHash": "f680761dae5d1116"
+  },
+  "modelConfigLimits.layout.savedBody": {
+    "message": "Vos modifications des limites du modèle ont été enregistrées. Les processus en cours d’exécution appliquent la modification en une minute environ.",
+    "sourceHash": "cb131cae1637e833"
+  },
+  "modelConfigLimits.layout.savedHeader": {
+    "message": "Limites du modèle enregistrées",
+    "sourceHash": "5a04a861b2600e1f"
+  },
+  "modelConfigLimits.layout.skippedInvalid": {
+    "message": "{count, plural, one {# entrée ignorée en raison d’une expression régulière non valide (lignes {rows}) — corrigez-la avant d’enregistrer.} other {# entrées ignorées en raison d’une expression régulière non valide (lignes {rows}) — corrigez-les avant d’enregistrer.}}",
+    "sourceHash": "fa7aa5450deed781"
+  },
+  "modelConfigLimits.layout.syncingBody": {
+    "message": "Actualisation des données à partir du serveur",
+    "sourceHash": "56c57d3bb5e2cb39"
+  },
+  "modelConfigLimits.layout.syncingHeader": {
+    "message": "Synchronisation des limites du modèle…",
+    "sourceHash": "8fd9ef6a9c22bc01"
+  },
+  "modelConfigLimits.layout.testAriaLabel": {
+    "message": "Identifiant du modèle à tester",
+    "sourceHash": "8d0598a07c314bf9"
+  },
+  "modelConfigLimits.layout.testDescription": {
+    "message": "Vérifiez à quelle entrée de limite correspond un identifiant de modèle Bedrock, selon la même logique de première correspondance que l’environnement d’exécution. Reflète la liste actuelle (non enregistrée).",
+    "sourceHash": "58cc9f2d9308482b"
+  },
+  "modelConfigLimits.layout.testEmpty": {
+    "message": "Aucun modèle correspondant dans la liste de tarification — saisissez n’importe quel identifiant de modèle pour le tester",
+    "sourceHash": "fe53512a5084cc66"
+  },
+  "modelConfigLimits.layout.testEnteredText": {
+    "message": "Utiliser : « {value} »",
+    "sourceHash": "a7b166accb2483cd"
+  },
+  "modelConfigLimits.layout.testHeader": {
+    "message": "Tester un identifiant de modèle",
+    "sourceHash": "8e8617e6b9f93281"
+  },
+  "modelConfigLimits.layout.testModelIdDescription": {
+    "message": "Choisissez un modèle connu ou saisissez n’importe quel identifiant de modèle Bedrock (y compris des identifiants futurs ou non répertoriés).",
+    "sourceHash": "0d827d75e13144eb"
+  },
+  "modelConfigLimits.layout.testModelIdLabel": {
+    "message": "Identifiant du modèle",
+    "sourceHash": "089ef2b6dbb34fa9"
+  },
+  "modelConfigLimits.layout.title": {
+    "message": "Limites du modèle",
+    "sourceHash": "19818fa1dd6b0e69"
+  },
+  "modelConfigLimits.layout.unavailableBody": {
+    "message": "Impossible de charger les données des limites du modèle.",
+    "sourceHash": "abc842088a39656b"
+  },
+  "modelConfigLimits.layout.unavailableHeader": {
+    "message": "Limites du modèle non disponibles",
+    "sourceHash": "2a26bac1b6a35ac8"
+  },
+  "modelConfigLimits.layout.validationHeader": {
+    "message": "Erreurs de validation",
+    "sourceHash": "b81f8fe779b2555c"
+  },
+  "modelConfigLimits.layout.yamlConvertFailed": {
+    "message": "# Erreur lors de la conversion en YAML",
+    "sourceHash": "e54300dd566fe097"
+  },
   "navigation.assistants.agentChat": {
     "message": "Clavardage avec l’agent",
     "sourceHash": "f085d2e840edaa34"
@@ -17155,9 +18875,77 @@
     "message": "un téléversement non enregistré",
     "sourceHash": "6833453bf6ee7ca7"
   },
+  "pricing.hook.loadFailed": {
+    "message": "Échec du chargement de la tarification : {error}",
+    "sourceHash": "a00052ef4744ab33"
+  },
+  "pricing.hook.loadFallback": {
+    "message": "Échec du chargement de la tarification",
+    "sourceHash": "0a902e869b497017"
+  },
+  "pricing.hook.parseFailed": {
+    "message": "Échec de l’analyse des données de tarification de la réponse du serveur",
+    "sourceHash": "d594aa41c29500e6"
+  },
+  "pricing.hook.restoreFailed": {
+    "message": "Échec de la restauration de la tarification par défaut : {error}",
+    "sourceHash": "68fe79135e0bc30d"
+  },
+  "pricing.hook.restoreFallback": {
+    "message": "Échec de la restauration de la tarification par défaut",
+    "sourceHash": "5b7a9b209d58b1ba"
+  },
+  "pricing.hook.updateFailed": {
+    "message": "Échec de la mise à jour de la tarification : {error}",
+    "sourceHash": "702ab160f342ac7b"
+  },
+  "pricing.hook.updateFallback": {
+    "message": "Échec de la mise à jour de la tarification",
+    "sourceHash": "1bd39dffec4b41f4"
+  },
+  "pricing.layout.add": {
+    "message": "Ajouter",
+    "sourceHash": "9fd728c66c9a256b"
+  },
+  "pricing.layout.addModalHeader": {
+    "message": "Ajouter la tarification d’un service/API",
+    "sourceHash": "9321e2ce52021b97"
+  },
+  "pricing.layout.addService": {
+    "message": "Ajouter un service/API",
+    "sourceHash": "8c5e9c6bb06b5ea5"
+  },
+  "pricing.layout.addUnit": {
+    "message": "Ajouter une unité",
+    "sourceHash": "bc9e56f0473aafc4"
+  },
+  "pricing.layout.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
   "pricing.layout.cannotSaveInvalidPrices": {
     "message": "Impossible d’enregistrer : {count, plural, one {# prix n’est pas valide} other {# prix ne sont pas valides}}. Corrigez les prix indiqués sous Prix non valides et enregistrez de nouveau.",
     "sourceHash": "c8cbaa7fad7fec30"
+  },
+  "pricing.layout.cannotSaveValidation": {
+    "message": "Impossible d’enregistrer : la tarification contient des erreurs de validation",
+    "sourceHash": "28ab43ece8332cca"
+  },
+  "pricing.layout.colActions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "pricing.layout.colPrice": {
+    "message": "Prix ($ US)",
+    "sourceHash": "944d1ec400cfc159"
+  },
+  "pricing.layout.colService": {
+    "message": "Service / API",
+    "sourceHash": "756b98e617989d03"
+  },
+  "pricing.layout.colUnit": {
+    "message": "Unité",
+    "sourceHash": "4e545960f1bffc13"
   },
   "pricing.layout.defaultUnitsAlwaysApply": {
     "message": "Vos prix enregistrés sont appliqués sur les prix par défaut, donc une unité par défaut ne peut pas être supprimée. Pour qu’une unité par défaut ne coûte rien, fixez son prix à 0. Pour annuler une modification apportée à une unité par défaut, choisissez Restaurer le prix par défaut sur sa ligne.",
@@ -17171,6 +18959,62 @@
     "message": "Supprimer l’unité",
     "sourceHash": "22b219cf282177d3"
   },
+  "pricing.layout.errorDetail": {
+    "message": "Erreur : {error}",
+    "sourceHash": "51ac2e272de0cdc5"
+  },
+  "pricing.layout.export": {
+    "message": "Exporter",
+    "sourceHash": "3664895579f0a7e6"
+  },
+  "pricing.layout.exportConfirm": {
+    "message": "Exporter",
+    "sourceHash": "3664895579f0a7e6"
+  },
+  "pricing.layout.exportFailed": {
+    "message": "Échec de l’exportation : {error}",
+    "sourceHash": "a6d7ef525134fec0"
+  },
+  "pricing.layout.exportModalHeader": {
+    "message": "Exporter la tarification",
+    "sourceHash": "7dfa642c6c301c84"
+  },
+  "pricing.layout.fileFormat": {
+    "message": "Format de fichier",
+    "sourceHash": "d63b2b691e7e7479"
+  },
+  "pricing.layout.fileName": {
+    "message": "Nom du fichier",
+    "sourceHash": "3efed3de9d4b5170"
+  },
+  "pricing.layout.headingAdmin": {
+    "message": "Configuration de la tarification",
+    "sourceHash": "f7e4381ab5f9e024"
+  },
+  "pricing.layout.headingViewer": {
+    "message": "Consulter la tarification",
+    "sourceHash": "c3aeb71e7ca87538"
+  },
+  "pricing.layout.import": {
+    "message": "Importer",
+    "sourceHash": "2cff9baabf56ca00"
+  },
+  "pricing.layout.importErrorHeader": {
+    "message": "Erreur d’importation",
+    "sourceHash": "3b2e998a46220a57"
+  },
+  "pricing.layout.importFailed": {
+    "message": "Échec de l’importation : {error}",
+    "sourceHash": "6133684153fb74ef"
+  },
+  "pricing.layout.invalidFileFormat": {
+    "message": "Format de fichier de tarification non valide",
+    "sourceHash": "5eb8c7e32e84e92b"
+  },
+  "pricing.layout.invalidJson": {
+    "message": "JSON non valide : {error}",
+    "sourceHash": "0d2b45241c24aa5f"
+  },
   "pricing.layout.invalidPrice": {
     "message": "Entrez un nombre décimal non négatif sans espaces, par exemple 0.0015 ou 6.0E-8.",
     "sourceHash": "8000f7ea14ce9540"
@@ -17183,6 +19027,46 @@
     "message": "Prix non valides",
     "sourceHash": "5f2505ad137f1e40"
   },
+  "pricing.layout.invalidYaml": {
+    "message": "YAML non valide : {error}",
+    "sourceHash": "9755c94379403b5b"
+  },
+  "pricing.layout.loadErrorHeader": {
+    "message": "Erreur lors du chargement de la tarification",
+    "sourceHash": "c66e4bb7742e9edd"
+  },
+  "pricing.layout.loading": {
+    "message": "Chargement des données de tarification…",
+    "sourceHash": "4b3601355b7ca92c"
+  },
+  "pricing.layout.noDataBody": {
+    "message": "Aucune donnée de tarification n’a été chargée. Cliquez sur « Ajouter un service/API » pour ajouter des entrées de tarification manuellement.",
+    "sourceHash": "5d5773ee5e1617dc"
+  },
+  "pricing.layout.noDataHeader": {
+    "message": "Aucune donnée de tarification configurée",
+    "sourceHash": "d099a89db474e2d4"
+  },
+  "pricing.layout.pageDescription": {
+    "message": "Configurez la tarification des services AWS utilisés pour le traitement de documents. <strong>Remarque :</strong> Ces prix sont estimés et peuvent être périmés. Vérifiez toujours la tarification en vigueur du service concerné (p. ex., <bedrockLink>Tarification d’AWS Bedrock</bedrockLink>, <textractLink>Tarification d’AWS Textract</textractLink>).",
+    "sourceHash": "628210156d471e3a"
+  },
+  "pricing.layout.removeUnit": {
+    "message": "Supprimer l’unité",
+    "sourceHash": "a52807af7d0a7c30"
+  },
+  "pricing.layout.restoreAll": {
+    "message": "Restaurer les valeurs par défaut (tout)",
+    "sourceHash": "49e35f73b3f4a12e"
+  },
+  "pricing.layout.restoreBody": {
+    "message": "Voulez-vous vraiment restaurer toutes les valeurs de tarification à leurs paramètres par défaut? Toutes les modifications personnalisées de la tarification seront perdues.",
+    "sourceHash": "bafbe169c4782412"
+  },
+  "pricing.layout.restoreConfirm": {
+    "message": "Restaurer les valeurs par défaut",
+    "sourceHash": "33a3925b62344e57"
+  },
   "pricing.layout.restoreDefaultPrice": {
     "message": "Restaurer le prix par défaut",
     "sourceHash": "433b0ae55f282721"
@@ -17190,6 +19074,174 @@
   "pricing.layout.restoreDefaultPriceDisabledReason": {
     "message": "Cette unité a déjà son prix par défaut.",
     "sourceHash": "19f33ef11cbca172"
+  },
+  "pricing.layout.restoreFailed": {
+    "message": "Échec de la restauration de la tarification par défaut. Veuillez réessayer.",
+    "sourceHash": "ebb1c0590f0a86a5"
+  },
+  "pricing.layout.restoreModalHeader": {
+    "message": "Restaurer toute la tarification par défaut",
+    "sourceHash": "cf2923659cf20fcb"
+  },
+  "pricing.layout.retry": {
+    "message": "Réessayer",
+    "sourceHash": "942087cc2d41e013"
+  },
+  "pricing.layout.save": {
+    "message": "Enregistrer les modifications",
+    "sourceHash": "dd0ae7a5cbcf2339"
+  },
+  "pricing.layout.saveErrorHeader": {
+    "message": "Erreur lors de l’enregistrement de la tarification",
+    "sourceHash": "4b67d8ebd07f05d8"
+  },
+  "pricing.layout.saveFailed": {
+    "message": "Échec de l’enregistrement de la tarification. Veuillez réessayer.",
+    "sourceHash": "fd413a276301385f"
+  },
+  "pricing.layout.savedBody": {
+    "message": "Vos modifications de tarification ont été enregistrées.",
+    "sourceHash": "b198f446a74faa37"
+  },
+  "pricing.layout.savedHeader": {
+    "message": "Tarification enregistrée",
+    "sourceHash": "d341658ab18d7b6d"
+  },
+  "pricing.layout.sectionHeader": {
+    "message": "Tarification de {service}",
+    "sourceHash": "9197beb798bef70a"
+  },
+  "pricing.layout.serviceNameDescription": {
+    "message": "Entrez le chemin complet (p. ex., « textract/detect_document_text » ou « bedrock/us.amazon.nova-lite-v1:0 »)",
+    "sourceHash": "6233f272f101af3d"
+  },
+  "pricing.layout.serviceNameLabel": {
+    "message": "Nom du service/API",
+    "sourceHash": "a3726a7b53b72c94"
+  },
+  "pricing.layout.serviceNamePlaceholder": {
+    "message": "service/nom-api",
+    "sourceHash": "1128302344d85e13"
+  },
+  "pricing.layout.syncingBody": {
+    "message": "Actualisation des données à partir du serveur",
+    "sourceHash": "56c57d3bb5e2cb39"
+  },
+  "pricing.layout.syncingHeader": {
+    "message": "Synchronisation de la tarification…",
+    "sourceHash": "4915621126ff0f0c"
+  },
+  "pricing.layout.title": {
+    "message": "Tarification",
+    "sourceHash": "dfe95783edfef791"
+  },
+  "pricing.layout.unavailableBody": {
+    "message": "Impossible de charger les données de tarification.",
+    "sourceHash": "8a72896144dd5f2d"
+  },
+  "pricing.layout.unavailableHeader": {
+    "message": "Tarification non disponible",
+    "sourceHash": "63d7ac8bb30a043a"
+  },
+  "pricing.layout.unitNameAria": {
+    "message": "Nom de l’unité",
+    "sourceHash": "a1cc787b2fca1b63"
+  },
+  "pricing.layout.unitNamePlaceholder": {
+    "message": "Nom de l’unité (p. ex., pages, inputTokens)",
+    "sourceHash": "a78cf19622f16c0a"
+  },
+  "pricing.layout.unitPriceAria": {
+    "message": "Prix unitaire",
+    "sourceHash": "e5018fc9450544ff"
+  },
+  "pricing.layout.unitPricePlaceholder": {
+    "message": "Prix (p. ex., 0.0015, 6.0E-8)",
+    "sourceHash": "96ed543a14342bf2"
+  },
+  "pricing.layout.unitsDescription": {
+    "message": "Ajoutez des types d’unités et leurs prix",
+    "sourceHash": "e07f5aa0b83d5262"
+  },
+  "pricing.layout.unitsLabel": {
+    "message": "Unités de tarification",
+    "sourceHash": "fe7eb8671f5e2115"
+  },
+  "pricing.layout.validationHeader": {
+    "message": "Erreurs de validation",
+    "sourceHash": "b81f8fe779b2555c"
+  },
+  "pricing.layout.yamlConvertFailed": {
+    "message": "# Erreur lors de la conversion en YAML",
+    "sourceHash": "e54300dd566fe097"
+  },
+  "pricing.toolsPanel.costCalculator": {
+    "message": "Calculateur de coûts",
+    "sourceHash": "03519c7583319fb2"
+  },
+  "pricing.toolsPanel.featureCostCalculator": {
+    "message": "Le calculateur de coûts utilise les données de tarification pour estimer les coûts de traitement de documents par document",
+    "sourceHash": "7057da81b9a8d9f1"
+  },
+  "pricing.toolsPanel.featureEdit": {
+    "message": "Modifier les entrées de tarification pour refléter la tarification propre à votre compte ou vos tarifs négociés",
+    "sourceHash": "b0e42265dfbe54c3"
+  },
+  "pricing.toolsPanel.featureEditor": {
+    "message": "Modifier la configuration de la tarification en YAML ou en JSON à l’aide de l’éditeur de code intégré",
+    "sourceHash": "ea1b0b089aee593d"
+  },
+  "pricing.toolsPanel.featureView": {
+    "message": "Afficher les prix unitaires actuels des services AWS utilisés pour le traitement de documents",
+    "sourceHash": "711626d548eda1d2"
+  },
+  "pricing.toolsPanel.featuresHeader": {
+    "message": "Fonctionnalités",
+    "sourceHash": "5697d03daef4de9c"
+  },
+  "pricing.toolsPanel.header": {
+    "message": "Tarification",
+    "sourceHash": "dfe95783edfef791"
+  },
+  "pricing.toolsPanel.intro": {
+    "message": "Affichez et gérez la tarification des services utilisée pour calculer les coûts du traitement de documents.",
+    "sourceHash": "795d42e68c9ec918"
+  },
+  "pricing.toolsPanel.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "pricing.units.cacheReadInputTokens": {
+    "message": "Jetons d’entrée lus dans le cache (cacheReadInputTokens)",
+    "sourceHash": "7c07bdeeda1a2747"
+  },
+  "pricing.units.cacheWriteInputTokens": {
+    "message": "Jetons d’entrée écrits dans le cache (cacheWriteInputTokens)",
+    "sourceHash": "870be7908208d089"
+  },
+  "pricing.units.documents": {
+    "message": "Documents",
+    "sourceHash": "9b16b44d0e0a5cac"
+  },
+  "pricing.units.gbSeconds": {
+    "message": "Gigaoctets-secondes (gb_seconds)",
+    "sourceHash": "8c88eb3249840fcd"
+  },
+  "pricing.units.inputTokens": {
+    "message": "Jetons d’entrée (inputTokens)",
+    "sourceHash": "b37b389678e981c8"
+  },
+  "pricing.units.outputTokens": {
+    "message": "Jetons de sortie (outputTokens)",
+    "sourceHash": "4a5aade914fd5121"
+  },
+  "pricing.units.pages": {
+    "message": "Pages",
+    "sourceHash": "bfa062de040f55a1"
+  },
+  "pricing.units.requests": {
+    "message": "Requêtes (requests)",
+    "sourceHash": "ec72420df5dfbdce"
   },
   "questionnaire.answer.no": {
     "message": "Non",
@@ -21794,6 +23846,18 @@
   "tenantSelection.switcher.switchTenant": {
     "message": "Changer de locataire",
     "sourceHash": "5febbbdf96f92ba4"
+  },
+  "tenants.hook.deleteFailed": {
+    "message": "Échec de la suppression du locataire",
+    "sourceHash": "fa7366763ed96582"
+  },
+  "tenants.hook.loadFailed": {
+    "message": "Échec du chargement des locataires",
+    "sourceHash": "9c365faffd8a3070"
+  },
+  "tenants.hook.saveFailed": {
+    "message": "Échec de l’enregistrement du locataire",
+    "sourceHash": "979f13174d582192"
   },
   "testStudio.addProcessedDocuments.notCompletedBody": {
     "message": "Seuls les documents dont le traitement est terminé peuvent être ajoutés à un jeu de tests.",
