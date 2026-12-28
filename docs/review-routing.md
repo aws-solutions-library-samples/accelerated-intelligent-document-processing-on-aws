@@ -54,7 +54,9 @@ configuration revision it is processed with. A revision that holds no `routing`
 section, such as one saved before routing tables existed, routes with the table the
 `default` profile holds, as it takes every setting it lacks from `default` (see
 [Selecting a revision for processing or testing](./configuration-profiles.md#selecting-a-revision-for-processing-or-testing)):
-the built-in routing rules unless an Admin changed `default`'s.
+the built-in routing rules unless an Admin changed `default`'s. A `routing` section
+whose tables are all at hook points has no table at the Review Routing step, and that
+step then runs the [built-in routing rules](#the-built-in-routing-rules).
 
 The Review Routing step's table is evaluated once per run, by the **Review
 Routing** step, which comes after policy rule validation and before summarization,
@@ -593,7 +595,7 @@ routing:
     - id: ocr-quality
       label: Poor scans
       stage: post_ocr
-      order: 20                      # After the OCR scoring hook, which has order 10
+      order: 100                     # After the point's hooks with order 100 or lower
       rules:
         - id: poor-scan
           conditions:
@@ -644,14 +646,21 @@ How a table at a hook point runs:
   so a document run again from `classification` after OCR keeps its OCR.
 - Tables at `post_extraction` run in the order the `tables` list holds them. The
   `extraction.postHook` hooks run once per section, before them.
-- A table fails closed. When it can't be evaluated, or the document can't run
+- A table at `post_ocr` that can run the document again can't come before the
+  [PII tokenizer](./extensions/pii-anonymizer.md#tokenize-and-restore-mode). It would
+  end the run before the tokenizer replaced the personal data, and the next run would
+  read the original text. A save refuses it and names the order to use: the
+  tokenizer's or higher. On the same order the tokenizer runs first.
+- A table fails closed. When it can't be evaluated, a result it needs can't be
+  read, or the document can't run
   again where its outcome says, the document ends as `FAILED` with the reason.
   The document carries the reason as a processing issue (`routing_table_failed`),
   which the web UI shows and `idp-cli status` prints, and the execution history
   names the table too. A hook's `onError` setting doesn't apply to a table, and a
   hook that stops the hooks after it (`skip-remaining`) doesn't stop a table.
 - When the table's engine can't answer for a moment (throttled, timed out, or its
-  execution environment failed), the table is tried again before the document
+  execution environment failed), or a section's result or the policy rule validation
+  summary can't be read for a moment, the table is tried again before the document
   stops. [Engines](#engines) gives the tries. At the points other than
   `post_extraction`, the dispatcher makes them itself, so the point's Lambda hooks
   don't run again.
@@ -928,6 +937,10 @@ On the table:
 - A routing rule's **Actions** menu has **Edit**, **Duplicate** (a copy under a new
   id, right after it), **Move up**, **Move down** and **Delete**, which asks before
   it removes the routing rule. Dragging a routing rule by its handle reorders too.
+- A profile with no table at the Review Routing step shows the built-in routing
+  rules, because they are what runs. The tab saves them as the profile's table once
+  you change a routing rule or the default outcome. To run none, delete them: an
+  empty table stays empty.
 - **More actions** has **Import DMN**, **Export DMN 1.5**, **Export DMN 1.3** (see
   [DMN XML export and import](#dmn-xml-export-and-import)) and **Restore built-in
   routing rules**.
@@ -1028,7 +1041,8 @@ it can be reviewed or edited in a DMN modeler and kept in version control.
 
 - **Web UI (Admins):** **More actions** on the Routing Rules tab has **Export DMN
   1.5**, **Export DMN 1.3** (the version Camunda Modeler opens) and **Import DMN**.
-  An import asks before it replaces every routing rule in the table, and is saved
+  An import asks before it replaces every routing rule in the table. A file whose table
+  runs at a hook point is refused there: add it with the CLI. An import is saved
   only when you save the configuration.
 - **CLI:** `idp-cli config-routing-export --config-file config.yaml --output
   routing.dmn [--dmn-version 1.3] [--table-id <id>]` and `idp-cli
@@ -1042,7 +1056,9 @@ A file holds one table. An export writes the Review Routing step's table, or the
 table `--table-id` names. An import keeps the id in the file, or takes the one
 `--table-id` gives. An upload replaces the profile's whole `routing` section, so
 pass the profile's configuration with `--config-file` to keep its other tables:
-the imported table replaces the one with its id, or is added.
+the imported table replaces the one with its id, or is added. Without it, uploading a
+table at a hook point leaves the profile no table at the Review Routing step, so the
+built-in routing rules run there.
 
 The file holds one decision with one decision table, hit policy `FIRST`. Each
 input column is one input of this page written as a call (`reviewed`,
@@ -1380,7 +1396,7 @@ routing:
     - id: ocr-quality                # A table at a hook point
       label: Poor scans
       stage: post_ocr                # post_ocr | post_classification | post_extraction | post_rule_validation
-      order: 20                      # Among the point's hooks, lower first; 100 when not set
+      order: 100                     # Among the point's hooks, lower first; 100 when not set
       hit_policy: FIRST
       engine: builtin
       rules:

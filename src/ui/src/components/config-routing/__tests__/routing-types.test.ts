@@ -68,16 +68,16 @@ describe('readRouting', () => {
     expect(tableOf(routing).rules.map((rule) => rule.id)).toEqual(['builtin-confidence-alerts', 'custom']);
   });
 
-  it.each([undefined, null, 'x', [], {}, { tables: [] }])('reads %j as one empty table with no review by default', (value) => {
+  it.each([undefined, null, 'x', [], {}, { tables: [] }])('reads %j as a section with no table, which shows the built-in one', (value) => {
     const routing = readRouting(value);
 
-    expect(routing.tables).toHaveLength(1);
+    expect(routing.tables).toEqual([]);
     expect(tableOf(routing)).toMatchObject({
       id: 'review-routing',
       hit_policy: 'FIRST',
-      rules: [],
       default_outcome: { actions: [], reason: '' },
     });
+    expect(tableOf(routing).rules).toHaveLength(3);
     expect(routing.max_consecutive_placements).toBe(3);
   });
 
@@ -166,11 +166,40 @@ describe('a section with tables at hook points', () => {
     expect(routing.tables[0]).toBe(SPARE);
   });
 
-  it('reads a section with no table at the step with an empty one first', () => {
-    const routing = readRouting({ tables: [AFTER_OCR] });
+  const BUILT_IN = ['builtin-extraction-failed', 'builtin-confidence-alerts', 'builtin-missing-required'];
 
-    expect(routing.tables.map((table) => table.id)).toEqual(['review-routing', 'ocr-quality']);
-    expect(tableOf(routing).rules).toEqual([]);
+  it('shows the built-in rules when there is no table at the step, as the server runs them', () => {
+    for (const section of [{ tables: [AFTER_OCR] }, { tables: [] }, undefined]) {
+      const table = tableOf(readRouting(section));
+
+      expect(table.id).toBe('review-routing');
+      expect(table.rules.map((rule) => rule.id)).toEqual(BUILT_IN);
+      expect(table.rules.map((rule) => queueOf(rule.actions))).toEqual(['default', 'default', 'default']);
+    }
+  });
+
+  it('writes no table there until the shown one is changed', () => {
+    const routing = readRouting({ tables: [AFTER_OCR] });
+    expect(routing.tables).toEqual([AFTER_OCR]);
+
+    const shown = tableOf(routing);
+    const changed = withRules(routing, [...shown.rules, { ...shown.rules[0], id: 'mine' }]);
+
+    expect(changed.tables.map((table) => table.id)).toEqual(['review-routing', 'ocr-quality']);
+    expect(tableOf(changed).rules.map((rule) => rule.id)).toEqual([...BUILT_IN, 'mine']);
+    expect(changed.tables[1]).toBe(AFTER_OCR);
+  });
+
+  it('keeps a table an Admin emptied empty', () => {
+    const emptied = withRules(readRouting({ tables: [AFTER_OCR] }), []);
+
+    expect(tableOf(readRouting(JSON.parse(JSON.stringify(emptied)))).rules).toEqual([]);
+  });
+
+  it('gives the built-in table an id no other table has', () => {
+    const routing = readRouting({ tables: [{ ...AFTER_OCR, id: 'review-routing' }] });
+
+    expect(tableOf(routing).id).toBe('review-routing-2');
   });
 
   it('keeps what the tab does not edit on the table it edits', () => {
@@ -291,12 +320,15 @@ describe('the built-in rules', () => {
       'builtin-extraction-failed',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules(readRouting({}), defaults).map((rule) => rule.id)).toEqual([
+    const emptied = readRouting({ tables: [{ rules: [] }] });
+    expect(missingBuiltInRules(emptied, defaults).map((rule) => rule.id)).toEqual([
       'builtin-extraction-failed',
       'builtin-confidence-alerts',
       'builtin-missing-required',
     ]);
-    expect(missingBuiltInRules(readRouting({}), undefined)).toEqual([]);
+    // `default` with no table there runs the built-in rules too.
+    expect(missingBuiltInRules(emptied, undefined)).toHaveLength(3);
+    expect(missingBuiltInRules(readRouting({}), defaults)).toEqual([]);
   });
 });
 

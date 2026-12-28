@@ -20771,6 +20771,10 @@
     "message": "파일을 가져올 수 없음",
     "sourceHash": "2343af8e694b9991"
   },
+  "routing.dmn.otherStep": {
+    "message": "이 파일의 테이블은 검토 라우팅 단계가 아니라 훅 지점에서 실행되므로 이 테이블을 대체할 수 없습니다. idp-cli config-routing-import로 추가하세요.",
+    "sourceHash": "eb3ac56d4aba9458"
+  },
   "routing.dmn.replace": {
     "message": "대체",
     "sourceHash": "95e154398a4bc009"

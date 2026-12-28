@@ -158,11 +158,8 @@ def test_a_table_at_a_hook_point_gets_the_post_extraction_tables_retries(states)
     run the point's Lambda hooks again), on the numbers it states."""
     import ast
 
-    (retrier,) = [
-        r
-        for r in _find_state(states, "PostExtractionRoutingStep")["Retry"]
-        if "TransientError" in r["ErrorEquals"]
-    ]
+    step = _find_state(states, "PostExtractionRoutingStep")
+    (retrier,) = [r for r in step["Retry"] if "TransientError" in r["ErrorEquals"]]
     source = (
         ASL_PATH.parents[1] / "src" / "pipeline_hooks_function" / "index.py"
     ).read_text(encoding="utf-8")
@@ -178,7 +175,11 @@ def test_a_table_at_a_hook_point_gets_the_post_extraction_tables_retries(states)
         constants["_TABLE_RETRIES"],
         constants["_TABLE_RETRY_SECONDS"],
         constants["_TABLE_RETRY_BACKOFF"],
-    ) == (retrier["MaxAttempts"], retrier["IntervalSeconds"], retrier["BackoffRate"])
+    ) == (
+        step["Parameters"]["transient_retry_limit"],
+        retrier["IntervalSeconds"],
+        retrier["BackoffRate"],
+    )
 
 
 def test_the_rule_validation_service_classifies_before_it_swallows():

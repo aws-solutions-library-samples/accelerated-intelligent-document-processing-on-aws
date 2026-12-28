@@ -420,6 +420,9 @@ the inputs the table's enabled routing rules use, and only those. The catalogue 
   section result that cannot be read, a verdict asked of a document with no
   summary) reads as `None`, an empty list or 0. It is logged once per evaluation
   as `event=routing_stale_reference` and counted in `RoutingStaleReference`.
+- `strict=True`, which `decide_at_hook` passes, raises `UnreadableInput` instead when
+  a section result or the summary a condition needs could not be read. A
+  `field_value` with a class needs the sections of that class only.
 
 ### The decision
 
@@ -536,7 +539,8 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
    (`TableDecision`: table, decision, reason, rule); with several and no `rerun`
    its own `table_id` and `rule_id` are empty, as no one table decided.
 
-It fails closed: an evaluation error, a stored `review_queue` outcome and a
+It fails closed: an evaluation error, a result that cannot be read (`UnreadableInput`;
+`TransientError` when the cause passes, for the caller to try again), a stored `review_queue` outcome and a
 `rerun_check` refusal raise `RoutingTableError`, whose message names the table, the
 stage and the kind of error, and no value the table read (it reaches the execution
 history). The last two raise its subclass `RoutingOutcomeRefused`, by whose name

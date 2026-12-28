@@ -3669,7 +3669,9 @@ class ConfigurationManager:
     ) -> None:
         """Refuse a write whose ``routing`` section could not be evaluated.
 
-        Runs only when the write itself carries ``routing``: `delta` is what this
+        Runs only when the write itself carries ``routing``, except for the order of
+        a table and the PII tokenizer, which a write of ``ocr.postHook`` can also
+        break (``refuse_table_before_tokenizer``): `delta` is what this
         write asked to change, and a save that does not touch the section must
         not be refused over a routing table it never mentioned. A stored table
         can go stale without a save (a queue is deleted, a field leaves a class
@@ -3693,9 +3695,21 @@ class ConfigurationManager:
         Raises:
             ConfigurationValidationError: naming the table, the rule and the input.
         """
-        if not isinstance(delta, dict) or "routing" not in delta:
+        if not isinstance(delta, dict):
             return
-        from .routing_validation import refuse_single_outcome_shape, validate_routing
+        from .routing_validation import (
+            refuse_single_outcome_shape,
+            refuse_table_before_tokenizer,
+            validate_routing,
+        )
+
+        if "routing" not in delta:
+            # Moving the PII tokenizer behind a stored table is the same gap as
+            # putting a table in front of it.
+            ocr = delta.get("ocr")
+            if isinstance(ocr, dict) and "postHook" in ocr:
+                refuse_table_before_tokenizer(config)
+            return
 
         # On the section as the write carries it: the models drop the keys of the
         # single-outcome shape, so `config` does not show that it was written.

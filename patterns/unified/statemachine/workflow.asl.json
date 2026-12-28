@@ -2256,14 +2256,16 @@
     },
     "PostExtractionRoutingStep": {
       "Type": "Task",
-      "Comment": "Evaluates the profile's routing tables at post_extraction (idp_common.review_queues.routing_step.decide_at_hook), in the order the profile lists them. They are not among the per-section postExtraction hooks, which run once per section, so their order is not used. They read the section inputs of RoutingStep and the results of the earlier hooks ($.HookResults). The answer is continue or rerun. No Catch: a table that cannot be evaluated fails the run, as a routing table fails closed.",
+      "Comment": "Evaluates the profile's routing tables at post_extraction (idp_common.review_queues.routing_step.decide_at_hook), in the order the profile lists them. They are not among the per-section postExtraction hooks, which run once per section, so their order is not used. They read the section inputs of RoutingStep and the results of the earlier hooks ($.HookResults). The answer is continue or rerun. No Catch: a table that cannot be evaluated fails the run, as a routing table fails closed. retry_count and transient_retry_limit are RoutingStep's: on the last try the handler puts the reason on the document's row before it fails.",
       "Resource": "${RoutingLambdaArn}",
       "Parameters": {
         "execution_arn.$": "$$.Execution.Id",
         "document.$": "$.Result.document",
         "execution_input.$": "$$.Execution.Input",
         "hook_stage": "post_extraction",
-        "hook_results.$": "$.HookResults"
+        "hook_results.$": "$.HookResults",
+        "retry_count.$": "$$.State.RetryCount",
+        "transient_retry_limit": 5
       },
       "ResultPath": "$.RoutingResult",
       "Retry": [

@@ -15,7 +15,7 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import { exportToTextFile } from '../common/download-func';
 import { routingFromDmn, routingToDmn, type DmnVersion } from './routing-api';
-import { tableOf, type RoutingConfig } from './routing-types';
+import { hasStepTable, tableOf, withTable, type RoutingConfig } from './routing-types';
 
 /** The largest DMN file the server reads. Checked here so a larger one is not uploaded. */
 export const MAX_DMN_BYTES = 512 * 1024;
@@ -25,6 +25,7 @@ const messages = defineMessages<{
   exportError: NoMessageValues;
   importError: NoMessageValues;
   tooLarge: { readonly limit: number };
+  otherStep: NoMessageValues;
   confirmHeader: NoMessageValues;
   confirmBody: { readonly rules: number; readonly file: string };
   confirmNote: NoMessageValues;
@@ -50,6 +51,13 @@ const messages = defineMessages<{
     id: 'routing.dmn.tooLarge',
     defaultMessage: 'The file is larger than {limit, number} KB.',
     description: 'Error for a DMN file that is too large to import. {limit} is the largest size in kilobytes.',
+  },
+  otherStep: {
+    id: 'routing.dmn.otherStep',
+    defaultMessage:
+      'The table in this file runs at a hook point, not at the Review Routing step, so it cannot replace this table. Add it with idp-cli config-routing-import.',
+    description:
+      'Error for a DMN file whose routing table runs at another step than the table on the Routing Rules tab. "idp-cli config-routing-import" is a command; keep it as is.',
   },
   confirmHeader: {
     id: 'routing.dmn.confirmHeader',
@@ -109,7 +117,8 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
       onBusyChange?.(true);
       setError(null);
       try {
-        const xml = await routingToDmn(routing, version);
+        // The table the tab shows, which can be the built-in one the section does not hold.
+        const xml = await routingToDmn(withTable(routing, tableOf(routing)), version);
         await exportToTextFile(xml, `routing-${profileName}`, 'dmn', 'application/xml');
       } catch (err) {
         setError({ header: intl.formatMessage(messages.exportError), text: extractGraphQLErrorMessage(err) });
@@ -129,7 +138,12 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
       }
       onBusyChange?.(true);
       try {
-        setPending({ file: file.name, routing: await routingFromDmn(await file.text()) });
+        const read = await routingFromDmn(await file.text());
+        if (hasStepTable(read)) {
+          setPending({ file: file.name, routing: read });
+        } else {
+          setError({ header: intl.formatMessage(messages.importError), text: intl.formatMessage(messages.otherStep) });
+        }
       } catch (err) {
         // The server names the construct it could not read; show its message as it is.
         setError({ header: intl.formatMessage(messages.importError), text: extractGraphQLErrorMessage(err) });

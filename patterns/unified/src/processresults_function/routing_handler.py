@@ -33,7 +33,9 @@ or ``rerun`` with ``rerun`` as above. ``document`` carries this call's usage
 evaluated with its own decision, reason and rule, which is how the
 ``post_extraction`` answer names every table rather than the last. A table that
 cannot be evaluated raises, which stops the document, after putting the reason on
-the document's tracking row as a processing issue (``record_table_failure``).
+the document's tracking row as a processing issue (``record_table_failure``). A cause
+that passes raises ``TransientError`` for the caller to try again, and on the state's
+last try after the section map the reason is recorded and the document stops.
 """
 
 import json
@@ -60,7 +62,11 @@ from idp_common.run_plan.routing_rerun import (
     rerun_check,
     store_record,
 )
-from idp_common.utils.transient_errors import raise_if_transient
+from idp_common.utils.transient_errors import (
+    TransientError,
+    is_transient_error,
+    raise_if_transient,
+)
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -100,6 +106,19 @@ def engine_retries_left(event):
         and not isinstance(count, bool)
         and not isinstance(limit, bool)
         and count < limit
+    )
+
+
+def hook_tries_used_up(event):
+    """Whether this is the last try of a table after the section map.
+
+    The state passes its count and its limit there. The dispatcher passes neither: it
+    counts its own tries, and records the reason itself when they run out.
+    """
+    return (
+        isinstance(event.get("retry_count"), int)
+        and isinstance(event.get("transient_retry_limit"), int)
+        and not engine_retries_left(event)
     )
 
 
@@ -222,6 +241,17 @@ def _handle_at_hook(event, context):
     execution_input = event.get("execution_input") or {}
     execution_arn = event.get("execution_arn", "")
     documents = create_document_service()
+
+    def stop(failure):
+        # The document stops: its row says why, and not only the execution.
+        record_table_failure(
+            documents,
+            document.input_key,
+            failure,
+            stage=event["hook_stage"],
+            table_id=event.get("table_id"),
+        )
+
     try:
         decision = decide_at_hook(
             document,
@@ -238,15 +268,20 @@ def _handle_at_hook(event, context):
             rerun_check=_rerun_check(document),
         )
     except RoutingTableError as error:
-        # The document stops: its row says why, and not only the execution.
-        record_table_failure(
-            documents,
-            document.input_key,
-            error,
-            stage=event["hook_stage"],
-            table_id=event.get("table_id"),
-        )
+        stop(error)
         raise
+    except Exception as error:
+        if not (hook_tries_used_up(event) and is_transient_error(error)):
+            raise
+        # A TransientError of the tables names no value; any other error is named by
+        # its type only.
+        why = error if isinstance(error, TransientError) else type(error).__name__
+        failure = RoutingTableError(
+            f"The routing tables at {event['hook_stage']} could not be evaluated, "
+            f"after {event['retry_count'] + 1} tries ({why})"
+        )
+        stop(failure)
+        raise failure from None
     # This call's usage goes on the document whatever the decision, as at the
     # Review Routing step: the run goes on with the document returned here
     # (the dispatcher threads it, and so does the state after the section map),

@@ -958,3 +958,86 @@ class TestAtAHookPoint:
         )
         assert '"overrides": ["extraction.temperature"]' in logged
         assert "0.35" not in logged
+
+
+class TestTheLastTryAfterTheSectionMap:
+    """The state gives its retry count and its limit; on the last try the reason goes
+    to the document's row, and the document stops."""
+
+    def _failing(self, review_env, monkeypatch, error, **over):
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: MagicMock(),
+        )
+
+        def fail(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(routing_index, "decide_at_hook", fail)
+        documents = MagicMock()
+        recorded = []
+        monkeypatch.setattr(
+            routing_index,
+            "record_table_failure",
+            lambda docs, key, failure, **kw: recorded.append((key, str(failure), kw)),
+        )
+        event = _hook_event(document(), hook_stage="post_extraction", **over)
+        del event["table_id"]
+        with pytest.raises(Exception) as raised:
+            TestAtAHookPoint()._call(review_env, event, documents=documents)
+        return raised.value, recorded
+
+    @staticmethod
+    def _throttled():
+        return TransientError(RuntimeError("the engine is busy"), where="table big")
+
+    def test_a_try_before_it_is_tried_again_and_records_nothing(
+        self, review_env, monkeypatch
+    ):
+        error, recorded = self._failing(
+            review_env,
+            monkeypatch,
+            self._throttled(),
+            retry_count=4,
+            transient_retry_limit=5,
+        )
+
+        assert isinstance(error, TransientError)
+        assert recorded == []
+
+    def test_the_last_one_records_the_reason(self, review_env, monkeypatch):
+        error, recorded = self._failing(
+            review_env,
+            monkeypatch,
+            self._throttled(),
+            retry_count=5,
+            transient_retry_limit=5,
+        )
+
+        assert type(error).__name__ == "RoutingTableError"
+        ((key, reason, where),) = recorded
+        assert key == KEY
+        assert "after 6 tries" in reason and "the engine is busy" in reason
+        assert where["stage"] == "post_extraction"
+
+    def test_an_error_that_is_not_the_tables_is_named_by_its_type(
+        self, review_env, monkeypatch
+    ):
+        error, recorded = self._failing(
+            review_env,
+            monkeypatch,
+            ConnectionError("value 12345"),
+            retry_count=5,
+            transient_retry_limit=5,
+        )
+
+        ((_key, reason, _where),) = recorded
+        assert "ConnectionError" in reason
+        assert "12345" not in reason + str(error)
+
+    def test_the_dispatcher_counts_its_own_tries(self, review_env, monkeypatch):
+        """Its event has no count: the error stays the one it tries again on."""
+        error, recorded = self._failing(review_env, monkeypatch, self._throttled())
+
+        assert isinstance(error, TransientError)
+        assert recorded == []

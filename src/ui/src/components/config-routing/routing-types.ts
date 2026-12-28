@@ -3,8 +3,8 @@
 //
 // The `routing` section of a configuration profile, as the Routing Rules tab edits it, and
 // the catalogue of what a condition can test. routing-inputs.json is generated from
-// ROUTING_INPUTS in idp_common/config/routing_validation.py by
-// scripts/generate_run_step_catalog.py (never edited by hand). The server validates a
+// ROUTING_INPUTS in idp_common/config/routing_validation.py, and the built-in table from
+// the system defaults, by scripts/generate_run_step_catalog.py (never edited by hand). The server validates a
 // saved section again; nothing here decides what is valid.
 import catalog from './routing-inputs.json';
 
@@ -190,44 +190,63 @@ const reviewTableIndex = (tables: readonly unknown[]): number => {
   return atStep.find((index) => asRecord(tables[index]).enabled !== false) ?? atStep[0] ?? -1;
 };
 
+const asTable = (value: unknown): RoutingTable => {
+  const table = asRecord(value);
+  return {
+    // Keys this tab does not edit (a label, a switch, an order) are kept.
+    ...table,
+    id: typeof table.id === 'string' && table.id ? table.id : catalog.builtin_table.id,
+    stage: stageOf(table),
+    hit_policy: typeof table.hit_policy === 'string' && table.hit_policy ? table.hit_policy : 'FIRST',
+    engine: typeof table.engine === 'string' && table.engine ? table.engine : 'builtin',
+    // A table that names no rules holds the built-in ones, as on the server; an empty list
+    // is a table an Admin emptied.
+    rules: (Array.isArray(table.rules) ? table.rules : catalog.builtin_table.rules).map(asRule),
+    default_outcome: asDefaultOutcome(table.default_outcome),
+  };
+};
+
 /**
- * The routing section of a configuration as the tab's value. The tab edits the Review
- * Routing step's table; a section with none there (or something that is not a section)
- * reads with one empty table first, which is what the tab then saves. The section's other
- * tables, such as those at hook points, are kept as they are, so a save loses none.
+ * The routing section of a configuration as the tab's value. It holds the tables that are
+ * stored and no others, so changing a setting beside them writes no table. The tables the
+ * tab does not edit, such as those at hook points, are kept as they are.
  */
 export const readRouting = (value: unknown): RoutingConfig => {
   const section = asRecord(value);
-  const listed: unknown[] = Array.isArray(section.tables) ? [...section.tables] : [];
-  let index = reviewTableIndex(listed);
-  if (index < 0) {
-    listed.unshift(undefined);
-    index = 0;
-  }
-  const table = asRecord(listed[index]);
+  const listed: unknown[] = Array.isArray(section.tables) ? section.tables : [];
+  const edited = reviewTableIndex(listed);
   const placements = Number(section.max_consecutive_placements);
-  const edited: RoutingTable = {
-    // Keys this tab does not edit (a label, a switch, an order) are kept.
-    ...table,
-    id: typeof table.id === 'string' && table.id ? table.id : 'review-routing',
-    stage: typeof table.stage === 'string' && table.stage ? table.stage : REVIEW_ROUTING_STAGE,
-    hit_policy: typeof table.hit_policy === 'string' && table.hit_policy ? table.hit_policy : 'FIRST',
-    engine: typeof table.engine === 'string' && table.engine ? table.engine : 'builtin',
-    rules: (Array.isArray(table.rules) ? table.rules : []).map(asRule),
-    default_outcome: asDefaultOutcome(table.default_outcome),
-  };
   return {
-    tables: listed.map((entry, position) => (position === index ? edited : (entry as RoutingTable))),
+    tables: listed.map((entry, position) => (position === edited ? asTable(entry) : (entry as RoutingTable))),
     max_consecutive_placements: Number.isInteger(placements) && placements >= MIN_PLACEMENTS ? placements : 3,
   };
 };
 
-/** The table of a routing section the tab edits: the Review Routing step's. */
-export const tableOf = (routing: RoutingConfig): RoutingTable => routing.tables[Math.max(reviewTableIndex(routing.tables), 0)];
+/** Whether the section holds a table at the Review Routing step. */
+export const hasStepTable = (routing: RoutingConfig): boolean => reviewTableIndex(routing.tables) >= 0;
 
-/** The section with the Review Routing step's table replaced, and its other tables as they are. */
+/** The built-in table, with an id no table of the section has. */
+const builtInTable = (routing: RoutingConfig): RoutingTable => {
+  const taken = new Set(routing.tables.map((table) => asRecord(table).id));
+  const { id } = catalog.builtin_table;
+  let free = id;
+  for (let count = 2; taken.has(free); count += 1) free = `${id}-${count}`;
+  return { ...asTable(catalog.builtin_table), id: free };
+};
+
+/**
+ * The table the tab shows and edits: the Review Routing step's. A section with no table
+ * there gives the built-in one, which is what the server evaluates for it.
+ */
+export const tableOf = (routing: RoutingConfig): RoutingTable => routing.tables[reviewTableIndex(routing.tables)] ?? builtInTable(routing);
+
+/**
+ * The section with the Review Routing step's table replaced, or added first when it has
+ * none, and its other tables as they are.
+ */
 export const withTable = (routing: RoutingConfig, table: RoutingTable): RoutingConfig => {
-  const index = Math.max(reviewTableIndex(routing.tables), 0);
+  const index = reviewTableIndex(routing.tables);
+  if (index < 0) return { ...routing, tables: [table, ...routing.tables] };
   return { ...routing, tables: routing.tables.map((entry, position) => (position === index ? table : entry)) };
 };
 
@@ -235,7 +254,7 @@ export const withTable = (routing: RoutingConfig, table: RoutingTable): RoutingC
 export const withRules = (routing: RoutingConfig, rules: RoutingRule[]): RoutingConfig =>
   withTable(routing, { ...tableOf(routing), rules });
 
-/** The built-in routing rules of the system defaults that a table does not have, in their order. */
+/** The built-in routing rules of `default`'s table that a table does not have, in their order. */
 export const missingBuiltInRules = (routing: RoutingConfig, defaults: unknown): RoutingRule[] => {
   const present = new Set(tableOf(routing).rules.map((rule) => rule.id));
   return tableOf(readRouting(defaults)).rules.filter((rule) => isBuiltIn(rule) && !present.has(rule.id));

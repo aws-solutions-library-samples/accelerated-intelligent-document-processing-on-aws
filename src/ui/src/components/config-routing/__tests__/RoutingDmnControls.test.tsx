@@ -167,6 +167,18 @@ describe('importing', () => {
     expect(imported.max_consecutive_placements).toBe(4);
   });
 
+  it('refuses a file whose table runs at a hook point', async () => {
+    const hook = { tables: [{ ...IMPORTED.tables[0], stage: 'post_ocr' }] };
+    graphql.mockResolvedValue({ data: { convertRoutingDmn: { routing: JSON.stringify(hook), xml: null } } });
+    const onImport = renderControls();
+
+    await choose(dmnFile());
+
+    expect(await screen.findByText(/^The table in this file runs at a hook point/)).toBeTruthy();
+    expect(createWrapper(document.body).findModal()!.isVisible()).toBe(false);
+    expect(onImport).not.toHaveBeenCalled();
+  });
+
   it('leaves the table alone when cancelled', async () => {
     graphql.mockResolvedValue({ data: { convertRoutingDmn: { routing: JSON.stringify(IMPORTED), xml: null } } });
     const onImport = renderControls();

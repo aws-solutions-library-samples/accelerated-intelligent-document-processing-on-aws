@@ -58,6 +58,7 @@ __all__ = [
     "InputReader",
     "RoutingInputs",
     "SectionFacts",
+    "UnreadableInput",
     "build_inputs",
     "load_section_facts",
 ]
@@ -72,6 +73,12 @@ _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 #: A page reference that is a page number: digits only, and few enough of them
 #: to fit the ``Int`` the API returns.
 _PAGE_NUMBER_RE = re.compile(r"^[0-9]{1,9}$")
+
+
+class UnreadableInput(Exception):
+    """A stored result a condition needs could not be read (``InputReader`` with
+    ``strict``). It names what could not be read, never a value, and its cause is the
+    read's own error, so ``is_transient_error`` says whether to try again."""
 
 
 class RoutingInputs(BaseModel):
@@ -113,6 +120,17 @@ class SectionFacts:
     explainability_info: Any = None
     #: The result was read. False when the read failed.
     readable: bool = True
+    #: Why the read failed; ``None`` when what was read is not a section result.
+    error: Optional[Exception] = None
+
+
+def _error_name(error: Exception) -> str:
+    """The service's code for ``error``, else its type. Never its message."""
+    response = getattr(error, "response", None)
+    code = (
+        (response.get("Error") or {}).get("Code") if isinstance(response, dict) else ""
+    )
+    return str(code or type(error).__name__)
 
 
 def _sections(document: Any) -> List[Any]:
@@ -161,7 +179,7 @@ def load_section_facts(
                 section_id,
                 error,
             )
-            return section_id, SectionFacts(readable=False)
+            return section_id, SectionFacts(readable=False, error=error)
         if not isinstance(result, Mapping):
             return section_id, SectionFacts(readable=False)
         review = result.get("review")
@@ -265,12 +283,16 @@ class InputReader:
         max_workers: int = MAX_WORKERS,
         review_result: Optional[ReviewResultEntry] = None,
         hook_results: Optional[HookResults] = None,
+        strict: bool = False,
     ):
         """``review_result`` is the review that just ended (accepted or rerouted),
         on the run after it; ``None`` otherwise, and ``review_result`` and
         ``review_reason`` then read as nothing. ``hook_results`` is what the hooks
         before a table at a hook point returned; ``hook_result`` reads nothing
-        without it."""
+        without it. ``strict`` raises ``UnreadableInput`` when a condition needs a
+        section result or a policy summary that could not be read, instead of reading
+        it as no value: a table at a hook point holds no document for a person, so
+        it must not decide on a value it could not see."""
         self.document = document
         self.config = config
         self.mode = mode
@@ -285,6 +307,8 @@ class InputReader:
         self._facts: Optional[Dict[str, SectionFacts]] = None
         self._summary: Any = None
         self._summary_read = False
+        self._summary_error: Optional[Exception] = None
+        self._strict = strict
         self._review_result = review_result
         self._hook_results = hook_results or HookResults()
 
@@ -310,7 +334,18 @@ class InputReader:
 
     # ----- the two kinds of read ----------------------------------------------
 
-    def facts(self) -> Dict[str, SectionFacts]:
+    def _unreadable(self, what: str, error: Optional[Exception]) -> UnreadableInput:
+        failure = UnreadableInput(
+            f"{what} could not be read"
+            + (f" ({_error_name(error)})" if error is not None else "")
+        )
+        failure.__cause__ = error
+        return failure
+
+    def facts(self, of: Optional[Sequence[Any]] = None) -> Dict[str, SectionFacts]:
+        """The section results, by section id. ``of`` is the sections the caller
+        needs, every one by default; ``strict`` refuses one of those it could not
+        read."""
         if self._facts is None:
             self._facts = load_section_facts(self.document, self._s3, self._max_workers)
             self.reads += len(self._facts)
@@ -319,6 +354,14 @@ class InputReader:
         for section_id, facts in self._facts.items():
             if not facts.readable:
                 self._note_stale(f"section:{section_id}")
+        if self._strict:
+            for section in self.sections if of is None else of:
+                section_id = str(section.section_id)
+                needed = self._facts.get(section_id)
+                if needed is not None and not needed.readable:
+                    raise self._unreadable(
+                        f"the result of section {section_id}", needed.error
+                    )
         return self._facts
 
     def summary(self) -> Any:
@@ -336,6 +379,11 @@ class InputReader:
                         "routing: %s",
                         error,
                     )
+                    self._summary_error = error
+        if self._strict and self._summary_error is not None:
+            raise self._unreadable(
+                "the policy rule validation summary", self._summary_error
+            )
         return self._summary
 
     # ----- what the sections say ----------------------------------------------
@@ -403,12 +451,15 @@ class InputReader:
             self._note_stale(f"class:{class_name}")
             return []
         wanted = class_name.lower()
-        facts = self.facts()
+        sections = [
+            section
+            for section in self.sections
+            if not wanted
+            or str(getattr(section, "classification", "") or "").lower() == wanted
+        ]
+        facts = self.facts(sections)
         values = []
-        for section in self.sections:
-            section_class = str(getattr(section, "classification", "") or "")
-            if wanted and section_class.lower() != wanted:
-                continue
+        for section in sections:
             section_facts = facts.get(str(section.section_id))
             if section_facts is None:
                 continue
