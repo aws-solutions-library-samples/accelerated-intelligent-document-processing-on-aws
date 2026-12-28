@@ -13,6 +13,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 import { markedCatalog, textOutsideCatalog } from '../../../test-utils/markedCatalog';
+import { formatDateTime } from '../../../i18n/format';
 
 const ctx = vi.hoisted(() => ({ value: {} as Record<string, unknown>, graphql: vi.fn() }));
 // Stable objects: the page re-runs effects on identity changes.
@@ -143,7 +144,7 @@ const FIXTURE_TEXT = [
   'docs/blank-4.pdf',
   'docs/blank-5.pdf',
   'docs/blank-6.pdf',
-  // Cloudscape's own French text: the notification bar and its icons, and the dialog's close button.
+  // Cloudscape's own French text: the notification bar and its icons.
   'Notifications',
   'Avertissement',
   'Réussi',
@@ -151,17 +152,18 @@ const FIXTURE_TEXT = [
   'Informations',
   'En cours',
   'Toutes les notifications',
-  'Fermer le modal',
-  'Effacer', // the filter's clear button
-  // The dates of the fixture documents, in the French format.
-  ...Array.from({ length: 60 }, (_, minute) => `2026-10-24 12 h ${String(minute).padStart(2, '0')} min 00 s`),
+  // The dates of the fixture documents, as the picker words them in the machine's time zone.
+  ...Array.from({ length: 60 }, (_, minute) => formatDateTime(new Date(`2026-10-24T12:${String(minute).padStart(2, '0')}:00Z`), 'fr-CA')),
 ];
+
+/** Values the empty-quota banner's debug lines print as they are. */
+const DEBUG_VALUES = ['true', 'false', '0'];
 
 const FR = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
 
 /** Text outside the catalog on the page (its notification bar included) and in the picker dialog while it is open. */
 const outsideCatalog = (container: HTMLElement, allowed: readonly string[] = []) => {
-  const options = { allowed: [...FIXTURE_TEXT, 'true', 'false', '0', ...allowed], attributes: ['aria-label'] };
+  const options = { allowed: [...FIXTURE_TEXT, ...allowed], attributes: ['aria-label'] };
   // The "Full response" block of the empty quota alert prints the result object as JSON: data, not text.
   const page = container.cloneNode(true) as HTMLElement;
   page.querySelectorAll('pre').forEach((element) => element.remove());
@@ -298,8 +300,12 @@ describe('Capacity Planning Populate notifications in fr-CA', () => {
     expect(screen.getAllByText(said('Note: Capacity planning only supports single-class documents'))).not.toHaveLength(0);
     expect(screen.getAllByText(said('Capacity Planning Validation'))).not.toHaveLength(0);
     // The multi-section document carries the badge in the picker's table.
-    await within(dialog).findByText(/docs\/multi\.pdf/);
-    expect(within(dialog).getAllByText(said('Multi-section'))).not.toHaveLength(0);
+    const multiRow = (await within(dialog).findByText(/docs\/multi\.pdf/)).closest('tr')!;
+    expect(within(multiRow).getAllByText(said('Multi-section'))).toHaveLength(1);
+    const singleRow = within(dialog)
+      .getByText(/docs\/ok\.pdf/)
+      .closest('tr')!;
+    expect(within(singleRow).queryByText(said('Multi-section'))).toBeNull();
     expect(outsideCatalog(container)).toEqual([]);
   });
 
@@ -341,7 +347,7 @@ describe('Capacity Planning document picker states in fr-CA', () => {
     await user.type(within(dialog).getByRole('searchbox'), 'zzzz');
     expect(await within(dialog).findAllByText(said('No matches'))).not.toHaveLength(0);
     expect(within(dialog).getAllByText(said('No documents match the filter criteria.'))).not.toHaveLength(0);
-    expect(outsideCatalog(container, ['zzzz'])).toEqual([]);
+    expect(outsideCatalog(container, ['zzzz', 'Effacer'])).toEqual([]); // « Effacer »: the filter's clear button, Cloudscape's French
   });
 
   it('tells that only the most recent documents were read when more than 25 are waiting, from the catalog only', async () => {
@@ -422,7 +428,7 @@ describe('Capacity Planning calculation errors in fr-CA', () => {
     expect((await screen.findAllByText(/Quota lookup denied/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText(said('Calculation Failed'))).not.toHaveLength(0);
     expectBanners();
-    expect(outsideCatalog(container, ['5', 'Quota lookup denied'])).toEqual([]);
+    expect(outsideCatalog(container, ['5', 'Quota lookup denied', ...DEBUG_VALUES])).toEqual([]);
   });
 
   it('shows the catalog texts when the calculation fails without a message', async () => {
@@ -436,7 +442,7 @@ describe('Capacity Planning calculation errors in fr-CA', () => {
     expect(screen.getAllByText(said('Calculation Failed'))).not.toHaveLength(0);
     expect(screen.getAllByText(said('Unknown error'))).not.toHaveLength(0);
     expectBanners();
-    expect(outsideCatalog(container, ['5'])).toEqual([]);
+    expect(outsideCatalog(container, ['5', ...DEBUG_VALUES])).toEqual([]);
   });
 
   it('shows the service-unavailable texts when the calculation returns null', async () => {
@@ -450,7 +456,7 @@ describe('Capacity Planning calculation errors in fr-CA', () => {
     expect(screen.getAllByText(said('Service Unavailable'))).not.toHaveLength(0);
     expect(screen.getAllByText(said('Lambda function returned null'))).not.toHaveLength(0);
     expectBanners();
-    expect(outsideCatalog(container, ['5'])).toEqual([]);
+    expect(outsideCatalog(container, ['5', ...DEBUG_VALUES])).toEqual([]);
   });
 
   it('shows the service-error texts when the request rejects', async () => {
@@ -464,7 +470,7 @@ describe('Capacity Planning calculation errors in fr-CA', () => {
     expect(screen.getAllByText(said('Service Error'))).not.toHaveLength(0);
     expect(screen.getAllByText(said('The calculation service encountered an error'))).not.toHaveLength(0);
     expectBanners();
-    expect(outsideCatalog(container, ['5'])).toEqual([]);
+    expect(outsideCatalog(container, ['5', ...DEBUG_VALUES])).toEqual([]);
   });
 
   it('shows the missing-configuration texts when no schedule slot names a document type', async () => {
@@ -476,7 +482,7 @@ describe('Capacity Planning calculation errors in fr-CA', () => {
     expect((await screen.findAllByText(said('No valid document configurations found. Please ensure:'))).length).toBeGreaterThan(0);
     expect(screen.getAllByText(said('Missing Configuration'))).not.toHaveLength(0);
     expect(ctx.graphql).not.toHaveBeenCalled();
-    expect(outsideCatalog(container)).toEqual([]);
+    expect(outsideCatalog(container, DEBUG_VALUES)).toEqual([]);
   });
 
   it('shows the zero-volume text when every slot has no documents per hour', async () => {
@@ -490,7 +496,7 @@ describe('Capacity Planning calculation errors in fr-CA', () => {
       (await screen.findAllByText(said('Total documents per hour is 0. Please specify processing volume in the schedule.'))).length,
     ).toBeGreaterThan(0);
     expect(ctx.graphql).not.toHaveBeenCalled();
-    expect(outsideCatalog(container)).toEqual([]);
+    expect(outsideCatalog(container, DEBUG_VALUES)).toEqual([]);
   });
 });
 

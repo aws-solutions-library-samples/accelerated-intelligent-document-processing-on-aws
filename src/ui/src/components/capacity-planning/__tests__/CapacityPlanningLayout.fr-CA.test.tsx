@@ -118,10 +118,9 @@ const FR = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedC
 
 /**
  * Cloudscape's own French built-ins the `aria-label` reading meets: the status icons' labels, the
- * notification bar's (« En cours », « Toutes les notifications ») and the dialog's close button
- * (« Fermer le modal », which PR 1's close label replaces).
+ * notification bar's (« En cours », « Toutes les notifications »).
  */
-const CLOUDSCAPE_FR = ['Réussi', 'Avertissement', 'Informations', 'Erreur', 'En cours', 'Toutes les notifications', 'Fermer le modal'];
+const CLOUDSCAPE_FR = ['Réussi', 'Avertissement', 'Informations', 'Erreur', 'En cours', 'Toutes les notifications'];
 
 beforeEach(() => {
   ctx.value = {
