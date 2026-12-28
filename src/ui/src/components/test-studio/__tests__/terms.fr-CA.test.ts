@@ -5,20 +5,32 @@
  * The French words Test Studio's screens share, read from the real catalog: one English term reads with one
  * French word on the same screens, as the rest of the catalog words it, the sentences that misread are fixed
  * (review-pr2.md B2 and B3), the wizard's example name is French and still a valid name (A5), and the label-quality
- * tiers read as the glossary names them (review-pr2-r2.md R4).
+ * tiers and the other product terms this PR first puts in French read as the glossary names them (review-pr2-r2.md R4
+ * and its twins).
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import en from '../../../i18n/en.json';
 import frCA from '../../../i18n/fr-CA.json';
 import { validateTestSetName } from '../testSetOptions';
 
 const FR: Record<string, string> = Object.fromEntries(
   Object.entries(frCA as Record<string, { message: string }>).map(([id, entry]) => [id, entry.message]),
 );
+const EN: Record<string, string> = Object.fromEntries(
+  Object.entries(en as Record<string, { defaultMessage: string }>).map(([id, entry]) => [id, entry.defaultMessage]),
+);
 const T = 'testStudio';
+
+/** The glossary's term and French; the rows this test reads hold no comma in either, so the line's first two fields. */
+const GLOSSARY = new Map(
+  readFileSync(join(__dirname, '../../../i18n/glossary.fr-CA.csv'), 'utf-8')
+    .split('\n')
+    .map((line) => line.split(',') as [string, string]),
+);
 
 describe("Test Studio's French terms", () => {
   it('says « Non étiqueté » for an unlabeled set, as the Test Sets table does', () => {
@@ -69,20 +81,26 @@ describe("Test Studio's French terms", () => {
   });
 
   it('names the label-quality tiers as the glossary does', () => {
-    // The tier rows' term and French hold no comma, so the first two fields of their line are enough.
-    const glossary = new Map(
-      readFileSync(join(__dirname, '../../../i18n/glossary.fr-CA.csv'), 'utf-8')
-        .split('\n')
-        .map((line) => line.split(',') as [string, string]),
-    );
     for (const [tier, term] of [
       ['tierGold', 'Gold'],
       ['tierSilver', 'Silver'],
       ['tierBronze', 'Bronze'],
       ['tierUnrated', 'Unrated'],
     ]) {
-      expect(glossary.get(term), `the glossary row for ${term}`).toBeDefined();
-      expect(FR[`${T}.testSetDetail.${tier}`]).toBe(glossary.get(term));
+      expect(GLOSSARY.get(term), `the glossary row for ${term}`).toBeDefined();
+      expect(FR[`${T}.testSetDetail.${tier}`]).toBe(GLOSSARY.get(term));
+    }
+  });
+
+  it('words the other product terms it first puts in French as the glossary does, in every entry that names them', () => {
+    for (const term of ['active reference', 'estimated label accuracy', 'review effort', 'team annotation']) {
+      const french = GLOSSARY.get(term);
+      expect(french, `the glossary row for ${term}`).toBeDefined();
+      const ids = Object.keys(EN).filter((id) => EN[id].toLowerCase().includes(term));
+      expect(ids.length, `entries that name ${term}`).toBeGreaterThan(0);
+      for (const id of ids) {
+        expect(FR[id].toLowerCase(), id).toContain(french!.toLowerCase());
+      }
     }
   });
 });

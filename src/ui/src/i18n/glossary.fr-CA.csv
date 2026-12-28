@@ -2,6 +2,7 @@ en,fr-CA,note
 accepted reasons,motifs d’acceptation,"Noun phrase, plural; a queue's reasons for a completed review."
 access key,clé d’accès,Noun.
 accuracy,exactitude,"Noun; the metric, correct results over all results (Accuracy: Exactitude; Average Accuracy: Exactitude moyenne; Page Level Accuracy: Exactitude au niveau de la page). Never précision, which is precision."
+active reference,référence active,"Noun phrase; the published version of a test set that runs score against unless they pin another (Make this the active reference: Faire de cette version la référence active). See docs/test-studio.md, Run pinning."
 admin,administrateur,Role name; masculine generic. Alternative: administrateur ou administratrice.
 administrator,administrateur,Noun; masculine generic. Inclusive alternative: administrateur ou administratrice.
 agent,agent,Noun in this UI (AI agent); masculine generic. Alternative: agent conversationnel for chat context.
@@ -87,6 +88,7 @@ end date,date de fin,Noun phrase.
 endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
 error analyzer,analyseur d’erreurs,"Noun phrase; the agent behind a document's Troubleshoot button (Dépanner)."
 error message,message d’erreur,Noun phrase.
+estimated label accuracy,exactitude estimée des étiquettes,"Noun phrase; how accurate a test set's labels are estimated to be, on its page and its queue page, above the label-quality tiers' legend. See accuracy."
 evaluation,évaluation,"Noun; the Evaluation step and feature, which compares a document's results with its evaluation baseline (EVALUATING: ÉVALUATION, evaluation report). Never for the Assessment step (évaluation de la confiance)."
 evaluation baseline,référence d’évaluation,"Noun phrase; one term on every screen (Use As Evaluation Baseline: Utiliser comme référence d’évaluation). Never base de référence."
 evaluation report,rapport d’évaluation,Noun phrase.
@@ -166,6 +168,7 @@ Region,région,"AWS Region, also any region of a page; noun. Lowercase on purpos
 reject reasons,motifs de rejet,"Noun phrase, plural."
 release reasons,motifs de libération,"Noun phrase, plural; Release hands an item back to its queue."
 reroute reasons,motifs de réacheminement,"Noun phrase, plural."
+review effort,effort de révision,"Noun phrase; how much review a test set's labels need, as the Set up team annotation dialog sizes it (Calculating review effort…: Calcul de l’effort de révision…)."
 review history,historique des révisions,Noun phrase.
 review information,informations de révision,Noun phrase; the review screen panel title.
 review management,gestion des révisions,Noun phrase.
@@ -213,6 +216,7 @@ tags,étiquettes,"Noun, plural; alternative: balises."
 task,tâche,"Noun (a reviewer work item, Home › Tasks); kept apart from job (travail)."
 task prompt,invite de tâche,Noun phrase.
 tasks,tâches,"Noun, plural."
+team annotation,annotation en équipe,"Noun phrase; a test set's scoped annotation queue, worked by annotators (Set up team annotation: Organiser l’annotation en équipe). See docs/test-studio.md, Team annotation."
 Terraform module,module Terraform,Noun phrase; the published package an extension is deployed from on a Terraform host.
 Terraform state,état Terraform,Noun phrase; where Terraform records what it deployed.
 test execution,exécution de test,Noun phrase; alternative: exécution d’essai.
