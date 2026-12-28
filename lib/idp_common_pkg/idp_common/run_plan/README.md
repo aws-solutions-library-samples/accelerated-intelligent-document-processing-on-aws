@@ -684,11 +684,14 @@ tracking row.
   refused for that, and `RerunSuperseded` when another run started on the row
   meanwhile. For the first two the routing record goes into the history entry
   `rerun_by_routing_not_run` first, with the overrides.
+  After a refusal it also stays on the row: the workflow tracker fails the
+  document and then calls `drop_record`, so an event delivered again after that
+  write failed is still acted on.
 - `abandon(document_service, history_store, key, execution_arn, *, reason,
   message, ...)` moves a request's routing record into `rerun_by_routing_not_run`,
   with `reason` (`aborted`, `unreadable`, a refusal's code, or the lower-case
-  status of a run that did not succeed), and removes it from the row.
-  `drop_record` removes only the record of the token it names. The workflow
+  status of a run that did not succeed), and removes it from the row unless
+  `keep_record` is set. `drop_record` removes only the record of the token it names. The workflow
   tracker calls `abandon` for an abort that refused its own completion write, a
   request it cannot read, and a run that did not succeed, which is where an
   execution that ended after its routing step stored a record is cleaned up.

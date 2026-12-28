@@ -438,7 +438,8 @@ class TestTheSender:
         assert refused.value.code == "REVISION_HAS_PREPROCESSING_HOOK"
         assert "preprocessing hook" in refused.value.message
         assert documents.updated == [] and queue.sent == []
-        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+        # It stays on the row too, until the tracker has failed the document.
+        assert documents.removed == []
         # The audit of why the document was routed survives the refusal.
         (entry,) = history.entries
         assert (entry.event, entry.source_id) == (
@@ -700,7 +701,7 @@ class TestTheSenderWithOverrides:
         assert refused.value.code == "OVERRIDES_REFUSED"
         assert "is not a setting an override can change" in refused.value.message
         assert documents.updated == []
-        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+        assert documents.removed == []
         assert queue.sent == []
         # The routing record, with the overrides, goes into the history.
         (entry,) = history.entries
@@ -734,7 +735,7 @@ class TestTheSenderWithOverrides:
         assert refused.value.code == "PLAN_REFUSED"
         assert "The run cannot be queued" in refused.value.message
         assert documents.updated == [] and queue.sent == []
-        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+        assert documents.removed == []
 
     def test_the_log_names_the_override_keys_only(self, caplog):
         import logging

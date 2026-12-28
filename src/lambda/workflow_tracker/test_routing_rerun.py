@@ -383,12 +383,11 @@ class TestWhenTheRunCannotBeQueued:
 
         tracker["module"].handler(_event(_output(rerun=request)), None)
 
-        values = (
-            tracker["ddb"]
-            .update_item.call_args_list[-1]
-            .kwargs["expression_attribute_values"]
-        )
-        assert values[":ObjectStatus"] == "FAILED"
+        writes = [
+            call.kwargs["expression_attribute_values"]
+            for call in tracker["ddb"].update_item.call_args_list
+        ]
+        (values,) = [w for w in writes if w.get(":ObjectStatus") == "FAILED"]
         issues = json.dumps([str(value) for value in values.values()])
         assert "again from extraction with overrides of extraction.model" in issues
         assert "us.example.model-v1:0" not in issues
