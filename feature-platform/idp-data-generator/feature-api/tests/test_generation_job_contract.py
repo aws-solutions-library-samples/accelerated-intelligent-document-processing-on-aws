@@ -159,8 +159,24 @@ def api(monkeypatch):
         ),
     ],
 )
-def test_every_message_the_api_sends_is_a_generation_job(api, handler, body):
-    response = getattr(api, handler)(body)
+@pytest.mark.parametrize(
+    "writer",
+    [{"admin": True, "scope": None}, {"admin": False, "scope": ["claims-*"]}],
+    ids=["admin", "scoped"],
+)
+def test_every_message_the_api_sends_is_a_generation_job(api, handler, body, writer):
+    # The profile rule is test_profile_write_rule.py's subject; here it allows.
+    api._profile_write_refusal = lambda profile, writer: None
+    if not writer["admin"]:
+        body = {
+            **body,
+            **{
+                k: "claims-" + body[k]
+                for k in ("configVersion", "versionName")
+                if k in body
+            },
+        }
+    response = getattr(api, handler)(body, writer)
     assert response["statusCode"] == 202, response
     (message,) = api.sent
     jsonschema.Draft202012Validator(_schema()).validate(message)

@@ -138,7 +138,10 @@ edges:
       - kind: registry-lookup
         detail: featureId idp-data-generator, field generationQueueArn
       - kind: queue-message
-        detail: the generation job body the bootstrap processor reads
+        detail: >-
+          the generation job body the bootstrap processor reads, including the
+          writer (Admin or not, and the caller's configuration scope) that the
+          processor holds the profile it writes or reads a class from to
       - kind: iam-grant
         detail: sqs:SendMessage on any queue tagged idp:feature-id
       - kind: prompt
@@ -209,17 +212,32 @@ edges:
     between: [idp-data-generator, configuration]
     summary: >-
       The bootstrap processor writes the generated document class into a
-      configuration profile through the host's ConfigurationManager.
+      configuration profile through the host's ConfigurationManager. For a caller
+      who is not an Admin it applies the host's profile-write rule first
+      (idp_common.config.profile_writer over profile_write_check), with the writer
+      the feature API or Quick Start put on the job; the feature API applies the
+      same rule to a profile it can name when the request arrives.
     contract:
       - kind: library-import
         detail: idp_common.config.configuration_manager
+      - kind: library-import
+        detail: idp_common.config.profile_writer
+      - kind: shared-rule
+        detail: who may write which profile (profile_write_refusal, then the caller's scope)
     sides:
       configuration:
         - lib/idp_common_pkg/idp_common/config/configuration_manager.py
+        - lib/idp_common_pkg/idp_common/config/profile_writer.py
       idp-data-generator:
         - feature-platform/idp-data-generator/bootstrap-processor/**
+        - feature-platform/idp-data-generator/feature-api/handler.py
     sites:
       - import:idp-data-generator:idp_common.config
+    docs:
+      - docs/extensions/idp-data-generator.md#who-can-write-which-profile
+    tests:
+      - feature-platform/idp-data-generator/feature-api/tests/test_profile_write_rule.py
+      - lib/idp_common_pkg/tests/unit/config/test_profile_writer.py
 
   host-ui-calls-generator-api:
     between: [test-studio, configuration, idp-data-generator]
@@ -413,6 +431,35 @@ edges:
     tests:
       - scripts/tests/test_scope_lookup_fail_closed.py
       - scripts/tests/test_cognito_groups_vendored.py
+
+  generator-reads-profile-scope:
+    between: [idp-data-generator, profile-scoping]
+    summary: >-
+      The generator's feature API resolves the configuration scope of a caller who
+      is not an Admin from the host's users table by the host's own lookup
+      (idp_common.config_scope.find_scope_row), failing closed, and reads the
+      host's tenant isolation mode and grant source at run time from the
+      parameters the host publishes, as the anonymizer's feature API does.
+    contract:
+      - kind: shared-record
+        detail: the users-table scope row and its SUB# pointer item
+      - kind: library-import
+        detail: idp_common.config_scope (find_scope_row, normalize_scope)
+      - kind: host-parameter
+        detail: the /<stack>/tenant-isolation-mode and /<stack>/tenant-grant-source parameters
+    sides:
+      idp-data-generator:
+        - feature-platform/idp-data-generator/feature-api/handler.py
+      profile-scoping:
+        - lib/idp_common_pkg/idp_common/config_scope.py
+        - feature-platform/main-stack-extensions/template.yaml
+    sites:
+      - import:idp-data-generator:idp_common.config_scope
+    docs:
+      - docs/rbac.md#resolving-whose-scope--two-keys-and-the-lookup-fails-closed
+    tests:
+      - feature-platform/idp-data-generator/feature-api/tests/test_profile_write_rule.py
+      - scripts/tests/test_scope_lookup_fail_closed.py
 
   bulk-skip-lists-profiles:
     between: [review-queues, configuration]
