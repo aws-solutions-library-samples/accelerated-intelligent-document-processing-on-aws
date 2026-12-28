@@ -113,6 +113,13 @@ describes where each dataset comes from and how its ground truth was made.
 - **Test Studio test set:** `fake-w2`, 20 documents per run
 - **Used by:** [DG-06](digitization.md#textract-features), [EX-02](extraction.md#extraction-model), [EX-03](extraction.md#reasoning-effort), [EX-04](extraction.md#planned) (planned), [EX-05](extraction.md#planned) (planned), [EX-06](extraction.md#document-modality), [EX-11](extraction.md#retrying-failed-fields-with-a-stronger-model), [EX-12](extraction.md#schema-enforcement), [EX-16](extraction.md#blueprint-mode), [CF-03](confidence-assessment.md#separate-or-integrated-scoring), [CF-06](confidence-assessment.md#planned) (planned), [TU-04](token-use.md#lowest-cost-configuration), [TU-06](token-use.md#latency-and-throughput)
 
+### ExtractBench Pro, stratified sample (26 documents, 1 to 56 pages)
+
+- **About the dataset:** [ExtractBench Pro](../idp-fundamentals/benchmark-datasets.md#extractbench-pro)
+- **Preset:** `extractbenchpro`
+- **Test Studio test set:** `extractbenchpro-stratified`, 26 documents per run
+- **Used by:** [EX-17](extraction.md#agentic-extraction-on-hard-documents)
+
 ### DocSplit-Poly-Seq (20 packets)
 
 - **About the dataset:** [DocSplit-Poly-Seq](../idp-fundamentals/benchmark-datasets.md#docsplit-poly-seq)

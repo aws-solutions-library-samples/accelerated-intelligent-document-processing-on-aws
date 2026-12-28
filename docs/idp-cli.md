@@ -1120,8 +1120,40 @@ key, says it is yours and that the retained data stays encrypted with it, and pr
 no deletion steps.
 
 The stack's customer-managed KMS key (`CustomerManagedEncryptionKey`) encrypts the
-data buckets, so it is retained too (`DeletionPolicy: Retain`): a deleted key would
-leave every object in the retained buckets unreadable once its deletion window ended.
+deployment's data, so it is retained too (`DeletionPolicy: Retain`): a deleted key
+would leave everything retained that it encrypts unreadable once its deletion window
+ended. That is more than the buckets. The retained resources encrypted with it are:
+
+| Resource | Template | Deletion policy | Removed by `--force-delete-all` |
+|---|---|---|---|
+| `ConfigurationBucket`, `TestSetBucket`, `WebUIBucket` | `template.yaml` | `Retain` | yes |
+| The other data buckets: `InputBucket`, `OutputBucket`, `WorkingBucket`, `DiscoveryBucket`, `ReportingBucket`, `EvaluationBaselineBucket`, `MCPContentBucket`, `FinetuningDataBucket` (see [S3 Bucket Behavior](#delete)) | `template.yaml` | `RetainExceptOnCreate` | yes |
+| `InstalledFeaturesTable` (DynamoDB) | the `FeaturePlatformStack` nested stack (`feature-platform/main-stack-extensions/template.yaml`) | `Retain` | yes |
+| `ExtensionTerraformStateBucket`, when the extension Terraform runner is enabled | the `FeaturePlatformStack` nested stack | `Retain` | yes |
+| `WorkflowsTable`, `CasesTable`, `PoliciesTable` (DynamoDB), when the workflows stack is enabled | the `WORKFLOWSSTACK` nested stack (`nested/workflows/template.yaml`) | `RetainExceptOnCreate` | yes |
+| An installed PII anonymizer's `RestrictedBucket` | the extension's own stack, which encrypts it with the host's key | `Retain`, when the extension's stack is deleted | no; it belongs to the extension's stack |
+
+`LoggingBucket` is retained too and encrypted with an S3 managed key, so the KMS key
+does not affect it. A DynamoDB table whose key is scheduled for deletion becomes
+`INACCESSIBLE_ENCRYPTION_CREDENTIALS`, and AWS emails the account about it.
+
+When the stack is gone, `delete` reads what is still encrypted with the key from the
+resources themselves: every DynamoDB table and S3 bucket the stack and its nested
+stacks retained, and every table and bucket whose name begins with the stack's name,
+which takes in an extension stack's. It prints the `aws kms schedule-key-deletion`
+command only for a key nothing it found uses. For any other key it names each table
+and bucket still encrypted with it, and anything it could not read, and prints no
+command. This runs with `--wait` and `--force-delete-all` and after a Terraform
+delete. Without `--wait`, `delete` says nothing about the key; follow the steps
+below. With `--wait`, a key whose stack's resource list could not be read is
+printed with these steps instead. The check calls `dynamodb:ListTables`,
+`dynamodb:DescribeTable`, `s3:ListAllMyBuckets`, `s3:GetEncryptionConfiguration` and
+`kms:DescribeKey`; what a missing permission keeps it from reading is listed under
+"Not checked", and the command is then not printed. The
+`remove-deleted-stack-resources` sweep does not remove an `ExtensionTerraformStateBucket`,
+because CloudFormation shortens a nested stack's bucket names unpredictably; delete it
+yourself when `delete` names it.
+
 Its alias, `alias/<stack-name>-customer-encryption-key`, is deleted with the stack, so
 a new stack with the same name creates its own key and alias. The key's description
 names the stack it belonged to.
@@ -1132,14 +1164,17 @@ does not delete it, with or without `--force-delete-all`, because scheduling a k
 deletion makes everything it encrypted unreadable, including data copied out of the
 buckets with its encryption intact. Once you no longer need any of the retained data:
 
-1. Find the key id. After a `--force-delete-all` or Terraform delete the CLI prints it.
-   Otherwise it is the `KMSMasterKeyID` of a retained bucket's default encryption
+1. Find the key id. After `--wait`, `--force-delete-all` or a Terraform delete the
+   CLI prints it. Otherwise it is the `KMSMasterKeyID` of a retained bucket's default encryption
    (`aws s3api get-bucket-encryption --bucket <retained-bucket-name>`), or the physical
    id of `CustomerManagedEncryptionKey` in
    `aws cloudformation list-stack-resources --stack-name <stack-id>`, which works for a
    deleted stack when given its stack id.
-2. Delete the retained buckets, or make sure nothing you still need is encrypted with
-   the key.
+2. Delete every retained resource in the table above that still exists: every
+   retained bucket, and the tables of the nested stacks, such as
+   `<stack-name>-FeaturePlatformStack-<id>-InstalledFeaturesTable-<id>`. Or make sure
+   nothing you still need is encrypted with the key. A table's key is the
+   `SSEDescription.KMSMasterKeyArn` of `aws dynamodb describe-table --table-name <name>`.
 3. Schedule the key's deletion. The waiting period is 7 to 30 days, and
    `aws kms cancel-key-deletion` undoes it until then:
 
@@ -3295,7 +3330,11 @@ This command safely identifies and removes ONLY resources belonging to IDP stack
 - IAM policies
 - CloudWatch Logs resource policy entries: the entries of the `AWSLogDeliveryWrite20150319` policy in `--region` whose log group is attributed to a deleted IDP stack by the same rule as the log groups above. An entry with a wildcard, or for another Region or account, is kept; a statement left with no entry is removed, and a policy left with none is deleted
 - S3 buckets (automatically emptied before deletion)
-- DynamoDB tables (PITR disabled before deletion)
+- DynamoDB tables (PITR disabled before deletion), including the tables the nested
+  stacks retain: the Feature Platform stack's `InstalledFeaturesTable` and the
+  workflows stack's `WorkflowsTable`, `CasesTable` and `PoliciesTable`, each attributed
+  to its root stack. A table named for a Terraform deployment or a nested template
+  deployed as a stack of its own is left, because its name names no host stack
 - Lambda network interfaces a stack deployed with `DeployInVPC=true` left in its VPC. Only an `available` interface is deleted, only when its description names exactly a function the deleted stack or one of its nested stacks held (read from CloudFormation by the stack's id, including functions an earlier update replaced), and only when that function no longer exists. An interface is never detached or selected by a name prefix. One still attached is listed under **Skipped** when the deleted stack that held its function was among those read, which needs the Region to have an `available` interface whose function no longer exists; a Region with none is not read further. Unlike the other resource types, this one is also read for a deleted deployment of a name a live stack holds again, because it matches by the deleted stack's id rather than by name; the live stack's interfaces are attached, or named for a function that exists, and are left. A stack read or a function check that AWS throttled is reported under **Errors**, so that the command exits 1 and can be re-run. The deleted stacks of a Region are read newest first and only until every orphaned interface there is attributed, so one interface no deleted IDP stack names, such as another solution's, makes it read every deleted IDP stack of the Region, resources and events, with adaptive retries; in December 2026 a dry run over an account holding about 1,300 deleted IDP stacks took about five minutes. What cannot be resolved, such as a stack whose functions could not be read or an orphaned interface no deleted IDP stack names, is listed under **Warnings**, which do not make the command exit 1. See [Network interfaces after a delete](deployment-private-network.md#network-interfaces-after-a-delete)
 
 > **Note:** This command targets resources that remain in AWS after IDP stacks have already been deleted. These are typically resources with RetainOnDelete policies or non-empty S3 buckets that CloudFormation couldn't delete. All resources are identified by their naming pattern and verified against the deleted stack registry before deletion.

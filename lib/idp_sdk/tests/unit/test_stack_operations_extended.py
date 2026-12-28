@@ -105,6 +105,7 @@ class FakeDeployer:
         self.deploy_result = {}
         self.delete_result = {}
         self.cleanup_result = {}
+        self.retained_kms_keys_result = None
         self.exists_result = True
         self.parameters_result = {}
         self.status_result = None
@@ -131,6 +132,10 @@ class FakeDeployer:
     def cleanup_retained_resources(self, identifier):
         self.calls["cleanup_retained_resources"] = identifier
         return self.cleanup_result
+
+    def retained_kms_keys(self, identifier):
+        self.calls["retained_kms_keys"] = identifier
+        return self.retained_kms_keys_result
 
     def take_delete_notes(self):
         self.calls["take_delete_notes"] = True
@@ -596,6 +601,41 @@ class TestDelete:
 
         assert "cleanup_retained_resources" not in deployer.calls
         assert result.cleanup_result is None
+
+    def test_a_completed_delete_reports_what_still_uses_the_retained_key(
+        self, deployer, aws_credentials
+    ):
+        """Without the force cleanup the retained table is kept, so the retained
+        key and what it still encrypts are read from the deleted stack by id."""
+        stack_id = "arn:aws:cloudformation:us-east-1:123456789012:stack/x/abc"
+        deployer.delete_result = {
+            "success": True,
+            "status": "DELETE_COMPLETE",
+            "stack_id": stack_id,
+        }
+        deployer.retained_kms_keys_result = {
+            "kms_keys_retained": ["k"],
+            "kms_key_users": {"k": {"users": ["DynamoDB table t"], "unchecked": []}},
+        }
+
+        result = _client().stack.delete()
+
+        assert deployer.calls["retained_kms_keys"] == stack_id
+        assert result.retained_kms_keys == deployer.retained_kms_keys_result
+
+    def test_a_forced_delete_reads_the_key_from_the_cleanup_instead(
+        self, deployer, aws_credentials
+    ):
+        deployer.delete_result = {
+            "success": True,
+            "status": "DELETE_COMPLETE",
+            "stack_id": "arn:aws:cloudformation:us-east-1:123456789012:stack/x/abc",
+        }
+
+        result = _client().stack.delete(force_delete_all=True)
+
+        assert "retained_kms_keys" not in deployer.calls
+        assert result.retained_kms_keys is None
 
     def test_wait_false_is_passed_through_when_not_forced(
         self, deployer, aws_credentials

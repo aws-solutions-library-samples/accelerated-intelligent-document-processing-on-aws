@@ -65,13 +65,15 @@ with its v0.6.14 counterpart.
 
 ### Scope of this edition
 
-Every number in the sections below is either measured on v0.6.16 or explicitly marked as
-carried over from an earlier edition.
+Every number in the sections below is measured on v0.6.16, explicitly marked as carried
+over from an earlier edition, or marked where it appears (§2d, §5.5 and §8 among them)
+as measured on a later development build.
 
 | Section | On v0.6.16? | Data |
 |---|---|---|
 | §2 configuration matrix (19 cells × 7 synthetic docs) | ✅ re-measured | `core` synthetic slice (133 runs, 0 failures, exact ground truth), at the **control** model — that suite carries no model override, so §2 is a cross-*configuration* result and the shipped default's own grid is §5.1's |
 | §2c real-corpus accuracy | ✅ **re-measured, ONE arm** | `core` reference slice — **760 scored rows over 760 documents** across both corpora, at the **control** model. ⚠️ The *two-model* comparison the v0.6.8 edition published is **not** refreshed: only the control arm ran, so a Sonnet-5 side would be a cross-release figure. Treat §2c as a cross-configuration result on this release, not a model comparison |
+| §2d ExtractBench Pro, Simple and Advanced at the shipped defaults | ✅ **measured on a later build**, 0.7.1 development build at commit `94f32a9` | 26-document stratified sample, Claude Sonnet 5.5, confidence on, three arms × two runs (156 documents, 0 failures); `benchmarks/results/v0.7.1/extractbenchpro/` and `benchmarks/results/guidance/EX-17.json` |
 | §2.1 integrated + simple hazard | ✅ **re-measured, one model per mode** | `intconf` (6 runs, **control** model) — **closed**, 6/6 complete — and `advverify__extraction-model-sonnet5` (6 runs, shipped default) for the advanced-mode counterpart. ⚠️ No Sonnet 5 `intconf` arm ran, so the simple-mode half is a **one-model** result |
 | §3 scaling | ✅ **re-measured, 3 repeats, control only** | `scaling` (42 runs, 25 → 3,200 rows, three draws per mode per size), at the **control** model. Sonnet 5 at the 3,200-row point is §5.2's `astracap` |
 | §4 cost level and variance | ✅ re-measured | `cost` (control) and `cost__extraction-model-sonnet5`, n=5 each, 25 runs each, all 50 complete at recall 1.000 |
@@ -202,6 +204,15 @@ Headline results at v0.6.16:
     so both ran the smaller `simplegrid` matrix, where they completed **63 of 63 runs** at mean
     recall **0.4959** (Nova Pro) and **0.5089** (Nova Lite). Nova Pro's 0.9508 cell accuracy is
     over **7,286 cells** against the same matrix's Sonnet 4.6 control at **39,690** (§5.1).
+12. **On documents whose values need rules, charts or custom terms, Simple extraction beats
+    Advanced at the shipped defaults** (measured on a later development build, §2d). On the
+    26-document ExtractBench Pro sample with Claude Sonnet 5.5 and confidence on, Simple
+    scored mean value F1 **55.2 and 51.5** in two runs against Advanced's **36.5 and 36.4**,
+    16.9 ± 14.3 points ahead on the paired difference, at about the same cost per document
+    ($1.06 to $1.12 against $0.92 to $1.04), with no document failed. Advanced's clear
+    wins were the three documents Simple flagged `extraction_incomplete`; it was also
+    ahead, by 3 to 11 points, on three others. The opt-in correction pass added
+    3.0 ± 3.1 points for 28% more cost.
 
 > **What changed between releases** is tracked separately in the
 > [Release Audit Trail](releases/) — this paper focuses on *choosing a configuration at the
@@ -680,6 +691,154 @@ reading of it. Render the control grid for yourself with
 python3 benchmarks/harness/aggregate.py \
     --reference-tables benchmarks/results/v0.6.8/core/summary.json
 ```
+
+### 2d. ExtractBench Pro: Simple and Advanced extraction at the shipped defaults
+
+This subsection is measured on a later build than the rest of the page: the 0.7.1
+development build at commit `94f32a9`, on a stack created from it in us-west-2 on
+2026-12-28 and deleted afterwards. ExtractBench Pro's documents are hard in a different
+way from the synthetic statements and the two reference corpora: values are read off
+charts and drawings, counted under rules stated elsewhere in the document, or decoded
+with the document's own terminology ([Benchmark Datasets](../idp-fundamentals/benchmark-datasets.md#extractbench-pro)).
+
+**What ran.** The 26-document stratified sample (`extractbenchpro-stratified`, 688 pages,
+1 to 56 pages a document) through Test Studio, with the stack-managed `extractbenchpro`
+profile as shipped: Claude Sonnet 5.5 extraction, one class per document matched by file
+name, and separate confidence scoring with Amazon Nova Lite and escalation. Beside its
+classes, the profile departs from the solution defaults in four settings: Claude Sonnet 5.5
+in place of the default extraction model, Claude Sonnet 5; section splitting disabled; and
+summarization and rule validation off, so the costs below include neither step. Every other
+setting, confidence scoring and the agentic settings included, is the solution default,
+which is what "the shipped defaults" means in this subsection's title. Three arms,
+two runs each, started in two overlapping waves of one run per arm:
+
+- **Simple**: the profile unchanged.
+- **Advanced**: `extraction.mode: advanced` and nothing else, so the shipped agentic
+  defaults apply: a section of up to 12,000 OCR tokens and 30 pages goes to one agent,
+  and a longer one is split into shards of five pages. 20 of the 26 documents were
+  sharded in both runs.
+- **Advanced with the correction pass**: the same, plus
+  `extraction.agentic.correction_pass.enabled: true`.
+
+Every run's output confirms the arm it is named for: all 26 documents of a Simple run
+report the traditional extraction method, all 26 of an Advanced run the agentic one,
+every document reports Claude Sonnet 5.5, and the correction pass reports a status on
+each of the 20 sharded documents in its runs and on none of the others.
+
+**Two scores.** *Value F1* is the dataset's own metric, computed with the ExtractBench
+evaluator (`llama-extract-bench` 1.2.0, unified value F1, grounding not scored) from each
+document's extraction, and is the metric of the first table in
+[#2878](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2878).
+*Cell accuracy* is matched values over compared values from the stack's own evaluator,
+the metric of the measurements in
+[Extraction and confidence](../extraction-and-confidence.md). Both are means over the 26
+documents, on a 0 to 100 scale, and a document that did not finish would score 0 in
+both; none failed in any run. The mean over documents is the unit here because pooling the
+cells instead weights the few documents with thousands of values over the rest; the
+pooled cell accuracy is in `summary.json` beside each mean.
+
+| Run | Value F1 | Cell accuracy | Documents failed | Cost (USD) | Median / longest seconds a document |
+|---|---|---|---|---|---|
+| Simple, run 1 | **55.2** | **46.3** | 0 of 26 | 29.05 | 304 / 1,513 |
+| Simple, run 2 | **51.5** | **42.1** | 0 of 26 | 27.56 | 309 / 1,510 |
+| Advanced, run 1 | 36.5 | 19.8 | 0 of 26 | 27.11 | 270 / 563 |
+| Advanced, run 2 | 36.4 | 19.3 | 0 of 26 | 23.83 | 238 / 537 |
+| Advanced + correction pass, run 1 | 39.6 | 23.1 | 0 of 26 | 31.94 | 285 / 1,037 |
+| Advanced + correction pass, run 2 | 39.3 | 22.6 | 0 of 26 | 33.14 | 300 / 1,086 |
+
+Cost is each document's metered usage priced with `config_library/pricing.yaml` (sha256
+`4ba0c351a85f`): Amazon Bedrock, Amazon Textract ($10.32 a run, the same in every arm)
+and AWS Lambda. Per document that is $1.06 to $1.12 for Simple, $0.92 to $1.04 for
+Advanced and $1.23 to $1.27 with the correction pass.
+
+**Simple is measurably more accurate on this set.** Averaging each arm's two runs per
+document, Simple is ahead of Advanced by **16.9 ± 14.3 points of value F1** (two standard
+errors of the paired difference over the 26 documents), higher on 17 documents and lower
+on 6, and by **24.7 ± 13.6 points of cell accuracy**. The stack's weighted accuracy agrees
+(0.53 against 0.34, paired difference 0.19 ± 0.13); that is the Finding of
+[EX-17](../benchmark-guidance/extraction.md#agentic-extraction-on-hard-documents), whose
+table states the same figures with unpaired standard errors. At about the same cost per
+document, the arm to use on documents like these is Simple.
+
+**Advanced's large wins are the documents whose answer Simple could not finish.** On three
+documents Simple returned almost nothing, value F1 0.0 to 2.5, and flagged each
+`extraction_incomplete` in both runs: the two largest in the sample,
+`payment_remittance_01` and `payroll_audit_packet_01` (13,480 and 8,966 expected values),
+and `show_entry_check_01` (1,406). Advanced, with ten shards each, scored 23.8 to 65.1 on
+them. Size alone does not predict it: Simple scored 99.4 to 100 on the next four largest
+documents (2,268 to 3,805 values). The flag does: no other document carried it in either
+run. Advanced was also ahead, by 2.8 to 10.8 points, on three documents the single-agent
+default sent to one agent (`fund_structure_file_01`, `med_gas_shutdown_notice_01` and
+`water_loss_audit_02`). Of the other 23 documents, 17 were sharded, and shards lose the
+values that depend on more than one part of a document, which is the failure #2878 set
+out to fix: the 12,000-token default keeps only the short sections whole.
+
+**The correction pass is a small gain that two runs do not establish.** It changed 12 and
+9 of the 20 sharded sections in its two runs and reported no corrections on the others.
+Against Advanced, paired over the 26 documents, it moved value F1 by **+3.0 ± 3.1** and cell
+accuracy by +3.3 ± 3.6; over the 20 sharded documents alone, by +4.3 ± 3.4 and +3.4 ± 4.0.
+Pooled over every cell, its cell accuracy did not rise at all (14.7 in both runs, against
+Advanced's 15.6 and 14.6), because its gains are on documents with few values.
+It cost 28% more per run in total and 47% more in Bedrock spend, and its longest document
+took about twice as long. The prototype in
+[Extraction and confidence](../extraction-and-confidence.md) gained 12.6 and 19.1 points of
+cell accuracy on the multi-shard documents, from results sharded everywhere; the built-in
+pass, which refuses corrections that rewrite a populated list and starts from results the
+single-agent limit had already improved, gained much less here, and these runs do not
+show which difference accounts for it. Leave it off unless a measurement on your own
+documents shows a gain.
+
+**How these compare with the earlier tables.** The #2878 description reports mean value F1
+49.7 for Simple over the same 26 documents in two local runs; this deployed run, with
+confidence on, measured 55.2 and 51.5. It reports 37.6 for Advanced on
+12 of the documents in one run, before the merge fixes and the single-agent limit; Advanced
+at the shipped defaults measured 36.5 and 36.4 over all 26, so the two figures are over
+different documents. The deployed runs in
+[Extraction and confidence](../extraction-and-confidence.md) report cell accuracy 13.6 and
+14.3 for Advanced with sharding everywhere, and 36.2 and 38.1, with 2 of 26 documents lost
+in each run, for a 150,000-token single-agent limit; the shipped 12,000-token default
+measured 19.8 and 19.3 with no document lost, and Simple 46.3 and 42.1.
+
+**Two documents score 0 in every run of every arm, and the cause is the page image.**
+`time_location_chart_02` and `wireline_log_03` are single pages many feet long (160.6 by
+31.9 inches and 8.5 by 182.5 inches). When `ocr.image.target_width` and `target_height`
+are not set, OCR renders every page within a 2,600 by 3,600 pixel ceiling, which leaves
+these two about 16 and 20 pixels per inch (2,601 by 517 and 168 by 3,601 pixels).
+Textract found no text line on the log and four lines of tick marks on the chart, and the
+extraction model, given the same image, returned every value empty rather than guessing,
+so both score 0 in every arm. Raising the ceiling is bounded by Bedrock's 8,000-pixel limit
+on an image side, which still leaves the log under 45 pixels per inch; whether any
+setting makes these documents readable was not tested.
+
+**Why one document scores very differently between runs.** Seven documents moved by 10
+points of value F1 or more between Simple's two runs, two between Advanced's and six with
+the correction pass. In each one examined, the values that moved depend on one decision
+made once for the whole document, and every value downstream of it moved together:
+
+- `drilling_report_bundle_01` (Simple, 100.0 and 20.0): the second run returned 24 of the 30
+  values empty, every one of them a derived total, and flagged `extraction_sparse`; the
+  first worked all 30 out.
+- `rezoning_notice_packet_01` (Simple, 90.5 and 4.8): the second run counted a wider set of
+  parcels, 87 mailed notices against the true 60, and every district total grew with it.
+  No processing issue was raised.
+- `med_gas_shutdown_notice_01` (one agent in both correction-pass runs, so the pass did not
+  run; 71.4 and 100.0): one run counted more outlets as losing supply in every department,
+  and both totals followed.
+
+So a run-to-run swing on one document is one interpretation step going two ways, not
+scattered errors. That it is the model's reading of the rule or diagram, rather than
+something in the pipeline, is an inference from the extracted values; the model's
+reasoning was not inspected. Compare configurations on these documents over repeated runs,
+and read a single document's score as one draw.
+
+**Confidence scoring barely separates right from wrong values here.** Field-confidence
+AUROC was 0.45, 0.60 and 0.39 for the three arms (`benchmarks/results/guidance/EX-17.json`),
+against 0.5 for a random ordering, so on this set a low score is little guide to which
+values to review.
+
+The run-level figures, the per-document scores and the paired statistics are in
+`benchmarks/results/v0.7.1/extractbenchpro/`; the Test Studio run IDs, the stack's
+weighted accuracy, tokens and billed usage are in `benchmarks/results/guidance/EX-17.json`.
 
 ---
 
@@ -1701,6 +1860,19 @@ this edition that deliver one, and the other (Opus 5) costs 23% more. Nothing ab
 worth buying: the most expensive arm in the sweep is beaten on cell accuracy by one costing at
 least 38% less.
 
+**Documents whose values have to be worked out rather than read off a table follow a different
+rule** (§2d, measured on a later development build). Where a value is counted under a rule
+stated elsewhere in the document, read off a chart or drawing, or decoded with the document's
+own terminology, **keep simple mode**: on ExtractBench Pro it scored 55.2 and 51.5 mean value F1
+against advanced mode's 36.5 and 36.4 at about the same cost, because advanced mode's shards
+each see only five pages and the 12,000-token single-agent default keeps only short sections
+whole. Switch a document to advanced mode when simple mode flags it `extraction_incomplete`:
+on the three such documents advanced mode scored 23.8 to 65.1 where simple mode returned
+almost nothing. Leave the correction pass off unless your own measurement shows it pays: it
+added 3.0 ± 3.1 points for 28% more cost. No arm is near a ceiling on this set, and the
+long single-page charts score 0 in every mode (§2d), so none of these is a configuration that
+extracts such documents reliably.
+
 ### 5.6 Classification granularity, modality and strategy
 
 **This is the third measurement of these settings**, after the v0.6.13 and v0.6.14 editions'.
@@ -2213,6 +2385,13 @@ sets this page compares against are under `benchmarks/results/v0.6.14/`, with th
 | §7 | `enforcement/`, `enforcecost/`, `forcing/`, `boundaryab/`, `boundary/`, and the `restate-on`/`restate-off` cells of `core/` | the knobs re-measured on v0.6.16. **`splitcost`, `advsplitcost`, `multiinstance` and `sizerab` did not run** and have **no** v0.6.16 directory; the `multiinstance` and `sizerab` subsections carry earlier editions' figures and say so in place |
 | release A/B | `corefast/`, and `benchmarks/results/v0.6.15-rvprev/corefast/` | the two sides of [releases/v0.6.16.md](releases/v0.6.16.md); no section of this page cites them |
 
+- §2d is not under `benchmarks/results/v0.6.16/`: it was measured on a later development
+  build and its data is in `benchmarks/results/v0.7.1/extractbenchpro/` (`summary.json` per
+  run and per document, `stats.json` with the paired differences, `meta.json` with the stack,
+  commit, arms, scorers and `pricing.yaml` hash) and in
+  `benchmarks/results/guidance/EX-17.json` (the Test Studio run IDs, the stack's weighted
+  accuracy, tokens and billed usage, and the pinned Finding). Value F1 was computed with the
+  ExtractBench evaluator from each document's extraction, outside the stack.
 - The restatement axis of §7 has a second, dedicated source: it was re-measured on its own grid
   at v0.6.10 (`benchmarks/results/v0.6.10/restate710*/`, Sonnet 4.6, 25 runs per arm) and written
   up in [studies/schema-restatement-tokens.md](studies/schema-restatement-tokens.md).
