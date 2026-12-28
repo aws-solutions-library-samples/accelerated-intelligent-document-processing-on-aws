@@ -13,7 +13,8 @@ import ConfigRevisionSelector from '../common/ConfigRevisionSelector';
 import useUserRole from '../../hooks/use-user-role';
 import { mayWriteProfile } from '../discovery/writableProfiles';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { testSetVersionOptions, CURRENT_LABELS, NO_STORED_LABELS, type TestSetVersionOption } from './testSetVersionOptions';
+import { testSetVersionOptions, CURRENT_LABELS, type TestSetVersionOption } from './testSetVersionOptions';
+import { defaultRunContext } from './TestRunner.export';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GqlResult = { data: Record<string, any> };
@@ -43,9 +44,7 @@ const messages = defineMessages<{
   testSetsEmpty: NoMessageValues;
   versionLabel: NoMessageValues;
   versionDescription: NoMessageValues;
-  currentLabels: NoMessageValues;
-  currentLabelsDescription: NoMessageValues;
-  noStoredLabels: NoMessageValues;
+  noRunStarted: NoMessageValues;
   profileLabel: NoMessageValues;
   profileDescription: NoMessageValues;
   profilesLoading: NoMessageValues;
@@ -173,21 +172,11 @@ const messages = defineMessages<{
       'Defaults to the set’s current labels, including any annotation in progress. Pin a published version to score exactly the labels it preserved — that is how two runs of the same set stay comparable once its ground truth has moved.',
     description: 'Help text under the Test set version label of the Run Test Set form.',
   },
-  currentLabels: {
-    id: 'testStudio.runner.version.currentLabels',
-    defaultMessage: 'Current labels',
-    description: 'First option of the Test set version field of the Run Test Set form, the default: score the set’s current labels.',
-  },
-  currentLabelsDescription: {
-    id: 'testStudio.runner.version.currentLabelsDescription',
-    defaultMessage: 'Including any annotation in progress',
-    description: 'Second line of the Current labels option of the Test set version field.',
-  },
-  noStoredLabels: {
-    id: 'testStudio.runner.version.noStoredLabels',
-    defaultMessage: 'No stored labels — a run pinned here scores the current labels',
+  noRunStarted: {
+    id: 'testStudio.runner.noRunStarted',
+    defaultMessage: 'No response data from startTestRun mutation',
     description:
-      'Warning on an option of the Test set version field for a published version that has no labels stored, so a run pinned to it scores the set’s current labels instead.',
+      'Error on the Run Test Set form when the server answered the start request with no run. startTestRun is the name of the API operation; keep it as it is.',
   },
   profileLabel: {
     id: 'testStudio.runner.profile.label',
@@ -339,13 +328,7 @@ const TestRunner = ({
 
   // Built in testSetVersionOptions.ts, which also explains why a version with no stored
   // labels is called out here rather than discovered in the copier's log after the run.
-  // Their text is translated here; the rule's own strings are the English.
-  const noStoredLabels = intl.formatMessage(messages.noStoredLabels);
-  const versionOptionsForSet = testSetVersionOptions(testSetVersions).map((option) =>
-    option.value === CURRENT_LABELS
-      ? { ...option, label: intl.formatMessage(messages.currentLabels), description: intl.formatMessage(messages.currentLabelsDescription) }
-      : { ...option, description: option.description?.replace(NO_STORED_LABELS, noStoredLabels) },
-  );
+  const versionOptionsForSet = testSetVersionOptions(testSetVersions, intl);
   const selectedTestSetVersionOption =
     versionOptionsForSet.find((o) => o.value === (selectedTestSetVersion === null ? CURRENT_LABELS : String(selectedTestSetVersion))) ??
     versionOptionsForSet[0];
@@ -388,8 +371,7 @@ const TestRunner = ({
       const filesToProcess = numberOfFiles.trim() ? parseInt(numberOfFiles.trim(), 10) : totalFiles;
       // Saved with the run as its context and shown to every user of the list, whatever their
       // language, so it stays English like the rest of the stored run data.
-      const defaultContext = `Test set: ${testSetName} using version (${versionName}) with ${filesToProcess} files`;
-      setContext(defaultContext);
+      setContext(defaultRunContext(testSetName, versionName, filesToProcess));
     }
   }, [selectedTestSet, selectedVersion, testSets, numberOfFiles]);
 
@@ -457,7 +439,9 @@ const TestRunner = ({
       console.log('TestRunner: GraphQL result:', result);
 
       if (!result?.data?.startTestRun) {
-        throw new Error('No response data from startTestRun mutation');
+        logger.error('Failed to start test run: no response data from startTestRun mutation');
+        setError(intl.formatMessage(messages.noRunStarted));
+        return;
       }
 
       logger.info('Test run started:', result.data.startTestRun);

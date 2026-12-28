@@ -23791,6 +23791,10 @@
     "defaultMessage": "This test set has no documents",
     "description": "Tooltip of the disabled Run Test button, and placeholder of the Number of Files field, when the chosen test set holds no documents."
   },
+  "testStudio.runner.noRunStarted": {
+    "defaultMessage": "No response data from startTestRun mutation",
+    "description": "Error on the Run Test Set form when the server answered the start request with no run. startTestRun is the name of the API operation; keep it as it is."
+  },
   "testStudio.runner.pattern": {
     "defaultMessage": "Pattern: {pattern}",
     "description": "Second line of an option of the Select Test Set list for a set built from a file pattern. {pattern} is the file pattern, such as invoices/*.pdf."
@@ -23886,6 +23890,10 @@
   "testStudio.runner.version.noStoredLabels": {
     "defaultMessage": "No stored labels — a run pinned here scores the current labels",
     "description": "Warning on an option of the Test set version field for a published version that has no labels stored, so a run pinned to it scores the set’s current labels instead."
+  },
+  "testStudio.runner.version.option": {
+    "defaultMessage": "v{version}",
+    "description": "An option of the Test set version field of the Run Test Set form: a published version of the set, such as v3. {version} is the version number. Very short."
   },
   "testStudio.runnerStatus.abort": {
     "defaultMessage": "Abort",
