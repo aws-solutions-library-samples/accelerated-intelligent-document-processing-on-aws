@@ -19924,7 +19924,7 @@
     "sourceHash": "6ca6a19e6007eae4"
   },
   "reviewQueues.queueProgress.completed": {
-    "message": "{total, plural, one {{count} document sur # terminé} other {{count} documents sur # terminés}}",
+    "message": "{count} sur {total, plural, one {# document terminé} other {# documents terminés}}",
     "sourceHash": "55393c7ea4ee02e6"
   },
   "reviewQueues.queueProgress.title": {
