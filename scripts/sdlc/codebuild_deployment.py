@@ -518,8 +518,9 @@ STARTUP_SWEEPS = (
         fails_run=True,
         why=(
             "Fatal. The ceiling is five VPCs per region and this sweep is the "
-            "only thing that removes the `*-apigw-vpc` stacks a failed manual "
-            "VPC test leaves behind, so an inert sweep walks the account into a "
+            "only thing that removes the historical `<run stack>-apigw-vpc` "
+            "stacks left by the older harness that stood up a VPC per run, so "
+            "an inert sweep walks the account into a "
             "bound that fails every VPC-requiring deploy — and VPC teardown has "
             "its own orphaned-ENI mode, so what it leaves gets harder to remove "
             "the longer it sits. The limit is stated in this reaper's own stuck- "
@@ -700,23 +701,19 @@ def _first_failure_reason(existing, candidate):
 #: Stacks the Step 0 stack and bucket sweeps leave standing, the only two sweeps
 #: that read this set. The stack sweep spares each one and its `-iam` pre-stack
 #: (`_is_exempt_stack_or_pre_stack`); the bucket sweep spares every bucket named
-#: for it (`_named_for_exempt_stack`). Without the set, the stack sweep would take
-#: that stack and its pre-stack, and the bucket sweep its buckets, once each
-#: passed that sweep's age gate. The stack sweep lists such a stack in either
-#: status an update in place completes or rolls back to (`UPDATE_COMPLETE`,
-#: `UPDATE_ROLLBACK_COMPLETE`), though not while an update is in progress or
-#: after one stops in `UPDATE_ROLLBACK_FAILED`, and past its gate keeps one it
-#: lists only for a retention marker, which a run writes for its own stack alone.
-#: Past its gate, the bucket sweep keeps a bucket only while a stack of its run
-#: survives, read through a run prefix that `idp-ux-nightly` does not carry.
-#: That name is reserved for a review stack that outlives every run, updated in
-#: place rather than created per run. Each sweep asks the set ahead of its age
-#: gate and of the run-prefix protection it applies, so a name it spares is
-#: counted as not examined, never reported as an item whose age could not be
-#: established (#1445). The BDA, IAM-role, IAM-policy and KMS-key sweeps do not
-#: read the set: each reaps only names carrying a run prefix, and
-#: test_startup_sweep_outcomes.py computes that no name opening with a member's
-#: name carries one.
+#: for it (`_named_for_exempt_stack`). Every Step 0 sweep that selects by name
+#: reaps only names carrying a run prefix (`_IDP_RUN_PREFIX_RE`), and no name
+#: opening with a member's carries one, which test_startup_sweep_outcomes.py
+#: computes for every member, so the run-prefix requirement already passes these
+#: stacks and their buckets over. The two sweeps still ask the set first, as a
+#: second line behind that requirement: they are the two that once selected by
+#: a bare `idp-` prefix, and without the set a change to the run-prefix pattern
+#: alone would reach a stack that outlives every run, updated in place rather
+#: than created per run. Each sweep asks the set ahead of its age gate and of the
+#: run-prefix protection it applies, so a name it spares is counted as not
+#: examined, never reported as an item whose age could not be established
+#: (#1445). The BDA, IAM-role, IAM-policy and KMS-key sweeps do not read the set:
+#: each has always reaped only names carrying a run prefix.
 #: Registered in scripts/tests/gate_exemptions.json.
 SWEEP_EXEMPT_STACK_NAMES = frozenset({"idp-ux-nightly", "idp-loadprobe"})
 
@@ -750,12 +747,12 @@ def _is_exempt_stack_or_pre_stack(name: str) -> bool:
     `_named_for_exempt_stack` takes every `<stack>-…`, and kept to those two on
     purpose. That sweep reaches it only for top-level stacks, having passed over
     every nested stack first, so the long-lived stack's nested stacks never
-    depend on it. Any other top-level stack named `<stack>-…` is a stack of its
-    own, which, were it spared, would hold its IAM roles until somebody removed
-    it by hand, so it is reaped like the rest once it passes the age gate: a
-    throwaway somebody named after the long-lived stack, and equally a feature
-    extension installed into it under the default stack name
-    `<stack>-feature-<id>`.
+    depend on it. These two are the names counted as long-lived. Any other
+    top-level stack named `<stack>-…` is a stack of its own, such as a throwaway
+    somebody named after the long-lived stack, or a feature extension installed
+    into it under the default stack name `<stack>-feature-<id>`. It carries no
+    run prefix, so the stack sweep keeps it too, and counts it as not named for
+    a test run rather than as the long-lived stack's.
     """
     return any(name in (stack, f"{stack}-iam") for stack in SWEEP_EXEMPT_STACK_NAMES)
 
@@ -10767,10 +10764,9 @@ def _report_age_unestablishable(names, consequence):
         )
 
 
-# Only reap *-apigw-vpc stacks older than this. A manual/local PRIVATE-VPC
-# test can legitimately be running concurrently with a CI job; a young stack
-# may be that in-flight test, so the age gate prevents this reaper from
-# deleting a VPC that is still in use. Historical leaks are always far older.
+# Only reap <run stack>-apigw-vpc stacks older than this, so a run still
+# tearing its VPC stack down is never raced. Historical leaks are always far
+# older.
 APIGW_VPC_STALE_AGE_SECONDS = 2 * 3600
 
 
@@ -10778,13 +10774,15 @@ def cleanup_stale_apigw_test_vpcs():
     """Reap OLD leftover apigw test VPC stacks (defense in depth).
 
     Routine CI no longer creates test VPCs (the every-run apigw test is the
-    no-VPC GLOBAL variant), so this exists to clean up historical `*-apigw-vpc`
-    stragglers and any left by a manual PRIVATE-VPC test whose teardown failed.
+    no-VPC GLOBAL variant), so this exists to clean up historical
+    `<run stack>-apigw-vpc` stragglers, named for a run (`_IDP_RUN_PREFIX_RE`), whose
+    teardown failed. A VPC stack with any other name, a manual test's included,
+    is not one this harness created and is left for whoever deployed it.
     Left unchecked these hold VPCs until the account hits its quota.
 
-    Age-gated (APIGW_VPC_STALE_AGE_SECONDS): a manual VPC test could be running
-    concurrently, so only stacks older than the threshold are deleted — never a
-    possibly-in-flight one. The gate fails CLOSED and its skip is reported in
+    Age-gated (APIGW_VPC_STALE_AGE_SECONDS): only stacks older than the
+    threshold are deleted, so a run still tearing its VPC stack down is never
+    raced. The gate fails CLOSED and its skip is reported in
     its own counter: a stack whose `CreationTime` the listing did not carry has
     an age that cannot be established, which is not the same claim as being old
     enough to delete (#1445).
@@ -10826,7 +10824,10 @@ def cleanup_stale_apigw_test_vpcs():
         ):
             for s in page.get("StackSummaries", []):
                 name = s.get("StackName", "")
-                if not (name.startswith("idp-") and name.endswith("-apigw-vpc")):
+                # A run's test VPC stack is `<run stack>-apigw-vpc`, so it carries
+                # the run prefix; any other `idp-…-apigw-vpc` is not this
+                # harness's to delete.
+                if not name.endswith("-apigw-vpc") or _run_prefix_of(name) is None:
                     continue
                 age = _listing_age_seconds(s.get("CreationTime"), now)
                 if age is None:
@@ -10841,7 +10842,7 @@ def cleanup_stale_apigw_test_vpcs():
                     skipped_young += 1
                     print(
                         f"[{name}] skipping — only {age / 60:.0f}m old "
-                        f"(may be an in-flight manual VPC test)"
+                        f"(its run may still be tearing it down)"
                     )
     except Exception as e:  # noqa: BLE001
         return _sweep_finding(
@@ -11458,8 +11459,11 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
     deploy. This startup reaper converges the account back to clean regardless
     of whether any individual run finished its own cleanup.
 
-    Targets top-level idp- stacks (main deploy stacks, their `-iam` stacks, and
-    the -apigw/-waf/-apigwpriv/-jobsapi probe stacks + their -iam stacks). A
+    Targets top-level stacks whose name carries a run prefix (idp-MMDD-HHMMSS,
+    `_IDP_RUN_PREFIX_RE`, the name generate_stack_name() gives): main deploy
+    stacks, their `-iam` stacks, and the -apigw/-waf/-apigwpriv/-jobsapi probe
+    stacks + their -iam stacks. A stack whose name merely opens with `idp-` is
+    not one this harness deployed and is never a candidate. A
     `-iam` stack is deleted only once its main stack no longer exists, asked with
     describe_stacks: the main stack deletes through the CFServiceRole the `-iam`
     stack holds, and deleting both in one pass stranded the main stack
@@ -11476,10 +11480,12 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
     run is never deleted. Never raises. Skips *-apigw-vpc (owned
     by cleanup_stale_apigw_test_vpcs), the persistent pipeline stack, and each
     SWEEP_EXEMPT_STACK_NAMES stack and its `-iam` pre-stack, whose names carry
-    no run prefix for anything below to protect, so the age gate alone would
-    take them. Only those two names (`_is_exempt_stack_or_pre_stack`): any
-    other top-level stack named for that stack is reaped like the rest. This
-    sweep and the bucket sweep are the only Step 0 sweeps that read that set.
+    no run prefix, so the run-prefix requirement already passes them over; the
+    set is asked first as a second line behind it. Only those two names
+    (`_is_exempt_stack_or_pre_stack`) are counted as long-lived; any other
+    top-level stack named for that stack carries no run prefix either and is
+    counted as not named for a test run. This sweep and the bucket sweep are
+    the only Step 0 sweeps that read that set.
 
     ONE enumeration of targets, `list_stacks`. Returns the Step 0 sweep outcome
     described at STARTUP_SWEEPS: an empty list only if the listing answered and
@@ -11529,6 +11535,7 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
         stale, skipped_young = [], 0
         skipped_retained = 0
         skipped_long_lived = 0
+        skipped_not_run = 0
         age_unestablishable = []
         #: {run_prefix: why} for a run whose marker read did not answer. Its own
         #: counter rather than folded into `skipped_retained`, because "retained
@@ -11581,9 +11588,12 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
         }
         kept_terraform_runs = set(terraform_runs or ())
         if terraform_runs is None:
+            # A label with no run prefix is never selected below, so only a
+            # run's label has a run to keep.
             for label in labels:
-                label_match = _IDP_RUN_PREFIX_RE.match(label)
-                kept_terraform_runs.add(label_match.group(1) if label_match else label)
+                label_run = _run_prefix_of(label)
+                if label_run is not None:
+                    kept_terraform_runs.add(label_run)
         skipped_terraform = 0
         directory_sweeps = []
         for s in summaries:
@@ -11599,8 +11609,12 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
             if _is_exempt_stack_or_pre_stack(name):
                 skipped_long_lived += 1
                 continue
-            match = _IDP_RUN_PREFIX_RE.match(name)
-            run_prefix = match.group(1) if match else name
+            run_prefix = _run_prefix_of(name)
+            if run_prefix is None:
+                # Not a name this harness gives a stack (generate_stack_name), so
+                # it is somebody else's, however it opens: never a candidate.
+                skipped_not_run += 1
+                continue
             if run_prefix in kept_terraform_runs:
                 skipped_terraform += 1
                 continue
@@ -11659,6 +11673,11 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
         if skipped_long_lived:
             print(
                 f"  ({skipped_long_lived} named for a long-lived stack, not examined)"
+            )
+        if skipped_not_run:
+            print(
+                f"  ({skipped_not_run} idp- stack(s) not named for a test run, "
+                "not examined)"
             )
         for run_prefix, why in sorted(markers_unreadable.items()):
             print(
@@ -11835,12 +11854,38 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
 # concurrent pipeline's in-flight buckets are never touched.
 IDP_BUCKET_STALE_AGE_SECONDS = 6 * 3600  # 6h
 
-# idp- run-prefix: "idp-MMDD-HHMMSS". A bucket name is
-# "idp-MMDD-HHMMSS[-suffix]-<role>bucket-<rand>"; we group by this prefix so a
-# bucket is protected iff its RUN still has any CloudFormation stack. A name
-# with no such prefix gets none of that protection, which is why a long-lived
-# stack is named in SWEEP_EXEMPT_STACK_NAMES instead.
-_IDP_RUN_PREFIX_RE = re.compile(r"^(idp-\d{4}-\d{6})")
+# idp- run-prefix: "idp-MMDD-HHMMSS", the name generate_stack_name() gives every
+# stack this harness deploys (a probe or transform test appends "-<suffix>"). A
+# bucket name is "idp-MMDD-HHMMSS[-suffix]-<role>bucket-<rand>"; we group by
+# this prefix so a bucket is protected iff its RUN still has any CloudFormation
+# stack. It is also what makes a name the harness's to reap at all: every Step 0
+# sweep that selects by name reaps only a name carrying this prefix, so a name
+# that merely opens with "idp-" (the publish artifacts bucket, a custom-config
+# staging bucket, another team's stack) is never a candidate. The digits may not
+# run on, so a longer number after "idp-" is not read as a run.
+_IDP_RUN_PREFIX_RE = re.compile(r"^(idp-\d{4}-\d{6})(?!\d)")
+
+#: Name prefixes of the S3 buckets idp-cli and idp-feature-cli create and keep
+#: across runs: the default publish artifacts bucket
+#: (`idp-accelerator-artifacts-<account>-<region>`, DEFAULT_ARTIFACTS_BUCKET_PREFIX
+#: in idp_sdk/_core/s3_security.py and idp_feature_sdk/s3_owner.py) and the
+#: bucket `idp-cli deploy --custom-config` stages a configuration in
+#: (`idp-cli-config-<account>-<region>-<suffix>`, idp_sdk/_core/stack.py). Neither
+#: carries a run prefix, so the bucket sweep would not select one anyway; it asks
+#: this first as well, because deleting the artifacts bucket fails every
+#: concurrent publish in the account.
+CLI_BUCKET_NAME_PREFIXES = ("idp-accelerator-artifacts-", "idp-cli-config-")
+
+
+def _is_cli_bucket(name: str) -> bool:
+    """Whether `name` is a bucket idp-cli or idp-feature-cli keeps across runs."""
+    return name.startswith(CLI_BUCKET_NAME_PREFIXES)
+
+
+def _run_prefix_of(name: str):
+    """The `idp-MMDD-HHMMSS` run prefix `name` opens with, or None."""
+    match = _IDP_RUN_PREFIX_RE.match(name)
+    return match.group(1) if match else None
 
 
 def _live_idp_run_prefixes():
@@ -11928,14 +11973,18 @@ def cleanup_stale_idp_buckets():
     `idp-cli delete` leaves the bucket behind even after the stack is gone.
     Thousands accumulated this way. This converges them back regardless.
 
-    Safety: a bucket named for a SWEEP_EXEMPT_STACK_NAMES stack is never
-    emptied or deleted. That stack's name carries no run prefix, so the
-    live-stack protection below cannot reach its buckets even while it is up,
-    and unlike the IAM-role, IAM-policy and BDA sweeps this one reaps an old
-    `idp-` bucket whether or not its name carries a run prefix. That is why it
-    and the stack sweep are the only Step 0 sweeps that read the set.
-    Any other bucket is deleted only if BOTH
-      * its run-prefix (idp-MMDD-HHMMSS) has NO surviving CloudFormation stack
+    Safety: only a bucket whose name carries a run prefix (idp-MMDD-HHMMSS,
+    `_IDP_RUN_PREFIX_RE`) is a candidate, as in the IAM-role, IAM-policy, KMS
+    and BDA sweeps. It used to take any old `idp-` bucket no live run owned,
+    and so deleted the CI account's publish artifacts bucket
+    (`idp-accelerator-artifacts-<account>-<region>`) under a concurrent
+    publish. A bucket idp-cli or idp-feature-cli keeps across runs
+    (CLI_BUCKET_NAME_PREFIXES) is set aside first, and a bucket named for a
+    SWEEP_EXEMPT_STACK_NAMES stack next; neither name carries a run prefix, so
+    both checks are a second line behind the first, kept so that a change to
+    the run-prefix pattern cannot reach those buckets on its own.
+    A run bucket is deleted only if BOTH
+      * its run-prefix has NO surviving CloudFormation stack
         (so no in-flight/partly-deployed run owns it), AND
       * its age is KNOWN and exceeds IDP_BUCKET_STALE_AGE_SECONDS (a backstop
         for a brand-new bucket whose stack hasn't registered yet).
@@ -11996,16 +12045,25 @@ def cleanup_stale_idp_buckets():
     try:
         stale, skipped_protected, skipped_young = [], 0, 0
         skipped_long_lived = 0
+        not_run_buckets = 0
         age_unestablishable = []
         for b in listed:
             name = b.get("Name", "")
             if not name.startswith("idp-"):
                 continue
+            if _is_cli_bucket(name):
+                not_run_buckets += 1
+                continue
             if _named_for_exempt_stack(name):
                 skipped_long_lived += 1
                 continue
-            m = _IDP_RUN_PREFIX_RE.match(name)
-            if m and m.group(1) in protected:
+            run = _run_prefix_of(name)
+            if run is None:
+                # Not a name this harness gives a bucket, so nothing ties it to a
+                # run whose end could be established: never a candidate.
+                not_run_buckets += 1
+                continue
+            if run in protected:
                 skipped_protected += 1
                 continue
             age = _listing_age_seconds(b.get("CreationDate"), now)
@@ -12028,6 +12086,11 @@ def cleanup_stale_idp_buckets():
         if skipped_long_lived:
             print(
                 f"  ({skipped_long_lived} named for a long-lived stack, not examined)"
+            )
+        if not_run_buckets:
+            print(
+                f"  ({not_run_buckets} idp- bucket(s) not named for a test run, "
+                "not examined)"
             )
         _report_age_unestablishable(
             age_unestablishable,
@@ -14968,9 +15031,8 @@ def update_ux_nightly_stack(template_url: str, stack_name: str | None = None) ->
     would otherwise never gain a permission granted after the stack was first
     deployed.
 
-    The deploy passes no --custom-config, which would upload a local file to an
-    idp-cli-config-* bucket the bucket sweep reaps, and no --admin-email, which the
-    update path does not need; parameters keep their previous values. Success is
+    The deploy passes no --custom-config and no --admin-email, which the update
+    path does not need; parameters keep their previous values. Success is
     read back off the stack, by status and by LastUpdatedTime, rather than off the
     exit code, since an exit of 0 alone can mean nothing was applied.
     """

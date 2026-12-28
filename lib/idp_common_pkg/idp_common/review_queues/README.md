@@ -1454,7 +1454,7 @@ send reason is shown to reviewers as the item's `sentToReview`.
 tracker event for a `HOLDING` item whose phase 1 succeeded, deletes one whose
 phase 1 failed; resends, retries or fails a stuck finalize; withdraws a document's
 item whose tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
-refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth`, `ReviewLeaseExpiries` and related
+refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth` (one datum per queue, with a `Queue` dimension), `ReviewLeaseExpiries` and related
 metrics. For every queue not yet marked ready for `QueueProfileIndex` it also gives
 older items their `QueueProfilePK`, `BACKFILL_MAX_PAGES` pages of `BACKFILL_PAGE`
 items per run, resuming from `QPINDEX`/`BACKFILL` (`profileIndexBackfilled` in the

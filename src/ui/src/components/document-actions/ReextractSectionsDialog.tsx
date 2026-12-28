@@ -195,7 +195,7 @@ const ReextractSectionsDialog = ({
       <SpaceBetween size="m">
         {error && (
           <Alert type="error">
-            <FormattedMessage {...messages.failed} values={{ error: getErrorMessage(error.cause) }} />
+            <FormattedMessage {...messages.failed} values={{ error: getErrorMessage(error.cause, intl) }} />
           </Alert>
         )}
         <FormField label={intl.formatMessage(messages.fieldLabel)} description={intl.formatMessage(messages.fieldDescription)}>

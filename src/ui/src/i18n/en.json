@@ -247,6 +247,18 @@
     "defaultMessage": "Document discovery failed",
     "description": "Error under the Quick Start input when discovery of the attached documents failed and the server gave no reason."
   },
+  "agentChat.quickStartUpload.discoveryNotStarted": {
+    "defaultMessage": "Failed to start document discovery",
+    "description": "Error under the Quick Start input when the server did not start the discovery of the attached documents and gave no reason."
+  },
+  "agentChat.quickStartUpload.noDiscoveryBucket": {
+    "defaultMessage": "Discovery bucket is not configured",
+    "description": "Error under the Quick Start input when the deployment has no storage bucket for document discovery, so the attached document cannot be uploaded. \"Discovery\" is the name of the feature that finds the document classes."
+  },
+  "agentChat.quickStartUpload.noUploadUrl": {
+    "defaultMessage": "Failed to get an upload URL",
+    "description": "Error under the Quick Start input when the server gave no address to upload the attached document to."
+  },
   "agentChat.quickStartUpload.packaging": {
     "defaultMessage": "Packaging documents",
     "description": "Progress step under the Quick Start input while the attached documents are packaged for upload."
@@ -255,9 +267,21 @@
     "defaultMessage": "Discovery did not start because the configuration profile's settings could not be confirmed just now. Try again in a moment.",
     "description": "Error under the Quick Start input when the server could not read, for a moment, whether the configuration profile may be processed, so discovery of the attached documents did not start; sending them again can succeed."
   },
+  "agentChat.quickStartUpload.unsupportedUploadMethod": {
+    "defaultMessage": "Server returned an unsupported upload method",
+    "description": "Error under the Quick Start input when the server asked for a way of uploading the attached document that the UI does not support."
+  },
   "agentChat.quickStartUpload.uploadFailed": {
     "defaultMessage": "Upload failed",
     "description": "Error under the Quick Start input when uploading the attached documents failed with no error message."
+  },
+  "agentChat.quickStartUpload.uploadHttpError": {
+    "defaultMessage": "Upload failed: HTTP {status} {statusText}",
+    "description": "Error under the Quick Start input when the storage refused the upload of the attached documents. Keep HTTP as it is. {status} is the HTTP status code, such as 403; {statusText} is the storage's own short text for it, such as Forbidden, shown as it is."
+  },
+  "agentChat.quickStartUpload.uploadHttpStatus": {
+    "defaultMessage": "Upload failed: HTTP {status}",
+    "description": "Error under the Quick Start input when the storage refused the upload of the attached documents and gave no text. Keep HTTP as it is. {status} is the HTTP status code, such as 403."
   },
   "agentChat.quickStartWidget.close": {
     "defaultMessage": "Close",
@@ -306,6 +330,14 @@
   "agentChat.session.loadFailed": {
     "defaultMessage": "Failed to load chat session. Please try again.",
     "description": "Error above the Agent Chat messages when a previous conversation could not be loaded."
+  },
+  "agentChat.session.noStreamingCredentials": {
+    "defaultMessage": "No AWS credentials available for streaming.",
+    "description": "Error above the Agent Chat messages when a message could not be sent because the browser's session has no AWS credentials to stream the answer with."
+  },
+  "agentChat.session.replyTimedOut": {
+    "defaultMessage": "Timed out waiting for the assistant response. The request may still be processing — try reloading the chat session.",
+    "description": "Error above the Agent Chat messages when the answer did not arrive in time; it may still come, and reloading the conversation shows it."
   },
   "agentChat.session.sendFailed": {
     "defaultMessage": "Failed to send message. Please try again.",
@@ -442,6 +474,10 @@
   "agents.page.jobFailed": {
     "defaultMessage": "Job processing failed",
     "description": "Error on the agents page when the agents' job failed and the server sent no reason."
+  },
+  "agents.page.noJob": {
+    "defaultMessage": "Failed to create analytics job - received null response",
+    "description": "Error on the agents page when the server accepted the question but started no job for it and sent no reason."
   },
   "agents.page.submitFailed": {
     "defaultMessage": "Failed to submit query",
@@ -658,6 +694,18 @@
   "agents.result.responseType": {
     "defaultMessage": "Response type: <strong>{type}</strong>",
     "description": "Notice above an agent's results. {type} is the result type the agent returned (plotData, table or text), in bold and as is, or the word for an unknown type."
+  },
+  "agents.result.responseTypeName.plotData": {
+    "defaultMessage": "plotData",
+    "description": "Result type of an agent's answer as stored, after \"Response type:\". English shows the stored value; a translation spells it out as a short readable label. plotData: the answer is a chart."
+  },
+  "agents.result.responseTypeName.table": {
+    "defaultMessage": "table",
+    "description": "Result type of an agent's answer as stored, after \"Response type:\". English shows the stored value; a translation spells it out as a short readable label. table: the answer is a table."
+  },
+  "agents.result.responseTypeName.text": {
+    "defaultMessage": "text",
+    "description": "Result type of an agent's answer as stored, after \"Response type:\". English shows the stored value; a translation spells it out as a short readable label. text: the answer is text."
   },
   "agents.result.resultsFor": {
     "defaultMessage": "Results for: <i>{query}</i>",
@@ -1051,9 +1099,321 @@
     "defaultMessage": "Some Bedrock quotas could not be read",
     "description": "Heading of a warning shown above the capacity results when the service could not read one or more Bedrock model quotas from AWS Service Quotas."
   },
+  "cloudscape.modal.closeAriaLabel": {
+    "defaultMessage": "Close modal",
+    "description": "Screen-reader name of the close (X) button of every dialog that sets no label of its own. It replaces Cloudscape's French (which says \"modal\"), so it must read the same as the sign-out dialog's topNavigation.signOutModal.closeAriaLabel."
+  },
+  "common.apiError.code.alreadyClaimed": {
+    "defaultMessage": "ALREADY_CLAIMED: {detail}",
+    "description": "Error text the server sent as the code ALREADY_CLAIMED followed by a detail, shown in the message for a failed call. The code means the review item or document is already claimed by, or assigned to, someone else. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.alreadyReviewed": {
+    "defaultMessage": "ALREADY_REVIEWED: {detail}",
+    "description": "Error text the server sent as the code ALREADY_REVIEWED followed by a detail, shown in the message for a failed call. The code means the document is already reviewed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.alreadyYours": {
+    "defaultMessage": "ALREADY_YOURS: {detail}",
+    "description": "Error text the server sent as the code ALREADY_YOURS followed by a detail, shown in the message for a failed call. The code means the review item is already claimed by the same user. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.answersInvalid": {
+    "defaultMessage": "ANSWERS_INVALID: {detail}",
+    "description": "Error text the server sent as the code ANSWERS_INVALID followed by a detail, shown in the message for a failed call. The code means the answers to the questionnaire are not valid. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.answersTooLarge": {
+    "defaultMessage": "ANSWERS_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code ANSWERS_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the answers to the questionnaire are larger than the size allowed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.assigneeNotEligible": {
+    "defaultMessage": "ASSIGNEE_NOT_ELIGIBLE: {detail}",
+    "description": "Error text the server sent as the code ASSIGNEE_NOT_ELIGIBLE followed by a detail, shown in the message for a failed call. The code means the person chosen as assignee cannot take the item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.badArgument": {
+    "defaultMessage": "BAD_ARGUMENT: {detail}",
+    "description": "Error text the server sent as the code BAD_ARGUMENT followed by a detail, shown in the message for a failed call. The code means a request argument is missing or not valid. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.badConfiguration": {
+    "defaultMessage": "BAD_CONFIGURATION: {detail}",
+    "description": "Error text the server sent as the code BAD_CONFIGURATION followed by a detail, shown in the message for a failed call. The code means the deployment is misconfigured. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.badQuestionnaire": {
+    "defaultMessage": "BAD_QUESTIONNAIRE: {detail}",
+    "description": "Error text the server sent as the code BAD_QUESTIONNAIRE followed by a detail, shown in the message for a failed call. The code means the questionnaire of a queue is not valid. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.baselineNotConfigured": {
+    "defaultMessage": "BASELINE_NOT_CONFIGURED: {detail}",
+    "description": "Error text the server sent as the code BASELINE_NOT_CONFIGURED followed by a detail, shown in the message for a failed call. The code means the bucket for the evaluation baseline is not configured, so the baseline cannot be saved. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.bdaMode": {
+    "defaultMessage": "BDA_MODE: {detail}",
+    "description": "Error text the server sent as the code BDA_MODE followed by a detail, shown in the message for a failed call. The code means the document is processed with Bedrock Data Automation, which does not allow section, class, page and text changes. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.capReached": {
+    "defaultMessage": "CAP_REACHED: {detail}",
+    "description": "Error text the server sent as the code CAP_REACHED followed by a detail, shown in the message for a failed call. The code means the reviewer already holds as many claims as the queue allows. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.caseKey": {
+    "defaultMessage": "CASE_KEY: {detail}",
+    "description": "Error text the server sent as the code CASE_KEY followed by a detail, shown in the message for a failed call. The code means a document whose key has the shape of a case item cannot be reviewed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.caseTimedOut": {
+    "defaultMessage": "CASE_TIMED_OUT: {detail}",
+    "description": "Error text the server sent as the code CASE_TIMED_OUT followed by a detail, shown in the message for a failed call. The code means the step of the case has timed out. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.caseUnreadable": {
+    "defaultMessage": "CASE_UNREADABLE: {detail}",
+    "description": "Error text the server sent as the code CASE_UNREADABLE followed by a detail, shown in the message for a failed call. The code means the review item has lost its case. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.configUnavailable": {
+    "defaultMessage": "CONFIG_UNAVAILABLE: {detail}",
+    "description": "Error text the server sent as the code CONFIG_UNAVAILABLE followed by a detail, shown in the message for a failed call. The code means the queue definitions could not be read. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.contentTooLarge": {
+    "defaultMessage": "CONTENT_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code CONTENT_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the content is larger than the size allowed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.correctionsNotAllowed": {
+    "defaultMessage": "CORRECTIONS_NOT_ALLOWED: {detail}",
+    "description": "Error text the server sent as the code CORRECTIONS_NOT_ALLOWED followed by a detail, shown in the message for a failed call. The code means the data extracted for the queue is view only or hidden, so corrections are refused. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.cycleChanged": {
+    "defaultMessage": "CYCLE_CHANGED: {detail}",
+    "description": "Error text the server sent as the code CYCLE_CHANGED followed by a detail, shown in the message for a failed call. The code means the document has a newer review cycle. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.documentNotFound": {
+    "defaultMessage": "DOCUMENT_NOT_FOUND: {detail}",
+    "description": "Error text the server sent as the code DOCUMENT_NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the document no longer exists. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.documentOnly": {
+    "defaultMessage": "DOCUMENT_ONLY: {detail}",
+    "description": "Error text the server sent as the code DOCUMENT_ONLY followed by a detail, shown in the message for a failed call. The code means the action is available for a document but not for a case item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.draftTooLarge": {
+    "defaultMessage": "DRAFT_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code DRAFT_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the draft being saved is over the size limit. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.draftsTooLarge": {
+    "defaultMessage": "DRAFTS_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code DRAFTS_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the drafts are larger than the size allowed. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.finalizing": {
+    "defaultMessage": "FINALIZING: {detail}",
+    "description": "Error text the server sent as the code FINALIZING followed by a detail, shown in the message for a failed call. The code means the review was submitted and its corrections are being applied. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.heldByOther": {
+    "defaultMessage": "HELD_BY_OTHER: {detail}",
+    "description": "Error text the server sent as the code HELD_BY_OTHER followed by a detail, shown in the message for a failed call. The code means another reviewer holds the review, and only an Admin may skip it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.invalidDmn": {
+    "defaultMessage": "INVALID_DMN: {detail}",
+    "description": "Error text the server sent as the code INVALID_DMN followed by a detail, shown in the message for a failed call. The code means the routing rules file (DMN decision table) could not be read. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.invalidRouting": {
+    "defaultMessage": "INVALID_ROUTING: {detail}",
+    "description": "Error text the server sent as the code INVALID_ROUTING followed by a detail, shown in the message for a failed call. The code means the routing rules sent are not valid. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.invalidState": {
+    "defaultMessage": "INVALID_STATE: {detail}",
+    "description": "Error text the server sent as the code INVALID_STATE followed by a detail, shown in the message for a failed call. The code means the item is not in a state that allows the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.itemNotFound": {
+    "defaultMessage": "ITEM_NOT_FOUND: {detail}",
+    "description": "Error text the server sent as the code ITEM_NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the review item does not exist. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.jobActive": {
+    "defaultMessage": "JOB_ACTIVE: {detail}",
+    "description": "Error text the server sent as the code JOB_ACTIVE followed by a detail, shown in the message for a failed call. The code means a bulk review job is still running. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.jobFinished": {
+    "defaultMessage": "JOB_FINISHED: {detail}",
+    "description": "Error text the server sent as the code JOB_FINISHED followed by a detail, shown in the message for a failed call. The code means the bulk review job has already finished. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.labelsBreakSchema": {
+    "defaultMessage": "LABELS_BREAK_SCHEMA: {detail}",
+    "description": "Error text the server sent as the code LABELS_BREAK_SCHEMA followed by a detail, shown in the message for a failed call. The code means the saved labels do not fit the schema of the document class of the test set. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.leaseExpired": {
+    "defaultMessage": "LEASE_EXPIRED: {detail}",
+    "description": "Error text the server sent as the code LEASE_EXPIRED followed by a detail, shown in the message for a failed call. The code means the claim of the user on the review item expired. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.liveItem": {
+    "defaultMessage": "LIVE_ITEM: {detail}",
+    "description": "Error text the server sent as the code LIVE_ITEM followed by a detail, shown in the message for a failed call. The code means the step of the case already has an item in review. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.malwareGate": {
+    "defaultMessage": "MALWARE_GATE: {detail}",
+    "description": "Error text the server sent as the code MALWARE_GATE followed by a detail, shown in the message for a failed call, such as Process Changes. The code means the malware scan holds the document or refused it (its status could not be read, its file is still being scanned, it was aborted before the scan's verdict, or the scan refused it), so it cannot be processed again. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.noLabel": {
+    "defaultMessage": "NO_LABEL: {detail}",
+    "description": "Error text the server sent as the code NO_LABEL followed by a detail, shown in the message for a failed call. The code means the section has no labels in the test set. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.noQuestionnaire": {
+    "defaultMessage": "NO_QUESTIONNAIRE: {detail}",
+    "description": "Error text the server sent as the code NO_QUESTIONNAIRE followed by a detail, shown in the message for a failed call. The code means the review item or queue has no questionnaire. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.noReviewItem": {
+    "defaultMessage": "NO_REVIEW_ITEM: {detail}",
+    "description": "Error text the server sent as the code NO_REVIEW_ITEM followed by a detail, shown in the message for a failed call. The code means the document has no review item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.noReviewPending": {
+    "defaultMessage": "NO_REVIEW_PENDING: {detail}",
+    "description": "Error text the server sent as the code NO_REVIEW_PENDING followed by a detail, shown in the message for a failed call. The code means the document has no review waiting, so there is nothing to act on. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notACompletedReview": {
+    "defaultMessage": "NOT_A_COMPLETED_REVIEW: {detail}",
+    "description": "Error text the server sent as the code NOT_A_COMPLETED_REVIEW followed by a detail, shown in the message for a failed call. The code means the run does not follow a completed review of the document. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notAMember": {
+    "defaultMessage": "NOT_A_MEMBER: {detail}",
+    "description": "Error text the server sent as the code NOT_A_MEMBER followed by a detail, shown in the message for a failed call. The code means the user is not a member of the queue. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notAssigned": {
+    "defaultMessage": "NOT_ASSIGNED: {detail}",
+    "description": "Error text the server sent as the code NOT_ASSIGNED followed by a detail, shown in the message for a failed call. The code means the review item is not assigned to the user, so the action is refused. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notClaimed": {
+    "defaultMessage": "NOT_CLAIMED: {detail}",
+    "description": "Error text the server sent as the code NOT_CLAIMED followed by a detail, shown in the message for a failed call. The code means nobody has claimed the review, so there is nothing to release. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notEligible": {
+    "defaultMessage": "NOT_ELIGIBLE: {detail}",
+    "description": "Error text the server sent as the code NOT_ELIGIBLE followed by a detail, shown in the message for a failed call. The code means the item or document is not eligible for the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notFound": {
+    "defaultMessage": "NOT_FOUND: {detail}",
+    "description": "Error text the server sent as the code NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the item the request names does not exist, such as a job, document, section or configuration. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notInSet": {
+    "defaultMessage": "NOT_IN_SET: {detail}",
+    "description": "Error text the server sent as the code NOT_IN_SET followed by a detail, shown in the message for a failed call. The code means the document is not in the test set. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.notLeaseHolder": {
+    "defaultMessage": "NOT_LEASE_HOLDER: {detail}",
+    "description": "Error text the server sent as the code NOT_LEASE_HOLDER followed by a detail, shown in the message for a failed call. The code means the user does not hold the claim on the review item. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.outOfScope": {
+    "defaultMessage": "OUT_OF_SCOPE: {detail}",
+    "description": "Error text the server sent as the code OUT_OF_SCOPE followed by a detail, shown in the message for a failed call. The code means the profile of the item is outside the scope of the user. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.personRequired": {
+    "defaultMessage": "PERSON_REQUIRED: {detail}",
+    "description": "Error text the server sent as the code PERSON_REQUIRED followed by a detail, shown in the message for a failed call. The code means only a signed-in person, not a service identity, can answer a questionnaire. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.protectedQueue": {
+    "defaultMessage": "PROTECTED_QUEUE: {detail}",
+    "description": "Error text the server sent as the code PROTECTED_QUEUE followed by a detail, shown in the message for a failed call. The code means the review queue is protected, such as the Default queue, and cannot be changed this way. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.questionnaireNotFound": {
+    "defaultMessage": "QUESTIONNAIRE_NOT_FOUND: {detail}",
+    "description": "Error text the server sent as the code QUESTIONNAIRE_NOT_FOUND followed by a detail, shown in the message for a failed call. The code means the questionnaire version does not exist. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.questionnaireRequired": {
+    "defaultMessage": "QUESTIONNAIRE_REQUIRED: {detail}",
+    "description": "Error text the server sent as the code QUESTIONNAIRE_REQUIRED followed by a detail, shown in the message for a failed call. The code means the questionnaire of the item must be answered, and only an Admin can skip it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.questionnaireUnavailable": {
+    "defaultMessage": "QUESTIONNAIRE_UNAVAILABLE: {detail}",
+    "description": "Error text the server sent as the code QUESTIONNAIRE_UNAVAILABLE followed by a detail, shown in the message for a failed call. The code means the questionnaire version the item answers could not be read. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.queueChanged": {
+    "defaultMessage": "QUEUE_CHANGED: {detail}",
+    "description": "Error text the server sent as the code QUEUE_CHANGED followed by a detail, shown in the message for a failed call. The code means someone else changed the queue after the user opened it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.queueExists": {
+    "defaultMessage": "QUEUE_EXISTS: {detail}",
+    "description": "Error text the server sent as the code QUEUE_EXISTS followed by a detail, shown in the message for a failed call. The code means a review queue with this id already exists. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.queueFinalizing": {
+    "defaultMessage": "QUEUE_FINALIZING: {detail}",
+    "description": "Error text the server sent as the code QUEUE_FINALIZING followed by a detail, shown in the message for a failed call. The code means an item in the queue is being finalized, so the change must wait. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.queueManaged": {
+    "defaultMessage": "QUEUE_MANAGED: {detail}",
+    "description": "Error text the server sent as the code QUEUE_MANAGED followed by a detail, shown in the message for a failed call. The code means the document is in a review queue and must be worked from Review Queues. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.reasonRequired": {
+    "defaultMessage": "REASON_REQUIRED: {detail}",
+    "description": "Error text the server sent as the code REASON_REQUIRED followed by a detail, shown in the message for a failed call. The code means the action needs a reason and none was given. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.resultTooLarge": {
+    "defaultMessage": "RESULT_TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code RESULT_TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the review result is too large to save. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.reviewFinished": {
+    "defaultMessage": "REVIEW_FINISHED: {detail}",
+    "description": "Error text the server sent as the code REVIEW_FINISHED followed by a detail, shown in the message for a failed call. The code means the review is already finished, so there is nothing to act on. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.reviewUnavailable": {
+    "defaultMessage": "REVIEW_UNAVAILABLE: {detail}",
+    "description": "Error text the server sent as the code REVIEW_UNAVAILABLE followed by a detail, shown in the message for a failed call. The code means the stack has no review queues. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.role": {
+    "defaultMessage": "ROLE: {detail}",
+    "description": "Error text the server sent as the code ROLE followed by a detail, shown in the message for a failed call. The code means the role of the user does not allow the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.runInProgress": {
+    "defaultMessage": "RUN_IN_PROGRESS: {detail}",
+    "description": "Error text the server sent as the code RUN_IN_PROGRESS followed by a detail, shown in the message for a failed call, such as Process Changes. The code means the document is being processed, so a new run waits until that run finishes or is aborted. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.staleAnswers": {
+    "defaultMessage": "STALE_ANSWERS: {detail}",
+    "description": "Error text the server sent as the code STALE_ANSWERS followed by a detail, shown in the message for a failed call. The code means newer answers to the questionnaire were saved since the user opened it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.staleCycle": {
+    "defaultMessage": "STALE_CYCLE: {detail}",
+    "description": "Error text the server sent as the code STALE_CYCLE followed by a detail, shown in the message for a failed call. The code means the review item has a newer review cycle. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.staleDraft": {
+    "defaultMessage": "STALE_DRAFT: {detail}",
+    "description": "Error text the server sent as the code STALE_DRAFT followed by a detail, shown in the message for a failed call. The code means a newer draft was saved since the user opened it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.staleEdit": {
+    "defaultMessage": "STALE_EDIT: {detail}",
+    "description": "Error text the server sent as the code STALE_EDIT followed by a detail, shown in the message for a failed call. The code means the section was saved since the user opened it. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.tooLarge": {
+    "defaultMessage": "TOO_LARGE: {detail}",
+    "description": "Error text the server sent as the code TOO_LARGE followed by a detail, shown in the message for a failed call. The code means the content is over the size limit. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.unknownQuestionnaire": {
+    "defaultMessage": "UNKNOWN_QUESTIONNAIRE: {detail}",
+    "description": "Error text the server sent as the code UNKNOWN_QUESTIONNAIRE followed by a detail, shown in the message for a failed call. The code means the queue has no such questionnaire. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.unknownQueue": {
+    "defaultMessage": "UNKNOWN_QUEUE: {detail}",
+    "description": "Error text the server sent as the code UNKNOWN_QUEUE followed by a detail, shown in the message for a failed call. The code means the review queue named does not exist. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.failed": {
     "defaultMessage": "Failed to {action}: {error}",
     "description": "Error shown when a call to the server failed. {action} is an infinitive verb phrase from another message, such as \"load jobs\"; {error} is the text the server sent, shown as it is."
+  },
+  "common.apiError.internal": {
+    "defaultMessage": "An unexpected server error occurred. Request ID: {requestId}",
+    "description": "Error text the server sends when a call failed for a reason it does not describe, shown in the message for a failed call. {requestId} is the id the support team finds the failure in the logs by; keep it as it is."
+  },
+  "common.apiError.noData": {
+    "defaultMessage": "{operation} returned no data",
+    "description": "Error shown when the server answered the saving of edits with no data and no error of its own, alone or after \"Failed to <action>:\". {operation} is the name of the API operation, such as saveDocumentSectionEdits; keep it as it is."
+  },
+  "common.apiError.noDocument": {
+    "defaultMessage": "{operation} returned no document",
+    "description": "Error shown when the server answered a claim or a release of a review with no document and no error of its own, in the list of reviews that could not be claimed or released. {operation} is the name of the API operation, such as claimReview; keep it as it is."
+  },
+  "common.apiError.noIdToken": {
+    "defaultMessage": "{client}: no Cognito id token available",
+    "description": "Error shown when a call could not be sent because the browser holds no sign-in token, as when the session has ended; signing in again fixes it. {client} is the name of the module that sends the call (restClient, streamClient); keep it as it is. Cognito is the Amazon sign-in service."
+  },
+  "common.apiError.noPayload": {
+    "defaultMessage": "{operation} returned no payload",
+    "description": "Error shown when the server answered a subscription change of an extension with nothing and no error of its own. {operation} is the name of the API operation, such as subscribeFeature; keep it as it is."
+  },
+  "common.apiError.noResult": {
+    "defaultMessage": "{operation} returned no result",
+    "description": "Error shown when the server answered a call with no result and no error of its own, alone or after \"Failed to <action>:\". {operation} is the name of the API operation, such as listDocumentHistory; keep it as it is."
+  },
+  "common.apiError.noRun": {
+    "defaultMessage": "No run returned from the server",
+    "description": "Error in the extension Terraform dialog when the server answered the start or the reading of a Terraform run (an install, update or uninstall of the extension) with no run and gave no reason."
   },
   "common.apiError.pageTokenRefused": {
     "defaultMessage": "Could not {action}: your place in this list is no longer valid. Load the list again from the start.",
@@ -1247,6 +1607,10 @@
     "defaultMessage": "A copy to the evaluation baseline is in progress",
     "description": "Why Use As Evaluation Baseline is unavailable: a copy of the document's results to the evaluation baseline is running."
   },
+  "common.copyToBaseline.notStarted": {
+    "defaultMessage": "The copy to the evaluation baseline could not be started",
+    "description": "Error shown after Use As Evaluation Baseline when the server refused to copy the document's results to the evaluation baseline and gave no reason."
+  },
   "common.createIssueButton.label": {
     "defaultMessage": "Create GitHub issue",
     "description": "Text and screen-reader label of the menu button under an Agent Chat answer that opens a pre-filled GitHub issue form."
@@ -1278,6 +1642,10 @@
   "common.dateRangeFields.chooseStartDateSelected": {
     "defaultMessage": "Choose start date, selected date is {selectedDate}",
     "description": "Screen-reader label of the calendar button of the start date field. {selectedDate} is the selected date as the date picker reads it."
+  },
+  "common.dateRangeFields.dateFormat": {
+    "defaultMessage": "YYYY/MM/DD",
+    "description": "Format hint under the start and end date fields, and their placeholder: year, month and day, in that order, with slashes. The date picker reads this order in every language."
   },
   "common.dateRangeFields.endDate": {
     "defaultMessage": "End date",
@@ -1323,9 +1691,33 @@
     "defaultMessage": "Select custom date range",
     "description": "Title of the dialog that picks a custom date range for a list."
   },
+  "common.documentGrouping.notSaved": {
+    "defaultMessage": "The page grouping could not be saved.",
+    "description": "Error in the Edit Page Grouping dialog when the server refused to save the page grouping and gave no reason."
+  },
+  "common.documentGrouping.saveFailed": {
+    "defaultMessage": "Could not save the page grouping: {error}",
+    "description": "Error in the Edit Page Grouping dialog of the document page and of a document's edit page when the page grouping could not be saved. {error} is why, as the request reported it, shown as is."
+  },
   "common.fileAccess.denied": {
     "defaultMessage": "You do not have permission to view this file. If your account is new, ask an administrator to assign it a role.",
     "description": "Shown where a file or page image could not be loaded because the user lacks permission to read it."
+  },
+  "common.fileSize.gb": {
+    "defaultMessage": "{size} GB",
+    "description": "Size of a file shown under its name, in gigabytes (1 000 000 000 bytes). {size} is the number, already formatted."
+  },
+  "common.fileSize.kb": {
+    "defaultMessage": "{size} KB",
+    "description": "Size of a file shown under its name, in kilobytes (1 000 bytes). {size} is the number, already formatted."
+  },
+  "common.fileSize.mb": {
+    "defaultMessage": "{size} MB",
+    "description": "Size of a file shown under its name, in megabytes (1 000 000 bytes). {size} is the number, already formatted."
+  },
+  "common.fileSize.tb": {
+    "defaultMessage": "{size} TB",
+    "description": "Size of a file shown under its name, in terabytes (10^12 bytes). {size} is the number, already formatted."
   },
   "common.geometry.highlight": {
     "defaultMessage": "Highlight {field} on the page image",
@@ -1354,6 +1746,26 @@
   "common.infoLink.info": {
     "defaultMessage": "Info",
     "description": "Link beside the Documents table's title that opens the help panel."
+  },
+  "common.jsonError.incomplete": {
+    "defaultMessage": "Incomplete JSON file. The file appears to be cut off or missing closing brackets.",
+    "description": "Error shown when a JSON file the user chose ends before its structure is complete."
+  },
+  "common.jsonError.invalidCharacter": {
+    "defaultMessage": "Invalid character ''{token}'' found at position {position}. Check for missing quotes, commas, or brackets.",
+    "description": "Error shown when a JSON file the user chose cannot be read. {token} is the offending character, shown between single quotes; {position} is its position in the file, counted in characters from 0."
+  },
+  "common.jsonError.invalidPropertyName": {
+    "defaultMessage": "Invalid property name. Property names must be enclosed in double quotes.",
+    "description": "Error shown when a JSON file the user chose has a property name without double quotes."
+  },
+  "common.jsonError.invalidString": {
+    "defaultMessage": "Invalid string format. Check for unescaped quotes or missing commas between properties.",
+    "description": "Error shown when a JSON file the user chose has a string where the syntax does not allow one."
+  },
+  "common.jsonError.invalidSyntax": {
+    "defaultMessage": "Invalid JSON syntax. Check for missing quotes, commas, or brackets.",
+    "description": "Error shown when a JSON file the user chose cannot be read because its syntax is wrong."
   },
   "common.labels.nextAlert": {
     "defaultMessage": "Next alert",
@@ -1543,6 +1955,50 @@
     "defaultMessage": "Previous page",
     "description": "Screen-reader label of the previous-page button of a table's pagination."
   },
+  "common.pricingUnit.cacheReadInputTokens": {
+    "defaultMessage": "cacheReadInputTokens",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one input token read from the prompt cache. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.cacheWriteInputTokens": {
+    "defaultMessage": "cacheWriteInputTokens",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one input token written to the prompt cache. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.documents": {
+    "defaultMessage": "documents",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one document. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.gbSeconds": {
+    "defaultMessage": "gb_seconds",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one GB-second of Lambda compute (one gigabyte of memory for one second). English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.inputTokens": {
+    "defaultMessage": "inputTokens",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one input token sent to a model. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.outputTokens": {
+    "defaultMessage": "outputTokens",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one output token a model returned. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.pages": {
+    "defaultMessage": "pages",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one page. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.requests": {
+    "defaultMessage": "requests",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one request. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.pricingUnit.totalTokens": {
+    "defaultMessage": "totalTokens",
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one token, input and output together. English shows the unit as stored; a translation gives it a readable name."
+  },
+  "common.processChanges.noResponse": {
+    "defaultMessage": "Failed to process changes - no response received",
+    "description": "Error shown when the server refused to reprocess a document (Process Changes, Re-extract, Edit Page Text, Reset Page Class) and gave no reason."
+  },
+  "common.processChanges.timedOut": {
+    "defaultMessage": "Request timed out after 30 seconds",
+    "description": "Error shown when the request to reprocess a document (Process Changes, Re-extract, Edit Page Text, Reset Page Class) got no answer within 30 seconds; the document may still be reprocessed."
+  },
   "common.processChangesModal.cancel": {
     "defaultMessage": "Cancel",
     "description": "Button of the confirmation before Process Changes or Save and Re-extract: closes it and does nothing."
@@ -1718,6 +2174,10 @@
   "common.propertyFilter.date": {
     "defaultMessage": "Date",
     "description": "Screen-reader label of the date field in the filter editor of a date column."
+  },
+  "common.propertyFilter.datePlaceholder": {
+    "defaultMessage": "YYYY/MM/DD",
+    "description": "Placeholder of a filter's date field: year, month and day, in that order, with slashes. The field reads this order in every language."
   },
   "common.propertyFilter.dismiss": {
     "defaultMessage": "Dismiss",
@@ -1955,6 +2415,14 @@
     "defaultMessage": "Close",
     "description": "Button that closes a report dialog opened from the Reports menu of the document page or the edit page."
   },
+  "common.resizableModal.handleLabel": {
+    "defaultMessage": "Resize dialog. Arrow keys change the width; Home fits the window.",
+    "description": "Screen-reader name of the handle on the right edge of a dialog that changes its width. Left and Right arrow keys narrow and widen it; the Home key makes it fit the window again."
+  },
+  "common.resizableModal.handleTitle": {
+    "defaultMessage": "Drag to resize. Double-click to fit the window.",
+    "description": "Tooltip of the handle on the right edge of a dialog that changes its width. Shown when the pointer rests on the handle."
+  },
   "common.reviewStatus.inReviewQueue.canWork": {
     "defaultMessage": "This document is in a review queue. Choose Edit to work on it there.",
     "description": "Why an action of the document page is unavailable while the document waits in a review queue, for a user who works review queues: the page's Edit button opens its queue item."
@@ -2078,6 +2546,18 @@
   "common.sectionGrouping.pagesNotInSection": {
     "defaultMessage": "{count, plural, one {Page {pageIds} is not in any section. Every page has to belong to one.} other {Pages {pageIds} are not in any section. Every page has to belong to one.}}",
     "description": "A problem with the grouping, listed in the alert above the Edit Page Grouping board, when pages of the document are in no section. {count} is how many; {pageIds} lists their numbers, separated by commas."
+  },
+  "common.streamClient.httpError": {
+    "defaultMessage": "streamClient: HTTP {status} {text}",
+    "description": "Error shown in the document chat and in Agent Chat when the server refused the question for a streamed answer. streamClient is the name of the module that sends it; keep it and HTTP as they are. {status} is the HTTP status code, such as 502; {text} is the server's own answer, shown as it is."
+  },
+  "common.streamClient.httpStatus": {
+    "defaultMessage": "streamClient: HTTP {status}",
+    "description": "Error shown in the document chat and in Agent Chat when the server refused the question for a streamed answer and sent no text. streamClient is the name of the module that sends it; keep it and HTTP as they are. {status} is the HTTP status code, such as 502."
+  },
+  "common.streamClient.requestFailed": {
+    "defaultMessage": "streamClient: request failed: {message}",
+    "description": "Error shown in the document chat and in Agent Chat when the browser could not send the question for a streamed answer, as when the network is down. streamClient is the name of the module that sends it; keep it as it is. {message} is the browser's own error text, shown as it is."
   },
   "common.summaryReport.empty": {
     "defaultMessage": "Summary report not available for this document",
@@ -9081,7 +9561,7 @@
   },
   "documents.abortModal.warning": {
     "defaultMessage": "This action will stop the processing workflow. Documents will be marked as \"ABORTED\" and will not complete processing.",
-    "description": "Warning in the Abort dialog; \"ABORTED\" is the stored document status and stays as written."
+    "description": "Warning in the Abort dialog. \"ABORTED\" is the document status the Status column shows; a translation writes it as that column does (documents.status.aborted)."
   },
   "documents.abortModal.warningIconAriaLabel": {
     "defaultMessage": "Warning",
@@ -9174,6 +9654,14 @@
   "documents.chat.model.placeholder": {
     "defaultMessage": "Select a chat model",
     "description": "Placeholder of the chat model picker."
+  },
+  "documents.chat.noStreamingCredentials": {
+    "defaultMessage": "No AWS credentials available for streaming.",
+    "description": "Error in the document chat panel when a message could not be sent because the browser's session has no AWS credentials to stream the answer with."
+  },
+  "documents.chat.replyTimedOut": {
+    "defaultMessage": "Timed out waiting for the response. The request may still be processing — reopen the document to see the answer.",
+    "description": "Error in the document chat panel when the answer did not arrive in time; the answer may still come, and reopening the document shows it."
   },
   "documents.chat.send": {
     "defaultMessage": "Send",
@@ -9499,9 +9987,113 @@
     "defaultMessage": "Loading pricing data...",
     "description": "Shown in Reports › Estimated Cost on the document page while the stack's pricing loads."
   },
+  "documents.estimatedCost.phase.applyReviewChanges": {
+    "defaultMessage": "ApplyReviewChanges",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for applying the changes from a human review to the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.assessment": {
+    "defaultMessage": "Assessment",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for assessing the confidence of the extracted data. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.autoDetectSections": {
+    "defaultMessage": "AutoDetectSections",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for detecting the sections of a document automatically. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.bdaProject": {
+    "defaultMessage": "BDAProject",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the Bedrock Data Automation project that processed the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.catalogMatch": {
+    "defaultMessage": "CatalogMatch",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for matching extracted values to a catalog. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.chatWithDocument": {
+    "defaultMessage": "ChatWithDocument",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the chat about this document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.classesDiscovery": {
+    "defaultMessage": "ClassesDiscovery",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering document classes. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.classesDiscoveryWithGroundTruth": {
+    "defaultMessage": "ClassesDiscoveryWithGroundTruth",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering document classes from ground-truth examples. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.classification": {
+    "defaultMessage": "Classification",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document, or its pages, in one step. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.evaluation": {
+    "defaultMessage": "Evaluation",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for comparing the extracted data with the baseline in an evaluation. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.extraction": {
+    "defaultMessage": "Extraction",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for extracting the data fields from each section. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.extractionCorrection": {
+    "defaultMessage": "ExtractionCorrection",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for correcting an extraction. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.extractionEscalation": {
+    "defaultMessage": "ExtractionEscalation",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the second extraction attempt that checks a result that failed validation. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.ocr": {
+    "defaultMessage": "OCR",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for text recognition (OCR) of the pages. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.policyClassification": {
+    "defaultMessage": "PolicyClassification",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.routing": {
+    "defaultMessage": "Routing",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for routing the document after processing. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.ruleValidation": {
+    "defaultMessage": "RuleValidation",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for validating the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.rulesDiscovery": {
+    "defaultMessage": "RulesDiscovery",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering rules from policy documents. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.schemaAuthor": {
+    "defaultMessage": "SchemaAuthor",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the assistant that writes the document schema. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.sectionClassification": {
+    "defaultMessage": "SectionClassification",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying each section, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.sectionVectors": {
+    "defaultMessage": "SectionVectors",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the embeddings that store and search the sections of the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.splitting": {
+    "defaultMessage": "Splitting",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for finding where the document splits into sections, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.summarization": {
+    "defaultMessage": "Summarization",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for summarizing the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.textractInsights": {
+    "defaultMessage": "TextractInsights",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for Textract Insights, the Textract-based processing of the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.workflows": {
+    "defaultMessage": "Workflows",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the steps of a case workflow that ran for the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.z3ValueExtraction": {
+    "defaultMessage": "Z3ValueExtraction",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for extracting, from every section, the values a policy rule checked with the Z3 solver needs. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
   "documents.estimatedCost.subtotal": {
     "defaultMessage": "{context} Subtotal",
-    "description": "Label of a phase's subtotal row in the Estimated Cost column of Reports › Estimated Cost on the document page, before the amount. {context} is the phase as metered, such as Extraction, shown as written."
+    "description": "Label of a phase's subtotal row in the Estimated Cost column of Reports › Estimated Cost on the document page, before the amount. {context} is the phase as in the Context column, such as Extraction."
   },
   "documents.estimatedCost.title": {
     "defaultMessage": "Estimated Cost (per page: {cost})",
@@ -9565,7 +10157,7 @@
   },
   "documents.evaluationReport.documentNotScored.bodyWithReason": {
     "defaultMessage": "No section had an extractable schema ({reason}), so accuracy figures would be meaningless and are omitted.",
-    "description": "Text of the notice in Reports › Evaluation Report on the document page when no section of the document could be scored. {reason} is the reason the evaluation recorded, as it writes it."
+    "description": "Text of the notice in Reports › Evaluation Report on the document page when no section of the document could be scored. {reason} is the reason the evaluation recorded: its own label for a known reason (such as no extractable schema), else the reason as recorded."
   },
   "documents.evaluationReport.documentNotScored.header": {
     "defaultMessage": "This document was not scored",
@@ -9602,6 +10194,10 @@
   "documents.evaluationReport.excludedReason": {
     "defaultMessage": "excluded",
     "description": "Exclusion reason of a section the evaluation skipped, in the sections not evaluated of Reports › Evaluation Report on the document page, when the evaluation recorded no reason."
+  },
+  "documents.evaluationReport.exclusionReason.noExtractableSchema": {
+    "defaultMessage": "no_extractable_schema",
+    "description": "Exclusion reason no_extractable_schema as the evaluation records it, shown in the sections not evaluated of Reports › Evaluation Report on the document page and in the notice that no section could be scored: the class of the section defines no attributes the evaluation can score. English shows the recorded value; a translation spells it out as a short readable label."
   },
   "documents.evaluationReport.executionTime": {
     "defaultMessage": "Evaluation took {executionTime}.",
@@ -9847,6 +10443,10 @@
     "defaultMessage": "Extraction runs against the assigned class's schema, so the fields for those pages may be wrong even where they look plausible. Correct the class and re-extract before reading the numbers here.",
     "description": "Note at the end of the warning in Reports › Evaluation Report on the document page about pages classified otherwise than the ground truth classifies them."
   },
+  "documents.evaluationReport.misclassified.missingClass": {
+    "defaultMessage": "Missing",
+    "description": "Stands for a class in the warning about misclassified pages in Reports › Evaluation Report on the document page (\"classified as <b>Missing</b>, but ground truth says <b>Invoice</b>\"), when the evaluation recorded no class for those pages: no predicted class, or no class in the ground truth."
+  },
   "documents.evaluationReport.misclassified.pages": {
     "defaultMessage": "{count, plural, one {Page} other {Pages}} <b>{pages}</b> classified as <b>{predicted}</b>, but ground truth says <b>{expected}</b>.",
     "description": "Line of the warning in Reports › Evaluation Report on the document page about pages classified otherwise than the ground truth classifies them. {count} is how many pages the line lists; {pages} lists their numbers, as ranges such as 2-3; {predicted} is the class they were given; {expected} is the class the ground truth gives them. <b> makes a part bold."
@@ -10059,6 +10659,62 @@
     "defaultMessage": "Object value",
     "description": "Heading of the popover that shows a field's expected or extracted value when it is an object, in the field table of Reports › Evaluation Report on the document page."
   },
+  "documents.evaluationStatus.baselineAvailable": {
+    "defaultMessage": "BASELINE_AVAILABLE",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. BASELINE_AVAILABLE: the document's results were copied to the baseline and can be compared with."
+  },
+  "documents.evaluationStatus.baselineCopying": {
+    "defaultMessage": "BASELINE_COPYING",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. BASELINE_COPYING: the document's results are being copied to the baseline."
+  },
+  "documents.evaluationStatus.baselineError": {
+    "defaultMessage": "BASELINE_ERROR",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. BASELINE_ERROR: copying the document's results to the baseline failed."
+  },
+  "documents.evaluationStatus.completed": {
+    "defaultMessage": "COMPLETED",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. COMPLETED: the evaluation finished and compared the document with its baseline."
+  },
+  "documents.evaluationStatus.disabled": {
+    "defaultMessage": "DISABLED",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. DISABLED: evaluation was switched off in the configuration the document was processed with."
+  },
+  "documents.evaluationStatus.failed": {
+    "defaultMessage": "FAILED",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. FAILED: the evaluation step failed."
+  },
+  "documents.evaluationStatus.noBaseline": {
+    "defaultMessage": "NO_BASELINE",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. NO_BASELINE: the document has no baseline to compare with, so nothing was evaluated."
+  },
+  "documents.evaluationStatus.running": {
+    "defaultMessage": "RUNNING",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. RUNNING: the evaluation step is running."
+  },
+  "documents.evaluationStatus.timedOut": {
+    "defaultMessage": "TIMED_OUT",
+    "description": "Evaluation status of a document as stored, in the Evaluation column of the Document List and in the Evaluation field of the document page. English shows the stored value; a translation spells it out as a short readable label. TIMED_OUT: the evaluation step ran out of time."
+  },
+  "documents.export.credentialsRequired": {
+    "defaultMessage": "exportDocuments: credentials are required",
+    "description": "Why a download could not start, after \"Download failed:\": the browser does not hold the AWS credentials of the session yet. exportDocuments is the name of the function that builds the download; keep it as it is."
+  },
+  "documents.export.detailsPath": {
+    "defaultMessage": "(document details)",
+    "description": "In the list of what could not be downloaded, in the download dialog: stands where a file path goes, for the details of a document, which are not a file. Keep the parentheses."
+  },
+  "documents.export.detailsUnavailable": {
+    "defaultMessage": "Could not fetch document details — only document attributes were exported for this document",
+    "description": "In the list of what could not be downloaded, in the download dialog: the document's details could not be read, so the download holds only the document's attributes (its columns in the document list)."
+  },
+  "documents.export.noPresignedUrl": {
+    "defaultMessage": "getFilePresignedUrl returned no URL for {uri}",
+    "description": "Why a file could not be added to a download (listed in the download dialog): the server gave no address to read it from. getFilePresignedUrl is the name of the API operation; keep it as it is. {uri} is the file's S3 address, shown as it is."
+  },
+  "documents.export.presignFailed": {
+    "defaultMessage": "Could not presign {uri}",
+    "description": "Why a file could not be added to a download (listed in the download dialog): the server could not issue a temporary address to read it. {uri} is the file's S3 address, shown as it is."
+  },
   "documents.fileViewer.cannotDisplay": {
     "defaultMessage": "Unable to display document.",
     "description": "Shown in the source view when the document cannot be shown."
@@ -10253,7 +10909,7 @@
   },
   "documents.jsonEditor.cannotFormat": {
     "defaultMessage": "Cannot format: {detail}",
-    "description": "Error in a panel of the JSON Editor tab of the edit page's section editor when Format cannot read the panel's text as JSON. {detail} is the JSON parser's own message, shown as is."
+    "description": "Error in a panel of the JSON Editor tab of the edit page's section editor when Format cannot read the panel's text as JSON. {detail} is why: a readable reason for the common cases, in the UI's language, else the browser's own JSON parser message, shown as is."
   },
   "documents.jsonEditor.copied": {
     "defaultMessage": "✓ Copied",
@@ -10277,7 +10933,7 @@
   },
   "documents.jsonEditor.invalidJson": {
     "defaultMessage": "Invalid JSON: {detail}",
-    "description": "Error in a panel of the JSON Editor tab of the edit page's section editor when the panel's text is not valid JSON. {detail} is the JSON parser's own message, shown as is."
+    "description": "Error in a panel of the JSON Editor tab of the edit page's section editor when the panel's text is not valid JSON. {detail} is why: a readable reason for the common cases, in the UI's language, else the browser's own JSON parser message, shown as is."
   },
   "documents.jsonEditor.lines": {
     "defaultMessage": "{count, plural, one {# line} other {# lines}}",
@@ -10611,6 +11267,10 @@
     "defaultMessage": "Loading evaluation report...",
     "description": "Shown in the Evaluation Report dialog while the markdown version of the evaluation report loads."
   },
+  "documents.markdownReport.evaluation.printTitle": {
+    "defaultMessage": "Evaluation Report",
+    "description": "Title of the window that opens to print the evaluation report. It is followed by \" - \" and the document name."
+  },
   "documents.markdownReport.ruleValidation.binary": {
     "defaultMessage": "This file contains binary content that cannot be viewed in the policy rule validation summary.",
     "description": "Shown in the Policy Rule Validation Summary dialog when the document's policy rule validation summary file holds binary content instead of text."
@@ -10623,6 +11283,10 @@
     "defaultMessage": "Loading policy rule validation summary...",
     "description": "Shown in the Policy Rule Validation Summary dialog while the document's policy rule validation summary loads."
   },
+  "documents.markdownReport.ruleValidation.printTitle": {
+    "defaultMessage": "Policy Rule Validation Summary",
+    "description": "Title of the window that opens to print the policy rule validation summary. It is followed by \" - \" and the document name."
+  },
   "documents.markdownReport.summary.binary": {
     "defaultMessage": "This file contains binary content that cannot be viewed in the document summary.",
     "description": "Shown in the Document Summary dialog when the document's summary file holds binary content instead of text."
@@ -10634,6 +11298,10 @@
   "documents.markdownReport.summary.loading": {
     "defaultMessage": "Loading document summary...",
     "description": "Shown in the Document Summary dialog while the document's summary loads."
+  },
+  "documents.markdownReport.summary.printTitle": {
+    "defaultMessage": "Document Summary",
+    "description": "Title of the window that opens to print the document summary. It is followed by \" - \" and the document name."
   },
   "documents.markdownViewer.download": {
     "defaultMessage": "Download",
@@ -10650,6 +11318,14 @@
   "documents.markdownViewer.print": {
     "defaultMessage": "Print",
     "description": "Button in the toolbar of a report shown as markdown: opens the report in a new window and prints it."
+  },
+  "documents.markdownViewer.printFallbackDocument": {
+    "defaultMessage": "Document",
+    "description": "End of the title of the print window, used when the viewer was not given a document name. The title reads \"<report title> - <this>\"."
+  },
+  "documents.markdownViewer.printFallbackTitle": {
+    "defaultMessage": "Report",
+    "description": "Start of the title of the print window, used when the viewer was not given a report title. The title reads \"<this> - <document name>\"."
   },
   "documents.markdownViewer.unmatchedItems": {
     "defaultMessage": "Unmatched Items",
@@ -10751,6 +11427,10 @@
     "defaultMessage": "below",
     "description": "Badge for confidence scores below the lower threshold; it follows the badges ≥ 90 and ≥ 70."
   },
+  "documents.pageText.binaryContent": {
+    "defaultMessage": "Text file contains binary content",
+    "description": "Error in the page text dialog, after \"Failed to load page content:\", when the page's text file is not text."
+  },
   "documents.pageText.cancel": {
     "defaultMessage": "Cancel",
     "description": "Footer button that closes the page text dialog while the text has unsaved changes."
@@ -10795,6 +11475,10 @@
     "defaultMessage": "Detected signature regions are listed at the end — a low confidence there means a faint or ambiguous mark rather than a clear signature.",
     "description": "Last sentence of the hint under OCR Text Lines, when the OCR detected signature regions."
   },
+  "documents.pageText.invalidS3Uri": {
+    "defaultMessage": "Invalid S3 URI format",
+    "description": "Error in the page text dialog, after the save failed, when the address of the page text file (an S3 URI such as s3://bucket/key) is malformed."
+  },
   "documents.pageText.loadFailed": {
     "defaultMessage": "Failed to load page content: {error}",
     "description": "Error in the page text dialog when the page's text could not be loaded. {error} is the error's own text."
@@ -10819,6 +11503,10 @@
     "defaultMessage": "Next Page",
     "description": "Footer button of the page text dialog that shows the next page."
   },
+  "documents.pageText.noFileResponse": {
+    "defaultMessage": "No response from getFileContents",
+    "description": "Error in the page text dialog, after \"Failed to load page content:\", when the server returned nothing for the page's text file. getFileContents is the name of the server call."
+  },
   "documents.pageText.noGeometry": {
     "defaultMessage": "This OCR backend did not provide bounding-box geometry for this page, so lines cannot be highlighted on the image.",
     "description": "Notice above the OCR text lines when the OCR gave no positions for them."
@@ -10834,6 +11522,10 @@
   "documents.pageText.previousPage": {
     "defaultMessage": "Previous Page",
     "description": "Footer button of the page text dialog that shows the previous page."
+  },
+  "documents.pageText.putMethodUnsupported": {
+    "defaultMessage": "Server returned PUT method which is not supported",
+    "description": "Error in the page text dialog, after the save failed, when the server asks for an upload method (PUT) that this dialog does not support. PUT is an HTTP method name."
   },
   "documents.pageText.rawEditable": {
     "defaultMessage": "Raw markdown (editable)",
@@ -10898,6 +11590,10 @@
   "documents.pageText.unsaved.title": {
     "defaultMessage": "Unsaved Changes",
     "description": "Title of the dialog shown when the page text dialog is closed with unsaved changes."
+  },
+  "documents.pageText.uploadFailed": {
+    "defaultMessage": "Upload failed: {error}",
+    "description": "Error in the page text dialog, after the save failed, when storing the file was refused. {error} is the storage service's own response text, in English."
   },
   "documents.pageText.view.markdown": {
     "defaultMessage": "Markdown",
@@ -12149,15 +12845,23 @@
   },
   "documents.sections.download.baselineFailedWithError": {
     "defaultMessage": "Failed to download baseline data: {error}",
-    "description": "Error notice when a section row's Download Baseline fails. {error} is the failure's message, in English."
+    "description": "Error notice when a section row's Download Baseline fails. {error} is why: the UI's own error in the UI's language, or the server's text, with its codes worded and the rest as sent."
   },
   "documents.sections.download.baselineNotFound": {
     "defaultMessage": "Baseline data not found. The baseline may not have been set for this document yet.",
     "description": "Error notice when a section row's Download Baseline finds no baseline to download."
   },
+  "documents.sections.download.fetchFailed": {
+    "defaultMessage": "S3 fetch failed: {status} {statusText}",
+    "description": "Why a section row's Download Data failed, after \"Failed to download ... data:\": the storage (Amazon S3) refused to send the data. Keep S3 as it is. {status} is the HTTP status code, such as 403; {statusText} is the storage's own short text for it, such as Forbidden, shown as it is."
+  },
   "documents.sections.download.noFileUri": {
     "defaultMessage": "File URI not available",
     "description": "Error notice when a section row's Download Data or Download Baseline finds no file location to download from."
+  },
+  "documents.sections.download.noUrl": {
+    "defaultMessage": "No presigned URL returned",
+    "description": "Why a section row's Download Data failed, after \"Failed to download ... data:\": the server gave no address to download the data from."
   },
   "documents.sections.download.predictionFailed": {
     "defaultMessage": "Failed to download prediction data",
@@ -12165,7 +12869,7 @@
   },
   "documents.sections.download.predictionFailedWithError": {
     "defaultMessage": "Failed to download prediction data: {error}",
-    "description": "Error notice when a section row's Download Data fails. {error} is the failure's message, in English."
+    "description": "Error notice when a section row's Download Data fails. {error} is why: the UI's own error in the UI's language, or the server's text, with its codes worded and the rest as sent."
   },
   "documents.sections.empty.body": {
     "defaultMessage": "This document has no sections.",
@@ -12635,6 +13339,10 @@
     "defaultMessage": "Test Studio",
     "description": "Document source option: documents submitted by Test Studio runs."
   },
+  "documents.troubleshoot.agentUnavailable": {
+    "defaultMessage": "Error-Analyzer-Agent agent is not available. Available agents: {agents}",
+    "description": "Error in the Troubleshoot dialog when the deployment has no Error Analyzer agent, which does the troubleshooting. Error-Analyzer-Agent is the id of that agent; keep it as it is. {agents} is the comma-separated list of the ids of the agents the deployment has, shown as they are."
+  },
   "documents.troubleshoot.analyzing": {
     "defaultMessage": "Analyzing document: <strong>{objectKey}</strong>",
     "description": "Notice at the top of the Troubleshoot dialog. {objectKey} is the document key, shown as is."
@@ -12659,9 +13367,33 @@
     "defaultMessage": "Job processing failed",
     "description": "Error in the Troubleshoot dialog when the troubleshooting job failed and gave no reason."
   },
+  "documents.troubleshoot.jobStatus.completed": {
+    "defaultMessage": "COMPLETED",
+    "description": "Status of the troubleshooting job as stored, after \"Status:\" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. COMPLETED: the agent finished its analysis."
+  },
+  "documents.troubleshoot.jobStatus.failed": {
+    "defaultMessage": "FAILED",
+    "description": "Status of the troubleshooting job as stored, after \"Status:\" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. FAILED: the job failed."
+  },
+  "documents.troubleshoot.jobStatus.pending": {
+    "defaultMessage": "PENDING",
+    "description": "Status of the troubleshooting job as stored, after \"Status:\" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. PENDING: the job exists and has not started yet."
+  },
+  "documents.troubleshoot.jobStatus.processing": {
+    "defaultMessage": "PROCESSING",
+    "description": "Status of the troubleshooting job as stored, after \"Status:\" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. PROCESSING: the agent is analyzing the document."
+  },
   "documents.troubleshoot.minimize": {
     "defaultMessage": "Minimize",
     "description": "Button of the Troubleshoot dialog that collapses it to a chip while the analysis runs."
+  },
+  "documents.troubleshoot.noJob": {
+    "defaultMessage": "Failed to create troubleshoot job",
+    "description": "Error in the Troubleshoot dialog when the server accepted the request but started no troubleshooting job and gave no reason."
+  },
+  "documents.troubleshoot.queryShown": {
+    "defaultMessage": "Troubleshoot {document} for failures or performance issues.",
+    "description": "Heading of the Troubleshoot results, after \"Results for:\". It is the request sent to the analysis agent, which is always in English, shown here in the UI language. {document} is the document key, shown as is."
   },
   "documents.troubleshoot.ready": {
     "defaultMessage": "Troubleshoot results ready",
@@ -12685,7 +13417,7 @@
   },
   "documents.troubleshoot.status": {
     "defaultMessage": "Status: {status}",
-    "description": "Status of the troubleshooting job. {status} is the job status code (PENDING, PROCESSING, COMPLETED), shown as is."
+    "description": "Status of the troubleshooting job. {status} is the job status, as its own label (PENDING, PROCESSING, COMPLETED, FAILED) or as stored for a status without a label."
   },
   "documents.troubleshoot.submitFailed": {
     "defaultMessage": "Failed to submit troubleshoot query",
@@ -12711,13 +13443,25 @@
     "defaultMessage": "This sample is tuned for the “{configId}” configuration profile, which has been pre-selected above. You can choose a different version if you prefer.",
     "description": "Shown when the configuration profile the selected sample is tuned for exists, whether the stack deployed it or it was imported earlier. {configId} is the name of that profile."
   },
+  "documents.upload.autoImport.failed": {
+    "defaultMessage": "Failed to import configuration ''{configId}''",
+    "description": "Error when saving the library configuration of a sample document as a new profile failed without a reason from the server. {configId} is the name of the configuration; it is shown between single quotes."
+  },
   "documents.upload.autoImport.hint": {
     "defaultMessage": "This sample is tuned for the “{configId}” library configuration, which is not yet imported. It will be saved as a new configuration profile and selected for processing.",
     "description": "Text under the import checkbox. {configId} is the name of the library configuration the sample is tuned for."
   },
+  "documents.upload.autoImport.invalidFormat": {
+    "defaultMessage": "Invalid configuration format for ''{configId}''",
+    "description": "Error when the library configuration of a sample document is not a valid configuration file. {configId} is the name of the configuration; it is shown between single quotes."
+  },
   "documents.upload.autoImport.label": {
     "defaultMessage": "Also import and use its configuration ({configId})",
     "description": "Checkbox label: also import the library configuration the selected sample is tuned for, and process the sample with it. {configId} is the name of that configuration."
+  },
+  "documents.upload.autoImport.profileDescription": {
+    "defaultMessage": "Imported from configuration library for sample document",
+    "description": "Description saved with the new configuration profile that is created when a sample document is uploaded with its library configuration. Shown in the configuration profile list."
   },
   "documents.upload.autoImport.unavailable": {
     "defaultMessage": "The “{configId}” configuration could not be loaded from the configuration library. If it is a stack-managed profile your access does not include, there is nothing to import: clear “Also import and use its configuration” and choose a configuration version you can use.",
@@ -12767,6 +13511,10 @@
     "defaultMessage": "Warning",
     "description": "Screen-reader label of the warning icon next to a chosen file."
   },
+  "documents.upload.httpError": {
+    "defaultMessage": "HTTP error! status: {status}",
+    "description": "Error shown on the upload page when storing the file failed. {status} is the HTTP status code of the response, a number such as 403."
+  },
   "documents.upload.importFailed": {
     "defaultMessage": "Configuration import failed: {error}",
     "description": "Error on the Upload Documents page when the library configuration of a sample could not be imported. {error} is the error message."
@@ -12807,6 +13555,10 @@
     "defaultMessage": "Select configuration profile",
     "description": "Placeholder of the configuration profile selector when no profile is selected."
   },
+  "documents.upload.putMethodUnsupported": {
+    "defaultMessage": "Server returned PUT method which is not supported. Please update your backend code.",
+    "description": "Error shown on the upload page when the server asks for an upload method (PUT) that this page does not support. The user is expected to report it to whoever manages the deployment. PUT is an HTTP method name."
+  },
   "documents.upload.refused": {
     "defaultMessage": "This upload would be refused",
     "description": "Heading of the error alert when the server would refuse an upload under the folder prefix entered. The reason from the server follows."
@@ -12818,6 +13570,10 @@
   "documents.upload.results.failed": {
     "defaultMessage": "Failed - {error}",
     "description": "Result of one file in the upload results, after the file name and a colon: the upload failed. {error} is the error message."
+  },
+  "documents.upload.results.line": {
+    "defaultMessage": "{file}: {result}",
+    "description": "One line of the upload results: {file} is the file name and {result} is how its upload went (documents.upload.results.success or documents.upload.results.failed). Put the language's spacing before the colon."
   },
   "documents.upload.results.objectKey": {
     "defaultMessage": "Object Key: <link>{key}</link>",
@@ -12850,6 +13606,14 @@
   "documents.upload.sample.loading": {
     "defaultMessage": "Loading samples...",
     "description": "Placeholder and loading text of the sample document selector while the samples load."
+  },
+  "documents.upload.samples.listFailed": {
+    "defaultMessage": "Failed to list sample documents",
+    "description": "Error when the list of sample documents could not be read and the server gave no reason."
+  },
+  "documents.upload.samples.uploadFailed": {
+    "defaultMessage": "Failed to upload sample document",
+    "description": "Error in the upload results on the Upload page when the chosen sample document could not be uploaded and the server gave no reason."
   },
   "documents.upload.selectionWins": {
     "defaultMessage": "Your selection overrides the mapping",
@@ -13378,6 +14142,10 @@
   "editScreen.history.tab.reviewActivity": {
     "defaultMessage": "Review Activity",
     "description": "Tab of the edit page's History dialog that lists who claimed, was assigned, skipped or completed the item, and why."
+  },
+  "editScreen.mode.notRead": {
+    "defaultMessage": "The review item was not read",
+    "description": "Why the edit page of a document in a review queue could not open its review item, after \"Failed to load the review item:\": the item was not read from the server."
   },
   "editScreen.page.claim": {
     "defaultMessage": "Claim",
@@ -13947,6 +14715,14 @@
     "defaultMessage": "You have unsaved changes. Leave this document and discard them?",
     "description": "Confirmation the browser shows when the user follows a link in the app away from the edit page with unsaved edits in its section editor."
   },
+  "editScreen.sectionResult.fetchFailed": {
+    "defaultMessage": "S3 fetch failed: {status}",
+    "description": "Why a section's data could not be loaded on an edit page, after the sentence that says what failed: the storage (Amazon S3) refused to send it. Keep S3 as it is. {status} is the HTTP status code, such as 403."
+  },
+  "editScreen.sectionResult.noUrl": {
+    "defaultMessage": "No presigned URL returned by server",
+    "description": "Why a section's data could not be loaded on an edit page, after the sentence that says what failed: the server gave no address to read the data from."
+  },
   "editScreen.shared.assignedTo": {
     "defaultMessage": "Assigned to {assignee}",
     "description": "Why an action of the edit page, such as Process Changes or Edit Page Grouping, is unavailable: the item is assigned to another user. {assignee} is that user's e-mail address."
@@ -14139,6 +14915,14 @@
     "defaultMessage": "Could not re-extract this section: {error}",
     "description": "Error in the section editor of a test-set item's edit page when Re-extract failed on one section of a document with several sections. {error} is why, as the request reported it, shown as is."
   },
+  "editScreen.testSetSlots.reextractNoJob": {
+    "defaultMessage": "No job returned",
+    "description": "Why Re-extract failed in the section editor of a test-set item's edit page, after \"Could not re-extract this section:\" or \"Could not re-extract this document:\": the server started no re-extraction job and gave no reason."
+  },
+  "editScreen.testSetSlots.reextractNoReason": {
+    "defaultMessage": "Re-extraction failed",
+    "description": "Why Re-extract failed in the section editor of a test-set item's edit page, after \"Could not re-extract this section:\" or \"Could not re-extract this document:\": the re-extraction job failed and the server gave no reason."
+  },
   "editScreen.testSetSlots.reextractSectionAria": {
     "defaultMessage": "Re-extract section {sectionId}",
     "description": "Accessible name of Re-extract, in the section editor of a test-set item's edit page, on a document with several sections. {sectionId} is the number of the section it extracts again."
@@ -14302,6 +15086,18 @@
   "editScreen.toolsPanel.title": {
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
+  },
+  "featurePage.bundle.loadFailed": {
+    "defaultMessage": "Failed to load feature bundle from {url}",
+    "description": "Error under \"Feature failed to load\" on an installed extension's page when the browser could not load the extension's code. {url} is the address of that code; keep it as it is."
+  },
+  "featurePage.bundle.notRegistered": {
+    "defaultMessage": "Feature bundle at {url} loaded but did not call window.IdpFeatures.register(''{featureId}'', ...)",
+    "description": "Error under \"Feature failed to load\" on an installed extension's page when the extension's code loaded but did not register itself, so its page cannot be shown. {url} is the address of the code; window.IdpFeatures.register('{featureId}', ...) is the call it should have made, with the extension's id; keep them as they are."
+  },
+  "featurePage.bundle.timedOut": {
+    "defaultMessage": "Timed out waiting for {featureId} bundle to register ({ms}ms)",
+    "description": "Error under \"Feature failed to load\" on an installed extension's page when the extension's code did not start within the time allowed. {featureId} is the extension's id; {ms} is that time in milliseconds, such as 30000; keep both, and ms, as they are."
   },
   "featurePage.catalog.availableIn": {
     "defaultMessage": "Available in {regions}. Deploy the accelerator in one of those Regions to install it.",
@@ -14558,6 +15354,18 @@
   "featurePage.loader.loading": {
     "defaultMessage": "Loading feature…",
     "description": "Text under the spinner while an installed extension's user interface loads on its page."
+  },
+  "featurePage.noIdToken": {
+    "defaultMessage": "No Cognito idToken available",
+    "description": "Error an installed extension's page can show when it asked for the user's sign-in token and the browser holds none, as when the session has ended. Cognito is the Amazon sign-in service and idToken the name of the token; keep both as they are."
+  },
+  "featurePage.noLaunchUrl": {
+    "defaultMessage": "No launch URL returned from the server",
+    "description": "Error on an installed extension's page when the server gave no address to open the extension at and gave no reason."
+  },
+  "featurePage.noMarketplaceUrl": {
+    "defaultMessage": "subscribeFeature did not return a marketplaceUrl — server cannot build a redirect target",
+    "description": "Error on an extension's page after Subscribe when the server gave no AWS Marketplace address to send the user to. subscribeFeature is the name of the API operation and marketplaceUrl the name of the address it should have returned; keep both as they are."
   },
   "featurePage.state.activeHeader": {
     "defaultMessage": "Subscription active ({source})",
@@ -14955,6 +15763,10 @@
     "defaultMessage": "Module source",
     "description": "Label of the URL the published Terraform module of the extension is downloaded from."
   },
+  "featurePage.terraform.noConfiguration": {
+    "defaultMessage": "No Terraform configuration returned from the server",
+    "description": "Error in the extension Terraform dialog when the server answered with no Terraform configuration for the extension and gave no reason. Terraform is a product name; keep it as it is."
+  },
   "featurePage.terraform.noFiles": {
     "defaultMessage": "The server returned no files for this action. Use the commands and the command-line equivalent below.",
     "description": "Empty state of the Files section of the extension Terraform dialog."
@@ -15054,6 +15866,14 @@
   "featurePage.terraform.version": {
     "defaultMessage": "Version",
     "description": "Label of the extension version in the extension Terraform dialog."
+  },
+  "feedback.issueNote.redaction": {
+    "defaultMessage": "> ⚠️ Issues on this repository are public. Please review the details below and **redact any sensitive document data** before submitting.",
+    "description": "Markdown note written in the GitHub issue the person files from the app, on the line after the English note. It tells them issues are public and that they must redact sensitive document data before submitting. Keep the leading \"> \" and the ** around the bold phrase."
+  },
+  "feedback.issueNote.truncation": {
+    "defaultMessage": "…(truncated — use \"Copy full details\" in the app and paste the rest here)",
+    "description": "Markdown note written in the GitHub issue, on the line after the English note, where the app cut the document findings to fit the link. The quoted button name must be the label of the \"Copy full details\" button of the Troubleshoot dialog (documents.troubleshoot.copy) exactly as the screen shows it."
   },
   "guidedTour.i18n.closeAnnotation": {
     "defaultMessage": "Close annotation",
@@ -16814,6 +17634,26 @@
   "mcp.configuration.yes": {
     "defaultMessage": "Yes",
     "description": "Table cell value: the credential may use the write tools."
+  },
+  "mcp.credentialStatus.active": {
+    "defaultMessage": "active",
+    "description": "Status of an MCP credential as stored, in the Status column of the credentials table on the MCP configuration page. English shows the stored value; a translation spells it out as a short readable label. active: the credential can be used."
+  },
+  "mcp.credentialStatus.disabled": {
+    "defaultMessage": "disabled",
+    "description": "Status of an MCP credential as stored, in the Status column of the credentials table on the MCP configuration page. English shows the stored value; a translation spells it out as a short readable label. disabled: an administrator switched the credential off."
+  },
+  "mcp.credentialStatus.expired": {
+    "defaultMessage": "expired",
+    "description": "Status of an MCP credential as stored, in the Status column of the credentials table on the MCP configuration page. English shows the stored value; a translation spells it out as a short readable label. expired: the credential passed its expiry date."
+  },
+  "mcp.credentialStatus.revoked": {
+    "defaultMessage": "revoked",
+    "description": "Status of an MCP credential as stored, in the Status column of the credentials table on the MCP configuration page. English shows the stored value; a translation spells it out as a short readable label. revoked: the credential was withdrawn and cannot be used again."
+  },
+  "mcp.credentialStatus.unknown": {
+    "defaultMessage": "unknown",
+    "description": "Shown in the Status column of the credentials table on the MCP configuration page when a credential has no status."
   },
   "navigation.assistants.agentChat": {
     "defaultMessage": "Agent Chat",
@@ -21843,6 +22683,266 @@
     "defaultMessage": "Switch tenant",
     "description": "Tooltip and screen-reader label of the tenant menu button, and the heading of its confirmation dialog."
   },
+  "testStudio.addDocuments.addDocuments": {
+    "defaultMessage": "Add Documents",
+    "description": "Button of the pattern dialog that adds the files a check found to the test set."
+  },
+  "testStudio.addDocuments.addFailed": {
+    "defaultMessage": "Failed to add documents: {error}",
+    "description": "Error shown when adding documents to the test set fails. {error} is the error message."
+  },
+  "testStudio.addDocuments.addNoData": {
+    "defaultMessage": "Failed to add documents - no data returned",
+    "description": "Error shown when the server accepted the add but returned nothing."
+  },
+  "testStudio.addDocuments.addingPattern": {
+    "defaultMessage": "Adding documents to test set \"{name}\"...",
+    "description": "Message shown on the page after files were submitted to a test set by pattern. {name} is the test set name."
+  },
+  "testStudio.addDocuments.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes an Add documents dialog without adding anything."
+  },
+  "testStudio.addDocuments.checkFailed": {
+    "defaultMessage": "Failed to check files: {error}",
+    "description": "Error shown when Check Files fails. {error} is the error message from the server."
+  },
+  "testStudio.addDocuments.checkFiles": {
+    "defaultMessage": "Check Files",
+    "description": "Button beside the File Pattern field that lists how many files the pattern matches before anything is added."
+  },
+  "testStudio.addDocuments.chooseDate": {
+    "defaultMessage": "Choose date",
+    "description": "Screen reader label of the button that opens the calendar of the custom date field, when no date is chosen."
+  },
+  "testStudio.addDocuments.chooseDateSelected": {
+    "defaultMessage": "Choose date, selected date is {selectedDate}",
+    "description": "Screen reader label of the button that opens the calendar of the custom date field, when a date is chosen. {selectedDate} is that date as the field shows it."
+  },
+  "testStudio.addDocuments.close": {
+    "defaultMessage": "Close",
+    "description": "Button that closes the Matching Files list."
+  },
+  "testStudio.addDocuments.datePlaceholder": {
+    "defaultMessage": "YYYY/MM/DD",
+    "description": "Placeholder of the custom date field of the Modified after filter, showing the order of year, month and day to type. Keep the parts in the order the field reads."
+  },
+  "testStudio.addDocuments.filePatternDescriptionInput": {
+    "defaultMessage": "Use * for one folder level and ** for any depth; the folder path before the first wildcard is exact, the rest ignores case. Examples: prefix*, folder-name/*, folder-name/**/*.pdf, folder-prefix*/file-prefix*",
+    "description": "Help text under the File Pattern field when the Input Bucket is the source. * and ** are wildcards; keep them and the example patterns as they are."
+  },
+  "testStudio.addDocuments.filePatternDescriptionTestSet": {
+    "defaultMessage": "Use * for one folder level and ** for any depth; the folder path before the first wildcard is exact, the rest ignores case. Examples: test-set-name/input/*, test-set-name/input/**, test-set-prefix*/input/file-prefix*",
+    "description": "Help text under the File Pattern field when the Test Set Bucket is the source. * and ** are wildcards; keep them and the example patterns as they are."
+  },
+  "testStudio.addDocuments.filePatternLabel": {
+    "defaultMessage": "File Pattern",
+    "description": "Label of the field where a file pattern with wildcards is typed to find files to add."
+  },
+  "testStudio.addDocuments.matchingFilesHeader": {
+    "defaultMessage": "Matching Files ({count, number})",
+    "description": "Header of the dialog listing the files a pattern matched. {count} is how many files matched."
+  },
+  "testStudio.addDocuments.modifiedAfterDescription": {
+    "defaultMessage": "Optional: only include files modified within this time period",
+    "description": "Help text under the Modified after filter."
+  },
+  "testStudio.addDocuments.modifiedAfterLabel": {
+    "defaultMessage": "Modified after",
+    "description": "Label of the filter that keeps only files changed within a recent time period."
+  },
+  "testStudio.addDocuments.noMatchingFiles": {
+    "defaultMessage": "No matching files found",
+    "description": "Shown in the Matching Files list when the pattern matched nothing."
+  },
+  "testStudio.addDocuments.patternHeader": {
+    "defaultMessage": "Add Documents to \"{name}\"",
+    "description": "Header of the dialog that adds files matching a bucket pattern to a test set. {name} is the test set name."
+  },
+  "testStudio.addDocuments.patternRequired": {
+    "defaultMessage": "File pattern is required",
+    "description": "Error shown when the pattern dialog is submitted with an empty File Pattern field."
+  },
+  "testStudio.addDocuments.sourceBucketDescription": {
+    "defaultMessage": "Select the bucket to search for files",
+    "description": "Help text under the Source Bucket field."
+  },
+  "testStudio.addDocuments.sourceBucketLabel": {
+    "defaultMessage": "Source Bucket",
+    "description": "Label of the field that chooses which bucket (Input Bucket or Test Set Bucket) to search for files to add."
+  },
+  "testStudio.addDocuments.structureHeader": {
+    "defaultMessage": "View required file structure",
+    "description": "Header of the expandable section that draws the folder layout a zip file must have."
+  },
+  "testStudio.addDocuments.structureNote": {
+    "defaultMessage": "Include a <b>baseline/</b> folder to bring labels with the documents; a zip with only <b>input/</b> adds unlabeled documents, which you can draft-label afterwards. When <b>baseline/</b> is present, every document must have a folder of the same name.",
+    "description": "Notice under the required zip layout. <b>…</b> marks a folder name (baseline/ or input/) shown in bold; keep the folder names as they are."
+  },
+  "testStudio.addDocuments.structureOptionalNote": {
+    "defaultMessage": "(optional — omit to add unlabeled documents)",
+    "description": "Note written on its own line under the baseline/ folder in the drawing of the required zip layout: the folder can be left out. Keep it short; it is one line of a text drawing."
+  },
+  "testStudio.addDocuments.unlabeledNote": {
+    "defaultMessage": "Files without matching baseline data in the evaluation bucket are added unlabeled. If this set is labeled, one of them makes it read as unlabeled until it is draft-labeled; its existing labels are kept.",
+    "description": "Notice in the pattern dialog for the Input Bucket: files that have no ground truth in the evaluation bucket are still added, as unlabeled documents."
+  },
+  "testStudio.addDocuments.uploadAndAdd": {
+    "defaultMessage": "Upload and Add Documents",
+    "description": "Button of the zip upload dialog that uploads the chosen zip file and adds its documents to the test set."
+  },
+  "testStudio.addDocuments.uploadFailed": {
+    "defaultMessage": "Upload failed: {status} {statusText}",
+    "description": "Error shown when the zip file upload is refused. {status} is the HTTP status code and {statusText} its short English reason text."
+  },
+  "testStudio.addDocuments.uploadHeader": {
+    "defaultMessage": "Add Documents to \"{name}\" from Upload",
+    "description": "Header of the dialog that adds the documents of an uploaded zip file to a test set. {name} is the test set name."
+  },
+  "testStudio.addDocuments.uploadUrlFailed": {
+    "defaultMessage": "Failed to get upload URL from server",
+    "description": "Error shown when the server gave no address to upload the zip file to."
+  },
+  "testStudio.addDocuments.uploadingZip": {
+    "defaultMessage": "Uploading documents to test set \"{name}\". Zip file is being processed.",
+    "description": "Message shown on the page after a zip file was uploaded to a test set. {name} is the test set name."
+  },
+  "testStudio.addDocuments.zipChoose": {
+    "defaultMessage": "Choose zip file",
+    "description": "Button of the zip file picker that opens the file chooser."
+  },
+  "testStudio.addDocuments.zipConstraint": {
+    "defaultMessage": "Single .zip file",
+    "description": "Constraint text under the zip file picker: exactly one file with the .zip extension."
+  },
+  "testStudio.addDocuments.zipDescription": {
+    "defaultMessage": "Select a zip file containing documents and baseline data to add",
+    "description": "Help text under the Zip File field."
+  },
+  "testStudio.addDocuments.zipDrop": {
+    "defaultMessage": "Drop a zip file to upload",
+    "description": "Text of the zip file picker while a file is dragged over it."
+  },
+  "testStudio.addDocuments.zipErrorIcon": {
+    "defaultMessage": "Error",
+    "description": "Screen reader label of the error icon beside a zip file the picker refuses."
+  },
+  "testStudio.addDocuments.zipLabel": {
+    "defaultMessage": "Zip File",
+    "description": "Label of the field that chooses the zip file to upload in the zip upload dialog."
+  },
+  "testStudio.addDocuments.zipRemove": {
+    "defaultMessage": "Remove file {index}",
+    "description": "Screen reader label of the button that removes the chosen zip file. {index} is the file position, starting at 1."
+  },
+  "testStudio.addDocuments.zipRequired": {
+    "defaultMessage": "Zip file is required",
+    "description": "Error shown when the zip upload dialog is submitted with no zip file chosen."
+  },
+  "testStudio.addDocuments.zipTooLarge": {
+    "defaultMessage": "Zip file size ({size} GB) exceeds maximum limit of 1 GB",
+    "description": "Error shown when the chosen zip file is over the 1 GB limit. {size} is the chosen file size in GB, already formatted."
+  },
+  "testStudio.addDocuments.zipWarningIcon": {
+    "defaultMessage": "Warning",
+    "description": "Screen reader label of the warning icon beside a zip file the picker flags."
+  },
+  "testStudio.addProcessedDocuments.addCount": {
+    "defaultMessage": "Add {count, plural, one {# document} other {# documents}}",
+    "description": "Submit button of the add processed documents dialog once documents are selected. {count} is how many are selected."
+  },
+  "testStudio.addProcessedDocuments.addDocuments": {
+    "defaultMessage": "Add documents",
+    "description": "Submit button of the add processed documents dialog while no document is selected."
+  },
+  "testStudio.addProcessedDocuments.addedUnlabeledBody": {
+    "defaultMessage": "{count, plural, one {It is added unlabeled.} other {They are added unlabeled.}} Generate draft labels for the set afterwards.",
+    "description": "Body of the notice about selected documents with no ground truth. {count} is how many there are."
+  },
+  "testStudio.addProcessedDocuments.andMore": {
+    "defaultMessage": "and {count, number} more",
+    "description": "Last item of the list of documents without ground truth, when the list is cut. {count} is how many more there are."
+  },
+  "testStudio.addProcessedDocuments.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the add processed documents dialog without adding anything."
+  },
+  "testStudio.addProcessedDocuments.colConfigProfile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Column header of the documents table: the configuration profile the document was processed with."
+  },
+  "testStudio.addProcessedDocuments.colDocument": {
+    "defaultMessage": "Document",
+    "description": "Column header of the documents table: the document name."
+  },
+  "testStudio.addProcessedDocuments.colGroundTruth": {
+    "defaultMessage": "Ground truth",
+    "description": "Column header of the documents table: whether a document has saved ground truth (the correct labels)."
+  },
+  "testStudio.addProcessedDocuments.colSubmitted": {
+    "defaultMessage": "Submitted",
+    "description": "Column header of the documents table: when the document was submitted for processing."
+  },
+  "testStudio.addProcessedDocuments.completedHeader": {
+    "defaultMessage": "Completed documents",
+    "description": "Header of the table that lists the documents that finished processing."
+  },
+  "testStudio.addProcessedDocuments.findAriaLabel": {
+    "defaultMessage": "Find documents",
+    "description": "Screen reader label of the text filter above the documents table."
+  },
+  "testStudio.addProcessedDocuments.findPlaceholder": {
+    "defaultMessage": "Find documents",
+    "description": "Placeholder of the text filter above the documents table."
+  },
+  "testStudio.addProcessedDocuments.fixedIntro": {
+    "defaultMessage": "Pick documents that have finished processing. Each one is copied into the set together with any ground truth already saved for it; one without ground truth is added unlabeled so it can be draft-labeled here afterwards. Documents already in this set are skipped, so labels reviewed here are kept.",
+    "description": "Introduction of the add processed documents dialog opened from a test set, above the list of finished documents."
+  },
+  "testStudio.addProcessedDocuments.groundTruthAvailable": {
+    "defaultMessage": "Available",
+    "description": "Cell of the Ground truth column: the document has ground truth saved."
+  },
+  "testStudio.addProcessedDocuments.groundTruthNone": {
+    "defaultMessage": "None yet",
+    "description": "Cell of the Ground truth column: the document has no ground truth saved yet."
+  },
+  "testStudio.addProcessedDocuments.labelStateDraft": {
+    "defaultMessage": "draft-labeled",
+    "description": "The label state of a test set whose labels are drafts, inside the sentence \"This set is …\". Lower case, a single word or phrase."
+  },
+  "testStudio.addProcessedDocuments.labelStateLabeled": {
+    "defaultMessage": "labeled",
+    "description": "The label state of a test set whose documents all have ground truth, inside the sentence \"This set is …\". Lower case, a single word or phrase."
+  },
+  "testStudio.addProcessedDocuments.loadError": {
+    "defaultMessage": "Could not load documents: {error}",
+    "description": "Error shown when the list of finished documents fails to load. {error} is the error message from the server."
+  },
+  "testStudio.addProcessedDocuments.loadOlder": {
+    "defaultMessage": "Load older documents",
+    "description": "Button in the table header that fetches the next, older page of finished documents."
+  },
+  "testStudio.addProcessedDocuments.loadingDocuments": {
+    "defaultMessage": "Loading documents",
+    "description": "Shown in the documents table while the documents load."
+  },
+  "testStudio.addProcessedDocuments.losesLabelsBody": {
+    "defaultMessage": "This set is {labelState}. {unlabeledCount, plural, one {# of {selectedCount} selected document has no ground truth, and adding it changes the set''s label state to Unlabeled until it is draft-labeled.} other {# of {selectedCount} selected documents have no ground truth, and adding them changes the set''s label state to Unlabeled until they are draft-labeled.}} Its existing labels are kept.",
+    "description": "Warning body when adding documents without ground truth would turn a labeled test set into an unlabeled one. {labelState} is the set's current label state (labeled, draft-labeled, or the raw state name); {unlabeledCount} of {selectedCount} selected documents have no ground truth. \"Unlabeled\" is the name of a label state."
+  },
+  "testStudio.addProcessedDocuments.matchCount": {
+    "defaultMessage": "{count, plural, one {# match} other {# matches}}",
+    "description": "Count shown beside the text filter of the documents table. {count} is how many documents match the filter text."
+  },
+  "testStudio.addProcessedDocuments.noCompleted": {
+    "defaultMessage": "No completed documents",
+    "description": "Shown in the documents table when there is no document that finished processing."
+  },
+  "testStudio.addProcessedDocuments.noMatch": {
+    "defaultMessage": "No documents match the filter",
+    "description": "Shown in the documents table when the text filter matches no document."
+  },
   "testStudio.addProcessedDocuments.notCompletedBody": {
     "defaultMessage": "Only documents that finished processing can be added to a test set.",
     "description": "Body of the notice about selected documents that are left out."
@@ -21859,9 +22959,33 @@
     "defaultMessage": "Each selected document is copied into the test set together with any ground truth already saved for it. One without ground truth is added unlabeled, so it can be draft-labeled in Test Studio afterwards. Documents already in the set are skipped, so labels reviewed there are kept.",
     "description": "Introduction of the add-to-test-set dialog opened from the Document List, where the documents are already chosen."
   },
+  "testStudio.addProcessedDocuments.selectAll": {
+    "defaultMessage": "select all documents on this page",
+    "description": "Screen reader label of the checkbox in the table header that selects every document on the page."
+  },
+  "testStudio.addProcessedDocuments.selectItem": {
+    "defaultMessage": "select {key}",
+    "description": "Screen reader label of the checkbox of one document row. {key} is the document name."
+  },
   "testStudio.addProcessedDocuments.selectedHeader": {
     "defaultMessage": "Selected documents",
     "description": "Header of the table listing the documents chosen on the Document List."
+  },
+  "testStudio.addProcessedDocuments.selectionGroup": {
+    "defaultMessage": "Document selection",
+    "description": "Screen reader label of the group of checkboxes that select documents in the table."
+  },
+  "testStudio.addProcessedDocuments.someUnlabeled": {
+    "defaultMessage": "{unlabeledCount, plural, one {# of {selectedCount} has no ground truth yet} other {# of {selectedCount} have no ground truth yet}}",
+    "description": "Header of the notice that some selected documents have no ground truth. {unlabeledCount} is how many of the {selectedCount} selected documents have none."
+  },
+  "testStudio.addProcessedDocuments.submitted": {
+    "defaultMessage": "Adding {count, plural, one {# document} other {# documents}} to test set \"{name}\".",
+    "description": "Message shown on the page after documents were submitted to a test set. {count} is how many, {name} the test set name."
+  },
+  "testStudio.addProcessedDocuments.submittedUnlabeled": {
+    "defaultMessage": "Adding {count, plural, one {# document} other {# documents}} to test set \"{name}\". {unlabeledCount, plural, one {# has} other {# have}} no ground truth and will read as unlabeled until draft labels are generated.",
+    "description": "Message shown on the page after documents were submitted to a test set when some have no ground truth. {count} is how many were submitted, {name} the test set name, {unlabeledCount} how many of them have no ground truth."
   },
   "testStudio.addProcessedDocuments.testSetDescription": {
     "defaultMessage": "The documents are added to an existing test set. To start a new set, create it in Test Studio first.",
@@ -21894,6 +23018,22 @@
   "testStudio.addProcessedDocuments.testSetsLoading": {
     "defaultMessage": "Loading test sets",
     "description": "Shown in the test set field while the list of test sets loads."
+  },
+  "testStudio.addProcessedDocuments.title": {
+    "defaultMessage": "Add processed documents to \"{name}\"",
+    "description": "Header of the dialog that adds finished documents to one test set. {name} is the test set name."
+  },
+  "testStudio.addProcessedDocuments.willReadUnlabeled": {
+    "defaultMessage": "\"{name}\" will read as unlabeled",
+    "description": "Header of the warning that adding unlabeled documents turns a labeled test set into an unlabeled one. {name} is the test set name."
+  },
+  "testStudio.addProcessedDocuments.withoutGroundTruth": {
+    "defaultMessage": "Without ground truth:",
+    "description": "Caption above the list of selected documents that have no ground truth."
+  },
+  "testStudio.addProcessedDocuments.withoutGroundTruthList": {
+    "defaultMessage": "Documents without ground truth",
+    "description": "Screen reader label of the list of selected documents that have no ground truth."
   },
   "testStudio.classificationErrors.column.document": {
     "defaultMessage": "Document",

@@ -150,6 +150,43 @@ describe('McpConfigurationLayout', () => {
     expect(screen.queryByText('MCP credentials')).toBeNull();
   });
 
+  it('shows a credential status as stored under en, spelled out from the catalog under fr-CA, and an unknown one as stored', async () => {
+    const credentials = ['active', 'disabled', 'expired', 'revoked', 'surprising'].map((status) => ({
+      ...LISTED,
+      clientId: `c-${status}`,
+      name: `cred-${status}`,
+      status,
+    }));
+    mockGraphql.mockImplementation(({ query }: { query: string }) =>
+      Promise.resolve({ data: query.includes('listMcpCredentials') ? { listMcpCredentials: credentials } : {} }),
+    );
+    const statuses = () =>
+      createWrapper(document.body)
+        .findTable()!
+        .findRows()
+        .map((row) => row.getElement().querySelectorAll('td')[6].textContent);
+    const view = renderPage();
+    await screen.findByText('cred-active');
+    expect(statuses()).toEqual(['active', 'disabled', 'expired', 'revoked', 'surprising']);
+    view.unmount();
+    render(
+      <IntlProvider
+        locale="fr-CA"
+        defaultLocale="en"
+        messages={{
+          'mcp.credentialStatus.active': 'actif',
+          'mcp.credentialStatus.disabled': 'désactivé',
+          'mcp.credentialStatus.expired': 'expiré',
+          'mcp.credentialStatus.revoked': 'révoqué',
+        }}
+      >
+        <McpConfigurationLayout />
+      </IntlProvider>,
+    );
+    await screen.findByText('cred-active');
+    expect(statuses()).toEqual(['actif', 'désactivé', 'expiré', 'révoqué', 'surprising']);
+  });
+
   it('builds snippets naming the issued values', () => {
     expect(quickSnippet(ISSUED, intlEn)).toBe(
       [

@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { colorBorderControlDefault } from '@cloudscape-design/design-tokens';
 import type { ModalProps } from '@cloudscape-design/components';
 import { Modal } from '@cloudscape-design/components';
+import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 /** Narrowest width the handle drags to; Cloudscape's own floor is 320px. */
 export const MIN_RESIZABLE_MODAL_WIDTH = 480;
@@ -42,10 +43,27 @@ const gripStyle: React.CSSProperties = {
   top: 16,
 };
 
+/** The element Cloudscape gives role="dialog": a selector, not text. */
+const DIALOG_SELECTOR = '[role="dialog"]';
+
+const messages = defineMessages<{ handleLabel: NoMessageValues; handleTitle: NoMessageValues }>({
+  handleLabel: {
+    id: 'common.resizableModal.handleLabel',
+    defaultMessage: 'Resize dialog. Arrow keys change the width; Home fits the window.',
+    description:
+      'Screen-reader name of the handle on the right edge of a dialog that changes its width. Left and Right arrow keys narrow and widen it; the Home key makes it fit the window again.',
+  },
+  handleTitle: {
+    id: 'common.resizableModal.handleTitle',
+    defaultMessage: 'Drag to resize. Double-click to fit the window.',
+    description: 'Tooltip of the handle on the right edge of a dialog that changes its width. Shown when the pointer rests on the handle.',
+  },
+});
+
 // The dialog box is the widest child of the element Cloudscape gives role="dialog";
 // the other children are zero-width focus sentinels.
 const measureDialogWidth = (el: HTMLElement | null): number | undefined => {
-  const root = el?.closest('[role="dialog"]');
+  const root = el?.closest(DIALOG_SELECTOR);
   if (!root) return undefined;
   const widths = Array.from(root.children).map((c) => c.getBoundingClientRect().width);
   const widest = Math.max(0, ...widths);
@@ -53,6 +71,7 @@ const measureDialogWidth = (el: HTMLElement | null): number | undefined => {
 };
 
 const ResizableModal = ({ children, visible, ...rest }: ResizableModalProps): React.JSX.Element => {
+  const intl = useIntl();
   // undefined = fit the window (size="max"); a number = the width the user chose.
   const [width, setWidth] = useState<number | undefined>(undefined);
   const handleRef = useRef<HTMLDivElement | null>(null);
@@ -115,10 +134,10 @@ const ResizableModal = ({ children, visible, ...rest }: ResizableModalProps): Re
           ref={handleRef}
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize dialog. Arrow keys change the width; Home fits the window."
+          aria-label={intl.formatMessage(messages.handleLabel)}
           aria-valuenow={width}
           tabIndex={0}
-          title="Drag to resize. Double-click to fit the window."
+          title={intl.formatMessage(messages.handleTitle)}
           style={handleStyle}
           onPointerDown={onPointerDown}
           onDoubleClick={() => setWidth(undefined)}

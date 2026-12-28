@@ -946,6 +946,26 @@ def test_orphaned_tables_are_deleted_and_the_live_tracking_table_keeps_its_rows(
 
 
 @pytest.mark.unit
+def test_the_nested_feature_platform_table_of_a_deleted_stack_is_deleted(cleanup):
+    """``InstalledFeaturesTable`` is retained (``DeletionPolicy: Retain``) in the
+    nested ``FeaturePlatformStack``, so its name carries that stack's id between
+    the root stack's name and its own. The sweep used to attribute no such table
+    to any stack, so every deleted deployment left one, encrypted with the
+    deployment's retained key; once that key was scheduled for deletion AWS
+    reported the table as inaccessible. The live stack's is kept."""
+    dead = f"{DEAD_STACK}-FeaturePlatformStack-3B1U461JUEHM-InstalledFeaturesTable-1X"
+    live = f"{LIVE_STACK}-FeaturePlatformStack-1AABZETFFM96F-InstalledFeaturesTable-1Y"
+    create_table(dead)
+    create_table(live)
+
+    results = cleanup.cleanup_dynamodb_tables(auto_approve=True)
+
+    assert surviving_tables() == {live}
+    assert results["deleted"] == [f"{dead} (stack: {DEAD_STACK})"]
+    assert results["skipped"] == [f"{live} (stack: {LIVE_STACK} - active)"]
+
+
+@pytest.mark.unit
 def test_point_in_time_recovery_is_disabled_before_a_table_is_deleted(cleanup):
     """PITR is turned off first, and a table without it must still be deletable.
 

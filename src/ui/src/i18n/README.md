@@ -95,6 +95,17 @@ intl.formatMessage(messages.count, { count: rows.length });
   (`components/agent-chat/panelContext.ts`): it stays English, counted by the string-debt gate,
   with a comment at its builder, and what the user sees instead is a message of its own, such as
   `agentChat.quickStart.attachedDocuments`, or nothing.
+- **Errors the UI raises.** An error the UI's own code throws where `intl` does not reach (an API
+  module, a helper) is a `UiError` from `hooks/utils/graphql-error.ts`:
+  `new UiError(descriptor, values)`. Its `message` is the English, for the log; the code that shows
+  it words it in the UI's language with `wordedWith(intl)`. An error thrown where `intl` is in scope
+  can carry `intl.formatMessage(...)` as its text instead.
+- **Showing an error.** A screen shows an error through `describeApiError`,
+  `extractGraphQLErrorMessage` or `getErrorMessage`, given `intl`: a `UiError` is worded once, with
+  `wordedWith`, and the server's text goes through `describeServerText`, which words the codes the
+  server puts before its text and its generic error, and leaves any other text as sent. In English
+  the text is unchanged. Code that reads a code out of the text, or matches it, calls them without
+  `intl`, which gives the text as raised or as sent.
 
 ### Cloudscape and Amplify strings
 
@@ -435,8 +446,7 @@ re-measure it, and the figures will shrink as the conversion PRs land):
 1. **ALL-CAPS constants.** `eslint-plugin-i18next` skips every string inside a
    `const ALL_CAPS = ...` declaration unconditionally (not an option): **679 strings in 184
    constants across 78 files** are invisible to the gate, 552 of them inside object or array
-   literals under user-facing keys (`COLUMN_DEFINITIONS_MAIN`, `FORMAT_OPTIONS`, `METRIC_CONFIGS`,
-   `LANGUAGE_CODES`), 77 bare string constants (`const DISMISS_LABEL = 'Dismiss tour'`), the rest
+   literals under user-facing keys (`COLUMN_DEFINITIONS_MAIN`, `FORMAT_OPTIONS`, `METRIC_CONFIGS`), 77 bare string constants (`const DISMISS_LABEL = 'Dismiss tour'`), the rest
    in arrow functions and templates. Each conversion PR converts the ALL-CAPS constants of its
    folders along with the visible strings, the everyday-screen folders must be at zero before
    `fr-CA` is enabled, and a supplementary count for strings under ALL-CAPS names is a committed
@@ -551,8 +561,9 @@ a drafted catalog is committed only in the change that enables its language.
   refused. The rebuilt French gets the typographic apostrophe, no space before `;`, `?` and `!`, a no-break space
   before a colon that ends a phrase, and « » quotation marks; Korean gets no typography pass.
 - **The glossary.** [`glossary.fr-CA.csv`](glossary.fr-CA.csv) is imported as the custom terminology `idp-ui-fr-CA`,
-  its first two columns only, again whenever they change. Translate applies a term wherever its English occurs, so
-  the file holds names and nouns that are safe in every context, never verbs. A multi-word term matched in Title Case
+  its first two columns only, again whenever they change. Translate applies a term wherever its English occurs and
+  reads no note, so a row whose note limits where it applies (a verb such as claim or pan, a word with two meanings
+  such as reason) can be wrong in a Translate draft; the Bedrock tools read every note. A multi-word term matched in Title Case
   English is put back in the glossary's own case, before the parity check, so the check judges the text written. A new
   screen's new term goes in the same change as the screen.
 - **Cost.** Translate bills the characters sent. The run refuses to start above `--max-chars` (by default about

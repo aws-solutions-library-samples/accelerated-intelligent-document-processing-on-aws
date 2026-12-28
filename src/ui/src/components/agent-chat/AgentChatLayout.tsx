@@ -35,6 +35,7 @@ import { useAgentChatContext } from '../../contexts/agentChat';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
+import useFileTokenFormatters from '../common/useFileTokenFormatters';
 import useQuickStartUpload from './useQuickStartUpload';
 import type { QuickStartUploadOutcome, QuickStartUploadResult } from './useQuickStartUpload';
 import PlotDisplay from '../document-agents-layout/PlotDisplay';
@@ -405,6 +406,7 @@ const AgentChatLayout = ({
   welcomeName,
 }: AgentChatLayoutProps): React.JSX.Element => {
   const intl = useIntl();
+  const fileTokenFormatters = useFileTokenFormatters();
   const [welcomeAnimated, setWelcomeAnimated] = useState(false);
   const [isLoadingSession, setIsLoadingSession] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
@@ -1039,6 +1041,7 @@ const AgentChatLayout = ({
                           showFileSize
                           onDismiss={({ detail }) => setAttachedFiles((prev) => prev.filter((_, i) => i !== detail.fileIndex))}
                           i18nStrings={{
+                            ...fileTokenFormatters,
                             removeFileAriaLabel: (idx) => intl.formatMessage(uiMessages.filesRemove, { index: idx + 1 }),
                             limitShowFewer: intl.formatMessage(uiMessages.filesShowFewer),
                             limitShowMore: intl.formatMessage(uiMessages.filesShowMore),

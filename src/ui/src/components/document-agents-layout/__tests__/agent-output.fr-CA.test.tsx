@@ -39,6 +39,7 @@ import AgentMessagesDisplay from '../AgentMessagesDisplay';
 const FR = {
   'agents.result.resultsFor': 'Résultats pour : <i>{query}</i>',
   'agents.result.responseType': 'Type de réponse : <strong>{type}</strong>',
+  'agents.result.responseTypeName.text': 'texte',
   'agents.text.title': 'Réponse textuelle',
   'agents.table.title': 'Résultats du tableau',
   'agents.table.preferences.title': 'Préférences du tableau',
@@ -106,7 +107,7 @@ describe('the agent results under fr-CA', () => {
     expect(await screen.findByRole('heading', { name: 'Réponse textuelle' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: `Résultats pour : ${QUERY}` })).toBeInTheDocument();
     expect(screen.getByText(QUERY, { selector: 'i' })).toBeInTheDocument();
-    expect(screen.getByText('text', { selector: 'strong' }).parentElement).toHaveTextContent('Type de réponse : text');
+    expect(screen.getByText('texte', { selector: 'strong' }).parentElement).toHaveTextContent('Type de réponse : texte');
     expect(screen.getByText(/The agent found/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Text Response' })).toBeNull();
     expect(screen.queryByText(/Results for:/)).toBeNull();
