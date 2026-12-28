@@ -1239,6 +1239,10 @@
     "message": "Élément déjà en révision pour cette étape : {detail}",
     "sourceHash": "099102b45a554c13"
   },
+  "common.apiError.code.malwareGate": {
+    "message": "Document retenu ou refusé par l’analyse antimaliciel : {detail}",
+    "sourceHash": "f2afd781c3499558"
+  },
   "common.apiError.code.noLabel": {
     "message": "Aucune étiquette dans le jeu de tests : {detail}",
     "sourceHash": "e77d89a85e0c39fe"
@@ -1346,6 +1350,10 @@
   "common.apiError.code.role": {
     "message": "Rôle non autorisé : {detail}",
     "sourceHash": "e7cff37bab51c1f0"
+  },
+  "common.apiError.code.runInProgress": {
+    "message": "Document en cours de traitement : {detail}",
+    "sourceHash": "1052af38d7943789"
   },
   "common.apiError.code.staleAnswers": {
     "message": "Réponses périmées : {detail}",
@@ -9520,7 +9528,7 @@
     "sourceHash": "9cf24c5b1374e566"
   },
   "documents.abortModal.warning": {
-    "message": "Cette action arrêtera le flux de travail de traitement. Les documents seront marqués comme « ABORTED » et leur traitement ne sera pas terminé.",
+    "message": "Cette action arrêtera le flux de travail de traitement. Les documents seront marqués comme « INTERROMPU » et leur traitement ne sera pas terminé.",
     "sourceHash": "186c0f82161d040a"
   },
   "documents.abortModal.warningIconAriaLabel": {
@@ -10042,6 +10050,10 @@
   "documents.estimatedCost.phase.workflows": {
     "message": "Flux de travail",
     "sourceHash": "e2073645cb0dbbdd"
+  },
+  "documents.estimatedCost.phase.z3ValueExtraction": {
+    "message": "Extraction des valeurs pour le solveur Z3",
+    "sourceHash": "5df8d5375935e004"
   },
   "documents.estimatedCost.subtotal": {
     "message": "Sous-total {context}",
@@ -22372,7 +22384,7 @@
     "sourceHash": "295fcabff779b99d"
   },
   "runPlan.reason.runInProgress": {
-    "message": "Le document est en cours de traitement. Attendez la fin de l’exécution ou annulez-la.",
+    "message": "Le document est en cours de traitement. Attendez la fin de l’exécution ou interrompez-la.",
     "sourceHash": "c695b434d3e1c444"
   },
   "runPlan.reason.stepNotInMode": {

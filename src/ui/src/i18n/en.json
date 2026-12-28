@@ -1239,6 +1239,10 @@
     "defaultMessage": "LIVE_ITEM: {detail}",
     "description": "Error text the server sent as the code LIVE_ITEM followed by a detail, shown in the message for a failed call. The code means the step of the case already has an item in review. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
+  "common.apiError.code.malwareGate": {
+    "defaultMessage": "MALWARE_GATE: {detail}",
+    "description": "Error text the server sent as the code MALWARE_GATE followed by a detail, shown in the message for a failed call, such as Process Changes. The code means the malware scan holds the document or refused it (its status could not be read, its file is still being scanned, it was aborted before the scan's verdict, or the scan refused it), so it cannot be processed again. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
   "common.apiError.code.noLabel": {
     "defaultMessage": "NO_LABEL: {detail}",
     "description": "Error text the server sent as the code NO_LABEL followed by a detail, shown in the message for a failed call. The code means the section has no labels in the test set. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
@@ -1346,6 +1350,10 @@
   "common.apiError.code.role": {
     "defaultMessage": "ROLE: {detail}",
     "description": "Error text the server sent as the code ROLE followed by a detail, shown in the message for a failed call. The code means the role of the user does not allow the action. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
+  },
+  "common.apiError.code.runInProgress": {
+    "defaultMessage": "RUN_IN_PROGRESS: {detail}",
+    "description": "Error text the server sent as the code RUN_IN_PROGRESS followed by a detail, shown in the message for a failed call, such as Process Changes. The code means the document is being processed, so a new run waits until that run finishes or is aborted. English shows the code itself, as stored, so the UI reads like the API and the CLI; a translation spells it out as a short readable label followed by {detail}. {detail} is the server's own English sentence, shown as it is."
   },
   "common.apiError.code.staleAnswers": {
     "defaultMessage": "STALE_ANSWERS: {detail}",
@@ -1949,39 +1957,39 @@
   },
   "common.pricingUnit.cacheReadInputTokens": {
     "defaultMessage": "cacheReadInputTokens",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one input token read from the prompt cache. English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one input token read from the prompt cache. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.pricingUnit.cacheWriteInputTokens": {
     "defaultMessage": "cacheWriteInputTokens",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one input token written to the prompt cache. English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one input token written to the prompt cache. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.pricingUnit.documents": {
     "defaultMessage": "documents",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one document. English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one document. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.pricingUnit.gbSeconds": {
     "defaultMessage": "gb_seconds",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one GB-second of Lambda compute (one gigabyte of memory for one second). English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one GB-second of Lambda compute (one gigabyte of memory for one second). English shows the unit as stored; a translation gives it a readable name."
   },
   "common.pricingUnit.inputTokens": {
     "defaultMessage": "inputTokens",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one input token sent to a model. English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one input token sent to a model. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.pricingUnit.outputTokens": {
     "defaultMessage": "outputTokens",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one output token a model returned. English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one output token a model returned. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.pricingUnit.pages": {
     "defaultMessage": "pages",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one page. English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one page. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.pricingUnit.requests": {
     "defaultMessage": "requests",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one request. English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one request. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.pricingUnit.totalTokens": {
     "defaultMessage": "totalTokens",
-    "description": "A unit of cost, shown in the Unit column of Reports › Estimated Cost on the document page and on the Pricing page. What one unit counts: one token, input and output together. English shows the unit as stored; a translation gives it a readable name."
+    "description": "A unit of cost, as a table of costs or prices names it: for example in the Unit column of Reports › Estimated Cost on the document page. What one unit counts: one token, input and output together. English shows the unit as stored; a translation gives it a readable name."
   },
   "common.processChanges.noResponse": {
     "defaultMessage": "Failed to process changes - no response received",
@@ -9521,7 +9529,7 @@
   },
   "documents.abortModal.warning": {
     "defaultMessage": "This action will stop the processing workflow. Documents will be marked as \"ABORTED\" and will not complete processing.",
-    "description": "Warning in the Abort dialog; \"ABORTED\" is the stored document status and stays as written."
+    "description": "Warning in the Abort dialog. \"ABORTED\" is the document status the Status column shows; a translation writes it as that column does (documents.status.aborted)."
   },
   "documents.abortModal.warningIconAriaLabel": {
     "defaultMessage": "Warning",
@@ -9945,103 +9953,107 @@
   },
   "documents.estimatedCost.phase.applyReviewChanges": {
     "defaultMessage": "ApplyReviewChanges",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for applying the changes from a human review to the document. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for applying the changes from a human review to the document. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.assessment": {
     "defaultMessage": "Assessment",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for assessing the confidence of the extracted data. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for assessing the confidence of the extracted data. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.autoDetectSections": {
     "defaultMessage": "AutoDetectSections",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for detecting the sections of a document automatically. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for detecting the sections of a document automatically. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.bdaProject": {
     "defaultMessage": "BDAProject",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the Bedrock Data Automation project that processed the document. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the Bedrock Data Automation project that processed the document. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.catalogMatch": {
     "defaultMessage": "CatalogMatch",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for matching extracted values to a catalog. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for matching extracted values to a catalog. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.chatWithDocument": {
     "defaultMessage": "ChatWithDocument",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the chat about this document. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the chat about this document. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.classesDiscovery": {
     "defaultMessage": "ClassesDiscovery",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering document classes. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering document classes. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.classesDiscoveryWithGroundTruth": {
     "defaultMessage": "ClassesDiscoveryWithGroundTruth",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering document classes from ground-truth examples. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering document classes from ground-truth examples. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.classification": {
     "defaultMessage": "Classification",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document, or its pages, in one step. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document, or its pages, in one step. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.evaluation": {
     "defaultMessage": "Evaluation",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for comparing the extracted data with the baseline in an evaluation. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for comparing the extracted data with the baseline in an evaluation. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.extraction": {
     "defaultMessage": "Extraction",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for extracting the data fields from each section. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for extracting the data fields from each section. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.extractionCorrection": {
     "defaultMessage": "ExtractionCorrection",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for correcting an extraction. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for correcting an extraction. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.extractionEscalation": {
     "defaultMessage": "ExtractionEscalation",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the second extraction attempt that checks a result that failed validation. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the second extraction attempt that checks a result that failed validation. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.ocr": {
     "defaultMessage": "OCR",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for text recognition (OCR) of the pages. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for text recognition (OCR) of the pages. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.policyClassification": {
     "defaultMessage": "PolicyClassification",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.routing": {
     "defaultMessage": "Routing",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for routing the document after processing. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for routing the document after processing. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.ruleValidation": {
     "defaultMessage": "RuleValidation",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for validating the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for validating the document against policy rules. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.rulesDiscovery": {
     "defaultMessage": "RulesDiscovery",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering rules from policy documents. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for discovering rules from policy documents. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.schemaAuthor": {
     "defaultMessage": "SchemaAuthor",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the assistant that writes the document schema. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the assistant that writes the document schema. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.sectionClassification": {
     "defaultMessage": "SectionClassification",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying each section, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for classifying each section, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.sectionVectors": {
     "defaultMessage": "SectionVectors",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the embeddings that store and search the sections of the document. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the embeddings that store and search the sections of the document. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.splitting": {
     "defaultMessage": "Splitting",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for finding where the document splits into sections, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for finding where the document splits into sections, in the split-then-classify strategy. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.summarization": {
     "defaultMessage": "Summarization",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for summarizing the document. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for summarizing the document. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.textractInsights": {
     "defaultMessage": "TextractInsights",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for Textract Insights, the Textract-based processing of the document. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for Textract Insights, the Textract-based processing of the document. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.phase.workflows": {
     "defaultMessage": "Workflows",
-    "description": "A processing phase in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the steps of a case workflow that ran for the document. English shows the phase as metered; a translation spells it out as a short readable label."
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for the steps of a case workflow that ran for the document. English shows the phase as metered; a translation spells it out as a short readable label."
+  },
+  "documents.estimatedCost.phase.z3ValueExtraction": {
+    "defaultMessage": "Z3ValueExtraction",
+    "description": "A processing phase, as a table of cost by phase names it: for example in the Context column of Reports › Estimated Cost on the document page, and before Subtotal on its subtotal row. The phase is the cost metered for extracting, from every section, the values a policy rule checked with the Z3 solver needs. English shows the phase as metered; a translation spells it out as a short readable label."
   },
   "documents.estimatedCost.subtotal": {
     "defaultMessage": "{context} Subtotal",
