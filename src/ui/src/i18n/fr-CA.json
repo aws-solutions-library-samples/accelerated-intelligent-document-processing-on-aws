@@ -1396,7 +1396,7 @@
     "sourceHash": "4ad383665fe59d4b"
   },
   "capacityPlanning.latency.overloadAction": {
-    "message": "<strong>Action requise :</strong> Consultez le tableau « Quotas totaux requis par modèle » ci-dessous et demandez des augmentations de quota pour les modèles dont le statut est « ✗ Insuffisant ».",
+    "message": "<strong>Action requise :</strong> Consultez le tableau « Besoins totaux en quotas par modèle » ci-dessous et demandez des augmentations de quota pour les modèles dont le statut est « ✗ Insuffisant ».",
     "sourceHash": "da418888401849ca"
   },
   "capacityPlanning.latency.overloadNote": {
@@ -1484,7 +1484,7 @@
     "sourceHash": "9755c8d7d44a6258"
   },
   "capacityPlanning.latency.requestAbove": {
-    "message": "Demander une augmentation des quotas au-delà de",
+    "message": "Demander des augmentations de quota au-delà de",
     "sourceHash": "387e0ef7bd93f93a"
   },
   "capacityPlanning.latency.seconds": {
@@ -1772,7 +1772,7 @@
     "sourceHash": "5ee10dcb98e33308"
   },
   "capacityPlanning.quota.byModelHeading": {
-    "message": "Quotas totaux requis par modèle",
+    "message": "Besoins totaux en quotas par modèle",
     "sourceHash": "bf19976afe98d438"
   },
   "capacityPlanning.quota.byModelInfo": {
@@ -1784,7 +1784,7 @@
     "sourceHash": "451f188ca9318582"
   },
   "capacityPlanning.quota.causeEmpty": {
-    "message": "Le calcul du système dorsal n’a renvoyé aucun quota requis",
+    "message": "Le calcul du système dorsal n’a renvoyé aucun besoin en quotas",
     "sourceHash": "c636d96e58ee5ec4"
   },
   "capacityPlanning.quota.causeNoTokens": {
@@ -3664,7 +3664,7 @@
     "sourceHash": "bdfee47b4028351c"
   },
   "configPrefixMappings.layout.delete.note": {
-    "message": "Les documents déjà traités ne sont pas touchés. Si ce mappage épinglait une version, cette version reste protégée contre la rétention — la suppression du mappage ne la libère pas, car une exécution de test peut dépendre de la même version.",
+    "message": "Les documents déjà traités ne sont pas touchés. Si ce mappage épinglait une version, cette version reste protégée de la suppression liée à la conservation — la suppression du mappage ne la libère pas, car une exécution de test peut dépendre de la même version.",
     "sourceHash": "14017b47d110c039"
   },
   "configPrefixMappings.layout.delete.title": {
@@ -3764,7 +3764,7 @@
     "sourceHash": "2e516d68f42f3e35"
   },
   "configPrefixMappings.layout.form.revisionDescription": {
-    "message": "Laissez la version publiée pour que le mappage suive les promotions, comme le fait le profil actif. Épingler une version la protège de la rétention, et elle ne changera pas tant que vous ne modifierez pas le mappage.",
+    "message": "Laissez la version publiée pour que le mappage suive les promotions, comme le fait le profil actif. Épingler une version la protège de la suppression liée à la conservation, et elle ne changera pas tant que vous ne modifierez pas le mappage.",
     "sourceHash": "fa13e92848aab5b2"
   },
   "configPrefixMappings.layout.how.body": {
@@ -10704,7 +10704,7 @@
     "sourceHash": "325711f0f313b5cb"
   },
   "customModels.layout.jobNamePlaceholder": {
-    "message": "p. ex. invoice-extraction-v1",
+    "message": "p. ex. extraction-factures-v1",
     "sourceHash": "7049c78b1c37d813"
   },
   "customModels.layout.learnMore": {
@@ -10720,7 +10720,7 @@
     "sourceHash": "a02a189a762c4a5f"
   },
   "customModels.layout.partialListContent": {
-    "message": "{count, plural, one {Affichage de # travail de réglage précis. Il y en a plus que cette page ne peut en charger.} other {Affichage des # premiers travaux de réglage précis. Il y en a plus que cette page ne peut en charger.}}",
+    "message": "{count, plural, one {Affichage du premier travail de réglage précis. Il y en a plus que cette page ne peut en charger.} other {Affichage des # premiers travaux de réglage précis. Il y en a plus que cette page ne peut en charger.}}",
     "sourceHash": "e54495165a297c53"
   },
   "customModels.layout.partialListHeader": {
