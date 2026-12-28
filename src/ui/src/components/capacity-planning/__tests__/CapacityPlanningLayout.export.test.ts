@@ -29,7 +29,7 @@ const MODEL: AggregatedModelQuota = {
 };
 
 describe('Capacity Planning CSV files', () => {
-  it('writes the token table with the headers the import reads', () => {
+  it('writes the token table with its English headers', () => {
     const csv = buildDocumentConfigsCsv([
       {
         type: 'Payslip',
@@ -101,7 +101,7 @@ describe('Capacity Planning CSV files', () => {
     }
   });
 
-  it('writes the quota export with the same numbers', () => {
+  it('writes the metric and schedule rows of the quota export', () => {
     const csv = buildQuotaCsv([], [{ label: 'Total Docs', value: '5' }], [{ hour: '9', documentType: 'Payslip', docsPerHour: '5' }]);
     expect(csv).toContain('Metric,Value\n"Total Docs","5"');
     expect(csv).toContain('"9:00","Payslip","5"');

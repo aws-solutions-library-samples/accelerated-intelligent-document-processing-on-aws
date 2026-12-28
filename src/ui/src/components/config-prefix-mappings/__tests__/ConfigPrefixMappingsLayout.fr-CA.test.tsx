@@ -111,14 +111,12 @@ const ALLOWED = [
   // them (docs/web-ui.md, What stays English: "the sentence the backend writes to say which
   // configuration profile a document key gets and why").
   REASON,
-  'mapping',
   // The placeholders are example values, not text to translate.
   'acme/invoices/january.pdf',
   'acme/invoices',
   'clients/acme/',
   'acme-*',
   'tenant.acme',
-  'acme',
   // Cloudscape's own French built-ins: the Alert status icons' labels, the Alert dismiss
   // button and the Modal close button.
   'Informations',
@@ -190,7 +188,9 @@ describe('the Prefix Mappings page under fr-CA', () => {
     fireEvent.click(screen.getByRole('button', { name: /⟦Resolve⟧/ }));
     await screen.findByText(REASON);
     expect(screen.getByText(/⟦Profile ⟧/)).toBeInTheDocument();
-    expect(textOutsideCatalog(container, { allowed: ALLOWED, attributes: ['aria-label'] })).toEqual([]);
+    // The result's source code, as the server sent it; allowed here only, where it is shown.
+    expect(container.textContent).toContain('mapping');
+    expect(textOutsideCatalog(container, { allowed: [...ALLOWED, 'mapping'], attributes: ['aria-label'] })).toEqual([]);
 
     mockGraphql.mockImplementation((args: { query: string }) =>
       args.query.includes('resolveConfigPrefixMapping') ? Promise.reject(new Error('network')) : routeGraphql(args),

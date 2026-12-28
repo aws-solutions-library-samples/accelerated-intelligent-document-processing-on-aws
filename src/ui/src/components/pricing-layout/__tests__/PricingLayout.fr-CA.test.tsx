@@ -69,12 +69,10 @@ const DATA = [
   'zeta/api',
   'us.amazon.nova-pro-v1:0',
   'detect_document_text',
-  'api',
   'widgets',
   '0.003',
   '0.0015',
   'abc',
-  'pricing',
   'YAML',
   'JSON',
   // Cloudscape's own French built-ins: the Alert type labels, the close and clear buttons, the expandable section hint.
@@ -123,7 +121,8 @@ describe('Pricing page, fr-CA', () => {
     // A unit code the label map does not know shows as stored.
     expect(container.textContent).toContain('widgets');
     expect(container.textContent).not.toContain('⟦widgets⟧');
-    expect(textOutsideCatalog(container, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+    // The zeta service's API name, as stored; allowed here only, where its row shows it.
+    expect(textOutsideCatalog(container, { allowed: [...DATA, 'api'], attributes: ['aria-label'] })).toEqual([]);
   });
 
   it('shows the Add, Restore and Export dialogs from the catalog', async () => {
@@ -146,7 +145,8 @@ describe('Pricing page, fr-CA', () => {
     clickButtonByText(container, '⟦Export⟧');
     const exp = visibleModal();
     await waitFor(() => expect(exp.textContent).toContain('⟦Export Pricing⟧'));
-    expect(textOutsideCatalog(exp, { allowed: DATA, attributes: ['aria-label'] })).toEqual([]);
+    // The default file name (docs/web-ui.md, What stays English: exported files' names), here only.
+    expect(textOutsideCatalog(exp, { allowed: [...DATA, 'pricing'], attributes: ['aria-label'] })).toEqual([]);
   });
 
   it('shows the loading, load-error and unavailable states from the catalog', async () => {
@@ -195,7 +195,7 @@ describe('Pricing page, fr-CA', () => {
 });
 
 describe('Pricing page, en', () => {
-  it('shows the unit codes as stored and the English the page showed before', async () => {
+  it('shows the unit codes as stored, and the section titles and column name as before', async () => {
     setHook();
     const { container } = render(
       <IntlProvider locale="en" defaultLocale="en">

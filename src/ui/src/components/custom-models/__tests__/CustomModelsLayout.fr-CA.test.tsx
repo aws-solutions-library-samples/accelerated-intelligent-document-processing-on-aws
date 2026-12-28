@@ -400,7 +400,7 @@ describe('plurals on the Custom Models page', () => {
 });
 
 describe('Custom Models page under en', () => {
-  it('reads as it always did', async () => {
+  it('reads the header, the information alert and the column names as before', async () => {
     const { container } = render(
       <IntlProvider locale="en">
         <CustomModelsLayout />

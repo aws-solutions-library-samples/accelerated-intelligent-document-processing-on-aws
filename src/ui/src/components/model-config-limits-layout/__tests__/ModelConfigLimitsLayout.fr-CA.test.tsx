@@ -215,7 +215,7 @@ describe('Model Limits page, fr-CA', () => {
 });
 
 describe('Model Limits page, en', () => {
-  it('reads the English the page showed before', async () => {
+  it('reads the title, the test field and the Add Model Pattern dialog as before', async () => {
     setHook();
     render(
       <IntlProvider locale="en" defaultLocale="en">

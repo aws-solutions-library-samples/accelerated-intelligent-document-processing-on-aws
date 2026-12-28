@@ -116,6 +116,13 @@ const FIXTURE_TEXT = [
 
 const FR = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
 
+/**
+ * Cloudscape's own French built-ins the `aria-label` reading meets: the status icons' labels, the
+ * notification bar's (« En cours », « Toutes les notifications ») and the dialog's close button
+ * (« Fermer le modal », which PR 1's close label replaces).
+ */
+const CLOUDSCAPE_FR = ['Réussi', 'Avertissement', 'Informations', 'Erreur', 'En cours', 'Toutes les notifications', 'Fermer le modal'];
+
 beforeEach(() => {
   ctx.value = {
     documents: [LIST_ROW],
@@ -139,7 +146,7 @@ describe('Capacity Planning page in fr-CA', () => {
   it('shows the page, the document picker and the results from the catalog only', async () => {
     const { container, setLocale } = renderWithIntl(<CapacityPlanningLayout />, FR);
     await screen.findByText(/⟦Capacity Planning⟧/);
-    expect(textOutsideCatalog(container, { allowed: FIXTURE_TEXT })).toEqual([]);
+    expect(textOutsideCatalog(container, { allowed: [...FIXTURE_TEXT, ...CLOUDSCAPE_FR], attributes: ['aria-label'] })).toEqual([]);
 
     // The document picker dialog.
     await userEvent.click(screen.getByRole('button', { name: /⟦Populate tokens from Documents⟧/ }));
@@ -149,7 +156,7 @@ describe('Capacity Planning page in fr-CA', () => {
     const submitted = formatDateTime(new Date(FULL_RECORD.InitialEventTime), 'fr-CA');
     expect(within(dialog).getByText(submitted)).toBeInTheDocument();
     expect(within(dialog).queryByText(FULL_RECORD.InitialEventTime)).toBeNull();
-    expect(textOutsideCatalog(dialog, { allowed: [...FIXTURE_TEXT, submitted] })).toEqual([]);
+    expect(textOutsideCatalog(dialog, { allowed: [...FIXTURE_TEXT, ...CLOUDSCAPE_FR, submitted], attributes: ['aria-label'] })).toEqual([]);
 
     // Use the document: one row of the token table.
     await userEvent.click(within(dialog).getAllByRole('checkbox')[1]);
@@ -171,7 +178,9 @@ describe('Capacity Planning page in fr-CA', () => {
           ...FIXTURE_TEXT,
           '5', // the volume typed above
           'Notifications', // the notification bar's own label: Cloudscape's French built-in, the same word as in English
+          ...CLOUDSCAPE_FR,
         ],
+        attributes: ['aria-label'],
       }),
     ).toEqual([]);
 
@@ -226,7 +235,7 @@ describe('Capacity Planning page in fr-CA', () => {
   it('reads its help panel from the catalog only', async () => {
     const { container } = renderWithIntl(<ToolsPanel />, FR);
     await screen.findByText(/⟦Learn more⟧/);
-    expect(textOutsideCatalog(container, { allowed: [] })).toEqual([]);
+    expect(textOutsideCatalog(container, { allowed: CLOUDSCAPE_FR, attributes: ['aria-label'] })).toEqual([]);
   });
 
   it('shows a result the page built itself in the language chosen, and follows a switch', async () => {

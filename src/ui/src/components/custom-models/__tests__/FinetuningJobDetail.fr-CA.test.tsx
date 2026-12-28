@@ -172,7 +172,7 @@ describe('the fine-tuning job page under fr-CA', () => {
     expect(textOutsideCatalog(container, { allowed: FIXTURE_DATA })).toEqual([]);
   });
 
-  it('shows the error of a failed job and a pending deployment as catalog text', async () => {
+  it("shows a job's error message under a catalog header, and a pending deployment", async () => {
     respond({ ...JOB, status: 'COMPLETED', customModelDeploymentArn: undefined, errorMessage: 'The service said no.' });
     const { container } = page();
     await screen.findByText(/⟦Job Failed⟧/);
@@ -442,7 +442,7 @@ describe('the fine-tuning job page under en', () => {
       </IntlProvider>,
     );
 
-  it('reads as it always did', async () => {
+  it('reads the Overview tab as before', async () => {
     const { container } = renderEn();
     await screen.findByText('Job Details');
     const text = container.textContent ?? '';
@@ -500,7 +500,7 @@ describe('the fine-tuning job page under en', () => {
     expect(update.variables.description).toBe('Created from invoices with custom model deployment from job "invoice-extraction-v1"');
   });
 
-  it('reads the dialog texts as they always did', async () => {
+  it("reads the Create Configuration Profile dialog's name rule, stage options and placeholder as before", async () => {
     renderEn();
     await screen.findByText('Job Details');
     act(() => buttonByText(/Create Config Profile/).click());
