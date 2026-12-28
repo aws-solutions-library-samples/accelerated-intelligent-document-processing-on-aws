@@ -26268,7 +26268,7 @@
     "sourceHash": "d80ffc8dc0795348"
   },
   "testStudio.runner.context.default": {
-    "message": "Jeu de tests : {testSetName} avec la version ({versionName}) et {files, plural, one {# fichier} other {# fichiers}}",
+    "message": "Jeu de tests : {testSetName} avec le profil ({versionName}) et {files, plural, one {# fichier} other {# fichiers}}",
     "sourceHash": "33d8a55c554b9732"
   },
   "testStudio.runner.context.description": {

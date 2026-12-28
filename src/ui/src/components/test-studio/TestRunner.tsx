@@ -258,7 +258,7 @@ const messages = defineMessages<{
     id: 'testStudio.runner.context.default',
     defaultMessage: 'Test set: {testSetName} using version ({versionName}) with {files, plural, one {# file} other {# files}}',
     description:
-      'Text the Run Test Set form puts in its Context field once a test set and a configuration version are chosen; the user may edit it, and it is saved with the run. {testSetName} is the test set name, followed by its file pattern in parentheses when it has one; {versionName} is the configuration version name; {files} is how many documents the run processes.',
+      'Text the Run Test Set form puts in its Context field once a test set and a configuration profile are chosen; the user may edit it, and it is saved with the run. {testSetName} is the test set name, followed by its file pattern in parentheses when it has one; {versionName} is the name of the configuration profile, which the English still calls a version; {files} is how many documents the run processes.',
   },
 });
 

@@ -299,9 +299,9 @@ const CASES: [string, string, Record<string, string | number>, [string, string, 
     'files',
     { testSetName: 'factures (*.pdf)', versionName: 'lending' },
     [
-      'Jeu de tests\u00a0: factures (*.pdf) avec la version (lending) et 0 fichier',
-      'Jeu de tests\u00a0: factures (*.pdf) avec la version (lending) et 1 fichier',
-      'Jeu de tests\u00a0: factures (*.pdf) avec la version (lending) et 2 fichiers',
+      'Jeu de tests\u00a0: factures (*.pdf) avec le profil (lending) et 0 fichier',
+      'Jeu de tests\u00a0: factures (*.pdf) avec le profil (lending) et 1 fichier',
+      'Jeu de tests\u00a0: factures (*.pdf) avec le profil (lending) et 2 fichiers',
     ],
   ],
   [
