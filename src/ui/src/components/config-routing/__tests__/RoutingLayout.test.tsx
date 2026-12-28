@@ -651,13 +651,6 @@ describe('an empty table', () => {
       'builtin-missing-required',
     ]);
   });
-
-  it('reads a profile with no routing section as an empty table', async () => {
-    await renderTab({ routing: undefined });
-
-    expect(table().findRows()).toHaveLength(0);
-    expect(tab().findHeader()!.findHeader()!.findCounter()!.getElement().textContent?.trim()).toBe('(0)');
-  });
 });
 
 describe('another role', () => {

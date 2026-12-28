@@ -44,7 +44,7 @@ import ReasonField, { byteLength } from './ReasonField';
 import { conditionText, inputMessage } from './RoutingConditionsEditor';
 import RoutingDmnControls, { type RoutingDmnControlsRef } from './RoutingDmnControls';
 import RoutingOutcomeEditor, { OutcomeSummary, type QueueChoice } from './RoutingOutcomeEditor';
-import RoutingRuleModal from './RoutingRuleModal';
+import RoutingRuleModal, { type OpenRuleDialog } from './RoutingRuleModal';
 import RoutingTestPanel from './RoutingTestPanel';
 import RunsAfterSelect, { runsAfterMessage, stageMessage } from './RunsAfterSelect';
 import { actionsOf, outcomeKindsFor, outcomeOf, outcomeProblems, sameOutcome, type OutcomeDraft } from './routing-actions';
@@ -706,6 +706,8 @@ interface RoutingTableEditorProps {
   openRule?: { tableId: string; ruleId: string } | null;
   /** Called once `openRule` has been handled, so the same rule can be asked for again. */
   onRuleOpened?: () => void;
+  /** The routing rule dialog open in any table of the tab (see RoutingRuleModal). */
+  openDialog?: React.MutableRefObject<OpenRuleDialog | null>;
   /** False while another tab of the page is shown: the table's dialogs hide with its tab. */
   tabShown?: boolean;
 }
@@ -739,6 +741,7 @@ const RoutingTableEditor = ({
   canDelete,
   openRule = null,
   onRuleOpened,
+  openDialog,
   tabShown = true,
 }: RoutingTableEditorProps): React.JSX.Element => {
   const intl = useIntl();
@@ -748,11 +751,18 @@ const RoutingTableEditor = ({
   const label = tableLabel(table);
 
   const [editing, setEditing] = useState<{ index: number | null; serverError: string | null } | null>(null);
-  // Open the routing rule the Workflow tab asked for.
+  // Open the routing rule the Workflow tab asked for. A dialog can be open already, kept
+  // with its changes while its tab was hidden: for the same routing rule it shows again;
+  // for another it closes first, once the user agrees to discard the changes.
   useEffect(() => {
     if (!openRule) return;
     const index = rules.findIndex((rule) => rule.id === openRule.ruleId);
-    if (index >= 0) setEditing({ index, serverError: null });
+    const open = openDialog?.current;
+    const isOpen = open?.tableId === table.id && open.ruleId === openRule.ruleId;
+    if (index >= 0 && !isOpen && (!open || open.confirmDiscard())) {
+      open?.close();
+      setEditing({ index, serverError: null });
+    }
     onRuleOpened?.();
   }, [openRule]);
   const [deleting, setDeleting] = useState<number | null>(null);
@@ -1161,7 +1171,8 @@ const RoutingTableEditor = ({
             ref={dmn}
             routing={alone}
             profileName={routing.tables.length > 1 ? `${profileName}-${table.id}` : profileName}
-            // The file's routing rules and default outcome replace the table's; where it runs and its name stay.
+            // The file's routing rules and default outcome replace the table's; where it runs and its name
+            // stay, and so does its engine when the file names none (routingFromDmn).
             onImport={(imported) => {
               const [read] = imported.tables;
               changeTable({ rules: read.rules, default_outcome: read.default_outcome, hit_policy: read.hit_policy, engine: read.engine });
@@ -1338,6 +1349,7 @@ const RoutingTableEditor = ({
         readOnly={readOnly}
         lastTest={lastTest}
         tabShown={tabShown}
+        openDialog={openDialog}
         onDismiss={() => setEditing(null)}
         onSave={(rule) => {
           setRules(

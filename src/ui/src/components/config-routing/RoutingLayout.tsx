@@ -22,6 +22,7 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import { listReviewQueues } from '../review-queues/reviewer-assignment';
 import type { QueueChoice } from './RoutingOutcomeEditor';
+import type { OpenRuleDialog } from './RoutingRuleModal';
 import RoutingTableEditor from './RoutingTableEditor';
 import { useHeldOrder } from './RoutingTableHooks';
 import { REVIEW_ROUTING_STAGE } from './routing-stages';
@@ -190,6 +191,8 @@ const RoutingLayout = ({
     element?.focus({ preventScroll: true });
   }, [focusTableId, focusRequest]);
 
+  // The routing rule dialog open in one of the tables: one is open at a time.
+  const openDialog = useRef<OpenRuleDialog | null>(null);
   // The routing rule the Workflow tab asked for is opened by the editor of its table, the
   // first with that id. With no such table there is nothing to open.
   const openRuleTable = openRule ? value.tables.findIndex((table) => table.id === openRule.tableId) : -1;
@@ -276,6 +279,7 @@ const RoutingLayout = ({
                 canDelete={value.tables.length > 1}
                 openRule={index === openRuleTable ? openRule : null}
                 onRuleOpened={onRuleOpened}
+                openDialog={openDialog}
                 tabShown={tabShown}
               />
             </div>

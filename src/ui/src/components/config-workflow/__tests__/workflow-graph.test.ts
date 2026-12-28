@@ -54,6 +54,7 @@ const nodeOf = (graph: WorkflowGraph, id: string): WorkflowNode => {
   return node;
 };
 const details = (graph: WorkflowGraph, id: string): string[] => nodeOf(graph, id).details.map((line) => line(intl));
+const notes = (graph: WorkflowGraph): string[] => graph.notDrawn.map((note) => note(intl));
 const edgesOf = (graph: WorkflowGraph, kind: string): [string, string][] =>
   graph.edges.filter((edge) => edge.kind === kind).map((edge) => [edge.from, edge.to]);
 const edge = (graph: WorkflowGraph, from: string, to: string) =>
@@ -673,6 +674,94 @@ describe('a routing rule that overrides settings', () => {
     );
 
     expect(edge(graph, 'rule:escalate:0', 'summarization')?.disabled).toBe(true);
+  });
+
+  it('points at no step that has run', () => {
+    const graph = buildWorkflowGraph(overriding([escalate('post_extraction', { 'extraction.model': 'm', 'summarization.model': 'n' })]), {
+      showDisabled: true,
+    });
+
+    expect(graph.main).toContain('extraction');
+    expect(edgesOf(graph, 'override')).toEqual([['rule:escalate:0', 'summarization']]);
+    expect(notes(graph)).toEqual([]);
+  });
+
+  it.each<[string, Rec, string]>([
+    [
+      'the combined model under split_then_classify',
+      { classification: { strategy: 'split_then_classify' } },
+      'classification.combined.llm.model',
+    ],
+    ['the confidence model with confidence off', { extraction: { confidence: { mode: 'off' } } }, 'extraction.confidence.model'],
+    [
+      'the confidence model when a decision model scores',
+      { extraction: { confidence: { method: 'decision_model' } } },
+      'extraction.confidence.model',
+    ],
+    ['the summarization model with summarization off', { summarization: { enabled: false } }, 'summarization.model'],
+  ])('does not point at a step for a setting this profile does not use, and says so: %s', (_case, extra, key) => {
+    const config = overriding([escalate('post_ocr', { [key]: 'm', 'extraction.model': 'n' })], extra);
+    const graph = buildWorkflowGraph(config, { showDisabled: false });
+
+    expect(edgesOf(graph, 'override')).toEqual([['rule:escalate:0', 'extraction']]);
+    expect(notes(graph)).toEqual([`Escalate, Long: overriding ${key} changes nothing, because this profile does not use it.`]);
+    const all = buildWorkflowGraph(config, { showDisabled: true }).edges.filter((entry) => entry.kind === 'override');
+    expect(all.map((entry) => entry.disabled)).toEqual([true, false]);
+  });
+
+  it('draws summarization on when an override turns it on in a profile that has it off', () => {
+    const off = { summarization: { enabled: false, model: 'us.vendor.small-v1:0' } };
+    const on = escalate('post_rule_validation', { 'summarization.enabled': true, 'summarization.model': 'm' });
+    const graph = buildWorkflowGraph(overriding([on], off), { showDisabled: false });
+
+    expect(nodeOf(graph, 'summarization').disabled).toBe(false);
+    expect(details(graph, 'summarization')).toEqual(['small-v1:0', 'Only when a rule turns it on']);
+    expect(edge(graph, 'rule:escalate:0', 'summarization')?.disabled).toBe(false);
+    expect(notes(graph)).toEqual([]);
+
+    // A routing rule that is off turns nothing on.
+    const idle = { ...on, enabled: false };
+    expect(buildWorkflowGraph(overriding([idle], off), { showDisabled: false }).main).not.toContain('summarization');
+  });
+
+  it('draws summarization on when the run a routing rule starts again has it on', () => {
+    const again = (more: Rec): WorkflowGraph =>
+      buildWorkflowGraph(
+        overriding(
+          [
+            escalate(
+              'post_ocr',
+              {},
+              {
+                rules: [
+                  {
+                    id: 'again',
+                    conditions: [],
+                    actions: [{ type: 'run_from', start_at: 'classification', overrides: { 'summarization.enabled': true }, ...more }],
+                  },
+                ],
+              },
+            ),
+          ],
+          { summarization: { enabled: false } },
+        ),
+        { showDisabled: false },
+      );
+
+    expect(again({}).main).toContain('summarization');
+    // Under another profile, it is that profile's drawing that has it.
+    expect(again({ profile: 'careful' }).main).not.toContain('summarization');
+  });
+
+  it('counts summarization on for a table whose override merges with the one that turns it on', () => {
+    const on = { ...escalate('post_rule_validation', { 'summarization.enabled': true }), id: 'on' };
+    const model = escalate('post_ocr', { 'summarization.model': 'm' });
+    const graph = buildWorkflowGraph(overriding([model, on], { summarization: { enabled: false } }), { showDisabled: false });
+
+    expect(edgesOf(graph, 'override')).toEqual([
+      ['rule:escalate:0', 'summarization'],
+      ['rule:on:0', 'summarization'],
+    ]);
   });
 
   it('draws none from the Review Routing step, which takes no override', () => {

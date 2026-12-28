@@ -141,7 +141,7 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
       }
       onBusyChange?.(true);
       try {
-        setPending({ file: file.name, routing: await routingFromDmn(await file.text()) });
+        setPending({ file: file.name, routing: await routingFromDmn(await file.text(), tableOf(routing).engine) });
       } catch (err) {
         // The server names the construct it could not read; show its message as it is.
         setError({ header: intl.formatMessage(messages.importError), text: extractGraphQLErrorMessage(err) });
