@@ -21795,6 +21795,38 @@
     "defaultMessage": "Switch tenant",
     "description": "Tooltip and screen-reader label of the tenant menu button, and the heading of its confirmation dialog."
   },
+  "testStudio.abortTestModal.abort": {
+    "defaultMessage": "Abort",
+    "description": "Primary button of the abort dialog of the Test Studio results list, shown disabled when none of the selected runs can be aborted. Short."
+  },
+  "testStudio.abortTestModal.abortCount": {
+    "defaultMessage": "Abort ({count, number})",
+    "description": "Primary button of the abort dialog of the Test Studio results list: aborts the runs listed in the dialog. {count} is how many will be aborted. Short."
+  },
+  "testStudio.abortTestModal.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the abort dialog of the Test Studio results list without aborting anything."
+  },
+  "testStudio.abortTestModal.confirm": {
+    "defaultMessage": "{count, plural, one {Are you sure you want to abort the following test run?} other {Are you sure you want to abort the following test runs?}}",
+    "description": "Question above the list of runs in the abort dialog of the Test Studio results list. {count} is how many runs the list holds."
+  },
+  "testStudio.abortTestModal.header": {
+    "defaultMessage": "Abort Test Runs",
+    "description": "Title of the dialog that confirms aborting the test runs selected on the Test Studio results list."
+  },
+  "testStudio.abortTestModal.noneAbortable": {
+    "defaultMessage": "None of the selected test runs can be aborted. Only test runs with status {queued} or {running} can be aborted.",
+    "description": "Error in the abort dialog of the Test Studio results list when every selected run has already finished. {queued} and {running} are the two run statuses that can be aborted, as the Status column shows them."
+  },
+  "testStudio.abortTestModal.someNotAbortable": {
+    "defaultMessage": "{count, plural, one {# test run cannot be aborted (only {queued} or {running} test runs can be aborted).} other {# test runs cannot be aborted (only {queued} or {running} test runs can be aborted).}}",
+    "description": "Warning in the abort dialog of the Test Studio results list when some selected runs have already finished. {count} is how many cannot be aborted. {queued} and {running} are the two run statuses that can be aborted, as the Status column shows them."
+  },
+  "testStudio.abortTestModal.workflowsStop": {
+    "defaultMessage": "This will stop all running document workflows. Completed documents will be preserved.",
+    "description": "Note under the list of runs in the abort dialog of the Test Studio results list: what aborting does to the documents."
+  },
   "testStudio.addProcessedDocuments.notCompletedBody": {
     "defaultMessage": "Only documents that finished processing can be added to a test set.",
     "description": "Body of the notice about selected documents that are left out."
@@ -22238,6 +22270,30 @@
   "testStudio.createTestSetWizard.noConfigurationWithQuickStart": {
     "defaultMessage": "No configuration yet? <link>Discovery</link> infers classes and fields from example documents, or open Quick Start from the side navigation to describe them in your own words.",
     "description": "Hint under the configuration prerequisite of the create-test-set wizard, shown to a user who is offered Quick Start. <link> wraps a link to the Discovery page."
+  },
+  "testStudio.deleteTestModal.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the delete dialog of Test Studio without deleting anything."
+  },
+  "testStudio.deleteTestModal.confirmRuns": {
+    "defaultMessage": "{count, plural, one {Are you sure you want to delete the following test run?} other {Are you sure you want to delete the following test runs?}}",
+    "description": "Question above the list of test runs in the delete dialog of the Test Studio results list. {count} is how many it lists."
+  },
+  "testStudio.deleteTestModal.confirmSets": {
+    "defaultMessage": "{count, plural, one {Are you sure you want to delete the following test set?} other {Are you sure you want to delete the following test sets?}}",
+    "description": "Question above the list of test sets in the delete dialog of Test Studio. {count} is how many it lists."
+  },
+  "testStudio.deleteTestModal.delete": {
+    "defaultMessage": "Delete",
+    "description": "Primary button of the delete dialog of Test Studio: deletes the items it lists. Short."
+  },
+  "testStudio.deleteTestModal.header": {
+    "defaultMessage": "Confirm Delete",
+    "description": "Title of the dialog that confirms deleting the test runs selected on the Test Studio results list."
+  },
+  "testStudio.deleteTestModal.unknownItem": {
+    "defaultMessage": "Unknown",
+    "description": "Stand-in name in the list of the Test Studio delete dialog for an item that has no id and no name."
   },
   "testStudio.header.back": {
     "defaultMessage": "Back to Test Results",
@@ -23422,6 +23478,10 @@
   "testStudio.resultsList.refresh": {
     "defaultMessage": "Refresh test runs",
     "description": "Screen-reader label of the icon button that reloads the Test Studio list of test runs."
+  },
+  "testStudio.resultsList.setVersion": {
+    "defaultMessage": "v{version}",
+    "description": "Badge beside the test set name of a run on the Test Studio list of test runs: the published version of the set the run scored, such as v3. {version} is the version number. Very short."
   },
   "testStudio.resultsList.title": {
     "defaultMessage": "Test Results",

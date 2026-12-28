@@ -115,7 +115,8 @@ describe('the version picker rule', () => {
 
 describe('the results table', () => {
   it('shows what each run scored against beside the set', () => {
-    expect(RESULTS).toMatch(/<Badge color="grey">v\{item\.testSetVersion\}<\/Badge>/);
+    expect(RESULTS).toMatch(/defaultMessage: 'v\{version\}'/);
+    expect(RESULTS).toMatch(/<Badge color="grey">\{intl\.formatMessage\(messages\.setVersion, \{ version: item\.testSetVersion \}\)\}<\/Badge>/);
     expect(RESULTS).toMatch(/defaultMessage: 'current → v\{version\}'/);
     expect(RESULTS).toMatch(/messages\.draftVersion, \{ version: item\.testSetDraftVersion \}/);
   });

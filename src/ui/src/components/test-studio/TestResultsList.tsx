@@ -32,6 +32,8 @@ import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText } from './utils/configVersionUtils';
+import { testRunsCsv } from './TestResultsList.export';
+import { TEST_STUDIO_PATH } from '../../routes/constants';
 import { useFormatters } from '../../i18n/format';
 import { TEST_RUNS_CEILING } from './testRunsCeiling';
 import SelectedRunsStrip from './SelectedRunsStrip';
@@ -231,6 +233,7 @@ const messages = defineMessages<
     loadPeriod: { readonly period: string };
     loadRange: { readonly start: string; readonly end: string };
     draftVersion: { readonly version: number };
+    setVersion: { readonly version: number };
     notAvailable: NoMessageValues;
     loadFailed: NoMessageValues;
     loadingRuns: NoMessageValues;
@@ -258,6 +261,12 @@ const messages = defineMessages<
     defaultMessage: 'Load: {start} → {end}',
     description:
       'Menu button of the Test Studio list of test runs after a custom date range was chosen. {start} and {end} are the first and last dates, as YYYY-MM-DD.',
+  },
+  setVersion: {
+    id: 'testStudio.resultsList.setVersion',
+    defaultMessage: 'v{version}',
+    description:
+      'Badge beside the test set name of a run on the Test Studio list of test runs: the published version of the set the run scored, such as v3. {version} is the version number. Very short.',
   },
   draftVersion: {
     id: 'testStudio.resultsList.draftVersion',
@@ -641,7 +650,7 @@ const TestResultsList = ({
     <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
       <TextCell text={item.testSetName} />
       {item.testSetVersion != null ? (
-        <Badge color="grey">v{item.testSetVersion}</Badge>
+        <Badge color="grey">{intl.formatMessage(messages.setVersion, { version: item.testSetVersion })}</Badge>
       ) : item.testSetDraftVersion != null ? (
         <Badge color="blue">{intl.formatMessage(messages.draftVersion, { version: item.testSetDraftVersion })}</Badge>
       ) : null}
@@ -725,7 +734,6 @@ const TestResultsList = ({
 
   const downloadToExcel = () => {
     // Convert test runs data to CSV format
-    const headers = ['Test Run ID', 'Test Set', 'Context', 'Config Profile', 'Status', 'Files Count', 'Created At', 'Completed At'];
     const csvData = shownRuns.map((run) => [
       run.testRunId,
       run.testSetName || '',
@@ -737,7 +745,7 @@ const TestResultsList = ({
       run.completedAt || '',
     ]);
 
-    const csvContent = [headers, ...csvData].map((row) => row.map((field) => `"${field}"`).join(',')).join('\n');
+    const csvContent = testRunsCsv(csvData);
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
@@ -758,7 +766,8 @@ const TestResultsList = ({
     if (selectedItems.length > 1) {
       const testRunIds = selectedItems.map((item) => item.testRunId);
       const testIdsParam = testRunIds.join(',');
-      window.location.hash = `#/test-studio?tab=comparison&testIds=${testIdsParam}&timePeriod=${timePeriodHours}`;
+      const query = new URLSearchParams({ tab: 'comparison', testIds: testIdsParam, timePeriod: String(timePeriodHours) });
+      window.location.hash = `#${TEST_STUDIO_PATH}?${query.toString()}`;
     }
   };
 
@@ -1065,7 +1074,7 @@ const TestResultsList = ({
         onDismiss={() => setIsDeleteModalVisible(false)}
         onConfirm={confirmDelete}
         selectedItems={selectedItems}
-        itemType="test run"
+        itemType="testRun"
         loading={deleteLoading}
       />
 
