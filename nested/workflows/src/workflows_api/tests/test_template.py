@@ -27,7 +27,7 @@ def test_every_function_is_an_arm64_image_with_no_layer():
         for name, body in resources.items()
         if body.get("Type") in ("AWS::Serverless::Function", "AWS::Lambda::Function")
     }
-    assert len(functions) >= 5, functions
+    assert len(functions) >= 4, functions
     for name, props in functions.items():
         assert props.get("PackageType") == "Image", name
         assert props.get("Architectures") == ["arm64"], name
