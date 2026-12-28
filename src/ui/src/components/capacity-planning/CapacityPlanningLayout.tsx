@@ -2406,7 +2406,7 @@ const CapacityPlanningLayout = () => {
       }
     }
 
-    logger.debug(`  ✅ Document validated successfully with class${isMultiClass ? 'es' : ''}: ${documentClass}`);
+    logger.debug(`  ✅ Document validated successfully (multi-class: ${isMultiClass}): ${documentClass}`);
     return {
       valid: true,
       documentClass,
