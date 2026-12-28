@@ -4,10 +4,10 @@
 /**
  * The Test Studio results page of a scored run under `fr-CA`, rendered from the marked catalog:
  * every text it shows comes from the catalog, apart from the run's own data (ids, the set's name,
- * the services and units the run metered) and the numbers and amounts `Intl` formats. That covers
+ * the services the run metered) and the numbers and amounts `Intl` formats. That covers
  * the rows the page names from a backend key (the accuracy breakdown, the split classification
  * and graded packet metrics), the information icons' accessible labels, and the cost breakdown's
- * phases, subtotal rows and Not priced, N/A and em-dash cells.
+ * phases, units, subtotal rows and Not priced, N/A and em-dash cells.
  */
 
 import React from 'react';
@@ -82,9 +82,6 @@ const ALLOWED = [
   'bedrock/claude',
   'textract/analyze',
   'textract/detect',
-  'inputTokens',
-  'totalTokens',
-  'pages',
   'US$',
   // The file formats the configuration export offers, named as they are in every language.
   'JSON',

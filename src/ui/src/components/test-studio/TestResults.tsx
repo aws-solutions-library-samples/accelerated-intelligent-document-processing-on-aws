@@ -47,6 +47,7 @@ import RunConfigExportAlert from './RunConfigExportAlert';
 import { configForRun, fetchRunConfig, loadRunConfig, type RunConfig, type RunConfigProblem } from './runConfigExport';
 import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
 import { phaseLabel } from '../common/phase-labels';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
@@ -1836,7 +1837,7 @@ const ComprehensiveBreakdown = ({
               {
                 id: 'unit',
                 header: intl.formatMessage(messages.costUnit),
-                cell: (item) => (item.isSubtotal || item.isTotal ? '' : item.unit),
+                cell: (item) => (item.isSubtotal || item.isTotal ? '' : pricingUnitLabel(item.unit, intl)),
               },
               {
                 id: 'value',

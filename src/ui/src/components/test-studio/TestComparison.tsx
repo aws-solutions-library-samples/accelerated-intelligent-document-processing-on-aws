@@ -28,6 +28,7 @@ import { formatConfigVersionLink, formatConfigVersionText, type ConfigVersion as
 import MetricInfo, { ACCURACY_BREAKDOWN_METRIC_MAP, SPLIT_METRIC_MAP, metricRowName } from './utils/MetricInfo';
 import { comparisonCsv } from './TestComparison.export';
 import { phaseLabel } from '../common/phase-labels';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import {
   averageWeightedScoreOf,
   calculateAvgCostPerPage,
@@ -2149,7 +2150,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     {
                       id: 'unit',
                       header: intl.formatMessage(messages.columnUnit),
-                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : item.unit),
+                      cell: (item: CostComparisonRow) => (item.isSubtotal || item.isTotal ? '' : pricingUnitLabel(item.unit, intl)),
                       width: 200,
                     },
                     ...Object.keys(completeTestRuns).map((testRunId) => ({
@@ -2260,7 +2261,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     {
                       id: 'unit',
                       header: intl.formatMessage(messages.columnUnit),
-                      cell: (item: Record<string, string>) => item.unit,
+                      cell: (item: Record<string, string>) => pricingUnitLabel(item.unit, intl),
                       width: 200,
                     },
                     ...Object.keys(completeTestRuns).map((testRunId) => ({
