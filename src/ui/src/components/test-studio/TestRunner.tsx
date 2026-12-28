@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useState } from 'react';
-import type { SelectProps, IconProps } from '@cloudscape-design/components';
+import type { IconProps } from '@cloudscape-design/components';
 import { Container, Header, SpaceBetween, Button, FormField, Select, Alert, Textarea, Input } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
@@ -292,8 +292,10 @@ const TestRunner = ({
   const intl = useIntl();
   const [testSets, setTestSets] = useState<TestSetData[]>([]);
   const [testSetsLoading, setTestSetsLoading] = useState(true);
-  const [selectedTestSet, setSelectedTestSet] = useState<SelectProps.Option | null>(null);
-  const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
+  // The chosen values, not whole options: an option's label is catalog text, so each Select's
+  // selected option is built from the current list and follows a language switch.
+  const [selectedTestSetId, setSelectedTestSetId] = useState<string | null>(null);
+  const [selectedVersionName, setSelectedVersionName] = useState<string | null>(null);
   // null = the profile's current configuration. Pinning an explicit revision is
   // what makes two runs of the same profile comparable.
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
@@ -309,7 +311,7 @@ const TestRunner = ({
   useEffect(() => {
     setSelectedTestSetVersion(null);
     setTestSetVersions([]);
-    const id = selectedTestSet?.value;
+    const id = selectedTestSetId;
     if (!id) return;
     let cancelled = false;
     (async () => {
@@ -330,7 +332,7 @@ const TestRunner = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedTestSet?.value]);
+  }, [selectedTestSetId]);
 
   // Built in testSetVersionOptions.ts, which also explains why a version with no stored
   // labels is called out here rather than discovered in the copier's log after the run.
@@ -348,37 +350,37 @@ const TestRunner = ({
 
   // Set default to active version (or first scoped version) when versions are loaded
   React.useEffect(() => {
-    if (versions.length > 0 && !selectedVersion) {
+    if (versions.length > 0 && !selectedVersionName) {
       const versionOptions = getVersionOptions();
       const activeVersion = versions.find((v) => v.isActive);
       if (activeVersion) {
         const activeVersionOption = versionOptions.find((option) => option.value === activeVersion.versionName);
         if (activeVersionOption) {
-          setSelectedVersion(activeVersionOption);
+          setSelectedVersionName(activeVersionOption.value ?? null);
           return;
         }
       }
       // Fallback: select first available (scoped) version
       if (versionOptions.length > 0) {
-        setSelectedVersion(versionOptions[0]);
+        setSelectedVersionName(versionOptions[0].value ?? null);
       }
     }
-  }, [versions, selectedVersion, getVersionOptions]);
+  }, [versions, selectedVersionName, getVersionOptions]);
 
   // Set default context when test set, version, or numberOfFiles changes
   React.useEffect(() => {
-    if (selectedTestSet && selectedVersion) {
-      const testSetData = testSets.find((ts) => ts.id === selectedTestSet.value);
+    if (selectedTestSetId && selectedVersionName) {
+      const testSetData = testSets.find((ts) => ts.id === selectedTestSetId);
       // The name (and pattern) without the option's file count. Read from the set rather than
       // the option label, which is translated.
       const testSetName = testSetData ? `${testSetData.name}${testSetData.filePattern ? ` (${testSetData.filePattern})` : ''}` : '';
-      const versionName = selectedVersion.value; // Use value instead of label to avoid "(Active)"
+      const versionName = selectedVersionName; // Use value instead of label to avoid "(Active)"
       const totalFiles = testSetData?.fileCount || 0;
       const filesToProcess = numberOfFiles.trim() ? parseInt(numberOfFiles.trim(), 10) : totalFiles;
       // Written in the language of the form, like a context the user types; saved with the run as is.
       setContext(intl.formatMessage(messages.contextDefault, { testSetName, versionName: versionName ?? '', files: filesToProcess }));
     }
-  }, [selectedTestSet, selectedVersion, testSets, numberOfFiles, intl]);
+  }, [selectedTestSetId, selectedVersionName, testSets, numberOfFiles, intl]);
 
   const loadTestSets = async () => {
     try {
@@ -401,13 +403,13 @@ const TestRunner = ({
   }, []);
 
   const handleRunTest = async () => {
-    if (!selectedTestSet) {
+    if (!selectedTestSetId) {
       setError(intl.formatMessage(messages.selectTestSetError));
       return;
     }
 
     // Get the selected test set data to validate numberOfFiles
-    const testSetData = testSets.find((ts) => ts.id === selectedTestSet.value);
+    const testSetData = testSets.find((ts) => ts.id === selectedTestSetId);
     const maxFiles = testSetData?.fileCount || 0;
 
     let _filesToProcess = maxFiles;
@@ -427,10 +429,10 @@ const TestRunner = ({
     setLoading(true);
     try {
       const input = {
-        testSetId: selectedTestSet.value ?? '',
+        testSetId: selectedTestSetId ?? '',
         ...(context && { context }),
         ...(numberOfFiles.trim() && { numberOfFiles: parseInt(numberOfFiles.trim(), 10) }),
-        ...(selectedVersion && { configVersion: selectedVersion.value }),
+        ...(selectedVersionName && { configVersion: selectedVersionName }),
         ...(selectedRevision !== null && { configRevision: selectedRevision }),
         ...(selectedTestSetVersion !== null && { testSetVersion: selectedTestSetVersion }),
       };
@@ -455,7 +457,7 @@ const TestRunner = ({
         result.data.startTestRun.testSetName,
         context,
         result.data.startTestRun.filesCount,
-        selectedVersion?.value,
+        selectedVersionName ?? undefined,
       );
       setError('');
     } catch (err) {
@@ -476,8 +478,8 @@ const TestRunner = ({
 
   // A set with no documents cannot be run; the server refuses it too, but a
   // disabled button says so before the attempt.
-  const selectedFileCount = selectedTestSet ? (testSets.find((ts) => ts.id === selectedTestSet.value)?.fileCount ?? 0) : 0;
-  const runDisabledReason = !selectedTestSet
+  const selectedFileCount = selectedTestSetId ? (testSets.find((ts) => ts.id === selectedTestSetId)?.fileCount ?? 0) : 0;
+  const runDisabledReason = !selectedTestSetId
     ? intl.formatMessage(messages.selectTestSetReason)
     : selectedFileCount === 0
       ? intl.formatMessage(messages.noDocuments)
@@ -498,6 +500,8 @@ const TestRunner = ({
         ? intl.formatMessage(messages.pattern, { pattern: testSet.filePattern })
         : intl.formatMessage(messages.uploadedTestSet),
     }));
+
+  const profileOptions = getVersionOptions();
 
   return (
     <Container
@@ -531,9 +535,9 @@ const TestRunner = ({
 
         <FormField label={intl.formatMessage(messages.testSetLabel)} description={intl.formatMessage(messages.testSetDescription)}>
           <Select
-            selectedOption={selectedTestSet}
+            selectedOption={testSetOptions.find((o) => o.value === selectedTestSetId) ?? null}
             onChange={({ detail }) => {
-              setSelectedTestSet(detail.selectedOption);
+              setSelectedTestSetId(detail.selectedOption.value ?? null);
               setNumberOfFiles(''); // Reset numberOfFiles when test set changes
               // Auto-select the configuration profile for the chosen test set, in
               // priority order:
@@ -557,13 +561,13 @@ const TestRunner = ({
                 if (!candidate) continue;
                 const matchOption = versionOptions.find((opt) => opt.value === candidate);
                 if (matchOption) {
-                  setSelectedVersion(matchOption);
+                  setSelectedVersionName(matchOption.value ?? null);
                   return;
                 }
               }
               const activeVersion = versions.find((v) => v.isActive);
               const activeOption = activeVersion ? versionOptions.find((opt) => opt.value === activeVersion.versionName) : null;
-              setSelectedVersion(activeOption ?? versionOptions[0] ?? null);
+              setSelectedVersionName((activeOption ?? versionOptions[0])?.value ?? null);
             }}
             options={testSetOptions}
             placeholder={intl.formatMessage(messages.testSetPlaceholder)}
@@ -580,15 +584,15 @@ const TestRunner = ({
               setSelectedTestSetVersion(detail.selectedOption.value === CURRENT_LABELS ? null : Number(detail.selectedOption.value))
             }
             options={versionOptionsForSet}
-            disabled={loading || !selectedTestSet}
+            disabled={loading || !selectedTestSetId}
           />
         </FormField>
 
         <FormField label={intl.formatMessage(messages.profileLabel)} description={intl.formatMessage(messages.profileDescription)}>
           <Select
-            selectedOption={selectedVersion}
-            onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
-            options={getVersionOptions()}
+            selectedOption={profileOptions.find((o) => o.value === selectedVersionName) ?? null}
+            onChange={({ detail }) => setSelectedVersionName(detail.selectedOption.value ?? null)}
+            options={profileOptions}
             placeholder={intl.formatMessage(versions.length === 0 ? messages.profilesLoading : messages.profilePlaceholder)}
             disabled={loading || versions.length === 0}
             loadingText={intl.formatMessage(messages.profilesLoading)}
@@ -596,7 +600,7 @@ const TestRunner = ({
         </FormField>
 
         <ConfigRevisionSelector
-          profileName={selectedVersion?.value}
+          profileName={selectedVersionName}
           value={selectedRevision}
           onChange={setSelectedRevision}
           description={intl.formatMessage(messages.revisionDescription)}
@@ -605,7 +609,7 @@ const TestRunner = ({
           // run (ConfigurationManager.revision_run_refusal), so it is not offered.
           currentOnly={
             !mayWriteProfile(
-              versions.find((v) => v.versionName === selectedVersion?.value),
+              versions.find((v) => v.versionName === selectedVersionName),
               isAdmin,
             )
           }
@@ -616,8 +620,8 @@ const TestRunner = ({
           // 'max: 0' before a set is chosen reads as a hard limit of zero, i.e.
           // "you cannot run this" — when in fact no maximum is known yet.
           description={(() => {
-            if (!selectedTestSet) return intl.formatMessage(messages.filesHintNoSet);
-            const fileCount = testSets.find((ts) => ts.id === selectedTestSet.value)?.fileCount;
+            if (!selectedTestSetId) return intl.formatMessage(messages.filesHintNoSet);
+            const fileCount = testSets.find((ts) => ts.id === selectedTestSetId)?.fileCount;
             return fileCount ? intl.formatMessage(messages.filesHintMax, { max: fileCount }) : intl.formatMessage(messages.filesHint);
           })()}
         >
@@ -625,7 +629,7 @@ const TestRunner = ({
             value={numberOfFiles}
             onChange={({ detail }) => {
               const value = detail.value;
-              const maxFiles = selectedTestSet ? testSets.find((ts) => ts.id === selectedTestSet.value)?.fileCount || 0 : 0;
+              const maxFiles = selectedTestSetId ? testSets.find((ts) => ts.id === selectedTestSetId)?.fileCount || 0 : 0;
 
               // Allow empty value
               if (value === '') {
@@ -646,13 +650,13 @@ const TestRunner = ({
               // If number is too large, don't update the state (prevents typing)
             }}
             placeholder={
-              !selectedTestSet
+              !selectedTestSetId
                 ? intl.formatMessage(messages.filesPlaceholderNoSet)
                 : selectedFileCount > 0
                   ? intl.formatMessage(messages.filesPlaceholder, { max: selectedFileCount })
                   : intl.formatMessage(messages.noDocuments)
             }
-            disabled={!selectedTestSet || selectedFileCount === 0}
+            disabled={!selectedTestSetId || selectedFileCount === 0}
             type="text"
             inputMode="numeric"
           />
