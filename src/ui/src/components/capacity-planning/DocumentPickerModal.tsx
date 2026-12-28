@@ -225,6 +225,13 @@ const columnMessages = defineMessages<{
 
 const strongChunks = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
+// The class names and the token counts are data of any length, so their cells wrap where they were
+// cut. Two classes, « Health-Insurance-Claim-Form, DischargeSummary », and the badge after them need
+// 431 px of the class column's 279, which hid the « Multisection » badge in both languages; the
+// French counts, « OCR : 31 260 Classification : 0 Extraction : 100 352 Évaluation de la
+// confiance : 0 », need 506 px of the token column's 429.
+const WRAPPING_CELL: React.CSSProperties = { whiteSpace: 'normal', overflowWrap: 'anywhere' };
+
 /**
  * A stored timestamp in the UI's date and time format and the browser's time zone, as the Document
  * List shows the same field; a value `Date` cannot read is shown as stored. Display only: the column
@@ -257,14 +264,16 @@ const COLUMN_DEFINITIONS = (configuration: Record<string, unknown> | null | unde
     id: 'documentClass',
     header: intl.formatMessage(columnMessages.documentClass),
     cell: (item: DocumentItem) => (
-      <Box>
-        {item.documentClass}
-        {item.isMultiClass && (
-          <span style={{ marginLeft: '8px' }}>
-            <Badge color="blue">{intl.formatMessage(columnMessages.multiSection)}</Badge>
-          </span>
-        )}
-      </Box>
+      <div style={WRAPPING_CELL}>
+        <Box>
+          {item.documentClass}
+          {item.isMultiClass && (
+            <span style={{ marginLeft: '8px' }}>
+              <Badge color="blue">{intl.formatMessage(columnMessages.multiSection)}</Badge>
+            </span>
+          )}
+        </Box>
+      </div>
     ),
     sortingField: 'documentClass',
     width: 300,
@@ -287,54 +296,59 @@ const COLUMN_DEFINITIONS = (configuration: Record<string, unknown> | null | unde
     header: intl.formatMessage(columnMessages.pages),
     cell: (item: DocumentItem) => (item.metering?.avgPages as string | number) || '-',
     sortingField: 'avgPages',
-    width: 80,
+    // 104 rather than 80: the header « Pages », as in English, is 40 px wide and the header cell
+    // takes 60 px of the column for its padding and the sort button, so 80 showed « P... » in both
+    // languages. 40 + 60 = 100, plus 4 px to spare.
+    width: 104,
   },
   {
     id: 'tokens',
     header: intl.formatMessage(columnMessages.tokenUsage),
     cell: (item: DocumentItem) => (
-      <Box fontSize="body-s">
-        {(configuration as { ocr?: { backend?: string } } | null)?.ocr?.backend === 'bedrock' && item.metering?.ocrTokens != null && (
-          <span style={{ marginRight: '8px' }}>
-            {intl.formatMessage(columnMessages.ocr, {
-              tokens: formatNumber(Number(item.metering.ocrTokens), locale),
-              strong: strongChunks,
-            })}
-          </span>
-        )}
-        {item.metering?.classificationTokens != null && (
-          <span style={{ marginRight: '8px' }}>
-            {intl.formatMessage(columnMessages.classification, {
-              tokens: formatNumber(Number(item.metering.classificationTokens), locale),
-              strong: strongChunks,
-            })}
-          </span>
-        )}
-        {item.metering?.extractionTokens != null && (
-          <span style={{ marginRight: '8px' }}>
-            {intl.formatMessage(columnMessages.extraction, {
-              tokens: formatNumber(Number(item.metering.extractionTokens), locale),
-              strong: strongChunks,
-            })}
-          </span>
-        )}
-        {item.metering?.assessmentTokens != null && (
-          <span style={{ marginRight: '8px' }}>
-            {intl.formatMessage(columnMessages.assessment, {
-              tokens: formatNumber(Number(item.metering.assessmentTokens), locale),
-              strong: strongChunks,
-            })}
-          </span>
-        )}
-        {item.metering?.summarizationTokens != null && Number(item.metering?.summarizationTokens) > 0 && (
-          <span style={{ marginRight: '8px' }}>
-            {intl.formatMessage(columnMessages.summarization, {
-              tokens: formatNumber(Number(item.metering.summarizationTokens), locale),
-              strong: strongChunks,
-            })}
-          </span>
-        )}
-      </Box>
+      <div style={WRAPPING_CELL}>
+        <Box fontSize="body-s">
+          {(configuration as { ocr?: { backend?: string } } | null)?.ocr?.backend === 'bedrock' && item.metering?.ocrTokens != null && (
+            <span style={{ marginRight: '8px' }}>
+              {intl.formatMessage(columnMessages.ocr, {
+                tokens: formatNumber(Number(item.metering.ocrTokens), locale),
+                strong: strongChunks,
+              })}
+            </span>
+          )}
+          {item.metering?.classificationTokens != null && (
+            <span style={{ marginRight: '8px' }}>
+              {intl.formatMessage(columnMessages.classification, {
+                tokens: formatNumber(Number(item.metering.classificationTokens), locale),
+                strong: strongChunks,
+              })}
+            </span>
+          )}
+          {item.metering?.extractionTokens != null && (
+            <span style={{ marginRight: '8px' }}>
+              {intl.formatMessage(columnMessages.extraction, {
+                tokens: formatNumber(Number(item.metering.extractionTokens), locale),
+                strong: strongChunks,
+              })}
+            </span>
+          )}
+          {item.metering?.assessmentTokens != null && (
+            <span style={{ marginRight: '8px' }}>
+              {intl.formatMessage(columnMessages.assessment, {
+                tokens: formatNumber(Number(item.metering.assessmentTokens), locale),
+                strong: strongChunks,
+              })}
+            </span>
+          )}
+          {item.metering?.summarizationTokens != null && Number(item.metering?.summarizationTokens) > 0 && (
+            <span style={{ marginRight: '8px' }}>
+              {intl.formatMessage(columnMessages.summarization, {
+                tokens: formatNumber(Number(item.metering.summarizationTokens), locale),
+                strong: strongChunks,
+              })}
+            </span>
+          )}
+        </Box>
+      </div>
     ),
     width: 450,
   },

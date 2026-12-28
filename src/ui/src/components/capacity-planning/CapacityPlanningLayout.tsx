@@ -305,6 +305,31 @@ const lineChunks = (chunks: React.ReactNode[]): React.JSX.Element => <div>{chunk
 // confiance » would be; the table's headers do not wrap on their own.
 const WRAPPING_HEADER: React.CSSProperties = { whiteSpace: 'normal' };
 
+// The model line under a step's name wraps too, anywhere in the model ID if it must: « Modèle :
+// us.amazon.nova-pro-v1:0 » needs 180 px and "Model: us.amazon.nova-pro-v1:0" 170, and with the
+// navigation open at 1,600 px the column gave it 94, so both were cut at the model ID.
+const MODEL_LINE: React.CSSProperties = {
+  fontSize: '0.8em',
+  color: colorTextBodySecondary,
+  fontWeight: 'normal',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+};
+
+// The least width of each step's token column: its French placeholder's width at the default font,
+// plus the 81 px the number field leaves out of the column (the cell's padding, its own, and the
+// 15 px Chrome keeps for its spin buttons), plus 4 px to spare. The columns shared what the other
+// columns left, 134 px each with the navigation open at 1,600 px, which cut every placeholder in
+// both languages. They still share any room beyond these widths; with none, the table scrolls
+// sideways. The English "Summarization tokens" (147 px) is wider than its French and still cut.
+const TOKEN_COLUMN_MIN_WIDTH = {
+  ocrTokens: 157, // « Jetons OCR », 72 px ("OCR tokens", 76, fits too)
+  classificationTokens: 232, // « Jetons de classification », 147 px
+  extractionTokens: 206, // « Jetons d’extraction », 121 px
+  assessmentTokens: 309, // « Jetons d’évaluation de la confiance », 224 px
+  summarizationTokens: 207, // « Jetons de synthèse », 122 px
+};
+
 /**
  * The maximum latency in minutes, as shown beside its input: the text with one decimal, and that
  * same rounded number for the plural, so 119 seconds reads « 2,0 minutes », not « 2,0 minute ».
@@ -3948,7 +3973,12 @@ const CapacityPlanningLayout = () => {
                       <FormattedMessage {...documentTypesMessages.colDocumentType} values={{ line: lineChunks }} />
                     </div>
                   ),
-                  width: 220,
+                  // 286 rather than 220: the Select's French placeholder, « Sélectionnez un type de
+                  // document », is 210 px wide at the default font and the Select takes 72 px of the
+                  // column for the cell's padding and its own, with the caret, so 220 cut it at
+                  // « Sélectionnez un type ... ». 210 + 72 = 282, plus 4 px to spare. The English
+                  // placeholder fitted in 220.
+                  width: 286,
                   cell: (item) => (
                     <Select
                       selectedOption={documentTypeOptions.find((opt) => opt.value === item.type && !opt.disabled) ?? null}
@@ -3966,7 +3996,12 @@ const CapacityPlanningLayout = () => {
                       <FormattedMessage {...documentTypesMessages.colAvgPages} values={{ line: lineChunks }} />
                     </div>
                   ),
-                  width: 110,
+                  // 123 rather than 110: the number field's placeholder, « Pages » as in English, is
+                  // 38 px wide and the field leaves 29 of the 110 for it (the cell's padding, its own,
+                  // and the 15 px Chrome keeps for its spin buttons), so both languages read « Page ».
+                  // 38 + 81 = 119, plus 4 px to spare; the French header's line « Pages moy./ » (72 px,
+                  // which 110 cut by 2) fits in it too.
+                  width: 123,
                   cell: (item) => (
                     <Input
                       type="number"
@@ -3981,10 +4016,11 @@ const CapacityPlanningLayout = () => {
                   ? [
                       {
                         id: 'ocrTokens',
+                        minWidth: TOKEN_COLUMN_MIN_WIDTH.ocrTokens,
                         header: (
                           <div>
                             <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.ocr)}</div>
-                            <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
+                            <div style={MODEL_LINE}>
                               {intl.formatMessage(documentTypesMessages.modelLine, {
                                 model: configuration?.ocr?.model_id || intl.formatMessage(populateMessages.notConfigured),
                               })}
@@ -4006,10 +4042,11 @@ const CapacityPlanningLayout = () => {
                   : []),
                 {
                   id: 'classificationTokens',
+                  minWidth: TOKEN_COLUMN_MIN_WIDTH.classificationTokens,
                   header: (
                     <div>
                       <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.classification)}</div>
-                      <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
+                      <div style={MODEL_LINE}>
                         {intl.formatMessage(documentTypesMessages.modelLine, {
                           model: classificationModelOf(configuration?.classification) || intl.formatMessage(populateMessages.notConfigured),
                         })}
@@ -4031,10 +4068,11 @@ const CapacityPlanningLayout = () => {
                 },
                 {
                   id: 'extractionTokens',
+                  minWidth: TOKEN_COLUMN_MIN_WIDTH.extractionTokens,
                   header: (
                     <div>
                       <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.extraction)}</div>
-                      <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
+                      <div style={MODEL_LINE}>
                         {intl.formatMessage(documentTypesMessages.modelLine, {
                           model: configuration?.extraction?.model || intl.formatMessage(populateMessages.notConfigured),
                         })}
@@ -4054,10 +4092,11 @@ const CapacityPlanningLayout = () => {
                 },
                 {
                   id: 'assessmentTokens',
+                  minWidth: TOKEN_COLUMN_MIN_WIDTH.assessmentTokens,
                   header: (
                     <div>
                       <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.assessment)}</div>
-                      <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
+                      <div style={MODEL_LINE}>
                         {intl.formatMessage(documentTypesMessages.modelLine, {
                           model:
                             (configuration?.extraction?.confidence?.model ?? configuration?.assessment?.model) ||
@@ -4079,10 +4118,11 @@ const CapacityPlanningLayout = () => {
                 },
                 {
                   id: 'summarizationTokens',
+                  minWidth: TOKEN_COLUMN_MIN_WIDTH.summarizationTokens,
                   header: (
                     <div>
                       <div style={WRAPPING_HEADER}>{intl.formatMessage(stepMessages.summarization)}</div>
-                      <div style={{ fontSize: '0.8em', color: colorTextBodySecondary, fontWeight: 'normal' }}>
+                      <div style={MODEL_LINE}>
                         {intl.formatMessage(documentTypesMessages.modelLine, {
                           model: configuration?.summarization?.model || intl.formatMessage(populateMessages.notConfigured),
                         })}
@@ -4266,6 +4306,11 @@ const CapacityPlanningLayout = () => {
                 },
                 {
                   id: 'documentType',
+                  // At least 304: the Select's French placeholder, « Sélectionnez un type de document »,
+                  // is 210 px wide and the Select takes 90 px of this column for the cell's padding and
+                  // its own, so the even share of 284 px (the navigation open at 1,600 px) cut it.
+                  // 210 + 90 = 300, plus 4 px to spare. The English placeholder fitted.
+                  minWidth: 304,
                   header: intl.formatMessage(scheduleMessages.colDocumentType),
                   cell: (item) => (
                     <Select
@@ -4285,6 +4330,11 @@ const CapacityPlanningLayout = () => {
                 },
                 {
                   id: 'docsPerHour',
+                  // At least 362: the French placeholder, « Entrez le nombre de documents par heure », is
+                  // 277 px wide and the number field leaves 81 px of the column out (the cell's padding,
+                  // its own, and the 15 px Chrome keeps for its spin buttons), so the even share of 284
+                  // cut it. 277 + 81 = 358, plus 4 px to spare. The English placeholder fitted.
+                  minWidth: 362,
                   header: intl.formatMessage(scheduleMessages.colDocsPerHour),
                   cell: (item) => (
                     <Input
@@ -4450,20 +4500,27 @@ const CapacityPlanningLayout = () => {
               constraintText={intl.formatMessage(processingMessages.maxLatencyConstraint)}
             >
               <SpaceBetween direction="horizontal" size="s">
-                <Input
-                  type="number"
-                  value={processingConfig.maxLatency}
-                  onChange={({ detail }) => {
-                    const value = parseInt(detail.value, 10);
-                    if (!Number.isNaN(value) && value >= 1 && value <= 3600) {
-                      setProcessingConfig({ ...processingConfig, maxLatency: detail.value });
-                    } else if (detail.value === '') {
-                      setProcessingConfig({ ...processingConfig, maxLatency: '' });
-                    }
-                  }}
-                  placeholder={intl.formatMessage(processingMessages.maxLatencyPlaceholder)}
-                  inputMode="numeric"
-                />
+                {/* 411 px wide: when the field is empty, its French placeholder, « Entrez un nombre de
+                    secondes (p. ex. 60 pour 1 minute) », is 366 px wide and the number field leaves
+                    41 px out (its padding and the 15 px Chrome keeps for its spin buttons), where the
+                    field's own width gave it 162 and cut it, as it did the English one (234 px).
+                    366 + 41 = 407, plus 4 px to spare. */}
+                <div style={{ width: 411 }}>
+                  <Input
+                    type="number"
+                    value={processingConfig.maxLatency}
+                    onChange={({ detail }) => {
+                      const value = parseInt(detail.value, 10);
+                      if (!Number.isNaN(value) && value >= 1 && value <= 3600) {
+                        setProcessingConfig({ ...processingConfig, maxLatency: detail.value });
+                      } else if (detail.value === '') {
+                        setProcessingConfig({ ...processingConfig, maxLatency: '' });
+                      }
+                    }}
+                    placeholder={intl.formatMessage(processingMessages.maxLatencyPlaceholder)}
+                    inputMode="numeric"
+                  />
+                </div>
                 <Box variant="span" color="text-body-secondary" padding={{ top: 'xs' }}>
                   {processingConfig.maxLatency
                     ? intl.formatMessage(processingMessages.equalsMinutes, latencyInMinutes(processingConfig.maxLatency, formatFixed))

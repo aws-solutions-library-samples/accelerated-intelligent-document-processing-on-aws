@@ -515,6 +515,8 @@ const CreateConfigVersionModal = ({
     <Modal
       visible={visible}
       onDismiss={onDismiss}
+      // Large rather than the default medium, for the Description field below (its comment).
+      size="large"
       header={formatMessage(messages.title)}
       footer={
         <Box float="right">
@@ -568,7 +570,12 @@ const CreateConfigVersionModal = ({
           />
         </FormField>
 
-        <FormField label={formatMessage(messages.descriptionLabel)} description={formatMessage(messages.descriptionHelp)}>
+        {/* Across the large dialog: the French placeholder, « Créé à partir de la configuration source
+            avec le modèle personnalisé de « invoice-extraction-v1 » », is 624 px wide with that job
+            name, and the medium dialog gave the field 534, so it was cut. The large dialog alone
+            gives a field 487, as its fields keep room beside them; stretched, this one gets 754.
+            The English placeholder (492 px) fitted in the medium dialog. */}
+        <FormField label={formatMessage(messages.descriptionLabel)} description={formatMessage(messages.descriptionHelp)} stretch>
           <Input
             value={description}
             onChange={({ detail }) => setDescription(detail.value)}

@@ -1182,12 +1182,18 @@ const PricingLayout = (): React.JSX.Element => {
               {newServiceUnits.map((unit, index) => (
                 // eslint-disable-next-line react/no-array-index-key
                 <SpaceBetween key={index} direction="horizontal" size="xs">
-                  <Input
-                    value={unit.name}
-                    onChange={({ detail }) => handleUpdateUnit(index, 'name', detail.value)}
-                    placeholder={intl.formatMessage(messages.unitNamePlaceholder)}
-                    ariaLabel={intl.formatMessage(messages.unitNameAria)}
-                  />
+                  {/* 302 px wide: the French placeholder, « Nom de l’unité (p. ex. pages, inputTokens) », is
+                      272 px wide and the English one 237, and the field's own width gave them 177, so
+                      both were cut. 272 + 26 (the field's padding and border) = 298, plus 4 px to
+                      spare; the row still fits the dialog with the price field and its button. */}
+                  <div style={{ width: 302 }}>
+                    <Input
+                      value={unit.name}
+                      onChange={({ detail }) => handleUpdateUnit(index, 'name', detail.value)}
+                      placeholder={intl.formatMessage(messages.unitNamePlaceholder)}
+                      ariaLabel={intl.formatMessage(messages.unitNameAria)}
+                    />
+                  </div>
                   <FormField errorText={newUnitPriceInvalid(unit.price) ? intl.formatMessage(messages.invalidPrice) : undefined}>
                     <Input
                       type="text"
