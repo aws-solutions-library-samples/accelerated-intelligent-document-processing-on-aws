@@ -708,8 +708,10 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [deleting, setDeleting] = useState(false);
   const [email, setEmail] = useState('');
   const [persona, setPersona] = useState(GROUP_REVIEWER);
-  const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly { label: string; value: string }[]>([]);
-  const [editScopeVersions, setEditScopeVersions] = useState<readonly { label: string; value: string }[]>([]);
+  // The chosen profiles' names only: the Multiselects show them as options of the current list
+  // (scopeOptions), so their labels follow a language switch.
+  const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly string[]>([]);
+  const [editScopeVersions, setEditScopeVersions] = useState<readonly string[]>([]);
   // Test-set scope for Annotators — a separate axis from config-version scope.
   const [selectedTestSets, setSelectedTestSets] = useState<readonly { label: string; value: string }[]>([]);
   const [editScopeTestSets, setEditScopeTestSets] = useState<readonly { label: string; value: string }[]>([]);
@@ -764,6 +766,20 @@ const UserManagementLayout = (): React.JSX.Element => {
         value: v.versionName,
       }));
   }, [versions, intl]);
+
+  // The chosen profiles as options of the current list; a value the list does not hold keeps an
+  // option of its own: the no-tenant marker its message (never shown as though it were a profile
+  // name), any other value its name.
+  const scopeOptions = (values: readonly string[]): readonly { label: string; value: string }[] =>
+    values.map(
+      (value) =>
+        configVersionOptions.find((option) => option.value === value) ?? {
+          label: value === NO_TENANT_GRANTED ? intl.formatMessage(messages.noTenantOption) : value,
+          value,
+        },
+    );
+  const chosenValues = (options: readonly { value?: string }[]): string[] =>
+    options.flatMap((option) => (option.value === undefined ? [] : [option.value]));
 
   const validateEmail = useCallback(
     (emailValue: string): string => {
@@ -865,8 +881,7 @@ const UserManagementLayout = (): React.JSX.Element => {
 
     try {
       const client = generateClient();
-      const allowedConfigVersions =
-        !externalGrants && selectedConfigVersions.length > 0 ? selectedConfigVersions.map((opt) => opt.value) : undefined;
+      const allowedConfigVersions = !externalGrants && selectedConfigVersions.length > 0 ? [...selectedConfigVersions] : undefined;
       const allowedTestSets = selectedTestSets.length > 0 ? selectedTestSets.map((opt) => opt.value) : undefined;
       logger.debug('Creating user:', { email, persona, allowedConfigVersions, allowedTestSets });
       await client.graphql({
@@ -895,13 +910,7 @@ const UserManagementLayout = (): React.JSX.Element => {
     setEditingUser(user);
     // Pre-populate with current scope
     const currentScope = user.allowedConfigVersions?.filter((v): v is string => v !== null) || [];
-    setEditScopeVersions(
-      currentScope.map((v) => ({
-        // The no-tenant marker is never shown as though it were a profile name.
-        label: v === NO_TENANT_GRANTED ? intl.formatMessage(messages.noTenantOption) : v,
-        value: v,
-      })),
-    );
+    setEditScopeVersions(currentScope);
     const currentTestSets = user.allowedTestSets?.filter((v): v is string => v !== null) || [];
     setEditScopeTestSets(currentTestSets.map((v) => ({ label: v, value: v })));
     setShowEditScopeModal(true);
@@ -918,7 +927,7 @@ const UserManagementLayout = (): React.JSX.Element => {
 
     try {
       const client = generateClient();
-      const allowedConfigVersions = editScopeVersions.length > 0 ? editScopeVersions.map((opt) => opt.value) : null;
+      const allowedConfigVersions = editScopeVersions.length > 0 ? [...editScopeVersions] : null;
       // Only send the test-set axis when it applies (the user holds Annotator): the resolver treats an
       // argument's *presence* as "change this axis", so sending null for a
       // user it does not apply to would clear a scope that was never shown.
@@ -1165,7 +1174,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       minWidth: 240,
       cell: (item: User) => (
         <SpaceBetween direction="horizontal" size="xs">
-          {item.persona !== 'Admin' && (
+          {item.persona !== GROUP_ADMIN && (
             <Button variant="link" onClick={() => handleEditScope(item)} disabled={loading || refreshing}>
               {intl.formatMessage(messages.editScope)}
             </Button>
@@ -1294,8 +1303,8 @@ const UserManagementLayout = (): React.JSX.Element => {
               >
                 <Multiselect
                   disabled={externalGrants}
-                  selectedOptions={selectedConfigVersions}
-                  onChange={({ detail }) => setSelectedConfigVersions(detail.selectedOptions as { label: string; value: string }[])}
+                  selectedOptions={scopeOptions(selectedConfigVersions)}
+                  onChange={({ detail }) => setSelectedConfigVersions(chosenValues(detail.selectedOptions))}
                   options={configVersionOptions}
                   placeholder={selectedConfigVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
@@ -1305,7 +1314,7 @@ const UserManagementLayout = (): React.JSX.Element => {
               </FormField>
               {/* Optional: an annotator with no test set opens no test set and works
                   only the Production review queues that list them. */}
-              {persona === 'Annotator' && (
+              {persona === GROUP_ANNOTATOR && (
                 <FormField
                   label={<span>{intl.formatMessage(messages.testSetsLabelOptional, { em: (chunks) => <em>{chunks}</em> })}</span>}
                   description={intl.formatMessage(messages.testSetsCreateDescription)}
@@ -1381,8 +1390,8 @@ const UserManagementLayout = (): React.JSX.Element => {
               >
                 <Multiselect
                   disabled={externalGrants}
-                  selectedOptions={editScopeVersions}
-                  onChange={({ detail }) => setEditScopeVersions(detail.selectedOptions as { label: string; value: string }[])}
+                  selectedOptions={scopeOptions(editScopeVersions)}
+                  onChange={({ detail }) => setEditScopeVersions(chosenValues(detail.selectedOptions))}
                   options={configVersionOptions}
                   placeholder={editScopeVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
@@ -1398,7 +1407,7 @@ const UserManagementLayout = (): React.JSX.Element => {
                   label={intl.formatMessage(messages.testSetsLabel)}
                   description={intl.formatMessage(messages.testSetsEditDescription)}
                   constraintText={
-                    editScopeTestSets.length === 0 && editingUser.persona === 'Annotator'
+                    editScopeTestSets.length === 0 && editingUser.persona === GROUP_ANNOTATOR
                       ? intl.formatMessage(messages.testSetsNoneNote)
                       : undefined
                   }
