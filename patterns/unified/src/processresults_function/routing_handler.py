@@ -138,8 +138,8 @@ def _rerun_check(document):
 def _loggable(response):
     """The answer as it is logged: overrides by key, without values.
 
-    A rerun's, and those an inline document carries (``config_overrides``): a
-    compressed document is a reference that carries none.
+    A rerun's, and those the document carries (``config_overrides``), which an
+    inline document and the reference to a compressed one both have.
     """
     logged = dict(response)
     rerun = logged.get(OUTPUT_KEY)

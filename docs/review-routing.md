@@ -569,7 +569,9 @@ How the run uses them:
   the document again with its overrides.
 - The document's row records the overrides of its current run (`ConfigOverrides`),
   and the run's record keeps them after a later run.
-- The logs name the keys of the overrides, not their values.
+- Routing's log lines name the keys of the overrides, not their values. The values
+  travel with the document, so the Step Functions execution history holds them, and so
+  do the event and configuration lines the steps log at `INFO`.
 
 Some settings decide whether an override has an effect:
 
@@ -750,8 +752,9 @@ How the run uses an override:
   overrides (`ConfigOverrides`).
 - An override that doesn't apply stops the document, as a table fails closed. A
   revision saved before a check existed can hold one.
-- The logs and the Step Functions execution history name the keys of the
-  overrides, not their values.
+- Routing's log lines name the keys of the overrides, not their values. The values
+  travel with the document, so the Step Functions execution history holds them, and so
+  do the event and configuration lines the steps log at `INFO`.
 
 The Review Routing step takes no `override`. Only summarization runs after it, and
 a table at `post_rule_validation`, which runs just before it, can override
