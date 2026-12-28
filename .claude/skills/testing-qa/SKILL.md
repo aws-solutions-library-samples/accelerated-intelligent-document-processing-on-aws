@@ -59,6 +59,19 @@ sys.modules["bedrock_agentcore"] = MagicMock()
 # ... more module mocks
 ```
 
+The `conftest.py` at the repository root lets every AWS session in a test process reuse
+the data botocore has already parsed (`scripts/tests/shared_botocore_cache.py`), so a
+test can create a session or client of its own cheaply. Credentials and regions stay
+separate. A package with its own `pytest.ini` never loads that file and must make the
+same call from its own `conftest.py`; `scripts/tests/test_shared_botocore_cache.py` fails
+until it does.
+
+Copy a parsed service model before you change it. Later sessions use the same object, and
+the run fails at the end if a test changed it. botocore itself changes some of that data
+in place, and the check accepts those changes: it rewrites an S3 or S3 Control operation
+the first time a client calls it, and fills in an endpoint's defaults when it looks the
+endpoint up. See "AWS sessions in one test process" in `docs/testing.md`.
+
 ## Writing Unit Tests
 ### Class-Based Pattern (preferred)
 ```python

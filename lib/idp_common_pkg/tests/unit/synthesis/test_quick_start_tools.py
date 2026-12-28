@@ -47,6 +47,24 @@ SCHEMA = {
 }
 
 
+ADMIN = {"cognito:groups": ["Admin"], "email": "admin@example.com", "sub": "a"}
+SCOPED_AUTHOR = {
+    "cognito:groups": ["Author"],
+    "email": "author@example.com",
+    "sub": "b",
+}
+
+
+@pytest.fixture(autouse=True)
+def _admin_caller():
+    """The generation tools read the signed-in caller; these tests run as an Admin
+    unless they record another caller themselves."""
+    from idp_common.agents.common.caller_context import caller_scope
+
+    with caller_scope(ADMIN):
+        yield
+
+
 def _mock_bedrock(text):
     mc = Mock()
     mc.invoke_model.return_value = {}
@@ -165,6 +183,7 @@ class TestRequestGenerationGuards:
         assert sent["body"]["targetVersion"] == "v1"
         assert sent["body"]["docCount"] == 4
         assert sent["body"]["preauthoredSchema"] == SCHEMA
+        assert sent["body"]["writer"] == {"admin": True, "scope": None}
         _assert_is_generation_job(sent["body"])
 
     @pytest.mark.parametrize(
@@ -218,6 +237,85 @@ class TestRequestGenerationGuards:
             out = json.loads(bt.request_document_generation_impl(schema_text, "v1"))
         assert expected in out[key]
         assert out.get("enqueued") is not True
+        enqueue.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("version", "existing"),
+        [
+            ("other", True),  # exists, outside the scope
+            ("brand-new", False),  # new, and no pattern entry covers it
+        ],
+    )
+    def test_a_profile_the_caller_may_not_write_is_refused(self, version, existing):
+        from idp_common.agents.common.caller_context import caller_scope
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+        from idp_common.config.configuration_manager import ProfileWriteCheck
+
+        mgr = Mock()
+        mgr.list_config_versions.return_value = [{"versionName": "other"}]
+        mgr.profile_write_check.side_effect = lambda profile, scope: ProfileWriteCheck(
+            None if existing else f"Configuration Profile '{profile}' does not exist",
+            exists=existing,
+        )
+        with (
+            caller_scope(SCOPED_AUTHOR, config_scope=["claims-*"]),
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation") as enqueue,
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=mgr,
+            ),
+        ):
+            out = json.loads(
+                bt.request_document_generation_impl(json.dumps(SCHEMA), version)
+            )
+        assert out["enqueued"] is False
+        assert out["refused"] is True
+        assert version in out["reason"]
+        enqueue.assert_not_called()
+
+    def test_a_profile_in_scope_is_queued_with_the_writer(self):
+        from idp_common.agents.common.caller_context import caller_scope
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+        from idp_common.config.configuration_manager import ProfileWriteCheck
+
+        sent = {}
+        mgr = Mock()
+        mgr.list_config_versions.return_value = [{"versionName": "claims-a"}]
+        mgr.profile_write_check.return_value = ProfileWriteCheck(None, exists=True)
+        with (
+            caller_scope(SCOPED_AUTHOR, config_scope=["claims-*"]),
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(
+                bt, "_enqueue_generation", side_effect=lambda u, m: sent.update(m)
+            ),
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=mgr,
+            ),
+        ):
+            out = json.loads(
+                bt.request_document_generation_impl(json.dumps(SCHEMA), "claims-a")
+            )
+        assert out["enqueued"] is True
+        assert sent["writer"] == {"admin": False, "scope": ["claims-*"]}
+        _assert_is_generation_job(sent)
+
+    def test_a_turn_with_no_recorded_caller_queues_nothing(self):
+        from idp_common.agents.common.caller_context import caller_scope
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        with (
+            caller_scope(None),
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation") as enqueue,
+            patch("idp_common.config.configuration_manager.ConfigurationManager"),
+        ):
+            out = json.loads(
+                bt.request_document_generation_impl(json.dumps(SCHEMA), "v1")
+            )
+        assert out["enqueued"] is False
+        assert out["refused"] is True
         enqueue.assert_not_called()
 
     def test_queue_url_from_arn(self):
@@ -279,6 +377,52 @@ class TestGenerateFromExistingConfig:
         assert sent["body"]["configVersion"] == "v1"
         assert sent["body"]["className"] == "Paystub"
         assert "preauthoredSchema" not in sent["body"]
+
+    def test_generate_from_existing_refuses_a_profile_outside_scope(self):
+        from idp_common.agents.common.caller_context import caller_scope
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        mgr = Mock()
+        mgr.get_raw_configuration.return_value = {"classes": [SCHEMA]}
+        with (
+            caller_scope(SCOPED_AUTHOR, config_scope=["claims-*"]),
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=mgr,
+            ),
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(bt, "_enqueue_generation") as enqueue,
+        ):
+            out = json.loads(bt.generate_from_existing_config_impl("other", "Paystub"))
+        assert out["enqueued"] is False
+        assert out["refused"] is True
+        mgr.get_raw_configuration.assert_not_called()
+        enqueue.assert_not_called()
+
+    def test_generate_from_existing_in_scope_carries_the_writer(self):
+        from idp_common.agents.common.caller_context import caller_scope
+        from idp_common.agents.quick_start.tools import bootstrap_tools as bt
+
+        mgr = Mock()
+        mgr.get_raw_configuration.return_value = {"classes": [SCHEMA]}
+        sent = {}
+        with (
+            caller_scope(SCOPED_AUTHOR, config_scope=["claims-*"]),
+            patch(
+                "idp_common.config.configuration_manager.ConfigurationManager",
+                return_value=mgr,
+            ),
+            patch.object(bt, "_generation_queue_url", return_value="https://sqs/q"),
+            patch.object(
+                bt, "_enqueue_generation", side_effect=lambda u, m: sent.update(m)
+            ),
+        ):
+            out = json.loads(
+                bt.generate_from_existing_config_impl("claims-a", "Paystub")
+            )
+        assert out["enqueued"] is True
+        assert sent["writer"] == {"admin": False, "scope": ["claims-*"]}
+        _assert_is_generation_job(sent)
 
     def test_generate_from_existing_refuses_a_class_it_cannot_convert(self):
         from idp_common.agents.quick_start.tools import bootstrap_tools as bt

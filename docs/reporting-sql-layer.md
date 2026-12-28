@@ -432,8 +432,9 @@ Every hour, for the sealed hour N-1:
    `aws:cloudformation:stack-name` tag, not the root's, and a
    pure-tag query on the root name would miss most of the fleet);
    then `resourcegroupstaggingapi:GetResources` on the
-   `aws:cloudformation:stack-name` key alone, keeping values that
-   start with `<root>-feature-`, to add the feature stacks
+   `aws:cloudformation:stack-name` key and on the `idp:stack-name` key
+   (which an extension installed by its Terraform module carries),
+   keeping values that start with `<root>-feature-`, to add the feature stacks
    (`_feature_stack_names` — an installed feature is its own *root*
    stack, so the walk above cannot reach it); then
    `GetResources` again, filtered on all the discovered stack names
@@ -615,8 +616,12 @@ don't touch either.
 
 **Stack scoping** uses the CloudFormation-native
 `aws:cloudformation:stack-name` tag (present on every stack-created
-resource — no custom tagging work required). No custom `idp:stack`
-tag is defined or maintained.
+resource — no custom tagging work required) on a CloudFormation
+deployment. On a Terraform deployment the deployment's own functions
+carry `idp:stack-name` instead, with the same values, and an extension
+installed by its Terraform module carries `idp:stack-name` too, so
+stack scoping and feature discovery also use that key there (see
+[Differences from CloudFormation](terraform.md#differences-from-cloudformation-and-current-limitations)).
 
 **Component attribution for a Feature Platform extension** uses the
 `idp:feature-id` tag the feature's own template applies, read from the

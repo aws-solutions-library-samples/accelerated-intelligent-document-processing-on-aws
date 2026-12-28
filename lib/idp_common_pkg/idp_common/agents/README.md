@@ -833,7 +833,14 @@ class in `default` applies to every document. The listing is read with
 reading as "nothing is managed". `request_document_generation` calls
 `refuse_protected_profile` itself before it enqueues a generation job, so a job
 aimed at a protected profile is refused in the chat rather than failing later in the
-processor, and `set_processing_options` calls it before it reads the profile. `create_config_version` returns a refusal as an
+processor, and `set_processing_options` calls it before it reads the profile.
+`request_document_generation` and `generate_from_existing_config` also hold the
+signed-in caller to the host's profile-write rule, with the scope
+`caller_context.profile_writer()` resolves: the profile written must be one the
+caller may write, and a profile a class is read from must be in their scope, or the
+tool returns `"refused": true`. Both put that decision on the job as `writer`
+(`config.profile_writer`), which the processor applies again to the profile it
+actually writes. `create_config_version` returns a refusal as an
 `error` rather than raising, and the processor fails the job without asking SQS to
 retry it. Generating a test set from a class that already exists
 (`generate_from_existing_config`, or the generator's own generate-from-configuration)

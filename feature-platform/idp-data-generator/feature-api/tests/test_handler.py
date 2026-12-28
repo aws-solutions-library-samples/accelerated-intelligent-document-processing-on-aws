@@ -31,6 +31,10 @@ def mod(monkeypatch):
     sys.modules.pop("handler", None)
     m = importlib.import_module("handler")
     sys.path.remove(str(_HANDLER_DIR))
+    # A caller who is not an Admin has their configuration scope read from the host
+    # UsersTable; here they have no row, so they are unrestricted.
+    # test_profile_write_rule.py covers the lookup and the scoped cases.
+    monkeypatch.setattr(m, "_caller_allowed_versions", lambda claims: None)
     return m
 
 

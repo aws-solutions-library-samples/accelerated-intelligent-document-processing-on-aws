@@ -750,6 +750,16 @@ resource) are not role-checked. The rule itself is
 which the web UI's Discovery profile pickers read to offer a non-Admin only the
 profiles they may write.
 
+`config.profile_writer` carries that rule to work that writes a profile after the
+request has returned. `writer_decision(admin=..., scope=...)` builds the `writer` a
+Test Set Generator job carries (`{"admin": bool, "scope": list | None}`, the scope as
+resolved, the strict-isolation sentinel included), `parse_writer()` reads it back and
+raises `ProfileWriteRefused` for one of any other shape, `write_refusal(profile,
+writer, config_manager=...)` applies both halves for a non-Admin (`profile_write_check`,
+then `config_scope.scope_allows` for a profile that exists), and `read_refusal(profile,
+writer)` the scope half for a profile a class is read from. A `writer` of `None` (a job
+from before the attribute existed) and an Admin are not checked.
+
 `revision_run_refusal(profile, revision)` applies the same rule to choosing which
 revision a document runs: `None` when no revision is named, when it is the profile's
 published revision, or when `profile_write_refusal(profile)` is `None` (the caller
