@@ -40,6 +40,7 @@ import { addTestSet, addTestSetFromUpload, createEmptyTestSet, listBucketFiles, 
 import { getErrorMessage } from '../../utils/errorUtils';
 import { DISCOVERY_PATH } from '../../routes/constants';
 import { useFormatters } from '../../i18n/format';
+import useFileTokenFormatters from '../common/useFileTokenFormatters';
 import useGenerateSyntheticForm from './useGenerateSyntheticForm';
 import { formatLeftOut, patternPreviewMessages, splitPatternMatches } from './patternPreview';
 import { createLatestResponseGuard } from './latestResponseOnly';
@@ -724,6 +725,7 @@ const CreateTestSetWizard = ({
 }: CreateTestSetWizardProps): React.JSX.Element => {
   const intl = useIntl();
   const { formatNumber } = useFormatters();
+  const fileTokenFormatters = useFileTokenFormatters();
   const classTypeChoices = documentClassTypeOptions(intl);
   const bucketChoices = bucketOptions(intl);
   const timeFilterChoices = timeFilterOptions(intl);
@@ -1130,6 +1132,8 @@ const CreateTestSetWizard = ({
               showFileSize
               constraintText={intl.formatMessage(messages.zipConstraint)}
               i18nStrings={{
+                // The chosen zip's size and date in the UI's language; Cloudscape's defaults are English only.
+                ...fileTokenFormatters,
                 uploadButtonText: () => intl.formatMessage(messages.chooseZipButton),
                 dropzoneText: () => intl.formatMessage(messages.dropZip),
                 removeFileAriaLabel: (i: number) => intl.formatMessage(messages.removeFile, { fileNumber: i + 1 }),

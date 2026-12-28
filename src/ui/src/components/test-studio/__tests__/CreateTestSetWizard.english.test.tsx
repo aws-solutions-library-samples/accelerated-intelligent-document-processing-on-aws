@@ -9,7 +9,7 @@
  */
 
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import React from 'react';
 import { createIntl, IntlProvider } from 'react-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -68,5 +68,19 @@ describe('the Create test set wizard in English', () => {
     act(() => wrapper.findWizard()!.findPrimaryButton().click());
     act(() => wrapper.findExpandableSection()!.findExpandButton().click());
     expect(document.querySelector('pre')?.textContent).toBe(OLD_TREE);
+  });
+
+  it("shows the chosen zip's size as before", () => {
+    render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <CreateTestSetWizard visible onDismiss={vi.fn()} onCreated={vi.fn()} generatorAvailable onGenerationStarted={vi.fn()} />
+      </IntlProvider>,
+    );
+    const wrapper = createWrapper(document.body);
+    act(() => wrapper.findWizard()!.findPrimaryButton().click());
+    const input = wrapper.findFileUpload()!.findNativeInput().getElement();
+    const zip = new File([new Uint8Array(1_500_000)], 'set.zip', { type: 'application/zip' });
+    fireEvent.change(input, { target: { files: [zip] } });
+    expect(wrapper.findFileUpload()!.findFileToken(1)!.getElement().textContent).toContain('1.50 MB');
   });
 });

@@ -121,9 +121,9 @@ const next = (): void => act(() => wizard().findPrimaryButton().click());
 const nameIt = (): void => {
   fireEvent.change(screen.getByPlaceholderText(NAME_PLACEHOLDER), { target: { value: NAME } });
 };
-const chooseZip = (): void => {
+const chooseZip = (file = new File(['zip'], 'set.zip', { type: 'application/zip' })): void => {
   const input = createWrapper(document.body).findFileUpload()!.findNativeInput().getElement();
-  fireEvent.change(input, { target: { files: [new File(['zip'], 'set.zip', { type: 'application/zip' })] } });
+  fireEvent.change(input, { target: { files: [file] } });
 };
 
 const routeGraphql = (replies: Record<string, unknown>) =>
@@ -206,6 +206,18 @@ describe('the Create test set wizard under fr-CA', () => {
     fireEvent.change(screen.getByPlaceholderText(NAME_PLACEHOLDER), { target: { value: 'bad/name' } });
     await screen.findByText(/⟦Invalid name⟧/);
     expect(outside(['bad/name'])).toEqual([]);
+  });
+
+  it("shows the chosen zip's size in the locale's number format, with its unit from the catalog", async () => {
+    await renderWizard();
+    await chooseSource('upload-labeled');
+    next();
+    await screen.findByText(/⟦Zip file⟧/);
+    chooseZip(new File([new Uint8Array(1_500_000)], 'set.zip', { type: 'application/zip' }));
+    const token = createWrapper(document.body).findFileUpload()!.findFileToken(1)!.getElement().textContent;
+    expect(token).toContain('set.zip');
+    expect(token).toContain('1,50⟦ MB⟧');
+    expect(token).not.toContain('1.50 MB');
   });
 
   it('draws the zip structure with the translated note on a line of its own', async () => {
