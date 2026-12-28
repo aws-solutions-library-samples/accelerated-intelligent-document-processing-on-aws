@@ -171,8 +171,8 @@ describe('Capacity Planning browser dialogs in fr-CA', () => {
   it('alerts in French how many document types were imported', async () => {
     renderWithIntl(<CapacityPlanningLayout />, FR);
     await importFile(IMPORT_TYPES, 'Document Type,Avg Pages,OCR Tokens,Classification Tokens\nPayslip,2,1500,800\n');
-    expect(await lastAlert()).toMatch(/⟦Imported [^⟧]*⟧/);
-    expect(alertSpy.mock.calls[0][0]).toContain('1');
+    // The whole sentence: its count, and the singular at one.
+    expect(await lastAlert()).toBe('⟦Imported ⟧1⟦ document configuration⟧');
   });
 
   it('alerts in French when the document type CSV cannot be read', async () => {
@@ -187,7 +187,7 @@ describe('Capacity Planning browser dialogs in fr-CA', () => {
     expect(await lastAlert(1)).toContain('⟦Error: CSV file must have at least a header row and one data row.⟧');
 
     await importFile(IMPORT_SCHEDULE, 'Hour,Document Type,Docs Per Hour\n09:00,Payslip,5\n');
-    expect(await lastAlert(2)).toMatch(/⟦Imported [^⟧]*⟧/);
+    expect(await lastAlert(2)).toBe('⟦Imported ⟧1⟦ schedule entry⟧');
 
     await importFile(IMPORT_SCHEDULE, null);
     // The expected header goes on a line of its own, in every language: a {br} in the message.
