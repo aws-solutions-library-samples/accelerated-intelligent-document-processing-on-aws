@@ -11595,9 +11595,17 @@
     "message": "EN SERVICE",
     "sourceHash": "8d7d52890ed67ca0"
   },
+  "customModels.status.pending": {
+    "message": "EN ATTENTE",
+    "sourceHash": "332011b91ccd9887"
+  },
   "customModels.status.stopped": {
     "message": "ARRÊTÉ",
     "sourceHash": "133c49456b650910"
+  },
+  "customModels.status.stopping": {
+    "message": "ARRÊT EN COURS",
+    "sourceHash": "5444fbff498ad0e3"
   },
   "customModels.status.training": {
     "message": "ENTRAÎNEMENT",
