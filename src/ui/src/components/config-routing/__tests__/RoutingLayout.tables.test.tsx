@@ -227,10 +227,11 @@ describe('a table moved to another step', () => {
     expect(screen.getByText('No table runs at the Review Routing step, so that step uses the built-in routing rules.')).toBeTruthy();
   });
 
-  it('says nothing of the kind while the table runs at the Review Routing step', async () => {
-    await renderTab({ routing: MOVABLE });
+  // With only tables that are off there, the step runs no rule at all.
+  it.each([true, false])('says nothing of the kind while a table is at the Review Routing step: on %s', async (enabled) => {
+    await renderTab({ routing: { ...MOVABLE, tables: [{ ...MOVABLE.tables[0], enabled }] } });
 
-    expect(screen.queryByText(/built-in routing rules\./)).toBeNull();
+    expect(screen.queryByText(/that step uses the built-in routing rules/)).toBeNull();
   });
 });
 
