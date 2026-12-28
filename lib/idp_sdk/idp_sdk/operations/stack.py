@@ -259,7 +259,17 @@ class StackOperation:
             )
 
             cleanup_result = None
+            retained_kms_keys = None
             try:
+                if (
+                    effective_wait
+                    and not force_delete_all
+                    and result.get("success")
+                    and result.get("stack_id")
+                ):
+                    # What the retained key still encrypts, so the guidance on
+                    # scheduling its deletion can name it.
+                    retained_kms_keys = deployer.retained_kms_keys(result["stack_id"])
                 if force_delete_all:
                     stack_identifier = result.get("stack_id", name)
                     cleanup_result = deployer.cleanup_retained_resources(
@@ -289,6 +299,7 @@ class StackOperation:
                 stack_id=result.get("stack_id"),
                 error=result.get("error"),
                 cleanup_result=cleanup_result,
+                retained_kms_keys=retained_kms_keys,
                 # Each once, in the order the cleanups reported them.
                 warnings=list(dict.fromkeys(result.get("warnings") or [])),
             )
@@ -1005,11 +1016,27 @@ class StackOperation:
         runner.state_rm(remove)
         runner.destroy()
         warnings = self._settle_terraform_logging_roles(logging_roles, retained, region)
+        retained_keys = [
+            r.get("physical_id")
+            for r in retained.get("other", [])
+            if r.get("type") in ("aws_kms_key", "awscc_kms_key", "AWS::KMS::Key")
+            and r.get("physical_id")
+        ]
+        retained_kms_keys = None
+        if retained_keys:
+            # What the kept key still encrypts once the destroy is done.
+            retained_kms_keys = {
+                "kms_keys_retained": retained_keys,
+                "kms_key_users": StackDeployer(region=region).retained_key_users(
+                    retained_keys, name, retained
+                ),
+            }
         return StackDeletionResult(
             success=True,
             status="DESTROY_COMPLETE",
             stack_name=name,
             retained_resources=retained,
+            retained_kms_keys=retained_kms_keys,
             warnings=warnings,
         )
 

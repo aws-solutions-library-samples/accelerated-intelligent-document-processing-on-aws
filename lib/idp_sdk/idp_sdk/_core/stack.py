@@ -1784,8 +1784,10 @@ class StackDeployer:
         The teardown prefixes are intentionally broad, so a stack named ``IDP``
         matches ``IDP-DEV``'s groups. This asks CloudFormation which other stacks
         currently exist and drops any candidate whose name is claimed by one of
-        them, keyed on the longest matching stack name so the more specific owner
-        always wins.
+        them, keyed on the longest matching spelling of a stack's name so the more
+        specific owner always wins; for an extension installed beside this stack
+        the spellings include the ``<stack>-<FeatureId>`` its functions are named
+        after.
 
         Fails **safe**: if the stacks cannot be listed, every candidate is
         dropped. Skipping cleanup leaves orphaned log groups, which costs money;
@@ -1823,23 +1825,37 @@ class StackDeployer:
             )
             return []
 
+        # The names each stack's log groups are spelled after: its own name, and for
+        # an extension installed beside this stack (`<stack>-feature-<FeatureId>`)
+        # also `<stack>-<FeatureId>`, which an extension names a function after
+        # (the Test Set Generator's `<MainStackName>-<FeatureId>-runtime-manager`).
+        extension_prefix = f"{stack_name}-feature-"
+        spellings = {stack_name: stack_name}
+        for name in others:
+            spellings[name] = name
+            if name.startswith(extension_prefix):
+                feature_id = name[len(extension_prefix) :]
+                if feature_id:
+                    spellings.setdefault(f"{stack_name}-{feature_id}", name)
+
         def owner_is_another_stack(log_group_name: str) -> bool:
             # Longest match wins: for group "/aws/lambda/IDP-DEV-Fn-abc" with
             # stacks {IDP, IDP-DEV}, "IDP-DEV" is the owner, not us.
-            best = ""
-            for candidate_owner in others | {stack_name}:
+            best, owner = "", stack_name
+            for spelling, candidate_owner in spellings.items():
                 for prefix in (
-                    f"/aws/lambda/{candidate_owner}-",
-                    f"/{candidate_owner}-",
-                    f"/aws/codebuild/{candidate_owner}-",
-                    f"/aws-glue/crawlers-role/{candidate_owner}-",
-                    f"{candidate_owner}-",
+                    f"/aws/lambda/{spelling}-",
+                    f"/{spelling}-",
+                    # A group a stack names `/<StackName>/...`, as an extension
+                    # stack names its own (`/<Main>-feature-<id>/lambda/<Fn>`).
+                    f"/{spelling}/",
+                    f"/aws/codebuild/{spelling}-",
+                    f"/aws-glue/crawlers-role/{spelling}-",
+                    f"{spelling}-",
                 ):
-                    if log_group_name.startswith(prefix) and len(candidate_owner) > len(
-                        best
-                    ):
-                        best = candidate_owner
-            return bool(best) and best != stack_name
+                    if log_group_name.startswith(prefix) and len(spelling) > len(best):
+                        best, owner = spelling, candidate_owner
+            return bool(best) and owner != stack_name
 
         kept, skipped = [], []
         for log_group_name in candidates:
@@ -2093,7 +2109,11 @@ class StackDeployer:
             logger.info(
                 "No retained resources found - CloudFormation deleted everything!"
             )
-            return {"total_deleted": 0, "errors": [], "kms_keys_retained": kms_keys}
+            return self._with_key_users(
+                {"total_deleted": 0, "errors": [], "kms_keys_retained": kms_keys},
+                stack_name,
+                retained,
+            )
 
         logger.info(
             f"Found {total} retained resources: "
@@ -2165,7 +2185,7 @@ class StackDeployer:
                 logger.warning(
                     "Skipping S3 bucket deletion to prevent orphaned CloudFront distributions"
                 )
-                return results
+                return self._with_key_users(results, stack_name, retained)
 
         # Phase 4: S3 Buckets (LoggingBucket last)
         if retained["s3_buckets"]:
@@ -2196,7 +2216,99 @@ class StackDeployer:
                         }
                     )
 
+        return self._with_key_users(results, stack_name, retained)
+
+    def _with_key_users(
+        self, results: Dict, stack_name: str, retained: Dict[str, List[Dict]]
+    ) -> Dict:
+        """Add ``kms_key_users`` to a cleanup's ``results``: for each retained
+        key, the tables and buckets that are still encrypted with it after the
+        cleanup, and what could not be checked (``retained_key_users``).
+
+        The caller prints the command that schedules a key's deletion only for a
+        key nothing still uses, because scheduling it makes each of them
+        unreadable: the nested ``FeaturePlatformStack``'s retained
+        ``InstalledFeaturesTable`` was left encrypted with a key scheduled that
+        way, and AWS reports such a table as inaccessible."""
+        keys = results.get("kms_keys_retained") or []
+        if keys:
+            results["kms_key_users"] = self.retained_key_users(
+                keys, stack_name, retained
+            )
         return results
+
+    def retained_key_users(
+        self,
+        key_ids: List[str],
+        stack_name: str,
+        retained: Optional[Dict[str, List[Dict]]] = None,
+    ) -> Dict[str, Dict[str, List[str]]]:
+        """What still uses each of ``key_ids`` (:func:`retained_key_users.key_users`),
+        with the deployment's retained tables and buckets in ``retained`` as
+        candidates besides those named ``<stack_name>-...``."""
+        from idp_sdk._core.retained_key_users import key_users
+
+        retained = retained or {}
+        return key_users(
+            self.region,
+            key_ids,
+            stack_name,
+            tables=[r.get("physical_id") for r in retained.get("dynamodb_tables", [])],
+            buckets=[r.get("physical_id") for r in retained.get("s3_buckets", [])],
+        )
+
+    def retained_kms_keys(self, stack_identifier: str) -> Optional[Dict]:
+        """The retained KMS keys of a deleted stack and what still uses each.
+
+        For a delete that did not run the ``--force-delete-all`` cleanup, which
+        reports the same in ``kms_key_users``. Reads the stack's and its nested
+        stacks' resource lists, which CloudFormation keeps for a deleted stack
+        addressed by its stack id. Returns ``None`` when there is no key to
+        report or the lists could not be read, and never raises."""
+        try:
+            stack_name = stack_identifier
+            if stack_identifier.startswith("arn:"):
+                stack_name = stack_identifier.split("/")[1]
+            keys: List[str] = []
+            retained: Dict[str, List[Dict]] = {"dynamodb_tables": [], "s3_buckets": []}
+            kinds = {
+                "AWS::DynamoDB::Table": "dynamodb_tables",
+                "AWS::S3::Bucket": "s3_buckets",
+            }
+            paginator = self.cfn.get_paginator("list_stack_resources")
+            # Walked here rather than with _get_nested_stacks, which returns what
+            # it read so far when a nested list fails: a nested stack left unread
+            # could hold a table still using the key, so any failure is None.
+            stacks = [stack_identifier]
+            while stacks:
+                stack = stacks.pop()
+                for page in paginator.paginate(StackName=stack):
+                    for r in page.get("StackResourceSummaries", []):
+                        kind = r.get("ResourceType")
+                        if kind == "AWS::CloudFormation::Stack":
+                            if r.get("PhysicalResourceId"):
+                                stacks.append(r["PhysicalResourceId"])
+                            continue
+                        if r.get("ResourceStatus") in (
+                            "DELETE_COMPLETE",
+                            "DELETE_IN_PROGRESS",
+                        ) or not r.get("PhysicalResourceId"):
+                            continue
+                        if kind == "AWS::KMS::Key":
+                            keys.append(r["PhysicalResourceId"])
+                        elif kind in kinds:
+                            retained[kinds[kind]].append(
+                                {"physical_id": r["PhysicalResourceId"]}
+                            )
+            if not keys:
+                return None
+            return {
+                "kms_keys_retained": keys,
+                "kms_key_users": self.retained_key_users(keys, stack_name, retained),
+            }
+        except Exception as e:  # noqa: BLE001 - the caller prints the generic steps
+            logger.warning(f"Retained KMS keys of {stack_identifier} not read: {e}")
+            return None
 
     def _delete_dynamodb_table(self, table_name: str) -> None:
         """
@@ -2571,17 +2683,29 @@ class StackDeployer:
             # Clean up additional log groups that might not be caught by standard cleanup
             logs_client = boto3.client("logs", region_name=self.region)
             try:
-                response = logs_client.describe_log_groups()
-                for log_group in response.get("logGroups", []):
-                    log_group_name = log_group.get("logGroupName", "")
-                    # Only match exact patterns for this stack
-                    if log_group_name.startswith(
-                        f"/{stack_name}-"
-                    ) or log_group_name.startswith(
-                        f"/aws-glue/crawlers-role/{stack_name}-"
-                    ):
-                        logs_client.delete_log_group(logGroupName=log_group_name)
-                        logger.info(f"Deleted additional log group: {log_group_name}")
+                candidates: List[str] = []
+                for prefix in (
+                    f"/{stack_name}-",
+                    f"/aws-glue/crawlers-role/{stack_name}-",
+                ):
+                    request: Dict[str, Any] = {"logGroupNamePrefix": prefix}
+                    while True:
+                        page = logs_client.describe_log_groups(**request)
+                        for log_group in page.get("logGroups", []):
+                            log_group_name = log_group.get("logGroupName", "")
+                            if log_group_name.startswith(prefix):
+                                candidates.append(log_group_name)
+                        if not page.get("nextToken"):
+                            break
+                        request["nextToken"] = page["nextToken"]
+                # `/<stack>-` also matches every group of a live stack whose name
+                # extends this one, an extension's `/<stack>-feature-<id>/...`
+                # among them, so those are left to their own stack.
+                for log_group_name in self._excluding_other_live_stacks(
+                    candidates, stack_name
+                ):
+                    logs_client.delete_log_group(logGroupName=log_group_name)
+                    logger.info(f"Deleted additional log group: {log_group_name}")
             except Exception as e:
                 logger.warning(f"Failed to clean up additional log groups: {e}")
 

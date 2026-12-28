@@ -10803,6 +10803,14 @@
     "defaultMessage": "{located} of {total, plural, one {# field} other {# fields}} have a bounding box in this section",
     "description": "Under the heading of the open section's fields in the Visual Editor tab of the edit page's section editor, while the Show fields menu leaves some fields out: how many of the whole section's fields have a bounding box on the page image. {located} and {total} are numbers of fields."
   },
+  "documents.formField.coverageUnlocatedValues": {
+    "defaultMessage": "Fields with a value but no bounding box: {count}",
+    "description": "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none and the section has a bounding box somewhere: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields."
+  },
+  "documents.formField.coverageUnlocatedValuesInSection": {
+    "defaultMessage": "Fields in this section with a value but no bounding box: {count}",
+    "description": "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none, the section has a bounding box somewhere, and the Show fields menu leaves some fields out: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields."
+  },
   "documents.formField.edited": {
     "defaultMessage": "✏️ Edited",
     "description": "Badge beside a field's name in the Visual Editor tab of the edit page's section editor, once the user has changed the field's value."

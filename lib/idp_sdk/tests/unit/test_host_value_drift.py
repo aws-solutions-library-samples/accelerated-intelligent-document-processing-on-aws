@@ -1514,3 +1514,37 @@ def test_publishes_contract_is_false_when_the_parameter_is_absent():
 def test_publishes_contract_raises_any_other_error():
     with pytest.raises(ClientError):
         drift.publishes_contract(_ContractSsm("AccessDeniedException"), "H")
+
+
+CONTRACT_ONLY = (
+    "HostDeploymentTool",
+    "ExtensionTerraformStateBucketName",
+    "ExtensionTerraformPermissionsBoundaryArn",
+    "FeaturePlatformSimulatorControlEndpoint",
+)
+
+
+def test_the_names_that_are_not_host_values_are_the_feature_sdks_contract_names():
+    """Both packages say which names under /idp/<host>/ no extension reads; a name
+    one of them misses is reported as a host value an update changes."""
+    from idp_feature_sdk import host_values
+
+    assert drift.NOT_HOST_VALUES == frozenset(host_values.CONTRACT_NAMES)
+
+
+@pytest.mark.parametrize("name", CONTRACT_ONLY)
+def test_a_contract_value_the_host_publishes_is_not_a_host_value(name: str):
+    template = {
+        "Resources": {
+            "P": {
+                "Type": "AWS::SSM::Parameter",
+                "Properties": {
+                    "Name": {"Fn::Sub": f"/idp/${{AWS::StackName}}/{name}"},
+                    "Value": "x",
+                },
+            }
+        }
+    }
+    assert drift.host_parameters(template) == {}
+    assert drift._name_of(HOST, f"/idp/{HOST}/{name}") is None
+    assert drift.names_read_by_template(f"/idp/${{MainStackName}}/{name}") == set()

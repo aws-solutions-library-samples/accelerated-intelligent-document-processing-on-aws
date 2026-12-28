@@ -10803,6 +10803,14 @@
     "message": "{located} sur {total, plural, one {# champ doté} other {# champs dotés}} d’une zone de délimitation dans cette section",
     "sourceHash": "3ba475b04d059541"
   },
+  "documents.formField.coverageUnlocatedValues": {
+    "message": "Champs avec une valeur, mais sans zone de délimitation : {count}",
+    "sourceHash": "630c8766c789c7c6"
+  },
+  "documents.formField.coverageUnlocatedValuesInSection": {
+    "message": "Champs de cette section avec une valeur, mais sans zone de délimitation : {count}",
+    "sourceHash": "f549fba4e411a67c"
+  },
   "documents.formField.edited": {
     "message": "✏️ Modifié",
     "sourceHash": "65885306fd099228"
@@ -13032,7 +13040,7 @@
     "sourceHash": "e9f542f394619c4d"
   },
   "documents.status.queued": {
-    "message": "MIS EN FILE D’ATTENTE",
+    "message": "EN FILE",
     "sourceHash": "53e52ae5119bbf48"
   },
   "documents.status.redactedSuperseded": {
@@ -13056,7 +13064,7 @@
     "sourceHash": "17b99fc9925a2615"
   },
   "documents.status.running": {
-    "message": "EN COURS D’EXÉCUTION",
+    "message": "EXÉCUTION",
     "sourceHash": "d80ffc8dc0795348"
   },
   "documents.status.summarizing": {
