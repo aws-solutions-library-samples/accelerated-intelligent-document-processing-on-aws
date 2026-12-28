@@ -610,7 +610,7 @@ Line-item scores are the mean over the 18 RealKIE invoices with line items, the 
 
 *Bands show ±2 standard errors.*
 
-**Finding** (0.7.1-develop-94f32a9, December 2026; data `sha256:0cc6a10ab1c7`): Keep single-pass extraction on documents like these. On ExtractBench Pro it scored 0.53 weighted accuracy against agentic's 0.34, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more total cost over its two runs; two runs do not establish that gain.
+**Finding** (0.7.1-develop-94f32a9, December 2026; data `sha256:0cc6a10ab1c7`): Keep single-pass extraction on documents like these. On ExtractBench Pro, whose documents are synthetic, it scored 0.53 weighted accuracy against agentic's 0.34, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more total cost over its two runs; two runs do not establish that gain.
 
 <details>
 <summary>Details</summary>
@@ -625,15 +625,15 @@ Scored with the ExtractBench evaluator, single-pass scored a mean value F1 of 55
 |---|---|
 | **Changes** | Extraction mode (`extraction.mode`) and, in agentic mode, the correction pass (`extraction.agentic.correction_pass.enabled`) |
 | **Everything else** | The stack-managed `extractbenchpro` profile as shipped: Claude Sonnet 5.5 extraction, one class per document matched by file name, separate confidence scoring with Amazon Nova Lite and escalation. The profile sets Claude Sonnet 5.5, overriding the solution-wide default extraction model, Claude Sonnet 5; summarization and rule validation are off, so the costs include neither; the confidence settings are the solution defaults. Agentic values use the shipped agentic defaults: a section of up to 12,000 OCR tokens and 30 pages goes to one agent, a longer one to shards of five pages; the rest as each dataset's [preset](index.md#baseline-setup) sets it |
-| **Datasets** | [ExtractBench Pro, stratified sample (26 documents, 1 to 56 pages)](datasets.md#extractbench-pro-stratified-sample-26-documents-1-to-56-pages) |
+| **Datasets** | [ExtractBench Pro, stratified sample (26 synthetic documents, 1 to 56 pages)](datasets.md#extractbench-pro-stratified-sample-26-synthetic-documents-1-to-56-pages) |
 | **Models** | OCR: Amazon Textract (Tables, Layout, Signatures) · Extraction: varies (the setting under test) · Scoring: Amazon Nova Lite, escalating to Claude Sonnet 5. |
 | **Runs** | 2 per document, per value; N = 26 documents × 2 runs |
 
 | Dataset | Extraction mode (`extraction.mode`) and, in agentic mode, the correction pass (`extraction.agentic.correction_pass.enabled`) | Weighted accuracy | Documents with every field right | Extraction tokens per page | Total tokens per page | Cost per 1,000 documents (USD) | Median seconds per document | [Cost per error prevented](marginal-cost-of-error.md) vs Agentic (Advanced) |
 |---|---|---|---|---|---|---|---|---|
-| ExtractBench Pro | Single-pass (Simple, preset default) | 0.53 ± 0.15 | **0.21 ± 0.04** | **6,584 ± 15** | 43,923 ± 6,465 | $1,095 | 306 ± 5.23 | no measurable gain |
-| ExtractBench Pro | Agentic (Advanced) | 0.34 ± 0.13 | 0 ± 0 | 23,456 ± 178 | **31,621 ± 786** | **$1,033** | **254 ± 32** | — |
-| ExtractBench Pro | Agentic, correction pass on | 0.4 ± 0.14 | 0.02 ± 0.04 | 24,269 ± 891 | 42,132 ± 569 | $1,260 | 292 ± 16 | no measurable gain |
+| ExtractBench Pro (synthetic) | Single-pass (Simple, preset default) | 0.53 ± 0.15 | **0.21 ± 0.04** | **6,584 ± 15** | 43,923 ± 6,465 | $1,095 | 306 ± 5.23 | no measurable gain |
+| ExtractBench Pro (synthetic) | Agentic (Advanced) | 0.34 ± 0.13 | 0 ± 0 | 23,456 ± 178 | **31,621 ± 786** | **$1,033** | **254 ± 32** | — |
+| ExtractBench Pro (synthetic) | Agentic, correction pass on | 0.4 ± 0.14 | 0.02 ± 0.04 | 24,269 ± 891 | 42,132 ± 569 | $1,260 | 292 ± 16 | no measurable gain |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error.*
 
