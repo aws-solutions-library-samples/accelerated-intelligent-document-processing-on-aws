@@ -27,6 +27,3 @@ export function isReplaceOnActive(saveMode: string, selectedProfile: string | nu
   if (saveMode !== 'replace' || !selectedProfile) return false;
   return versions.some((v) => v.versionName === selectedProfile && !!v.isActive);
 }
-
-// The English of the refusal, for the Multiple Documents tab until it formats the message itself.
-export const REPLACE_ON_ACTIVE_MESSAGE = replaceGuardMessages.replaceOnActive.defaultMessage;

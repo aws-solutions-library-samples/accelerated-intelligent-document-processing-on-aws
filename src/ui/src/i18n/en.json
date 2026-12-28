@@ -8279,9 +8279,353 @@
     "defaultMessage": "Select to wrap long text in table cells",
     "description": "Configuration Profiles table preferences dialog: explanation under \"Wrap lines\"."
   },
+  "discovery.multiDoc.bucketDescription": {
+    "defaultMessage": "Select the bucket containing your documents",
+    "description": "Help text of the Source Bucket drop-down."
+  },
+  "discovery.multiDoc.bucketDiscovery": {
+    "defaultMessage": "Discovery Bucket",
+    "description": "Option of the Source Bucket drop-down: the storage bucket Discovery uploads go to. The bucket name is shown under it."
+  },
+  "discovery.multiDoc.bucketInput": {
+    "defaultMessage": "Input Bucket",
+    "description": "Option of the Source Bucket drop-down: the storage bucket where documents to process are uploaded. The bucket name is shown under it."
+  },
+  "discovery.multiDoc.bucketLabel": {
+    "defaultMessage": "Source Bucket",
+    "description": "Label of the drop-down that picks the S3 storage bucket holding the documents."
+  },
+  "discovery.multiDoc.bucketPlaceholder": {
+    "defaultMessage": "Select a bucket",
+    "description": "Placeholder of the Source Bucket drop-down."
+  },
+  "discovery.multiDoc.bucketTestSet": {
+    "defaultMessage": "Test Set Bucket",
+    "description": "Option of the Source Bucket drop-down: the storage bucket of Test Studio test sets. The bucket name is shown under it."
+  },
+  "discovery.multiDoc.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel button of the table preferences dialog of the multi-document jobs table."
+  },
+  "discovery.multiDoc.clustersFailed": {
+    "defaultMessage": "{count, plural, one {# cluster failed} other {# clusters failed}}",
+    "description": "Text in the Result column of the multi-document jobs table. {count} is the number of clusters of similar documents the analysis could not turn into a class."
+  },
+  "discovery.multiDoc.columnClusters": {
+    "defaultMessage": "Clusters",
+    "description": "Column header of the multi-document jobs table: the number of groups of similar documents found. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnConfigProfile": {
+    "defaultMessage": "Config Profile",
+    "description": "Column header of the multi-document jobs table: the configuration profile the job saves into. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnCreated": {
+    "defaultMessage": "Created",
+    "description": "Column header of the multi-document jobs table: when the job was created. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnCurrentStep": {
+    "defaultMessage": "Current Step",
+    "description": "Column header of the multi-document jobs table: the pipeline step the job is in. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnDocuments": {
+    "defaultMessage": "Documents",
+    "description": "Column header of the multi-document jobs table: the number of documents analyzed. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnDuration": {
+    "defaultMessage": "Duration",
+    "description": "Column header of the multi-document jobs table: how long the job ran. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnJobId": {
+    "defaultMessage": "Job ID",
+    "description": "Column header of the multi-document jobs table: the identifier of the job. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnResult": {
+    "defaultMessage": "Result",
+    "description": "Column header of the multi-document jobs table: the classes found or the error. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnSource": {
+    "defaultMessage": "Source",
+    "description": "Column header of the multi-document jobs table: where the documents come from. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.columnStatus": {
+    "defaultMessage": "Status",
+    "description": "Column header of the multi-document jobs table: the status of the job. Also its entry in the visible-columns preferences."
+  },
+  "discovery.multiDoc.confirm": {
+    "defaultMessage": "Confirm",
+    "description": "Confirm button of the table preferences dialog of the multi-document jobs table."
+  },
+  "discovery.multiDoc.createProfile": {
+    "defaultMessage": "Create profile",
+    "description": "Button beside the configuration profile drop-down on the Multiple Documents tab that opens the dialog to create a new profile."
+  },
+  "discovery.multiDoc.createProfileInfo": {
+    "defaultMessage": "Creates a new configuration profile that inherits its settings and document classes from the selected source profile. Discovered schema will then be saved to this new profile.",
+    "description": "Explanation at the top of the Create profile dialog opened from the Multiple Documents tab."
+  },
+  "discovery.multiDoc.defaultProfileReadOnly": {
+    "defaultMessage": "The <strong>default</strong> configuration profile is read-only and cannot be overwritten by discovery. Click <strong>Create profile</strong> to save the discovered schema to a new configuration profile (it will be seeded from <strong>default</strong>).",
+    "description": "Warning shown on the Multiple Documents tab when the built-in configuration profile named default is selected. \"default\" is the profile name as stored; \"Create profile\" names the button beside the drop-down. Both are shown in bold."
+  },
+  "discovery.multiDoc.defaultReadOnly": {
+    "defaultMessage": "The \"default\" configuration profile is read-only. Create a new profile to save the discovered schema.",
+    "description": "Error shown on the Multiple Documents tab of Discovery when Start Discovery is used with the built-in configuration profile named default, which cannot be changed. \"default\" is the profile name as stored."
+  },
+  "discovery.multiDoc.deleteFailed": {
+    "defaultMessage": "Failed to delete jobs: {message}",
+    "description": "Error shown on the Multiple Documents tab of Discovery when deleting the selected jobs fails. {message} is the reason given by the server, shown as received."
+  },
+  "discovery.multiDoc.deleteJobs": {
+    "defaultMessage": "Delete selected discovery jobs",
+    "description": "Accessible name of the icon button that deletes the jobs selected in the multi-document jobs table."
+  },
+  "discovery.multiDoc.discoveryCompleted": {
+    "defaultMessage": "Discovery completed",
+    "description": "Text in the Result column of the multi-document jobs table for a finished job that found no class."
+  },
+  "discovery.multiDoc.documentSourceLabel": {
+    "defaultMessage": "Document Source",
+    "description": "Label of the choice between documents already in S3 and a zip upload, on the Multiple Documents tab."
+  },
+  "discovery.multiDoc.durationMinutes": {
+    "defaultMessage": "{minutes}m {seconds}s",
+    "description": "A duration of one minute or more in the Duration column of the multi-document jobs table. {minutes} and {seconds} are whole numbers; \"m\" abbreviates minutes and \"s\" seconds."
+  },
+  "discovery.multiDoc.durationSeconds": {
+    "defaultMessage": "{seconds}s",
+    "description": "A duration under one minute in the Duration column of the multi-document jobs table. {seconds} is the number of seconds; \"s\" abbreviates seconds."
+  },
+  "discovery.multiDoc.emptyFiltered": {
+    "defaultMessage": "No jobs match the current filter.",
+    "description": "Text of the empty state of the multi-document jobs table when a search text or time range hides every job."
+  },
+  "discovery.multiDoc.emptyNoJobs": {
+    "defaultMessage": "Start a discovery above to automatically find document classes in your collection.",
+    "description": "Text of the empty state of the multi-document jobs table when there is no job at all."
+  },
+  "discovery.multiDoc.emptyTitle": {
+    "defaultMessage": "No multi-document discovery jobs found",
+    "description": "Title of the empty state of the multi-document jobs table."
+  },
+  "discovery.multiDoc.filterPlaceholder": {
+    "defaultMessage": "Find discovery jobs",
+    "description": "Placeholder of the search box above the multi-document jobs table."
+  },
+  "discovery.multiDoc.importantNotice": {
+    "defaultMessage": "Use the Discovery feature in non-production environments to discover class models from documents and images. Discovery creates a starting point, not a final class model config. Be sure to inspect, test and refine the generated custom class configuration before exporting it to production.",
+    "description": "Body of the warning at the top of the Multiple Documents tab of Discovery."
+  },
+  "discovery.multiDoc.importantNoticeHeader": {
+    "defaultMessage": "Important Notice",
+    "description": "Header of the warning at the top of the Multiple Documents tab of Discovery."
+  },
+  "discovery.multiDoc.intro": {
+    "defaultMessage": "Upload a collection of single-class documents (PDF, PNG, JPG, TIFF) — each document should contain only one document type (not multi-section packets). The system will use AI to automatically identify document types by clustering similar documents together, then generate a JSON Schema for each discovered class. You can provide documents via an S3 path or upload a zip file.<strong> Requires at least 2 documents per expected class</strong> — clusters with fewer than 2 documents are filtered as noise.",
+    "description": "Introduction paragraph of the Multiple Documents tab of Discovery. The sentence about the minimum number of documents per class is shown in bold, with its leading space inside the bold part. PDF, PNG, JPG and TIFF are file formats; JSON Schema is a standard."
+  },
+  "discovery.multiDoc.jobProperties": {
+    "defaultMessage": "Job properties",
+    "description": "Name of the group of columns in the visible columns choice of the multi-document jobs table."
+  },
+  "discovery.multiDoc.jobsHeader": {
+    "defaultMessage": "Multi-Document Discovery Jobs",
+    "description": "Heading of the multi-document jobs table, followed by the number of jobs listed."
+  },
+  "discovery.multiDoc.loadJobsFailed": {
+    "defaultMessage": "Failed to load discovery jobs",
+    "description": "Error shown above the Multiple Documents tab of Discovery when the list of discovery jobs cannot be loaded."
+  },
+  "discovery.multiDoc.loadingJobs": {
+    "defaultMessage": "Loading discovery jobs...",
+    "description": "Loading text of the multi-document jobs table."
+  },
+  "discovery.multiDoc.moreClasses": {
+    "defaultMessage": "+{count} more",
+    "description": "Badge in the Result column of the multi-document jobs table after the first five class names. {count} is the number of further classes found."
+  },
   "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
     "defaultMessage": "In the Discovery bucket, only your own uploads can be read: use a folder under {folder}.",
     "description": "Constraint text under the S3 Prefix field of the multi-document discovery form, shown when the Discovery bucket is the source. {folder} is the key prefix of the uploads of the signed-in user, such as discovery-uploads/1234abcd-.../."
+  },
+  "discovery.multiDoc.pageSizeOption": {
+    "defaultMessage": "{count, plural, one {# job} other {# jobs}}",
+    "description": "Page size option in the table preferences dialog of the multi-document jobs table. {count} is the number of jobs per page."
+  },
+  "discovery.multiDoc.pageSizeTitle": {
+    "defaultMessage": "Page size",
+    "description": "Title of the page size choice in the table preferences dialog of the multi-document jobs table."
+  },
+  "discovery.multiDoc.preferencesTitle": {
+    "defaultMessage": "Preferences",
+    "description": "Title of the table preferences dialog of the multi-document jobs table."
+  },
+  "discovery.multiDoc.prefixDescription": {
+    "defaultMessage": "Folder prefix containing documents",
+    "description": "Help text of the S3 Prefix field."
+  },
+  "discovery.multiDoc.prefixLabel": {
+    "defaultMessage": "S3 Prefix",
+    "description": "Label of the field for the folder path (S3 key prefix) that holds the documents."
+  },
+  "discovery.multiDoc.profileDescriptionAdmin": {
+    "defaultMessage": "Discovered classes will be saved to this configuration profile, or create a new one",
+    "description": "Help text of the configuration profile drop-down on the Multiple Documents tab, shown to an Admin."
+  },
+  "discovery.multiDoc.profileLabel": {
+    "defaultMessage": "Configuration Profile",
+    "description": "Label of the drop-down where the user picks the configuration profile the discovered classes are saved into."
+  },
+  "discovery.multiDoc.profilePlaceholder": {
+    "defaultMessage": "Select a configuration profile",
+    "description": "Placeholder of the configuration profile drop-down on the Multiple Documents tab."
+  },
+  "discovery.multiDoc.profilesLoading": {
+    "defaultMessage": "Loading profiles...",
+    "description": "Loading text of the configuration profile drop-down on the Multiple Documents tab."
+  },
+  "discovery.multiDoc.refreshJobs": {
+    "defaultMessage": "Refresh discovery jobs",
+    "description": "Accessible name of the icon button that reloads the multi-document jobs table."
+  },
+  "discovery.multiDoc.replaceWarning": {
+    "defaultMessage": "Replace mode removes all existing document classes in profile <strong>{profile}</strong> <strong>immediately, before discovery runs</strong>, then saves the newly discovered schema. If discovery fails, the profile is left with no classes. This cannot be undone — consider creating a new profile instead.",
+    "description": "Warning shown on the Multiple Documents tab when Replace existing schema is chosen. {profile} is the name of the selected configuration profile, shown as stored, in bold; the second bold phrase stresses when the classes are removed."
+  },
+  "discovery.multiDoc.saveModeAdd": {
+    "defaultMessage": "Add to existing schema",
+    "description": "Save mode option on the Multiple Documents tab: keep the profile's classes and add the discovered ones."
+  },
+  "discovery.multiDoc.saveModeAddDescription": {
+    "defaultMessage": "Keep the existing document classes and add/update discovered ones (classes with the same name are overwritten).",
+    "description": "Explanation of the Add to existing schema save mode on the Multiple Documents tab."
+  },
+  "discovery.multiDoc.saveModeDescription": {
+    "defaultMessage": "Choose whether discovered classes are added to the profile's existing schema or replace it",
+    "description": "Help text of the Save mode choice on the Multiple Documents tab."
+  },
+  "discovery.multiDoc.saveModeLabel": {
+    "defaultMessage": "Save mode",
+    "description": "Label of the choice, on the Multiple Documents tab, between adding the discovered classes to the profile and replacing its schema."
+  },
+  "discovery.multiDoc.saveModeReplace": {
+    "defaultMessage": "Replace existing schema",
+    "description": "Save mode option on the Multiple Documents tab: remove the profile's classes first and save only the discovered ones."
+  },
+  "discovery.multiDoc.saveModeReplaceDescription": {
+    "defaultMessage": "Remove all existing document classes in the selected profile, then save only the newly discovered ones.",
+    "description": "Explanation of the Replace existing schema save mode on the Multiple Documents tab."
+  },
+  "discovery.multiDoc.selectBucketAndPrefix": {
+    "defaultMessage": "Please select a bucket and provide a prefix",
+    "description": "Error shown on the Multiple Documents tab of Discovery when the S3 Path source is used with no bucket and no folder prefix."
+  },
+  "discovery.multiDoc.selectProfile": {
+    "defaultMessage": "Please select a configuration profile",
+    "description": "Error shown on the Multiple Documents tab of Discovery when Start Discovery is used before a configuration profile is chosen."
+  },
+  "discovery.multiDoc.showErrorDetails": {
+    "defaultMessage": "Show error details",
+    "description": "Header of the collapsed section in the Result column of the multi-document jobs table that holds the error of a failed job."
+  },
+  "discovery.multiDoc.sourceDocuments": {
+    "defaultMessage": "{count, plural, one {# document} other {# documents}}",
+    "description": "Source of a multi-document discovery job that has no folder path, in the Source column of the jobs table. {count} is the number of documents analyzed."
+  },
+  "discovery.multiDoc.sourceFallback": {
+    "defaultMessage": "Multi-doc discovery",
+    "description": "Source of a multi-document discovery job that has neither a folder path nor a document count, in the Source column of the jobs table."
+  },
+  "discovery.multiDoc.sourceS3Path": {
+    "defaultMessage": "S3 Path",
+    "description": "Document source option: the documents are already in an S3 storage bucket."
+  },
+  "discovery.multiDoc.sourceS3PathDescription": {
+    "defaultMessage": "Point to documents already in S3",
+    "description": "Explanation of the S3 Path document source option."
+  },
+  "discovery.multiDoc.sourceZip": {
+    "defaultMessage": "Zip Upload",
+    "description": "Document source option: the user uploads a zip file of documents."
+  },
+  "discovery.multiDoc.sourceZipDescription": {
+    "defaultMessage": "Upload a zip file of documents",
+    "description": "Explanation of the Zip Upload document source option."
+  },
+  "discovery.multiDoc.startDescription": {
+    "defaultMessage": "Automatically discover document classes from a collection of documents. The pipeline will embed, cluster, and analyze your documents to generate JSON Schemas for each document type.",
+    "description": "Description under the heading of the form that starts a multi-document discovery. JSON Schema is a standard."
+  },
+  "discovery.multiDoc.startDiscovery": {
+    "defaultMessage": "🔍 Start Discovery",
+    "description": "Label of the button that starts the multi-document discovery. Starts with a magnifying glass emoji."
+  },
+  "discovery.multiDoc.startFailed": {
+    "defaultMessage": "Failed to start discovery",
+    "description": "Error shown on the Multiple Documents tab of Discovery when starting the discovery fails and the server gave no reason."
+  },
+  "discovery.multiDoc.startHeader": {
+    "defaultMessage": "Start Multi-Document Discovery",
+    "description": "Heading of the form that starts a multi-document discovery."
+  },
+  "discovery.multiDoc.starting": {
+    "defaultMessage": "Starting...",
+    "description": "Label of the Start Discovery button while the discovery is being started."
+  },
+  "discovery.multiDoc.statusAnalyzing": {
+    "defaultMessage": "ANALYZING",
+    "description": "Status ANALYZING as stored, shown in the Status column of the multi-document jobs table while the job analyzes the clusters. English shows the stored value; a translation may spell it out."
+  },
+  "discovery.multiDoc.statusClustering": {
+    "defaultMessage": "CLUSTERING",
+    "description": "Status CLUSTERING as stored, shown in the Status column of the multi-document jobs table while the job groups similar documents. English shows the stored value; a translation may spell it out."
+  },
+  "discovery.multiDoc.statusCompleted": {
+    "defaultMessage": "Completed",
+    "description": "Status of a multi-document discovery job in the Status column of the jobs table: the job finished."
+  },
+  "discovery.multiDoc.statusEmbedding": {
+    "defaultMessage": "EMBEDDING",
+    "description": "Status EMBEDDING as stored, shown in the Status column of the multi-document jobs table while the job computes embeddings. English shows the stored value; a translation may spell it out."
+  },
+  "discovery.multiDoc.statusFailed": {
+    "defaultMessage": "Failed",
+    "description": "Status of a multi-document discovery job in the Status column of the jobs table, and its Current Step: the job failed."
+  },
+  "discovery.multiDoc.statusPreparing": {
+    "defaultMessage": "PREPARING",
+    "description": "Status PREPARING as stored, shown in the Status column of the multi-document jobs table while the job lists its documents. English shows the stored value; a translation may spell it out."
+  },
+  "discovery.multiDoc.statusQueued": {
+    "defaultMessage": "Queued",
+    "description": "Status of a multi-document discovery job in the Status column of the jobs table: the job is waiting to start."
+  },
+  "discovery.multiDoc.unknownError": {
+    "defaultMessage": "Unknown error",
+    "description": "Error text in the Result column of the multi-document jobs table for a failed job that gave no reason."
+  },
+  "discovery.multiDoc.uploading": {
+    "defaultMessage": "Uploading...",
+    "description": "Label of the Start Discovery button while the zip file is uploaded."
+  },
+  "discovery.multiDoc.visibleColumnsTitle": {
+    "defaultMessage": "Visible columns",
+    "description": "Title of the visible columns choice in the table preferences dialog of the multi-document jobs table."
+  },
+  "discovery.multiDoc.waitingInQueue": {
+    "defaultMessage": "Waiting in queue...",
+    "description": "Text in the Result column of the multi-document jobs table for a queued job that has not started."
+  },
+  "discovery.multiDoc.zipBadge": {
+    "defaultMessage": "{name} ({size} MB)",
+    "description": "Badge beside the zip file picker. {name} is the name of the file chosen, shown as it is; {size} is its size in megabytes, already formatted for the language."
+  },
+  "discovery.multiDoc.zipDescription": {
+    "defaultMessage": "Upload a .zip containing PDF, PNG, JPG, TIFF, or WebP files (max 500 documents)",
+    "description": "Help text of the zip file picker. .zip, PDF, PNG, JPG, TIFF and WebP are file formats."
+  },
+  "discovery.multiDoc.zipLabel": {
+    "defaultMessage": "Document Zip File",
+    "description": "Label of the file picker for the zip file of documents."
   },
   "discovery.page.multipleDocumentsTab": {
     "defaultMessage": "Multiple Documents",
@@ -8730,6 +9074,30 @@
   "discovery.pdfPageSelector.to": {
     "defaultMessage": "to",
     "description": "Word between the first-page field and the last-page field of a page-range row: the range runs over \"Pages 3 to 5\"."
+  },
+  "discovery.pipeline.analyzingClusters": {
+    "defaultMessage": "Analyzing Clusters",
+    "description": "Multi-document discovery pipeline step: the job is analyzing each cluster to generate a JSON Schema. Shown as a step label and in the Current Step column."
+  },
+  "discovery.pipeline.clusteringDocuments": {
+    "defaultMessage": "Clustering Documents",
+    "description": "Multi-document discovery pipeline step: the job is grouping similar documents into clusters. Shown as a step label and in the Current Step column."
+  },
+  "discovery.pipeline.complete": {
+    "defaultMessage": "Complete",
+    "description": "Multi-document discovery pipeline step: the job has finished. Shown as the last step label and in the Current Step column."
+  },
+  "discovery.pipeline.generatingEmbeddings": {
+    "defaultMessage": "Generating Embeddings",
+    "description": "Multi-document discovery pipeline step: the job is computing embeddings (numeric representations) of the documents. Shown as a step label and in the Current Step column."
+  },
+  "discovery.pipeline.listingDocuments": {
+    "defaultMessage": "Listing Documents",
+    "description": "Multi-document discovery pipeline step: the job is listing the documents to analyze. Shown as a step label and in the Current Step column."
+  },
+  "discovery.pipeline.queued": {
+    "defaultMessage": "Queued",
+    "description": "Multi-document discovery pipeline step: the job is waiting to start. Shown as a step label and in the Current Step column."
   },
   "discovery.policyGroup.constraint": {
     "defaultMessage": "Up to {maxLength} characters: letters, digits, spaces, underscores, hyphens and dots. Rules are added to the group, never replaced.",
