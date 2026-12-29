@@ -31,8 +31,19 @@ and driven through its typed `Generator` API by `idp_common.synthesis.engine`
 - **AgentCore Runtime image** (`agent-source/Dockerfile` +
   `agent-source/runtime/handler.py`) — the arm64 container that actually runs
   generation, built at publish time by the image build's `dockerfile` recipe from
-  `agent-source/image.json`. Installs `seed-data` + `idp_common[synthesis]`. Its
-  `RUN` steps execute arm64 code. `image.json` declares it `qemuSafe` (it built under
+  `agent-source/image.json`. Installs `seed-data` + `idp_common[synthesis]`. It is
+  built in two stages from the same Debian Python base. A `builder` stage has the
+  compiler toolchain (`build-essential`) and installs every Python package into
+  `/usr/local`. The published stage copies that `/usr/local` and installs only
+  the Debian libraries the installed packages load, so the image has no `gcc`,
+  `binutils` or `make`. That list was taken from the built packages: `ldd` of
+  every ELF file under `site-packages`, plus the libraries WeasyPrint opens with
+  `ffi.dlopen`. Those are GLib, Pango, PangoFT2, HarfBuzz and fontconfig for
+  WeasyPrint; libGL, X11 and Xext for the non-headless `opencv-python` that
+  augraphy requires; `libgomp1` for numba; and `libstdc++6`. The DejaVu and
+  Liberation fonts are installed too. When a pin moves, compare the list with the
+  new packages' libraries again, because a missing library fails only when its
+  package is imported. Its `RUN` steps execute arm64 code. `image.json` declares it `qemuSafe` (it built under
   QEMU in December 2026), so the publish builds it natively on an arm64 host, under
   QEMU where that is registered, and otherwise in the remote arm64 builder (an AWS
   CodeBuild arm64 build in the publishing account; `docs/deployment.md`).
