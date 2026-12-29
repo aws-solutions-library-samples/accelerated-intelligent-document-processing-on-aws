@@ -15,7 +15,6 @@ import { UiError } from '../utils/graphql-error';
 import useExtensionTerraformConfiguration from '../use-extension-terraform-configuration';
 import useFeatureLaunchUrl from '../use-feature-launch-url';
 import useSampleDocuments from '../use-sample-documents';
-import useStartExtensionTerraformRun from '../use-start-extension-terraform-run';
 import useSubscribeFeature from '../use-subscribe-feature';
 import useUnsubscribeFeature from '../use-unsubscribe-feature';
 import usePlannedRun from '../../components/run-plan/use-planned-run';
@@ -25,7 +24,6 @@ vi.mock('../../api/client-shim', () => ({ generateClient: () => ({ graphql: (...
 
 const FR: Record<string, string> = {
   'common.apiError.noPayload': '{operation} n’a renvoyé aucune charge utile',
-  'common.apiError.noRun': 'Le serveur n’a renvoyé aucune exécution',
   'common.apiError.code.notLeaseHolder': 'Prise en charge détenue par une autre personne : {detail}',
   'documents.upload.samples.uploadFailed': 'Échec du téléversement du document exemple',
   'featurePage.noLaunchUrl': 'Le serveur n’a renvoyé aucune URL de lancement',
@@ -101,14 +99,6 @@ describe('the extension hooks keep the UiError they raise', () => {
     );
   });
 
-  it('useStartExtensionTerraformRun, when the server returns no run', async () => {
-    const hook = renderHook(() => useStartExtensionTerraformRun());
-    await act(async () => {
-      await hook.result.current.start('demo', 'install').catch(() => undefined);
-    });
-    expectRaised(hook.result.current.error, 'No run returned from the server', 'Le serveur n’a renvoyé aucune exécution');
-  });
-
   it('keeps a server error as the server sent it', async () => {
     graphql.mockRejectedValue({ errors: [{ message: 'Not Authorized to access getFeatureLaunchUrl' }] });
     const hook = renderHook(() => useFeatureLaunchUrl());
@@ -173,10 +163,10 @@ describe('usePlannedRun words a failed read in the UI language', () => {
   it('a UiError and a coded server line in French (Canada) under fr-CA', async () => {
     const load = vi
       .fn()
-      .mockRejectedValueOnce(new UiError({ id: 'common.apiError.noRun', defaultMessage: 'No run returned from the server' }));
+      .mockRejectedValueOnce(new UiError({ id: 'featurePage.noLaunchUrl', defaultMessage: 'No launch URL returned from the server' }));
     const hook = renderHook(() => usePlannedRun(load, true), { wrapper: inFrench });
     await waitFor(() => expect(hook.result.current.loading).toBe(false));
-    expect(hook.result.current.error).toBe('Le serveur n’a renvoyé aucune exécution');
+    expect(hook.result.current.error).toBe('Le serveur n’a renvoyé aucune URL de lancement');
 
     load.mockRejectedValueOnce({ errors: [{ message: 'NOT_LEASE_HOLDER: this item is assigned to someone else' }] });
     act(() => hook.result.current.retry());

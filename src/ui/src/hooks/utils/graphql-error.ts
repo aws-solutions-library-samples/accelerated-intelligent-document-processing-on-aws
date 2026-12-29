@@ -262,7 +262,6 @@ export const raisedErrorMessages = defineMessages<{
   noData: { readonly operation: string };
   noPayload: { readonly operation: string };
   noIdToken: { readonly client: string };
-  noRun: NoMessageValues;
 }>({
   noResult: {
     id: 'common.apiError.noResult',
@@ -293,12 +292,6 @@ export const raisedErrorMessages = defineMessages<{
     defaultMessage: '{client}: no Cognito id token available',
     description:
       'Error shown when a call could not be sent because the browser holds no sign-in token, as when the session has ended; signing in again fixes it. {client} is the name of the module that sends the call (restClient, streamClient); keep it as it is. Cognito is the Amazon sign-in service.',
-  },
-  noRun: {
-    id: 'common.apiError.noRun',
-    defaultMessage: 'No run returned from the server',
-    description:
-      'Error in the extension Terraform dialog when the server answered the start or the reading of a Terraform run (an install, update or uninstall of the extension) with no run and gave no reason.',
   },
 });
 

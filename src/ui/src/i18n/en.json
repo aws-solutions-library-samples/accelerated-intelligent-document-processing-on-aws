@@ -2619,10 +2619,6 @@
     "defaultMessage": "{operation} returned no result",
     "description": "Error shown when the server answered a call with no result and no error of its own, alone or after \"Failed to <action>:\". {operation} is the name of the API operation, such as listDocumentHistory; keep it as it is."
   },
-  "common.apiError.noRun": {
-    "defaultMessage": "No run returned from the server",
-    "description": "Error in the extension Terraform dialog when the server answered the start or the reading of a Terraform run (an install, update or uninstall of the extension) with no run and gave no reason."
-  },
   "common.apiError.pageTokenRefused": {
     "defaultMessage": "Could not {action}: your place in this list is no longer valid. Load the list again from the start.",
     "description": "Error shown when the server refused the token that continues a list (for example one issued before an upgrade, or more than an hour ago). {action} is an infinitive verb phrase from another message, such as \"load jobs\"."
@@ -21087,21 +21083,9 @@
     "defaultMessage": "Warning",
     "description": "Screen-reader label of the warning icon of a banner on an extension's page."
   },
-  "featurePage.terraform.actionLabel": {
-    "defaultMessage": "Action",
-    "description": "Label of the field that says whether the run installs, updates or uninstalls the extension."
-  },
-  "featurePage.terraform.actionName": {
-    "defaultMessage": "{action, select, install {Install} update {Update} other {Uninstall}}",
-    "description": "Value of the Action field in the extension Terraform dialog. {action} is install, update or uninstall."
-  },
   "featurePage.terraform.backendHeader": {
     "defaultMessage": "Terraform state",
     "description": "Header of the note that says where Terraform keeps the state of this extension. The note itself comes from the server."
-  },
-  "featurePage.terraform.cancel": {
-    "defaultMessage": "Cancel",
-    "description": "Button of the confirmation that goes back without starting a run."
   },
   "featurePage.terraform.cliDescription": {
     "defaultMessage": "The same action from a terminal, with idp-feature-cli, which writes these files and runs Terraform for you.",
@@ -21124,44 +21108,8 @@
     "description": "Header of the section that shows the Terraform commands to run."
   },
   "featurePage.terraform.configIntro": {
-    "defaultMessage": "{action, select, install {This host is deployed with Terraform, so {name} is installed as a Terraform module.} update {This host is deployed with Terraform, so {name} is updated as a Terraform module.} other {This host is deployed with Terraform, so {name} is uninstalled by destroying its Terraform module.}} Nothing on this tab changes your AWS account: apply the configuration below from your own Terraform pipeline.",
-    "description": "Introduction on the Terraform configuration tab of the extension Terraform dialog. {action} is install, update or uninstall; {name} is the extension display name."
-  },
-  "featurePage.terraform.configTab": {
-    "defaultMessage": "Terraform configuration",
-    "description": "Tab of the extension Terraform dialog that shows the Terraform files and commands to apply from your own pipeline."
-  },
-  "featurePage.terraform.confirmApply": {
-    "defaultMessage": "Starting the run applies changes to resources in this AWS account.",
-    "description": "Body of the confirmation before an install or update run starts."
-  },
-  "featurePage.terraform.confirmButton": {
-    "defaultMessage": "{action, select, install {Start the installation} update {Start the update} other {Uninstall}}",
-    "description": "Button of the confirmation that starts the run. {action} is install, update or uninstall."
-  },
-  "featurePage.terraform.confirmDestroy": {
-    "defaultMessage": "Starting the run destroys the resources of this extension in this AWS account, and anything stored in them may be lost. This cannot be undone.",
-    "description": "Body of the confirmation before an uninstall run starts."
-  },
-  "featurePage.terraform.confirmHeader": {
-    "defaultMessage": "{action, select, install {Install {name} in this account?} update {Update {name} in this account?} other {Uninstall {name} from this account?}}",
-    "description": "Header of the confirmation before a run starts. {action} is install, update or uninstall; {name} is the extension display name."
-  },
-  "featurePage.terraform.confirmTypeLabel": {
-    "defaultMessage": "To confirm, type the extension ID, {featureId}.",
-    "description": "Label of the field in which the admin types the extension ID to confirm an uninstall. {featureId} is the ID, such as my-extension."
-  },
-  "featurePage.terraform.confirmTypeMismatch": {
-    "defaultMessage": "The text does not match the extension ID.",
-    "description": "Error under the uninstall confirmation field when what was typed is not the extension ID."
-  },
-  "featurePage.terraform.conflictBody": {
-    "defaultMessage": "No new run was started, because another run for this extension has not finished. Its progress is shown below.",
-    "description": "Body shown when a run could not start because another run for the extension had not finished."
-  },
-  "featurePage.terraform.conflictHeader": {
-    "defaultMessage": "A run is already in progress",
-    "description": "Header shown when a run could not start because another run for the extension had not finished."
+    "defaultMessage": "{action, select, install {This host is deployed with Terraform, so {name} is installed as a Terraform module.} update {This host is deployed with Terraform, so {name} is updated as a Terraform module.} other {This host is deployed with Terraform, so {name} is uninstalled by destroying its Terraform module.}} Nothing in this dialog changes your AWS account: apply the configuration below from your own Terraform pipeline.",
+    "description": "Introduction at the top of the extension Terraform dialog. {action} is install, update or uninstall; {name} is the extension display name."
   },
   "featurePage.terraform.copied": {
     "defaultMessage": "Copied",
@@ -21207,18 +21155,6 @@
     "defaultMessage": "Download {file}",
     "description": "Accessible label of the Download button beside one Terraform file. {file} is the file name, such as main.tf."
   },
-  "featurePage.terraform.extensionLabel": {
-    "defaultMessage": "Extension",
-    "description": "Label of the field that names the extension the run acts on."
-  },
-  "featurePage.terraform.failedBody": {
-    "defaultMessage": "The log above gives the reason. You can also apply the configuration from your own pipeline.",
-    "description": "Body of the error shown when a run failed."
-  },
-  "featurePage.terraform.failedHeader": {
-    "defaultMessage": "The run failed",
-    "description": "Header of the error shown when a run failed."
-  },
   "featurePage.terraform.filesDescription": {
     "defaultMessage": "Save these files in a directory of their own: together they are the Terraform root configuration for this action.",
     "description": "Description under the Files header of the extension Terraform dialog."
@@ -21226,10 +21162,6 @@
   "featurePage.terraform.filesHeader": {
     "defaultMessage": "Files",
     "description": "Header of the section that shows each file of the Terraform root configuration."
-  },
-  "featurePage.terraform.finishedAt": {
-    "defaultMessage": "Finished",
-    "description": "Label of the date and time a run finished."
   },
   "featurePage.terraform.installButton": {
     "defaultMessage": "Install with Terraform",
@@ -21251,18 +21183,6 @@
     "defaultMessage": "Loading the Terraform configuration",
     "description": "Shown in the extension Terraform dialog while the Terraform configuration is being read from the server."
   },
-  "featurePage.terraform.logAriaLabel": {
-    "defaultMessage": "Run log",
-    "description": "Accessible label of the box that shows the output of a run."
-  },
-  "featurePage.terraform.logEmpty": {
-    "defaultMessage": "No log output yet.",
-    "description": "Shown in the run log box before the run has written anything."
-  },
-  "featurePage.terraform.logHeader": {
-    "defaultMessage": "Log",
-    "description": "Header of the box that shows the output of a run as it arrives."
-  },
   "featurePage.terraform.moduleSha256": {
     "defaultMessage": "Module SHA-256",
     "description": "Label of the SHA-256 checksum the Terraform module is checked against."
@@ -21279,69 +21199,9 @@
     "defaultMessage": "The server returned no files for this action. Use the commands and the command-line equivalent below.",
     "description": "Empty state of the Files section of the extension Terraform dialog."
   },
-  "featurePage.terraform.readError": {
-    "defaultMessage": "Could not read the progress of the run: {error}. Trying again.",
-    "description": "Warning shown when the progress of a run could not be read; reading carries on. {error} is the text the server sent, shown as it is."
-  },
-  "featurePage.terraform.readErrorHeader": {
-    "defaultMessage": "Progress not updated",
-    "description": "Header of the warning shown when the progress of a run could not be read."
-  },
   "featurePage.terraform.retry": {
     "defaultMessage": "Retry",
     "description": "Button of the error in the extension Terraform dialog: reads the Terraform configuration again."
-  },
-  "featurePage.terraform.runId": {
-    "defaultMessage": "Run ID",
-    "description": "Label of the identifier of a run."
-  },
-  "featurePage.terraform.runIntro": {
-    "defaultMessage": "{action, select, install {Install {name} from here: this host runs Terraform with the configuration on the other tab.} update {Update {name} from here: this host runs Terraform with the configuration on the other tab.} other {Uninstall {name} from here: this host runs Terraform with the configuration on the other tab.}}",
-    "description": "Introduction on the Run in this account tab, before a run starts. {action} is install, update or uninstall; {name} is the extension display name."
-  },
-  "featurePage.terraform.runTab": {
-    "defaultMessage": "Run in this account",
-    "description": "Tab of the extension Terraform dialog that starts the action in this AWS account and follows its progress."
-  },
-  "featurePage.terraform.runnerOff": {
-    "defaultMessage": "The extension Terraform runner is off on this host, so the configuration can only be applied from your own pipeline.",
-    "description": "Note on the Terraform configuration tab when the host cannot run Terraform itself."
-  },
-  "featurePage.terraform.runningNote": {
-    "defaultMessage": "Closing this window does not stop the run. Open it again to follow the run.",
-    "description": "Note under a run that has not finished."
-  },
-  "featurePage.terraform.startAnother": {
-    "defaultMessage": "Start another run",
-    "description": "Button shown after a run finished: goes back to the confirmation to start a new run."
-  },
-  "featurePage.terraform.startButton": {
-    "defaultMessage": "{action, select, install {Install in this account} update {Update in this account} other {Uninstall from this account}}",
-    "description": "Button that asks to start the action in this AWS account; a confirmation follows. {action} is install, update or uninstall."
-  },
-  "featurePage.terraform.startError": {
-    "defaultMessage": "Could not start the run",
-    "description": "Header of the error shown when the server refused to start a run. The server message follows."
-  },
-  "featurePage.terraform.startedAt": {
-    "defaultMessage": "Started",
-    "description": "Label of the date and time a run started."
-  },
-  "featurePage.terraform.startedBy": {
-    "defaultMessage": "Started by",
-    "description": "Label of the user who started a run."
-  },
-  "featurePage.terraform.status": {
-    "defaultMessage": "{status, select, PENDING {Pending} RUNNING {Running} SUCCEEDED {Succeeded} FAILED {Failed} other {{status}}}",
-    "description": "Status of a run of the extension Terraform runner. {status} is PENDING, RUNNING, SUCCEEDED or FAILED; any other value is shown as it is."
-  },
-  "featurePage.terraform.statusLabel": {
-    "defaultMessage": "Status",
-    "description": "Label of the status of a run."
-  },
-  "featurePage.terraform.succeeded": {
-    "defaultMessage": "{action, select, install {{name} is installed.} update {{name} is updated.} other {{name} is uninstalled.}} The list of extensions has been refreshed.",
-    "description": "Shown when a run succeeded. {action} is install, update or uninstall; {name} is the extension display name."
   },
   "featurePage.terraform.title": {
     "defaultMessage": "{action, select, install {Install {name} with Terraform} update {Update {name} with Terraform} other {Uninstall {name} with Terraform}}",

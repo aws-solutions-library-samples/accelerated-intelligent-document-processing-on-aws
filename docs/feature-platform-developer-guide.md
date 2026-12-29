@@ -175,8 +175,7 @@ groups. The Terraform module translated from the template carries the same setti
 Turning on an HTTP API stage's access log needs the CloudWatch Logs delivery
 permissions API Gateway documents (`logs:CreateLogDelivery`,
 `logs:PutResourcePolicy`, `logs:DescribeResourcePolicies` and the other delivery
-actions) for whoever installs the extension; a host's extension Terraform runner
-holds them.
+actions) for whoever installs the extension.
 
 **Host values** — the host publishes the values an extension needs, such as its
 User Pool, its bucket names and its encryption key, as String parameters in AWS
@@ -435,8 +434,8 @@ extension but `pii-anonymizer`, to the host's logging bucket, under
 `bridgeAccessLogBucketVariable`, default null). `idp-feature-cli deploy --terraform`
 reads `ContractRevision` and, from a host of revision 4 or later, the host value
 `LoggingBucketName`, with the same `ssm:GetParameter` it reads the contract version
-with, and passes it; a host's extension Terraform runner and the configuration its
-web UI shows pass the host's own bucket. **A host of an earlier revision (0.7.0, or a
+with, and passes it; the configuration a host's web UI shows passes the host's own
+bucket. **A host of an earlier revision (0.7.0, or a
 0.7.1 build before revision 4) publishes no logging bucket, so the extension still
 installs there, and its bridge bucket keeps no access log;** the command says so. A
 read that fails for any other reason stops the install, because an unreadable value
@@ -2410,7 +2409,7 @@ holding data (`--terraform-allow-replace-stateful` applies it). The state is
 `terraform.tfstate` in that directory, an object in a bucket you own with
 `--terraform-state s3://<bucket>/<key>` (and `--terraform-lock-table <table>` to
 lock it), or, with `--terraform-state runner`, where the host's extension Terraform
-runner keeps it (below); in every case it is apart from the host's. `--terraform-bin tofu` runs
+runner (removed in 0.7.1) kept it (below); in every case it is apart from the host's. `--terraform-bin tofu` runs
 OpenTofu. `--role-arn` is refused, because there is no CloudFormation service role
 to use: the deploying identity creates the extension's resources itself, so it
 needs what a CloudFormation service role would, plus `ssm:GetParameter` on
@@ -2431,37 +2430,41 @@ The wrapper template itself is not used, so its own parameters do not apply, and
 and keeps the previous value of each parameter it is not given, as `idp-cli deploy
 --terraform` does.
 
-**Sharing the runner's state (`--terraform-state runner`).** On a Terraform host with
-`EnableExtensionTerraformRunner=true`, the host publishes the runner's state bucket as
-`/idp/<host>/ExtensionTerraformStateBucketName`. With `--terraform-state runner` the
-command keeps the extension's state where the runner does:
-`s3://<that bucket>/extensions/<host>-feature-<id>/terraform.tfstate`, with S3-native
-locking and the host's `CustomerManagedEncryptionKeyArn` as `kms_key_id`, as the
-runner writes it. It tags every resource `idp:extension-runner=<host>`, as the runner
-does, because the runner's role changes only resources that carry that tag, and after
-an apply it writes the module it applied beside the state
-(`installed-module.zip`, with its sha256 and `FeatureBucket` as metadata), which the
-runner reads for its next update's plan guard and for an uninstall. The web UI's
-generated configuration and command use the same location, so the runner, a pipeline
-and this command can each update or uninstall what another installed:
+**Managing an extension in the runner's state (`--terraform-state runner`).** The
+extension Terraform runner, an ECS Fargate task that a host deployed with
+`EnableExtensionTerraformRunner=true` ran from its web UI, was removed in 0.7.1; the
+product no longer bundles a Terraform binary. Such a host keeps the runner's state
+bucket and publishes it as `/idp/<host>/ExtensionTerraformStateBucketName`, and
+`--terraform-state runner` is how an extension the runner installed is updated and
+uninstalled now. With it the command keeps the extension's state where the runner
+kept it: `s3://<that bucket>/extensions/<host>-feature-<id>/terraform.tfstate`, with
+S3-native locking and the host's `CustomerManagedEncryptionKeyArn` as `kms_key_id`.
+It tags every resource `idp:extension-runner=<host>`, as the runner did, so a plan
+does not remove the tag from what the runner created, and after an apply it writes
+the module it applied beside the state (`installed-module.zip`, with its sha256 and
+`FeatureBucket` as metadata), which its next update reads for the plan guard and its
+uninstall reads to destroy with. The web UI's generated configuration and command use
+the same location, so a pipeline and this command can each update or uninstall what
+the other, or the runner, installed. Prefer the command for an extension the runner
+installed: a plain `terraform apply` of the generated configuration does not update
+`installed-module.zip`.
 
 - A directory that holds a state of its own (a local `terraform.tfstate`, or a
-  `backend.tf` naming another location) has it moved to the runner's with `terraform
-  init -migrate-state -force-copy` on its next deploy, and a local file left behind is
-  renamed `terraform.tfstate.before-move`. This is how an extension installed from the
-  command line becomes one the runner manages. Only `--terraform-state runner` moves a
-  state, because only it first checks that the destination holds none: with
-  `--terraform-state s3://<bucket>/<key>` naming a location other than the directory's,
-  `terraform init` refuses the changed backend as Terraform itself does, and the state
-  stays where it is until you move it.
+  `backend.tf` naming another location) has it moved to the runner's location with
+  `terraform init -migrate-state -force-copy` on its next deploy, and a local file
+  left behind is renamed `terraform.tfstate.before-move`. Only `--terraform-state
+  runner` moves a state, because only it first checks that the destination holds
+  none: with `--terraform-state s3://<bucket>/<key>` naming a location other than the
+  directory's, `terraform init` refuses the changed backend as Terraform itself does,
+  and the state stays where it is until you move it.
 - A deploy is refused when both the directory and the runner's location hold a state,
   so neither is copied over the other.
-- The extension's roles get the permissions boundary the runner puts on every role it
-  creates, which the host publishes as `/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`
-  (the host's `PermissionsBoundaryArn`, or the boundary policy the host creates for the
-  runner when it has none). The deploy needs no `--permissions-boundary-arn` for that;
-  one that names a different ARN is refused, because it would replace the boundary on
-  roles the runner made and the runner's next run would put its own back. A host that
+- The extension's roles get the permissions boundary the runner put on every role it
+  created, which the host publishes as `/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`
+  (the host's `PermissionsBoundaryArn`, or, when it has none,
+  `ExtensionRoleBoundaryPolicy`, which the host keeps). The deploy needs no
+  `--permissions-boundary-arn` for that; one that names a different ARN is refused,
+  because it would replace the boundary on roles the runner made. A host that
   publishes the state bucket but not the boundary is refused too, rather than letting
   the plan remove the boundary from those roles.
 - A deploy from a new directory against a runner state updates it, with the recorded
@@ -2482,24 +2485,27 @@ and this command can each update or uninstall what another installed:
   no state in each of these decisions, and one that cannot be read as a Terraform
   state is refused rather than read as empty.
 
-The identity running it needs, beyond what the install needs: `ssm:GetParameter` on
+The identity running it needs, beyond what the install needs: Terraform or OpenTofu
+1.10 or later (for `use_lockfile`); `ssm:GetParameter` on
 `arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/ExtensionTerraformStateBucketName`,
 `.../parameter/idp/<host>/ExtensionTerraformPermissionsBoundaryArn` and
 `.../parameter/idp/<host>/CustomerManagedEncryptionKeyArn` (all inside the
 `parameter/idp/<host>/*` grant the install already needs); `s3:GetObject`, `s3:PutObject`,
 `s3:DeleteObject` and `s3:ListBucket` on the runner's bucket under
-`extensions/<host>-feature-<id>/` (the state, its lock file and the module record);
-`kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the host's key; and, for the
+`extensions/<host>-feature-<id>/` (the state, its `.tflock` lock file and the module
+record); `kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the host's key; and, for the
 check that an extension with no state is not already installed, `ssm:GetParameter` on
 `arn:<partition>:ssm:<region>:<account>:parameter/<host>/feature-platform/installed-features-table`
 (outside the `parameter/idp/<host>/*` grant) and `dynamodb:GetItem` on the table it names.
 When that check runs and either cannot be read, the deploy is refused rather than
 guessed.
-A host without the runner refuses `--terraform-state runner`, naming the parameter.
+A host that does not publish the state bucket (one deployed with
+`EnableExtensionTerraformRunner=false`) refuses `--terraform-state runner`, naming the
+parameter.
 
-The record lives in the root configuration directory, so the values are kept only
-by deploys from that directory. The host's web UI runner (`EnableExtensionTerraformRunner`)
-does not read it: an extension it updates gets only the parameters the UI passes.
+The parameter record, `idp-cli-parameters.json`, lives in the root configuration
+directory, so the values are kept only
+by deploys from that directory.
 
 **What translates.** Every extension in this repository translates: the
 `--extension` translation of each `feature-platform/*/` directory holding
@@ -2566,17 +2572,18 @@ those calls.
 - On a Terraform host the web UI does not use CloudFormation either. It shows the
   root configuration this command writes, with the module block pointing at the
   published zip and its sha256 (`?checksum=sha256:<hex>`) instead of a local copy,
-  for a pipeline of your own, and, with `EnableExtensionTerraformRunner=true`, it
-  can apply that module in the account with the extension Terraform runner (see
+  for a pipeline of your own, with the `terraform` commands and this command filled
+  in (see
   [Extensions on a Terraform host](feature-platform.md#extensions-on-a-terraform-host)).
-  Both are generated by `IDPClient.terraform.host_extension_configuration` and
-  `host_extension_apply` (`lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py`),
-  from the same renderer as `deploy --terraform`. The runner keeps its state in the
-  host's own bucket, so by default an extension the runner installed is updated and
-  uninstalled by the runner, and one installed with `deploy --terraform` by the
-  command, against its own state. With `--terraform-state runner` the command and
-  the runner share one state, so either can update or uninstall what the other
-  installed (see **Sharing the runner's state** under
+  It is generated by `IDPClient.terraform.host_extension_configuration`
+  (`lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py`), from the same renderer
+  as `deploy --terraform`. The SDK still has the methods the extension Terraform
+  runner applied a module with (`host_extension_apply`, `host_extension_destroy`,
+  `host_extension_refusal_command` and `host_extension_state_holds_resources`), but
+  nothing in the product calls them since the runner was removed in 0.7.1. On a host
+  that had the runner, the configuration and this command with `--terraform-state
+  runner` manage an extension in the state the runner kept (see **Managing an
+  extension in the runner's state** under
   [Terraform hosts](#terraform-hosts---terraform) above). `--terraform-use-lockfile` locks an S3
   `--terraform-state` with S3-native locking instead of a table.
 
