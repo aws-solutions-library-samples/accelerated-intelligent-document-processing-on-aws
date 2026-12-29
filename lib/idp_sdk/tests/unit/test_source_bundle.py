@@ -1082,3 +1082,35 @@ class TestSwitch:
         )
         args = seen["args"]
         assert args[args.index("--source-bundle") + 1] == "off"
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        (
+            "aws-lambda-java-serialization-1.1.5.jar",
+            ("aws-lambda-java-serialization", "1.1.5"),
+        ),
+        (
+            "runtime-interface-client-2.12.2-linux-aarch_64.jar",
+            ("runtime-interface-client", "2.12.2"),
+        ),
+        ("Log4jHotPatch.jar", None),
+        ("a-" * 5000 + "b.jar", None),
+    ],
+)
+def test_a_jar_name_is_split_into_artifact_and_version(name, expected):
+    assert upstreams.jar_name_coordinates(name) == expected
+
+
+def test_crates_are_read_from_embedded_registry_paths_in_linear_time():
+    data = (
+        b"x/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.10/src/lib.rs\0"
+        b"x/index.crates.io-1949cf8c6b5b557f/lambda_runtime-0.13.0/src/lib.rs\0"
+        + b"index.crates.io-1949cf8c6b5b557f/"
+        + b"a-" * 100000
+    )
+    assert binaries.rust_registry_paths(data) == [
+        {"name": "hyper-util", "version": "0.1.10"},
+        {"name": "lambda_runtime", "version": "0.13.0"},
+    ]

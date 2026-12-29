@@ -134,7 +134,7 @@ def rust_crates(section: bytes) -> List[Dict[str, str]]:
 
 #: A crate's source path as rustc embeds it (panic locations, debug strings).
 REGISTRY_PATH = re.compile(
-    rb"index\.crates\.io-[0-9a-f]{16}/([A-Za-z0-9_\-]+?)-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.\-]+)?(?:\+[0-9A-Za-z.\-]+)?)/"
+    rb"index\.crates\.io-[0-9a-f]{16}/([A-Za-z0-9_.+\-]{1,200})/"
 )
 
 
@@ -145,9 +145,15 @@ def rust_registry_paths(data: bytes) -> List[Dict[str, str]]:
     every crate whose code can panic is named with its exact version. A crate that
     embeds no path is not found this way.
     """
-    found = {
-        (m.group(1).decode(), m.group(2).decode()) for m in REGISTRY_PATH.finditer(data)
-    }
+    found = set()
+    for match in REGISTRY_PATH.finditer(data):
+        parts = match.group(1).decode("ascii", "replace").split("-")
+        # <name>-<version>: the version starts at the first part after the name
+        # that begins with a digit; split rather than matched, so it stays linear.
+        for i, part in enumerate(parts[1:], start=1):
+            if part[:1].isdigit():
+                found.add(("-".join(parts[:i]), "-".join(parts[i:])))
+                break
     return [{"name": n, "version": v} for n, v in sorted(found)]
 
 

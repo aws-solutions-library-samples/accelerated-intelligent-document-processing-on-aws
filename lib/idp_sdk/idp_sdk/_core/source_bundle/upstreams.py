@@ -273,16 +273,31 @@ def maven_licence(
     return None
 
 
+def jar_name_coordinates(file_name: str) -> Optional[Tuple[str, str]]:
+    """``(artifact, version)`` of ``<artifact>-<version>[-<classifier>].jar``.
+
+    The version is the first ``-``-separated part that starts with a digit; split
+    rather than matched, so no file name can make it slow.
+    """
+    if not file_name.endswith(".jar"):
+        return None
+    parts = file_name[: -len(".jar")].split("-")
+    for i, part in enumerate(parts[1:], start=1):
+        if part[:1].isdigit():
+            return "-".join(parts[:i]), part
+    return None
+
+
 def maven_lookup(comp: Component, fetcher: Fetcher) -> Tuple[str, str, str]:
     """The coordinate of a metadata-less jar ``<artifact>-<version>.jar`` on Maven Central."""
     file_name = comp.name.split(":", 1)[1]
-    match = re.fullmatch(
-        r"(?P<a>.+?)-(?P<v>\d[\w.\-]*?)(?:-[a-z]+(?:[_-][\w]+)*)?\.jar", file_name
-    )
-    if not match:
+    artifact_version = jar_name_coordinates(file_name)
+    if artifact_version is None:
         raise SourceBundleError(
             f"{comp.label()} at {', '.join(comp.found_at)}: the jar has no Maven metadata and its name gives no version"
         )
+    artifact, version = artifact_version
+    match = {"a": artifact, "v": version}
     query = urllib.parse.urlencode(
         {"q": f'a:"{match["a"]}" AND v:"{match["v"]}"', "rows": 5, "wt": "json"}
     )

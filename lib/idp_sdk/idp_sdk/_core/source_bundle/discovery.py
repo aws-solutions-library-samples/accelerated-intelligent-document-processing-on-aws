@@ -49,7 +49,7 @@ from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
 from .errors import SourceBundleError
 
 #: Raised whenever a rule changes, so cached layer findings are read again.
-RULES_VERSION = 7
+RULES_VERSION = 8
 
 #: A copyleft, weak-copyleft or exception licence in a declared licence string.
 COPYLEFT = re.compile(
