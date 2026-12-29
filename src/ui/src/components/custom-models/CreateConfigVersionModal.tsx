@@ -1,13 +1,16 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useEffect, useCallback } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
+import { createIntl, defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { Modal, Box, SpaceBetween, Button, FormField, Input, Select, Checkbox, Alert } from '@cloudscape-design/components';
 import { activeProfileLabel } from '../../hooks/use-configuration-versions';
 import { describeServerText } from '../../hooks/utils/graphql-error';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { setClassificationModel } from '../../utils/classification-config';
+
+// Words the default description this dialog saves, which stays English.
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const messages = defineMessages<{
   fetchProfilesFailed: NoMessageValues;
@@ -193,7 +196,7 @@ const messages = defineMessages<{
     id: 'customModels.createConfigVersion.defaultDescription',
     defaultMessage: 'Created from {source} with custom model deployment from job "{jobName}"',
     description:
-      "Description saved with the new configuration profile when the Description field is left empty; the profile lists show it later. {source} is the source profile's name, for example default; {jobName} is the fine-tuning job's name, for example invoice-extraction-v1.",
+      "Description saved with the new configuration profile when the Description field is left empty; it is saved in English, whatever the UI language, and the profile lists show it later as saved. {source} is the source profile's name, for example default; {jobName} is the fine-tuning job's name, for example invoice-extraction-v1.",
   },
   applyLabel: {
     id: 'customModels.createConfigVersion.applyLabel',
@@ -488,8 +491,9 @@ const CreateConfigVersionModal = ({
         variables: {
           versionName: newVersionName,
           customConfig: JSON.stringify(configWithFlag),
-          // Saved text a French user reads later in the profile lists: in the UI language at Create.
-          description: description || formatMessage(messages.defaultDescription, { source: selectedSourceOption!.value, jobName }),
+          // Saved with the profile and read by every user in the profile lists, so in English whatever the UI language.
+          description:
+            description || englishIntl.formatMessage(messages.defaultDescription, { source: selectedSourceOption!.value, jobName }),
         },
       })) as {
         data: {

@@ -1318,6 +1318,11 @@ once more.
 - a setting the configuration editor does not know, such as one an extension adds: it shows its
   English in every language (the editor's own settings, help text and options are translated in
   French (Canada) and Korean);
+- in Korean, the text that is not yet in the Korean catalog on the Test Studio screens, the
+  schema editors, the Discovery page, the configuration screens and the administration screens
+  (Capacity Planning, Custom Models, Prefix Mappings, Model Limits, Pricing and User Management),
+  and the instructions and announcements a screen reader reads on the **Edit Page Grouping**
+  board: these are translated in French (Canada) and only partly in Korean;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;

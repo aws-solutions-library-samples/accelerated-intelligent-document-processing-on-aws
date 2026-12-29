@@ -40,10 +40,13 @@ import useUserRole from '../../hooks/use-user-role';
 import { formatConfigVersionLink } from '../test-studio/utils/configVersionUtils';
 import type { ConfigVersion } from '../test-studio/utils/configVersionUtils';
 import { useFormatters } from '../../i18n/format';
-import { FormattedMessage, defineMessages, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
+import { FormattedMessage, createIntl, defineMessages, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
 import { formatSaid, say, saidOfError, type Said } from './localizedText';
 import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import { PIPELINE_STEP_KEYS, pipelineStepLabel } from './pipelineSteps';
+
+// Words the defaults this file stores, which stay English.
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const client = generateClient();
 
@@ -360,7 +363,7 @@ const messages = defineMessages<{
     id: 'discovery.job.revisionDescription',
     defaultMessage: "Discovery suggestion: several records per section on ''{className}''",
     description:
-      "The description of the configuration revision that 'Enable several records per section' saves. It is stored with the revision and shown later as stored, in the language it was written in. {className} is a document class name, as stored, between quotation marks.",
+      "The description of the configuration revision that 'Enable several records per section' saves. It is stored with the revision in English, whatever the UI language, and shown later as stored. {className} is a document class name, as stored, between quotation marks.",
   },
   optimizationResult: {
     id: 'discovery.job.optimizationResult',
@@ -644,8 +647,8 @@ const DiscoveryJobDetails = (): React.JSX.Element => {
         variables: {
           versionName: job.version,
           customConfig: JSON.stringify({ classes: next }),
-          // Stored with the revision, in the language of the user who makes the change.
-          description: intl.formatMessage(messages.revisionDescription, { className: multiInstanceHint.class_name }),
+          // Stored with the revision and read by every user, so in English whatever the UI language.
+          description: englishIntl.formatMessage(messages.revisionDescription, { className: multiInstanceHint.class_name }),
         },
       });
       const out = (upd as any)?.data?.updateConfiguration;
