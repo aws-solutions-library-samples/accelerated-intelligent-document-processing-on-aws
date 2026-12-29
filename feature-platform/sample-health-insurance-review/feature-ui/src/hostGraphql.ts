@@ -1,6 +1,49 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { WordedError, defineMessages, type NoMessageValues } from './i18n.generated';
+
+const messages = defineMessages<{
+  noHostClient: NoMessageValues;
+  emptyResponse: NoMessageValues;
+  s3UploadFailed: { readonly status: string | number };
+  notJson: { readonly label: string | number };
+  notObject: { readonly label: string | number };
+  couldNotRead: { readonly versionName: string | number };
+}>({
+  noHostClient: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.noHostClient',
+    defaultMessage: 'Host API client not available (window.IdpFeatureHost.generateClient). The host UI may be older than the version that exposes it.',
+    description: 'Error on the Rules Discovery tab when the web UI does not offer the client the page needs to call the host. window.IdpFeatureHost.generateClient is the name of a function: keep it as written. The host UI is the web UI.',
+  },
+  emptyResponse: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.emptyResponse',
+    defaultMessage: 'Empty GraphQL response',
+    description: 'Error on the Rules Discovery tab when the host answered with no data. GraphQL is the name of a query language: keep GraphQL.',
+  },
+  s3UploadFailed: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.s3UploadFailed',
+    defaultMessage: 'S3 upload failed: HTTP {status}',
+    description: 'Error on the Rules Discovery tab when the storage service refused the upload. S3 is the name of an Amazon storage service: keep S3. HTTP is a protocol name: keep HTTP. {status} is the HTTP status code, such as 403.',
+  },
+  notJson: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.notJson',
+    defaultMessage: '{label} is not valid JSON',
+    description: 'Error on the Rules Discovery tab when a part of a configuration version cannot be read. {label} names the configuration version and the part, such as sample-health-insurance-review: Custom: keep it as it is. JSON is a data format: keep JSON.',
+  },
+  notObject: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.notObject',
+    defaultMessage: '{label} is not a configuration object',
+    description: 'Error on the Rules Discovery tab when a part of a configuration version is not a set of settings. {label} names the configuration version and the part, such as sample-health-insurance-review: Custom: keep it as it is.',
+  },
+  couldNotRead: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.couldNotRead',
+    defaultMessage: 'Could not read {versionName}',
+    description: 'Error on the Rules Discovery tab when the host could not return a configuration version. {versionName} is the name of the configuration version, such as sample-health-insurance-review: keep it as it is.',
+  },
+});
+
+
 /**
  * Calls the HOST's API directly from the feature UI through the host's
  * REST-backed, GraphQL-shaped client (`window.IdpFeatureHost.generateClient`).
@@ -53,10 +96,7 @@ function getClient(): GraphqlClient {
   if (!_client) {
     const host = (window as unknown as FeatureHostWindow).IdpFeatureHost;
     if (!host?.generateClient) {
-      throw new Error(
-        'Host API client not available (window.IdpFeatureHost.generateClient). ' +
-          'The host UI may be older than the version that exposes it.',
-      );
+      throw new WordedError(messages.noHostClient);
     }
     _client = host.generateClient();
   }
@@ -172,7 +212,7 @@ function unwrap<T>(result: unknown): T {
   if (r.errors?.length) {
     throw new Error(r.errors.map((e) => e.message).join('; '));
   }
-  if (!r.data) throw new Error('Empty GraphQL response');
+  if (!r.data) throw new WordedError(messages.emptyResponse);
   return r.data;
 }
 
@@ -214,7 +254,7 @@ export async function uploadToS3(
     body: formData,
   });
   if (!resp.ok) {
-    throw new Error(`S3 upload failed: HTTP ${resp.status}`);
+    throw new WordedError(messages.s3UploadFailed, { status: resp.status });
   }
 }
 
@@ -253,11 +293,11 @@ function parseConfigValue(value: unknown, label: string): Record<string, unknown
     try {
       parsed = JSON.parse(value) as unknown;
     } catch {
-      throw new Error(`${label} is not valid JSON`);
+      throw new WordedError(messages.notJson, { label });
     }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${label} is not a configuration object`);
+    throw new WordedError(messages.notObject, { label });
   }
   return parsed as Record<string, unknown>;
 }
@@ -284,7 +324,8 @@ export async function getPolicyClasses(versionName: string): Promise<PolicyClass
   }>(result);
   const r = data.getConfigVersion;
   if (!r?.success) {
-    throw new Error(r?.error?.message || `Could not read ${versionName}`);
+    if (r?.error?.message) throw new Error(r.error.message);
+    throw new WordedError(messages.couldNotRead, { versionName });
   }
   const custom = parseConfigValue(r.Custom, `${versionName}: Custom`);
   const config = Array.isArray(custom.policy_classes)

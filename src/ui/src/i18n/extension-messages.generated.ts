@@ -786,3 +786,553 @@ export const docsByStatusAppMessages = defineMessages({
       "Name of a slice of the pie chart on the sample extension's page: documents waiting for a human review. The English is the status code (HITL: human in the loop); write it as the web UI writes document statuses, in capitals.",
   },
 });
+
+/** feature-platform/sample-health-insurance-review/feature-ui/src/App.tsx */
+export const sampleHealthInsuranceReviewAppMessages = defineMessages({
+  title: {
+    id: 'extensions.sampleHealthInsuranceReview.page.title',
+    defaultMessage: 'Sample: Health Insurance Review',
+    description: 'Title of the page of the sample health insurance review extension.',
+  },
+  description: {
+    id: 'extensions.sampleHealthInsuranceReview.page.description',
+    defaultMessage: 'Sample use-case add-on · v{version} — health insurance claims review on the IDP rule-validation pipeline',
+    description:
+      "Line under the title of the sample health insurance review extension's page. {version} is the installed version of the extension, such as 0.2.15. A use-case add-on is an extension. IDP is the name of the product (Intelligent Document Processing): keep IDP. The rule-validation pipeline is the part of the product that checks documents against rules.",
+  },
+  readOnlyHeader: {
+    id: 'extensions.sampleHealthInsuranceReview.page.readOnlyHeader',
+    defaultMessage: 'Read-only',
+    description:
+      "Heading of a notice at the top of the sample health insurance review extension's page, shown when the extension's subscription is not active.",
+  },
+  readOnlyBody: {
+    id: 'extensions.sampleHealthInsuranceReview.page.readOnlyBody',
+    defaultMessage: "This feature's subscription is not active. Views are shown but data is not loaded.",
+    description:
+      "Text of the notice headed Read-only, at the top of the sample health insurance review extension's page. A feature is an extension. The views are the tabs of the page.",
+  },
+  tabClaims: {
+    id: 'extensions.sampleHealthInsuranceReview.tabs.claims',
+    defaultMessage: 'Claims Dashboard',
+    description:
+      "Label of the first tab of the sample health insurance review extension's page: a table of the health insurance claims that were processed.",
+  },
+  tabDiscovery: {
+    id: 'extensions.sampleHealthInsuranceReview.tabs.discovery',
+    defaultMessage: 'Rules Discovery',
+    description:
+      "Label of the second tab of the sample health insurance review extension's page, shown to administrators and authors only: it extracts validation rules from a policy document. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.",
+  },
+});
+
+/** feature-platform/sample-health-insurance-review/feature-ui/src/ClaimDetail.tsx */
+export const sampleHealthInsuranceReviewClaimDetailMessages = defineMessages({
+  backToClaims: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.back',
+    defaultMessage: 'Back to claims',
+    description: 'Button at the top of the page of one claim that goes back to the table of claims.',
+  },
+  claimStatus: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.claimStatus',
+    defaultMessage: 'Claim status',
+    description: 'Label, on the page of one claim, of the status of the claim (such as Clean claim).',
+  },
+  policySection: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.policySection',
+    defaultMessage: '{policyType} ({passCount}/{totalRules} pass)',
+    description:
+      'Heading of a section of the page of one claim, for one type of policy. {policyType} is the name of the policy type as the document set defines it: keep it as it is. {passCount} is the number of its rules that passed and {totalRules} the number of its rules, such as 3/4.',
+  },
+  columnRule: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.rule',
+    defaultMessage: 'Rule',
+    description: 'Column header of the table of rules on the page of one claim: the name of the validation rule.',
+  },
+  columnRecommendation: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.recommendation',
+    defaultMessage: 'Recommendation',
+    description:
+      'Column header of the table of rules on the page of one claim: the result of the rule (Pass, Fail or Information Not Found).',
+  },
+  columnPages: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.pages',
+    defaultMessage: 'Supporting pages',
+    description: 'Column header of the table of rules on the page of one claim: the pages of the document that support the result.',
+  },
+  columnReasoning: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.reasoning',
+    defaultMessage: 'Reasoning',
+    description: 'Column header of the table of rules on the page of one claim: the explanation of the result.',
+  },
+  noRuleResults: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.noRuleResults',
+    defaultMessage: 'No rule results',
+    description: 'Text of the empty table of rules, on the page of one claim, when a policy type has no rule result.',
+  },
+  fullSummary: {
+    id: 'extensions.sampleHealthInsuranceReview.detail.fullSummary',
+    defaultMessage: 'Full markdown summary',
+    description:
+      'Title of an expandable section, on the page of one claim, that shows the whole rule-validation summary written in markdown.',
+  },
+});
+
+/** feature-platform/sample-health-insurance-review/feature-ui/src/ClaimsDashboardView.tsx */
+export const sampleHealthInsuranceReviewClaimsDashboardViewMessages = defineMessages({
+  statusAll: {
+    id: 'extensions.sampleHealthInsuranceReview.status.all',
+    defaultMessage: 'All statuses',
+    description: 'Option of the status filter list above the table of claims: show the claims whatever their status.',
+  },
+  windowAllTime: {
+    id: 'extensions.sampleHealthInsuranceReview.window.allTime',
+    defaultMessage: 'All time',
+    description: 'Option of the period filter list above the table of claims: claims of any date.',
+  },
+  windowLast24Hours: {
+    id: 'extensions.sampleHealthInsuranceReview.window.last24Hours',
+    defaultMessage: 'Last 24 hours',
+    description: 'Option of the period filter list above the table of claims: claims updated in the last 24 hours.',
+  },
+  windowLast7Days: {
+    id: 'extensions.sampleHealthInsuranceReview.window.last7Days',
+    defaultMessage: 'Last 7 days',
+    description: 'Option of the period filter list above the table of claims: claims updated in the last 7 days.',
+  },
+  windowLast28Days: {
+    id: 'extensions.sampleHealthInsuranceReview.window.last28Days',
+    defaultMessage: 'Last 28 days',
+    description: 'Option of the period filter list above the table of claims: claims updated in the last 28 days.',
+  },
+  counterSelected: {
+    id: 'extensions.sampleHealthInsuranceReview.table.counterSelected',
+    defaultMessage: '({selected}/{total})',
+    description:
+      'Counter next to the title of the table of claims when some claims are selected: {selected} is the number of selected claims and {total} the number of claims, such as (2/40). Keep the parentheses and the slash.',
+  },
+  emptyTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.table.emptyTitle',
+    defaultMessage: 'No claims processed yet',
+    description: 'Title of the empty state of the table of claims, shown when the dashboard holds no claim.',
+  },
+  emptyBody: {
+    id: 'extensions.sampleHealthInsuranceReview.table.emptyBody',
+    defaultMessage:
+      'Activate the <code>{profile}</code> configuration profile, then upload a prior authorization packet of your own to the input bucket. Give the file a name that the policy classes of the profile match, for example <code>{fileName}</code>. After rule validation runs, the postRuleValidation hook records the claim here.',
+    description:
+      'Explanation in the empty state of the table of claims. {profile} is the name of a configuration profile and {fileName} an example file name: both are shown as code and must not be translated or changed. postRuleValidation is the name of a hook: keep it as written. The tags <code> and </code> wrap the code text: keep them around the arguments. A configuration profile is a named version of the settings in the web UI. The input bucket is the storage location where documents are uploaded.',
+  },
+  noMatches: {
+    id: 'extensions.sampleHealthInsuranceReview.table.noMatches',
+    defaultMessage: 'No matches',
+    description: 'Title of the state of the table of claims when the text typed in the filter box matches no claim.',
+  },
+  clearFilter: {
+    id: 'extensions.sampleHealthInsuranceReview.table.clearFilter',
+    defaultMessage: 'Clear filter',
+    description: 'Button in the no-matches state of the table of claims that clears the text in the filter box.',
+  },
+  selectionGroupLabel: {
+    id: 'extensions.sampleHealthInsuranceReview.table.selectionGroupLabel',
+    defaultMessage: 'Claims selection',
+    description: 'Accessible label (read by a screen reader) of the group of selection checkboxes of the table of claims.',
+  },
+  selectedClaims: {
+    id: 'extensions.sampleHealthInsuranceReview.table.selectedClaims',
+    defaultMessage: '{count, plural, one {# claim selected} other {# claims selected}}',
+    description:
+      'Accessible label (read by a screen reader) of the checkbox that selects all the claims of the table: {count} is the number of claims selected, such as 3.',
+  },
+  selectClaim: {
+    id: 'extensions.sampleHealthInsuranceReview.table.selectClaim',
+    defaultMessage: 'Select {documentId}',
+    description:
+      'Accessible label (read by a screen reader) of the checkbox of one claim of the table. {documentId} is the name of the claim document, such as prior_auth_packet.pdf: keep it as it is.',
+  },
+  filterAriaLabel: {
+    id: 'extensions.sampleHealthInsuranceReview.table.filterAriaLabel',
+    defaultMessage: 'Filter claims',
+    description: 'Accessible label (read by a screen reader) of the filter box above the table of claims.',
+  },
+  filterPlaceholder: {
+    id: 'extensions.sampleHealthInsuranceReview.table.filterPlaceholder',
+    defaultMessage: 'Find claims',
+    description: 'Placeholder text of the filter box above the table of claims.',
+  },
+  matches: {
+    id: 'extensions.sampleHealthInsuranceReview.table.matches',
+    defaultMessage: '{count, plural, one {# match} other {# matches}}',
+    description:
+      'Text next to the filter box above the table of claims, shown while a filter is typed: {count} is the number of claims that match, such as 3.',
+  },
+  tableHeader: {
+    id: 'extensions.sampleHealthInsuranceReview.table.header',
+    defaultMessage: 'Processed claims',
+    description: 'Title of the table of claims on the Claims Dashboard tab.',
+  },
+  tableLoading: {
+    id: 'extensions.sampleHealthInsuranceReview.table.loading',
+    defaultMessage: 'Loading claims…',
+    description: 'Text shown in the table of claims while the claims are loading.',
+  },
+  refresh: {
+    id: 'extensions.sampleHealthInsuranceReview.table.refresh',
+    defaultMessage: 'Refresh',
+    description: 'Button above the table of claims that loads the claims again.',
+  },
+  delete: {
+    id: 'extensions.sampleHealthInsuranceReview.table.delete',
+    defaultMessage: 'Delete',
+    description:
+      'Button above the table of claims that deletes the selected claims (it opens a confirmation), and the button that confirms in that dialog.',
+  },
+  prefsTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.title',
+    defaultMessage: 'Preferences',
+    description: 'Title of the preferences dialog of the table of claims, and of the button that opens it.',
+  },
+  prefsConfirm: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.confirm',
+    defaultMessage: 'Confirm',
+    description: 'Button of the preferences dialog of the table of claims that saves the choices.',
+  },
+  cancel: {
+    id: 'extensions.sampleHealthInsuranceReview.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes the preferences dialog or the delete-claims dialog without making a change.',
+  },
+  prefsPageSize: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.pageSize',
+    defaultMessage: 'Page size',
+    description:
+      'Title of the group of options, in the preferences dialog of the table of claims, that sets how many claims are shown on a page.',
+  },
+  prefsPageSizeOption: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.pageSizeOption',
+    defaultMessage: '{count, plural, one {# claim} other {# claims}}',
+    description:
+      'Option of the page size choice in the preferences dialog of the table of claims: {count} is the number of claims on a page, such as 25.',
+  },
+  prefsWrapLines: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.wrapLines',
+    defaultMessage: 'Wrap lines',
+    description: 'Label of a toggle in the preferences dialog of the table of claims.',
+  },
+  prefsWrapLinesDescription: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.wrapLinesDescription',
+    defaultMessage: 'Wrap long cell text onto multiple lines',
+    description: 'Description of the Wrap lines toggle in the preferences dialog of the table of claims.',
+  },
+  prefsVisibleColumns: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.visibleColumns',
+    defaultMessage: 'Select visible columns',
+    description: 'Title of the list of columns to show, in the preferences dialog of the table of claims.',
+  },
+  prefsClaimProperties: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.claimProperties',
+    defaultMessage: 'Claim properties',
+    description: 'Title of the group of columns in the list of visible columns of the preferences dialog of the table of claims.',
+  },
+  deleteHeader: {
+    id: 'extensions.sampleHealthInsuranceReview.delete.header',
+    defaultMessage: 'Delete claims',
+    description: 'Title of the dialog that asks the user to confirm the deletion of the selected claims.',
+  },
+  deleteQuestion: {
+    id: 'extensions.sampleHealthInsuranceReview.delete.question',
+    defaultMessage: 'Delete <b>{count, plural, one {# claim} other {# claims}}</b> from the dashboard?',
+    description:
+      'Question at the top of the delete-claims dialog. {count} is the number of selected claims, such as 3. The tags <b> and </b> make the count and the noun bold: keep them around them.',
+  },
+  deleteNote: {
+    id: 'extensions.sampleHealthInsuranceReview.delete.note',
+    defaultMessage:
+      'This removes only the claim record from this dashboard — the document and its rule-validation outputs are untouched, and reprocessing the document recreates the claim. Requires the Admin or Author role.',
+    description:
+      'Note in the delete-claims dialog. Admin and Author are the names of user roles: use the names the web UI shows for them. The rule-validation outputs are the results of the rule validation on the document.',
+  },
+  deleteFailed: {
+    id: 'extensions.sampleHealthInsuranceReview.delete.failed',
+    defaultMessage: 'Failed to delete: {failures}',
+    description:
+      'Error shown above the table of claims when some claims could not be deleted. {failures} is the list of the claims that failed, each as a document name, a colon and the reason, separated by semicolons: keep it as it is.',
+  },
+});
+
+/** feature-platform/sample-health-insurance-review/feature-ui/src/RulesDiscoveryView.tsx */
+export const sampleHealthInsuranceReviewRulesDiscoveryViewMessages = defineMessages({
+  discoveryIntro: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.intro',
+    defaultMessage:
+      'Upload a payer policy document of your own. The host runs Rules Discovery and writes the extracted validation rules into config version "{configVersion}".',
+    description:
+      'Line under the title of the upload section of the Rules Discovery tab. {configVersion} is the name of a configuration version, such as sample-health-insurance-review: keep it as it is. The host is the web UI and the system behind it. A payer is the company that pays health insurance claims. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.',
+  },
+  discoveryTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.title',
+    defaultMessage: 'Discover rules from a policy document',
+    description: 'Title of the upload section of the Rules Discovery tab.',
+  },
+  uploadButton: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.uploadButton',
+    defaultMessage: 'Choose policy PDF',
+    description: 'Button of the file upload control of the Rules Discovery tab that opens the file picker. PDF is a file format.',
+  },
+  dropzone: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.dropzone',
+    defaultMessage: 'Drop a policy PDF here',
+    description: 'Text of the area of the Rules Discovery tab where the user can drop a file. PDF is a file format.',
+  },
+  removeFile: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.removeFile',
+    defaultMessage: 'Remove file {position}',
+    description:
+      'Accessible label (read by a screen reader) of the button that removes a file from the file upload control of the Rules Discovery tab. {position} is the position of the file, starting at 1.',
+  },
+  showFewer: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.showFewer',
+    defaultMessage: 'Show fewer',
+    description: 'Button of the file upload control of the Rules Discovery tab that shows fewer of the chosen files.',
+  },
+  showMore: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.showMore',
+    defaultMessage: 'Show more',
+    description: 'Button of the file upload control of the Rules Discovery tab that shows more of the chosen files.',
+  },
+  errorIcon: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.errorIcon',
+    defaultMessage: 'Error',
+    description: 'Accessible label (read by a screen reader) of the error icon of the file upload control of the Rules Discovery tab.',
+  },
+  uploadConstraint: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.uploadConstraint',
+    defaultMessage: "A single PDF policy document, such as a payer's coding policy manual.",
+    description:
+      'Hint under the file upload control of the Rules Discovery tab. PDF is a file format. A payer is the company that pays health insurance claims.',
+  },
+  startDiscovery: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.start',
+    defaultMessage: 'Start rules discovery',
+    description: 'Button of the Rules Discovery tab that uploads the chosen document and starts the discovery of rules.',
+  },
+  phaseRequesting: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.phaseRequesting',
+    defaultMessage: 'Requesting upload…',
+    description:
+      'Progress text next to the Start rules discovery button, while the page asks the host for permission to upload the document.',
+  },
+  phaseUploading: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.phaseUploading',
+    defaultMessage: 'Uploading document to S3…',
+    description:
+      'Progress text next to the Start rules discovery button, while the document is uploaded. S3 is the name of an Amazon storage service: keep S3.',
+  },
+  phaseStarted: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.phaseStarted',
+    defaultMessage: 'Discovery job started. Refreshing…',
+    description:
+      'Progress text next to the Start rules discovery button, after the upload: the discovery job started and the list of jobs is loading again.',
+  },
+  noBucket: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.noBucket',
+    defaultMessage: 'No Discovery bucket available from the host.',
+    description:
+      'Error on the Rules Discovery tab when the host did not give the name of the storage bucket for discovery uploads. A bucket is a storage location. The host is the web UI and the system behind it.',
+  },
+  roleRequired: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.roleRequired',
+    defaultMessage:
+      'Rules Discovery requires the Admin or Author role. Ask an administrator to run discovery, or switch to an Admin/Author account.',
+    description:
+      'Error on the Rules Discovery tab when the host refused the upload because of the user role. Admin and Author are the names of user roles: use the names the web UI shows for them. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.',
+  },
+  jobsTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.jobsTitle',
+    defaultMessage: 'Rules discovery jobs',
+    description: 'Title of the table of discovery jobs on the Rules Discovery tab.',
+  },
+  jobsEmpty: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.jobsEmpty',
+    defaultMessage: 'No discovery jobs yet',
+    description: 'Text of the empty table of discovery jobs on the Rules Discovery tab.',
+  },
+  rulesTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.rulesTitle',
+    defaultMessage: 'Discovered rules',
+    description: 'Title of the section of the Rules Discovery tab that lists the validation rules defined in the configuration version.',
+  },
+  rulesReload: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.rulesReload',
+    defaultMessage: 'Reload',
+    description: 'Button of the Discovered rules section that reads the rules again.',
+  },
+  rulesDescription: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.rulesDescription',
+    defaultMessage: 'Validation rules currently defined in config version "{configVersion}".',
+    description:
+      'Line under the title of the Discovered rules section. {configVersion} is the name of a configuration version, such as sample-health-insurance-review: keep it as it is.',
+  },
+  rulesEmpty: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.rulesEmpty',
+    defaultMessage:
+      'No policy classes in this config version yet. Run discovery above, or activate a config version that already defines <code>{field}</code>.',
+    description:
+      'Text of the Discovered rules section when the configuration version defines no policy class. {field} is the name of a configuration field, shown as code: keep it as it is, and keep the tags <code> and </code> around it. Above means the upload section above on the same tab.',
+  },
+  policyRules: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.policyRules',
+    defaultMessage: '{policyType} ({count, plural, one {# rule} other {# rules}})',
+    description:
+      'Heading of a policy class in the Discovered rules section. {policyType} is the name of the policy type: keep it as it is. {count} is the number of rules of the policy class, such as 5.',
+  },
+  unsupportedUpload: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.unsupportedUpload',
+    defaultMessage: 'Host returned an unsupported upload method (expected POST).',
+    description:
+      'Error on the Rules Discovery tab when the host asked for a kind of upload the page cannot do. POST is the name of an HTTP method: keep POST.',
+  },
+});
+
+/** feature-platform/sample-health-insurance-review/feature-ui/src/api.ts */
+export const sampleHealthInsuranceReviewApiMessages = defineMessages({
+  noEndpoint: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.noEndpoint',
+    defaultMessage: 'No feature API endpoint configured.',
+    description:
+      "Error when the extension has no web address for its own API, so it cannot load the claims. A feature API is the extension's own API.",
+  },
+});
+
+/** feature-platform/sample-health-insurance-review/feature-ui/src/commonMessages.ts */
+export const sampleHealthInsuranceReviewCommonMessagesMessages = defineMessages({
+  columnDocument: {
+    id: 'extensions.sampleHealthInsuranceReview.table.document',
+    defaultMessage: 'Document',
+    description:
+      'Column header of the table of claims, of the table of discovery jobs and of the list of visible columns in the preferences: the name of the document.',
+  },
+  columnStatus: {
+    id: 'extensions.sampleHealthInsuranceReview.table.status',
+    defaultMessage: 'Status',
+    description:
+      'Column header of the table of claims, of the table of discovery jobs and of the list of visible columns in the preferences: the status of the claim or of the job.',
+  },
+  columnCounts: {
+    id: 'extensions.sampleHealthInsuranceReview.table.counts',
+    defaultMessage: 'Pass / Fail / Not found',
+    description:
+      'Column header of the table of claims, label of a column in the list of visible columns in the preferences, and label on the claim page: the number of rules that passed, the number that failed and the number whose information was not found, shown as three numbers separated by slashes in that order.',
+  },
+  columnTotalRules: {
+    id: 'extensions.sampleHealthInsuranceReview.table.totalRules',
+    defaultMessage: 'Total rules',
+    description:
+      'Column header of the table of claims, column in the preferences, and label on the claim page: the number of validation rules that were applied to the claim.',
+  },
+  columnPolicyTypes: {
+    id: 'extensions.sampleHealthInsuranceReview.table.policyTypes',
+    defaultMessage: 'Policy types',
+    description:
+      'Column header of the table of claims, column in the preferences, and label on the claim page: the types of policy whose rules were applied to the claim.',
+  },
+  columnUpdated: {
+    id: 'extensions.sampleHealthInsuranceReview.table.updated',
+    defaultMessage: 'Updated',
+    description:
+      'Column header of the table of claims, column in the preferences, label on the claim page and column header of the table of discovery jobs: the date and time of the last update.',
+  },
+  countsValue: {
+    id: 'extensions.sampleHealthInsuranceReview.table.countsValue',
+    defaultMessage: '{pass} / {fail} / {notFound}',
+    description:
+      'Cell of the Pass / Fail / Not found column of the table of claims and value on the claim page: {pass} is the number of rules that passed, {fail} the number that failed and {notFound} the number whose information was not found, such as 12 / 1 / 0. Keep the order and the slashes.',
+  },
+  counter: {
+    id: 'extensions.sampleHealthInsuranceReview.table.counter',
+    defaultMessage: '({total})',
+    description:
+      'Counter next to the title of a table or section: {total} is the number of items it holds, such as (40). Keep the parentheses.',
+  },
+});
+
+/** feature-platform/sample-health-insurance-review/feature-ui/src/hostGraphql.ts */
+export const sampleHealthInsuranceReviewHostGraphqlMessages = defineMessages({
+  noHostClient: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.noHostClient',
+    defaultMessage:
+      'Host API client not available (window.IdpFeatureHost.generateClient). The host UI may be older than the version that exposes it.',
+    description:
+      'Error on the Rules Discovery tab when the web UI does not offer the client the page needs to call the host. window.IdpFeatureHost.generateClient is the name of a function: keep it as written. The host UI is the web UI.',
+  },
+  emptyResponse: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.emptyResponse',
+    defaultMessage: 'Empty GraphQL response',
+    description:
+      'Error on the Rules Discovery tab when the host answered with no data. GraphQL is the name of a query language: keep GraphQL.',
+  },
+  s3UploadFailed: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.s3UploadFailed',
+    defaultMessage: 'S3 upload failed: HTTP {status}',
+    description:
+      'Error on the Rules Discovery tab when the storage service refused the upload. S3 is the name of an Amazon storage service: keep S3. HTTP is a protocol name: keep HTTP. {status} is the HTTP status code, such as 403.',
+  },
+  notJson: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.notJson',
+    defaultMessage: '{label} is not valid JSON',
+    description:
+      'Error on the Rules Discovery tab when a part of a configuration version cannot be read. {label} names the configuration version and the part, such as sample-health-insurance-review: Custom: keep it as it is. JSON is a data format: keep JSON.',
+  },
+  notObject: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.notObject',
+    defaultMessage: '{label} is not a configuration object',
+    description:
+      'Error on the Rules Discovery tab when a part of a configuration version is not a set of settings. {label} names the configuration version and the part, such as sample-health-insurance-review: Custom: keep it as it is.',
+  },
+  couldNotRead: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.couldNotRead',
+    defaultMessage: 'Could not read {versionName}',
+    description:
+      'Error on the Rules Discovery tab when the host could not return a configuration version. {versionName} is the name of the configuration version, such as sample-health-insurance-review: keep it as it is.',
+  },
+});
+
+/** feature-platform/sample-health-insurance-review/feature-ui/src/statusMeta.ts */
+export const sampleHealthInsuranceReviewStatusMetaMessages = defineMessages({
+  statusCleanClaim: {
+    id: 'extensions.sampleHealthInsuranceReview.status.cleanClaim',
+    defaultMessage: 'Clean claim',
+    description:
+      'Status of a processed health insurance claim, shown in the Status column, in the status filter list and on the claim page: every validation rule passed.',
+  },
+  statusReviewRequired: {
+    id: 'extensions.sampleHealthInsuranceReview.status.reviewRequired',
+    defaultMessage: 'Review required',
+    description:
+      'Status of a processed health insurance claim, shown in the Status column, in the status filter list and on the claim page: at least one validation rule failed, so a person must review the claim.',
+  },
+  statusInsufficientDocumentation: {
+    id: 'extensions.sampleHealthInsuranceReview.status.insufficientDocumentation',
+    defaultMessage: 'Insufficient documentation',
+    description:
+      'Status of a processed health insurance claim, shown in the Status column, in the status filter list and on the claim page: no rule failed, but information for at least one rule was not found in the documents.',
+  },
+  recommendationPass: {
+    id: 'extensions.sampleHealthInsuranceReview.recommendation.pass',
+    defaultMessage: 'Pass',
+    description:
+      'Result of one validation rule on a claim, in the Recommendation column of the rules table on the claim page: the requirement is met. Shown in place of the English word Pass that the rule validation sends.',
+  },
+  recommendationFail: {
+    id: 'extensions.sampleHealthInsuranceReview.recommendation.fail',
+    defaultMessage: 'Fail',
+    description:
+      'Result of one validation rule on a claim, in the Recommendation column of the rules table on the claim page: the requirement is not met. Shown in place of the English word Fail that the rule validation sends.',
+  },
+  recommendationNotFound: {
+    id: 'extensions.sampleHealthInsuranceReview.recommendation.notFound',
+    defaultMessage: 'Information Not Found',
+    description:
+      'Result of one validation rule on a claim, in the Recommendation column of the rules table on the claim page: the documents do not hold the information the rule needs. Shown in place of the English text Information Not Found that the rule validation sends.',
+  },
+});

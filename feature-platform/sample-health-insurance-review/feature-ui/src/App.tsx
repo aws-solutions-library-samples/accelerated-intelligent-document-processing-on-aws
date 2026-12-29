@@ -15,6 +15,47 @@ import { createApiClient } from './api';
 import ClaimsDashboardView from './ClaimsDashboardView';
 import RulesDiscoveryView from './RulesDiscoveryView';
 import { canUseRulesDiscovery, groupsFromIdToken } from './discoveryAccess';
+import { createText, defineMessages, type NoMessageValues } from './i18n.generated';
+
+const messages = defineMessages<{
+  title: NoMessageValues;
+  description: { readonly version: string | number };
+  readOnlyHeader: NoMessageValues;
+  readOnlyBody: NoMessageValues;
+  tabClaims: NoMessageValues;
+  tabDiscovery: NoMessageValues;
+}>({
+  title: {
+    id: 'extensions.sampleHealthInsuranceReview.page.title',
+    defaultMessage: 'Sample: Health Insurance Review',
+    description: 'Title of the page of the sample health insurance review extension.',
+  },
+  description: {
+    id: 'extensions.sampleHealthInsuranceReview.page.description',
+    defaultMessage: 'Sample use-case add-on · v{version} — health insurance claims review on the IDP rule-validation pipeline',
+    description: "Line under the title of the sample health insurance review extension's page. {version} is the installed version of the extension, such as 0.2.15. A use-case add-on is an extension. IDP is the name of the product (Intelligent Document Processing): keep IDP. The rule-validation pipeline is the part of the product that checks documents against rules.",
+  },
+  readOnlyHeader: {
+    id: 'extensions.sampleHealthInsuranceReview.page.readOnlyHeader',
+    defaultMessage: 'Read-only',
+    description: "Heading of a notice at the top of the sample health insurance review extension's page, shown when the extension's subscription is not active.",
+  },
+  readOnlyBody: {
+    id: 'extensions.sampleHealthInsuranceReview.page.readOnlyBody',
+    defaultMessage: "This feature's subscription is not active. Views are shown but data is not loaded.",
+    description: "Text of the notice headed Read-only, at the top of the sample health insurance review extension's page. A feature is an extension. The views are the tabs of the page.",
+  },
+  tabClaims: {
+    id: 'extensions.sampleHealthInsuranceReview.tabs.claims',
+    defaultMessage: 'Claims Dashboard',
+    description: "Label of the first tab of the sample health insurance review extension's page: a table of the health insurance claims that were processed.",
+  },
+  tabDiscovery: {
+    id: 'extensions.sampleHealthInsuranceReview.tabs.discovery',
+    defaultMessage: 'Rules Discovery',
+    description: "Label of the second tab of the sample health insurance review extension's page, shown to administrators and authors only: it extracts validation rules from a policy document. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.",
+  },
+});
 
 /**
  * Sample: Health Insurance Review. Two tabs:
@@ -30,7 +71,9 @@ const App: React.FC<FeatureContext> = ({
   getAuthToken,
   uiAccessAllowed,
   installedVersion,
+  locale,
 }) => {
+  const text = useMemo(() => createText(locale), [locale]);
   const api = useMemo(
     () => createApiClient(featureApiEndpoint, getAuthToken),
     [featureApiEndpoint, getAuthToken],
@@ -72,17 +115,16 @@ const App: React.FC<FeatureContext> = ({
       header={
         <Header
           variant="h1"
-          description={`Sample use-case add-on · v${installedVersion} — health insurance claims review on the IDP rule-validation pipeline`}
+          description={text.t(messages.description, { version: installedVersion })}
         >
-          Sample: Health Insurance Review
+          {text.t(messages.title)}
         </Header>
       }
     >
       <SpaceBetween size="l">
         {!uiAccessAllowed && (
-          <Alert type="info" header="Read-only">
-            This feature&apos;s subscription is not active. Views are shown but
-            data is not loaded.
+          <Alert type="info" header={text.t(messages.readOnlyHeader)}>
+            {text.t(messages.readOnlyBody)}
           </Alert>
         )}
         <Tabs
@@ -91,21 +133,26 @@ const App: React.FC<FeatureContext> = ({
           tabs={[
             {
               id: 'claims',
-              label: 'Claims Dashboard',
+              label: text.t(messages.tabClaims),
               content: (
-                <ClaimsDashboardView api={api} enabled={uiAccessAllowed} />
+                <ClaimsDashboardView
+                  api={api}
+                  enabled={uiAccessAllowed}
+                  text={text}
+                />
               ),
             },
             ...(discoveryAllowed
               ? [
                   {
                     id: 'discovery',
-                    label: 'Rules Discovery',
+                    label: text.t(messages.tabDiscovery),
                     content: (
                       <RulesDiscoveryView
                         discoveryBucket={discoveryBucket}
                         configVersion={configVersion}
                         enabled={uiAccessAllowed}
+                        text={text}
                       />
                     ),
                   },

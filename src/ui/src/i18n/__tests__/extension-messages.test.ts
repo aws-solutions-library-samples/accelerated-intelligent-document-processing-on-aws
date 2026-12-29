@@ -32,6 +32,7 @@ import frCA from '../fr-CA.json';
  * extension gains messages without being listed here.
  */
 import * as docsByStatus from '@feature-platform/sample-feature/feature-ui/src/i18n.generated';
+import * as sampleHealthInsuranceReview from '@feature-platform/sample-health-insurance-review/feature-ui/src/i18n.generated';
 import * as confbenchTestset from '@feature-platform/confbench-testset/feature-ui/src/i18n.generated';
 import * as decisionModelDecider from '@feature-platform/decision-model-decider/feature-ui/src/i18n.generated';
 import * as idpDataGenerator from '@feature-platform/idp-data-generator/feature-ui/src/i18n.generated';
@@ -43,6 +44,7 @@ const MODULES: Record<string, TextModule> = {
   'decision-model-decider': decisionModelDecider,
   'idp-data-generator': idpDataGenerator,
   'sample-feature': docsByStatus,
+  'sample-health-insurance-review': sampleHealthInsuranceReview,
 };
 
 type Catalog = Record<string, { defaultMessage?: string; message?: string; sourceHash?: string }>;

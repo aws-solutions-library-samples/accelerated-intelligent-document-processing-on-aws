@@ -24,42 +24,245 @@ import type { ApiClient } from './api';
 import type { ClaimRow } from './types';
 import ClaimDetail from './ClaimDetail';
 import { STATUS_META } from './statusMeta';
+import {
+  errorText,
+  defineMessages,
+  type MessageDescriptor,
+  type NoMessageValues,
+  type TagFunction,
+  type Text,
+} from './i18n.generated';
+import { messages as common } from './commonMessages';
 
-const STATUS_OPTIONS = [
-  { label: 'All statuses', value: '' },
-  { label: 'Clean claim', value: 'CLEAN_CLAIM' },
-  { label: 'Review required', value: 'REVIEW_REQUIRED' },
-  { label: 'Insufficient documentation', value: 'INSUFFICIENT_DOCUMENTATION' },
+const messages = defineMessages<{
+  statusAll: NoMessageValues;
+  windowAllTime: NoMessageValues;
+  windowLast24Hours: NoMessageValues;
+  windowLast7Days: NoMessageValues;
+  windowLast28Days: NoMessageValues;
+  counterSelected: { readonly selected: string | number; readonly total: string | number };
+  emptyTitle: NoMessageValues;
+  emptyBody: { readonly profile: string | number; readonly fileName: string | number; readonly code: TagFunction };
+  noMatches: NoMessageValues;
+  clearFilter: NoMessageValues;
+  selectionGroupLabel: NoMessageValues;
+  selectedClaims: { readonly count: number };
+  selectClaim: { readonly documentId: string | number };
+  filterAriaLabel: NoMessageValues;
+  filterPlaceholder: NoMessageValues;
+  matches: { readonly count: number };
+  tableHeader: NoMessageValues;
+  tableLoading: NoMessageValues;
+  refresh: NoMessageValues;
+  delete: NoMessageValues;
+  prefsTitle: NoMessageValues;
+  prefsConfirm: NoMessageValues;
+  cancel: NoMessageValues;
+  prefsPageSize: NoMessageValues;
+  prefsPageSizeOption: { readonly count: number };
+  prefsWrapLines: NoMessageValues;
+  prefsWrapLinesDescription: NoMessageValues;
+  prefsVisibleColumns: NoMessageValues;
+  prefsClaimProperties: NoMessageValues;
+  deleteHeader: NoMessageValues;
+  deleteQuestion: { readonly count: number; readonly b: TagFunction };
+  deleteNote: NoMessageValues;
+  deleteFailed: { readonly failures: string | number };
+}>({
+  statusAll: {
+    id: 'extensions.sampleHealthInsuranceReview.status.all',
+    defaultMessage: 'All statuses',
+    description: 'Option of the status filter list above the table of claims: show the claims whatever their status.',
+  },
+  windowAllTime: {
+    id: 'extensions.sampleHealthInsuranceReview.window.allTime',
+    defaultMessage: 'All time',
+    description: 'Option of the period filter list above the table of claims: claims of any date.',
+  },
+  windowLast24Hours: {
+    id: 'extensions.sampleHealthInsuranceReview.window.last24Hours',
+    defaultMessage: 'Last 24 hours',
+    description: 'Option of the period filter list above the table of claims: claims updated in the last 24 hours.',
+  },
+  windowLast7Days: {
+    id: 'extensions.sampleHealthInsuranceReview.window.last7Days',
+    defaultMessage: 'Last 7 days',
+    description: 'Option of the period filter list above the table of claims: claims updated in the last 7 days.',
+  },
+  windowLast28Days: {
+    id: 'extensions.sampleHealthInsuranceReview.window.last28Days',
+    defaultMessage: 'Last 28 days',
+    description: 'Option of the period filter list above the table of claims: claims updated in the last 28 days.',
+  },
+  counterSelected: {
+    id: 'extensions.sampleHealthInsuranceReview.table.counterSelected',
+    defaultMessage: '({selected}/{total})',
+    description: 'Counter next to the title of the table of claims when some claims are selected: {selected} is the number of selected claims and {total} the number of claims, such as (2/40). Keep the parentheses and the slash.',
+  },
+  emptyTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.table.emptyTitle',
+    defaultMessage: 'No claims processed yet',
+    description: 'Title of the empty state of the table of claims, shown when the dashboard holds no claim.',
+  },
+  emptyBody: {
+    id: 'extensions.sampleHealthInsuranceReview.table.emptyBody',
+    defaultMessage: 'Activate the <code>{profile}</code> configuration profile, then upload a prior authorization packet of your own to the input bucket. Give the file a name that the policy classes of the profile match, for example <code>{fileName}</code>. After rule validation runs, the postRuleValidation hook records the claim here.',
+    description: 'Explanation in the empty state of the table of claims. {profile} is the name of a configuration profile and {fileName} an example file name: both are shown as code and must not be translated or changed. postRuleValidation is the name of a hook: keep it as written. The tags <code> and </code> wrap the code text: keep them around the arguments. A configuration profile is a named version of the settings in the web UI. The input bucket is the storage location where documents are uploaded.',
+  },
+  noMatches: {
+    id: 'extensions.sampleHealthInsuranceReview.table.noMatches',
+    defaultMessage: 'No matches',
+    description: 'Title of the state of the table of claims when the text typed in the filter box matches no claim.',
+  },
+  clearFilter: {
+    id: 'extensions.sampleHealthInsuranceReview.table.clearFilter',
+    defaultMessage: 'Clear filter',
+    description: 'Button in the no-matches state of the table of claims that clears the text in the filter box.',
+  },
+  selectionGroupLabel: {
+    id: 'extensions.sampleHealthInsuranceReview.table.selectionGroupLabel',
+    defaultMessage: 'Claims selection',
+    description: 'Accessible label (read by a screen reader) of the group of selection checkboxes of the table of claims.',
+  },
+  selectedClaims: {
+    id: 'extensions.sampleHealthInsuranceReview.table.selectedClaims',
+    defaultMessage: '{count, plural, one {# claim selected} other {# claims selected}}',
+    description: 'Accessible label (read by a screen reader) of the checkbox that selects all the claims of the table: {count} is the number of claims selected, such as 3.',
+  },
+  selectClaim: {
+    id: 'extensions.sampleHealthInsuranceReview.table.selectClaim',
+    defaultMessage: 'Select {documentId}',
+    description: 'Accessible label (read by a screen reader) of the checkbox of one claim of the table. {documentId} is the name of the claim document, such as prior_auth_packet.pdf: keep it as it is.',
+  },
+  filterAriaLabel: {
+    id: 'extensions.sampleHealthInsuranceReview.table.filterAriaLabel',
+    defaultMessage: 'Filter claims',
+    description: 'Accessible label (read by a screen reader) of the filter box above the table of claims.',
+  },
+  filterPlaceholder: {
+    id: 'extensions.sampleHealthInsuranceReview.table.filterPlaceholder',
+    defaultMessage: 'Find claims',
+    description: 'Placeholder text of the filter box above the table of claims.',
+  },
+  matches: {
+    id: 'extensions.sampleHealthInsuranceReview.table.matches',
+    defaultMessage: '{count, plural, one {# match} other {# matches}}',
+    description: 'Text next to the filter box above the table of claims, shown while a filter is typed: {count} is the number of claims that match, such as 3.',
+  },
+  tableHeader: {
+    id: 'extensions.sampleHealthInsuranceReview.table.header',
+    defaultMessage: 'Processed claims',
+    description: 'Title of the table of claims on the Claims Dashboard tab.',
+  },
+  tableLoading: {
+    id: 'extensions.sampleHealthInsuranceReview.table.loading',
+    defaultMessage: 'Loading claims…',
+    description: 'Text shown in the table of claims while the claims are loading.',
+  },
+  refresh: {
+    id: 'extensions.sampleHealthInsuranceReview.table.refresh',
+    defaultMessage: 'Refresh',
+    description: 'Button above the table of claims that loads the claims again.',
+  },
+  delete: {
+    id: 'extensions.sampleHealthInsuranceReview.table.delete',
+    defaultMessage: 'Delete',
+    description: 'Button above the table of claims that deletes the selected claims (it opens a confirmation), and the button that confirms in that dialog.',
+  },
+  prefsTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.title',
+    defaultMessage: 'Preferences',
+    description: 'Title of the preferences dialog of the table of claims, and of the button that opens it.',
+  },
+  prefsConfirm: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.confirm',
+    defaultMessage: 'Confirm',
+    description: 'Button of the preferences dialog of the table of claims that saves the choices.',
+  },
+  cancel: {
+    id: 'extensions.sampleHealthInsuranceReview.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes the preferences dialog or the delete-claims dialog without making a change.',
+  },
+  prefsPageSize: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.pageSize',
+    defaultMessage: 'Page size',
+    description: 'Title of the group of options, in the preferences dialog of the table of claims, that sets how many claims are shown on a page.',
+  },
+  prefsPageSizeOption: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.pageSizeOption',
+    defaultMessage: '{count, plural, one {# claim} other {# claims}}',
+    description: 'Option of the page size choice in the preferences dialog of the table of claims: {count} is the number of claims on a page, such as 25.',
+  },
+  prefsWrapLines: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.wrapLines',
+    defaultMessage: 'Wrap lines',
+    description: 'Label of a toggle in the preferences dialog of the table of claims.',
+  },
+  prefsWrapLinesDescription: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.wrapLinesDescription',
+    defaultMessage: 'Wrap long cell text onto multiple lines',
+    description: 'Description of the Wrap lines toggle in the preferences dialog of the table of claims.',
+  },
+  prefsVisibleColumns: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.visibleColumns',
+    defaultMessage: 'Select visible columns',
+    description: 'Title of the list of columns to show, in the preferences dialog of the table of claims.',
+  },
+  prefsClaimProperties: {
+    id: 'extensions.sampleHealthInsuranceReview.prefs.claimProperties',
+    defaultMessage: 'Claim properties',
+    description: 'Title of the group of columns in the list of visible columns of the preferences dialog of the table of claims.',
+  },
+  deleteHeader: {
+    id: 'extensions.sampleHealthInsuranceReview.delete.header',
+    defaultMessage: 'Delete claims',
+    description: 'Title of the dialog that asks the user to confirm the deletion of the selected claims.',
+  },
+  deleteQuestion: {
+    id: 'extensions.sampleHealthInsuranceReview.delete.question',
+    defaultMessage: 'Delete <b>{count, plural, one {# claim} other {# claims}}</b> from the dashboard?',
+    description: 'Question at the top of the delete-claims dialog. {count} is the number of selected claims, such as 3. The tags <b> and </b> make the count and the noun bold: keep them around them.',
+  },
+  deleteNote: {
+    id: 'extensions.sampleHealthInsuranceReview.delete.note',
+    defaultMessage: 'This removes only the claim record from this dashboard — the document and its rule-validation outputs are untouched, and reprocessing the document recreates the claim. Requires the Admin or Author role.',
+    description: 'Note in the delete-claims dialog. Admin and Author are the names of user roles: use the names the web UI shows for them. The rule-validation outputs are the results of the rule validation on the document.',
+  },
+  deleteFailed: {
+    id: 'extensions.sampleHealthInsuranceReview.delete.failed',
+    defaultMessage: 'Failed to delete: {failures}',
+    description: 'Error shown above the table of claims when some claims could not be deleted. {failures} is the list of the claims that failed, each as a document name, a colon and the reason, separated by semicolons: keep it as it is.',
+  },
+});
+
+// Values and message descriptors only: the labels are worded from `text` at render.
+const STATUS_OPTIONS: Array<{ label: MessageDescriptor<NoMessageValues>; value: string }> = [
+  { label: messages.statusAll, value: '' },
+  { label: STATUS_META.CLEAN_CLAIM.label, value: 'CLEAN_CLAIM' },
+  { label: STATUS_META.REVIEW_REQUIRED.label, value: 'REVIEW_REQUIRED' },
+  { label: STATUS_META.INSUFFICIENT_DOCUMENTATION.label, value: 'INSUFFICIENT_DOCUMENTATION' },
 ];
 
-const WINDOW_OPTIONS = [
-  { label: 'All time', value: '' },
-  { label: 'Last 24 hours', value: '24h' },
-  { label: 'Last 7 days', value: '7d' },
-  { label: 'Last 28 days', value: '28d' },
+const WINDOW_OPTIONS: Array<{ label: MessageDescriptor<NoMessageValues>; value: string }> = [
+  { label: messages.windowAllTime, value: '' },
+  { label: messages.windowLast24Hours, value: '24h' },
+  { label: messages.windowLast7Days, value: '7d' },
+  { label: messages.windowLast28Days, value: '28d' },
 ];
 
 // Mirrors the Document List table conventions: id/header pairs drive both the
 // column definitions and the visible-content preference options.
-const VISIBLE_CONTENT_OPTIONS: CollectionPreferencesProps.VisibleContentOptionsGroup[] = [
-  {
-    label: 'Claim properties',
-    options: [
-      { id: 'documentId', label: 'Document', editable: false },
-      { id: 'status', label: 'Status' },
-      { id: 'counts', label: 'Pass / Fail / Not found' },
-      { id: 'totalRules', label: 'Total rules' },
-      { id: 'policyTypes', label: 'Policy types' },
-      { id: 'updatedAt', label: 'Updated' },
-    ],
-  },
-];
+const COLUMN_LABELS = {
+  documentId: common.columnDocument,
+  status: common.columnStatus,
+  counts: common.columnCounts,
+  totalRules: common.columnTotalRules,
+  policyTypes: common.columnPolicyTypes,
+  updatedAt: common.columnUpdated,
+};
 
-const PAGE_SIZE_OPTIONS: CollectionPreferencesProps.PageSizePreference['options'] = [
-  { value: 10, label: '10 claims' },
-  { value: 25, label: '25 claims' },
-  { value: 50, label: '50 claims' },
-];
+const PAGE_SIZES = [10, 25, 50];
 
 const DEFAULT_PREFERENCES: CollectionPreferencesProps.Preferences = {
   pageSize: 25,
@@ -70,13 +273,19 @@ const DEFAULT_PREFERENCES: CollectionPreferencesProps.Preferences = {
 interface ClaimsDashboardViewProps {
   api: ApiClient;
   enabled: boolean;
+  text: Text;
 }
 
-const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled }) => {
+const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled, text }) => {
   const [claims, setClaims] = useState<ClaimRow[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [windowFilter, setWindowFilter] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  // What went wrong, kept as the caught errors: they are worded at render.
+  const [error, setError] = useState<
+    | { thrown: unknown }
+    | { failures: Array<{ documentId: string; thrown: unknown }> }
+    | null
+  >(null);
   const [loading, setLoading] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [preferences, setPreferences] =
@@ -94,7 +303,7 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
       });
       setClaims(resp.claims);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError({ thrown: e });
     } finally {
       setLoading(false);
     }
@@ -107,14 +316,15 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
   const emptyState = (
     <Box textAlign="center" padding="l">
       <SpaceBetween size="s">
-        <b>No claims processed yet</b>
+        <b>{text.t(messages.emptyTitle)}</b>
         <Box variant="small">
-          Activate the <code>sample-health-insurance-review</code> configuration
-          profile, then upload a prior authorization packet of your own to the
-          input bucket. Give the file a name that the policy classes of the
-          profile match, for example <code>prior_auth_packet.pdf</code>. After
-          rule validation runs, the postRuleValidation hook records the claim
-          here.
+          {React.Children.toArray(
+            text.rich(messages.emptyBody, {
+              profile: 'sample-health-insurance-review',
+              fileName: 'prior_auth_packet.pdf',
+              code: (chunks, key) => <code key={key}>{chunks}</code>,
+            }),
+          )}
         </Box>
       </SpaceBetween>
     </Box>
@@ -133,8 +343,8 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
       noMatch: (
         <Box textAlign="center" padding="l">
           <SpaceBetween size="s">
-            <b>No matches</b>
-            <Button onClick={() => actions.setFiltering('')}>Clear filter</Button>
+            <b>{text.t(messages.noMatches)}</b>
+            <Button onClick={() => actions.setFiltering('')}>{text.t(messages.clearFilter)}</Button>
           </SpaceBetween>
         </Box>
       ),
@@ -163,21 +373,19 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
   const handleDeleteConfirm = async () => {
     setDeleteLoading(true);
     setError(null);
-    const failures: string[] = [];
+    const failures: Array<{ documentId: string; thrown: unknown }> = [];
     for (const item of selectedItems) {
       try {
         await api.deleteClaim(item.documentId);
       } catch (e) {
-        failures.push(
-          `${item.documentId}: ${e instanceof Error ? e.message : String(e)}`,
-        );
+        failures.push({ documentId: item.documentId, thrown: e });
       }
     }
     setDeleteLoading(false);
     setDeleteModalVisible(false);
     actions.setSelectedItems([]);
     if (failures.length) {
-      setError(`Failed to delete: ${failures.join('; ')}`);
+      setError({ failures });
     }
     await refresh();
   };
@@ -186,7 +394,7 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
     () => [
       {
         id: 'documentId',
-        header: 'Document',
+        header: text.t(common.columnDocument),
         cell: (c: ClaimRow) => (
           <Link onFollow={() => setSelectedDocId(c.documentId)}>
             {c.documentId}
@@ -198,12 +406,12 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
       },
       {
         id: 'status',
-        header: 'Status',
+        header: text.t(common.columnStatus),
         cell: (c: ClaimRow) => {
           const meta = STATUS_META[c.status];
           return (
             <StatusIndicator type={meta?.indicator ?? 'info'}>
-              {meta?.label ?? c.status}
+              {meta ? text.t(meta.label) : c.status}
             </StatusIndicator>
           );
         },
@@ -213,37 +421,74 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
       },
       {
         id: 'counts',
-        header: 'Pass / Fail / Not found',
-        cell: (c: ClaimRow) => `${c.passCount} / ${c.failCount} / ${c.notFoundCount}`,
+        header: text.t(common.columnCounts),
+        cell: (c: ClaimRow) =>
+          text.t(common.countsValue, {
+            pass: text.number(c.passCount),
+            fail: text.number(c.failCount),
+            notFound: text.number(c.notFoundCount),
+          }),
         width: 190,
         minWidth: 120,
       },
       {
         id: 'totalRules',
-        header: 'Total rules',
-        cell: (c: ClaimRow) => c.totalRules ?? '—',
+        header: text.t(common.columnTotalRules),
+        cell: (c: ClaimRow) =>
+          c.totalRules === undefined || c.totalRules === null ? '—' : text.number(c.totalRules),
         sortingField: 'totalRules',
         width: 120,
         minWidth: 90,
       },
       {
         id: 'policyTypes',
-        header: 'Policy types',
+        header: text.t(common.columnPolicyTypes),
         cell: (c: ClaimRow) => (c.policyTypes || []).join(', ') || '—',
         width: 280,
         minWidth: 140,
       },
       {
         id: 'updatedAt',
-        header: 'Updated',
+        header: text.t(common.columnUpdated),
         cell: (c: ClaimRow) =>
-          c.updatedAt ? new Date(c.updatedAt).toLocaleString() : '—',
+          c.updatedAt ? text.date(c.updatedAt) : '—',
         sortingField: 'updatedAt',
         width: 200,
         minWidth: 140,
       },
     ],
-    [],
+    [text],
+  );
+
+  const statusOptions = useMemo(
+    () => STATUS_OPTIONS.map((o) => ({ value: o.value, label: text.t(o.label) })),
+    [text],
+  );
+  const windowOptions = useMemo(
+    () => WINDOW_OPTIONS.map((o) => ({ value: o.value, label: text.t(o.label) })),
+    [text],
+  );
+  const visibleContentOptions = useMemo<
+    CollectionPreferencesProps.VisibleContentOptionsGroup[]
+  >(
+    () => [
+      {
+        label: text.t(messages.prefsClaimProperties),
+        options: [
+          { id: 'documentId', label: text.t(COLUMN_LABELS.documentId), editable: false },
+          { id: 'status', label: text.t(COLUMN_LABELS.status) },
+          { id: 'counts', label: text.t(COLUMN_LABELS.counts) },
+          { id: 'totalRules', label: text.t(COLUMN_LABELS.totalRules) },
+          { id: 'policyTypes', label: text.t(COLUMN_LABELS.policyTypes) },
+          { id: 'updatedAt', label: text.t(COLUMN_LABELS.updatedAt) },
+        ],
+      },
+    ],
+    [text],
+  );
+  const pageSizeOptions = useMemo(
+    () => PAGE_SIZES.map((value) => ({ value, label: text.t(messages.prefsPageSizeOption, { count: value }) })),
+    [text],
   );
 
   if (selectedDocId) {
@@ -251,6 +496,7 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
       <ClaimDetail
         api={api}
         docId={selectedDocId}
+        text={text}
         onBack={() => setSelectedDocId(null)}
       />
     );
@@ -258,12 +504,22 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
 
   return (
     <SpaceBetween size="l">
-      {error && <Alert type="error">{error}</Alert>}
+      {error && (
+        <Alert type="error">
+          {'failures' in error
+            ? text.t(messages.deleteFailed, {
+                failures: error.failures
+                  .map((f) => `${f.documentId}: ${errorText(text, f.thrown)}`)
+                  .join('; '),
+              })
+            : errorText(text, error.thrown)}
+        </Alert>
+      )}
       <Table<ClaimRow>
         {...collectionProps}
         items={items}
         loading={loading}
-        loadingText="Loading claims…"
+        loadingText={text.t(messages.tableLoading)}
         columnDefinitions={columnDefinitions}
         trackBy="documentId"
         selectionType="multi"
@@ -271,83 +527,85 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
         wrapLines={preferences.wrapLines}
         visibleColumns={['documentId', ...(preferences.visibleContent ?? [])]}
         ariaLabels={{
-          selectionGroupLabel: 'Claims selection',
+          selectionGroupLabel: text.t(messages.selectionGroupLabel),
           allItemsSelectionLabel: ({ selectedItems: sel }) =>
-            `${sel.length} ${sel.length === 1 ? 'claim' : 'claims'} selected`,
-          itemSelectionLabel: (_data, row) => `Select ${row.documentId}`,
+            text.t(messages.selectedClaims, { count: sel.length }),
+          itemSelectionLabel: (_data, row) => text.t(messages.selectClaim, { documentId: row.documentId }),
         }}
         header={
           <Header
             counter={
               selectedItems.length
-                ? `(${selectedItems.length}/${claims.length})`
-                : `(${claims.length})`
+                ? text.t(messages.counterSelected, {
+                    selected: text.number(selectedItems.length),
+                    total: text.number(claims.length),
+                  })
+                : text.t(common.counter, { total: text.number(claims.length) })
             }
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Select
                   selectedOption={
-                    STATUS_OPTIONS.find((o) => o.value === statusFilter) ??
-                    STATUS_OPTIONS[0]
+                    statusOptions.find((o) => o.value === statusFilter) ??
+                    statusOptions[0]
                   }
                   onChange={({ detail }) =>
                     setStatusFilter(detail.selectedOption.value ?? '')
                   }
-                  options={STATUS_OPTIONS}
+                  options={statusOptions}
                 />
                 <Select
                   selectedOption={
-                    WINDOW_OPTIONS.find((o) => o.value === windowFilter) ??
-                    WINDOW_OPTIONS[0]
+                    windowOptions.find((o) => o.value === windowFilter) ??
+                    windowOptions[0]
                   }
                   onChange={({ detail }) =>
                     setWindowFilter(detail.selectedOption.value ?? '')
                   }
-                  options={WINDOW_OPTIONS}
+                  options={windowOptions}
                 />
                 <Button iconName="refresh" onClick={refresh} loading={loading}>
-                  Refresh
+                  {text.t(messages.refresh)}
                 </Button>
                 <Button
                   disabled={selectedItems.length === 0}
                   onClick={() => setDeleteModalVisible(true)}
                 >
-                  Delete
+                  {text.t(messages.delete)}
                 </Button>
               </SpaceBetween>
             }
           >
-            Processed claims
+            {text.t(messages.tableHeader)}
           </Header>
         }
         filter={
           <TextFilter
             {...filterProps}
-            filteringAriaLabel="Filter claims"
-            filteringPlaceholder="Find claims"
-            countText={
-              filteredItemsCount === 1
-                ? '1 match'
-                : `${filteredItemsCount ?? 0} matches`
-            }
+            filteringAriaLabel={text.t(messages.filterAriaLabel)}
+            filteringPlaceholder={text.t(messages.filterPlaceholder)}
+            countText={text.t(messages.matches, { count: filteredItemsCount ?? 0 })}
           />
         }
         pagination={<Pagination {...paginationProps} />}
         preferences={
           <CollectionPreferences
-            title="Preferences"
-            confirmLabel="Confirm"
-            cancelLabel="Cancel"
+            title={text.t(messages.prefsTitle)}
+            confirmLabel={text.t(messages.prefsConfirm)}
+            cancelLabel={text.t(messages.cancel)}
             preferences={preferences}
             onConfirm={({ detail }) => setPreferences(detail)}
-            pageSizePreference={{ title: 'Page size', options: PAGE_SIZE_OPTIONS }}
+            pageSizePreference={{
+              title: text.t(messages.prefsPageSize),
+              options: pageSizeOptions,
+            }}
             wrapLinesPreference={{
-              label: 'Wrap lines',
-              description: 'Wrap long cell text onto multiple lines',
+              label: text.t(messages.prefsWrapLines),
+              description: text.t(messages.prefsWrapLinesDescription),
             }}
             visibleContentPreference={{
-              title: 'Select visible columns',
-              options: VISIBLE_CONTENT_OPTIONS,
+              title: text.t(messages.prefsVisibleColumns),
+              options: visibleContentOptions,
             }}
           />
         }
@@ -356,7 +614,7 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
       <Modal
         visible={deleteModalVisible}
         onDismiss={() => setDeleteModalVisible(false)}
-        header="Delete claims"
+        header={text.t(messages.deleteHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
@@ -365,14 +623,14 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
                 onClick={() => setDeleteModalVisible(false)}
                 disabled={deleteLoading}
               >
-                Cancel
+                {text.t(messages.cancel)}
               </Button>
               <Button
                 variant="primary"
                 onClick={handleDeleteConfirm}
                 loading={deleteLoading}
               >
-                Delete
+                {text.t(messages.delete)}
               </Button>
             </SpaceBetween>
           </Box>
@@ -380,17 +638,15 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled 
       >
         <SpaceBetween size="s">
           <Box>
-            Delete{' '}
-            <b>
-              {selectedItems.length} {selectedItems.length === 1 ? 'claim' : 'claims'}
-            </b>{' '}
-            from the dashboard?
+            {React.Children.toArray(
+              text.rich(messages.deleteQuestion, {
+                count: selectedItems.length,
+                b: (chunks, key) => <b key={key}>{chunks}</b>,
+              }),
+            )}
           </Box>
           <Box variant="small">
-            This removes only the claim record from this dashboard — the
-            document and its rule-validation outputs are untouched, and
-            reprocessing the document recreates the claim. Requires the Admin
-            or Author role.
+            {text.t(messages.deleteNote)}
           </Box>
           <ul>
             {selectedItems.map((i) => (
