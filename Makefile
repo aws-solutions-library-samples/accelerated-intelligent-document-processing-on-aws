@@ -1819,12 +1819,13 @@ ui-i18n-config-schema: ## Re-write the configuration editor's schema text as UI 
 	@echo "Writing the configuration schema's text as UI messages..."
 	$(UI_DEPS_LOCK) '$(NPM_CI) && node scripts/i18n/config-schema-messages.mjs'
 
-# The bundled extensions' own text is declared in feature-platform/<extension>/feature-ui/src/
-# messages.ts. Their pages are bundles of their own and cannot read the UI's catalogs, so this
+# The bundled extensions' own text is declared with defineMessages in the files of
+# feature-platform/<extension>/feature-ui/src that render it. Their pages are bundles of their own
+# and cannot read the UI's catalogs, so this
 # writes the messages into src/ui/src/i18n/extension-messages.generated.ts, which the extraction
 # reads (they are then translated and checked like the UI's own), and each extension's messages
 # with their translations into its feature-ui/src/i18n.generated.ts, which its bundle carries.
-# Run it after changing an extension's messages.ts and after translating them; the UI test suite
+# Run it after changing an extension's messages and after translating them; the UI test suite
 # fails when either file is out of date (issue #2267).
 ui-i18n-extensions: ## Write the bundled extensions' messages for the extraction and, with their translations, into each extension's feature-ui/src/i18n.generated.ts, then re-extract en.json (issue #2267)
 	@echo "Writing the bundled extensions' messages..."
