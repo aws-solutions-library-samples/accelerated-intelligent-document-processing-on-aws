@@ -143,7 +143,6 @@ from .models import (
     SearchCitation,
     SearchDocumentReference,
     SearchResult,
-    ThirdPartySourcesResult,
     StackDeletionResult,
     StackDeploymentResult,
     StackMonitorResult,
@@ -173,6 +172,7 @@ from .models import (
     TerraformMigrationStepResult,
     TestComparisonResult,
     TestRunResult,
+    ThirdPartySourcesResult,
     UseAsBaselineResult,
     classify_document_state,
 )
