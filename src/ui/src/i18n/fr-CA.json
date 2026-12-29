@@ -29376,7 +29376,7 @@
     "sourceHash": "3f150c7b734adf51"
   },
   "schemaConstants.format.idnEmail": {
-    "message": "Courriel IDN (ex. user@example.com)",
+    "message": "Courriel IDN (p. ex. user@example.com)",
     "sourceHash": "188cf403bd765ff9"
   },
   "schemaConstants.format.idnHostname": {

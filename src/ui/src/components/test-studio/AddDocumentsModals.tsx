@@ -320,8 +320,11 @@ const messages = defineMessages<{
 /** Where the translated optional note goes in the drawing below. */
 const OPTIONAL_NOTE_MARKER = '<optional-note>';
 
-/** The drawing of the zip layout: file and folder names, which stay as they are. The marker is the only prose slot. */
-const REQUIRED_STRUCTURE = `documents.zip
+/**
+ * The drawing of the zip layout: file and folder names, which stay as they are. The marker is the only prose slot.
+ * Users see it, so it has no ALL-CAPS name, which the string-debt gate would skip: the gate counts it (ruling 40e).
+ */
+const requiredStructure = `documents.zip
 └── documents/
     ├── input/
     │   ├── document1.pdf
@@ -337,7 +340,7 @@ const REQUIRED_STRUCTURE = `documents.zip
                 └── 1/
                     └── result.json`;
 
-const buildRequiredStructure = (optionalNote: string): string => REQUIRED_STRUCTURE.replace(OPTIONAL_NOTE_MARKER, () => optionalNote);
+const buildRequiredStructure = (optionalNote: string): string => requiredStructure.replace(OPTIONAL_NOTE_MARKER, () => optionalNote);
 
 export type AddDocumentsMode = 'pattern' | 'upload' | 'documents';
 

@@ -1174,7 +1174,10 @@ const MultiDocDiscoveryPanel = () => {
           {item.jobId.substring(0, 12)}...
         </Box>
       ),
-      width: 140,
+      // 195 rather than 140: the fr-CA header « Identifiant du travail » is 146 px wide at the
+      // default font and a header cell keeps 40 px for its padding, so 140 cut it (measured in
+      // the browser with the column shown). 146 + 40 = 186, plus a few to spare.
+      width: 195,
     },
   ];
 

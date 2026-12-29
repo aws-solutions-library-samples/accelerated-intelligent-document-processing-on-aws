@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 16,
-    "findings": 180
+    "files": 21,
+    "findings": 201
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -34,10 +34,14 @@
     "Bringing develop into backlog/staging-ab: the MCP Configuration page (McpConfigurationLayout.tsx), its navigation entry (navigation.tsx, 2 strings) and one Agent Chat string (AgentChatLayout.tsx) were written on the staging branch before the string-debt ratchet reached it, so they predate the gate on that branch. Converting them to react-intl messages is follow-up work, not part of a merge.",
     "useSchemaValidation.ts: the class-shape messages (must be object, must be string, must have required property) were already shown to users untranslated, as Ajv's own English messages; they became literals when the check was rewritten as plain code so it runs under a CSP without unsafe-eval. Converting this file's messages to react-intl is separate work.",
     "Quick Start's agent-only attachment note (sent inside a panel-context block the chat does not show) now has a refused variant; it stays English per src/ui/src/i18n/README.md",
-    "src/ui/src/components/configuration-layout/ConfigurationComparison.export.ts: the configuration comparison CSV's headers, English by design",
+    "src/ui/src/components/configuration-layout/ConfigurationComparison.export.ts: the configuration comparison CSV's headers and empty-cell word, English by design",
     "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts: a configuration profile as the Test Studio CSV and JSON downloads and the document list's Excel export write it (the profile with its revision, N/A when there is none, (deleted) when it is gone), English by design; the screens show it through formatConfigVersionLink's messages (#2267)",
     "src/ui/src/components/test-studio/TestResultsList.export.ts: the Test Studio run list's CSV download (its column headers and the quoting of its rows), English by design; the list itself shows every text through messages (#2267)",
     "src/ui/src/components/test-studio/TestComparison.export.ts: the Compare Test Runs CSV download (its section headings, column headers, row names and the words in its cells), English by design; the page shows the same figures through messages (#2267)",
+    "PR 3 (#2267), text these screens show but keep as written, now under names that are not ALL-CAPS so the gate counts it: src/ui/src/components/configuration-layout/PromptPreview.tsx, the classification class list's markup and its '(no schema)' and '(+N more)' words, which the preview shows as the model receives them, English by design (docs/web-ui.md, What stays English, Preview prompts); src/ui/src/components/json-schema-builder/constraints/ContainsSchemaBuilder.tsx, the custom schema field's placeholder, a JSON Schema document (code, the same in every language); src/ui/src/hooks/useSchemaDesigner.ts, the 'Item' suffix of a class name generated from a list's inline items, a stored configuration value the screen shows unchanged",
+    "PR 3 (#2267), ruling 40e: src/ui/src/components/configuration-layout/PromptPreview.tsx, develop's forced tool description and 'Expected Schema:' label, which the preview shows as the model receives them, English by design (docs/web-ui.md, What stays English, Preview prompts), now under names that are not ALL-CAPS so the gate counts them",
+    "src/ui/src/components/test-studio/AddDocumentsModals.tsx: the drawing of a zip's required structure that the Add documents dialog shows (requiredStructure): the folder and file names the importer reads (documents/, input/, baseline/, sections/, result.json) and two example file names, which stay as they are in every language; its one sentence is the message testStudio.addDocuments.structureOptionalNote. Named in camelCase so this gate counts it, ruling (40e) (#2267)",
+    "src/ui/src/components/test-studio/CreateTestSetWizard.tsx: the Create test set wizard's drawing of a zip's folder tree (zipTreeUntilNote, zipTreeAfterNote: the folder and file names the zip extractor reads, and two example file names) and its two placeholders (examplePattern, the file pattern *.pdf; timeFormatPlaceholder, the HH:mm:ss format the time field takes), which stay as they are in every language; the one sentence in the tree is the message testStudio.createTestSetWizard.zipStructureBaselineNote. Named in camelCase so this gate counts them, ruling (40d) (#2267)",
     "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts: the Capacity Planning CSV exports (capacity plan, document configurations, processing schedule, quota requirements), their column headers and report headings, English by design (#2267)",
     "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts: the tokens figure 0M that the capacity plan and quota exports write when there are no tokens, as they did before the page showed other languages, English by design (#2267)",
     "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts: the capacity calculator's words that the Capacity Planning CSV exports write (the summary cards' labels, the processing step names, the quota words and the Not configured cell), English by design like the module's other strings. They moved out of ALL_CAPS constants, whose strings this gate skips, so that it counts them."
@@ -47,15 +51,20 @@
     "src/ui/src/components/agent-chat/AgentChatLayout.tsx": 21,
     "src/ui/src/components/capacity-planning/CapacityPlanningLayout.export.ts": 72,
     "src/ui/src/components/configuration-layout/ConfigurationComparison.export.ts": 2,
+    "src/ui/src/components/configuration-layout/PromptPreview.tsx": 12,
     "src/ui/src/components/document-agents-layout/AgentMessagesDisplay.tsx": 1,
     "src/ui/src/components/document-panel/TroubleshootModal.tsx": 1,
     "src/ui/src/components/document-viewer/EvaluationReport.tsx": 6,
     "src/ui/src/components/document-viewer/MarkdownViewer.tsx": 4,
+    "src/ui/src/components/json-schema-builder/constraints/ContainsSchemaBuilder.tsx": 1,
     "src/ui/src/components/pages-panel/PageTextEditorModal.tsx": 1,
+    "src/ui/src/components/test-studio/AddDocumentsModals.tsx": 1,
+    "src/ui/src/components/test-studio/CreateTestSetWizard.tsx": 6,
     "src/ui/src/components/test-studio/TestComparison.export.ts": 37,
     "src/ui/src/components/test-studio/TestResultsList.export.ts": 8,
     "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts": 1,
     "src/ui/src/components/upload-document/UploadDocumentPanel.tsx": 1,
+    "src/ui/src/hooks/useSchemaDesigner.ts": 1,
     "src/ui/src/hooks/utils/graphql-error.ts": 1,
     "src/ui/src/utils/errorUtils.ts": 1,
     "src/ui/src/utils/github-feedback.ts": 22

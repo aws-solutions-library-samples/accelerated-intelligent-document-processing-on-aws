@@ -54,19 +54,22 @@ import {
   X_AWS_IDP_MULTI_INSTANCE,
 } from '../../constants/schemaConstants';
 
-// Line breaks and the fixed pieces of the prompt text assembled below. They are what the model
+// Line breaks and separators of the prompt text assembled below. They are what the model
 // receives (and what the Python assembly writes), so they stay as the backend has them.
 const NEWLINE = '\n';
 const BLANK_LINE = '\n\n';
 const CLASS_LIST_DESCRIPTION_OPEN = '  \t[ ';
 const CLASS_LIST_DESCRIPTION_CLOSE = ' ]';
-const NO_SCHEMA_ATTRIBUTES = '(no schema)';
-const ATTRIBUTES_OVERFLOW_OPEN = ', ...(+';
-const ATTRIBUTES_OVERFLOW_CLOSE = ' more)';
-const CLASS_BLOCK_OPEN = '<class name="';
-const CLASS_BLOCK_DESCRIPTION = '">\n  <description>';
-const CLASS_BLOCK_ATTRIBUTES = '</description>\n  <attributes>';
-const CLASS_BLOCK_CLOSE = '</attributes>\n</class>';
+// The prompt text's own words and markup. The preview shows them and the model receives them as the
+// backend writes them, so they stay English by design (docs/web-ui.md, "What stays English"). Their
+// names are not ALL-CAPS, so the string-debt gate counts them.
+const noSchemaAttributes = '(no schema)';
+const attributesOverflowOpen = ', ...(+';
+const attributesOverflowClose = ' more)';
+const classBlockOpen = '<class name="';
+const classBlockDescription = '">\n  <description>';
+const classBlockAttributes = '</description>\n  <attributes>';
+const classBlockClose = '</attributes>\n</class>';
 
 // ─── Messages ────────────────────────────────────────────────────────────────
 
@@ -981,9 +984,10 @@ export const EXTRACTION_TOOL_NAME = 'emit_extracted_fields';
  * The tool description sent with the toolSpec. Copied verbatim from
  * ``idp_common.extraction.forced_tool._TOOL_DESCRIPTION``: it is prompt text the
  * model reads, so showing an approximation of it would defeat the point of the
- * preview.
+ * preview. The Tool Schema tab shows it, English by design (docs/web-ui.md, "What stays
+ * English"), so its name is not ALL-CAPS and the string-debt gate counts it.
  */
-export const EXTRACTION_TOOL_DESCRIPTION =
+export const extractionToolDescription =
   "Return the extracted values as the TOP-LEVEL properties of this tool's input, " +
   'exactly as the schema declares them. Do NOT nest them under a wrapper key ' +
   "such as 'fields', 'data' or 'result'. Every value must come from the document " +
@@ -1012,8 +1016,12 @@ const TOOL_PROPERTY_NAME_PATTERN_TEXT = TOOL_PROPERTY_NAME_PATTERN.source;
 /** The forced-tool section's name as the settings form shows it (its `sectionLabel` in patterns/unified/template.yaml, without "(experimental)"). */
 export const FORCED_TOOL_SETTING = String(messages.settingForcedTool.defaultMessage);
 
-/** The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). */
-const EXPECTED_SCHEMA_LABEL = 'Expected Schema:';
+/**
+ * The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). The System
+ * Prompt tab shows it, English by design (docs/web-ui.md, "What stays English"), so its name is not
+ * ALL-CAPS and the string-debt gate counts it.
+ */
+const expectedSchemaLabel = 'Expected Schema:';
 
 /**
  * Placeholder → the icon and message of the marker shown in its place. The marker
@@ -1695,15 +1703,14 @@ function formatClassAndAttributeNamesAndDescriptions(classes: ClassSchema[]): st
       const attrNames = getAttributeNamesForClass(cls);
       let attrsText: string;
       if (attrNames.length === 0) {
-        attrsText = NO_SCHEMA_ATTRIBUTES;
+        attrsText = noSchemaAttributes;
       } else if (attrNames.length > MAX_ATTRIBUTES_PER_CLASS) {
         const overflow = attrNames.length - MAX_ATTRIBUTES_PER_CLASS;
-        attrsText =
-          attrNames.slice(0, MAX_ATTRIBUTES_PER_CLASS).join(', ') + ATTRIBUTES_OVERFLOW_OPEN + overflow + ATTRIBUTES_OVERFLOW_CLOSE;
+        attrsText = attrNames.slice(0, MAX_ATTRIBUTES_PER_CLASS).join(', ') + attributesOverflowOpen + overflow + attributesOverflowClose;
       } else {
         attrsText = attrNames.join(', ');
       }
-      return CLASS_BLOCK_OPEN + className + CLASS_BLOCK_DESCRIPTION + description + CLASS_BLOCK_ATTRIBUTES + attrsText + CLASS_BLOCK_CLOSE;
+      return classBlockOpen + className + classBlockDescription + description + classBlockAttributes + attrsText + classBlockClose;
     })
     .join('\n');
 }
@@ -1726,7 +1733,7 @@ function formatSchemaForPrompt(schema: ClassSchema): string {
 function toolSpecFor(schema: ClassSchema): Record<string, unknown> {
   return {
     name: EXTRACTION_TOOL_NAME,
-    description: EXTRACTION_TOOL_DESCRIPTION,
+    description: extractionToolDescription,
     inputSchema: { json: toolInputSchemaFor(schema) },
   };
 }
@@ -1778,7 +1785,7 @@ export function toolSpecWireText(schema: ClassSchema): string {
  * generator; saying what it does is.
  */
 export function expectedSchemaBlockFor(schema: ClassSchema): string {
-  return EXPECTED_SCHEMA_LABEL + NEWLINE + formatSchemaForPrompt(schema);
+  return expectedSchemaLabel + NEWLINE + formatSchemaForPrompt(schema);
 }
 
 /**
@@ -2516,7 +2523,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                   {...messages.divergenceRestatesSchema}
                   values={{
                     setting: intl.formatMessage(messages.settingRestateSchema),
-                    label: EXPECTED_SCHEMA_LABEL,
+                    label: expectedSchemaLabel,
                     nullType: '{"type": "null"}',
                     strong,
                     code,
@@ -2646,7 +2653,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 )}
                 {schemaDivergence.restatesSchema && (
                   <Box variant="small" color="text-body-secondary">
-                    <FormattedMessage {...messages.systemRestated} values={{ label: EXPECTED_SCHEMA_LABEL, strong, code }} />
+                    <FormattedMessage {...messages.systemRestated} values={{ label: expectedSchemaLabel, strong, code }} />
                   </Box>
                 )}
                 {/* In Advanced mode with no restatement there is nothing the preview

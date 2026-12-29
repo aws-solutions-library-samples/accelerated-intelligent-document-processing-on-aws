@@ -252,8 +252,11 @@ const messages = defineMessages<{
   },
 });
 
-/** The placeholder of the custom schema field: a JSON document, shown as it is. */
-const CUSTOM_SCHEMA_PLACEHOLDER = '{"type": "object", "properties": {"Status": {"const": "approved"}}}';
+/**
+ * The placeholder of the custom schema field: a JSON document, code written the same in every language, shown as it
+ * is. Shown, so its name is not ALL-CAPS and the string-debt gate counts it.
+ */
+const customSchemaPlaceholder = '{"type": "object", "properties": {"Status": {"const": "approved"}}}';
 
 const CONDITION_OPTIONS: ConditionOption[] = [
   { label: messages.conditionConst, value: 'const', description: messages.conditionConstDescription },
@@ -503,7 +506,7 @@ const ContainsSchemaBuilder = ({
             value={customSchema}
             onChange={({ detail }) => handleCustomSchemaChange(detail.value)}
             rows={8}
-            placeholder={CUSTOM_SCHEMA_PLACEHOLDER}
+            placeholder={customSchemaPlaceholder}
           />
         </FormField>
       )}

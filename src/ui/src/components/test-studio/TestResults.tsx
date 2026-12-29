@@ -52,6 +52,8 @@ import { getErrorMessage } from '../../utils/errorUtils';
 import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
+import { columnWidthsKey, headerWidth } from './headerWidths';
+import { scoreRangeLabel } from './scoreRanges';
 import {
   parseCostBreakdown,
   averageWeightedScoreOf,
@@ -965,6 +967,9 @@ interface FieldMetricsSectionProps {
   confidenceMetrics: unknown;
 }
 
+/** The width of the information icon a header carries after its text (MetricInfo's button and its gap). */
+const INFO_ICON_PX = 24;
+
 // The per-field metrics table. It is a component of its own, rather than a callback
 // rendered inline, because it holds state: hooks called inside a conditional render
 // callback run on some renders and not others, which React refuses.
@@ -1174,14 +1179,16 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       ),
       cell: (item: (typeof displayItems)[0]) => item.accuracy,
       sortingField: 'accuracy',
-      minWidth: 150,
+      // The table does not wrap its headers: each of these three is as wide as its header in the language shown,
+      // Accuracy with room for its information icon (« Exactitude » did not fit 150 px with the icon).
+      minWidth: Math.max(150, headerWidth(intl.formatMessage(messages.colAccuracy), 0) + INFO_ICON_PX),
     },
     {
       id: 'observations',
       header: intl.formatMessage(messages.colObservations),
       cell: (item: (typeof displayItems)[0]) => (item.observations > 0 ? item.observations : '—'),
       sortingField: 'observations',
-      minWidth: 120,
+      minWidth: headerWidth(intl.formatMessage(messages.colObservations), 120),
     },
     {
       id: 'accuracyMargin',
@@ -1212,7 +1219,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
           '—'
         ),
       sortingField: 'accuracyMarginValue',
-      minWidth: 130,
+      minWidth: headerWidth(intl.formatMessage(messages.colMargin), 130),
     },
     {
       id: 'precision',
@@ -1339,6 +1346,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       <ExpandableSection headerText={intl.formatMessage(messages.viewDetails)} defaultExpanded={false}>
         <Table
           {...collectionProps}
+          key={columnWidthsKey(allColumnDefinitions)}
           resizableColumns
           visibleColumns={fieldMetricsVisibleColumns}
           filter={
@@ -1903,7 +1911,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // A user who does not open the Configuration page gets profile names as text, not links to the access notice.
   const { groups } = useUserRole();
   const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
-  const { formatFixed, formatPercent, formatUsDollars } = useFormatters();
+  const { formatFixed, formatPercent, formatUsDollars, locale } = useFormatters();
   const [results, setResults] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   // The load error: the server's text as sent, matched below to tell a run still processing and worded when shown,
@@ -2624,7 +2632,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                   const sortedDocs = data.docs.sort((a, b) => b.score - a.score);
                   const topDocs = sortedDocs.slice(0, 3);
 
-                  let tooltip = intl.formatMessage(messages.chartTooltipRange, { count: data.count, range }) + '\n\n';
+                  let tooltip =
+                    intl.formatMessage(messages.chartTooltipRange, { count: data.count, range: scoreRangeLabel(range, locale) }) + '\n\n';
                   topDocs.forEach((doc) => {
                     tooltip += intl.formatMessage(messages.chartTooltipDoc, { docId: doc.docId, score: formatFixed(doc.score, 3) }) + '\n';
                   });
@@ -2657,6 +2666,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis
                         dataKey="range"
+                        tickFormatter={(range: string) => scoreRangeLabel(range, locale)}
                         angle={-45}
                         textAnchor="end"
                         height={55}
@@ -2673,7 +2683,9 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                       />
                       <Tooltip
                         formatter={(value, _name) => [value, intl.formatMessage(messages.chartYAxis)]}
-                        labelFormatter={(label) => intl.formatMessage(messages.chartScoreRange, { range: String(label) })}
+                        labelFormatter={(label) =>
+                          intl.formatMessage(messages.chartScoreRange, { range: scoreRangeLabel(String(label), locale) })
+                        }
                       />
                       <Bar
                         dataKey="count"
@@ -2696,6 +2708,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis
                         dataKey="range"
+                        tickFormatter={(range: string) => scoreRangeLabel(range, locale)}
                         angle={-45}
                         textAnchor="end"
                         height={55}
@@ -2712,7 +2725,9 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                       />
                       <Tooltip
                         formatter={(value, _name) => [value, intl.formatMessage(messages.chartYAxis)]}
-                        labelFormatter={(label) => intl.formatMessage(messages.chartScoreRange, { range: String(label) })}
+                        labelFormatter={(label) =>
+                          intl.formatMessage(messages.chartScoreRange, { range: scoreRangeLabel(String(label), locale) })
+                        }
                       />
                       <Line
                         type="monotone"
@@ -2955,18 +2970,22 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       <Modal
         visible={showDocumentsModal}
         onDismiss={() => setShowDocumentsModal(false)}
-        header={intl.formatMessage(messages.rangeHeader, { range: selectedRangeData?.range || '' })}
+        header={intl.formatMessage(messages.rangeHeader, { range: scoreRangeLabel(selectedRangeData?.range || '', locale) })}
         size="medium"
       >
         <Box>
           {selectedRangeData && selectedRangeData.docs?.length > 0 ? (
             <Table
+              // The ids wrap in their links, but the header does not: Document ID is as wide as its header in the
+              // language shown (« Identifiant de document » did not fit Cloudscape's 120 px), keyed by that width.
+              key={headerWidth(intl.formatMessage(messages.colDocumentId), 120)}
               resizableColumns
               items={selectedRangeData.docs}
               columnDefinitions={[
                 {
                   id: 'docId',
                   header: intl.formatMessage(messages.colDocumentId),
+                  width: headerWidth(intl.formatMessage(messages.colDocumentId), 120),
                   cell: (item) => (
                     <Button
                       variant="link"

@@ -195,8 +195,10 @@ const renderPage = async () => {
     </MemoryRouter>,
     FR_CA,
   );
-  // Cloudscape's French built-ins load after the first render, as the catalog does.
-  await waitFor(() => expect(document.body.innerHTML).not.toContain('Show path'));
+  // Cloudscape's French built-ins load after the first render, apart from the catalog, and in a loaded run (two
+  // workers, every file) they can take longer than waitFor's default second: wait for the breadcrumb's French path
+  // button, which the page draws in every state, before any check.
+  await waitFor(() => expect(document.body.innerHTML).toContain('Afficher le chemin'), { timeout: 5000 });
   return view;
 };
 
@@ -243,7 +245,8 @@ describe("a test set's page under fr-CA", () => {
   it('takes the page, its table and its notes from the catalog while loading', async () => {
     server.pending = true;
     await renderPage();
-    await screen.findByText(/⟦Loading documents⟧/);
+    // Found once in the table and, once Cloudscape's live region has caught up, once more in that region.
+    expect((await screen.findAllByText(/⟦Loading documents⟧/)).length).toBeGreaterThan(0);
     expect(screen.getByText(/⟦Test Set: ⟧/)).toBeInTheDocument();
     expect(outside()).toEqual([]);
   });

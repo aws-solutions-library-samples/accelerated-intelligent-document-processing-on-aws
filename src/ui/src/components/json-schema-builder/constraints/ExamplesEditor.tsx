@@ -225,8 +225,12 @@ const messages = defineMessages<{
   },
 });
 
-/** The JSON object of sample data that follows the first line of the Extraction Prompt placeholder: data, shown as it is. */
-const ATTRIBUTES_PROMPT_EXAMPLE_JSON = '{\n  "invoiceNumber": "INV-2024-001",\n  "date": "2024-01-15",\n  "total": 1250.00\n}';
+/**
+ * The JSON object of sample data that follows the first line of the Extraction Prompt placeholder: data, written the
+ * same in every language and shown as it is (a catalog message would lose its line breaks, which the extraction
+ * collapses). Shown, so its name is not ALL-CAPS and the string-debt gate counts it.
+ */
+const attributesPromptExampleJson = '{\n  "invoiceNumber": "INV-2024-001",\n  "date": "2024-01-15",\n  "total": 1250.00\n}';
 
 const code = (chunks: React.ReactNode[]): React.JSX.Element => <code>{chunks}</code>;
 
@@ -375,7 +379,7 @@ const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React
                     readOnly={readOnly}
                     value={readField(example, 'attributesPrompt')}
                     onChange={({ detail }) => handleUpdateExample(index, 'attributesPrompt', detail.value)}
-                    placeholder={[intl.formatMessage(messages.attributesPromptPlaceholder), ATTRIBUTES_PROMPT_EXAMPLE_JSON].join('\n')}
+                    placeholder={[intl.formatMessage(messages.attributesPromptPlaceholder), attributesPromptExampleJson].join('\n')}
                     rows={8}
                   />
                 </FormField>

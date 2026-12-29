@@ -1339,8 +1339,9 @@ once more.
   unless the question asks for another language. With any other agent selected as well, the
   answer is written in the chosen language;
 - CSV column headers and the words in their cells, generated report headings and exported files'
-  names, and in the files Test Studio and the document list export, the row names and words such
-  as `N/A`, `Total` and `(deleted)`, so that tools reading the exports keep working;
+  names, and in the files Test Studio, the document list and the configuration comparison export,
+  the row names and words such as `N/A`, `Total`, `(deleted)` and `Not set`, so that tools reading
+  the exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
@@ -1359,10 +1360,11 @@ once more.
   Amazon Bedrock Data Automation project`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types, for the review queues, such as the **Default** queue, and for
-  the sample documents on the **Upload Documents** page, as well as the sentence the backend
-  writes to say which configuration profile a document key gets and why: the result of
-  **Test a key** on the **Prefix Mappings** page, and the notices on the **Upload Documents**
-  page that show the same sentence;
+  the sample documents on the **Upload Documents** page, and the names and descriptions of the
+  standard classes and their attributes in **Import Standard Class** (an imported class keeps them
+  as written), as well as the sentence the backend writes to say which configuration profile a
+  document key gets and why: the result of **Test a key** on the **Prefix Mappings** page, and the
+  notices on the **Upload Documents** page that show the same sentence;
 - the database schema the **Document Analytics** page shows when an agent read it, which mirrors
   the schema the Analytics agent is given;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
