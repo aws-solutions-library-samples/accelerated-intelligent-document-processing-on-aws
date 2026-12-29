@@ -161,6 +161,23 @@ catalogue, from a newer stack or an extension, or one whose English changed, kee
 instead of showing the translation of something else. Under English the schema is used as it
 is.
 
+### The bundled extensions' text
+
+Each extension in `feature-platform/` with a page has its own bundle, which the UI loads at run
+time and which cannot read these catalogs. Its English is in its
+`feature-ui/src/messages.ts`, ids `extensions.<featureId in camelCase>.<area>.<name>`, as
+`{ id, defaultMessage, description }` string literals. `make ui-i18n-extensions`
+([`extension-messages.mjs`](../../scripts/i18n/extension-messages.mjs)) writes those messages into
+[`extension-messages.generated.ts`](extension-messages.generated.ts), so the extraction puts them in
+`en.json` and they are translated, reviewed and checked like the UI's own; and it writes each
+extension's messages, with every current translation, into its `feature-ui/src/i18n.generated.ts`
+with the formatter the page calls (`createText(locale)` with `t`, `rich`, `number`, `fixed`,
+`date`). Run it after changing a `messages.ts` and after any change to an `extensions.*` entry of a
+catalog (revise, ingest, drop-stale), then commit both. `extension-messages.test.ts` fails when
+either file is out of date. Either change alters that extension's bundle, so it needs a patch bump
+of the extension's `version` in its `feature.yaml`: an installed stack offers an update only for a
+new version.
+
 ## Dates, numbers, money
 
 [`format.ts`](format.ts) holds the display-only helpers and `useFormatters()`, which returns
