@@ -892,7 +892,9 @@ const App: React.FC<FeatureContext> = ({ featureApiEndpoint, getAuthToken, local
                   <Box variant="small" color="text-status-inactive">
                     {j.tier === 'custom'
                       ? text.t(messages.jobCustomVariants, { count: j.variants?.length ?? 0 })
-                      : j.tier}
+                      : j.tier && TIER_LABELS[j.tier]
+                        ? text.t(TIER_LABELS[j.tier])
+                        : j.tier}
                   </Box>
                 </SpaceBetween>
               ),

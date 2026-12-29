@@ -456,15 +456,13 @@ describe('the Choose variants section', () => {
     await loaded();
     pickTile('custom');
     clickIn(wrap().findExpandableSection()!.findContent(), fr('variants.selectAll'));
-    // Fixture data: test set and variant ids, the tier id under a job, the dash of an empty cell.
+    // Fixture data: test set and variant ids, the dash of an empty cell.
     const allowed = [
       'confbench-later',
       'confbench-clean',
       'confbench',
       'original',
       'custom99',
-      'clean',
-      'full',
       'A tier a newer backend adds',
       'Its summary, as the backend sends it.',
       'Clean baseline',
@@ -694,6 +692,31 @@ describe('the plural messages of the page', () => {
       expect(row(4)).toContain(t('jobs.progressInfo', { done: 1, planned: 2 }));
       // A job with nothing planned shows a dash, not a progress bar.
       expect(row(5)).not.toContain(t('jobs.progressInfo', { done: 0, planned: 0 }));
+    }
+  });
+});
+
+describe('the job table', () => {
+  it('names a tier the page knows as its tiles do, in each language, and any other as sent', async () => {
+    const newer = { jobId: 'j3', testSetId: 'confbench-newer', tier: 'newer', jobStatus: 'COMPLETED', plannedFiles: 1, filesUploaded: 1 };
+    serve({ jobs: [...JOBS, newer] });
+    const page = context('fr-CA');
+    const { rerender } = render(<App {...page} />);
+    await waitFor(() => expect(wrap().findTable()!.findRows().length).toBe(3));
+    // The small line under the test set id in its cell: the job's tier.
+    const tierLine = (row: number) =>
+      textOf(
+        wrap()
+          .findTable()!
+          .findBodyCell(row + 1, 1)!
+          .getElement()
+          .querySelector('small'),
+      );
+    for (const locale of LOCALES) {
+      if (locale === 'en') rerender(<App {...page} locale="en" />);
+      expect(tierLine(0)).toBe(texts[locale]('tiers.cleanLabel'));
+      expect(tierLine(1)).toBe(texts[locale]('tiers.fullLabel'));
+      expect(tierLine(2)).toBe('newer');
     }
   });
 });
