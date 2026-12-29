@@ -275,6 +275,7 @@ class TestConcurrentMigrationRace:
         mock_s3.copy_object.assert_not_called()
         # And must NOT have tried to delete a non-existent source.
         mock_s3.delete_object.assert_not_called()
+        mock_s3.delete_objects.assert_not_called()
 
 
 @pytest.mark.unit

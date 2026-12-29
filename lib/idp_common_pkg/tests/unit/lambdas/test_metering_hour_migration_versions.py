@@ -161,3 +161,19 @@ def test_a_sweep_that_cannot_delete_reports_it_without_failing(s3, mig, monkeypa
     assert outcome["status"] == "SUCCESS"
     assert "earlier versions of moved files not deleted" in outcome["reason"]
     assert len(_entries(s3, OLD)) == 2
+
+
+def test_the_sweep_does_not_start_inside_the_time_kept_for_answering(s3, mig):
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    s3.delete_object(Bucket=BUCKET, Key=OLD)
+
+    class Context:
+        def get_remaining_time_in_millis(self):
+            return (mig.SWEEP_MIN_REMAINING_SEC - 1) * 1000
+
+    outcome = mig._migrate({}, Context(), BUCKET)
+
+    assert outcome["status"] == "SUCCESS"
+    assert outcome["data"]["Swept"] == 0
+    assert "too little time" in outcome["reason"]
+    assert len(_entries(s3, OLD)) == 2

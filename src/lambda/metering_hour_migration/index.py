@@ -22,8 +22,11 @@ Why inline (vs. Step Functions):
 - Common case is small (dev stacks: 0 files; test stacks: 10K-100K).
 - With ~50 concurrent ``CopyObject`` calls and ~40 files/sec effective
   throughput (S3 rate limits + copy latency), the handler is bounded by
-  ``MAX_INLINE_FILES = 30_000`` — enough for typical stacks with a
-  ~12-15 min copy budget before the 900s Lambda timeout.
+  ``MAX_INLINE_FILES = 25_000`` — enough for typical stacks with a
+  ~12-15 min copy budget before the 900s Lambda timeout. Each file also
+  lists its versions before they are deleted, one request more than a
+  versionless delete, so the ceiling sits below the 30,000 the estimate
+  allowed for that.
 - For larger stacks, this handler fails loudly with a clear error that
   points at ``scripts/migrate_metering_hour_partition.py`` for manual
   execution. Failing during ``update-stack`` (before the Glue table
@@ -80,9 +83,15 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 COPY_BUDGET_SEC = 780
 # Fail-fast estimate: at ~40 files/sec with 50 concurrent workers
 # (CopyObject latency ~150ms + s3 rate limits), one Lambda invocation
-# can handle roughly 30K files comfortably. Larger workloads fall
+# can handle roughly 30K files with a versionless delete. Deleting every
+# version adds a ListObjectVersions per file (about one request in six),
+# so the ceiling keeps the same margin at 25K. Larger workloads fall
 # through to the "run the manual script" fail path.
-MAX_INLINE_FILES = 30_000
+MAX_INLINE_FILES = 25_000
+# The version sweep (_sweep_leftovers) starts only with this much of the
+# invocation left: its own work, bounded by MAX_INLINE_FILES keys listed
+# 50 at a time, plus the time to answer CloudFormation.
+SWEEP_MIN_REMAINING_SEC = 240
 # S3 CopyObject concurrency inside one Lambda.
 COPY_CONCURRENCY = 50
 
@@ -161,7 +170,7 @@ def _migrate(event, context, bucket: str):
     logger.info(f"Found {total} old-layout metering parquet files under s3://{bucket}/")
 
     if total == 0:
-        swept, sweep_problem = _sweep_leftovers(bucket)
+        swept, sweep_problem = _sweep_if_time(context, bucket)
         return _result(
             event,
             context,
@@ -309,11 +318,7 @@ def _migrate(event, context, bucket: str):
     reason = f"Migrated {moved} metering parquet files into hour-partitioned layout"
     if skipped_stray:
         reason += f" ({skipped_stray} stray non-metering parquet key(s) skipped)"
-    if time.time() > deadline:
-        # The handler's reserve is for answering CloudFormation, not for a sweep.
-        swept, sweep_problem = 0, "the copy budget was spent; re-run to delete them"
-    else:
-        swept, sweep_problem = _sweep_leftovers(bucket)
+    swept, sweep_problem = _sweep_if_time(context, bucket)
     return _result(
         event,
         context,
@@ -321,6 +326,25 @@ def _migrate(event, context, bucket: str):
         data={"Migrated": moved, "SkippedStray": skipped_stray, "Swept": swept},
         reason=reason + _sweep_note(swept, sweep_problem),
     )
+
+
+def _sweep_if_time(context, bucket: str) -> tuple[int, str]:
+    """Run the version sweep only when the invocation has time left for it.
+
+    The time the copy budget leaves is for answering CloudFormation: a sweep
+    that overran it would leave the custom resource unanswered and fail the
+    stack update, so with less than ``SWEEP_MIN_REMAINING_SEC`` left the
+    sweep is reported as not run instead.
+    """
+    remaining_ms = None
+    if context is not None and hasattr(context, "get_remaining_time_in_millis"):
+        remaining_ms = context.get_remaining_time_in_millis()
+    if isinstance(remaining_ms, int) and remaining_ms < SWEEP_MIN_REMAINING_SEC * 1000:
+        logger.warning(
+            f"{remaining_ms // 1000}s left; not sweeping the versions of moved files"
+        )
+        return 0, "too little time was left; update the stack again to delete them"
+    return _sweep_leftovers(bucket)
 
 
 def _sweep_leftovers(bucket: str) -> tuple[int, str]:
