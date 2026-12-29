@@ -296,3 +296,27 @@ def test_a_slow_batch_stops_part_way_rather_than_overrun_the_reserve(
     assert "ran out of time" in problem
     assert _entries(s3, keys[0]) == [] and _entries(s3, keys[1]) == []
     assert len(_entries(s3, keys[2])) == 2 and len(_entries(s3, keys[3])) == 2
+
+
+def test_a_sweep_that_reaches_every_key_as_time_runs_out_reports_no_problem(
+    s3, mig, monkeypatch
+):
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    s3.delete_object(Bucket=BUCKET, Key=OLD)
+    clock = {"now": 0.0}
+    monkeypatch.setattr(mig, "_clock", lambda: clock["now"])
+    real_delete = mig.delete_every_version
+
+    def last_batch_ends_late(*args, **kwargs):
+        deleted = real_delete(*args, **kwargs)
+        clock["now"] += 1000.0
+        return deleted
+
+    monkeypatch.setattr(mig, "delete_every_version", last_batch_ends_late)
+
+    class Context:
+        def get_remaining_time_in_millis(self):
+            return (mig.SWEEP_MIN_REMAINING_SEC + 60) * 1000
+
+    assert mig._sweep_if_time(Context(), BUCKET) == (1, "")
+    assert _entries(s3, OLD) == []

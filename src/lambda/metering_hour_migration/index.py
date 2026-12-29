@@ -10,9 +10,13 @@ Design
 ------
 - **On Create and Update:** list all keys under ``metering/`` that lack
   ``/hour=``; if the count is zero (fresh install with no data yet, or
-  an already-migrated stack), return SUCCESS with nothing to do.
-  Otherwise migrate in-Lambda with a ThreadPoolExecutor for parallel
-  ``CopyObject`` calls. Fresh installs no-op immediately (empty bucket).
+  an already-migrated stack), there is nothing to move. Otherwise migrate
+  in-Lambda with a ThreadPoolExecutor for parallel ``CopyObject`` calls,
+  deleting each moved original with every version, up to
+  ``MAX_INLINE_FILES`` (25,000) files. Either way the handler then sweeps
+  the versions an earlier release's migration left under old names
+  (``_sweep_if_time``), within the time the invocation has left; what it
+  could not finish is logged, and the stack update still succeeds.
 - **On Delete:** no-op in every stack status — the S3 files are managed by
   their bucket's own retention policy. The custom-resource contract
   (``idp_common.cfn.custom_resource``) answers every request; with no destroy
@@ -435,7 +439,9 @@ def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
             break
     if swept:
         logger.info(f"Deleted every version of {swept} moved metering files")
-    if out_of_time() or listing_cut:
+    # Report a cut-short sweep only when something may remain: a listing
+    # that stopped early, or keys it found and did not reach.
+    if listing_cut or swept < len(keys):
         logger.warning(
             f"Stopped the version sweep after {swept} files to leave time to "
             f"answer CloudFormation; {_RUN_THE_SCRIPT} (--bucket {bucket})"

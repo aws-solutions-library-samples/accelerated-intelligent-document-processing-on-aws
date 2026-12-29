@@ -77,11 +77,19 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent.parent / "lib" / "idp_common_pkg")
 )
 
-from idp_common.reporting.document_objects import (  # noqa: E402
-    delete_every_version,
-    keys_deleted_with_versions_left,
-    reporting_s3_client,
-)
+try:
+    from idp_common.reporting.document_objects import (  # noqa: E402
+        delete_every_version,
+        keys_deleted_with_versions_left,
+        reporting_s3_client,
+    )
+except ImportError:
+    print(
+        "ERROR: run this from a checkout of the repository: it needs "
+        "lib/idp_common_pkg beside it.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
 
 # pyarrow imported at module scope so a missing dep fails the OPERATOR
 # process cleanly at startup instead of being caught by

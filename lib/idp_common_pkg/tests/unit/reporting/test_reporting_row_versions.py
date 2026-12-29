@@ -304,3 +304,25 @@ def test_a_stopped_deletion_deletes_and_returns_only_the_keys_it_listed(s3):
     assert deleted == keys[:1]
     assert _entries(s3, keys[0]) == []
     assert len(_entries(s3, keys[1])) == 1 and len(_entries(s3, keys[2])) == 1
+
+
+def test_a_stopped_deletion_with_many_workers_deletes_exactly_what_it_listed(s3):
+    import threading
+
+    keys = [_key(f"{RUN}/{n}.pdf") for n in range(8)]
+    for n, key in enumerate(keys):
+        _put(s3, key, f"{RUN}/{n}.pdf")
+    lock = threading.Lock()
+    asked = []
+
+    def stop():
+        with lock:
+            asked.append(1)
+            return len(asked) > 3
+
+    deleted = d.delete_every_version(s3, BUCKET, keys, workers=4, stop=stop)
+
+    assert len(deleted) == 3
+    assert deleted == [key for key in keys if key in set(deleted)]
+    for key in keys:
+        assert (_entries(s3, key) == []) == (key in deleted)

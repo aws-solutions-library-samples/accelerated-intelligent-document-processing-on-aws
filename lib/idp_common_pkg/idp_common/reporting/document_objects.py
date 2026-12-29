@@ -365,6 +365,8 @@ def keys_deleted_with_versions_left(
     the prefix, as ``ListObjectVersions`` does. ``stop`` is asked after each
     page that has another after it; when it answers true, no further page is
     requested and the keys found so far are returned. Returned in key order.
+    A key whose earlier versions a lifecycle rule has already expired still has
+    its delete marker and is returned too; deleting it removes only the marker.
     """
     found: Set[str] = set()
     paginator = s3_client.get_paginator("list_object_versions")
