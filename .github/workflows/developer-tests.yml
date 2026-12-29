@@ -629,8 +629,8 @@ jobs:
   # <ref>@sha256:<digest>) and IDP_REGISTRY_MIRRORS (PREFIX=REPLACEMENT, comma-
   # separated) point the build at a mirror instead, to stay clear of Docker Hub's
   # anonymous pull limits. Unset, BUILDKIT_IMAGE is empty and the pin applies, and
-  # the steps below set IDP_REGISTRY_MIRRORS to the run's local registry; the
-  # digests are the lock's either way.
+  # the steps below set IDP_REGISTRY_MIRRORS to the run's local registry when
+  # they can; the digests are the lock's either way.
   # The arm64 Lambda base images come from Amazon ECR Public, which refuses an
   # anonymous runner address that has used its monthly allowance with "Data
   # limit exceeded", or a busy one with "Rate exceeded";
@@ -667,7 +667,11 @@ jobs:
       # ones a direct pull builds. Skipped when the IDP_REGISTRY_MIRRORS repository
       # variable names a mirror. An entry saved by a pull request is visible to that
       # pull request only; a `workflow_dispatch` run on develop saves one every pull
-      # request to develop can restore.
+      # request to develop can restore. An entry is about 1.1 GB of the repository's
+      # shared Actions cache, which evicts the least recently used entries first: a
+      # develop entry is restored by every pull request's run, so it stays recent, and
+      # a run that restores it saves nothing, so pull requests save entries of their
+      # own only between a lock change and the next run on develop.
       - name: Restore the base images from the cache
         id: base-images
         if: ${{ !vars.IDP_REGISTRY_MIRRORS }}
@@ -680,6 +684,8 @@ jobs:
       # warns and exports no mirror, and the build pulls from ECR Public as it would
       # without the cache. The builder is created here, with the host network so
       # that BuildKit reaches localhost; the build uses an existing builder as it is.
+      # The registry image comes from Docker Hub because a pull from ECR Public would
+      # spend the allowance this saves; if Docker Hub refuses it, the step gives up.
       - name: Serve the base images from a local registry
         id: local-mirror
         if: ${{ !vars.IDP_REGISTRY_MIRRORS }}
