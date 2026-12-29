@@ -148,6 +148,21 @@ describe('the health insurance review sample page in French (Canada)', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+  it('asks in French whether to delete the selected claims, their count bold inside the question', async () => {
+    serve();
+    render(<App {...context()} />);
+    await waitFor(() => expect(screen.getByText('claim-a.pdf')).toBeTruthy());
+    const table = createWrapper(document.body).findTable()!;
+    act(() => table.findRowSelectionArea(1)!.click());
+    act(() => table.findRowSelectionArea(2)!.click());
+    // The dialog's own Delete button, rendered closed, comes after the table's in the page.
+    act(() => fireEvent.click(screen.getAllByRole('button', { name: fr('table.delete') })[0]));
+    const dialog = createWrapper(document.body).findModal()!;
+    await waitFor(() => expect(textOf(dialog.findContent().getElement())).toContain(fr('delete.question', { count: 2 })));
+    const bold = [...dialog.findContent().getElement().querySelectorAll('b')].map((b) => textOf(b));
+    expect(bold).toEqual(['2 réclamations']);
+  });
+
   it('opens a claim: its status and rule results in French, a result the page does not know as sent', async () => {
     serve();
     render(<App {...context()} />);

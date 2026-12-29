@@ -20244,8 +20244,8 @@
     "sourceHash": "4625c2907a2433ba"
   },
   "extensions.sampleHealthInsuranceReview.delete.question": {
-    "message": "Supprimer <b>{count, plural, one {# réclamation} other {# réclamations}}</b> du tableau de bord?",
-    "sourceHash": "69300fac8d1b2952"
+    "message": "Supprimer {count, plural, one {<b># réclamation</b>} other {<b># réclamations</b>}} du tableau de bord?",
+    "sourceHash": "732516048f650214"
   },
   "extensions.sampleHealthInsuranceReview.detail.back": {
     "message": "Retour aux réclamations",

@@ -1875,9 +1875,9 @@ export const sampleHealthInsuranceReviewClaimsDashboardViewMessages = defineMess
   },
   deleteQuestion: {
     id: 'extensions.sampleHealthInsuranceReview.delete.question',
-    defaultMessage: 'Delete <b>{count, plural, one {# claim} other {# claims}}</b> from the dashboard?',
+    defaultMessage: 'Delete {count, plural, one {<b># claim</b>} other {<b># claims</b>}} from the dashboard?',
     description:
-      'Question at the top of the delete-claims dialog. {count} is the number of selected claims, such as 3. The tags <b> and </b> make the count and the noun bold: keep them around them.',
+      'Question at the top of the delete-claims dialog. {count} is the number of selected claims, such as 3. The tags <b> and </b> make the count and the noun bold: keep them around them, inside each plural option.',
   },
   deleteNote: {
     id: 'extensions.sampleHealthInsuranceReview.delete.note',

@@ -325,20 +325,14 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.sampleHealthInsuranceReview.delete.question': [
       { type: 0, value: 'Delete ' },
       {
-        type: 8,
-        value: 'b',
-        children: [
-          {
-            type: 6,
-            value: 'count',
-            options: {
-              one: { value: [{ type: 7 }, { type: 0, value: ' claim' }] },
-              other: { value: [{ type: 7 }, { type: 0, value: ' claims' }] },
-            },
-            offset: 0,
-            pluralType: 'cardinal',
-          },
-        ],
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 8, value: 'b', children: [{ type: 7 }, { type: 0, value: ' claim' }] }] },
+          other: { value: [{ type: 8, value: 'b', children: [{ type: 7 }, { type: 0, value: ' claims' }] }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
       },
       { type: 0, value: ' from the dashboard?' },
     ],
@@ -489,20 +483,14 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.sampleHealthInsuranceReview.delete.question': [
       { type: 0, value: 'Supprimer ' },
       {
-        type: 8,
-        value: 'b',
-        children: [
-          {
-            type: 6,
-            value: 'count',
-            options: {
-              one: { value: [{ type: 7 }, { type: 0, value: ' réclamation' }] },
-              other: { value: [{ type: 7 }, { type: 0, value: ' réclamations' }] },
-            },
-            offset: 0,
-            pluralType: 'cardinal',
-          },
-        ],
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 8, value: 'b', children: [{ type: 7 }, { type: 0, value: ' réclamation' }] }] },
+          other: { value: [{ type: 8, value: 'b', children: [{ type: 7 }, { type: 0, value: ' réclamations' }] }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
       },
       { type: 0, value: ' du tableau de bord?' },
     ],
