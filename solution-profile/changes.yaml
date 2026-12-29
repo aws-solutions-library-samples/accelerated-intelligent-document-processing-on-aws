@@ -49,6 +49,10 @@ releases:
         kind: action
         applies_if: "the Pricing page has been saved at least once"
         affects: [capability:cost-reporting]
+      - text: Update an installed test set generator extension (idp-data-generator) to 0.1.22 when it shows Update available; an earlier version fails every generation job, including Quick Start's optional test set and Test Studio's Generate Synthetic Data.
+        kind: action
+        applies_if: "the idp-data-generator extension is installed"
+        affects: [capability:test-studio, extension:feature-platform-extension]
       - text: If the Pricing page has ever been saved, the saved table holds the old x86_64 Lambda rate and overrides the default; choose Restore default price on the lambda/duration gb_seconds row, then Save changes, or Restore default (All) if there are no other custom prices. Reporting rows written before the update keep the old rate.
         kind: action
         applies_if: "the Pricing page has been saved at least once"
