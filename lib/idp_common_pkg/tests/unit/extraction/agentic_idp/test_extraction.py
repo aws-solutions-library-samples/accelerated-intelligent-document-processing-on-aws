@@ -72,6 +72,31 @@ class Address(BaseModel):
     zip_code: str
 
 
+#: The fields of the fictitious licence the licence test draws, one per line.
+SYNTHETIC_LICENSE_LINES = (
+    "DRIVER LICENSE",
+    "DL: A1234567   CLASS: C",
+    "LN: SMITH   FN: JANE",
+    "123 ANY STREET",
+    "ANY TOWN, CA 92127",
+    "DOB: 05/12/1985   SEX: F",
+    "HGT: 5-06   WGT: 140   EYES: BRN",
+    "ISS: 06/01/2023   EXP: 06/01/2027",
+)
+
+
+def _synthetic_license_image():
+    """A drawn licence card holding only the fictitious fields above."""
+    from PIL import ImageDraw, ImageFont
+
+    image = Image.new("RGB", (900, 560), color="white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=32)
+    for index, line in enumerate(SYNTHETIC_LICENSE_LINES):
+        draw.text((40, 30 + index * 62), line, fill="black", font=font)
+    return image
+
+
 class License(BaseModel):
     sex: str
     class_: str
@@ -127,7 +152,7 @@ def test_structured_output_call_license(execution_number):
     result, _ = structured_output(
         model_id=model_id,
         data_format=License,
-        prompt=Image.open(Path(__file__).parent / "old_cal_license.png"),
+        prompt=_synthetic_license_image(),
     )
 
     print(result)
@@ -137,10 +162,10 @@ def test_structured_output_call_license(execution_number):
     # five times over through the parametrize, so pinning a format string here
     # would fail on a conformant value, as the payslip test's `PayDate` did.
     assert datetime.strptime(result.issue_date, "%m/%d/%Y").date() == date(
-        1965, 8, 4
+        2023, 6, 1
     ), result.issue_date
     assert datetime.strptime(result.expiration_date, "%m/%d/%Y").date() == date(
-        1970, 8, 20
+        2027, 6, 1
     ), result.expiration_date
 
 

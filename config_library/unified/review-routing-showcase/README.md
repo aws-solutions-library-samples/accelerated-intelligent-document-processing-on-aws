@@ -95,7 +95,7 @@ Upload each sample under the `review-routing-showcase` profile.
 |---|---|---|
 | `samples/lending_package.pdf` | Specialist | The package contains a bank check |
 | `samples/bank-statement-multipage.pdf` | Compliance | The bank statement review policy is written so that this statement fails some of its policy rules |
-| `samples/fcc-invoices-7429ba503d96718740c2f714598b40a4.pdf` | Approvals | The invoice's gross total is over 1000. This document is not in a stack's bundled sample documents, so upload it from a copy of the repository |
+| `samples/fcc-invoices-7429ba503d96718740c2f714598b40a4.pdf` | Approvals | The invoice's gross total is over 1000 |
 | A W-2 from `samples/w2/` | Default | The document is a W-2 |
 
 The lending package contains a W-2 as well. It goes to Specialist, because the routing rules are tried in order and the bank check routing rule comes first.

@@ -217,7 +217,7 @@ python test_translation.py
 
 # 2. Live API test against the hosted Mistral OCR API (single image works without poppler)
 export MISTRAL_API_KEY="your-api-key"
-python test_local.py ../../old_cal_license.png            # single image
+python test_local.py <your-page-image>.png            # single image
 pip install pdf2image Pillow                              # (PDFs need poppler installed)
 python test_local.py ../../insurance_package.pdf --pages 1,2
 
@@ -225,7 +225,7 @@ python test_local.py ../../insurance_package.pdf --pages 1,2
 #    invokes the function, validates blocks + confidence + geometry + metering, cleans up)
 AWS_PROFILE=default python test_deployed.py \
   --bucket <your-idp-working-bucket-name> \
-  --image ../../old_cal_license.png
+  --image <your-page-image>.png
 ```
 
 ### Cohere Parse Configuration
@@ -279,7 +279,7 @@ python test_translation.py
 
 # 2. Live API test against the hosted Cohere Parse API
 export COHERE_API_KEY="your-api-key"
-python test_local.py ../../old_cal_license.png            # single image
+python test_local.py <your-page-image>.png            # single image
 pip install pdf2image Pillow                              # (PDFs need poppler installed)
 python test_local.py ../../insurance_package.pdf --pages 1,2
 
@@ -288,7 +288,7 @@ python test_local.py ../../insurance_package.pdf --pages 1,2
 #    of confidence, cleans up)
 AWS_PROFILE=default python test_deployed.py \
   --bucket <your-idp-working-bucket-name> \
-  --image ../../old_cal_license.png
+  --image <your-page-image>.png
 ```
 
 ### W-2 Copy Consistency Configuration

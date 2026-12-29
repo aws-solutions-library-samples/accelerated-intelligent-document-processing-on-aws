@@ -1743,9 +1743,7 @@ that for which preset a sample is designed for. It is **generated**, not committ
 writes one entry per top-level document plus one per known batch subdirectory, each
 carrying a `configId` naming a `config_library/unified` preset (or null when the
 sample is unassociated). So do not hand-maintain a list of samples here; a new file
-dropped into `samples/` is indexed automatically, unless its name is in the
-publisher's `_UNSHIPPED_SAMPLES`, which keeps a file in the repository but out of the
-release because the repository holds no terms for redistributing it.
+dropped into `samples/` is indexed automatically.
 
 `lending_package.pdf` is the general-purpose packet to reach for when you just need a
 document to push through a stack.
