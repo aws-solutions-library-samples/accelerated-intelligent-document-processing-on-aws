@@ -1,0 +1,17 @@
+# The lines of deploy/lambda/Dockerfile in https://github.com/strands-labs/strands-decider
+# that /licenses/MODIFICATIONS.md reads its arg. and pip. values from, copied verbatim.
+# source-revision: 79bf6e7184c166990eec79034667cc0bfd445e12
+# dockerfile-sha256: e19348ea380f5bb76cb3f6dd1feea2143a93803e898f53742671525404760d3d
+# When image/image.json moves to another source commit, copy these lines again from
+# the Dockerfile at that commit and update both header values; the test fails until
+# the revision here matches the descriptor's.
+ARG BASE=public.ecr.aws/lambda/python:3.12
+ARG LLAMA_CPP_REV=6184e92c57dcd34de8a3e381d7641a5e75250d5f
+RUN pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu \
+    && SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+lambda pip install . transformers==5.20.2
+ARG MODEL
+ARG MODEL_REVISION=main
+ARG VISION=false
+ARG DECODER_PRECISION=q8_0
+ARG VISION_PRECISION=f16
+      pydantic==2.14.0 numpy==2.5.3 tokenizers==0.23.2 safetensors==0.8.0 pillow==12.0.0 \

@@ -531,9 +531,9 @@ def read_descriptor(
     add_files = _read_add_files(
         where,
         document.get("addFiles") or [],
+        Path(source_dir) / source,
         platform_dir,
         extension_dir,
-        Path(source_dir) / source,
     )
     for _to, kind, value, _extra in add_files:
         if kind == "template":
@@ -623,9 +623,9 @@ def missing_required_files(descriptor: Descriptor, layers: list[Path]) -> list[s
 def _read_add_files(
     where: str,
     entries: object,
+    descriptor_dir: Path,
     platform_dir: Path | None = None,
     extension_dir: Path | None = None,
-    descriptor_dir: Path | None = None,
 ) -> tuple[tuple[str, str, str, str | None], ...]:
     _require(isinstance(entries, list), where, "addFiles is not a list")
     found: list[tuple[str, str, str, str | None]] = []
@@ -682,7 +682,7 @@ def _read_add_files(
                 f"addFiles sha256 of {url} must be 64 lowercase hex digits",
             )
             found.append((str(to), "url", str(url), str(digest)))
-        elif set(entry) == {"to", "template"} and descriptor_dir is not None:
+        elif set(entry) == {"to", "template"}:
             rel = _relative(where, entry["template"], "addFiles template")
             base = Path(descriptor_dir).resolve()
             target = Path(descriptor_dir) / rel

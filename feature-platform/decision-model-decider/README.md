@@ -32,7 +32,11 @@ URL to the base revision the new model commit's `provenance.json` records, updat
 `addFiles` in `image/image.json`, which puts the licence and notice files under
 `/licenses/` in the image, each URL pinned by SHA-256 (the build refuses a file
 whose bytes changed), and read `image/MODIFICATIONS.md.in` again, since it states
-in prose what each build step does to the model files.
+in prose what each build step does to the model files. Setting `VISION` to `false`
+also means removing `/opt/model/vision.gguf` from `requiredFiles` and its section
+from the template; otherwise the publish refuses the smaller image. A new source
+commit also means copying the Dockerfile lines the notice reads into
+`scripts/tests/fixtures/strands_decider_dockerfile_pins.txt` again.
 
 Tests: `ui-deployer/tests`, run by `make test` and `make test-packages-cicd`; the
 image's licence files and modification notice in

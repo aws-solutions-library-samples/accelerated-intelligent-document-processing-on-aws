@@ -110,14 +110,17 @@ def _hub_answers(document: dict):
     return fetch
 
 
-def _render(tmp_path) -> str:
+UPSTREAM_PINS = REPO_ROOT / "scripts/tests/fixtures/strands_decider_dockerfile_pins.txt"
+
+
+def _render(tmp_path, dockerfile_text: str | None = None) -> str:
     from idp_sdk._core.images import dockerfile_build
 
     descriptor = dockerfile_build.read_descriptor(REPO_ROOT, DECIDER_DIR)
     context = tmp_path / "context"
     dockerfile = context / descriptor.dockerfile
     dockerfile.parent.mkdir(parents=True)
-    dockerfile.write_text(_stand_in_dockerfile())
+    dockerfile.write_text(dockerfile_text or _stand_in_dockerfile())
     # Only the notice is staged: the other entries are files of the upstream
     # source or URLs fetched at publish time, which this offline test has neither.
     template_only = dataclasses.replace(
@@ -187,6 +190,31 @@ def test_the_notice_names_every_pinned_model_input(tmp_path):
     # Dated by the latest pinned Hub commit, never by the clock.
     assert f"Date: {max(STAND_IN_DATES)}." in notice
     assert notice == _render(tmp_path / "again")
+
+
+def test_the_upstream_dockerfile_supplies_every_value_the_notice_reads(tmp_path):
+    """The notice's arg. and pip. values come from the upstream Dockerfile, which
+    this repository does not hold. The lines they come from are recorded, for the
+    source commit the descriptor pins, and the notice renders from them: a name
+    upstream does not define, or a package it does not pin once, fails here
+    rather than at a release publish."""
+    document = _load(DECIDER)
+    recorded = UPSTREAM_PINS.read_text(encoding="utf-8")
+    (revision,) = re.findall(r"^# source-revision: ([0-9a-f]{40})$", recorded, re.M)
+    assert revision == document["context"]["git"]["revision"], (
+        "image.json moved to another source commit: copy the lines again from "
+        f"deploy/lambda/Dockerfile at it into {UPSTREAM_PINS.name}"
+    )
+    notice = _render(tmp_path, recorded)
+
+    (llama,) = re.findall(r"^ARG LLAMA_CPP_REV=([0-9a-f]{40})$", recorded, re.M)
+    assert f"commit\n  {llama}:" in notice
+    (licence,) = [
+        e for e in document["addFiles"] if e["to"] == "/licenses/llama.cpp/LICENSE"
+    ]
+    assert f"/llama.cpp/{llama}/LICENSE" in licence["url"]
+    assert "Quantized it to q8_0 " in notice
+    assert "PyTorch 2.14.1 " in notice and "Transformers\n  5.20.2," in notice
 
 
 def test_the_notice_maps_every_model_file_to_its_licence(tmp_path):
