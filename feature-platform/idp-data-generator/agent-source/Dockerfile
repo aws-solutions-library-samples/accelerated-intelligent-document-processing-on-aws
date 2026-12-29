@@ -62,8 +62,10 @@ WORKDIR /app
 # 0.8.12 is the last release that still has them (they log a deprecation warning
 # when called). strands-agents is pinned with it, to the release this pair was
 # checked with in a built image, so a later strands-agents cannot change how these
-# deprecated module tools load. Move these pins only together with seed-data, to
-# a SEED release that no longer imports those tools.
+# deprecated module tools load. Move the strands-agents-tools pin only together
+# with seed-data, to a SEED release that no longer imports those tools; the
+# strands-agents pin can move on its own once a built image shows the three
+# tools still import and run.
 RUN pip install "seed-data[augment]==0.0.7" "xhtml2pdf==0.2.28" \
         "strands-agents-tools==0.8.12" "strands-agents==1.71.0"
 

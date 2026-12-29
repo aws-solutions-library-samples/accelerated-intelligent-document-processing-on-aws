@@ -108,7 +108,7 @@ TOOLS_REMOVED_IN = {"strands-agents-tools": (0, 9, 0)}
 # SEED 0.0.7 requires strands-agents-tools>=0.8.
 SEED_TOOLS_FLOOR = {"strands-agents-tools": (0, 8)}
 # Packages pinned beside seed-data so that a later release cannot change the image.
-PINNED_WITH_SEED = ("strands-agents-tools", "strands-agents")
+SEED_COMPANION_PACKAGES = ("strands-agents-tools", "strands-agents")
 
 
 def _version(text):
@@ -123,18 +123,22 @@ def test_every_package_seed_imports_tools_from_is_pinned_before_their_removal(pa
     assert SEED_TOOLS_FLOOR[package] <= _version(version) < TOOLS_REMOVED_IN[package]
 
 
-@pytest.mark.parametrize("package", PINNED_WITH_SEED)
+@pytest.mark.parametrize("package", SEED_COMPANION_PACKAGES)
 def test_packages_pinned_with_seed_are_pinned_exactly_and_named_in_the_readme(package):
     _, version = _pin(package)
     readme = README.read_text(encoding="utf-8")
     assert f"`{package}=={version}`" in readme, (package, version)
 
 
-def test_readme_inventory_names_every_tool_seed_imports_from_a_pinned_package():
-    readme = README.read_text(encoding="utf-8")
-    for tools in SEED_IMPORTED_TOOLS.values():
+def test_readme_pin_paragraph_names_every_tool_seed_imports_from_the_package():
+    """The paragraph explaining a pin names each tool the pin exists to keep."""
+    paragraphs = README.read_text(encoding="utf-8").split("\n\n")
+    for package, tools in SEED_IMPORTED_TOOLS.items():
+        _, version = _pin(package)
+        found = [p for p in paragraphs if f"`{package}=={version}`" in p]
+        assert len(found) == 1, (package, version)
         for tool in tools:
-            assert f"`{tool}`" in readme, tool
+            assert f"`{tool}`" in found[0], (package, tool)
 
 
 def test_app_directory_is_not_handed_to_the_runtime_user():
@@ -193,7 +197,7 @@ def test_runtime_requirements_do_not_restate_the_pinned_packages():
     """A second spec in requirements.txt would be installed after the pins."""
     req = (EXT / "agent-source" / "requirements.txt").read_text(encoding="utf-8")
     lines = [ln.split("#")[0].strip() for ln in req.splitlines()]
-    for name in ("seed-data", "xhtml2pdf", *PINNED_WITH_SEED):
+    for name in ("seed-data", "xhtml2pdf", *SEED_COMPANION_PACKAGES):
         hits = [
             ln for ln in lines if re.match(rf"^{name}(?![a-z0-9-])", _normalise(ln))
         ]
