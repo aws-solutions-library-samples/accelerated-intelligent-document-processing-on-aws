@@ -3,6 +3,54 @@
 
 /** Typed client for the ConfBench Test Set feature API. */
 
+import { defineMessages, WordedError, type NoMessageValues, type Text } from './i18n.generated';
+
+const messages = defineMessages<{
+  requestFailed: { readonly status: number };
+  usdAmount: { readonly amount: string };
+  usdLessThanCent: NoMessageValues;
+  unitGb: { readonly size: string };
+  unitMb: { readonly size: string };
+  unitKb: { readonly size: string };
+  unitB: { readonly size: number };
+}>({
+  requestFailed: {
+    id: 'extensions.confbenchTestset.page.requestFailed',
+    defaultMessage: 'Request failed with status {status}',
+    description: "Error shown in the red alert on the Test Set - ConfBench extension's page when a call to its API fails and the server sent no error text. {status} is the HTTP status code, such as 500 or 403; keep it as it is.",
+  },
+  usdAmount: {
+    id: 'extensions.confbenchTestset.summary.usdAmount',
+    defaultMessage: '${amount}',
+    description: "A price in US dollars on the Test Set - ConfBench extension's page. {amount} is the number already written with two decimals, such as 0.02. Write it the way the language writes dollar amounts.",
+  },
+  usdLessThanCent: {
+    id: 'extensions.confbenchTestset.summary.usdLessThanCent',
+    defaultMessage: '<$0.01',
+    description: "A price in US dollars on the Test Set - ConfBench extension's page used when the amount is under one cent: less than 0.01 US dollars. Write it the way the language writes it.",
+  },
+  unitGb: {
+    id: 'extensions.confbenchTestset.units.gb',
+    defaultMessage: '{size} GB',
+    description: "A size in gigabytes on the Test Set - ConfBench extension's page. {size} is the number already written, such as 32.71. Use the language's usual unit for 10^9 bytes.",
+  },
+  unitMb: {
+    id: 'extensions.confbenchTestset.units.mb',
+    defaultMessage: '{size} MB',
+    description: "A size in megabytes on the Test Set - ConfBench extension's page. {size} is the number already written, such as 402.4. Use the language's usual unit for 10^6 bytes.",
+  },
+  unitKb: {
+    id: 'extensions.confbenchTestset.units.kb',
+    defaultMessage: '{size} KB',
+    description: "A size in kilobytes on the Test Set - ConfBench extension's page. {size} is the number already written, such as 512. Use the language's usual unit for 10^3 bytes.",
+  },
+  unitB: {
+    id: 'extensions.confbenchTestset.units.b',
+    defaultMessage: '{size} B',
+    description: "A size in bytes on the Test Set - ConfBench extension's page. {size} is the number, such as 640. Use the language's usual unit for one byte.",
+  },
+});
+
 export interface Variant {
   name: string;
   files: number;
@@ -84,11 +132,11 @@ async function call<T>(
     // Non-JSON body — surface the raw text below.
   }
   if (!resp.ok) {
-    const message =
-      (body && typeof body === 'object' && 'error' in body
-        ? String((body as { error: unknown }).error)
-        : text) || `Request failed with status ${resp.status}`;
-    throw new ApiError(resp.status, message);
+    const sent =
+      body && typeof body === 'object' && 'error' in body ? String((body as { error: unknown }).error) : text;
+    // A server's error text stays as sent; only the page's own fallback is worded.
+    if (!sent) throw new WordedError(messages.requestFailed, { status: resp.status });
+    throw new ApiError(resp.status, sent);
   }
   return body as T;
 }
@@ -129,11 +177,11 @@ export const deleteDataset = (
 // ---------------------------------------------------------------------------
 
 /** Bytes as GB/MB with one decimal — the unit an admin reasons about here. */
-export function formatBytes(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
-  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
-  if (bytes >= 1e3) return `${(bytes / 1e3).toFixed(0)} KB`;
-  return `${bytes} B`;
+export function formatBytes(text: Text, bytes: number): string {
+  if (bytes >= 1e9) return text.t(messages.unitGb, { size: text.fixed(bytes / 1e9, 2) });
+  if (bytes >= 1e6) return text.t(messages.unitMb, { size: text.fixed(bytes / 1e6, 1) });
+  if (bytes >= 1e3) return text.t(messages.unitKb, { size: text.fixed(bytes / 1e3, 0) });
+  return text.t(messages.unitB, { size: bytes });
 }
 
 /**
@@ -152,7 +200,7 @@ export function estimateMonthlyStorageUsd(bytes: number): number {
   return (bytes / 1e9) * S3_STANDARD_USD_PER_GB_MONTH;
 }
 
-export function formatUsd(amount: number): string {
-  if (amount < 0.01) return '<$0.01';
-  return `$${amount.toFixed(2)}`;
+export function formatUsd(text: Text, amount: number): string {
+  if (amount < 0.01) return text.t(messages.usdLessThanCent);
+  return text.t(messages.usdAmount, { amount: text.fixed(amount, 2) });
 }

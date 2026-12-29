@@ -19135,6 +19135,330 @@
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
   },
+  "extensions.confbenchTestset.deleteDialog.body": {
+    "defaultMessage": "Permanently delete <code>{testSetId}</code> — every ingested document and its ground-truth baseline — from the Test Set bucket, and remove it from Test Studio.",
+    "description": "Text of the Delete test set dialog on the Test Set - ConfBench extension's page. <code>{testSetId}</code> is the id of the test set, such as confbench-light; keep it as written. Test Set bucket is the storage that holds the web UI's test sets. Test Studio is the name of a web UI screen: use the name the web UI's navigation shows for Test Studio."
+  },
+  "extensions.confbenchTestset.deleteDialog.delete": {
+    "defaultMessage": "Delete",
+    "description": "Button of the Delete test set dialog on the Test Set - ConfBench extension's page that deletes the test set."
+  },
+  "extensions.confbenchTestset.deleteDialog.warning": {
+    "defaultMessage": "Test results that already reference this test set are not deleted, but its documents will no longer be browsable. You can re-ingest later.",
+    "description": "Yellow warning in the Delete test set dialog on the Test Set - ConfBench extension's page. To re-ingest is to run an ingest job again."
+  },
+  "extensions.confbenchTestset.deployDialog.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button on the Test Set - ConfBench extension's page that closes a confirmation dialog without doing anything."
+  },
+  "extensions.confbenchTestset.deployDialog.header": {
+    "defaultMessage": "Deploy ConfBench test set",
+    "description": "Title of the confirmation dialog opened by the Deploy test set button on the Test Set - ConfBench extension's page."
+  },
+  "extensions.confbenchTestset.deployDialog.noiseVariants": {
+    "defaultMessage": "Noise variants",
+    "description": "Label of a figure in the Deploy dialog on the Test Set - ConfBench extension's page: how many noise variants are chosen."
+  },
+  "extensions.confbenchTestset.deployDialog.startIngest": {
+    "defaultMessage": "Start ingest",
+    "description": "Button of the Deploy dialog on the Test Set - ConfBench extension's page that starts the ingest job."
+  },
+  "extensions.confbenchTestset.deployDialog.warning": {
+    "defaultMessage": "This downloads {size} from HuggingFace into your Test Set bucket. Large selections can take a while — the full dataset moves {fullSize} and typically runs for an hour or more. The job continues in the background if you navigate away.",
+    "description": "Yellow warning in the Deploy dialog on the Test Set - ConfBench extension's page. {size} is the chosen download size with a unit, such as 1.2 GB. {fullSize} is the size of the whole dataset with a unit, such as 32.71 GB. HuggingFace is a product name. Test Set bucket is the storage that holds the web UI's test sets."
+  },
+  "extensions.confbenchTestset.jobs.colActions": {
+    "defaultMessage": "Actions",
+    "description": "Column header of the ingest jobs list on the Test Set - ConfBench extension's page: buttons for each job."
+  },
+  "extensions.confbenchTestset.jobs.colIssues": {
+    "defaultMessage": "Skipped / failed",
+    "description": "Column header of the ingest jobs list on the Test Set - ConfBench extension's page: how many documents the job skipped or failed to copy."
+  },
+  "extensions.confbenchTestset.jobs.colProgress": {
+    "defaultMessage": "Progress",
+    "description": "Column header of the ingest jobs list on the Test Set - ConfBench extension's page: how many documents the job has handled."
+  },
+  "extensions.confbenchTestset.jobs.colStarted": {
+    "defaultMessage": "Started",
+    "description": "Column header of the ingest jobs list on the Test Set - ConfBench extension's page: when the job started."
+  },
+  "extensions.confbenchTestset.jobs.colStatus": {
+    "defaultMessage": "Status",
+    "description": "Column header of the ingest jobs list on the Test Set - ConfBench extension's page: the state of the job."
+  },
+  "extensions.confbenchTestset.jobs.customVariants": {
+    "defaultMessage": "{count, plural, one {# variants} other {# variants}}",
+    "description": "Small text under a test set id in the ingest jobs list on the Test Set - ConfBench extension's page, for a job whose variants were hand-picked. {count} is the number of noise variants, such as 3. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.jobs.deleteTestSet": {
+    "defaultMessage": "Delete test set",
+    "description": "Link-style button in each row of the ingest jobs list on the Test Set - ConfBench extension's page, and title of the dialog it opens, that deletes the job's test set."
+  },
+  "extensions.confbenchTestset.jobs.description": {
+    "defaultMessage": "Ingest runs in the background. Progress updates every 10 seconds while a job is active.",
+    "description": "Text under the heading of the list of ingest jobs on the Test Set - ConfBench extension's page."
+  },
+  "extensions.confbenchTestset.jobs.docsInBucket": {
+    "defaultMessage": "{count, plural, one {# documents in bucket} other {# documents in bucket}}",
+    "description": "Progress cell of a completed ingest job on the Test Set - ConfBench extension's page: {count} is the number of documents now in the test set bucket (the storage), such as 525. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.jobs.empty": {
+    "defaultMessage": "No ingest jobs yet. Choose a size above and select <b>Deploy test set</b>.",
+    "description": "Text of the empty list of ingest jobs on the Test Set - ConfBench extension's page. <b>...</b> names the button Deploy test set: use the same words as that button."
+  },
+  "extensions.confbenchTestset.jobs.failed": {
+    "defaultMessage": "{count, plural, one {# failed} other {# failed}}",
+    "description": "Red badge in the Skipped / failed column of the ingest jobs list on the Test Set - ConfBench extension's page: {count} documents failed to copy, such as 3 failed. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.jobs.header": {
+    "defaultMessage": "Ingest jobs",
+    "description": "Heading of the box that lists ingest jobs on the Test Set - ConfBench extension's page. An ingest job copies benchmark documents into a test set in the background."
+  },
+  "extensions.confbenchTestset.jobs.progressInfo": {
+    "defaultMessage": "{done, number} of {planned, plural, one {# documents} other {# documents}}",
+    "description": "Text beside the progress bar of a running ingest job on the Test Set - ConfBench extension's page: {done} documents handled so far out of {planned} planned, such as 120 of 525 documents. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.jobs.skipped": {
+    "defaultMessage": "{count, plural, one {# skipped} other {# skipped}}",
+    "description": "Badge in the Skipped / failed column of the ingest jobs list on the Test Set - ConfBench extension's page: {count} documents were skipped because they were already there, such as 12 skipped. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.jobs.status.completed": {
+    "defaultMessage": "Completed",
+    "description": "Status of an ingest job in the Status column on the Test Set - ConfBench extension's page, next to a status icon: the job finished successfully."
+  },
+  "extensions.confbenchTestset.jobs.status.failed": {
+    "defaultMessage": "Failed",
+    "description": "Status of an ingest job in the Status column on the Test Set - ConfBench extension's page, next to a status icon: the job failed."
+  },
+  "extensions.confbenchTestset.jobs.status.running": {
+    "defaultMessage": "Running",
+    "description": "Status of an ingest job in the Status column on the Test Set - ConfBench extension's page, next to a status icon: the job is running."
+  },
+  "extensions.confbenchTestset.jobs.status.starting": {
+    "defaultMessage": "STARTING",
+    "description": "Status of an ingest job in the Status column on the Test Set - ConfBench extension's page: the job was created and has not begun. The English is the status code, shown as it comes from the server."
+  },
+  "extensions.confbenchTestset.page.chooseSize": {
+    "defaultMessage": "Choose a dataset size",
+    "description": "Heading of the first box on the Test Set - ConfBench extension's page, above the choice of how much of the dataset to deploy."
+  },
+  "extensions.confbenchTestset.page.description": {
+    "defaultMessage": "Deploy the <link>amazon/ConfBench</link> benchmark into Test Studio. 75 verified FCC invoices, each degraded by up to 21 Augraphy noise pipelines — {count, plural, one {# documents} other {# documents}}, {size} in total. Choose how much to ingest; nothing is downloaded until you start a job.",
+    "description": "Line under the heading of the first box on the Test Set - ConfBench extension's page. <link>...</link> is a link to the dataset on HuggingFace: keep amazon/ConfBench as written inside it. Test Studio is the name of a web UI screen: use the name the web UI's navigation shows for Test Studio. FCC and Augraphy are names; keep them. {count} is the number of documents in the whole dataset, such as 1346. {size} is the size of the whole dataset with its unit, such as 32.71 GB. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.page.errorHeader": {
+    "defaultMessage": "Something went wrong",
+    "description": "Header of the red error alert at the top of the Test Set - ConfBench extension's page. The error text under it comes from the server or from another message."
+  },
+  "extensions.confbenchTestset.page.loading": {
+    "defaultMessage": "Loading the ConfBench variant catalog…",
+    "description": "Text under the spinner while the Test Set - ConfBench extension's page loads its catalog of noise variants. A variant is one version of the benchmark documents with one kind of degradation (noise) applied. ConfBench is a product name."
+  },
+  "extensions.confbenchTestset.page.noEndpoint": {
+    "defaultMessage": "No feature API endpoint configured for this extension.",
+    "description": "Error shown in the red alert on the Test Set - ConfBench extension's page when the extension has no web address for its own API. A feature API is the extension's own API."
+  },
+  "extensions.confbenchTestset.page.noticeDeleted": {
+    "defaultMessage": "Deleted test set \"{testSetId}\" ({count, plural, one {# objects} other {# objects}} removed).",
+    "description": "Green confirmation shown on the Test Set - ConfBench extension's page after the user deletes a test set. {testSetId} is the id of the test set, such as confbench-light; keep it as written. {count} is the number of stored files (objects) removed, such as 75. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.page.noticeStarted": {
+    "defaultMessage": "Started ingest of {count, plural, one {# documents} other {# documents}} into test set \"{testSetId}\". This runs in the background — you can leave this page.",
+    "description": "Green confirmation shown on the Test Set - ConfBench extension's page after the user starts an ingest (a job that copies benchmark documents into a Test Studio test set). {count} is the number of documents planned, such as 525. {testSetId} is the id of the test set, such as confbench-light; keep it as written, with the quotation marks around it. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.page.requestFailed": {
+    "defaultMessage": "Request failed with status {status}",
+    "description": "Error shown in the red alert on the Test Set - ConfBench extension's page when a call to its API fails and the server sent no error text. {status} is the HTTP status code, such as 500 or 403; keep it as it is."
+  },
+  "extensions.confbenchTestset.run.body": {
+    "defaultMessage": "Once a job completes, open <b>Test Studio</b> and select the test set (for example <code>{example}</code>). The <b>Configuration version</b> is preselected to <code>{profile}</code> — the Invoice extraction schema this extension installed — because each ConfBench test set records that configuration on itself.",
+    "description": "Paragraph in the last box on the Test Set - ConfBench extension's page. <b>Test Studio</b> is the name of a web UI screen: use the name the web UI's navigation shows for Test Studio. <b>Configuration version</b> is the name of a field in the web UI's Test Studio, where the user chooses which version of a configuration to test with: use the web UI's own words for it. <code>...</code> wraps technical names; {example} is a test set id and {profile} is a configuration name: keep both as written. Invoice extraction is the type of the configuration's schema."
+  },
+  "extensions.confbenchTestset.run.description": {
+    "defaultMessage": "How to evaluate against an ingested ConfBench test set.",
+    "description": "Text under the heading of the last box on the Test Set - ConfBench extension's page. An ingested test set is one the documents were copied into."
+  },
+  "extensions.confbenchTestset.run.header": {
+    "defaultMessage": "Running a test",
+    "description": "Heading of the last box on the Test Set - ConfBench extension's page, which explains how to run a test on an ingested test set."
+  },
+  "extensions.confbenchTestset.run.note": {
+    "defaultMessage": "That schema is identical to <code>realkie-fcc-verified</code>, which is what makes accuracy on the degraded variants directly comparable to the clean baseline. You can of course pick a different version to compare configurations against the same documents — activate your own and select it here.",
+    "description": "Blue notice in the last box on the Test Set - ConfBench extension's page. <code>realkie-fcc-verified</code> is a configuration name; keep it as written. A degraded variant is a version of the documents with noise added. To activate a version is to make it the active one in the web UI's configuration screens."
+  },
+  "extensions.confbenchTestset.summary.alreadyBody": {
+    "defaultMessage": "{count, plural, one {# objects} other {# objects}} are already in this test set. Running an ingest again re-downloads and overwrites the same documents; delete the test set first if you want a clean slate.",
+    "description": "Text of the blue notice on the Test Set - ConfBench extension's page shown when the chosen test set already holds documents. {count} is the number of stored files (objects), such as 1346. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.summary.alreadyHeader": {
+    "defaultMessage": "\"{testSetId}\" already has data",
+    "description": "Header of the blue notice on the Test Set - ConfBench extension's page shown when the chosen test set already holds documents. {testSetId} is the id of the test set, such as confbench-light; keep it as written, with the quotation marks."
+  },
+  "extensions.confbenchTestset.summary.deploy": {
+    "defaultMessage": "Deploy test set",
+    "description": "Main button on the Test Set - ConfBench extension's page that opens the confirmation dialog to start copying the chosen documents into a test set. It is also named in the empty-table message, which must use the same words."
+  },
+  "extensions.confbenchTestset.summary.documents": {
+    "defaultMessage": "Documents",
+    "description": "Label of a figure on the Test Set - ConfBench extension's page (the first box and the confirmation dialog): the number of documents the chosen size contains."
+  },
+  "extensions.confbenchTestset.summary.downloadSize": {
+    "defaultMessage": "Download size",
+    "description": "Label of a figure on the Test Set - ConfBench extension's page (the first box and the confirmation dialog): how many bytes the chosen size downloads, shown with a unit such as 1.2 GB."
+  },
+  "extensions.confbenchTestset.summary.estStorage": {
+    "defaultMessage": "Est. S3 storage",
+    "description": "Label of a figure on the Test Set - ConfBench extension's page (the first box and the confirmation dialog): the estimated monthly cost of keeping the documents in Amazon S3. Est. is short for estimated. S3 is a product name."
+  },
+  "extensions.confbenchTestset.summary.perMonth": {
+    "defaultMessage": "{amount}/month",
+    "description": "Value of the estimated storage cost on the Test Set - ConfBench extension's page: {amount} is a price already written, such as $0.02 or <$0.01, followed by a per-month rate."
+  },
+  "extensions.confbenchTestset.summary.refresh": {
+    "defaultMessage": "Refresh",
+    "description": "Button on the Test Set - ConfBench extension's page that loads the catalog and the ingest jobs again."
+  },
+  "extensions.confbenchTestset.summary.storageEstimate": {
+    "defaultMessage": "Storage estimate uses S3 Standard list price (${price}/GB-month, us-east-1) and excludes request and data-transfer charges. Your actual cost depends on region and on the Test Set bucket's retention policy.",
+    "description": "Small note under the figures on the Test Set - ConfBench extension's page. {price} is a price per gigabyte per month, such as 0.023, in US dollars. S3 Standard and us-east-1 (an AWS Region) are names; keep them as written. Test Set bucket is the storage that holds the web UI's test sets."
+  },
+  "extensions.confbenchTestset.summary.testSet": {
+    "defaultMessage": "Test set",
+    "description": "Label of a figure and column header on the Test Set - ConfBench extension's page and in its dialogs: the id of a Test Studio test set the documents go into. Use the name the web UI uses for a test set."
+  },
+  "extensions.confbenchTestset.summary.usdAmount": {
+    "defaultMessage": "${amount}",
+    "description": "A price in US dollars on the Test Set - ConfBench extension's page. {amount} is the number already written with two decimals, such as 0.02. Write it the way the language writes dollar amounts."
+  },
+  "extensions.confbenchTestset.summary.usdLessThanCent": {
+    "defaultMessage": "<$0.01",
+    "description": "A price in US dollars on the Test Set - ConfBench extension's page used when the amount is under one cent: less than 0.01 US dollars. Write it the way the language writes it."
+  },
+  "extensions.confbenchTestset.tiers.cleanLabel": {
+    "defaultMessage": "Clean baseline",
+    "description": "Name of the size choice (tile) with id 'clean' on the Test Set - ConfBench extension's page, shown before the size. Same text as the backend's label for this choice (feature-api/variants.py, TIERS['clean'], line 170)."
+  },
+  "extensions.confbenchTestset.tiers.cleanSummary": {
+    "defaultMessage": "The 75 source invoices with no degradation. Equivalent to RealKIE-FCC-Verified; useful as the control arm.",
+    "description": "Sentence under the size choice with id 'clean' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['clean'], line 171). RealKIE-FCC-Verified is the name of a dataset; keep it as written."
+  },
+  "extensions.confbenchTestset.tiers.customDescription": {
+    "defaultMessage": "Hand-pick individual noise pipelines — useful when targeting one specific degradation type. Sizes per variant are shown below.",
+    "description": "Text under the title of the last size choice (tile) on the Test Set - ConfBench extension's page."
+  },
+  "extensions.confbenchTestset.tiers.customLabel": {
+    "defaultMessage": "Choose variants",
+    "description": "Title of the last size choice (tile) on the Test Set - ConfBench extension's page, which lets the user pick noise variants one by one."
+  },
+  "extensions.confbenchTestset.tiers.fullLabel": {
+    "defaultMessage": "Full dataset",
+    "description": "Name of the size choice (tile) with id 'full' on the Test Set - ConfBench extension's page, shown before the size. Same text as the backend's label for this choice (feature-api/variants.py, TIERS['full'], line 199)."
+  },
+  "extensions.confbenchTestset.tiers.fullSummary": {
+    "defaultMessage": "All 21 noise variants — the complete published benchmark.",
+    "description": "Sentence under the size choice with id 'full' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['full'], line 200). RealKIE-FCC-Verified is the name of a dataset; keep it as written."
+  },
+  "extensions.confbenchTestset.tiers.lightLabel": {
+    "defaultMessage": "Light noise",
+    "description": "Name of the size choice (tile) with id 'light' on the Test Set - ConfBench extension's page, shown before the size. Same text as the backend's label for this choice (feature-api/variants.py, TIERS['light'], line 177)."
+  },
+  "extensions.confbenchTestset.tiers.lightSummary": {
+    "defaultMessage": "Clean plus the three lightest degradation pipelines. Enough to see whether noise moves your numbers at all.",
+    "description": "Sentence under the size choice with id 'light' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['light'], line 178). RealKIE-FCC-Verified is the name of a dataset; keep it as written."
+  },
+  "extensions.confbenchTestset.tiers.representativeLabel": {
+    "defaultMessage": "Representative spread",
+    "description": "Name of the size choice (tile) with id 'representative' on the Test Set - ConfBench extension's page, shown before the size. Same text as the backend's label for this choice (feature-api/variants.py, TIERS['representative'], line 184)."
+  },
+  "extensions.confbenchTestset.tiers.representativeSummary": {
+    "defaultMessage": "One pipeline sampled from each severity band, clean through heavy. The recommended default for calibration work.",
+    "description": "Sentence under the size choice with id 'representative' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['representative'], line 185). RealKIE-FCC-Verified is the name of a dataset; keep it as written."
+  },
+  "extensions.confbenchTestset.tiers.tileDescription": {
+    "defaultMessage": "{files, plural, one {# documents} other {# documents}} ({variants, plural, one {# variant} other {# variants}}). {summary}",
+    "description": "Text under the title of one size choice (a tile) on the Test Set - ConfBench extension's page. {files} is the number of documents, such as 525. {variants} is the number of noise variants (versions of the documents with one kind of degradation), such as 4. {summary} is a sentence about the size choice and follows the full stop. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.tiers.tileLabel": {
+    "defaultMessage": "{label} — {size}",
+    "description": "Title of one size choice (a tile) on the Test Set - ConfBench extension's page. {label} is the name of the size choice, such as Light noise. {size} is the download size with its unit, such as 1.2 GB."
+  },
+  "extensions.confbenchTestset.units.b": {
+    "defaultMessage": "{size} B",
+    "description": "A size in bytes on the Test Set - ConfBench extension's page. {size} is the number, such as 640. Use the language's usual unit for one byte."
+  },
+  "extensions.confbenchTestset.units.gb": {
+    "defaultMessage": "{size} GB",
+    "description": "A size in gigabytes on the Test Set - ConfBench extension's page. {size} is the number already written, such as 32.71. Use the language's usual unit for 10^9 bytes."
+  },
+  "extensions.confbenchTestset.units.kb": {
+    "defaultMessage": "{size} KB",
+    "description": "A size in kilobytes on the Test Set - ConfBench extension's page. {size} is the number already written, such as 512. Use the language's usual unit for 10^3 bytes."
+  },
+  "extensions.confbenchTestset.units.mb": {
+    "defaultMessage": "{size} MB",
+    "description": "A size in megabytes on the Test Set - ConfBench extension's page. {size} is the number already written, such as 402.4. Use the language's usual unit for 10^6 bytes."
+  },
+  "extensions.confbenchTestset.variants.clear": {
+    "defaultMessage": "Clear",
+    "description": "Button above the list of noise variants on the Test Set - ConfBench extension's page that unticks every variant."
+  },
+  "extensions.confbenchTestset.variants.header": {
+    "defaultMessage": "Noise variants ({selected} of {total} selected)",
+    "description": "Title of the expandable list of noise variants on the Test Set - ConfBench extension's page. {selected} is how many the user ticked, {total} how many exist, such as 21."
+  },
+  "extensions.confbenchTestset.variants.headerDescription": {
+    "defaultMessage": "Ordered smallest first. Sizes are exact, measured from the published dataset.",
+    "description": "Text under the title of the expandable list of noise variants on the Test Set - ConfBench extension's page."
+  },
+  "extensions.confbenchTestset.variants.note.archetype2": {
+    "defaultMessage": "Archetype pipeline (partial: 20 of 75 documents)",
+    "description": "Note in brackets after the noise variant named archetype2 in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's note for this variant (feature-api/variants.py, VARIANT_NOTES['archetype2'], line 138). Augraphy is a product name; keep it as written."
+  },
+  "extensions.confbenchTestset.variants.note.archetype9": {
+    "defaultMessage": "Archetype pipeline (partial: 28 of 75 documents)",
+    "description": "Note in brackets after the noise variant named archetype9 in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's note for this variant (feature-api/variants.py, VARIANT_NOTES['archetype9'], line 139). Augraphy is a product name; keep it as written."
+  },
+  "extensions.confbenchTestset.variants.note.archetypeDefault": {
+    "defaultMessage": "Named archetype degradation pipeline",
+    "description": "Note in brackets after a noise variant whose code name starts with archetype and that has no note of its own, in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's default (feature-api/variants.py, variant_note(), line 151)."
+  },
+  "extensions.confbenchTestset.variants.note.custom15": {
+    "defaultMessage": "Custom pipeline (partial: 74 of 75 documents)",
+    "description": "Note in brackets after the noise variant named custom15 in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's note for this variant (feature-api/variants.py, VARIANT_NOTES['custom15'], line 142). Augraphy is a product name; keep it as written."
+  },
+  "extensions.confbenchTestset.variants.note.custom22": {
+    "defaultMessage": "Custom pipeline (partial: 29 of 75 documents)",
+    "description": "Note in brackets after the noise variant named custom22 in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's note for this variant (feature-api/variants.py, VARIANT_NOTES['custom22'], line 140). Augraphy is a product name; keep it as written."
+  },
+  "extensions.confbenchTestset.variants.note.custom23": {
+    "defaultMessage": "Custom pipeline (partial: 24 of 75 documents)",
+    "description": "Note in brackets after the noise variant named custom23 in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's note for this variant (feature-api/variants.py, VARIANT_NOTES['custom23'], line 141). Augraphy is a product name; keep it as written."
+  },
+  "extensions.confbenchTestset.variants.note.customDefault": {
+    "defaultMessage": "Custom noise configuration",
+    "description": "Note in brackets after a noise variant whose code name starts with custom and that has no note of its own, in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's default (feature-api/variants.py, variant_note(), line 153)."
+  },
+  "extensions.confbenchTestset.variants.note.default": {
+    "defaultMessage": "Default Augraphy pipeline (partial: 46 of 75 documents)",
+    "description": "Note in brackets after the noise variant named default in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's note for this variant (feature-api/variants.py, VARIANT_NOTES['default'], line 137). Augraphy is a product name; keep it as written."
+  },
+  "extensions.confbenchTestset.variants.note.original": {
+    "defaultMessage": "Clean source document — no augmentation",
+    "description": "Note in brackets after the noise variant named original in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's note for this variant (feature-api/variants.py, VARIANT_NOTES['original'], line 136). Augraphy is a product name; keep it as written."
+  },
+  "extensions.confbenchTestset.variants.note.otherDefault": {
+    "defaultMessage": "Noise-augmented variant",
+    "description": "Note in brackets after any other noise variant that has no note of its own, in the list of variants on the Test Set - ConfBench extension's page. Same text as the backend's default (feature-api/variants.py, variant_note(), line 154)."
+  },
+  "extensions.confbenchTestset.variants.row": {
+    "defaultMessage": "<b>{name}</b> — {size}, {files, plural, one {# documents} other {# documents}} <hint>({note})</hint>",
+    "description": "Label of one tick box in the list of noise variants on the Test Set - ConfBench extension's page. {name} is the variant's code name, such as custom16: keep it as written. {size} is its size with a unit, such as 402.4 MB. {files} is its number of documents, such as 75. {note} is a short description of the variant. The English uses the same word for one and many."
+  },
+  "extensions.confbenchTestset.variants.selectAll": {
+    "defaultMessage": "Select all",
+    "description": "Button above the list of noise variants on the Test Set - ConfBench extension's page that ticks every variant."
+  },
   "extensions.decisionModelDecider.page.configurationProfile": {
     "defaultMessage": "Configuration profile",
     "description": "Label on the Strands Decider extension's page of the name of the configuration profile the extension installed."
