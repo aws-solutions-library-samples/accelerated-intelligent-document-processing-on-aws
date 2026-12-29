@@ -42,9 +42,13 @@ Each point below is stated in full in the section it links to.
   ([RealKIE-FCC-Verified](#realkie-fcc-verified), [ExtractBench Pro](#extractbench-pro)),
   and on single-section documents every graded packet metric is `1.0`
   ([Graded Packet Metrics](#graded-packet-metrics-run-level)).
-- **A run started from the CLI shows `EVALUATING` until someone opens Test Studio,**
-  because the Test Studio page's status poll is what completes the run and queues its
-  aggregation ([Lifecycle flows](#2-test-run-management)).
+- **A run started from the CLI finishes with no one watching.** The scheduled test
+  run sweeper (`TestRunSweeperFunction`, run every five minutes by the
+  `TestRunSweepRule` EventBridge rule) completes a run whose documents have all
+  finished and queues its aggregation, as Test Studio's status poll does while the
+  page is open. It visits only runs started in the last seven days, so a run older
+  than that which never completed still needs one view in Test Studio
+  ([Lifecycle flows](#2-test-run-management)).
 - **Test-run documents are not in the Document List's default Production view**
   ([Where a run's documents appear](#where-a-runs-documents-appear)).
 
@@ -93,7 +97,18 @@ Either way you generate from a plain-language description of a document type or
 from an existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
-Generation is available to users in the `Admin` or `Author` group.
+Generation is available to users in the `Admin` or `Author` group, and an Author
+is also held to the profile-write rule for the configuration profile the job writes
+its document class into or reads it from
+([Who can write which profile](extensions/idp-data-generator.md#who-can-write-which-profile)).
+When the request names that profile, a refusal comes back before anything is
+queued. Generating from a description alone does not name it: the job writes the
+class into `bootstrap-<class>`, a name known only once the schema is written, so the
+rule is applied after that one schema-authoring model call. An Author whose scope
+does not let them create that profile (for example one scoped to exact profile names,
+or to patterns that do not match `bootstrap-*`) sees the job fail with the reason,
+and a new test set it was generating into is marked **FAILED**. An Admin can create
+the profile first, or give the Author a scope pattern that covers it.
 Generation runs as a background job. A new set is listed straight away with a
 **Generating** status, and that status shows the job's progress until it
 completes. A new set's name whose id is already taken is refused when the job is
@@ -2347,35 +2362,31 @@ flowchart LR
     WF -->|"docs finish"| RunDDB
     CLI -. exits .-> Nothing((no poller))
 
-    WF -. no event / no rule .-> Gap[/"Status stays QUEUED<br/>testRunResult never written"/]
-
-    Later([User logs into Test Studio<br/>hours later]) --> UI[UI Executions page]
-    UI -->|"per-row getTestRunStatus poll"| RunDDB
-    RunDDB -->|"deferred:<br/>Status→COMPLETE + enqueue"| AggQ[SQS aggregation queue]
+    Rule["TestRunSweepRule<br/>rate(5 minutes)"] --> Sweeper[TestRunSweeperFunction]
+    Sweeper -->|"runs started in the last 7 days:<br/>all docs terminal ⇒<br/>Status→COMPLETE + enqueue"| RunDDB
+    Sweeper --> AggQ[SQS aggregation queue]
     AggQ --> Agg[Aggregation]
     Agg -->|"write testRunResult"| RunDDB
-    RunDDB -.->|"badge clears"| UI
 ```
 
-The CLI creates the run and walks away. The workflow processes every
-document, but **nothing writes to the aggregate `testrun#` row** — Test
-Studio has no event listener, no scheduled Lambda, and no completion hook
-that transitions the run. `Status` stays at `QUEUED` and `testRunResult`
-never appears, so the row's UI display sits at `EVALUATING` until a person
-opens Test Studio.
+The CLI creates the run and walks away, and the workflow processes every
+document. With no browser polling and no `idp-cli --wait` running, the
+scheduled test run sweeper is what moves the run on: the `TestRunSweepRule`
+EventBridge rule invokes `TestRunSweeperFunction` every five minutes, and it
+reconciles every run that could still change, using the same derivation
+(`idp_common.testrun_status`) as the `getTestRunStatus` resolver. When all of a
+run's documents have terminated it sets the run's `Status`, `CompletedAt` and
+file counts and enqueues aggregation, so `testRunResult` is written and the run
+shows its result the next time anyone looks, with nobody having opened Test
+Studio in between.
 
-When that finally happens, the Executions page mounts, the per-row
-`getTestRunStatus` poll fires against every non-terminal row, and each one
-does the deferred transition + aggregation enqueue in turn. That is why a
-hands-off CLI loop that produces test runs while no one is watching shows a
-wall of `EVALUATING` badges the next time an operator logs in — they clear
-over the next few minutes as aggregation catches up. It is a design choice
-(the alternative was to fan out multi-minute Lambda invocations on every
-Executions page load), not a defect.
-
-If truly no-UI-needed catch-up is required, a Test-Studio-side completion
-listener could enqueue into the aggregation queue directly. That is not
-shipped today.
+The sweep has two bounds worth knowing. It visits only runs whose
+`InitialEventTime` is within the last seven days (`SWEEP_WINDOW_DAYS`), so a run
+older than that which never completed, such as one that stalled before the
+sweeper was deployed, is still completed by one view in Test Studio, or by
+invoking the function by hand with `{"windowDays": N}`. And each pass
+reconciles at most 50 runs (`MAX_RUNS_RECONCILED`), so a backlog larger than
+that clears over several passes rather than in one.
 
 ### Where a run's documents appear
 
