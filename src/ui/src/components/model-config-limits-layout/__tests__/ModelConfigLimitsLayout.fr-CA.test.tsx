@@ -124,9 +124,11 @@ describe('Model Limits page, fr-CA', () => {
     const section = createWrapper(container).findExpandableSection()!;
     const suggest = createWrapper(container).findAutosuggest()!;
     act(() => suggest.setInputValue('claude-sonnet-4-5-x'));
-    await screen.findByText(/⟦Matched entry #⟧1/);
+    // The entry number and the token counts are anchored where they end: "#1" must not be the start of "#10",
+    // nor "200000" the start of "2000000".
+    await screen.findByText(/⟦Matched entry #⟧1(?!\d)/);
     expect(textOutsideCatalog(section.getElement(), { allowed: [...DATA, 'claude-sonnet-4-5-x'], attributes: ['aria-label'] })).toEqual([]);
-    expect(section.getElement().textContent).toContain('⟦Max output tokens: ⟧64000  ·  ⟦Max input tokens: ⟧200000');
+    expect(section.getElement().textContent).toMatch(/⟦Max output tokens: ⟧64000 {2}· {2}⟦Max input tokens: ⟧200000(?!\d)/);
 
     act(() => suggest.setInputValue('zzz'));
     await screen.findByText(/⟦No matching pattern⟧/);

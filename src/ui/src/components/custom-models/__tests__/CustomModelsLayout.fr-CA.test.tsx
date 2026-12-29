@@ -350,7 +350,9 @@ describe('plurals on the Custom Models page', () => {
         </IntlProvider>,
       ),
     );
-    expect(options[0]).toContain(text);
+    // Anchored to the option's end, as the French case is: "1 document" must not be the start of "1 documents",
+    // the option's English while its count had no plural form.
+    expect(options[0]).toMatch(new RegExp(`(^|[^\\d])${text}$`));
   });
 
   it.each([

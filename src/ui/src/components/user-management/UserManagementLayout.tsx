@@ -1184,9 +1184,12 @@ const UserManagementLayout = (): React.JSX.Element => {
     {
       id: 'actions',
       header: intl.formatMessage(messages.actionsColumn),
-      // Wide enough for both buttons on one line; narrower, the column wrapped its
-      // header and buttons one letter per line.
-      minWidth: 240,
+      // « Modifier le » on one line (75.5 px in the button's font, plus 40 for the button's padding, 40 for the
+      // cell's and 4): « Modifier le périmètre » then takes two lines, with « Supprimer » under it. Narrower, the
+      // column wrapped its header and buttons one letter per line. At 240, where both English buttons fit on one
+      // line, the French table needed 1,215 px for 17 users in its 1,161 px box with the navigation open, and
+      // pushed Actions past the edge; at 160 it needs 1,135.
+      minWidth: 160,
       cell: (item: User) => (
         <SpaceBetween direction="horizontal" size="xs">
           {item.persona !== GROUP_ADMIN && (

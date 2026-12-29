@@ -122,9 +122,9 @@ describe('Pricing page, fr-CA', () => {
     expect(textOutsideCatalog(container, { allowed: [...DATA, 'api'], attributes: ['aria-label'] })).toEqual([]);
   });
 
-  it("names the units with PR 1's shared pricing unit labels, as the Estimated Cost table does", async () => {
+  it('names the units with the shared pricing unit labels, as the Estimated Cost table does', async () => {
     setHook();
-    // Ruling (22): one set of unit keys for every screen, PR 1's common.pricingUnit.*.
+    // One set of unit keys for every screen: common.pricingUnit.*.
     const shared = { ...markedCatalog(), 'common.pricingUnit.inputTokens': 'jetons d’entrée (shared)' };
     const { container } = renderWithIntl(<PricingLayout />, { ...fr, messages: shared });
     await screen.findByText(/⟦Pricing Configuration⟧/);

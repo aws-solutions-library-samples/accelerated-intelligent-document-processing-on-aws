@@ -11091,6 +11091,14 @@
     "defaultMessage": "Base Model",
     "description": "Label of a value in the Job Details section: the model that was fine-tuned. Short."
   },
+  "customModels.jobDetail.baseModelNovaLiteV1": {
+    "defaultMessage": "Amazon Nova Lite (v1)",
+    "description": "Name of an earlier base model, shown as the Base Model on the page of a fine-tuning job made from it. A product name: keep it as it is."
+  },
+  "customModels.jobDetail.baseModelNovaProV1": {
+    "defaultMessage": "Amazon Nova Pro (v1)",
+    "description": "Name of an earlier base model, shown as the Base Model on the page of a fine-tuning job made from it. A product name: keep it as it is."
+  },
   "customModels.jobDetail.breadcrumbCustomModels": {
     "defaultMessage": "Custom Models",
     "description": "Second item of the breadcrumb trail; links to the Custom Models page."
@@ -11349,7 +11357,7 @@
   },
   "customModels.layout.baseModelLiteLabel": {
     "defaultMessage": "Amazon Nova 2 Lite",
-    "description": "Name of a base model in the Base Model drop-down of the Create Fine-tuning Job dialog and in the Base Model column of the jobs table. A product name: keep it as it is."
+    "description": "Name of a base model: in the Base Model drop-down of the Create Fine-tuning Job dialog, the Base Model column of the jobs table and a job's page. A product name: keep it as it is."
   },
   "customModels.layout.baseModelPlaceholder": {
     "defaultMessage": "Select a base model",
@@ -11361,7 +11369,7 @@
   },
   "customModels.layout.baseModelProLabel": {
     "defaultMessage": "Amazon Nova 2 Pro",
-    "description": "Name of a base model in the Base Model drop-down of the Create Fine-tuning Job dialog and in the Base Model column of the jobs table. A product name: keep it as it is."
+    "description": "Name of a base model: in the Base Model drop-down of the Create Fine-tuning Job dialog, the Base Model column of the jobs table and a job's page. A product name: keep it as it is."
   },
   "customModels.layout.cancel": {
     "defaultMessage": "Cancel",

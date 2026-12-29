@@ -87,7 +87,7 @@ describe('Compare Test Runs in French (Canada)', () => {
 
   it('labels the rows and writes its own values in French', async () => {
     await renderInFrench();
-    // « S. O. », with the no-break space the glossary asks for (ruling 38), read from the catalog.
+    // « S. O. », with the no-break space the glossary asks for, read from the catalog.
     const notAvailable = FR_CA['testStudio.comparison.notAvailable'];
     expect(notAvailable).toBe('S.\u00a0O.');
     expect(rowCells(FR_CA['testStudio.comparison.row.context']).slice(1)).toEqual(['ctx', notAvailable]);

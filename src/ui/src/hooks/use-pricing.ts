@@ -8,6 +8,7 @@ import { defineMessages, useIntl, type IntlShape, type NoMessageValues } from 'r
 import { getPricing, updatePricing as updatePricingOp, restoreDefaultPricing as restoreDefaultPricingOp } from '../graphql/generated';
 import { parseNonChargeableUnits, parsePricingData } from '../graphql/awsjson-parsers';
 import { describeServerText } from './utils/graphql-error';
+import { getErrorMessage } from '../utils/errorUtils';
 import type { NonChargeableUnits } from '../graphql/awsjson-types';
 
 interface UsePricingReturn {
@@ -97,6 +98,11 @@ interface PricingFailure {
   action: FailedAction;
   detail: string;
   detailIsServerText: boolean;
+  /**
+   * What a call threw, when it threw: an `Error`, a `UiError` or the client's `{ errors: [...] }` object,
+   * worded at render by `getErrorMessage` (as text, the object read « [object Object] »).
+   */
+  cause?: unknown;
 }
 
 class PricingFailureError extends Error {
@@ -112,7 +118,7 @@ const FAILED_MESSAGE = { load: messages.loadFailed, update: messages.updateFaile
 const FALLBACK_MESSAGE = { load: messages.loadFallback, update: messages.updateFallback, restore: messages.restoreFallback } as const;
 
 const formatFailure = (intl: IntlShape, failure: PricingFailure): string => {
-  let error = describeServerText(failure.detail, intl);
+  let error = failure.cause === undefined ? describeServerText(failure.detail, intl) : getErrorMessage(failure.cause, intl);
   if (!failure.detailIsServerText) {
     error = intl.formatMessage(failure.detail === 'parse' ? messages.parseFailed : FALLBACK_MESSAGE[failure.action]);
   }
@@ -125,7 +131,7 @@ const serverReason = (text: string | null | undefined): PricingFailureError =>
 
 const toFailure = (action: FailedAction, err: unknown): PricingFailure => {
   if (err instanceof PricingFailureError) return { action, detail: err.reason, detailIsServerText: err.isServerText };
-  return { action, detail: err instanceof Error ? err.message : String(err), detailIsServerText: true };
+  return { action, detail: '', detailIsServerText: true, cause: err };
 };
 
 const usePricing = (): UsePricingReturn => {

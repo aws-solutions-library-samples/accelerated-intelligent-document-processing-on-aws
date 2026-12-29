@@ -1349,7 +1349,8 @@ once more.
   backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
   not one of the common cases the UI words itself (such as a stray character, a cut-off file,
   an unquoted property name or a misplaced string), the YAML reader's own message for a YAML
-  text that does not parse in a profile's **YAML View**, and the PDF reader's own reason when
+  text that does not parse in a profile's **YAML View**, or in the **YAML View** and an imported
+  YAML file on the **Pricing** and **Model Limits** pages, and the PDF reader's own reason when
   the page previews of a PDF chosen on the **Discovery** page cannot be drawn (such as
   `Invalid PDF structure.`). The other text the backend writes is the backend's too: the status
   and progress messages of Discovery jobs (such as `Discovery complete. Added document class

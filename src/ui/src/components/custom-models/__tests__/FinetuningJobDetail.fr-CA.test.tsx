@@ -108,8 +108,6 @@ const FIXTURE_DATA = [
   'abc123',
   'epochCount',
   'learningRate',
-  // The product name of the base model: not translated.
-  'Amazon Nova 2 Lite',
   // The date as the French formatter writes it (digits and the h/min/s units).
   formatDateTime(new Date(CREATED_AT), 'fr-CA'),
   // The profile names the fixture lists; the active one is labelled by an existing message of another screen.
@@ -150,9 +148,27 @@ describe('the fine-tuning job page under fr-CA', () => {
   it('shows only catalog text on the Overview tab', async () => {
     const { container } = page();
     await screen.findByText(/⟦Job Details⟧/);
-    // Since PR 1's take-in the LocaleProvider loads Cloudscape's French on its own, after the catalog: under a
-    // loaded run the breadcrumb's path button can still read "Show path" when the page's text is in. Wait for it.
+    // The LocaleProvider loads Cloudscape's French on its own, after the catalog: under a loaded run the
+    // breadcrumb's path button can still read "Show path" when the page's text is in. Wait for it.
     await waitFor(() => expect(textOutsideCatalog(container, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]));
+  });
+
+  it.each([
+    ['us.amazon.nova-2-lite-v1:0', '⟦Amazon Nova 2 Lite⟧'],
+    ['us.amazon.nova-pro-v1:0', '⟦Amazon Nova Pro (v1)⟧'],
+    ['us.amazon.nova-lite-v1:0', '⟦Amazon Nova Lite (v1)⟧'],
+  ])('names the base model %s from the catalog', async (baseModelId, name) => {
+    respond({ ...JOB, baseModelId });
+    page();
+    await screen.findByText(/⟦Job Details⟧/);
+    // A product name, the same in every language, but catalog text: it was a string in an ALL-CAPS constant.
+    expect(await screen.findByText(name)).toBeInTheDocument();
+  });
+
+  it('shows a base model the page does not know by its id', async () => {
+    respond({ ...JOB, baseModelId: 'us.amazon.nova-premier-v1:0' });
+    page();
+    expect(await screen.findByText('us.amazon.nova-premier-v1:0')).toBeInTheDocument();
   });
 
   it('shows only catalog text on the Configuration tab', async () => {
@@ -232,7 +248,7 @@ describe('the fine-tuning job page under fr-CA', () => {
     await modalWith(/Delete Fine-tuning Job/);
     const confirm = createWrapper(document.body).findAllModals()[0].findFooter()!.findAllButtons()[1];
     act(() => confirm.click());
-    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    // describeServerText words it from the catalog; the request id is a value, kept as sent.
     expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-1')).toBeInTheDocument();
     expect(textOutsideCatalog(createWrapper(document.body).findFlashbar()!.getElement(), { allowed: ['r-1'] })).toEqual([]);
   });
@@ -381,7 +397,7 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     await pickSource(dialog);
     setName(dialog, 'my-config');
     submit(dialog);
-    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    // describeServerText words it from the catalog; the request id is a value, kept as sent.
     expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-2')).toBeInTheDocument();
   });
 

@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * Round 3 of PR 4, the Prefix Mappings page under `fr-CA`: the delete dialogs keep their text while
+ * The Prefix Mappings page's sections and dialogs under `fr-CA`: the delete dialogs keep their text while
  * they close, the Attribute mappings counter is formatted, the Tenants and mapping form texts no other
  * test renders, the server's text in the history panel and the Attribute mappings form is worded in
  * French, and the profile field shows the profile hook's error as given.

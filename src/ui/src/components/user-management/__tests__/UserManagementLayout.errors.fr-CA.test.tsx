@@ -1,9 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * User Management's error sentences carry the server's text as `{error}`. Since PR 1's helpers came
- * in, that text goes through `getErrorMessage(err, intl)`: the generic error the server sends for an
- * unexpected failure is worded from the catalog, and any other text shows as it was sent.
+ * User Management's error sentences carry the server's text as `{error}`, and that text goes
+ * through `getErrorMessage(err, intl)`: the generic error the server sends for an unexpected
+ * failure is worded from the catalog, and any other text shows as it was sent.
  */
 import React from 'react';
 import { screen } from '@testing-library/react';

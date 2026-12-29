@@ -165,7 +165,7 @@ describe('Custom Models page under fr-CA, notifications and states the main test
     act(() => table.findRows()[0].find('button[aria-label="⟦Delete job⟧"]')!.click());
     const dialog = await modalWith(/Delete Fine-tuning Job/);
     act(() => dialog.findFooter()!.findAllButtons()[1].click());
-    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    // describeServerText words it from the catalog; the request id is a value, kept as sent.
     expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-1')).toBeInTheDocument();
   });
 
