@@ -308,7 +308,7 @@ def build(project_dir: Path) -> None:
     "third_party_notice",
     type=click.Choice(["on", "off"]),
     default=None,
-    help="Generate the extension's third-party notice (THIRD-PARTY-NOTICES.txt and "
+    help="Generate the extension's third-party notice (THIRD-PARTY-LICENSES.txt and "
     "third-party-inventory.json) from its images and UI and upload it to "
     "<extension base>/<version>/. Default: IDP_THIRD_PARTY_NOTICE, then on; the "
     "same setting as idp-cli publish.",

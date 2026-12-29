@@ -7,6 +7,9 @@ import react from '@vitejs/plugin-react';
 // Records what reaches the bundle when IDP_UI_MODULE_GRAPH names a file, for the
 // extension's third-party notice (idp-feature-cli publish); inert otherwise.
 import moduleGraph from '../../../src/ui/scripts/vite-plugin-module-graph.mjs';
+// Writes THIRD-PARTY-LICENSES.txt next to ui-bundle.js, from the npm packages compiled
+// into the bundle, in the host web UI's format.
+import thirdPartyNotices, { extensionHeader } from '../../../src/ui/scripts/third-party-notices.mjs';
 
 /**
  * IDP Feature UI — Vite config.
@@ -88,7 +91,11 @@ export default defineConfig({
   // import from `react/jsx-runtime`. The automatic runtime inlines
   // react-jsx-runtime.production.min.js into the bundle (containing
   // `ReactCurrentDispatcher`), which the publisher's safety check rejects.
-  plugins: [react({ jsxRuntime: 'classic' }), moduleGraph()],
+  plugins: [
+    react({ jsxRuntime: 'classic' }),
+    moduleGraph(),
+    thirdPartyNotices({ header: extensionHeader(manifest.displayName), allowEmpty: true }),
+  ],
   define: {
     // Vite's `define:` performs verbatim text substitution of these
     // identifiers in TypeScript source. JSON.stringify(...) gives us the

@@ -8,6 +8,7 @@ import { resolve } from 'path';
 import i18nCatalogs from './scripts/i18n/vite-plugin-catalogs.mjs';
 import monacoAssets from './scripts/vite-plugin-monaco-assets.mjs';
 import moduleGraph from './scripts/vite-plugin-module-graph.mjs';
+import thirdPartyNotices from './scripts/third-party-notices.mjs';
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -38,6 +39,10 @@ export default defineConfig(({ mode }) => ({
     // publisher builds the bundle's third-party notice from it. monaco-editor is listed
     // because monacoAssets copies it into the output whole, outside the module graph.
     moduleGraph({ copiedPackages: ['monaco-editor'] }),
+    // Write THIRD-PARTY-LICENSES.txt next to index.html, from the npm packages
+    // compiled into the bundle and the editor copied into it whole
+    // (scripts/third-party-notices.mjs, the same format as Live Meeting Assistant's).
+    thirdPartyNotices({ copiedPackages: ['monaco-editor'] }),
   ],
 
   // Ensure all .js and .jsx files are treated as JSX

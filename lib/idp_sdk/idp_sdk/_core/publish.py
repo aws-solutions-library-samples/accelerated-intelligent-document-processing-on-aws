@@ -301,6 +301,8 @@ class IDPPublisher:
         self.third_party_notice_published = False
         # --third-party-notice on|off; None reads IDP_THIRD_PARTY_NOTICE (default on).
         self.third_party_notice_mode = None
+        # What add_third_party_notices_to_images read, reused for the release notice.
+        self.third_party_images_found = None
         self.main_template = "idp-main.yaml"
         self.use_container_flag = ""
         self.pattern2_use_containers = True  # Default to container-image Lambdas
@@ -1171,6 +1173,47 @@ STDERR:
         self.console.print(f"[green]✅ Image layout: {result.summary()}[/green]")
         return result
 
+    def add_third_party_notices_to_images(self):
+        """Read the built layout and put each image's own notice inside it.
+
+        Every image gets a last layer holding ``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt``,
+        the notice of that image's components (``third_party.add_notices_to_images``),
+        so a copy of the image carries its notice. Every digest changes, so this
+        runs before the layout is uploaded and before any digest is stamped; the
+        layer is deterministic, so an unchanged rebuild keeps its digests. The scan
+        it makes is kept for the release's notice. Nothing is done with the notice
+        turned off.
+        """
+        try:
+            enabled = third_party.publishing.notice_enabled(
+                self.third_party_notice_mode, os.environ
+            )
+        except third_party.publishing.NoticeError as e:
+            raise Exception(str(e)) from None
+        layout = Path(IMAGE_LAYOUT_DIR)
+        if not (layout / image_publish.IMAGES_MANIFEST).is_file():
+            return None
+        found = third_party.scan_built_images(
+            layout, Path(IMAGE_WORK_DIR), repo_root=Path("."), log=self.log_verbose
+        )
+        if found is None:
+            return None
+        # What no published image may hold is refused whether or not the notice is
+        # generated, and before anything is uploaded.
+        try:
+            third_party.refuse_forbidden_in_images(found)
+        except third_party.publishing.NoticeError as e:
+            raise Exception(f"The images cannot be published: {e}") from None
+        if not enabled:
+            return None
+        changed = third_party.add_notices_to_images(layout, found, version=self.version)
+        self.third_party_images_found = found
+        self.console.print(
+            f"[green]✅ Third-party notice added to {len(changed)} images at "
+            f"/{third_party.IMAGE_NOTICE_PATH}[/green]"
+        )
+        return found
+
     def start_third_party_scan(self):
         """Start reading the image layout for the third-party notice, in parallel.
 
@@ -1187,6 +1230,11 @@ STDERR:
         except third_party.publishing.NoticeError as e:
             raise Exception(str(e)) from None
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        found = getattr(self, "third_party_images_found", None)
+        if found is not None:
+            # Already read for the images' own notices.
+            future = executor.submit(lambda: found)
+            return future, executor
         future = executor.submit(
             third_party.scan_built_images,
             Path(IMAGE_LAYOUT_DIR),
@@ -1201,24 +1249,23 @@ STDERR:
         return third_party.publishing.notice_keys(self.prefix_and_version)
 
     def publish_third_party_notices(self, scan_future, ui_bundle):
-        """Generate the release's third-party notice; returns the UI bundle carrying it.
+        """Generate and upload the release's third-party notice; ``(notice, ui_bundle)``.
 
-        The notice and ``third-party-inventory.json`` are generated from the image
-        layout, the web UI bundle and the source bundle's index
-        (``idp_sdk/_core/third_party``), kept under ``.aws-sam/third-party/``, and
-        uploaded to ``<prefix>/<version>/`` beside ``images/``, where the public
-        release's ACL pass reaches them (``third_party.publishing``, which
-        ``idp-feature-cli publish`` uses too). The same notice is added to the web
-        UI bundle as ``/third-party-notices.txt``; the bundle returned is that one,
-        and it is the one to upload. With the notice turned off
-        (``--third-party-notice off``) nothing is generated and ``ui_bundle`` is
-        returned as it is.
+        ``THIRD-PARTY-LICENSES.txt`` and ``third-party-inventory.json`` are generated
+        from the image layout and the web UI bundle (``idp_sdk/_core/third_party``),
+        kept under ``.aws-sam/third-party/``, and uploaded to ``<prefix>/<version>/``
+        beside ``images/``, where the public release's ACL pass reaches them
+        (``third_party.publishing``, which ``idp-feature-cli publish`` uses too). The
+        web UI bundle already carries its own ``THIRD-PARTY-LICENSES.txt``, which its
+        build writes, so it is returned as it is. With the notice turned off
+        (``--third-party-notice off``) nothing is generated.
 
-        Every blocker (a component whose licence, licence text or source is
-        missing) is printed; with ``IDP_THIRD_PARTY_NOTICE_STRICT=1`` a blocker
-        (or anything the notice could not read) fails the publish here: after the
-        image layout and the configuration library are uploaded, and before the
-        notice, the web UI bundle, the templates and the version pointer are.
+        Every blocker (a component whose licence or licence text is missing) is
+        printed. In strict mode (``IDP_THIRD_PARTY_NOTICE_STRICT=1``, and the default
+        for a public publish) a blocker, or anything the notice could not read, fails
+        the publish here: after the image layout and the configuration library are
+        uploaded, and before the notice, the web UI bundle, the templates and the
+        version pointer are. An AGPL component fails it in any mode.
         """
         publishing = third_party.publishing
         try:
@@ -1240,28 +1287,21 @@ STDERR:
                 version=self.version,
                 images_found=images_found,
                 ui=ui,
-                web_ui_bundle=(
-                    f"{ui_bundle.bundle_id} (the build this notice was generated "
-                    "from; the published bundle is that build with this file added)"
-                ),
-                sources=publishing.read_source_index(
-                    self.s3_client, self.bucket, self.prefix_and_version
-                ),
+                web_ui_bundle=ui_bundle.bundle_id,
             )
+            publishing.refuse_forbidden(notice)
             publishing.refuse_blockers(
                 notice,
                 os.environ,
                 lambda line: self.console.print(line, style="yellow", markup=False),
-            )
-            out_dir = Path(".aws-sam") / "third-party"
-            bundle = webui_bundle.with_file(
-                ui_bundle,
-                third_party.UI_NOTICE_FILE,
-                notice.text().encode("utf-8"),
-                out_dir / "webui",
+                public=self.public,
             )
             uploaded = publishing.upload(
-                self.s3_client, self.bucket, self.prefix_and_version, notice, out_dir
+                self.s3_client,
+                self.bucket,
+                self.prefix_and_version,
+                notice,
+                Path(".aws-sam") / "third-party",
             )
         except (
             publishing.NoticeError,
@@ -1273,11 +1313,11 @@ STDERR:
         self.third_party_notice_published = True
         self.console.print(
             f"[green]✅ Third-party notice: {len(notice.entries)} components listed, "
-            f"{len(notice.texts)} licence texts, {len(notice.blockers)} blockers; "
+            f"{len(notice.blockers)} blockers; "
             + (f"uploaded {', '.join(uploaded)}" if uploaded else "unchanged")
-            + f"; web UI bundle {bundle.bundle_id} carries it[/green]"
+            + "[/green]"
         )
-        return notice, bundle
+        return notice, ui_bundle
 
     def push_images_to_ecr(self, layout):
         """Push every image of ``layout`` to ``--ecr-repository``; the copy's result."""
@@ -4881,7 +4921,11 @@ STDERR:
             self.build_container_images()
             timing_breakdown["Build container images"] = time.time() - step_start
 
-            # Read the layout for the third-party notice while the stacks build.
+            # Each image's own third-party notice, inside it, before any digest is
+            # uploaded or stamped; the scan is kept for the release's notice.
+            step_start = time.time()
+            self.add_third_party_notices_to_images()
+            timing_breakdown["Third-party notices in images"] = time.time() - step_start
             third_party_future, third_party_executor = self.start_third_party_scan()
 
             # Publish the layout (or push it to --ecr-repository) before any

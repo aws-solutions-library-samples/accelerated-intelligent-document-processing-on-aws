@@ -2,35 +2,34 @@
 # SPDX-License-Identifier: MIT-0
 """Third-party notices for the published release artifacts, generated from them.
 
-The publisher calls this package after the images and the web UI bundle are
-built, and uploads the result beside the image layout:
+The format and the places are Live Meeting Assistant's, so the two projects'
+releases read the same way:
 
-``<prefix>/<version>/THIRD-PARTY-NOTICES.txt``
-    Every third-party component the release redistributes, its version, its
-    licence as declared, the images (or the web UI bundle) that contain it, the
-    full text of every distinct licence, copyright and notice file the
-    components carry, the project's licence elections, and, for each component
-    whose licence asks for its source, the archive in the release's source bundle
-    (``<prefix>/<version>/source/``, read through its ``source/index.json``).
-``<prefix>/<version>/third-party-inventory.json``
-    The same inventory, machine-readable, including the operating system
-    packages the text refers to their distribution.
+``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt`` in every image
+    The components of that image, their versions, licences as declared, copyright
+    statements and the full text of every licence and notice file they carry
+    (:mod:`.image_notices` adds it as the image's last layer at publish).
+``THIRD-PARTY-LICENSES.txt`` next to the web UI's ``index.html``, and next to each
+extension's ``ui-bundle.js``
+    Written by the UI build itself (``src/ui/scripts/third-party-notices.mjs``),
+    from the bundle's own module graph.
+``<prefix>/<version>/THIRD-PARTY-LICENSES.txt`` and ``third-party-inventory.json``
+    The release's whole inventory beside its images, in the same format, and
+    machine-readable.
 
-The web UI bundle carries the same notice at ``/third-party-notices.txt``: the
-bundle stage records which npm packages reached the bundle (from the module graph
-the UI build writes), and once the notice exists the publisher adds it to the
-bundle (``webui_bundle.with_file``).
+The entries for the components whose source each release publishes (the Java
+runtime, and the readline, gdbm and libxcrypt libraries in AWS's Python runtime)
+point to ``/usr/share/doc/idp/SOURCES.txt`` in the image and to
+``sources/SOURCES-MANIFEST.json`` beside the images, as LMA's do.
 
 The modules: :mod:`.layers` reads one image layer, :mod:`.rpmdb` an rpm database,
 :mod:`.java` the jars, :mod:`.images` stacks the layers into per-image
 inventories, :mod:`.webui` reads the UI module graph, :mod:`.licences` classifies
-licences, :mod:`.source_index` reads the source bundle's index, and
-:mod:`.notice` renders both files. Nothing in an image is executed
-or imported, and no image's contents are changed: the notice is written beside
-the images, never into them.
+licences, :mod:`.notice` renders the files and :mod:`.publishing` is what both
+publishers share. Nothing in an image is executed or imported.
 
-``python -m idp_sdk._core.third_party --help`` regenerates the files from a local
-layout and UI build.
+``python -m idp_sdk._core.third_party --help`` regenerates the release's files from
+a local layout and UI build.
 """
 
 from __future__ import annotations
@@ -42,26 +41,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from . import images, licences, notice, publishing, source_index, webui
+from . import images, licences, notice, publishing, webui
 from .images import Component, KnownExecutable
-from .notice import INVENTORY_FILE, NOTICE_FILE, UI_NOTICE_FILE, Notice
+from .notice import IMAGE_NOTICE_PATH, INVENTORY_FILE, NOTICE_FILE, Notice
 
 __all__ = [
     "backfill_notice",
     "INVENTORY_FILE",
     "NOTICE_FILE",
-    "UI_NOTICE_FILE",
+    "IMAGE_NOTICE_PATH",
     "Component",
     "KnownExecutable",
     "Notice",
     "UiInventory",
     "known_executables",
     "release_notice",
+    "add_notices_to_images",
+    "refuse_forbidden_in_images",
     "scan_built_images",
     "scan_images",
     "web_ui_inventory",
     "licences",
-    "source_index",
     "publishing",
 ]
 
@@ -191,7 +191,7 @@ class ImagesFound:
 #: What the notice says the project's own code is licensed under, unless a publish
 #: states another (an extension's ``license`` in ``feature.yaml``).
 DEFAULT_FIRST_PARTY_LICENCE = "the MIT No Attribution licence (MIT-0), in the LICENSE file of the source repository"
-_SKIPPED_TREES = {
+_TREES_UNREAD = {
     "node_modules",
     ".aws-sam",
     ".venv",
@@ -216,7 +216,7 @@ def project_package_names(*roots: Path) -> list[str]:
         if not root.is_dir():
             continue
         for path in root.rglob("pyproject.toml"):
-            if _SKIPPED_TREES & set(path.relative_to(root).parts):
+            if _TREES_UNREAD & set(path.relative_to(root).parts):
                 continue
             try:
                 name = (
@@ -296,18 +296,61 @@ def scan_built_images(
     )
 
 
+def refuse_forbidden_in_images(images_found: "ImagesFound") -> None:
+    """Refuse a layout an image of which holds a JavaScript package manager or an
+    AGPL component (``publishing.refuse_forbidden``), before anything is uploaded."""
+    inventory = images_found.inventory
+    publishing.refuse_forbidden(
+        notice.build(
+            version="",
+            components=inventory.components,
+            texts=inventory.texts,
+            images=inventory.images,
+            package_managers=inventory.package_managers,
+        )
+    )
+
+
+def add_notices_to_images(
+    layout_dir: Path,
+    images_found: "ImagesFound",
+    *,
+    version: str,
+    product: str | None = None,
+    first_party_licence: str | None = None,
+) -> dict[str, str]:
+    """Put each image's own notice inside it; ``{key: new manifest digest}``.
+
+    See :mod:`.image_notices`. Run after the images are built and before the layout
+    is uploaded or a digest is stamped anywhere, since every digest changes.
+    """
+    from . import image_notices
+
+    inventory = images_found.inventory
+    notices = {
+        key: image_notices.image_notice(
+            inventory,
+            inventory.texts,
+            key,
+            version=version,
+            product=product,
+            first_party_licence=first_party_licence,
+        ).text()
+        for key in inventory.images
+    }
+    return image_notices.add_image_notices(Path(layout_dir), notices)
+
+
 def release_notice(
     *,
     version: str,
     images_found: ImagesFound | None,
     ui: UiInventory | None,
     web_ui_bundle: str = "",
-    sources: list[source_index.SourceEntry] | None = None,
     product: str = notice.PRODUCT,
     first_party_licence: str = DEFAULT_FIRST_PARTY_LICENCE,
 ) -> Notice:
-    """The release's notice, from the scanned images, the UI inventory and the
-    source bundle's index (``None`` when the release has none)."""
+    """The release's notice, from the scanned images and the UI inventory."""
     components: list[Component] = []
     texts: dict[str, str] = {}
     if images_found is not None:
@@ -327,9 +370,9 @@ def release_notice(
         web_ui_bundle=web_ui_bundle,
         unread=found.unread if found else [],
         first_party=images_found.first_party if images_found else [],
-        sources=sources,
         product=product,
         first_party_licence=first_party_licence,
+        package_managers=found.package_managers if found else [],
     )
 
 

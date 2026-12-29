@@ -51,7 +51,7 @@ from typing import Any
 from . import java, rpmdb
 
 #: Bumped whenever the recorded shape changes, so every cached scan is redone.
-SCAN_VERSION = 2
+SCAN_VERSION = 5
 
 #: Basenames read as licence text wherever they appear.
 LICENCE_FILE = re.compile(
@@ -59,6 +59,20 @@ LICENCE_FILE = re.compile(
     r"THIRD[-_ ]?PARTY|ThirdPartyNotices|ADDITIONAL_LICENSE_INFO|ASSEMBLY_EXCEPTION)",
     re.IGNORECASE,
 )
+#: Code and data files that only carry a licence-like name (the notice generator's
+#: own ``licences.py`` and ``notice.py``, as LMA's UI build excludes
+#: ``license-update.mjs``).
+_CODE_FILE = re.compile(
+    r"\.(?:py[cdo]?|[cm]?[jt]sx?|json|css|map|sh|class|so(?:\.\d+)*)$",
+    re.IGNORECASE,
+)
+
+
+def licence_name(base: str) -> bool:
+    """Whether a file named ``base`` is read as licence text wherever it appears."""
+    return bool(LICENCE_FILE.match(base)) and not _CODE_FILE.search(base)
+
+
 #: Directories whose every file is licence text.
 LICENCE_DIRS = (
     "usr/share/common-licenses/",
@@ -104,6 +118,19 @@ UNHASHED_ROOTS = (
 _DIST_LICENCE_DIR = re.compile(
     r"\.(?:dist-info|egg-info)/(?:licenses|LICENSES|licences)/"
 )
+#: The project's own documentation directory in each image (LMA's
+#: ``/usr/share/doc/lma/``): the notice, SOURCES.txt, and the licence files of the
+#: libraries AWS's Python runtime carries without one. Every file in it is read.
+PROJECT_DOC_DIR = "usr/share/doc/idp/"
+#: JavaScript package managers no published image may hold (LMA's rule): the
+#: commands each installs, refused in a ``bin`` or ``.bin`` directory, and the
+#: package names refused in a ``package.json``.
+PACKAGE_MANAGER_COMMANDS = frozenset(
+    {"npm", "npx", "corepack", "yarn", "yarnpkg", "pnpm", "pnpx"}
+)
+PACKAGE_MANAGER_PACKAGES = frozenset({"npm", "corepack", "yarn", "pnpm"})
+#: A package.json larger than this is not read for its name.
+MAX_PACKAGE_JSON = 4 * 1024 * 1024
 #: A shared library or an executable's ELF header.
 ELF_MAGIC = b"\x7fELF"
 #: Where a Go toolchain writes the module list it linked (``go version -m`` reads it).
@@ -167,7 +194,7 @@ def record_licence_paths(raw: bytes, dist_dir: str) -> list[str]:
     for line in _text(raw).splitlines():
         path = line.rsplit(",", 2)[0] if line.count(",") >= 2 else line
         base = path.rsplit("/", 1)[-1]
-        if path and LICENCE_FILE.match(base) and not path.startswith("../"):
+        if path and licence_name(base) and not path.startswith("../"):
             found.append(f"{root}/{path}" if root else path)
     return found
 
@@ -229,7 +256,7 @@ def _zip_licences(raw: bytes) -> dict[str, str]:
         return found
     for info in archive.infolist():
         base = info.filename.rsplit("/", 1)[-1]
-        if LICENCE_FILE.match(base) and info.file_size <= MAX_TEXT_BYTES:
+        if licence_name(base) and info.file_size <= MAX_TEXT_BYTES:
             found[info.filename] = _text(archive.read(info))
     return found
 
@@ -237,9 +264,10 @@ def _zip_licences(raw: bytes) -> dict[str, str]:
 def wants_text(name: str) -> bool:
     base = name.rsplit("/", 1)[-1]
     return bool(
-        LICENCE_FILE.match(base)
+        licence_name(base)
         or name.startswith(LICENCE_DIRS)
         or _DIST_LICENCE_DIR.search(name)
+        or name.startswith(PROJECT_DOC_DIR)
         or (name.startswith("usr/share/doc/") and base == "copyright")
     )
 
@@ -256,13 +284,34 @@ def _uvarint(data: bytes, position: int) -> tuple[int, int]:
     raise ValueError("truncated varint")
 
 
+#: The ``.note.package`` an Amazon Linux build stamps into every ELF file it makes
+#: (systemd's package-metadata format): which rpm, at which version, it came from.
+PACKAGE_NOTE = re.compile(rb'\{"type":"(?:rpm|deb)"[^{}]{0,400}\}')
+#: ELF files larger than this are recorded by path without being read for notes.
+MAX_ELF_READ = 256 * 1024 * 1024
+
+
+def package_note(raw: bytes) -> dict[str, str] | None:
+    """The package an ELF file says it was built in, from its ``.note.package``."""
+    match = PACKAGE_NOTE.search(raw)
+    if not match:
+        return None
+    try:
+        note = json.loads(match.group(0))
+    except ValueError:
+        return None
+    if not isinstance(note, dict) or not note.get("name"):
+        return None
+    return {k: str(v) for k, v in note.items() if isinstance(v, (str, int))}
+
+
 def go_buildinfo(raw: bytes) -> dict[str, Any] | None:
     """The Go version and modules a Go binary was linked from, or ``None``.
 
     Reads the build information block Go 1.18 and later write inline (flag bit 2):
     the Go version string, then the module list ``go version -m`` prints, framed by
     16-byte sentinels. ``{"go", "path", "main", "deps"}``; ``deps`` is a list of
-    ``[module path, version]``. An older binary, whose block holds pointers instead,
+    ``[module path, version, go.sum hash]``. An older binary, whose block holds pointers instead,
     is reported with ``"unsupported": true`` so that it is still listed.
     """
     start = raw.find(GO_BUILDINFO_MAGIC)
@@ -288,9 +337,15 @@ def go_buildinfo(raw: bytes) -> dict[str, Any] | None:
         elif fields[0] == "mod" and len(fields) > 2:
             info["main"] = [fields[1], fields[2]]
         elif fields[0] == "dep" and len(fields) > 2:
-            info["deps"].append([fields[1], fields[2]])
+            info["deps"].append(
+                [fields[1], fields[2], fields[3] if len(fields) > 3 else ""]
+            )
         elif fields[0] == "=>" and len(fields) > 2 and info["deps"]:
-            info["deps"][-1] = [fields[1], fields[2]]
+            info["deps"][-1] = [
+                fields[1],
+                fields[2],
+                fields[3] if len(fields) > 3 else "",
+            ]
     return info
 
 
@@ -303,6 +358,7 @@ def empty_scan() -> dict[str, Any]:
         "elf_files": {},
         "data_files": {},
         "dpkg_files": [],
+        "package_managers": [],
         "rpmdbs": [],
         "rpmdb_unread": [],
         "dpkg": None,
@@ -334,6 +390,9 @@ def scan_layer(path: Path) -> dict[str, Any]:
             if base.startswith(".wh."):
                 record["whiteouts"].append(name)
                 continue
+            parent = name.rsplit("/", 2)[-2] if name.count("/") else ""
+            if base in PACKAGE_MANAGER_COMMANDS and parent in ("bin", ".bin"):
+                record["package_managers"].append([name, f"the {base} command"])
             if member.issym() or member.islnk():
                 record["symlinks"][name] = member.linkname
                 continue
@@ -368,6 +427,19 @@ def scan_layer(path: Path) -> dict[str, Any]:
                 kind = "executable"
             if kind is None and wants_text(name):
                 kind = "text"
+            if base == "package.json" and member.size <= MAX_PACKAGE_JSON:
+                handle = tar.extractfile(member)
+                try:
+                    package_name = json.loads(handle.read() if handle else b"{}").get(
+                        "name"
+                    )
+                except (ValueError, AttributeError):
+                    package_name = None
+                if package_name in PACKAGE_MANAGER_PACKAGES:
+                    record["package_managers"].append(
+                        [name, f"the {package_name} package"]
+                    )
+                continue
             hashed = not name.startswith(UNHASHED_ROOTS)
             if DATA_FILE.search(name) and not wants_text(name):
                 record["data_files"][name] = member.size
@@ -380,16 +452,19 @@ def scan_layer(path: Path) -> dict[str, Any]:
                     continue
                 # A library or an executable: kept by path, with the Go modules an
                 # executable was linked from.
-                go = None
-                if member.mode & 0o111:
-                    go = go_buildinfo(head + handle.read())
-                record["elf_files"][name] = {"size": member.size, "go": go}
+                body = head + handle.read() if member.size <= MAX_ELF_READ else head
+                record["elf_files"][name] = {
+                    "size": member.size,
+                    "go": go_buildinfo(body) if member.mode & 0o111 else None,
+                    "package": package_note(body),
+                }
                 continue
             raw = handle.read()
             if raw[:4] == ELF_MAGIC:
                 record["elf_files"][name] = {
                     "size": member.size,
                     "go": go_buildinfo(raw) if member.mode & 0o111 else None,
+                    "package": package_note(raw),
                 }
             if hashed:
                 record["hashes"][name] = [

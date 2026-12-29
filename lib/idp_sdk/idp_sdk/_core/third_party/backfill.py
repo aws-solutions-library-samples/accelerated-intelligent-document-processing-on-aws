@@ -7,8 +7,8 @@ rebuilds a published release's image layout from its bucket and builds and uploa
 its source bundle calls it afterwards with what it rebuilt (no command in this tree
 calls it yet; the compliance backfill command is a separate change). For each target (the release, and
 each extension published with it) this generates the notice from that layout, the
-UI lockfiles of the release's tag and the source bundle's index, and writes
-``THIRD-PARTY-NOTICES.txt`` and ``third-party-inventory.json`` under the target's
+UI lockfiles of the release's tag, and writes
+``THIRD-PARTY-LICENSES.txt`` and ``third-party-inventory.json`` under the target's
 ``<prefix>/<version>/``.
 
 The writes follow the source bundle's rules: only keys that do not exist yet, each
@@ -29,7 +29,7 @@ from typing import Any, Callable
 
 from botocore.exceptions import ClientError
 
-from . import release_notice, scan_images, source_index, webui
+from . import release_notice, scan_images, webui
 from .images import Component
 from .notice import INVENTORY_FILE, NOTICE_FILE
 from .publishing import notice_keys
@@ -95,13 +95,11 @@ def backfill_notice(
     planned: list[tuple[str, bytes, str]] = []
     for target in report.targets:
         prefix = str(target.prefix_and_version).strip("/")
-        index = getattr(getattr(target, "bundle", None), "index", None)
         notice = release_notice(
             version=str(report.version),
             images_found=scan_images(Path(target.layout), repo_root=repo_root, log=log),
             ui=_ui(getattr(target, "lockfiles", None)),
             web_ui_bundle="the published build (not changed by the backfill)",
-            sources=source_index.parse(index) if index else None,
         )
         log(
             f"{target.label}: {len(notice.entries)} components, {len(notice.blockers)} "

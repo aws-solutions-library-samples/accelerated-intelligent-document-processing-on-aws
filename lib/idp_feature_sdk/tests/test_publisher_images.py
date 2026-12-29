@@ -574,7 +574,7 @@ class _RealLayerEngine(_FakeEngine):
                     b"Metadata-Version: 2.4\nName: leftpad\nVersion: 1.0\n"
                     b"License-Expression: MIT\n"
                 ),
-                "var/task/leftpad-1.0.dist-info/licenses/LICENSE": b"MIT License\nCopyright leftpad\n",
+                "var/task/leftpad-1.0.dist-info/licenses/LICENSE": b"MIT License\nCopyright 2020 Leftpad Authors\n",
             }.items():
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
@@ -585,8 +585,19 @@ class _RealLayerEngine(_FakeEngine):
         images_json = Path(options.store_dir) / "images.json"
         document = json.loads(images_json.read_text())
         for record in document["images"]:
-            record["layers"] = [{"digest": f"sha256:{digest}", "size": len(layer)}]
+            # The manifest names the layer too, as a real build's does.
+            manifest = json.loads(
+                (blobs / record["digest"].split(":", 1)[1]).read_bytes()
+            )
+            manifest["layers"] = [{"digest": f"sha256:{digest}", "size": len(layer)}]
+            body = json.dumps(manifest).encode()
+            manifest_digest = hashlib.sha256(body).hexdigest()
+            (blobs / manifest_digest).write_bytes(body)
+            record["digest"] = f"sha256:{manifest_digest}"
+            record["size"] = len(body)
+            record["layers"] = manifest["layers"]
         images_json.write_text(json.dumps(document))
+        report.records = document["images"]
         return report
 
 
@@ -627,16 +638,43 @@ def test_an_extension_publish_produces_its_third_party_notice(
     FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
 
     objects = _objects(feature_bucket)
-    text = objects[f"{BASE}/{VERSION}/THIRD-PARTY-NOTICES.txt"].decode()
+    # Beside ui-bundle.js: the file the extension's UI build wrote, as it wrote it.
+    assert (
+        objects[f"{BASE}/{VERSION}/THIRD-PARTY-LICENSES.txt"]
+        == (project / "feature-ui" / "dist" / "THIRD-PARTY-LICENSES.txt").read_bytes()
+    )
     inventory = json.loads(objects[f"{BASE}/{VERSION}/third-party-inventory.json"])
-    assert text.startswith("THIRD-PARTY SOFTWARE NOTICES")
-    assert "Demo Feature (demo-feature), an extension of the GenAI" in text
     names = {(c["kind"], c["name"]) for c in inventory["components"]}
     assert ("python", "leftpad") in names  # from the extension's built image
     assert ("npm", "tiny") in names  # from its UI project's lockfile
     assert ("npm", "devtool") not in names  # a development dependency is not shipped
-    assert "Copyright leftpad" in text and "Copyright tiny" in text
     assert inventory["generatedFrom"]["images"]["count"] == 1
+    # Each image carries its own, in the place LMA's images carry theirs.
+    text = _image_notice(objects)
+    assert text.startswith(
+        "The Demo Feature extension container image demo-feature/api includes the "
+        "following third-party software/licensing:\n\n"
+    )
+    assert "\n\n----------------\n\n** leftpad; version 1.0 -- " in text
+    assert (
+        "\nCopyright 2020 Leftpad Authors\nLicense: License-Expression: MIT\n" in text
+    )
+
+
+def _image_notice(objects: dict[str, bytes]) -> str:
+    """``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt`` of the one published image."""
+    import gzip
+    import io
+    import tarfile
+
+    blobs = f"{BASE}/{VERSION}/images/blobs/sha256/"
+    (record,) = json.loads(objects[f"{BASE}/{VERSION}/images/images.json"])["images"]
+    manifest = json.loads(objects[blobs + record["digest"].split(":", 1)[1]])
+    last = objects[blobs + manifest["layers"][-1]["digest"].split(":", 1)[1]]
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(last))) as tar:
+        member = tar.extractfile("usr/share/doc/idp/THIRD-PARTY-LICENSES.txt")
+        assert member is not None
+        return member.read().decode()
 
 
 def test_an_extension_publish_with_the_notice_off_uploads_none(
@@ -664,7 +702,7 @@ def test_a_strict_extension_publish_with_a_blocker_uploads_nothing(
     ]
 
 
-def test_an_extension_ui_is_listed_from_its_module_graph_and_carries_the_notice(
+def test_an_extension_ui_is_listed_from_its_module_graph(
     tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
 ):
     monkeypatch.setattr(FeaturePublisher, "image_engine", _RealLayerEngine())
@@ -704,7 +742,7 @@ def test_an_extension_ui_is_listed_from_its_module_graph_and_carries_the_notice(
     FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
 
     objects = _objects(feature_bucket)
-    text = objects[f"{BASE}/{VERSION}/THIRD-PARTY-NOTICES.txt"].decode()
+    text = _image_notice(objects)
     inventory = json.loads(objects[f"{BASE}/{VERSION}/third-party-inventory.json"])
     npm = {c["name"] for c in inventory["components"] if c["kind"] == "npm"}
     assert npm == {"tiny"}  # from the graph: the lockfile's other entries are not named
@@ -712,10 +750,11 @@ def test_an_extension_ui_is_listed_from_its_module_graph_and_carries_the_notice(
     assert "proprietary licence in this extension's LICENSE file" in " ".join(
         text.split()
     )
-    bundle = objects[f"{BASE}/{VERSION}/ui-bundle.js"].decode()
-    assert bundle.startswith("/*!\nTHIRD-PARTY SOFTWARE NOTICES")
-    comment, _, code = bundle.partition("*/\n")
-    assert "*/" not in comment and "IdpFeatures" in code
+    # The bundle is uploaded as its build wrote it, with no licence comment added.
+    assert (
+        objects[f"{BASE}/{VERSION}/ui-bundle.js"]
+        == (project / "feature-ui" / "dist" / "ui-bundle.js").read_bytes()
+    )
     latest = json.loads(objects[f"{BASE}/latest.json"])
     assert hashlib.sha256(
         objects[f"{BASE}/{VERSION}/ui-bundle.js"]
@@ -737,12 +776,31 @@ def test_an_extension_ui_with_no_module_graph_is_a_blocker(
     assert [b for b in inventory["blockers"] if "bundled npm packages" in b["name"]]
 
 
-def test_the_size_gate_measures_the_bundle_without_its_notice(tmp_path):
-    from idp_feature_sdk.bundle import BundleValidationError, validate_bundle
+def test_an_extension_ui_build_that_wrote_no_licence_file_is_a_blocker(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT", raising=False)
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    (project / "feature-ui" / "dist" / "THIRD-PARTY-LICENSES.txt").unlink()
+    FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
+    objects = _objects(feature_bucket)
+    inventory = json.loads(objects[f"{BASE}/{VERSION}/third-party-inventory.json"])
+    assert [b for b in inventory["blockers"] if "licence file of" in b["name"]]
+    # The rendered notice is uploaded in its place.
+    assert objects[f"{BASE}/{VERSION}/THIRD-PARTY-LICENSES.txt"].startswith(b"The ")
 
-    banner = "/*!\n" + "x" * (1024 * 1024 + 10) + "*/\n"
-    bundle = tmp_path / "ui-bundle.js"
-    bundle.write_text(banner + "window.IdpFeatures.register('demo-feature', '1.2.3')")
-    with pytest.raises(BundleValidationError, match="suspiciously large"):
-        validate_bundle(bundle, "demo-feature", "1.2.3")
-    validate_bundle(bundle, "demo-feature", "1.2.3", notice_bytes=len(banner.encode()))
+
+def test_a_public_extension_publish_is_strict_by_default(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT", raising=False)
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    # No lockfile and no module graph: the UI's packages are a blocker.
+    with pytest.raises(
+        RuntimeError, match="the publish is public, which makes it strict"
+    ):
+        FeaturePublisher(project).publish(
+            feature_bucket=feature_bucket, region="us-east-1", make_public=True
+        )

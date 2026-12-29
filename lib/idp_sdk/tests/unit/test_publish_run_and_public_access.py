@@ -159,6 +159,11 @@ class _Harness:
         monkeypatch.setattr(pub, "smart_rebuild_detection", self._smart_rebuild)
         monkeypatch.setattr(pub, "start_ui_bundle_parallel", self._start_ui)
         monkeypatch.setattr(pub, "start_third_party_scan", self._start_scan)
+        monkeypatch.setattr(
+            pub,
+            "add_third_party_notices_to_images",
+            self._recorder("add_third_party_notices_to_images"),
+        )
         monkeypatch.setattr(pub, "publish_third_party_notices", self._notice)
         monkeypatch.setattr(
             pub, "clear_component_cache", self._recorder("clear_component_cache")
@@ -265,6 +270,7 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
         "setup_artifacts_bucket",
         "start_ui_bundle_parallel",
         "build_container_images",
+        "add_third_party_notices_to_images",
         "start_third_party_scan",
         "publish_image_layout",
         "smart_rebuild_detection",

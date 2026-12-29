@@ -37,8 +37,6 @@ from . import java, layers, licences, rpmdb
 
 #: The vendors whose signed rpm packages the notice may refer to their distribution.
 RPM_DISTRIBUTION_VENDORS = ("Amazon Linux",)
-#: The distributions (``os-release`` ``PRETTY_NAME``) whose packages are referred.
-REFERRED_DISTRIBUTIONS = ("Amazon Linux",)
 #: apt sources that make an image's Debian packages vendor-signed: only these hosts,
 #: each with the Debian archive keyring.
 DEBIAN_ARCHIVE_HOSTS = ("deb.debian.org", "security.debian.org")
@@ -107,17 +105,15 @@ class DistributionCheck:
 
     @property
     def referable(self) -> bool:
-        """Whether the notice refers these packages to their distribution's source.
+        """Whether the notice refers these packages to their distribution.
 
-        Only signed, unmodified Amazon Linux rpm packages are; a Debian image that
-        passes the same checks still has its packages listed in full, with their
-        source in the release's source bundle.
+        Packages a distribution's package manager installed, unmodified, are: their
+        source is the distribution's own source package for the installed version
+        (Amazon Linux's source rpm, Debian's source package), as LMA's notices say.
+        An image that holds two package databases, or fails a check, has its
+        packages listed one by one.
         """
-        return (
-            self.passed
-            and self.manager == "rpm"
-            and self.distribution.startswith(REFERRED_DISTRIBUTIONS)
-        )
+        return self.passed and self.manager in ("rpm", "dpkg")
 
 
 @dataclass
@@ -130,6 +126,8 @@ class ImageInventory:
     unread: list[str]
     #: The project's own Python distributions found in the images (not listed).
     first_party: list[str] = field(default_factory=list)
+    #: ``(image, what)`` for every JavaScript package manager an image holds.
+    package_managers: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -406,7 +404,7 @@ def read_reference_archives(paths: Iterable[Path]) -> list[ReferenceArchive]:
                         continue
                     data = archive.read(info)
                     members[hashlib.sha256(data).hexdigest()] = info.filename
-                    if layers.LICENCE_FILE.match(info.filename.rsplit("/", 1)[-1]):
+                    if layers.licence_name(info.filename.rsplit("/", 1)[-1]):
                         texts[info.filename] = data.decode("utf-8", "replace")
         except (OSError, zipfile.BadZipFile):
             continue
@@ -519,6 +517,7 @@ def inventory(
         collector.texts.update(layer["texts"])
     checks: dict[str, DistributionCheck] = {}
     first_party_found: set[str] = set()
+    package_managers: set[tuple[str, str]] = set()
     jar_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
     for image, digests in sorted(image_layers.items()):
@@ -598,6 +597,8 @@ def inventory(
                     collector, image, path, executable, archives, executables
                 )
             vendored.extend(layer["vendored_libs"])
+            for path, what in layer.get("package_managers", []):
+                package_managers.add((image, f"/{path} ({what})"))
             for path, info in layer["elf_files"].items():
                 elf_files[path] = info
             data_files.update(layer["data_files"])
@@ -760,8 +761,19 @@ def inventory(
             | set(vendored)
         }
         runtime_roots = _runtime_roots(view)
+        owned |= _add_copied_packages(
+            collector, image, elf_files, owned, rpm_packages, view
+        )
         _add_unowned_binaries(collector, image, elf_files, owned, runtime_roots)
-        _add_data_files(collector, image, data_files, owned, runtime_roots, view)
+        _add_data_files(
+            collector,
+            image,
+            data_files,
+            owned,
+            runtime_roots,
+            view,
+            modifications(view, collector.texts),
+        )
         _add_loose_licence_files(collector, image, view, attached)
 
     for digest, layer in sorted(scans.items()):
@@ -781,6 +793,7 @@ def inventory(
         images=sorted(image_layers),
         unread=sorted(set(unread)),
         first_party=sorted(first_party_found),
+        package_managers=sorted(package_managers),
     )
     finalise_declared(result)
     return result
@@ -1077,6 +1090,22 @@ def _section_for(stem: str, sections: list[tuple[set[str], str]]) -> str:
     return ""
 
 
+def _own_statement(stem: str, section: str) -> str:
+    """The licence a section states for this library in so many words, if it does.
+
+    xz's notice, for one, lists different licences for different files and says
+    ``liblzma is in the public domain``; that statement, not the GPL it quotes for
+    its scripts, is the library's licence.
+    """
+    flat = " ".join(section.split())
+    name = rf"\b(?:lib)?{re.escape(stem)}\b"
+    if re.search(name + r"[^.]{0,40}\bis in the public domain", flat, re.IGNORECASE):
+        return "Public domain"
+    if re.search(name + r"[^.]{0,60}(?:\b0BSD\b|BSD Zero Clause)", flat, re.IGNORECASE):
+        return "0BSD"
+    return ""
+
+
 def _add_vendored_libraries(
     collector: "_Collector",
     image: str,
@@ -1098,7 +1127,11 @@ def _add_vendored_libraries(
                 stem, library_sections(collector.texts.get(digest, ""))
             )
             if section:
-                declared = licences.identify_all(section) or ""
+                declared = (
+                    _own_statement(stem, section)
+                    or licences.identify_all(section)
+                    or ""
+                )
                 heading = " ".join(section.strip().splitlines()[0].split())[:60]
                 notes.append(
                     f"bundled inside the {owner} wheel; its licence is the section "
@@ -1235,9 +1268,10 @@ def _add_unowned_binaries(
                     notes=notes,
                 ),
             )
-            for module, version in go["deps"]:
-                if [module, version] in own:
+            for dep in go["deps"]:
+                if dep in own:
                     continue
+                module, version = dep[0], dep[1]
                 collector.add(
                     image,
                     Component(
@@ -1265,6 +1299,128 @@ def _add_unowned_binaries(
         )
 
 
+def _add_copied_packages(
+    collector: "_Collector",
+    image: str,
+    elf_files: dict[str, dict[str, Any]],
+    owned: set[str],
+    rpm_packages: list[dict[str, Any]],
+    view: ImageView,
+) -> set[str]:
+    """Files a distribution built but its package manager does not own, by package.
+
+    The AWS Lambda base image copies Amazon Linux libraries (readline, gdbm, bzip2,
+    xz, libxcrypt) into ``/var/lang/lib`` for its Python runtime. Each carries the
+    ``.note.package`` Amazon Linux stamps into what it builds, naming the rpm and
+    its version; the files are listed as that package, with the licence and licence
+    files of the same source package where the image has it installed. Returns the
+    paths it accounted for.
+    """
+    groups: dict[tuple[str, str, str], list[str]] = {}
+    for path, info in sorted(elf_files.items()):
+        note = info.get("package")
+        if not note or merged_usr(path) in owned:
+            continue
+        groups.setdefault(
+            (note.get("type", ""), note["name"], note.get("version", "")), []
+        ).append(path)
+    accounted: set[str] = set()
+    for (kind, name, version), paths in sorted(groups.items()):
+        installed = [
+            p for p in rpm_packages if _srpm(p.get("sourcerpm", ""))[0] == name
+        ]
+        texts: set[str] = set()
+        for package in installed:
+            for path, _digest, flags, _verify in package.get("files", []):
+                if flags & rpmdb.FILE_LICENSE and path in view.licence_files:
+                    texts.add(view.licence_files[path])
+        # The licence files the image build adds for a library the base image ships
+        # without one (/usr/share/doc/idp/<name>/, as LMA's /usr/share/doc/lma/).
+        added = {
+            p: d
+            for p, d in view.licence_files.items()
+            if p.startswith(f"{layers.PROJECT_DOC_DIR}{name}/")
+        }
+        texts.update(added.values())
+        declared = "; ".join(
+            sorted({p.get("license", "") for p in installed if p.get("license")})
+        )
+        declared_from = "metadata"
+        if not declared and texts:
+            declared = _named_from_text(
+                collector.texts.get(d, "") for d in sorted(texts)
+            )
+            declared_from = "text"
+        collector.add(
+            image,
+            Component(
+                "copied-package",
+                name,
+                version,
+                declared,
+                declared_from=declared_from,
+                evidence=(
+                    f"{len(paths)} files carrying the {kind} package note "
+                    f"({name} {version}) outside the package manager: "
+                    + ", ".join(f"/{p}" for p in paths)
+                ),
+                notes=[
+                    "licence and licence files from the installed "
+                    + ", ".join(sorted(p["name"] for p in installed))
+                    + " package of the same source"
+                    if installed
+                    else "no package of the same source is installed in the image"
+                ]
+                + (
+                    [
+                        "licence files in the image at "
+                        + ", ".join(f"/{p}" for p in sorted(added))
+                    ]
+                    if added
+                    else []
+                ),
+                source_name=name,
+                source_version=version,
+            ),
+            texts,
+        )
+        accounted.update(merged_usr(p) for p in paths)
+    return accounted
+
+
+MODIFICATIONS_FILE = "licenses/MODIFICATIONS.md"
+
+
+def modifications(view: ImageView, texts: dict[str, str]) -> dict[str, dict[str, Any]]:
+    """The licence the image's ``/licenses/MODIFICATIONS.md`` states for each file.
+
+    The notice a build writes for files it modified (the decider image's model
+    files): one ``### /<path>`` heading per file, each followed by a ``Licence:``
+    line. Returns ``{path: {"licence", "texts"}}``, where ``texts`` are the digests
+    of the document itself and of the licence files it names under ``/licenses/``.
+    """
+    digest = view.licence_files.get(MODIFICATIONS_FILE)
+    if not digest:
+        return {}
+    text = texts.get(digest, "")
+    named = {
+        view.licence_files[p.lstrip("/")]
+        for p in re.findall(r"/licenses/[^\s,;)]+[^\s,;).]", text)
+        if p.lstrip("/") in view.licence_files
+    }
+    found: dict[str, dict[str, Any]] = {}
+    for match in re.finditer(r"^###\s+/(\S+)\s*$(.*?)(?=^###\s|\Z)", text, re.M | re.S):
+        licence = re.search(
+            r"^Licence:\s*(.+?)(?:\s*\(.*\))?\.?\s*$", match.group(2), re.M
+        )
+        if licence:
+            found[match.group(1)] = {
+                "licence": licence.group(1).strip(),
+                "texts": {digest} | named,
+            }
+    return found
+
+
 def _add_data_files(
     collector: "_Collector",
     image: str,
@@ -1272,6 +1428,7 @@ def _add_data_files(
     owned: set[str],
     runtime_roots: tuple[str, ...],
     view: ImageView,
+    stated: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Documents, images, fonts, datasets and model files no package accounts for.
 
@@ -1292,7 +1449,24 @@ def _add_data_files(
         groups.setdefault(path.rsplit("/", 1)[0] if "/" in path else "", []).append(
             path
         )
+    stated = stated or {}
     for directory, paths in sorted(groups.items()):
+        if paths and all(p in stated for p in paths):
+            licence = " AND ".join(sorted({stated[p]["licence"] for p in paths}))
+            collector.add(
+                image,
+                Component(
+                    "data",
+                    f"data files in /{directory}",
+                    "",
+                    licence,
+                    evidence=f"{len(paths)} files, each listed with its licence in /{MODIFICATIONS_FILE}: "
+                    + ", ".join(f"/{p}" for p in paths[:5]),
+                    notes=[f"licence as /{MODIFICATIONS_FILE} in the image states it"],
+                ),
+                set().union(*(stated[p]["texts"] for p in paths)),
+            )
+            continue
         texts = {}
         candidates = [directory]
         parent = directory

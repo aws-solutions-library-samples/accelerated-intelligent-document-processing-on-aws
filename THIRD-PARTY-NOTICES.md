@@ -7,67 +7,82 @@ disclaimer, not a list of third-party software.
 A published release also redistributes third-party software: every container image
 the stack's Lambda functions and extensions run (operating system packages,
 language runtimes, Python and Java libraries, and a few binaries), and the compiled
-web UI bundle (npm packages). The notice for that software is generated for each
-release, by the publisher, from the built artifacts themselves, so it is not kept
-in this repository and this file does not list any package. A list maintained by
-hand would drift from what a release actually contains.
+web UI bundle (npm packages). The attribution for that software is generated from
+the built artifacts themselves, by the web UI build and by the publisher, so it is
+not kept in this repository and this file does not list any package. A list
+maintained by hand would drift from what a release actually contains.
 
-## Where each release's notice is published
+## Where each release's attribution is
 
-The publisher uploads two files under the release's versioned prefix in its
-artifacts bucket, beside the image layout (`<prefix>/<version>/images/`), and a
-public release makes them anonymously readable with everything else under that
-prefix:
+Each file is `THIRD-PARTY-LICENSES.txt`, in the attribution format Live Meeting
+Assistant uses: a header line naming what the file covers, then one entry per
+component, separated by a line of 16 dashes (`----------------`). Each entry is
+`** <name>; version <version> -- <address>`, then each copyright statement of the
+component's licence and notice files (or `No copyright statement was found for this
+project.`), then `License: <licence>`, any note (the licence the project uses for a
+component that offers a choice, for example), and then the full text of each of the
+component's licence and notice files.
 
-| File | What it holds |
+| Where | What it covers |
 |---|---|
-| `<prefix>/<version>/THIRD-PARTY-NOTICES.txt` | Every third-party component the release redistributes: its version, its licence as the component declares it, the images (or the web UI bundle) that contain it, and the full text of every distinct licence, copyright and notice file the components carry. It also states the licence the project elects for a component that offers a choice, and, for each component whose licence asks for its source, the archive of that source in the release's source bundle. |
-| `<prefix>/<version>/third-party-inventory.json` | The same inventory, machine-readable, including each operating system package. |
+| `/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt` in every published container image | The third-party software in that image. Its header is `The GenAI IDP Accelerator container image <key> includes the following third-party software/licensing:`. |
+| `THIRD-PARTY-LICENSES.txt` beside `index.html` in the web UI bundle, which a deployed web UI serves | Every npm package compiled into the bundle, from the bundle's own module graph. Its header is `The GenAI IDP Accelerator web UI includes the following third-party software/licensing:`. |
+| `<prefix>/<version>/THIRD-PARTY-LICENSES.txt` beside the release's images | Every image and the web UI together, with `third-party-inventory.json`, the same inventory in machine-readable form, including each operating system package. |
+| `<extension base>/<version>/THIRD-PARTY-LICENSES.txt` beside an extension's `ui-bundle.js` | The npm packages compiled into the extension's UI bundle. Its header is `The <extension> extension web UI includes the following third-party software/licensing:`. Each of the extension's images carries its own file, as above. |
 
 For the project's public releases, from 0.7.1 on, the prefix is `artifacts/genai-idp`,
 in the buckets the CHANGELOG's `## Templates` list names for each release. For
-example, once 0.7.1 is published its notice in us-east-1 is
-`https://s3.us-east-1.amazonaws.com/aws-ml-blog-us-east-1/artifacts/genai-idp/0.7.1/THIRD-PARTY-NOTICES.txt`.
+example, once 0.7.1 is published its release file in us-east-1 is
+`https://s3.us-east-1.amazonaws.com/aws-ml-blog-us-east-1/artifacts/genai-idp/0.7.1/THIRD-PARTY-LICENSES.txt`.
 
-The web UI bundle carries the same notice at `/third-party-notices.txt`: a deployed
-web UI serves it beside `index.html`.
+Operating system packages are described by distribution. When an image's packages
+are all unmodified distribution packages, the entry for that distribution (Amazon
+Linux or Debian) says so and names the distribution's source package for each
+installed version, instead of listing each package; the JSON inventory still lists
+every package. The conditions are checked for every image each time: each package
+carries a vendor signature (Amazon Linux) or comes from an apt configuration that
+accepts only the Debian archive (Debian), no file differs from its package, each
+package's licence and copyright files are in the image, and the package manager is
+in the image. An image that fails has its packages listed one by one.
 
-For the components whose licences ask for their source, the notice names the
-archive in the release's source bundle, read from `<prefix>/<version>/source/index.json`,
-which lists each archive with its SHA-256 and the upstream it came from. The notice
-only reads that index; a release that publishes none has every such component listed
-as a blocker, and the notice says that no index was found.
+The release publishes the complete source of four components with its images, in
+`<prefix>/<version>/sources/`: Amazon Corretto, the Java runtime of the workflow
+decision engine, and readline, gdbm and libxcrypt, the Amazon Linux libraries AWS's
+Python runtime carries in `/var/lang/lib`. `sources/SOURCES-MANIFEST.json` lists
+every file there with its version, licence, images and SHA-256, and each image
+describes the ones it holds in `/usr/share/doc/idp/SOURCES.txt`. Their entries in the
+attribution files say so. No other source is published or needed: every other
+operating system package's source is its distribution's source package.
 
-Amazon Linux packages are described by distribution. When an image's packages are
-all unmodified, vendor-signed Amazon Linux packages, with the package manager and
-each package's licence and copyright files kept in the image, the notice refers to
-Amazon Linux for them (their source is its source rpms) instead of listing each one;
-the JSON inventory still lists every package. The publisher checks those conditions
-for every image each time it generates the notice. Every other operating system
-package, Debian's included, is listed in full with its source in the bundle.
+Beyond package metadata, the files list the Go modules a Go program was built from,
+the libraries a wheel bundles (with the licence of the section of the wheel's licence
+file that names each one), every library or executable no package accounts for, and
+every data file outside a package.
 
-Beyond package metadata, the notice lists the Go modules a Go program was built
-from, the libraries a wheel bundles (with the licence of the section of the wheel's
-licence file that names each one), every library or executable no package accounts
-for, and every data file outside a package.
+## What the publish checks
 
-A component whose licence is not declared or not recognised, that carries no
-licence text, or whose source the bundle does not hold, is listed as a blocker in
-the notice's own section; nothing is left out because something about it could not
-be read. The publish prints every blocker, and fails on one when
-`IDP_THIRD_PARTY_NOTICE_STRICT=1` is set.
-
-An extension published with `idp-feature-cli publish` gets the same notice for
-its own images and UI, at `<extension base>/<version>/THIRD-PARTY-NOTICES.txt`.
+A component whose licence is not declared or not recognised, or that carries no
+licence text, is a **blocker**: it is still listed, and the publish prints it.
+Strict mode (`IDP_THIRD_PARTY_NOTICE_STRICT=1`, and the default for a public
+publish) makes a blocker fail the publish before anything but the images and the
+configuration library is uploaded. Two things fail every publish, strict or not: an
+AGPL component anywhere, and a JavaScript package manager (npm, npx, corepack, yarn
+or pnpm) in a published image. The web UI build stops on a bundled package whose
+licence is AGPL, not declared, or a choice the build does not settle
+(`src/ui/scripts/third-party-notices.mjs`), and on a bundled package missing from
+the file it writes.
 
 ## Regenerating it
 
-The publisher (`python3 publish.py`, or `idp-cli publish`) generates and uploads
-both files on every run unless `IDP_THIRD_PARTY_NOTICE=off` is set (or
-`python3 publish.py` is given `--third-party-notice off`); the code is `lib/idp_sdk/idp_sdk/_core/third_party/`, and
+The web UI build writes its file on every `npm run build` (the Vite plugin in
+`src/ui/scripts/third-party-notices.mjs`), and an extension's UI build writes its own
+with the same plugin. The publisher (`python3 publish.py`, or `idp-cli publish`)
+writes each image's file and the release file on every run unless
+`IDP_THIRD_PARTY_NOTICE=off` is set (or `python3 publish.py` is given
+`--third-party-notice off`); the code is `lib/idp_sdk/idp_sdk/_core/third_party/`, and
 [Deployment](docs/deployment.md#third-party-notices) describes the step. To produce
-them locally from a checkout that has built its images, run this from the
-repository root:
+the release file locally from a checkout that has built its images, run this from
+the repository root:
 
 ```bash
 # Record the web UI build's module graph (the bundle's npm packages).
@@ -75,10 +90,9 @@ repository root:
 
 python3 -m idp_sdk._core.third_party --version "$(cat VERSION)" --out .aws-sam/third-party \
     --layout .aws-sam/images/oci \
-    --ui-dir src/ui --ui-graph .aws-sam/ui-module-graph.json \
-    --source-index <the release's source/index.json>
+    --ui-dir src/ui --ui-graph .aws-sam/ui-module-graph.json
 ```
 
-`--layout` is the OCI image layout the publish builds, and the images, the UI or
-the source index can each be left out. The files are written to `--out`. A publish
-keeps the files it uploaded under `.aws-sam/third-party/`.
+`--layout` is the OCI image layout the publish builds, and the images or the UI can
+each be left out. The files are written to `--out`. A publish keeps the files it
+uploaded under `.aws-sam/third-party/`.

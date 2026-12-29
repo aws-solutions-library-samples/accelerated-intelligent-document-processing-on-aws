@@ -469,63 +469,76 @@ The bundled extensions' images are in the same layout, keyed `<extension directo
 
 ### Third-party notices
 
-Every publish also writes the release's third-party notice, generated from the
-artifacts it is about to upload, and uploads it beside the image layout:
+The third-party software a release redistributes is attributed in files named
+`THIRD-PARTY-LICENSES.txt`, in the attribution format Live Meeting Assistant uses (a
+header line, entries separated by a line of 16 dashes, each entry opening with
+`** <name>; version <version> -- <address>`). Each is generated from the artifacts
+themselves:
 
 ```
-<prefix>/<version>/THIRD-PARTY-NOTICES.txt     every third-party component, its licence as declared, where it is, every licence, copyright and notice text, the licence elections, and where each component's source is
+/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt    in every published image: the third-party software in that image
+THIRD-PARTY-LICENSES.txt                       beside index.html in the web UI bundle: every npm package compiled into it
+<prefix>/<version>/THIRD-PARTY-LICENSES.txt    beside the images: every image and the web UI together
 <prefix>/<version>/third-party-inventory.json  the same inventory, machine-readable
 ```
 
-The images are read as data, layer by layer, while the stacks build: Python
+The web UI's file is written by its build (`src/ui/scripts/third-party-notices.mjs`,
+a Vite plugin), from the modules of the bundle's own chunks and the packages copied
+into the build whole (Monaco), and the publish refuses a UI build that has none. The
+build stops on a bundled package that declares no licence, whose licence is AGPL, or
+whose choice of licences the plugin's `ELECTIONS` does not settle, and on a bundled
+package missing from the file.
+
+The images are read as data, layer by layer, after the publish builds them: Python
 distributions from their metadata, operating system packages from the rpm and dpkg
 databases, Java libraries from the jars (a library shaded into a jar without its own
 Maven metadata is identified by matching its classes against the Maven repository the
-build used), and binaries and runtimes from the files that identify them. A library a
-wheel bundles takes its licence from the section of the wheel's licence file that
-names it, and each file in a wheel's `licenses/` subdirectories (what pypdfium2's
-`libpdfium.so` is built from, for example) is a component of its own. A Go program is
-listed with the modules its build information names. Every other library or
+build used), and binaries and runtimes from the files that identify them. The
+libraries AWS's Python runtime copies into `/var/lang/lib` are named by the package
+note Amazon Linux stamps into each, and take their licence files from
+`/usr/share/doc/idp/<package>/`, where the image build adds the ones the base image
+lacks. A library a wheel bundles takes its licence from the section of the wheel's
+licence file that names it, and each file in a wheel's `licenses/` subdirectories (what
+pypdfium2's `libpdfium.so` is built from, for example) is a component of its own. A Go
+program is listed with the modules its build information names. Every other library or
 executable no package, wheel, runtime or release archive accounts for is listed by
-path, as is every data file (documents, images, fonts, datasets, model files) outside
-a package, with the terms a licence file beside it states. The web UI
-build records which npm packages reached the bundle. Once the notice exists the
-publish adds it to the web UI bundle as `/third-party-notices.txt` and uploads that
-bundle. Nothing is written into any image. A public publish (`public`) makes both
-files anonymously readable with the rest of the release prefix and checks that they
-are.
+path, as is every data file (documents, images, fonts, datasets, model files) outside a
+package, with the terms a licence file beside it states. Each image then gets its file
+as one more layer, so every image digest includes its notice, and a re-publish with
+nothing changed produces the same digests. A public publish (`public`) makes the
+release files anonymously readable with the rest of the release prefix and checks that
+they are.
 
-For each component whose licence asks for its source, the notice names the archive in
-the release's source bundle (`<prefix>/<version>/source/`), read from the bundle's
-`source/index.json`, when the release publishes a source bundle there. This code only
-reads that index; without one, every component whose licence asks for its source is a
-blocker, and section 2 of the notice says that no index was found.
 Operating system packages are checked image by image: every package must carry a
 vendor signature in its header (rpm; its presence and key ID are read, the signature
 is not verified cryptographically) or come from an apt configuration that accepts
 only the Debian archive, no file may differ from its package, the licence and
-copyright files must be present, and the package manager must be in the image. Only
-Amazon Linux packages that pass are referred to their distribution and its source
-rpms; Debian packages are listed in full, each with its source in the source bundle,
-and an image that fails has its packages listed with the reason. A component the
-source bundle's index identifies and the notice would not otherwise name is listed
-with the licence the index records.
+copyright files must be present, and the package manager must be in the image. The
+packages of an image that passes are referred to their distribution (Amazon Linux or
+Debian) and its source packages in one entry; an image that fails has its packages
+listed one by one, with the reason in `third-party-inventory.json`. The entries of
+Amazon Corretto, readline, gdbm and libxcrypt say that the release publishes their
+complete source, as `/usr/share/doc/idp/SOURCES.txt` in the image describes and
+`sources/SOURCES-MANIFEST.json` beside the images lists.
 
-A component whose licence is not declared or not recognised, that carries no licence
-text, or whose source the bundle does not hold is a blocker: the notice lists it in
-its own section and the publish prints it. Set `IDP_THIRD_PARTY_NOTICE_STRICT=1` to
-make a blocker, or anything the notice could not read, fail the publish at that step:
-the image layout and the configuration library are already uploaded by then, and the
-notice, the web UI bundle, the templates and the version pointer are not. `IDP_THIRD_PARTY_NOTICE=off`
-leaves the notice out of a publish (`python3 publish.py` also takes
-`--third-party-notice off`; `idp-cli publish` reads the variable).
-`idp-feature-cli publish` writes the same notice for an extension, beside its images
+A component whose licence is not declared or not recognised, or that carries no
+licence text, is a blocker: it is listed, and the publish prints it. In strict mode
+(`IDP_THIRD_PARTY_NOTICE_STRICT=1`, and the default for a public publish; set it to
+`0` to make a public publish report blockers without failing) a blocker, or anything
+the scan could not read, fails the publish at that step: the image layout and the
+configuration library are already uploaded by then, and the release file, the web UI
+bundle, the templates and the version pointer are not. An AGPL component, or a
+JavaScript package manager (npm, npx, corepack, yarn or pnpm) in an image, fails every
+publish, before the images are uploaded. `IDP_THIRD_PARTY_NOTICE=off` leaves the
+image and release files out of a publish (`python3 publish.py` also takes
+`--third-party-notice off`; `idp-cli publish` reads the variable); the forbidden-content
+check runs even then. `idp-feature-cli publish` does the same for an extension
 ([The extension's third-party notice](feature-platform-developer-guide.md#the-extensions-third-party-notice)).
 
 Layer scans are cached under `.aws-sam/images/work/cache/third-party/` by layer
-digest, so a re-publish reads only new layers, and each file is uploaded only when its
-bytes change. [THIRD-PARTY-NOTICES.md](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/THIRD-PARTY-NOTICES.md)
-says where a release's notice is published and how to regenerate it locally.
+digest, so a re-publish reads only new layers, and each release file is uploaded only
+when its bytes change. [THIRD-PARTY-NOTICES.md](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/THIRD-PARTY-NOTICES.md)
+says where each file is and how to regenerate the release file locally.
 
 ### How the stack gets its images
 

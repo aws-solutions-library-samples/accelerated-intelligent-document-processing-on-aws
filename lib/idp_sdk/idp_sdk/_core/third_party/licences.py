@@ -47,7 +47,7 @@ FAMILY_RULES: tuple[tuple[str, str], ...] = (
     (r"\bPSF|PYTHON SOFTWARE FOUNDATION|PYTHON-2\.0", "PSF"),
     (r"\bZLIB\b|\bZPL\b|ZOPE PUBLIC", "Zlib/ZPL"),
     (r"\bOFL\b|OPEN FONT", "OFL"),
-    (r"UNLICENSE|\bCC0|PUBLIC DOMAIN|PUBLIC-DOMAIN", "Public domain"),
+    (r"\bUNLICENSE\b|\bCC0|PUBLIC DOMAIN|PUBLIC-DOMAIN", "Public domain"),
     (r"\bCC-BY|CREATIVE COMMONS", "Creative Commons"),
     (r"\bHPND\b|HISTORICAL PERMISSION", "HPND"),
     (r"ARTISTIC", "Artistic"),
@@ -61,10 +61,17 @@ FAMILY_RULES: tuple[tuple[str, str], ...] = (
 )
 
 
+#: Values that state that no licence is granted (npm's ``UNLICENSED``), which are
+#: treated as no licence at all, so the component is a blocker.
+NO_LICENCE_GRANTED = re.compile(
+    r"^\s*(?:SEE LICENSE IN\s+\S+\s*)?UNLICENSED\s*$|^\s*NONE\s*$"
+)
+
+
 def families(declared: str) -> list[str]:
     """The families a declared licence string names, in rule order."""
     text = (declared or "").upper()
-    if not text.strip():
+    if not text.strip() or NO_LICENCE_GRANTED.match(text):
         return [NOT_DECLARED]
     found = [family for pattern, family in FAMILY_RULES if re.search(pattern, text)]
     return list(dict.fromkeys(found)) or [UNRECOGNISED]
@@ -102,36 +109,40 @@ ELECTIONS: tuple[Election, ...] = (
         "dompurify",
         "Apache-2.0",
         r"\bApache-2\.0\b",
-        "offered as MPL-2.0 OR Apache-2.0; this project elects Apache-2.0",
+        "DOMPurify is offered under the Mozilla Public License 2.0 or the Apache License "
+        "2.0; the GenAI IDP Accelerator uses it under the Apache License 2.0.",
     ),
     Election(
         "npm",
         "jszip",
         "MIT",
         r"\bMIT\b",
-        "offered as MIT OR GPL-3.0-or-later; this project elects MIT",
+        "JSZip is offered under the MIT License or the GNU General Public License 3.0 or "
+        "later; the GenAI IDP Accelerator uses it under the MIT License.",
     ),
     Election(
         "native-library|python",
         r"re:(?i)(?:lib)?freetype.*",
         "FTL",
         r"\bFTL\b|FREETYPE PROJECT",
-        "offered under the FreeType License (FTL) or GPL-2.0-or-later; this project "
-        "elects the FTL",
+        "FreeType is offered under the FreeType License or the GNU General Public License "
+        "2.0 or later; the GenAI IDP Accelerator uses it under the FreeType License.",
     ),
     Election(
         "native-library|python",
         r"re:(?i)(?:lib)?zstd.*",
         "BSD-3-Clause",
         r"\bBSD",
-        "offered under BSD-3-Clause or GPL-2.0-only; this project elects BSD-3-Clause",
+        "zstd is offered under the BSD 3-Clause License or the GNU General Public License "
+        "2.0; the GenAI IDP Accelerator uses it under the BSD 3-Clause License.",
     ),
     Election(
         "maven",
         "com.github.javaparser:javaparser-core",
         "Apache-2.0",
         r"APACHE",
-        "offered under LGPL-3.0 or Apache-2.0; this project elects Apache-2.0",
+        "JavaParser is offered under the GNU Lesser General Public License 3.0 or the "
+        "Apache License 2.0; the GenAI IDP Accelerator uses it under the Apache License 2.0.",
     ),
 )
 
@@ -152,10 +163,6 @@ def election_applies(election: Election, declared: str) -> bool:
     return bool(re.search(election.offered, declared or "", re.IGNORECASE))
 
 
-def offers_choice(declared: str) -> bool:
-    """Whether a declared string offers alternatives (an SPDX ``OR``, or ``or``)."""
-    return bool(re.search(r"\bOR\b", declared or "")) or " or " in (declared or "")
-
 
 #: ``(pattern, name)`` matched against a licence's title (its first 600 characters).
 #: The earliest match wins, because a licence's body can name another licence (the
@@ -174,6 +181,10 @@ TITLE_RULES: tuple[tuple[str, str], ...] = (
     (r"APACHE LICENSE,?\s+VERSION 2\.0", "Apache-2.0"),
     (r"SIL OPEN FONT LICENSE", "OFL-1.1"),
     (r"THE FREETYPE PROJECT LICENSE", "FTL"),
+    (r"UNICODE LICENSE V3", "Unicode-3.0"),
+    (r"UNICODE, INC\. LICENSE AGREEMENT", "Unicode-DFS-2016"),
+    (r"\bICU LICENSE\b", "ICU"),
+    (r"BSD ZERO CLAUSE LICENSE|\b0BSD\b", "0BSD"),
 )
 #: ``(pattern, name)`` matched against the first 4,000 characters when no title matched.
 WORDING_RULES: tuple[tuple[str, str], ...] = (
@@ -199,12 +210,24 @@ def identify_all(text: str) -> str:
         if match and name not in [n for _, n in found]:
             found.append((match.start(), name))
     names = [name for _, name in sorted(found)]
-    if len(names) <= 1:
-        return names[0] if names else identify_text(text)
-    joiner = (
-        " OR " if re.search(r"DUAL|AT YOUR OPTION|\bCHOOSE\b|EITHER", flat) else " AND "
-    )
-    return joiner.join(names)
+    if len(names) <= 1 or not re.search(r"DUAL|AT YOUR OPTION|\bCHOOSE\b|EITHER", flat):
+        # A text that names other licences without offering a choice is named by
+        # its own title: ICU's notice quotes licences of tools it does not ship.
+        return _with_exceptions(
+            identify_text(text) or (names[0] if names else ""), flat
+        )
+    return _with_exceptions(" OR ".join(names), flat)
+
+
+def _with_exceptions(name: str, flat: str) -> str:
+    """``name`` with the exception the text grants added to its GPL."""
+    if (
+        "GPL-3.0" in name
+        and "GCC-exception" not in name
+        and "GCC RUNTIME LIBRARY EXCEPTION" in flat
+    ):
+        return name.replace("GPL-3.0", "GPL-3.0-or-later WITH GCC-exception-3.1", 1)
+    return name
 
 
 def identify_text(text: str) -> str:
@@ -229,4 +252,4 @@ def identify_text(text: str) -> str:
                 break
     if name == "GPL-2.0" and re.search(r'CLASSPATH"? EXCEPTION', flat):
         return "GPL-2.0 WITH Classpath-exception-2.0"
-    return name
+    return _with_exceptions(name, flat)

@@ -26,13 +26,13 @@ The build:
   failed if any reaches the output. Every ``VITE_*`` variable of the publisher's own
   environment is removed first, so a developer's ``.env``-style exports cannot reach
   the release either way.
-* the third-party inventory: the build records its module graph
-  (``IDP_UI_MODULE_GRAPH``, ``src/ui/scripts/vite-plugin-module-graph.mjs``), and
-  ``idp_sdk._core.third_party`` turns it into the list of npm packages in the
-  bundle, kept beside the cached zip (``third-party-ui-inventory.json``); a cached
-  bundle without it is rebuilt. The release's notice is made from it and the
-  images, and the publisher adds that notice to the bundle as
-  ``/third-party-notices.txt`` with :func:`with_file`.
+* the third-party notice: the build writes ``THIRD-PARTY-LICENSES.txt`` next to
+  ``index.html`` (``src/ui/scripts/third-party-notices.mjs``), and a build without
+  it is refused. The build also records its module graph (``IDP_UI_MODULE_GRAPH``,
+  ``src/ui/scripts/vite-plugin-module-graph.mjs``), from which
+  ``idp_sdk._core.third_party`` takes the list of npm packages for the release's
+  inventory, kept beside the cached zip (``third-party-ui-inventory.json``); a
+  cached bundle without it is rebuilt.
 
 Nothing here talks to AWS; the publisher uploads the zip. Every external program is
 run through a ``runner`` callable, so the stage is tested offline with a stub.
@@ -309,6 +309,11 @@ def build_ui(
             raise BundleError(f"{name} failed (exit code {code})")
     if not (build_dir / "index.html").is_file():
         raise BundleError(f"the UI build left no {build_dir / 'index.html'}")
+    if not (build_dir / UI_NOTICE_FILE).is_file():
+        raise BundleError(
+            f"the UI build wrote no {UI_NOTICE_FILE} next to index.html; "
+            "src/ui/scripts/third-party-notices.mjs writes it"
+        )
     if module_graph is not None and not Path(module_graph).is_file():
         raise BundleError(
             f"the UI build wrote no module graph to {module_graph}; the bundle's "
@@ -317,6 +322,8 @@ def build_ui(
     return build_dir
 
 
+#: The third-party notice the UI build writes next to ``index.html``.
+UI_NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
 #: The module graph's name in a bundle's cache slot.
 MODULE_GRAPH_FILE = "module-graph.json"
 
@@ -328,37 +335,6 @@ def record_third_party_inventory(ui_dir: Path, graph: Path, slot: Path) -> None:
     except third_party.webui.GraphError as error:
         raise BundleError(str(error)) from None
     inventory.save(slot / third_party.UI_INVENTORY_FILE)
-
-
-def with_file(bundle: Bundle, name: str, data: bytes, out_dir: Path) -> Bundle:
-    """``bundle`` with one more file, as a new bundle in ``out_dir``.
-
-    The bundle's files are copied out of its zip, ``name`` is added, and the
-    result is zipped by :func:`write_bundle`, so it has its own manifest and its
-    own content-derived name. The publisher adds the release's third-party notice
-    this way, after the notice exists; ``bundle`` itself is left as it is.
-    """
-    if name in RESERVED_NAMES or name.startswith(RESERVED_PREFIXES):
-        raise BundleError(f"{name} is a name the deployment writes or owns")
-    staging = Path(out_dir) / f".{bundle.bundle_id}-staging"
-    if staging.exists():
-        shutil.rmtree(staging)
-    with zipfile.ZipFile(bundle.path) as archive:
-        for entry in archive.infolist():
-            if entry.filename == BUNDLE_MANIFEST or entry.filename.endswith("/"):
-                continue
-            target = staging / entry.filename
-            if not target.resolve().is_relative_to(staging.resolve()):
-                raise BundleError(
-                    f"{bundle.path} holds an entry outside the bundle: {entry.filename}"
-                )
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.read(entry))
-    (staging / name).write_bytes(data)
-    try:
-        return write_bundle(staging, Path(out_dir))
-    finally:
-        shutil.rmtree(staging)
 
 
 def ui_inventory(bundle: Bundle) -> "third_party.UiInventory":

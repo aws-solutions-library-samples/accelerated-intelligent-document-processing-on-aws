@@ -18,13 +18,18 @@ graph over a ``node_modules`` tree. What is pinned, and why:
 * **The distribution check is computed.** An image whose rpm packages are signed
   and unmodified is referred to its distribution; the same packages with one file
   changed by a later layer, or unsigned, are listed one by one with the reason.
-* **Elections apply only while offered,** and each component whose licence asks
-  for its source points at its archive in the source bundle, taken from the
-  bundle's ``index.json`` rather than listed by hand.
-* **The UI bundle carries the full notice,** and a cached bundle without an
-  inventory is rebuilt rather than published without one.
+  Debian packages that pass the same checks are referred to Debian.
+* **The format is the attribution format of Live Meeting Assistant:** a header
+  line, entries separated by 16 dashes, ``** <name>; version <v> -- <address>``,
+  the copyright lines or ``No copyright statement was found for this project.``.
+* **Elections apply only while offered.**
+* **Nothing forbidden ships:** an AGPL component or a JavaScript package manager in
+  an image fails the publish in every mode.
+* **The web UI bundle carries the file its build wrote,** and a cached bundle
+  without an inventory is rebuilt rather than published without one.
 * **The publisher uploads both files beside ``images/``**, a second run with
   nothing changed uploads neither, and strict mode refuses a notice with a blocker.
+* **Each image carries its own notice** at ``/usr/share/doc/idp/``.
 """
 
 from __future__ import annotations
@@ -45,13 +50,14 @@ from moto import mock_aws
 
 from idp_sdk._core import third_party, webui_bundle
 from idp_sdk._core.third_party import (
+    image_notices,
     images,
     java,
     layers,
     licences,
     notice,
+    publishing,
     rpmdb,
-    source_index,
     webui,
 )
 
@@ -334,10 +340,12 @@ def flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def section(text: str, number: int) -> str:
-    """The body of section ``number`` of a rendered notice."""
-    body = text.split("\n" + "-" * 78 + f"\n{number}. ", 1)[1]
-    return body.split("\n" + "-" * 78 + f"\n{number + 1}. ", 1)[0]
+def entry(text: str, name: str) -> str:
+    """The entry of the component ``name`` in a rendered notice."""
+    for block in text.split(f"\n\n{notice.SEPARATOR}\n\n"):
+        if block.startswith(f"** {name}; "):
+            return block
+    raise AssertionError(f"no entry for {name}")
 
 
 def _by_name(found, name):
@@ -462,14 +470,16 @@ def test_missing_and_unknown_licences_are_listed_not_dropped(layout, tmp_path):
         images=found.images,
     )
     text = result.text()
-    blockers = flat(section(text, 5))
-    assert (
-        "silentlib 2.0: licence not determined; no licence text in the artifact"
-        in blockers
+    assert entry(text, "silentlib").startswith(
+        "** silentlib; version 2.0 -- https://pypi.org/project/silentlib/2.0/\n"
+        f"{notice.NO_COPYRIGHT}\nLicense: NOT DECLARED"
     )
-    assert "oddlib 3.0: licence not determined" in blockers
-    assert "silentlib 2.0\n      Licence: NOT DECLARED" in text
-    assert "oddlib 3.0\n      Licence: License: Weird Proprietary Terms 1.0" in text
+    assert "\nLicense: License: Weird Proprietary Terms 1.0\n" in entry(text, "oddlib")
+    assert entry(text, "silentlib").endswith(notice.NO_TEXT)
+    assert [e.component.name for e in result.blockers if e.blockers] == [
+        e.component.name for e in result.blockers
+    ]
+    assert {"silentlib", "oddlib"} <= {e.component.name for e in result.blockers}
     listed = {e.component.name for e in result.entries}
     assert {"silentlib", "oddlib", "goodlib", "copyleft"} <= listed
     document = json.loads(result.json())
@@ -533,13 +543,12 @@ def test_signed_unmodified_os_packages_are_referred_to_their_distribution(
         checks=found.checks.values(),
         images=found.images,
     )
-    entry = next(e for e in result.entries if e.component.name == "bash")
-    assert entry.images == ["patched", "unsigned"]
+    bash_entry = next(e for e in result.entries if e.component.name == "bash")
+    assert sorted(bash_entry.component.listed_images) == ["patched", "unsigned"]
     text = result.text()
-    assert (
-        "Amazon Linux 2023: 1 image (good) contains operating system packages"
-        in flat(text)
-    )
+    distribution = entry(text, "Amazon Linux 2023 packages")
+    assert "The image good holds 2 Amazon Linux 2023 packages" in distribution
+    assert "dnf download --source <package>" in distribution
 
 
 def test_a_changed_or_unsigned_package_is_listed_in_full_with_the_reason(
@@ -553,17 +562,18 @@ def test_a_changed_or_unsigned_package_is_listed_in_full_with_the_reason(
         in patched.reasons[0]
     )
     assert not unsigned.passed and "carry no vendor signature" in unsigned.reasons[0]
-    text = notice.build(
+    built = notice.build(
         version="9.9.9",
         components=found.components,
         texts=found.texts,
         checks=found.checks.values(),
         images=found.images,
-    ).text()
-    assert (
-        "patched (Amazon Linux 2023): its operating system packages are listed in full"
-        in flat(text)
     )
+    text = built.text()
+    assert "\nIn: 2 of 3 images: all except good\n" in entry(text, "bash")
+    checks = {c["image"]: c for c in json.loads(built.json())["distributionChecks"]}
+    assert not checks["patched"]["referredToDistribution"]
+    assert checks["patched"]["reasons"] == patched.reasons
     # A configuration file the image edits is not a modification, as with rpm -V.
     assert not any(
         "etc/bashrc" in r for r in patched.reasons + found.checks["good"].reasons
@@ -609,40 +619,20 @@ def test_debian_packages_are_checked_against_their_md5sums_and_sources(tmp_path)
     )
     found = _inventory(out.write(), tmp_path)
     assert found.checks["debian"].passed, found.checks["debian"].reasons
-    # Passing the checks does not refer Debian packages to their distribution: only
-    # Amazon Linux packages are, so these are listed with their source.
-    assert not found.checks["debian"].referable
-    assert _by_name(found, "hello").referred_images == set()
-    sources = source_index.parse(
-        json.dumps(
-            {
-                "schemaVersion": 1,
-                "components": [
-                    {
-                        "kind": "debian-source-package",
-                        "component": "hello",
-                        "version": "2.10-3",
-                        "licence": "GPL-2+",
-                        "foundAt": ["var/lib/dpkg/status"],
-                        "source": [
-                            {"key": "source/debian/hello_2.10-3.dsc", "sha256": "ef"}
-                        ],
-                    }
-                ],
-            }
-        )
-    )
+    # Debian packages that pass the checks are referred to Debian, as in LMA.
+    assert found.checks["debian"].referable
+    assert _by_name(found, "hello").referred_images == {"debian"}
     built = notice.build(
         version="9.9.9",
         components=found.components,
         texts=found.texts,
         checks=found.checks.values(),
         images=found.images,
-        sources=sources,
     )
+    debian = entry(built.text(), "Debian GNU/Linux 12 (bookworm) packages")
+    assert "apt-get source <package>" in debian and "Debian archive keyring" in debian
     libhello = next(e for e in built.entries if e.component.name == "libhello")
-    assert [s.key for s in libhello.sources] == ["source/debian/hello_2.10-3.dsc"]
-    assert "only Amazon Linux packages are referred" in flat(built.text())
+    assert sorted(libhello.component.listed_images) == ["debian-patched"]
     assert any(
         "differ from their Debian package" in r
         for r in found.checks["debian-patched"].reasons
@@ -674,104 +664,12 @@ def test_an_election_applies_only_while_the_declared_licence_offers_it():
         texts={},
     )
     jszip, dompurify = sorted(result.entries, key=lambda e: e.component.name)[::-1]
-    assert jszip.election["applied"] == "yes" and not jszip.source_required
-    assert dompurify.election["applied"] == "no" and dompurify.source_required
-    text = flat(result.text())
-    assert "The project elects MIT" in text
-    assert "election of Apache-2.0 was not applied" in text
-
-
-def _index(*entries):
-    return json.dumps(
-        {
-            "schemaVersion": 1,
-            "imagesJsonSha256": "ab",
-            "components": [
-                {
-                    "kind": kind,
-                    "component": name,
-                    "version": version,
-                    "licence": "LGPL-3.0-or-later",
-                    "images": ["good"],
-                    "foundAt": list(found_at),
-                    "source": {
-                        "key": f"source/{name}-{version}.tar.gz",
-                        "sha256": "cd",
-                    },
-                }
-                for kind, name, version, found_at in entries
-            ],
-        }
-    )
-
-
-def test_source_pointers_come_from_the_bundle_index(layout, tmp_path):
-    found = _inventory(layout, tmp_path)
-    sources = source_index.parse(
-        _index(
-            ("python-distribution", "Copyleft", "4.0", ()),
-            ("python-distribution", "gone", "1.0", ()),
-        )
-    )
-    built = notice.build(
-        version="9.9.9",
-        components=found.components,
-        texts=found.texts,
-        checks=found.checks.values(),
-        images=found.images,
-        sources=sources,
-    )
-    copyleft = next(e for e in built.entries if e.component.name == "copyleft")
-    assert [s.key for s in copyleft.sources] == ["source/Copyleft-4.0.tar.gz"]
-    assert "source required" not in " ".join(copyleft.blockers)
-    text = flat(built.text())
-    assert (
-        "[" + copyleft.id + "] copyleft 4.0: source/Copyleft-4.0.tar.gz (SHA-256 cd)"
-        in text
-    )
-    # An archive no component matches is still printed.
-    assert "gone 1.0 (LGPL-3.0-or-later): source/gone-1.0.tar.gz" in text
-    assert "written offer" not in text.lower()
-
-
-def test_a_copyleft_component_missing_from_the_index_is_a_blocker(layout, tmp_path):
-    found = _inventory(layout, tmp_path)
-    for sources in (source_index.parse(_index()), None):
-        built = notice.build(
-            version="9.9.9",
-            components=found.components,
-            texts=found.texts,
-            images=found.images,
-            sources=sources,
-        )
-        copyleft = next(e for e in built.entries if e.component.name == "copyleft")
-        assert "source required, not in the source bundle" in copyleft.blockers
-        assert "copyleft 4.0: NOT IN THE SOURCE BUNDLE" in flat(built.text())
-    assert "No source bundle index was found" in flat(built.text())
-
-
-def test_a_wheel_bundled_library_matches_its_index_entry_by_path(layout, tmp_path):
-    found = _inventory(layout, tmp_path)
-    path = "var/lang/lib/python3.12/site-packages/numpy.libs/libgfortran-0123abcd-89abcdef.so.5.0.0"
-    sources = source_index.parse(
-        _index(("wheel-bundled-library", "gcc-runtime", "", (path,)))
-    )
-    built = notice.build(
-        version="9.9.9",
-        components=found.components,
-        texts=found.texts,
-        images=found.images,
-        sources=sources,
-    )
-    gfortran = next(
-        e for e in built.entries if e.component.name.startswith("libgfortran")
-    )
-    assert [s.name for s in gfortran.sources] == ["gcc-runtime"]
-
-
-def test_a_source_index_of_another_schema_is_refused():
-    with pytest.raises(source_index.SourceIndexError):
-        source_index.parse(json.dumps({"schemaVersion": 2, "components": []}))
+    assert jszip.election["applied"] == "yes" and jszip.licence == "MIT"
+    assert dompurify.election["applied"] == "no" and dompurify.licence == "GPL-3.0"
+    text = result.text()
+    assert "the GenAI IDP Accelerator uses it under" in entry(text, "jszip")
+    assert "\nLicense: MIT\n" in entry(text, "jszip")
+    assert "The election of Apache-2.0 was not applied" in entry(text, "dompurify")
 
 
 def test_the_rendering_is_deterministic(layout, tmp_path, terraform_archive):
@@ -800,7 +698,7 @@ def test_every_text_printed_is_one_a_listed_component_carries(layout, tmp_path):
         images=found.images,
     )
     referenced = {t for e in built.entries for t in e.text_ids}
-    assert {text_id for text_id, _, _ in built.texts} == referenced
+    assert set(built.texts) == referenced
 
 
 # --------------------------------------------------------------------------- #
@@ -891,7 +789,8 @@ def test_the_ui_inventory_is_the_packages_whose_code_reached_the_bundle(ui):
     text = third_party.release_notice(
         version="9.9.9", images_found=None, ui=inventory
     ).text()
-    assert "@scope/no-licence 0.1.0\n      Licence: NOT DECLARED" in text
+    assert "\nLicense: NOT DECLARED" in entry(text, "@scope/no-licence")
+    assert "\nIn: the web UI bundle\n" in entry(text, "@scope/no-licence")
 
 
 def test_the_ui_inventory_survives_a_save_and_load(ui, tmp_path):
@@ -909,12 +808,19 @@ def test_a_graph_of_another_schema_is_refused(tmp_path):
         webui.read_graph(path)
 
 
+UI_NOTICE = (
+    "The GenAI IDP Accelerator web UI includes the following third-party "
+    "software/licensing:\n"
+)
+
+
 class _GraphRunner:
     """Writes a build and, when asked for one, the module graph."""
 
-    def __init__(self, write_graph: bool = True):
+    def __init__(self, write_graph: bool = True, write_notice: bool = True):
         self.calls = 0
         self.write_graph = write_graph
+        self.write_notice = write_notice
 
     def __call__(self, command, cwd, env):
         self.calls += 1
@@ -922,6 +828,8 @@ class _GraphRunner:
             build = Path(cwd) / "build"
             build.mkdir()
             (build / "index.html").write_text("<html></html>")
+            if self.write_notice:
+                (build / webui_bundle.UI_NOTICE_FILE).write_text(UI_NOTICE)
             if self.write_graph and webui.GRAPH_VARIABLE in env:
                 Path(env[webui.GRAPH_VARIABLE]).write_text(
                     json.dumps(
@@ -936,7 +844,7 @@ class _GraphRunner:
         return 0
 
 
-def test_the_bundle_keeps_its_inventory_and_takes_the_notice_as_a_new_bundle(tmp_path):
+def test_the_bundle_keeps_its_inventory_and_the_licence_file_its_build_wrote(tmp_path):
     ui = tmp_path / "ui"
     ui.mkdir()
     (ui / "package.json").write_text("{}")
@@ -950,26 +858,29 @@ def test_the_bundle_keeps_its_inventory_and_takes_the_notice_as_a_new_bundle(tmp
     )
     assert built
     assert webui_bundle.ui_inventory(bundle).components == []
-    noticed = webui_bundle.with_file(
-        bundle, "third-party-notices.txt", b"NOTICE", tmp_path / "out"
-    )
-    assert noticed.bundle_id != bundle.bundle_id and noticed.files == bundle.files + 1
-    with zipfile.ZipFile(noticed.path) as archive:
-        assert archive.read("third-party-notices.txt") == b"NOTICE"
-        manifest = json.loads(archive.read("webui-manifest.json"))
-        assert "third-party-notices.txt" in {f["path"] for f in manifest["files"]}
-    again = webui_bundle.with_file(
-        bundle, "third-party-notices.txt", b"NOTICE", tmp_path / "out2"
-    )
-    assert again.path.read_bytes() == noticed.path.read_bytes()  # deterministic
-    with pytest.raises(webui_bundle.BundleError):
-        webui_bundle.with_file(bundle, "runtime-config.json", b"{}", tmp_path / "out3")
+    with zipfile.ZipFile(bundle.path) as archive:
+        assert archive.read(webui_bundle.UI_NOTICE_FILE).decode() == UI_NOTICE
     (bundle.path.parent / third_party.UI_INVENTORY_FILE).unlink()
     runner = _GraphRunner()
     webui_bundle.build_bundle(
         ui, tmp_path / "cache", "a" * 64, lint=False, env={"PATH": ""}, runner=runner
     )
     assert runner.calls == 2  # a cached bundle with no inventory is rebuilt
+
+
+def test_a_build_that_wrote_no_licence_file_is_refused(tmp_path):
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "package.json").write_text("{}")
+    with pytest.raises(webui_bundle.BundleError, match="THIRD-PARTY-LICENSES.txt"):
+        webui_bundle.build_bundle(
+            ui,
+            tmp_path / "cache",
+            "a" * 64,
+            lint=False,
+            env={"PATH": ""},
+            runner=_GraphRunner(write_notice=False),
+        )
 
 
 def test_a_build_that_wrote_no_module_graph_is_refused(tmp_path):
@@ -1023,11 +934,6 @@ def test_the_publisher_uploads_both_files_beside_the_images_once(
     with mock_aws():
         pub.s3_client = boto3.client("s3", region_name="us-east-1")
         pub.s3_client.create_bucket(Bucket="idp-artifacts")
-        pub.s3_client.put_object(
-            Bucket="idp-artifacts",
-            Key="idp/9.9.9/source/index.json",
-            Body=_index(("python-distribution", "copyleft", "4.0", ())),
-        )
         monkeypatch.setenv("IDP_THIRD_PARTY_NOTICE_STRICT", "1")
         with pytest.raises(Exception, match="the notice was not uploaded"):
             pub.publish_third_party_notices(future, bundle)
@@ -1036,8 +942,9 @@ def test_the_publisher_uploads_both_files_beside_the_images_once(
         )
         monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT")
         notice_, carried = pub.publish_third_party_notices(future, bundle)
+        assert carried is bundle  # the bundle carries its build's own file
         for key in (
-            "idp/9.9.9/THIRD-PARTY-NOTICES.txt",
+            "idp/9.9.9/THIRD-PARTY-LICENSES.txt",
             "idp/9.9.9/third-party-inventory.json",
         ):
             body = pub.s3_client.get_object(Bucket="idp-artifacts", Key=key)[
@@ -1045,21 +952,23 @@ def test_the_publisher_uploads_both_files_beside_the_images_once(
             ].read()
             assert body
         text = pub.s3_client.get_object(
-            Bucket="idp-artifacts", Key="idp/9.9.9/THIRD-PARTY-NOTICES.txt"
+            Bucket="idp-artifacts", Key="idp/9.9.9/THIRD-PARTY-LICENSES.txt"
         )["Body"].read()
-        assert bundle.bundle_id.encode() in text and b"silentlib 2.0" in text
-        assert b"source/copyleft-4.0.tar.gz" in text
-        with zipfile.ZipFile(carried.path) as archive:
-            assert (
-                archive.read("third-party-notices.txt") == text
-            )  # the same full notice
+        assert text.startswith(
+            b"The GenAI IDP Accelerator release 9.9.9 includes the following "
+            b"third-party software/licensing:\n\n"
+        )
+        assert (
+            bundle.bundle_id.encode() in text and b"** silentlib; version 2.0" in text
+        )
+        assert b"source/index.json" not in text and b"written offer" not in text
         monkeypatch.setattr(
             pub.s3_client, "put_object", lambda **_: pytest.fail("re-uploaded")
         )
         pub.publish_third_party_notices(future, bundle)
     pub.third_party_notice_published = True
     assert pub.third_party_notice_keys() == (
-        "idp/9.9.9/THIRD-PARTY-NOTICES.txt",
+        "idp/9.9.9/THIRD-PARTY-LICENSES.txt",
         "idp/9.9.9/third-party-inventory.json",
     )
 
@@ -1184,52 +1093,18 @@ def test_a_library_no_package_owns_is_listed_and_the_runtime_s_own_is_not(uncata
     names = {c.name for c in found.components}
     assert "unattributed binary /var/lang/lib/libreadline.so.8" in names
     assert not [n for n in names if "lib-dynload" in n or "libpdfium" in n]
-    sources = source_index.parse(
-        json.dumps(
-            {
-                "schemaVersion": 1,
-                "components": [
-                    {
-                        "kind": "amazon-linux-srpm",
-                        "component": "readline",
-                        "version": "8.2-1.amzn2023",
-                        "licence": "GPL-3.0-or-later",
-                        "foundAt": ["var/lang/lib/libreadline.so.8"],
-                        "source": [
-                            {
-                                "key": "source/srpm/readline-8.2-1.amzn2023.src.rpm",
-                                "sha256": "ab",
-                            }
-                        ],
-                    }
-                ],
-                "noSourceRequired": [
-                    {
-                        "component": "github.com/stretchr/objx v0.5.2",
-                        "licence": "MIT",
-                        "images": ["lambda"],
-                        "foundAt": ["usr/local/bin/aws-tool"],
-                    }
-                ],
-            }
-        )
-    )
     built = notice.build(
         version="9.9.9",
         components=found.components,
         texts=found.texts,
         images=found.images,
-        sources=sources,
     )
     readline = next(e for e in built.entries if "libreadline" in e.component.name)
-    assert readline.component.declared == "GPL-3.0-or-later"
-    assert [s.key for s in readline.sources] == [
-        "source/srpm/readline-8.2-1.amzn2023.src.rpm"
-    ]
+    assert "licence not determined" in readline.blockers  # no package note names it
     objx = next(
         e for e in built.entries if e.component.name == "github.com/stretchr/objx"
     )
-    assert objx.component.declared == "MIT"
+    assert objx.component.declared == ""  # a module's licence is not guessed
     program = next(
         e for e in built.entries if e.component.name.startswith("Go program")
     )
@@ -1248,13 +1123,15 @@ def test_a_wheel_s_licence_directory_names_what_its_binaries_are_built_from(
         texts=found.texts,
         images=found.images,
     )
-    entry = next(e for e in built.entries if e.component.name.startswith("freetype"))
-    assert entry.election == {
+    freetype_entry = next(
+        e for e in built.entries if e.component.name.startswith("freetype")
+    )
+    assert freetype_entry.election == {
         "elected": "FTL",
         "applied": "yes",
-        "reason": entry.election["reason"],
+        "reason": freetype_entry.election["reason"],
     }
-    assert not entry.source_required
+    assert freetype_entry.licence == "FTL"
 
 
 def test_a_bundled_library_takes_its_licence_from_the_wheel_s_section_for_it(
@@ -1317,7 +1194,7 @@ def test_a_go_build_info_block_is_read():
         _go_binary("example.org/x", [("golang.org/x/sys", "v0.20.0")])
     )
     assert info["go"] == "go1.22.5" and info["path"] == "example.org/x"
-    assert info["deps"] == [["golang.org/x/sys", "v0.20.0"]]
+    assert info["deps"] == [["golang.org/x/sys", "v0.20.0", "h1:x"]]
     assert layers.go_buildinfo(b"\x7fELF no go here") is None
 
 
@@ -1335,8 +1212,9 @@ def test_an_image_with_two_package_managers_renders_a_whole_sentence():
         version="9.9.9", components=[], texts={}, checks=[check], images=["mixed"]
     ).text()
     assert "()" not in text
-    # Only an image whose packages are all rpm is referred to its distribution.
-    assert "listed in full in section 4" in flat(text)
+    # Only an image whose packages are all rpm, or all dpkg, is referred to its
+    # distribution.
+    assert not check.referable and "packages; version as installed" not in text
 
 
 def test_a_backfill_writes_only_new_public_keys_and_a_dry_run_writes_none(
@@ -1349,7 +1227,6 @@ def test_a_backfill_writes_only_new_public_keys_and_a_dry_run_writes_none(
         prefix_and_version="artifacts/genai-idp/0.7.0",
         layout=str(layout),
         lockfiles=[],
-        bundle=SimpleNamespace(index=None),
     )
     report = SimpleNamespace(version="0.7.0", bucket="notice-bucket", targets=[target])
     with mock_aws():
@@ -1368,12 +1245,12 @@ def test_a_backfill_writes_only_new_public_keys_and_a_dry_run_writes_none(
             o["Key"] for o in s3.list_objects_v2(Bucket="notice-bucket")["Contents"]
         }
         assert keys == {
-            "artifacts/genai-idp/0.7.0/THIRD-PARTY-NOTICES.txt",
+            "artifacts/genai-idp/0.7.0/THIRD-PARTY-LICENSES.txt",
             "artifacts/genai-idp/0.7.0/third-party-inventory.json",
         }
         grants = s3.get_object_acl(
             Bucket="notice-bucket",
-            Key="artifacts/genai-idp/0.7.0/THIRD-PARTY-NOTICES.txt",
+            Key="artifacts/genai-idp/0.7.0/THIRD-PARTY-LICENSES.txt",
         )["Grants"]
         assert any(g["Grantee"].get("URI", "").endswith("AllUsers") for g in grants)
         from idp_sdk._core.third_party.backfill import BackfillError
@@ -1474,7 +1351,41 @@ def test_the_extension_operations_build_and_upload_a_notice(tmp_path, monkeypatc
             version_prefix="extensions/demo/1.0.0",
             out_dir=str(tmp_path / "out"),
         )
-        assert uploaded == ["THIRD-PARTY-NOTICES.txt", "third-party-inventory.json"]
+        assert uploaded == ["THIRD-PARTY-LICENSES.txt", "third-party-inventory.json"]
+        # An extension uploads the file its UI build wrote, and a build that wrote
+        # none is a blocker.
+        ui_file = tmp_path / "dist" / "THIRD-PARTY-LICENSES.txt"
+        ui_file.parent.mkdir()
+        ui_file.write_text("The Demo extension's web UI includes ...\n")
+        operations.upload_third_party_notice(
+            built,
+            s3_client=s3,
+            bucket="notice-bucket",
+            version_prefix="extensions/demo/1.0.0",
+            out_dir=str(tmp_path / "out"),
+            text_file=str(ui_file),
+        )
+        assert (
+            s3.get_object(
+                Bucket="notice-bucket",
+                Key="extensions/demo/1.0.0/THIRD-PARTY-LICENSES.txt",
+            )["Body"].read()
+            == ui_file.read_bytes()
+        )
+        unwritten = operations.extension_third_party_notice(
+            images=None,
+            ui_project=str(ui_dir),
+            ui_bundle="demo ui-bundle.js",
+            version="1.0.0",
+            product="Demo",
+            s3_client=s3,
+            bucket="notice-bucket",
+            version_prefix="extensions/demo/1.0.0",
+            log=lambda _l: None,
+            ui_graph=str(graph),
+            ui_notice_file=str(tmp_path / "missing" / "THIRD-PARTY-LICENSES.txt"),
+        )
+        assert [e for e in unwritten.blockers if "licence file of" in e.component.name]
         # Without a graph the lockfile is read, and the missing graph is a blocker.
         (ui_dir / "package-lock.json").write_text(
             json.dumps(
@@ -1514,36 +1425,11 @@ def test_the_extension_operations_build_and_upload_a_notice(tmp_path, monkeypatc
             )
 
 
-def test_adding_a_file_survives_a_stale_staging_directory_and_refuses_an_escaping_entry(
-    tmp_path,
-):
-    build = tmp_path / "build"
-    build.mkdir()
-    (build / "index.html").write_text("<html></html>")
-    bundle = webui_bundle.write_bundle(build, tmp_path / "bundles")
-    out = tmp_path / "out"
-    (out / f".{bundle.bundle_id}-staging" / "leftover").mkdir(parents=True)
-    noticed = webui_bundle.with_file(bundle, "third-party-notices.txt", b"N", out)
-    with zipfile.ZipFile(noticed.path) as archive:
-        assert "leftover" not in " ".join(archive.namelist())
-    evil = tmp_path / "evil.zip"
-    with zipfile.ZipFile(evil, "w") as archive:
-        archive.writestr("../escape.txt", "x")
-        archive.writestr("webui-manifest.json", "{}")
-    forged = webui_bundle.Bundle(evil, "webui-0000000000000000", 1)
-    with pytest.raises(webui_bundle.BundleError, match="outside the bundle"):
-        webui_bundle.with_file(
-            forged, "third-party-notices.txt", b"N", tmp_path / "out2"
-        )
-
-
 def test_the_command_line_writes_both_files(layout, tmp_path, ui, monkeypatch):
     from idp_sdk._core.third_party.__main__ import main
 
     monkeypatch.chdir(tmp_path)
     ui_dir, graph = ui
-    index = tmp_path / "index.json"
-    index.write_text(json.dumps({"schemaVersion": 1, "components": []}))
     out = tmp_path / "out"
     code = main(
         [
@@ -1557,8 +1443,6 @@ def test_the_command_line_writes_both_files(layout, tmp_path, ui, monkeypatch):
             str(ui_dir),
             "--ui-graph",
             str(graph),
-            "--source-index",
-            str(index),
             "--cache",
             str(tmp_path / "cache"),
             "--workers",
@@ -1567,9 +1451,9 @@ def test_the_command_line_writes_both_files(layout, tmp_path, ui, monkeypatch):
     )
     assert code == 0
     assert (
-        (out / "THIRD-PARTY-NOTICES.txt")
+        (out / "THIRD-PARTY-LICENSES.txt")
         .read_text()
-        .startswith("THIRD-PARTY SOFTWARE NOTICES")
+        .startswith("The GenAI IDP Accelerator release 9.9.9 includes")
     )
     assert (
         json.loads((out / "third-party-inventory.json").read_text())["version"]
@@ -1587,7 +1471,6 @@ def test_a_backfill_can_write_with_no_object_acl(layout, tmp_path):
         prefix_and_version="artifacts/genai-idp/0.7.0",
         layout=str(layout),
         lockfiles=[],
-        bundle=SimpleNamespace(index=None),
     )
     report = SimpleNamespace(version="0.7.0", bucket="notice-bucket", targets=[target])
     with mock_aws():
@@ -1604,7 +1487,7 @@ def test_a_backfill_can_write_with_no_object_acl(layout, tmp_path):
         assert said.startswith("Wrote 2 new objects")
         grants = s3.get_object_acl(
             Bucket="notice-bucket",
-            Key="artifacts/genai-idp/0.7.0/THIRD-PARTY-NOTICES.txt",
+            Key="artifacts/genai-idp/0.7.0/THIRD-PARTY-LICENSES.txt",
         )["Grants"]
         assert not any(g["Grantee"].get("URI", "").endswith("AllUsers") for g in grants)
 
@@ -1624,3 +1507,377 @@ def test_an_rpm_header_naming_a_missing_directory_is_reported(tmp_path):
             header[data_start + offset : data_start + offset + 4] = struct.pack(">i", 5)
     database = rpm_database([bytes(header)], tmp_path / "bad-index.sqlite")
     assert "error" in rpmdb.read_sqlite_database(database)[0]
+
+
+def test_unlicensed_means_no_licence_and_is_a_blocker():
+    assert licences.families("UNLICENSED") == [licences.NOT_DECLARED]
+    assert licences.families("Unlicense") == ["Public domain"]
+    built = notice.build(
+        version="9.9.9", components=[_npm("secret", "UNLICENSED")], texts={}
+    )
+    assert built.entries[0].blockers[0] == "licence not determined"
+
+
+XZ_SECTION = (
+    "LIBLZMA\n\nXZ Utils Licensing\n==================\nDifferent licenses apply to "
+    "different files in this package.\n - liblzma is in the public domain.\n - The "
+    "scripts are under GNU GPLv2+.\n\nGNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n"
+)
+ICU_TEXT = (
+    "UNICODE LICENSE V3\n\nCOPYRIGHT AND PERMISSION NOTICE\nCopyright 2016-2023 Unicode, "
+    "Inc.\n...\n3rd-party: GNU GENERAL PUBLIC LICENSE Version 3 for autoconf scripts\n"
+)
+GOMP_TEXT = (
+    "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n...\nGCC RUNTIME LIBRARY "
+    "EXCEPTION\nVersion 3.1, 31 March 2009\n"
+)
+
+
+def test_a_library_s_own_statement_and_exceptions_are_read():
+    assert images._own_statement("lzma", XZ_SECTION) == "Public domain"
+    assert licences.identify_all(ICU_TEXT) == "Unicode-3.0"
+    assert licences.identify_all(GOMP_TEXT) == "GPL-3.0-or-later WITH GCC-exception-3.1"
+    assert licences.identify_all(FREETYPE_TEXT) == "FTL OR GPL-2.0"
+
+
+def test_strict_mode_is_the_default_for_a_public_publish():
+    assert publishing.strict({}, public=True)
+    assert not publishing.strict({}, public=False)
+    assert not publishing.strict({"IDP_THIRD_PARTY_NOTICE_STRICT": "0"}, public=True)
+    assert publishing.strict({"IDP_THIRD_PARTY_NOTICE_STRICT": "1"}, public=False)
+    built = notice.build(
+        version="9.9.9", components=[_npm("secret", "UNLICENSED")], texts={}
+    )
+    with pytest.raises(publishing.NoticeError, match="the publish is public"):
+        publishing.refuse_blockers(built, {}, lambda _l: None, public=True)
+
+
+def _manifest_layout(tmp_path):
+    """A layout whose images have real manifests and configs, as the engine writes."""
+    out = Layout(tmp_path / "oci")
+    base = out.blob(base_layer(tmp_path))
+    app = out.blob(app_layer())
+
+    def image(key, *layers):
+        diff_ids = [
+            "sha256:"
+            + hashlib.sha256(
+                gzip.decompress(
+                    (
+                        out.root / "blobs" / "sha256" / layer["digest"].split(":")[1]
+                    ).read_bytes()
+                )
+            ).hexdigest()
+            for layer in layers
+        ]
+        config = out.blob(
+            json.dumps(
+                {
+                    "rootfs": {"type": "layers", "diff_ids": diff_ids},
+                    "history": [{"created_by": "base"}],
+                }
+            ).encode()
+        )
+        manifest = out.blob(
+            json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "config": {
+                        "mediaType": "application/vnd.oci.image.config.v1+json",
+                        **config,
+                    },
+                    "layers": [
+                        {"mediaType": image_notices.LAYER_MEDIA_TYPE, **layer}
+                        for layer in layers
+                    ],
+                }
+            ).encode()
+        )
+        out.records.append(
+            {
+                "key": key,
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "config": config["digest"],
+                "layers": list(layers),
+                "recipe": "python",
+                "lock": {"firstParty": []},
+                **manifest,
+            }
+        )
+
+    image("with-app", base, app)
+    image("base-only", base)
+    return out.write()
+
+
+def _notice_in_image(layout, key):
+    records = {
+        r["key"]: r for r in json.loads((layout / "images.json").read_text())["images"]
+    }
+    manifest = json.loads(
+        (
+            layout / "blobs" / "sha256" / records[key]["digest"].split(":")[1]
+        ).read_bytes()
+    )
+    config = json.loads(
+        (
+            layout / "blobs" / "sha256" / manifest["config"]["digest"].split(":")[1]
+        ).read_bytes()
+    )
+    assert len(config["rootfs"]["diff_ids"]) == len(manifest["layers"])
+    assert config["history"][-1]["created_by"] == image_notices.NOTICE_HISTORY
+    last = layout / "blobs" / "sha256" / manifest["layers"][-1]["digest"].split(":")[1]
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(last.read_bytes()))) as tar:
+        return records[key]["digest"], tar.extractfile(
+            image_notices.IMAGE_NOTICE_PATH
+        ).read().decode()
+
+
+def test_each_image_carries_its_own_notice_and_a_rerun_keeps_its_digest(tmp_path):
+    layout = _manifest_layout(tmp_path)
+    before = {
+        r["key"]: r["digest"]
+        for r in json.loads((layout / "images.json").read_text())["images"]
+    }
+    found = third_party.scan_images(layout, cache_dir=tmp_path / "cache", workers=1)
+    changed = third_party.add_notices_to_images(layout, found, version="9.9.9")
+    assert set(changed) == {"with-app", "base-only"}
+    assert all(changed[k] != before[k] for k in changed)
+    digest, text = _notice_in_image(layout, "with-app")
+    assert text.startswith(
+        "The GenAI IDP Accelerator container image with-app includes the following "
+        "third-party software/licensing:\n\n"
+    )
+    assert "** goodlib; version 1.0 -- " in text
+    assert "\nIn: " not in text  # an image's own notice names no other image
+    _, base_text = _notice_in_image(layout, "base-only")
+    assert "goodlib" not in base_text  # only that image's components
+    # Applying it again replaces the notice layer rather than adding one, and the
+    # same notice gives the same digest.
+    again = third_party.add_notices_to_images(layout, found, version="9.9.9")
+    assert again == changed
+    index = json.loads((layout / "index.json").read_text())
+    assert {m["digest"] for m in index["manifests"]} == set(changed.values())
+
+
+# --------------------------------------------------------------------------- #
+# What no release may hold, and the libraries the Python runtime copies
+# --------------------------------------------------------------------------- #
+
+
+AGPL_TEXT = "GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3, 19 November 2007\n"
+
+
+def test_a_javascript_package_manager_or_an_agpl_component_fails_every_publish(
+    tmp_path, layout
+):
+    site = "var/lang/lib/python3.12/site-packages"
+    out = Layout(tmp_path / "forbidden")
+    out.image(
+        "node",
+        out.blob(
+            _tar_layer(
+                {
+                    "usr/local/bin/npx": b"#!/usr/bin/env node\n",
+                    "usr/local/lib/node_modules/corepack/package.json": (
+                        b'{"name": "corepack", "version": "0.31.0"}'
+                    ),
+                },
+                executable=("usr/local/bin/npx",),
+            )
+        ),
+    )
+    out.image(
+        "agpl",
+        out.blob(
+            _tar_layer(
+                {
+                    f"{site}/strong-1.0.dist-info/METADATA": metadata(
+                        "strong", "1.0", "License-Expression: AGPL-3.0-only"
+                    ),
+                    f"{site}/strong-1.0.dist-info/licenses/LICENSE": AGPL_TEXT.encode(),
+                }
+            )
+        ),
+    )
+    found = third_party.scan_images(
+        out.write(), cache_dir=tmp_path / "cache", workers=1
+    )
+    with pytest.raises(publishing.NoticeError) as refused:
+        third_party.refuse_forbidden_in_images(found)
+    message = str(refused.value)
+    assert "node: " in message and "npx" in message and "corepack" in message
+    assert "strong 1.0 is under License-Expression: AGPL-3.0-only (AGPL)" in message
+    # Strict mode does not decide it: the refusal is the same with strict off.
+    built = notice.build(
+        version="9.9.9",
+        components=found.inventory.components,
+        texts=found.inventory.texts,
+        images=found.inventory.images,
+        package_managers=found.inventory.package_managers,
+    )
+    publishing.refuse_blockers(
+        built, {"IDP_THIRD_PARTY_NOTICE_STRICT": "0"}, lambda _l: None
+    )
+    with pytest.raises(publishing.NoticeError):
+        publishing.refuse_forbidden(built)
+    # The fixture's images hold neither.
+    third_party.refuse_forbidden_in_images(
+        third_party.scan_images(layout, cache_dir=tmp_path / "cache", workers=1)
+    )
+
+
+GPL3_TEXT = (
+    "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\n"
+    "Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>\n"
+)
+
+
+def _noted_library(name: str) -> bytes:
+    note = json.dumps(
+        {
+            "type": "rpm",
+            "name": name,
+            "version": "1.0-1.amzn2023",
+            "architecture": "aarch64",
+        },
+        separators=(",", ":"),
+    ).encode()
+    return b"\x7fELF" + b"\0" * 60 + note + b"\0"
+
+
+def test_a_library_the_runtime_copies_takes_the_licence_files_the_image_build_adds(
+    tmp_path,
+):
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "lambda",
+        out.blob(
+            _tar_layer(
+                {
+                    "var/lang/lib/libgdbm.so.6": _noted_library("gdbm"),
+                    "var/lang/lib/libbz2.so.1": _noted_library("bzip2"),
+                    "usr/share/doc/idp/gdbm/COPYING": GPL3_TEXT.encode(),
+                    "usr/share/doc/idp/SOURCES.txt": (
+                        b"The source of gdbm 1.0-1.amzn2023 is published with this "
+                        b"release in sources/.\n"
+                    ),
+                }
+            )
+        ),
+    )
+    found = third_party.scan_images(
+        out.write(), cache_dir=tmp_path / "cache", workers=1
+    )
+    built = third_party.release_notice(version="9.9.9", images_found=found, ui=None)
+    text = built.text()
+    gdbm = entry(text, "gdbm")
+    assert gdbm.startswith(
+        "** gdbm; version 1.0-1.amzn2023 -- no address recorded\n"
+        "Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>\n"
+        "License: GPL-3.0"
+    )
+    assert f"as {notice.IMAGE_SOURCES_PATH} in the image describes" in flat(gdbm)
+    assert notice.SOURCES_MANIFEST in gdbm and GPL3_TEXT.strip() in gdbm
+    bzip2 = next(e for e in built.entries if e.component.name == "bzip2")
+    assert bzip2.blockers and "published with each release" not in entry(text, "bzip2")
+    assert "SOURCES.txt" not in {e.component.name for e in built.entries}
+
+
+def test_code_that_only_carries_a_licence_like_name_is_not_licence_text():
+    for name in ("licences.py", "notice.cpython-312.pyc", "license-update.mjs", "LICENSE.json"):
+        assert not layers.licence_name(name), name
+    for name in ("LICENSE", "NOTICE.txt", "COPYING.LIB", "LICENSE.md", "notice.html"):
+        assert layers.licence_name(name), name
+
+
+def _debian_image(tmp_path, name, *, sources=None, drop=()):
+    files = {
+        "var/lib/dpkg/status": b"Package: hello\nStatus: install ok installed\nVersion: 2.10-3\n",
+        "usr/bin/dpkg": b"dpkg",
+        "usr/bin/apt-get": b"apt",
+        "usr/share/doc/hello/copyright": b"License: GPL-2+\n",
+        "etc/os-release": b'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\n',
+    }
+    if sources is not None:
+        files["etc/apt/sources.list.d/debian.sources"] = sources
+    for path in drop:
+        files.pop(path)
+    out = Layout(tmp_path / name)
+    out.image(name, out.blob(layer_blob(files)))
+    return _inventory(out.write(), tmp_path).checks[name]
+
+
+DEBIAN_SOURCES = (
+    b"Types: deb\nURIs: http://deb.debian.org/debian\nSuites: bookworm\n"
+    b"Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n"
+)
+
+
+@pytest.mark.parametrize(
+    "sources, drop, reason",
+    [
+        (None, (), "the image has no apt sources"),
+        (b"# nothing\n", (), "the apt sources name no repository"),
+        (
+            DEBIAN_SOURCES + b"URIs: https://example.com/apt\n",
+            (),
+            "repositories other than Debian's: example.com",
+        ),
+        (
+            b"Types: deb\nURIs: http://deb.debian.org/debian\n",
+            (),
+            "to the Debian archive keyring (no Signed-By)",
+        ),
+        (DEBIAN_SOURCES, ("usr/bin/apt-get",), "are not both in the image"),
+        (
+            DEBIAN_SOURCES,
+            ("usr/share/doc/hello/copyright",),
+            "1 Debian packages have no /usr/share/doc/<package>/copyright: hello",
+        ),
+    ],
+)
+def test_a_debian_image_that_fails_a_condition_is_not_referred(
+    tmp_path, sources, drop, reason
+):
+    check = _debian_image(tmp_path, "deb", sources=sources, drop=drop)
+    assert not check.referable
+    assert any(reason in r for r in check.reasons), check.reasons
+    assert _debian_image(tmp_path, "ok", sources=DEBIAN_SOURCES).referable
+
+
+def test_an_rpm_image_without_its_package_manager_or_from_another_vendor_is_listed(
+    tmp_path,
+):
+    database = rpm_database(
+        [rpm_header("tool", vendor="Somebody Else", files=[("usr/bin/tool", b"t", 0)])],
+        tmp_path / "foreign.sqlite",
+    )
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "foreign",
+        out.blob(
+            layer_blob(
+                {
+                    "var/lib/rpm/rpmdb.sqlite": database,
+                    "usr/bin/tool": b"t",
+                    "etc/os-release": b'PRETTY_NAME="Amazon Linux 2023"\n',
+                }
+            )
+        ),
+    )
+    check = _inventory(out.write(), tmp_path).checks["foreign"]
+    assert not check.referable
+    assert "the rpm package manager is not in the image" in check.reasons
+    assert any("tool (Somebody Else)" in r for r in check.reasons)
+
+
+def test_what_the_notice_could_not_read_is_reported_and_refused_when_strict():
+    built = notice.build(version="9.9.9", components=[], texts={})
+    built.unread = ["layer sha256:ab: not a gzip stream"]
+    said: list[str] = []
+    publishing.refuse_blockers(built, {}, said.append)
+    assert said == ["Third-party notice: not read: layer sha256:ab: not a gzip stream"]
+    with pytest.raises(publishing.NoticeError, match="1 items it could not read"):
+        publishing.refuse_blockers(built, {"IDP_THIRD_PARTY_NOTICE_STRICT": "1"}, said.append)

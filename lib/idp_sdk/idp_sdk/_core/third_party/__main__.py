@@ -5,9 +5,11 @@
     python -m idp_sdk._core.third_party --version 0.7.1 --out <dir> \\
         [--layout .aws-sam/images/oci] [--ui-dir src/ui --ui-graph <module-graph.json>]
 
-Run from the repository root. It writes ``THIRD-PARTY-NOTICES.txt`` and
-``third-party-inventory.json`` to ``--out``; the web UI bundle carries the same
-notice as ``third-party-notices.txt``. The UI module graph is the file the
+Run from the repository root. It writes ``THIRD-PARTY-LICENSES.txt`` and
+``third-party-inventory.json`` to ``--out``: the release's notice, of every image
+and the web UI together. Each image's own is
+``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt``, and the web UI's is the
+``THIRD-PARTY-LICENSES.txt`` its build writes beside ``index.html``. The UI module graph is the file the
 UI build writes when ``IDP_UI_MODULE_GRAPH`` names it, for example
 ``IDP_UI_MODULE_GRAPH=$PWD/graph.json npm run build:checked`` in ``src/ui``. The
 publisher does the same thing with the artifacts it is about to upload.
@@ -24,7 +26,6 @@ from . import (
     NOTICE_FILE,
     release_notice,
     scan_images,
-    source_index,
     web_ui_inventory,
 )
 
@@ -49,11 +50,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--ui-graph", type=Path, help="the module graph the UI build wrote"
-    )
-    parser.add_argument(
-        "--source-index",
-        type=Path,
-        help="the release's source/index.json (without it the notice says none was found)",
     )
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument(
@@ -88,11 +84,6 @@ def main(argv: list[str] | None = None) -> int:
         images_found=images_found,
         ui=ui,
         web_ui_bundle="the web UI build named by --ui-dir" if ui else "",
-        sources=(
-            source_index.parse(args.source_index.read_bytes())
-            if args.source_index
-            else None
-        ),
     )
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / NOTICE_FILE).write_text(result.text(), encoding="utf-8")

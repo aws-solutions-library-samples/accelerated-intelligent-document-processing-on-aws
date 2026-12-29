@@ -893,6 +893,49 @@ class PublishOperation:
         except publishing.NoticeError as e:
             raise IDPValidationError(str(e)) from None
 
+    def add_extension_image_notices(
+        self,
+        images: Any,
+        *,
+        version: str,
+        product: str,
+        project_dir: Optional[str] = None,
+        first_party_licence: Optional[str] = None,
+    ) -> Dict[str, str]:
+        """Put each of an extension's images' own notice inside it.
+
+        ``images`` is what :meth:`extension_images` returned, after its build. Each
+        image gets ``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt`` as its last layer, as
+        ``idp-cli publish`` does for the release's images, and ``images.digests`` is
+        updated to the new digests, so the template is baked with them. Returns
+        ``{key: new digest}``.
+        """
+        from idp_sdk._core import image_publish, third_party
+
+        found = third_party.scan_built_images(
+            images.layout_dir,
+            images.work_dir,
+            repo_root=images.checkout,
+            project_roots=[Path(project_dir)] if project_dir else [],
+        )
+        if found is None:
+            return {}
+        try:
+            third_party.refuse_forbidden_in_images(found)
+        except third_party.publishing.NoticeError as e:
+            raise IDPValidationError(f"The images cannot be published: {e}") from None
+        changed = third_party.add_notices_to_images(
+            images.layout_dir,
+            found,
+            version=version,
+            product=product,
+            first_party_licence=first_party_licence,
+        )
+        images.digests = image_publish.image_digests(
+            image_publish.read_records(images.layout_dir)
+        )
+        return changed
+
     def extension_third_party_notice(
         self,
         *,
@@ -908,8 +951,13 @@ class PublishOperation:
         ui_graph: Optional[str] = None,
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
+        public: bool = False,
+        ui_notice_file: Optional[str] = None,
     ) -> Any:
         """The third-party notice of an extension, from its built images and UI.
+
+        ``public`` makes strict mode the default (``IDP_THIRD_PARTY_NOTICE_STRICT``
+        still decides when it is set).
 
         ``images`` is what :meth:`extension_images` returned, after its build, or
         ``None`` for an extension with no image; its layout is read exactly as
@@ -917,17 +965,19 @@ class PublishOperation:
         The UI's npm packages come from ``ui_graph``, the module graph the UI build
         recorded (``IDP_UI_MODULE_GRAPH``), so they are exactly what the bundle holds;
         without one they come from ``ui_project``'s ``package-lock.json`` and the
-        missing graph is a blocker. ``project_dir``'s own Python packages are
+        missing graph is a blocker. ``ui_notice_file`` is the
+        ``THIRD-PARTY-LICENSES.txt`` the UI build writes beside the bundle; when it
+        is given and the file does not exist, that is a blocker too. ``project_dir``'s own Python packages are
         first-party, and ``first_party_licence`` is what the notice says their
         licence is (default: MIT-0).
         ``version_prefix`` (``<extension base>/<version>``) is where the extension's
-        source bundle index would be. Every blocker is passed to ``log``; with
+        release's files go. Every blocker is passed to ``log``; with
         ``IDP_THIRD_PARTY_NOTICE_STRICT=1`` one is refused. Upload the result with
         :meth:`upload_third_party_notice`.
 
         Raises:
-            IDPValidationError: the notice has a blocker under strict mode, or the
-                source index or the UI project cannot be read.
+            IDPValidationError: the notice has a blocker under strict mode, holds a
+                component no release may hold, or the UI project cannot be read.
         """
         from idp_sdk._core import third_party
         from idp_sdk._core.third_party import publishing, webui
@@ -967,17 +1017,33 @@ class PublishOperation:
                         notes=["not identified"],
                     )
                 )
+            if ui_notice_file and not Path(ui_notice_file).is_file():
+                components.append(
+                    third_party.Component(
+                        "npm",
+                        f"the licence file of {ui_bundle}",
+                        "",
+                        "",
+                        web_ui=True,
+                        evidence=(
+                            "the UI build wrote no THIRD-PARTY-LICENSES.txt beside the "
+                            "bundle; add thirdPartyNotices() from the host UI's "
+                            "scripts/third-party-notices.mjs to its vite.config"
+                        ),
+                        notes=["not identified"],
+                    )
+                )
             notice = third_party.release_notice(
                 version=version,
                 images_found=found,
                 ui=third_party.UiInventory(components, texts),
                 web_ui_bundle=ui_bundle,
-                sources=publishing.read_source_index(s3_client, bucket, version_prefix),
                 product=product,
                 first_party_licence=first_party_licence
                 or third_party.DEFAULT_FIRST_PARTY_LICENCE,
             )
-            publishing.refuse_blockers(notice, os.environ, say)
+            publishing.refuse_forbidden(notice)
+            publishing.refuse_blockers(notice, os.environ, say, public=public)
         except (publishing.NoticeError, webui.GraphError) as e:
             raise IDPValidationError(str(e)) from None
         return notice
@@ -990,16 +1056,30 @@ class PublishOperation:
         bucket: str,
         version_prefix: str,
         out_dir: str,
+        text_file: Optional[str] = None,
     ) -> List[str]:
-        """Upload ``THIRD-PARTY-NOTICES.txt`` and ``third-party-inventory.json``.
+        """Upload ``THIRD-PARTY-LICENSES.txt`` and ``third-party-inventory.json``.
 
         To ``<version_prefix>/``, each only when its bytes changed, with a local
-        copy in ``out_dir``; returns the names uploaded.
+        copy in ``out_dir``; returns the names uploaded. ``text_file`` is uploaded
+        as ``THIRD-PARTY-LICENSES.txt`` instead of the rendered notice: an
+        extension's UI build writes its own beside its ``ui-bundle.js``. When that
+        file does not exist (a blocker :meth:`extension_third_party_notice`
+        reported), the rendered notice is uploaded.
         """
         from idp_sdk._core.third_party import publishing
 
         return publishing.upload(
-            s3_client, bucket, version_prefix, notice, Path(out_dir)
+            s3_client,
+            bucket,
+            version_prefix,
+            notice,
+            Path(out_dir),
+            text=(
+                Path(text_file).read_bytes()
+                if text_file and Path(text_file).is_file()
+                else None
+            ),
         )
 
     def refuse_unresolved_tokens(self, text: str, where: str) -> None:

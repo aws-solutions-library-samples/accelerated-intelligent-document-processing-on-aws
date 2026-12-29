@@ -55,6 +55,9 @@ from .s3_owner import (
     default_bucket_owner,
 )
 
+#: The notice's name beside ``ui-bundle.js`` (the host's web UI bundle uses the same).
+UI_NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
+
 #: The account in the placeholder image repository ``sam package`` is given. It
 #: is never contacted, so it names no real account.
 PLACEHOLDER_ACCOUNT = "000000000000"
@@ -257,11 +260,12 @@ class FeaturePublisher:
         ``{"mirror_flags": {...}, "remote_arm64_builder": ...}``, or ``None`` for
         their environment defaults.
 
-        The extension's third-party notice (``THIRD-PARTY-NOTICES.txt`` and
-        ``third-party-inventory.json``) is generated from its built images and its
-        UI project and uploaded to ``<extension base>/<version>/``, beside its
-        images and its ``ui-bundle.js``, with the main publish's implementation
-        (``idp_sdk._core.third_party``). ``third_party_notice`` is ``"on"`` or
+        Each of the extension's images gets
+        ``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt``, and the
+        ``THIRD-PARTY-LICENSES.txt`` its UI build writes beside ``ui-bundle.js`` is
+        uploaded beside it, at ``<extension base>/<version>/``, with
+        ``third-party-inventory.json``, the inventory of both; with the main
+        publish's implementation (``idp_sdk._core.third_party``). ``third_party_notice`` is ``"on"`` or
         ``"off"``; ``None`` reads ``IDP_THIRD_PARTY_NOTICE``, which defaults to on.
         """
         notice_on = _publish_operations().third_party_notice_enabled(third_party_notice)
@@ -371,6 +375,19 @@ class FeaturePublisher:
                 f"({len(report.built)} built, {len(report.cached)} from cache), "
                 f"layout {report.store_bytes / 1e6:.1f} MB"
             )
+            if notice_on:
+                # Each image's own notice inside it, before the template is baked
+                # with the digests (every digest changes).
+                changed = _publish_operations().add_extension_image_notices(
+                    images,
+                    version=manifest.version,
+                    product=self._notice_product(manifest),
+                    project_dir=str(self.project_dir),
+                    first_party_licence=manifest.license,
+                )
+                self.console.log(
+                    f"[green]✓[/green] Third-party notice added to {len(changed)} images"
+                )
 
         # 0b. SAM build + package the feature template so the Lambda functions'
         #    local `CodeUri:` paths are rewritten to `s3://...` URIs and the
@@ -401,14 +418,11 @@ class FeaturePublisher:
                 feature_bucket,
                 version_prefix,
                 module_graph if module_graph.is_file() else None,
+                public=make_public,
             )
             if notice_on
             else None
         )
-        if notice is not None:
-            # The notice also goes inside ui-bundle.js, as a leading licence comment,
-            # in a copy: the built file is left as the UI build wrote it.
-            bundle_info = self._bundle_with_notice(manifest, bundle_info, notice)
 
         # 1. Upload per-version artifacts (template version-free at the base;
         #    ui-bundle/config-preset/manifest under <base>/<version>/), with the
@@ -432,6 +446,7 @@ class FeaturePublisher:
                 bucket=feature_bucket,
                 version_prefix=version_prefix,
                 out_dir=str(self.project_dir / ".aws-sam" / "third-party"),
+                text_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
             )
             self.console.log(
                 f"[green]✓[/green] Third-party notice: {len(notice.entries)} components, "
@@ -528,26 +543,11 @@ class FeaturePublisher:
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
-    def _bundle_with_notice(
-        self, manifest: FeatureManifest, bundle_info: BundleInfo, notice: Any
-    ) -> BundleInfo:
-        """A copy of ``ui-bundle.js`` that opens with the notice as a ``/*! */`` comment.
-
-        A ``*/`` inside the notice would end the comment, so each is written as
-        ``* /``. The copy is validated as the original was, and is what is uploaded.
-        """
-        text = notice.text().replace("*/", "* /")
-        original = bundle_info.path.read_text(encoding="utf-8")
-        target = self.project_dir / ".aws-sam" / "third-party" / "ui-bundle.js"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        banner = f"/*!\n{text}*/\n"
-        target.write_text(banner + original, encoding="utf-8")
-        return validate_bundle(
-            target,
-            manifest.featureId,
-            manifest.version,
-            notice_bytes=len(banner.encode("utf-8")),
-        )
+    @staticmethod
+    def _notice_product(manifest: FeatureManifest) -> str:
+        """The name the notices give the extension, as its UI build's file does
+        (``extensionHeader`` in ``src/ui/scripts/third-party-notices.mjs``)."""
+        return f"{manifest.displayName} extension"
 
     def _third_party_notice(
         self,
@@ -558,6 +558,7 @@ class FeaturePublisher:
         bucket: str,
         version_prefix: str,
         module_graph: Optional[Path] = None,
+        public: bool = False,
     ) -> Any:
         """The extension's notice, from its images and its UI project's lockfile.
 
@@ -584,11 +585,10 @@ class FeaturePublisher:
                 ui_project=str(ui_project),
                 ui_bundle=(
                     f"{manifest.featureId}'s ui-bundle.js as built (SHA-256 "
-                    f"{bundle_info.sha256} before this notice was added to it)"
+                    f"{bundle_info.sha256})"
                 ),
                 version=manifest.version,
-                product=f"{manifest.displayName} ({manifest.featureId}), an extension "
-                "of the GenAI Intelligent Document Processing Accelerator",
+                product=self._notice_product(manifest),
                 s3_client=s3,
                 bucket=bucket,
                 version_prefix=version_prefix,
@@ -596,6 +596,8 @@ class FeaturePublisher:
                 ui_graph=str(module_graph) if module_graph else None,
                 project_dir=str(self.project_dir),
                 first_party_licence=manifest.license,
+                ui_notice_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
+                public=public,
             )
         except Exception as exc:  # noqa: BLE001 - IDPValidationError
             raise RuntimeError(str(exc)) from None
