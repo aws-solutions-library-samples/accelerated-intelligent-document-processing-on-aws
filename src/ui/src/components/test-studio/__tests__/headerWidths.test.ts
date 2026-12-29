@@ -4,12 +4,14 @@
 /**
  * The widths the Test Studio tables give a column so its header fits: a wrapping header's longest word, a
  * one-line header's whole text, a date column's dates as well, a column's cell texts on one line, and never below
- * Cloudscape's 120 px nor below the width a column already had; and the key that makes a table mount again when
- * one of them changes.
+ * Cloudscape's 120 px nor below the width a column already had; a text in wide characters at their full width;
+ * and the key that makes a table mount again when one of them changes.
  */
 import { describe, expect, it } from 'vitest';
 
+import enCatalog from '../../../i18n/en.json';
 import { formatDateTime } from '../../../i18n/format';
+import frCACatalog from '../../../i18n/fr-CA.json';
 import { columnWidthsKey, dateTimeColumnWidth, headerMinWidth, headerWidth, LONGEST_DATE_TIME, textColumnWidth } from '../headerWidths';
 
 describe('headerMinWidth', () => {
@@ -29,6 +31,41 @@ describe('headerWidth', () => {
   it('fits a one-line header, and keeps a wider width', () => {
     expect(headerWidth('Nombre de fichiers', 100)).toBe(18 * 8 + 72);
     expect(headerWidth('Statut', 200)).toBe(200);
+  });
+});
+
+describe('a text in wide characters', () => {
+  // A header of 7 wide characters (Hangul syllables) and 3 narrow signs. Chromium draws it 105.44 px wide at the
+  // header's 14 px bold, with Open Sans and a CJK fallback font for the syllables, where 8 px a character counts 80.
+  const WIDE_HEADER = '페이지(예상/예측)';
+
+  it('gets at least the width its text needs, a wide character counted at the full 14 px', () => {
+    expect(headerWidth(WIDE_HEADER, 120)).toBeGreaterThanOrEqual(Math.ceil(105.44) + 72);
+    expect(headerWidth(WIDE_HEADER, 120)).toBe(7 * 14 + 3 * 8 + 72);
+    // A Hangul syllable, a Han ideograph, hiragana, katakana, a full-width letter and sign, and CJK punctuation.
+    for (const wide of ['페', '頁', 'ぺ', 'ペ', 'Ａ', '（', '、']) {
+      expect(headerWidth(wide, 0), wide).toBe(14 + 72);
+    }
+    // A wrapping header's longest word, a cell's text and a date are measured the same way.
+    expect(headerMinWidth(`${WIDE_HEADER} 페이지`)).toBe(7 * 14 + 3 * 8 + 72);
+    expect(textColumnWidth(undefined, [WIDE_HEADER], 100)).toBe(7 * 14 + 3 * 8 + 40);
+    expect(dateTimeColumnWidth('Date', () => '2026年12月28日', 120)).toBe(8 * 8 + 3 * 14 + 72);
+  });
+
+  it('measures every English and French catalog text at 8 px a character', () => {
+    const texts = [
+      ...Object.values(enCatalog as Record<string, { defaultMessage: string }>).map((entry) => entry.defaultMessage),
+      ...Object.values(frCACatalog as Record<string, { message: string }>).map((entry) => entry.message),
+    ];
+    const longestWord = (text: string): number => Math.max(0, ...text.split(/\s+/).map((word) => word.length));
+    const changed = texts.filter(
+      (text) =>
+        headerWidth(text, 0) !== text.length * 8 + 72 ||
+        headerMinWidth(text) !== Math.max(120, longestWord(text) * 8 + 72) ||
+        textColumnWidth(undefined, [text], 0) !== text.length * 8 + 40,
+    );
+    expect(texts.length).toBeGreaterThan(10_000);
+    expect(changed).toEqual([]);
   });
 });
 
