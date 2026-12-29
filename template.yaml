@@ -4894,7 +4894,7 @@ Resources:
           - !Ref EgressSecurityGroupId
           - !Ref AWS::NoValue
         # A Terraform host's extension pages read extension modules only from
-        # where this release published them, and may start the runner.
+        # where this release published them.
         ArtifactBucketName: "<ARTIFACT_BUCKET_TOKEN>"
         LoggingBucketName: !Ref LoggingBucket
         # The version-free prefix: the catalog publishes extensions under

@@ -501,7 +501,7 @@ class TerraformOperation:
         source and its sha256 checked by ``terraform init``). With
         ``runner_state_bucket`` (the host had the runner) the backend, the tag and
         the ``idp-feature-cli`` command use the runner's state location, so an
-        extension installed any of the three ways can be managed by the others.
+        extension the runner installed can be managed with either.
         ``access_log_bucket`` is the host's logging bucket, for the module's
         bridge bucket (:meth:`deploy_extension`)."""
         from idp_sdk._core import extension_terraform_host as eth
@@ -970,8 +970,7 @@ class _RunnerStateMode:
         """Give the module the permissions boundary the runner put on every role
         it created, so sharing the runner's state never plans its removal. A
         different value given explicitly is refused: it would replace the boundary
-        on roles the runner made, and the runner's next run would put its own
-        back."""
+        on roles the runner made."""
         from idp_sdk._core import extension_terraform_host as eth
 
         name = eth.PERMISSIONS_BOUNDARY_PARAMETER
