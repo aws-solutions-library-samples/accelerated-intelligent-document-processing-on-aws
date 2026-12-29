@@ -26,6 +26,7 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import { useFormatters } from '../../i18n/format';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { jobStatusLabel } from './job-status';
+import { baseModelNames } from './base-models';
 
 // Types
 interface FinetuningJob {
@@ -395,14 +396,6 @@ const messages = defineMessages<{
   },
 });
 
-// Base models that support fine-tuning (Nova 2.x + legacy v1 for display)
-const SUPPORTED_BASE_MODELS: Record<string, string> = {
-  'us.amazon.nova-2-pro-v1:0': 'Amazon Nova 2 Pro',
-  'us.amazon.nova-2-lite-v1:0': 'Amazon Nova 2 Lite',
-  'us.amazon.nova-pro-v1:0': 'Amazon Nova Pro (v1)',
-  'us.amazon.nova-lite-v1:0': 'Amazon Nova Lite (v1)',
-};
-
 // Status badge colors
 const getStatusBadgeColor = (status: string): 'blue' | 'green' | 'red' | 'grey' => {
   switch (status?.toUpperCase()) {
@@ -590,9 +583,9 @@ const FinetuningJobDetail = (): React.JSX.Element => {
   };
 
   // Get model display name
-  const getModelDisplayName = (modelId: string) => {
-    return SUPPORTED_BASE_MODELS[modelId] || modelId;
-  };
+  // The base model's name (a catalog message, its own keys only: `constructor` is no model id), else the id.
+  const getModelDisplayName = (modelId: string) =>
+    Object.hasOwn(baseModelNames, modelId) ? intl.formatMessage(baseModelNames[modelId]) : modelId;
 
   // Parse JSON safely
   const parseJson = (jsonString?: string) => {

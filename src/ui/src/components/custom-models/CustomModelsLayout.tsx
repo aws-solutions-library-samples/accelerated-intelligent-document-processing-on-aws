@@ -25,6 +25,7 @@ import { compareByShownText } from '../../i18n/collate';
 import useLocaleCollection from '../../hooks/use-locale-collection';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { jobStatusLabel } from './job-status';
+import { baseModelMessages } from './base-models';
 
 // Types
 interface FinetuningJob {
@@ -66,9 +67,7 @@ interface SelectOption {
 }
 
 const messages = defineMessages<{
-  baseModelProLabel: NoMessageValues;
   baseModelProDescription: NoMessageValues;
-  baseModelLiteLabel: NoMessageValues;
   baseModelLiteDescription: NoMessageValues;
   partialListHeader: NoMessageValues;
   partialListContent: { readonly count: number };
@@ -130,22 +129,10 @@ const messages = defineMessages<{
   requirement3: NoMessageValues;
   requirement4: NoMessageValues;
 }>({
-  baseModelProLabel: {
-    id: 'customModels.layout.baseModelProLabel',
-    defaultMessage: 'Amazon Nova 2 Pro',
-    description:
-      'Name of a base model in the Base Model drop-down of the Create Fine-tuning Job dialog and in the Base Model column of the jobs table. A product name: keep it as it is.',
-  },
   baseModelProDescription: {
     id: 'customModels.layout.baseModelProDescription',
     defaultMessage: 'High-performance model for complex tasks',
     description: 'Description under the "Amazon Nova 2 Pro" option of the Base Model drop-down in the Create Fine-tuning Job dialog.',
-  },
-  baseModelLiteLabel: {
-    id: 'customModels.layout.baseModelLiteLabel',
-    defaultMessage: 'Amazon Nova 2 Lite',
-    description:
-      'Name of a base model in the Base Model drop-down of the Create Fine-tuning Job dialog and in the Base Model column of the jobs table. A product name: keep it as it is.',
   },
   baseModelLiteDescription: {
     id: 'customModels.layout.baseModelLiteDescription',
@@ -461,8 +448,8 @@ const messages = defineMessages<{
 // Base models that support fine-tuning (Nova 2.x recommended). Their names (product names) and
 // descriptions are messages, read at render time.
 const SUPPORTED_BASE_MODELS = [
-  { label: messages.baseModelProLabel, value: 'us.amazon.nova-2-pro-v1:0', description: messages.baseModelProDescription },
-  { label: messages.baseModelLiteLabel, value: 'us.amazon.nova-2-lite-v1:0', description: messages.baseModelLiteDescription },
+  { label: baseModelMessages.nova2Pro, value: 'us.amazon.nova-2-pro-v1:0', description: messages.baseModelProDescription },
+  { label: baseModelMessages.nova2Lite, value: 'us.amazon.nova-2-lite-v1:0', description: messages.baseModelLiteDescription },
 ];
 
 // Status badge colors
