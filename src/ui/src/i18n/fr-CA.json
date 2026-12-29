@@ -19788,7 +19788,7 @@
     "sourceHash": "01ba0f6971c922a6"
   },
   "extensions.piiAnonymizer.imageMode.masked": {
-    "message": "Images avec jetons transmises aussi aux modèles (jetons dessinés sur les renseignements personnels, masquage noir des signatures et des figures; tout élément manqué reste visible)",
+    "message": "Images à jetons aussi aux modèles (jetons sur les renseignements personnels, signatures et figures masquées en noir; tout oubli reste visible)",
     "sourceHash": "98961adb21a43582"
   },
   "extensions.piiAnonymizer.imageMode.textOnly": {

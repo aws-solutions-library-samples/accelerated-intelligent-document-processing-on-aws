@@ -738,7 +738,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          'Images avec jetons transmises aussi aux modèles (jetons dessinés sur les renseignements personnels, masquage noir des signatures et des figures; tout élément manqué reste visible)',
+          'Images à jetons aussi aux modèles (jetons sur les renseignements personnels, signatures et figures masquées en noir; tout oubli reste visible)',
       },
     ],
     'extensions.piiAnonymizer.imageMode.textOnly': [
