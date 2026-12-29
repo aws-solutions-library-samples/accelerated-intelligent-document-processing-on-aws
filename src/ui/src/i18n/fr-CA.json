@@ -20148,7 +20148,7 @@
     "sourceHash": "84b0f523283278d0"
   },
   "extensions.piiAnonymizer.result.pairNext": {
-    "message": "Activez le profil initiateur pour commencer le caviardage. Les documents téléversés sous ce profil sont d’abord caviardés; la copie caviardée est traitée sous le profil compagnon. Un document que les métadonnées de téléversement, un mappage des préfixes ou un mappage d’attribut acheminent vers un autre profil n’est pas caviardé.",
+    "message": "Activez le profil initiateur pour commencer le caviardage. Les documents téléversés sous ce profil sont d’abord caviardés; la copie caviardée est traitée avec le profil compagnon. Un document que les métadonnées de téléversement, un mappage des préfixes ou un mappage d’attribut acheminent vers un autre profil n’est pas caviardé.",
     "sourceHash": "ed9eca32500b2d2b"
   },
   "extensions.piiAnonymizer.result.profile": {

@@ -1011,7 +1011,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          'Activez le profil initiateur pour commencer le caviardage. Les documents téléversés sous ce profil sont d’abord caviardés; la copie caviardée est traitée sous le profil compagnon. Un document que les métadonnées de téléversement, un mappage des préfixes ou un mappage d’attribut acheminent vers un autre profil n’est pas caviardé.',
+          'Activez le profil initiateur pour commencer le caviardage. Les documents téléversés sous ce profil sont d’abord caviardés; la copie caviardée est traitée avec le profil compagnon. Un document que les métadonnées de téléversement, un mappage des préfixes ou un mappage d’attribut acheminent vers un autre profil n’est pas caviardé.',
       },
     ],
     'extensions.piiAnonymizer.result.profile': [
