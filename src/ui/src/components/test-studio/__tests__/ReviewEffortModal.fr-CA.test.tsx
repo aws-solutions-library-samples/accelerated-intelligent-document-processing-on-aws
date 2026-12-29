@@ -101,8 +101,8 @@ const numbers = (e: ReviewEffortEstimate): string[] => [
   ),
 ];
 
-/** Cloudscape's own French built-ins: Alert status labels, the slider. */
-const CLOUDSCAPE = ['Informations', 'Avertissement', 'Erreur', 'Réussi', 'Succès'];
+/** Cloudscape's own French built-ins: Alert status labels. */
+const CLOUDSCAPE = ['Informations', 'Avertissement', 'Erreur', 'Réussi'];
 
 const outside = (extra: string[] = []) =>
   textOutsideCatalog(document.body, { allowed: [...CLOUDSCAPE, ...extra], attributes: ['aria-label'] });

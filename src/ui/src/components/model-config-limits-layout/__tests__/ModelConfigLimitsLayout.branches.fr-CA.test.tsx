@@ -81,8 +81,6 @@ const DATA = [
   // Error texts the tests raise themselves.
   'boom',
   'abc',
-  // Cloudscape's French name for the spinner in the syncing alert.
-  'Chargement',
 ];
 
 afterEach(() => {

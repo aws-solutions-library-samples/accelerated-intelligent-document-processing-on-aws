@@ -330,7 +330,7 @@ describe('AddDocumentsModals English for the same messages', () => {
     graphql.mockReset();
   });
 
-  it('reads the English of the rich note, tree note, list header, calendar label and zip size error', async () => {
+  it('reads the English of the rich note, tree note, zip picker and zip size error', async () => {
     render(dialog({ mode: 'upload' }), { wrapper: English });
     expect(document.querySelector('pre')!.textContent).toContain(
       // The note sits on its own line under baseline/, above its files.

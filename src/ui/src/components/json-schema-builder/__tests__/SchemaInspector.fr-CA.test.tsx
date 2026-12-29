@@ -65,10 +65,8 @@ const FIXTURE_DATA = [
   // The stored JSON of the rule, and the technical text in code style.
   json(RULE_JSON),
   'GenerateRuleJson',
-  // Cloudscape's own French built-ins: alert and form-field error icon labels, the selected option's note
-  // and the expandable section's.
+  // Cloudscape's own French built-ins: alert and form-field error icon labels and the selected option's note.
   'Informations',
-  'Information',
   'Avertissement',
   'Erreur',
   'Sélectionné',

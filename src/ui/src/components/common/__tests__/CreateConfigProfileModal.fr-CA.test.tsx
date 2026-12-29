@@ -70,11 +70,9 @@ const FIXTURE_DATA = [
   'my profile!',
   // The server's own reason, shown as it is.
   'Configuration validation failed',
-  // Cloudscape's own French built-ins: the information alert's icon label and the dismiss label.
+  // Cloudscape's own French built-ins: the information and error alerts' icon labels.
   'Informations',
   'Erreur',
-  'Fermer',
-  'Fermer le modal',
 ];
 
 const modal = () => createWrapper(document.body).findModal()!.getElement();
