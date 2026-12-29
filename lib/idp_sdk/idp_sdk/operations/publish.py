@@ -226,6 +226,9 @@ def _release_location(
 def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> str:
     """The third-party notice for a backfilled release, from the notice generator.
 
+    The generator is a separate module that this checkout may not have; without it
+    the backfill uploads the sources only and says so.
+
     ``idp_sdk._core.third_party.backfill_notice`` writes the release's notice and
     inventory beside each target's ``sources/`` (only new keys, ``public-read``) and returns a
     sentence saying what it did, or would do in a dry run.
@@ -235,7 +238,10 @@ def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> 
             backfill_notice,  # type: ignore[import-not-found]
         )
     except ImportError:
-        return "not generated: this checkout has no third-party notice generator"
+        return (
+            "not generated: the third-party notice generator "
+            "(idp_sdk._core.third_party) is not part of this checkout"
+        )
     try:
         return backfill_notice(
             report, dry_run=dry_run, s3=s3, bucket=bucket, log=log or (lambda _m: None),
@@ -1011,7 +1017,7 @@ class PublishOperation:
         seed_layouts: Optional[List[str]] = None,
         log=None,
     ) -> BackfillResult:
-        """Add the third-party sources (and the third-party notice) to a published release.
+        """Add the third-party sources to a published release.
 
         Reads the release anonymously, from its template's image list down to every
         blob, checked by digest; checks its images against ``source_dir``'s
@@ -1019,9 +1025,12 @@ class PublishOperation:
         as a publish does but without the notice files the release predates; and,
         unless ``dry_run``, uploads only keys that do not exist yet under
         ``<prefix>/<version>/sources/`` and each open-source extension's
-        ``<artifactPrefix>/<version>/sources/``, with the release's ``public-read``
-        ACL, then the third-party notice and inventory beside them
-        (``idp_sdk._core.third_party``, when this checkout has it). It refuses to
+        ``<artifactPrefix>/<latestVersion>/sources/`` (the extension's own version
+        in the release catalog), with the release's ``public-read``
+        ACL. Each target is then handed to the third-party notice generator
+        (``idp_sdk._core.third_party.backfill_notice``) when the checkout has that
+        module; without it, ``BackfillResult.notice`` says the notice was not
+        generated. It refuses to
         replace a key with other bytes and writes nothing outside ``sources/`` and
         the notice's own two keys. See ``idp_sdk/_core/sources/backfill.py``.
 

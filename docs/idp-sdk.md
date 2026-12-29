@@ -2254,6 +2254,30 @@ print(result.manifest_key, result.files_uploaded)
 
 **Raises:** `IDPStackError` naming each image that fails the check, or a source that cannot be fetched or differs from a file already published; nothing is uploaded when the check fails.
 
+
+### publish.backfill_compliance()
+
+Add the third-party sources to a release published before the publish step existed, the operation `idp-cli backfill-compliance` runs. It reads the release anonymously (its main template, the image list it names and every blob, each checked by digest), checks the images against this checkout's `third-party-sources.json` with the base images of the release's `v<version>` tag, as a publish does but without the notice files the release predates, and, unless `dry_run`, uploads the sources the images hold under `<prefix>/<version>/sources/` and each open-source extension's `<artifactPrefix>/<latestVersion>/sources/`, writing only keys that do not exist yet, with the `public-read` ACL. See [Third-party sources](./deployment.md#third-party-sources).
+
+```python
+result = client.publish.backfill_compliance("0.7.0", "us-west-2")   # a plan
+print(result.summary)
+for target in result.targets:
+    print(target.label, target.prefix, target.packages, target.new_keys)
+```
+
+**Parameters:**
+- `version` (str), `region` (str): The published release and its Region
+- `source_dir` (str, optional): A checkout holding the release tag, `third-party-sources.json` and `CHANGELOG.md` (default `.`)
+- `bucket`, `prefix` (str, optional): The release bucket and key prefix; default from the release's template URL in `CHANGELOG.md`
+- `dry_run` (bool, optional): Plan only (default `True`); `False` uploads with this process's credentials
+- `cache_dir` (str, optional): Blob and download cache (default `<source_dir>/.aws-sam/backfill`)
+- `seed_layouts` (list of str, optional): Local OCI layouts whose blobs are used when they hash to the release's digests
+
+**Returns:** `BackfillResult`: `version`, `bucket`, `dry_run`, `summary`, `failures` (images holding a component the spec does not list, and keys holding other bytes), `notice` (what the third-party notice generator did, or that this checkout does not have it), and `targets`, one `BackfillTarget` per release or extension: `label`, `prefix`, `packages` (`<name> <version>`), `new_keys`, `present_keys`, `conflicting_keys`, `bytes_total` and `uploaded`.
+
+**Raises:** `IDPConfigurationError` when the bucket cannot be determined or the release tag is missing; `IDPStackError` when a blob does not match its digest, a source cannot be fetched, a key conflicts or an upload fails. Nothing is uploaded when the plan has a failure.
+
 ### Deploying a Headless Stack Programmatically
 
 To build a headless template and deploy it in one flow, combine `publish.build(headless=True)` with `stack.deploy(template_path=...)`:
