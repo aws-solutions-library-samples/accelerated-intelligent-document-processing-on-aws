@@ -425,7 +425,7 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled,
       },
       {
         id: 'counts',
-        // « Réussies / Échouées / Introuvables » is 241 px: it wraps in the 150 px a 190 px column leaves.
+        // « Conformes / Non conformes / Introuvables » is wider than the 150 px a 190 px column leaves, so it wraps.
         header: <span style={WRAPPING_HEADER}>{text.t(common.columnCounts)}</span>,
         cell: (c: ClaimRow) =>
           text.t(common.countsValue, {

@@ -1394,8 +1394,8 @@ once more.
   Korean for a translated control (**페이지 그룹화 편집**, **저장**), and in English for a control
   whose text is not yet in the message catalog;
 - extensions that do not translate their own text, and the name and description of an extension
-  whose catalog entry has no translation for the chosen language. The extensions bundled with the
-  solution show their own pages in French (Canada) too, from the version this release publishes:
+  whose catalog entry has no translation for the chosen language. The open-source extensions bundled
+  with the solution show their own pages in French (Canada) too, from the version this release publishes:
   an Admin updates an installed one from its page to see them. In Korean their pages show in
   English, with Korean dates and numbers. The extension catalog and the
   side navigation list each extension under the name and description in its catalog entry, in

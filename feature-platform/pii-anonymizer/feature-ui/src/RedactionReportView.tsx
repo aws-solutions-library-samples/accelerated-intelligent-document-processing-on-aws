@@ -386,9 +386,9 @@ function buildColumns(text: Text, onViewMapping: (docId: string) => void) {
       header: text.t(messages.columnPiiCount),
       cell: (r: RedactionRow) => text.number(r.piiCount ?? 0),
       sortingField: 'piiCount',
-      // Wide enough for « Renseignements » on one line beside the sort arrow: at 160 the header
-      // « Renseignements personnels caviardés » broke inside that word. The When and Processed as
-      // columns give back the room, so the table still fits a 1,600 px window with the navigation open.
+      // Wide enough for « Renseignements » on one line beside the sort arrow, so the header
+      // « Renseignements personnels caviardés » does not break inside that word. With When at 160 and
+      // Processed as at 130, the table fits a 1,600 px window with the navigation open.
       minWidth: 190,
     },
     {

@@ -352,7 +352,7 @@ export interface Text {
 
 /**
  * The tag \`Intl\` formats with: none (the browser's default) for English and the pseudo-locale,
- * as the host does, so English text is what \`toLocaleString()\` gave before; the tag otherwise.
+ * as the host does, so English text is what \`toLocaleString()\` gives with no tag; the tag otherwise.
  */
 const intlLocale = (locale: string): string | undefined => (locale === 'en' || locale === 'en-XA' ? undefined : locale);
 
