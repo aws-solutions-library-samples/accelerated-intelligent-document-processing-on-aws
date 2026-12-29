@@ -117,7 +117,11 @@ def test_an_already_migrated_stack_loses_the_versions_an_earlier_run_left(s3, mi
     s3.put_object(Bucket=BUCKET, Key=NEW, Body=b"rows")
     s3.delete_object(Bucket=BUCKET, Key=OLD)
     # A live old-layout file, and a deleted hour-partitioned one, stay as they are.
+    # The live file was deleted once and written again, so its history holds a
+    # delete marker that is not its latest entry.
     live = "metering/date=2026-12-24/1a2b3c.parquet"
+    s3.put_object(Bucket=BUCKET, Key=live, Body=b"old")
+    s3.delete_object(Bucket=BUCKET, Key=live)
     s3.put_object(Bucket=BUCKET, Key=live, Body=b"live")
     deleted_new = "metering/date=2026-12-24/hour=08/4d5e6f.parquet"
     s3.put_object(Bucket=BUCKET, Key=deleted_new, Body=b"x")
@@ -128,7 +132,7 @@ def test_an_already_migrated_stack_loses_the_versions_an_earlier_run_left(s3, mi
 
     assert _entries(s3, OLD) == []
     assert len(_entries(s3, NEW)) == 1
-    assert len(_entries(s3, live)) == 1
+    assert len(_entries(s3, live)) == 3
     assert len(_entries(s3, deleted_new)) == 2
 
 

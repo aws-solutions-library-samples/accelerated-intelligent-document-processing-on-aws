@@ -309,7 +309,11 @@ def _migrate(event, context, bucket: str):
     reason = f"Migrated {moved} metering parquet files into hour-partitioned layout"
     if skipped_stray:
         reason += f" ({skipped_stray} stray non-metering parquet key(s) skipped)"
-    swept, sweep_problem = _sweep_leftovers(bucket)
+    if time.time() > deadline:
+        # The handler's reserve is for answering CloudFormation, not for a sweep.
+        swept, sweep_problem = 0, "the copy budget was spent; re-run to delete them"
+    else:
+        swept, sweep_problem = _sweep_leftovers(bucket)
     return _result(
         event,
         context,
