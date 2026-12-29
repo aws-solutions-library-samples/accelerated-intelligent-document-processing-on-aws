@@ -1667,8 +1667,10 @@ document, so no other run's rows and no other document's are removed. The
 reporting bucket is listed from the day before the run was created to the day
 after it completed, with no upper bound for an aborted run, whose documents
 can finish after the abort. The rows are deleted in the background just after the run is deleted;
-if that fails, `clean-test-run-reporting` below removes them. The hourly and daily metering rollups combine many
-documents in a row and are not changed.
+if that fails, `clean-test-run-reporting` below removes them. The reporting bucket
+is versioned, so each object is deleted with every earlier version and delete
+marker it has, and the rows cannot be restored from a noncurrent version. The hourly
+and daily metering rollups combine many documents in a row and are not changed.
 
 A run deleted by an earlier release left its reporting rows in place. To remove
 them, run `idp-cli clean-test-run-reporting --stack-name <stack>` to see what
