@@ -409,8 +409,36 @@ have no other custom prices, **Restore default (All)** does it in one step. See
 ## Reporting database
 
 ⚠️ **Who:** deployments with a class whose name contains `/ \ : * ? " < > |` or `~`,
-and anyone who reads the reporting bucket's Parquet files by name rather than through
-Athena.
+anyone who reads the reporting bucket's Parquet files by name rather than through
+Athena, and deployments whose roles carry a permissions boundary or are under a
+service control policy.
+
+**Metering files the hour-partition migration moved.** The metering migration now
+deletes each file it moves with every version, and on this update it runs once more
+to delete every version of each old-layout `metering/date=X/` key whose latest entry
+is a delete marker, which is how a migration in an earlier release left the files it
+moved; a key deleted by any other means, such as a lifecycle expiration, is deleted
+the same way. Its role needs `s3:ListBucketVersions` and
+`s3:DeleteObjectVersion` for both. If a permissions boundary or service control policy
+denies them, the two steps behave differently. On a stack that still has metering
+files in the old layout, moving them fails and the stack update rolls back, and every
+file copied before the delete was refused is left under both its old and its new
+name; once the rollback restores the earlier `metering` table, Athena reads both and
+counts those rows twice. To clear them, grant the two actions to the identity that
+runs `scripts/migrate_metering_hour_partition.py` and run it: it copies each such file
+again and deletes the original with every version. The sweep of earlier versions
+does not fail the update: when it is refused, or runs out of the time its invocation
+has left, it records that only in the `MeteringHourMigrationFunction` log group (CloudFormation names it `<stack name>-MeteringHourMigrationFunctionLogGroup-<suffix>`), and the versions it left are deleted when you
+run the same script.
+
+The custom resource now migrates at most 25,000 old-layout metering files inline,
+where it migrated 30,000 before, because each file also has its versions listed. A
+stack with more fails the update before its `metering` table changes, and the stack
+rolls back. Count the old-layout files first with the listing in
+[`metering` partitioning](./reporting-sql-layer.md#23-metering-partitioning-write-time-not-queue-time),
+and above that number run `scripts/migrate_metering_hour_partition.py` before the
+update. Only a stack that has not updated since a release before 0.6.7 has them in any
+number; a stack that ingested during an earlier update may hold a few.
 
 **What changes:** every document and every class keeps reporting data of its own. A
 document key with characters other than letters, digits, `.` and `-` gets a new file

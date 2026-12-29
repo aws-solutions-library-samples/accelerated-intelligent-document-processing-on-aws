@@ -241,3 +241,88 @@ def test_the_writer_removes_every_version_of_an_earlier_name(s3):
         saver.save_document_sections(doc)
 
     assert _entries(s3, legacy) == []
+
+
+def test_listing_deleted_keys_requests_no_page_after_it_is_told_to_stop():
+    pages = [
+        {
+            "DeleteMarkers": [{"Key": "metering/a", "IsLatest": True}],
+            "IsTruncated": True,
+        },
+        {"DeleteMarkers": [{"Key": "metering/b", "IsLatest": True}]},
+    ]
+    pulled = []
+
+    def paginate(**kwargs):
+        for page in pages:
+            pulled.append(page)
+            yield page
+
+    client = MagicMock()
+    client.get_paginator.return_value.paginate.side_effect = paginate
+
+    found = d.keys_deleted_with_versions_left(
+        client, BUCKET, "metering/", stop=lambda: True
+    )
+
+    assert found == ["metering/a"]
+    assert len(pulled) == 1
+    assert d.keys_deleted_with_versions_left(client, BUCKET, "metering/") == [
+        "metering/a",
+        "metering/b",
+    ]
+
+
+def test_listing_deleted_keys_does_not_ask_to_stop_after_the_last_page():
+    """A stop asked after the last page would report a complete listing as cut."""
+    asked = []
+    client = MagicMock()
+    client.get_paginator.return_value.paginate.return_value = [
+        {"DeleteMarkers": [{"Key": "metering/a", "IsLatest": True}]}
+    ]
+
+    found = d.keys_deleted_with_versions_left(
+        client, BUCKET, "metering/", stop=lambda: asked.append(1) or True
+    )
+
+    assert found == ["metering/a"]
+    assert asked == []
+
+
+def test_a_stopped_deletion_deletes_and_returns_only_the_keys_it_listed(s3):
+    keys = [_key(f"{RUN}/{n}.pdf") for n in range(3)]
+    for n, key in enumerate(keys):
+        _put(s3, key, f"{RUN}/{n}.pdf")
+    asked = []
+
+    def stop():
+        asked.append(1)
+        return len(asked) > 1
+
+    deleted = d.delete_every_version(s3, BUCKET, keys, workers=1, stop=stop)
+
+    assert deleted == keys[:1]
+    assert _entries(s3, keys[0]) == []
+    assert len(_entries(s3, keys[1])) == 1 and len(_entries(s3, keys[2])) == 1
+
+
+def test_a_stopped_deletion_with_many_workers_deletes_exactly_what_it_listed(s3):
+    import threading
+
+    keys = [_key(f"{RUN}/{n}.pdf") for n in range(8)]
+    for n, key in enumerate(keys):
+        _put(s3, key, f"{RUN}/{n}.pdf")
+    lock = threading.Lock()
+    asked = []
+
+    def stop():
+        with lock:
+            asked.append(1)
+            return len(asked) > 3
+
+    deleted = d.delete_every_version(s3, BUCKET, keys, workers=4, stop=stop)
+
+    assert len(deleted) == 3
+    assert deleted == [key for key in keys if key in set(deleted)]
+    for key in keys:
+        assert (_entries(s3, key) == []) == (key in deleted)

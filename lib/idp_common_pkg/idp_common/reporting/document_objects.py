@@ -84,7 +84,10 @@ PARQUET_SUFFIX = ".parquet"
 #: of it, and the stack grants ``s3:ListBucketVersions`` and
 #: ``s3:DeleteObjectVersion`` on these folders only (the Delete Tests resolver
 #: in ``nested/api-resolvers/template.yaml``; ``scripts/tests`` checks the two
-#: lists agree). A key elsewhere is deleted without its versions.
+#: lists agree). The reporting writer holds them on the folders of its earlier
+#: names, and the metering hour migration on the old ``metering/date=X/`` layout
+#: only, both in ``template.yaml``. A key elsewhere is deleted without its
+#: versions.
 REPORTING_ROW_FOLDERS = (
     "document_reviews/",
     "document_sections/",
@@ -105,8 +108,14 @@ _DELETE_BATCH = 1000
 DEFAULT_WORKERS = 8
 
 
-def reporting_s3_client(region: Optional[str] = None) -> Any:
-    """An S3 client with the adaptive retry mode this module's listings need."""
+def reporting_s3_client(
+    region: Optional[str] = None, *, workers: int = DEFAULT_WORKERS
+) -> Any:
+    """An S3 client with the adaptive retry mode this module's listings need.
+
+    ``workers`` is the number of threads that will share it; the connection
+    pool holds two per worker, so none waits for a connection.
+    """
     import boto3
     from botocore.config import Config
 
@@ -115,7 +124,7 @@ def reporting_s3_client(region: Optional[str] = None) -> Any:
         region_name=region,
         config=Config(
             retries={"max_attempts": 10, "mode": "adaptive"},
-            max_pool_connections=DEFAULT_WORKERS * 2,
+            max_pool_connections=max(1, workers) * 2,
         ),
     )
 
@@ -341,12 +350,45 @@ def _versions_of(s3_client: Any, bucket: str, key: str) -> List[Dict[str, str]]:
     return entries
 
 
+def keys_deleted_with_versions_left(
+    s3_client: Any,
+    bucket: str,
+    prefix: str,
+    *,
+    delimiter: Optional[str] = None,
+    stop: Optional[Callable[[], bool]] = None,
+) -> List[str]:
+    """Keys under ``prefix`` whose latest entry is a delete marker.
+
+    Such a key was deleted without a version id, so its earlier versions are
+    still recoverable. ``delimiter`` leaves out every key that contains it after
+    the prefix, as ``ListObjectVersions`` does. ``stop`` is asked after each
+    page that has another after it; when it answers true, no further page is
+    requested and the keys found so far are returned. Returned in key order.
+    A key whose earlier versions a lifecycle rule has already expired still has
+    its delete marker and is returned too; deleting it removes only the marker.
+    """
+    found: Set[str] = set()
+    paginator = s3_client.get_paginator("list_object_versions")
+    kwargs: Dict[str, str] = {"Bucket": bucket, "Prefix": prefix}
+    if delimiter:
+        kwargs["Delimiter"] = delimiter
+    for page in paginator.paginate(**kwargs):
+        for marker in page.get("DeleteMarkers") or []:
+            if marker.get("IsLatest") and marker.get("Key"):
+                found.add(marker["Key"])
+        if page.get("IsTruncated") and stop is not None and stop():
+            break
+    return sorted(found)
+
+
 def delete_every_version(
     s3_client: Any,
     bucket: str,
     keys: Iterable[str],
     *,
     workers: int = DEFAULT_WORKERS,
+    stop: Optional[Callable[[], bool]] = None,
 ) -> List[str]:
     """Delete ``keys`` with every version and delete marker they have.
 
@@ -355,9 +397,22 @@ def delete_every_version(
     elsewhere is deleted without a version id, which on a versioned bucket only
     hides it, and is logged. Every refusal is collected before this raises, so
     one refused key does not leave the rest undeleted; deleting again is safe.
-    Returns ``keys``.
+
+    ``stop`` is asked before each key's versions are listed; once it answers
+    true, no further key is listed, and the keys not listed are neither deleted
+    nor returned. Returns the keys deleted, in their given order: all of
+    ``keys`` unless ``stop`` ended the listing early.
     """
     keys = list(dict.fromkeys(keys))
+    stopped = False
+
+    def versions_unless_stopped(key: str) -> Optional[List[Dict[str, str]]]:
+        nonlocal stopped
+        if stopped or (stop is not None and stop()):
+            stopped = True
+            return None
+        return _versions_of(s3_client, bucket, key)
+
     versioned = [key for key in keys if key.startswith(REPORTING_ROW_FOLDERS)]
     unversioned = [key for key in keys if not key.startswith(REPORTING_ROW_FOLDERS)]
     if unversioned:
@@ -370,12 +425,18 @@ def delete_every_version(
         )
     # List everything before deleting anything: a listing page's marker must
     # not name a version this module has already deleted.
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(versioned)))) as pool:
-        listings = list(
-            pool.map(lambda key: _versions_of(s3_client, bucket, key), versioned)
-        )
-    targets: List[Dict[str, str]] = [entry for found in listings for entry in found]
-    targets += [{"Key": key} for key in unversioned]
+    pool_size = max(1, min(workers, len(versioned)))
+    if pool_size == 1:
+        listings = [versions_unless_stopped(key) for key in versioned]
+    else:
+        with ThreadPoolExecutor(max_workers=pool_size) as pool:
+            listings = list(pool.map(versions_unless_stopped, versioned))
+    listed = {key for key, found in zip(versioned, listings) if found is not None}
+    targets: List[Dict[str, str]] = [
+        entry for found in listings if found is not None for entry in found
+    ]
+    if not stopped:
+        targets += [{"Key": key} for key in unversioned]
     errors: List[Dict[str, Any]] = []
     for start in range(0, len(targets), _DELETE_BATCH):
         batch = targets[start : start + _DELETE_BATCH]
@@ -391,6 +452,8 @@ def delete_every_version(
             errors[0].get("Code"),
         )
         raise RuntimeError(f"{len(failed)} reporting objects could not be deleted")
+    if stopped:
+        return [key for key in keys if key in listed]
     return keys
 
 
