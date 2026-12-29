@@ -6,8 +6,8 @@
 // `Said` (the message and its values), it is formatted at render and follows a language switch.
 // A value of a message may itself be a `Said` (an error naming its cause), a text made with the
 // screen's `intl`, or a string: the server's own text, or a name (a class, a profile, a job id).
-// A string goes through PR 1's `describeServerText`, which words the server's codes and its generic
-// error and leaves any other line, a name included, as it is.
+// A string goes through `describeServerText` (hooks/utils/graphql-error.ts), which words the server's
+// codes and its generic error and leaves any other line, a name included, as it is.
 
 import { type IntlShape, type MessageDescriptor } from 'react-intl';
 import { describeServerText, extractGraphQLErrorMessage, UiError } from '../../hooks/utils/graphql-error';

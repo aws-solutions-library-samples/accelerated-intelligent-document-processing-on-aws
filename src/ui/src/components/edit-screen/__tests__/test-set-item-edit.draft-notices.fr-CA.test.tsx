@@ -3,7 +3,7 @@
 /**
  * A test-set item's edit page under `fr-CA`, over the real model and adapter, with the real
  * catalog: the five texts it takes from Test Studio's annotation-edit-flags.ts read French. They
- * were English in every language until PR 2: the version badge and its hover text while a draft
+ * were English in every language before this change (#2267): the version badge and its hover text while a draft
  * version is open, the bold "Save keeps a draft" and its body while none is open, and the
  * closing sentence of the notice on a document whose ground truth was authored. A switch to
  * English shows today's English.

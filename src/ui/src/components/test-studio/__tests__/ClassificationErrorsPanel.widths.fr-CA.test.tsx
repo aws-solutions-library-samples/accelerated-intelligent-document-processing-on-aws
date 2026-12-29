@@ -5,9 +5,9 @@
  * The Classification errors table, whose lines do not wrap, in English and then in French (Canada) after a language
  * switch: Pages is as wide as its header on one line (« Pages (attendues / prédites) », like the English, did not fit
  * its share of the box) and Issue as its widest badge (« Aucune section correspondante » had 7 px left in its share),
- * in the language shown; the data columns share the rest of the box, so the table does not scroll sideways (review
- * round 3, S8). The French catalog arrives after the switch, as in the browser, so the widths must follow the
- * language shown; the widths are the ones the table holds (`style.width`).
+ * in the language shown; the data columns share the rest of the box, so the table does not scroll sideways. The
+ * French catalog arrives after the switch, as in the browser, so the widths must follow the language shown; the
+ * widths are the ones the table holds (`style.width`).
  */
 
 import { screen, waitFor } from '@testing-library/react';

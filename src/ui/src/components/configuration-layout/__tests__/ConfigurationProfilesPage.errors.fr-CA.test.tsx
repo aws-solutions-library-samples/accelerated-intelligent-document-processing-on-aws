@@ -3,9 +3,9 @@
 
 /**
  * The Configuration Profiles list under fr-CA: the text of a failed library listing that is not an `Error`
- * (an Amplify `{ errors }` rejection) is read through PR 1's helpers, so a coded text reads in French
- * and the line never shows "undefined"; the warnings a created profile's save returned, and the error of a
- * blueprint sync run before an activation, are worded the same way.
+ * (an Amplify `{ errors }` rejection) is read through `getErrorMessage` and `describeServerText`, so a coded
+ * text reads in French and the line never shows "undefined"; the warnings a created profile's save returned,
+ * and the error of a blueprint sync run before an activation, are worded the same way.
  */
 
 import { act } from '@testing-library/react';

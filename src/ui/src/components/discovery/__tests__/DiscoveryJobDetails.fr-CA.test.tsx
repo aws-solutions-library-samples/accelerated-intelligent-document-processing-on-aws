@@ -109,7 +109,7 @@ const renderJob = (options: Record<string, unknown> = FR_CA) =>
 
 // The LocaleProvider loads Cloudscape's French on its own, after the catalog: under a loaded run the breadcrumb's path
 // button can still read "Show path" when the page's text is in, for longer than waitFor's default second (two
-// workers, every file). Each check of the labels waits up to 5 s for it, as PR 2's test set page does.
+// workers, every file). Each check of the labels waits up to 5 s for it, as TestSetDetail.fr-CA.test.tsx does.
 const CLOUDSCAPE_FRENCH_WAIT = { timeout: 5000 };
 const check = (root: Element) =>
   waitFor(
@@ -327,7 +327,7 @@ describe('a language switch on the Discovery job page', () => {
 });
 
 describe("the server's text and a caught error on the Discovery job page, worded when drawn", () => {
-  // The French of the backend's codes and generic error, as PR 1's catalog has them.
+  // The French of the backend's codes and generic error, as the catalog has them.
   const WITH_CODES = {
     locale: 'fr-CA',
     enabledLocales: ['en', 'fr-CA'],

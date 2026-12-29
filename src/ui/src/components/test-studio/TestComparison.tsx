@@ -502,7 +502,7 @@ const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span styl
 /**
  * A cell's words that wrap inside a table whose lines do not (the page's wrapLines preference starts off): the cost
  * and usage tables' French phases, units and subtotals are longer than their columns, and widening each column to
- * its longest one made the cost table wider than the page in French only (ruling 37h). A name with no space, such
+ * its longest one made the cost table wider than the page in French only. A name with no space, such
  * as a phase as metered in English, stays on one line, as on develop.
  */
 const wrapping = (text: string): React.JSX.Element => <span style={{ whiteSpace: 'normal' }}>{text}</span>;

@@ -476,13 +476,13 @@ class ReviewSweeper:
                 report.registry_refreshed += 1
             try:
                 depth = self.store.count_queue(ref, open_only=False)
+                # ``Queue`` only: a queue belongs to the whole deployment, and the
+                # registry's reference carries no profile, so a ``Profile``
+                # dimension would be empty and CloudWatch refuses an empty value.
                 self.metric(
                     "ReviewQueueDepth",
                     depth,
-                    dimensions=[
-                        {"Name": "Profile", "Value": ref.profile},
-                        {"Name": "Queue", "Value": ref.queue},
-                    ],
+                    dimensions=[{"Name": "Queue", "Value": ref.queue}],
                 )
             except Exception:  # noqa: BLE001
                 logger.debug("depth metric skipped", exc_info=True)

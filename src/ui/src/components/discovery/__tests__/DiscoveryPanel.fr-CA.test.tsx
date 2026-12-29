@@ -399,7 +399,7 @@ describe('DiscoveryPanel under fr-CA', () => {
   });
 
   describe("the server's text and a caught error, worded when drawn", () => {
-    // The French of the backend's codes and generic error, as PR 1's catalog has them.
+    // The French of the backend's codes and generic error, as the catalog has them.
     const WITH_CODES = {
       ...markedCatalog(),
       'common.apiError.code.staleEdit': 'Modification périmée : {detail}',

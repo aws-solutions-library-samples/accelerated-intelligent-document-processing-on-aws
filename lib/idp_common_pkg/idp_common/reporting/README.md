@@ -146,6 +146,19 @@ it holds these documents' rows only; one that cannot be read is left and reporte
 outside `[since, until]` are not listed, and the Athena query-result folders are
 never listed.
 
+Both functions delete through `delete_every_version(s3_client, bucket, keys)`. The
+reporting bucket is versioned, and a delete without a version id only writes a
+delete marker, leaving the rows recoverable as a noncurrent version until the
+lifecycle rule expires it (`DataRetentionInDays`). So for each key under
+`REPORTING_ROW_FOLDERS` it lists every version and delete marker of exactly that key
+(`ListObjectVersions` with the key as prefix, filtered to the key) and deletes them
+by `VersionId`. It lists everything before deleting anything, collects every refusal
+and then raises. A key outside those folders is deleted without its versions and
+logged. The caller needs `s3:ListBucketVersions` and `s3:DeleteObjectVersion`; the
+stack grants them to the Delete Tests resolver on those folders only. The writer
+uses it too, when it removes an object stored under an earlier release's name after
+writing the same rows under the current one.
+
 `delete_deleted_runs_objects(s3_client, bucket, run_exists, ...)` is the sweep behind
 `idp-cli clean-test-run-reporting`: it selects objects whose documents all sit under
 a folder with the run-id shape (`TEST_RUN_ID_FOLDER_PATTERN`, which the Analytics
@@ -760,11 +773,17 @@ All tables use AWS Glue partition projection to eliminate the need for `MSCK REP
 projection.enabled: "true"
 projection.date.type: "date"
 projection.date.format: "yyyy-MM-dd"
-projection.date.range: "2024-01-01,2030-12-31"
+projection.date.range: "2024-01-01,NOW+1YEARS"
 projection.date.interval: "1"
 projection.date.interval.unit: "DAYS"
 storage.location.template: "s3://bucket/path/date=${date}/"
 ```
+
+The range has no fixed end: Athena resolves `NOW` when it plans a query. The rule
+validation tables use `2020-01-01,NOW`. A `document_sections_*` table an earlier
+release created with the fixed end `2030-12-31` is updated the next time the writer
+saves a section of its class, because the writer compares the `projection.*`
+parameters it manages with the stored ones and updates the table when one differs.
 
 ### AWS Glue Crawler for Document Sections
 
