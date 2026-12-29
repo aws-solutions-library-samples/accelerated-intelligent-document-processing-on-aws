@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Document Version** | 3.9 |
-| **Last Updated** | 2026-12-25 |
+| **Last Updated** | 2026-12-29 |
 | **Applies to release** | v0.7.1 |
 | **Classification** | Internal |
 | **Total Threats Identified** | 141 |
@@ -148,7 +148,7 @@
 | CHAT.T06 | Client-Supplied Caller Identity on the Agent Streaming Route | **3** | Companion Chat | **Mitigated** — no route reads an identity from the request body |
 | FEAT.T04 | Stale or Downgraded Feature Bundle Served to Users | **3** | Feature Platform | Partially Mitigated |
 | FEAT.T06 | An Extension Builds Third-Party Code and Model Weights into an In-Account Image | **3** | Feature Platform | Partially Mitigated |
-| FEAT.T07 | The Extension Terraform Runner Is a Standing High-Privilege Principal That Applies Published Modules | **3** | Feature Platform | Partially Mitigated |
+| FEAT.T07 | The Removed Extension Terraform Runner's State Bucket and Role Boundary Still Govern the Extensions It Installed | **3** | Feature Platform | Partially Mitigated |
 | FEAT.T08 | Host Values in Parameter Store Can Change Under an Installed Extension | **3** | Feature Platform | Partially Mitigated |
 | HITL.T02 | Reviewer-Controlled Drafts Become the Document's Final Output | **3** | Review Queues | Partially Mitigated |
 | HITL.T04 | Resolvers Serving Annotator Operations Hold Write Grants on Authorization and Workflow State | **3** | Review Queues | Partially Mitigated |
@@ -292,7 +292,7 @@ issue is named, but the status stays *Open* until that change merges.
 | SDK.T05 | Deployment Service Role Is Broad by Design | SDK/CLI | #927 closed; residual is the broad service wildcards |
 | UI.T06 | Object reads carry no document **ownership** axis (the profile axis is enforced) | Web UI | #1033 — partial, now Partially Mitigated |
 | SDK.T11 | A Writer of the Artifacts Bucket or an Image Repository Changes the Code a Stack Runs | SDK/CLI | Partially Mitigated: digest pins prove a stack deploys what its template names, not who wrote it; restrict who can write the bucket and any external repository |
-| FEAT.T07 | The Extension Terraform Runner Is a Standing High-Privilege Principal That Applies Published Modules | Feature Platform | Partially Mitigated (opt-in): set a host permissions boundary when the runner is on |
+| FEAT.T07 | The Removed Extension Terraform Runner's State Bucket and Role Boundary Still Govern the Extensions It Installed | Feature Platform | Partially Mitigated (runner removed in 0.7.1): limit who can write its retained state bucket |
 | FEAT.T08 | Host Values in Parameter Store Can Change Under an Installed Extension | Feature Platform | Partially Mitigated: restrict `ssm:PutParameter` on the host's parameters |
 
 ## 4. Top Priority Threats
@@ -420,12 +420,13 @@ effort-to-value:
    the host, because installed extensions take the host's identity from those values
    and `idp-cli` and the SDK locate the deployment's state machine, queue, tables and
    functions from them
-13. **Extension Terraform runner (FEAT.T07)**: leave `EnableExtensionTerraformRunner`
-   off unless an Admin needs to install from the web UI on a Terraform host; when on,
-   set the host's `PermissionsBoundaryArn`, because the runner's fallback boundary
-   allows data access to the host's buckets and tables, the S3 and HTTP API name
-   patterns its role writes reach beyond this host, and its role may write the
-   account's CloudWatch Logs resource policy
+13. **What the removed extension Terraform runner left (FEAT.T07)**: on a Terraform
+   host that used the runner, keep `EnableExtensionTerraformRunner` as it was, limit
+   who can write the runner's retained state bucket, and manage the extensions it
+   installed with `idp-feature-cli deploy --terraform --terraform-state runner`,
+   because that state decides what their next update or uninstall does and the
+   fallback boundary on the roles it created allows data access to the host's
+   buckets and tables
 14. **Data residency of the model choice (PM.T11)**: deny `global.` inference
    profiles at the account level where residency matters, and review the account's
    Bedrock data-retention mode before enabling a model that requires one

@@ -998,8 +998,10 @@ Terraform nightly does, and passes its TFDeployRole to the driver as
 `TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS` (`create_iam_resources(...,
 extension_runner=True)`): the ECS cluster and task-definition lifecycle and
 `iam:PassRole` of the run's own roles to `ecs-tasks` only, which a host with
-`EnableExtensionTerraformRunner=true` needs and the customer service role it is
-derived from does not grant, because no CloudFormation stack creates the runner.
+`EnableExtensionTerraformRunner=true` needed while it created the extension
+Terraform runner, and which the customer service role it is derived from does not
+grant. The runner was removed in 0.7.1, so such a host creates no ECS resource and
+nothing it deploys uses these grants; they are still added.
 Each phase that runs as the denied identity (the deploy, the re-plan, every
 extension phase and the closing CloudTrail marker) calls `sts:AssumeRole` on that role from
 the build's own session with an inline session policy that allows `*` and explicitly
@@ -1020,39 +1022,41 @@ destroy's providers assume the TFDeployRole without the deny
 `PermissionsBoundaryArn`, as on the upgrade run.
 
 **The extension phases.** The host is deployed with `EnableFeaturePlatform=true` and
-`EnableExtensionTerraformRunner=true`, and the bundled sample extension
-(`docs-by-status`) is installed both ways a Terraform host installs one. First with
-`idp-feature-cli deploy --terraform`, taking the `--template-url` from the command
-`getExtensionTerraformConfiguration` returns for the web UI's Terraform tab; its
-root configuration is then re-planned (it must be empty), updated (`deploy
---terraform` again into the same directory with `--log-level DEBUG`, after which the
-extension's functions must be the same functions and carry `LOG_LEVEL=DEBUG`), and
-uninstalled with `--destroy`. Then through the extension Terraform runner, the web
-UI's "Run in this account": `startExtensionTerraformRun(install)` and
-`getExtensionTerraformRun` polled until the Fargate task's run ends, which must
-SUCCEED, then the same with `uninstall`. The CLI's install is removed before the
-runner's because the runner refuses an extension installed another way. The web
-UI's API is reached as the UI reaches it: the API and the user pool from the UI's
-`runtime-config.json`, an Admin the driver creates in the pool, signed in with SRP.
-After each install `listInstalledFeatures` must list the extension as installed by
-Terraform, and after each uninstall it must not, with none of the extension's
-functions, repository, HTTP API or log groups left. On a failure the driver removes
-the extension first (`extension-teardown`: the CLI's destroy or a runner uninstall
-run) and then the host. The build deploys the host into the persistent test VPC
-(`DeployInVPC=true` and the `IDP_TEST_*` ids, `_test_vpc_params`), so the runner's
-task runs in its private subnets and reaches ECR and the other AWS APIs through the
-VPC's NAT gateway; a build without those ids is refused before the `-iam` pre-stack.
-Outside a VPC the runner would use the account's default VPC with a public IP, and
-the CI account has VPC Block Public Access in `block-ingress` mode, which drops the
-replies to traffic through an internet gateway and allows only NAT-gateway and
-egress-only paths, so the task could not pull its image (`ResourceInitializationError
-... GetAuthorizationToken ... i/o timeout`). Run by hand without the VPC parameters,
-the driver still deploys outside a VPC, which needs a default VPC whose internet
-gateway traffic is not blocked. ⚠️ So no CI run starts the runner on a host outside a
-VPC: that branch of the runner's network choice (`_network` in
-`feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py`) is
-covered by its unit tests and by a manual run of the driver in an account without
-Block Public Access, not by a schedule.
+`EnableExtensionTerraformRunner=true`. The extension Terraform runner (an ECS Fargate
+task) was removed in 0.7.1, and on a Terraform host that parameter now keeps only the
+runner's state location: its state bucket, the permissions boundary its roles
+carried, and the host values `/idp/<stack>/ExtensionTerraformStateBucketName` and
+`/idp/<stack>/ExtensionTerraformPermissionsBoundaryArn`. The bundled sample extension
+(`docs-by-status`) is installed twice. First with `idp-feature-cli deploy
+--terraform` and a local state, taking the `--template-url` from the command
+`getExtensionTerraformConfiguration` returns for the web UI's Terraform tab, which must
+carry `--terraform-state runner`; its root configuration is then re-planned (it must
+be empty), updated (`deploy --terraform` again into the same directory with
+`--log-level DEBUG`, after which the extension's functions must be the same functions
+and carry `LOG_LEVEL=DEBUG`), and uninstalled with `--destroy`. Then the runner's two
+API operations, `startExtensionTerraformRun` and `getExtensionTerraformRun`, must each
+be refused with "The extension Terraform runner was removed in 0.7.1", the extension
+must still be uninstalled with nothing of it standing, and the host's state must hold
+none of the runner's resources and still hold its state bucket (`runner-retired`).
+Last, `idp-feature-cli deploy --terraform --terraform-state runner` installs it again
+from a directory of its own: the state object
+`extensions/<stack>-feature-docs-by-status/terraform.tfstate` in the bucket the host
+value names must then hold its resources and the directory no local state of its own
+(`runner-state-deploy`), and `--destroy --terraform-state runner` must leave no state
+object, or an empty one (`runner-state-destroy`). The web UI's API is reached as the
+UI reaches it: the API and the user pool from the UI's `runtime-config.json`, an Admin
+the driver creates in the pool, signed in with SRP. After each install
+`listInstalledFeatures` must list the extension as installed by Terraform, and after
+each uninstall it must not, with none of the extension's functions, repository, HTTP
+API or log groups left. On a failure the driver removes the extension first
+(`extension-teardown`: the CLI's destroy of whichever install still stands) and then
+the host. The build deploys the host into the persistent test VPC (`DeployInVPC=true`
+and the `IDP_TEST_*` ids, `_test_vpc_params`), and a build without those ids is
+refused before the `-iam` pre-stack. The VPC was chosen for the runner's Fargate task,
+which needed the VPC's NAT gateway because the CI account has VPC Block Public Access
+in `block-ingress` mode; with the runner gone the run keeps deploying the VPC
+configuration it has been measured with. Run by hand without the VPC parameters, the
+driver deploys outside a VPC.
 
 ⚠️ **The one-hour limit.** Assuming the TFDeployRole from the build's session is role
 chaining, which AWS caps at one hour. Each denied phase assumes the role again, but
@@ -1070,18 +1074,17 @@ document whose state machine execution does not SUCCEED; an extension phase that
 fails any of the checks above; and any event from
 `cloudformation.amazonaws.com` or `cloudcontrolapi.amazonaws.com` since the run
 started that was made by a denied session (the deploy's, the re-plan's or an
-extension phase's) or by a role whose name starts with `<stack>-`. The runner's
-Fargate task role and execution role and every role an extension install creates
-(`<stack>-feature-docs-by-status-...`) fall under that second rule, and the run
-shows it rather than assuming it: the two runner roles (read from the host's state
-by resource name) and the extension's roles must be named after the deployment, and
-event history must hold, during the runner's install, an event by the task role and
-one by a role the run created, each read back with that role's name. The CloudTrail phase first waits, for at most half an hour, until event
+extension phase's) or by a role whose name starts with `<stack>-`. Every role an
+extension install creates (`<stack>-feature-docs-by-status-...`) falls under that
+second rule, and the run checks the names of the roles the local-state install
+created, read from its state; it does not require event history to return an event
+by one of them. The CloudTrail phase first waits, for at most half an hour, until event
 history holds a refused `ListStacks` and a refused Cloud Control `ListResources` from
 both the deploy-time probe and a closing probe made after everything else, and fails
 if any of the four is missing rather than reading an incomplete window, or a service
 whose events never arrived, as clean. The run covers the deploy, the re-plan, one
-document's processing and the sample extension's lifecycle by both routes; it does
+document's processing and the sample extension's lifecycle with a local state and
+with the runner's state; it does
 not drive the agents, the other features or the extension's own page and API, so a
 call made only when one of those is used is not seen. Refused calls by the deploy session fail the run as allowed ones
 do, and are also counted separately; there is no exception. With the label off,

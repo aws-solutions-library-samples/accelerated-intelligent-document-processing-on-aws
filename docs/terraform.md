@@ -1175,11 +1175,15 @@ Two optional things use CloudFormation's API:
   [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform).
   The deployment's web UI makes no CloudFormation call for an extension either: the
   module publishes `/idp/<stack name>/HostDeploymentTool = terraform`, and the
-  extension pages show the Terraform configuration and commands for your own
-  pipeline instead of a CloudFormation console link, and, with
-  `EnableExtensionTerraformRunner=true`, can apply the module in the account with an
-  ECS Fargate task; see
+  extension pages show the Terraform configuration, the `terraform` commands and the
+  equivalent `idp-feature-cli deploy --terraform` command, which you run yourself,
+  instead of a CloudFormation console link; see
   [Extensions on a Terraform host](./feature-platform.md#extensions-on-a-terraform-host).
+  The extension Terraform runner, an ECS Fargate task that applied the module from the
+  web UI on a deployment with `EnableExtensionTerraformRunner=true`, was removed in
+  0.7.1. Such a deployment keeps the runner's state bucket, and the extensions the
+  runner installed are managed with `idp-feature-cli deploy --terraform
+  --terraform-state runner`.
   Either way an extension that reads exports only is refused, which includes every
   extension of 0.6.18 or earlier. `EnableFeaturePlatform` set to `false` removes the
   platform.
@@ -1209,8 +1213,8 @@ So the module can be deployed where a service control policy denies every
 `cloudformation:` action, with the label off (`--terraform-no-label`, or
 `enable_cfn_stack_label = false`). The feature platform (`EnableFeaturePlatform`,
 which is `false` by default) can be on there too, with each extension installed by
-`idp-feature-cli deploy --terraform` or by the extension Terraform runner
-(`EnableExtensionTerraformRunner=true`):
+`idp-feature-cli deploy --terraform` or by the Terraform configuration the web UI
+generates:
 
 ```hcl
 module "idp" {
@@ -1257,12 +1261,11 @@ was empty, a document was processed, and CloudTrail recorded no CloudFormation o
 Cloud Control call by the deploying role or by any of the deployment's roles. That
 deny covered the deploying role only; a service control policy also covers the
 deployment's own roles, which the CloudTrail check stands in for. With the feature
-platform and the extension Terraform runner on (measured on a 0.7.0 development
-build, December 2026), the sample extension was installed, re-planned (empty),
-updated and uninstalled with `idp-feature-cli deploy --terraform` under the same
-deny, then installed and uninstalled by the runner from the web UI's API, and
-CloudTrail recorded no CloudFormation or Cloud Control call by any of those sessions,
-by the runner's task role, or by the roles the runner's install created.
+platform on (measured on a 0.7.0 development build, December 2026), the sample
+extension was installed, re-planned (empty), updated and uninstalled with
+`idp-feature-cli deploy --terraform` under the same deny, and CloudTrail recorded no
+CloudFormation or Cloud Control call by any of those sessions or by the roles the
+installs created.
 
 ### How this is verified
 
@@ -1277,31 +1280,36 @@ MODULE_URL=<module zip URL>` deploys the module with `idp-cli deploy --terraform
 without that policy and is refused CloudFormation and Cloud Control calls with it.
 It then checks that a plan straight after the apply is empty, that no label stack
 exists, and that a document is processed to completion. The deployment has the feature
-platform and the extension Terraform runner on (`EnableFeaturePlatform=true`,
-`EnableExtensionTerraformRunner=true`), and under the same deny the test installs the
-sample extension with `idp-feature-cli deploy --terraform`, re-plans it (the plan must
-be empty), updates it by deploying it again with a changed `LogLevel`, and uninstalls
-it; then it installs and uninstalls it with the runner, started through the web UI's
-API, and waits for each run to succeed. Last, it fails if CloudTrail recorded any
+platform on and keeps the extension Terraform runner's state location
+(`EnableFeaturePlatform=true`, `EnableExtensionTerraformRunner=true`), and under the
+same deny the test installs the sample extension with `idp-feature-cli deploy
+--terraform` and a local state, re-plans it (the plan must be empty), updates it by
+deploying it again with a changed `LogLevel`, and uninstalls it. It then checks that
+the two runner operations of the web UI's API, `startExtensionTerraformRun` and
+`getExtensionTerraformRun`, are refused with the message that the runner was removed
+in 0.7.1, and that the deployment's state holds none of the runner's resources and
+still holds its state bucket; then it installs and uninstalls the extension with
+`idp-feature-cli deploy --terraform --terraform-state runner`, checking the state
+object in that bucket after each. Last, it fails if CloudTrail recorded any
 CloudFormation or Cloud Control call by any of those sessions or by one of the
-deployment's roles, whether the call was refused or not. The runner's task and
-execution roles, and the roles an extension install creates, are named after the
-deployment, so they fall under that rule, and the test checks their names and that
-CloudTrail returned events of the task role and of a role the run created. Only the
+deployment's roles, whether the call was refused or not. The roles an extension
+install creates are named after the deployment, so they fall under that rule, and
+the test checks the names of the roles the local-state install created. Only the
 probe's own calls are expected, and the check waits until CloudTrail has delivered
 those for both services.
 
 Given the headless module's URL (`idp-terraform-headless-<version>.zip`), the same
 test deploys that module under the same deny, re-plans it, checks that no label
 stack exists, processes the document and reads CloudTrail, then tears it down. It leaves out the
-extension and runner phases, because the headless module has no web UI, Cognito or
+extension phases, because the headless module has no web UI, Cognito or
 feature platform to install an extension through, and the run of `idp-cli` by stack
 name, because the Parameter Store host contract it resolves the deployment through is
 published by the feature platform's stack. Release validation runs it against
 each release's headless module.
 
 What the standard module's run covers is the deploy, the re-plan, the processing of one
-document and the sample extension's lifecycle by both routes, with the functions
+document and the sample extension's lifecycle with a local state and with the
+runner's state, with the functions
 those paths run. It does not exercise every function the deployment has: the agents,
 evaluation and reporting, the other features and the extension's own page are not
 driven, so a call one of them makes only when used is not seen. The update changes a
@@ -2423,7 +2431,7 @@ CloudFormation deployment of the same version, but these things differ:
   installs beside the Terraform deployment either as a CloudFormation stack of its
   own (`idp-feature-cli deploy`) or as a Terraform module with its own root
   configuration and state (`idp-feature-cli deploy --terraform`, the configuration
-  the web UI generates, or the web UI's extension Terraform runner; see
+  the web UI generates; see
   [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform)).
   A CloudFormation deployment's web UI opens the CloudFormation console instead.
   The cost of both is reported: the rollup finds extension functions under

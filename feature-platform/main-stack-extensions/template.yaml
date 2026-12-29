@@ -422,10 +422,12 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
     Description: >-
-      On a Terraform host, create the extension Terraform runner: an ECS Fargate
-      task the web UI starts to install, update or uninstall an extension's
-      published Terraform module in this account. Ignored on a CloudFormation
-      stack. Forwarded from the main stack's EnableExtensionTerraformRunner.
+      Retired in 0.7.1: no extension Terraform runner is created. On a Terraform
+      host that had it set to 'true' it keeps what the runner left (its state
+      bucket, the boundary policy of the roles it created and the two Parameter
+      Store values idp-feature-cli deploy --terraform --terraform-state runner
+      reads), so leave it as it was. Forwarded from the main stack's
+      EnableExtensionTerraformRunner.
 
   ArtifactBucketName:
     Type: String
@@ -439,8 +441,8 @@ Parameters:
     Type: String
     Default: ''
     Description: >-
-      The host's access-log bucket. The extension Terraform runner's state bucket
-      logs its access there, and the stack publishes it as the host value
+      The host's access-log bucket. The extension Terraform state bucket (kept
+      from the retired runner) logs its access there, and the stack publishes it as the host value
       LoggingBucketName for an extension's custom-resource bridge bucket.
 
   ArtifactPrefix:
@@ -511,6 +513,12 @@ Conditions:
   # A Terraform host: its extension pages serve Terraform modules, never a
   # CloudFormation console link. Always false on a CloudFormation stack.
   IsTerraformHost: !Equals [!Ref HostDeploymentTool, terraform]
+  # A Terraform host that had the extension Terraform runner (retired in 0.7.1)
+  # and so keeps its state location. Not widened to every Terraform host: a host
+  # that installed extensions with local state would then be shown the runner's
+  # backend, and an apply there would start an empty state beside resources that
+  # exist. Not narrowed either: a host that had the runner would lose its state
+  # bucket's policy, its boundary policy and its SSM values.
   IsExtensionTerraformRunner: !And
     - !Condition IsTerraformHost
     - !Equals [!Ref EnableExtensionTerraformRunner, 'true']
@@ -1095,7 +1103,6 @@ Resources:
           # On a Terraform host the resolver builds no CloudFormation URL and
           # makes no CloudFormation call (getExtensionTerraformConfiguration).
           HOST_DEPLOYMENT_TOOL: !Ref HostDeploymentTool
-          TERRAFORM_RUNNER_ENABLED: !If [IsExtensionTerraformRunner, 'true', 'false']
       LoggingConfig:
         LogGroup: !Ref GetFeatureLaunchUrlFunctionLogGroup
 
@@ -1390,11 +1397,22 @@ Resources:
   # console. ExtensionTerraformFunction serves the three admin-only fields:
   #   getExtensionTerraformConfiguration - the root configuration and commands
   #     for the customer's own pipeline (always, on a Terraform host);
-  #   startExtensionTerraformRun / getExtensionTerraformRun - the extension
-  #     Terraform runner, an ECS Fargate task that applies the same module in
-  #     this account (IsExtensionTerraformRunner only).
-  # Both read only modules this host's catalog names, checked against their
+  #   startExtensionTerraformRun / getExtensionTerraformRun - refused: the
+  #     extension Terraform runner was removed in 0.7.1. They stay, with their
+  #     authorization, so a caller gets a reason rather than an unknown field.
+  # It reads only modules this host's catalog names, checked against their
   # sha256 (idp_sdk/_core/extension_terraform_host.py). No CodeBuild.
+  #
+  # What the runner left on a host that had it (IsExtensionTerraformRunner)
+  # stays, unchanged: the state bucket and its policy, ExtensionRoleBoundaryPolicy
+  # (the boundary of every role a run created), the two SSM values
+  # `idp-feature-cli deploy --terraform --terraform-state runner` reads, and the
+  # runs table (unused; deleting it is a stateful deletion idp-cli deploy
+  # --terraform refuses). Keep their properties as they are: a change to a
+  # create-only one replaces the resource. The configuration names the state
+  # bucket whenever it exists (STATE_BUCKET below), so a former runner user is
+  # never sent to a fresh local state beside resources that already exist.
+  # scripts/tests/test_extension_runner_retirement.py holds both.
   ###########################################################################
   ExtensionTerraformFunction:
     Type: AWS::Serverless::Function
@@ -1407,14 +1425,16 @@ Resources:
       PackageType: Image
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:extension-terraform>"
       Architectures: [arm64]
-      # Reads a module zip and renders the configuration; RunTask is quick.
+      # Reads a module zip and renders the configuration.
       Timeout: 60
       MemorySize: 512
+      # The host's private subnets: it reads only S3 (the gateway endpoint). It
+      # was on the egress subnets for the retired runner's task, which called IAM.
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+        - SubnetIds: !Ref PrivateSubnetIds
           SecurityGroupIds:
-            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+            - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
@@ -1427,42 +1447,26 @@ Resources:
           HOST_DEPLOYMENT_TOOL: !Ref HostDeploymentTool
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           CATALOG_KEY: !Ref CatalogKey
-          INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           ARTIFACT_BUCKET: !Ref ArtifactBucketName
           ARTIFACT_PREFIX: !Ref ArtifactPrefix
           # The boundary the generated configuration and its command give every
-          # role: the runner's own (its task's PERMISSIONS_BOUNDARY_ARN), so the
-          # configuration, the runner and idp-feature-cli apply the same values.
+          # role. On a host that had the extension Terraform runner it is the one
+          # the runner put on every role it created (the value
+          # /idp/<host>/ExtensionTerraformPermissionsBoundaryArn publishes), so an
+          # apply against the runner's state never plans its removal.
           PERMISSIONS_BOUNDARY_ARN: !If
             - IsExtensionTerraformRunner
             - !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
             - !Ref PermissionsBoundaryArn
-          RUNNER_ENABLED: !If [IsExtensionTerraformRunner, 'true', 'false']
-          RUNS_TABLE: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunsTable, '']
+          # The runner's state bucket whenever the host keeps it, so the
+          # configuration and idp-feature-cli --terraform-state runner manage an
+          # extension the runner installed in the state it was installed with.
           STATE_BUCKET: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformStateBucket, '']
-          # Not gated on the runner: the key is read only together with
-          # STATE_BUCKET, which is empty when the runner is off.
+          # Read only together with STATE_BUCKET.
           STATE_KMS_KEY_ARN: !Ref CustomerManagedEncryptionKeyArn
           # The host value LoggingBucketName: where a module's custom-resource
-          # bridge bucket logs its access, as idp-feature-cli and the runner set it.
+          # bridge bucket logs its access, as idp-feature-cli sets it.
           LOGGING_BUCKET_NAME: !Ref LoggingBucketName
-          RUNNER_CLUSTER: !If [IsExtensionTerraformRunner, !GetAtt ExtensionTerraformRunnerCluster.Arn, '']
-          RUNNER_TASK_DEFINITION: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerTaskDefinition, '']
-          RUNNER_LOG_GROUP: !If [IsExtensionTerraformRunner, !Ref ExtensionTerraformRunnerLogGroup, '']
-          # Where the task runs: the host's subnets with DeployInVPC (the egress
-          # subnets when the host has them, since a run calls IAM, which has no
-          # VPC endpoint in most Regions), else the default VPC with a public IP.
-          RUNNER_SUBNETS: !If
-            - DeployInVPC
-            - !If
-              - UseEgressSubnets
-              - !Join [",", !Ref EgressSubnetIds]
-              - !Join [",", !Ref PrivateSubnetIds]
-            - ''
-          RUNNER_SECURITY_GROUP: !If
-            - DeployInVPC
-            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
-            - ''
           LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup: !Ref ExtensionTerraformFunctionLogGroup
@@ -1513,10 +1517,6 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/extensions/*'
-              # Whether an extension is installed, and by what.
-              - Effect: Allow
-                Action: dynamodb:GetItem
-                Resource: !GetAtt InstalledFeaturesTable.Arn
               - !If
                 - HasCustomerManagedEncryptionKey
                 - Effect: Allow
@@ -1527,70 +1527,11 @@ Resources:
                     - kms:DescribeKey
                   Resource: !Ref CustomerManagedEncryptionKeyArn
                 - !Ref AWS::NoValue
-        - !If
-          - IsExtensionTerraformRunner
-          - PolicyName: ExtensionTerraformRunnerStart
-            PolicyDocument:
-              Version: '2012-10-17'
-              Statement:
-                # The runs and the one-run-per-extension lock.
-                - Effect: Allow
-                  Action:
-                    - dynamodb:GetItem
-                    - dynamodb:PutItem
-                    - dynamodb:UpdateItem
-                    - dynamodb:Query
-                    - dynamodb:DeleteItem
-                  Resource: !GetAtt ExtensionTerraformRunsTable.Arn
-                # Whether the runner's location holds an extension's state (an
-                # update or uninstall needs the runner's own install): the
-                # function reads the state object and counts its resources.
-                - Effect: Allow
-                  Action: s3:GetObject
-                  Resource: !Sub '${ExtensionTerraformStateBucket.Arn}/extensions/*'
-                # Without ListBucket, S3 answers 403 rather than 404 for a state
-                # object that does not exist yet.
-                - Effect: Allow
-                  Action: s3:ListBucket
-                  Resource: !GetAtt ExtensionTerraformStateBucket.Arn
-                  Condition:
-                    StringLike:
-                      s3:prefix: 'extensions/*'
-                # Start the runner's task definition only, on its cluster only.
-                - Effect: Allow
-                  Action: ecs:RunTask
-                  Resource: !Sub 'arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AWS::StackName}-extension-terraform-runner:*'
-                  Condition:
-                    ArnEquals:
-                      ecs:cluster: !GetAtt ExtensionTerraformRunnerCluster.Arn
-                - Effect: Allow
-                  Action: ecs:DescribeTasks
-                  Resource: !Sub 'arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${ExtensionTerraformRunnerCluster}/*'
-                - Effect: Allow
-                  Action: iam:PassRole
-                  Resource:
-                    - !GetAtt ExtensionTerraformRunnerTaskRole.Arn
-                    - !GetAtt ExtensionTerraformRunnerExecutionRole.Arn
-                  Condition:
-                    StringEquals:
-                      iam:PassedToService: !Sub "ecs-tasks.${AWS::URLSuffix}"
-                # The run's log, for the progress view.
-                - Effect: Allow
-                  Action: logs:GetLogEvents
-                  Resource: !Sub '${ExtensionTerraformRunnerLogGroup.Arn}'
-                # The default VPC's subnets, for a host not in a VPC, and the
-                # account's VPC Block Public Access setting and its exclusions,
-                # which decide whether a public-IP task there can reach AWS.
-                # These Describe actions support no resource-level permissions.
-                - Effect: Allow
-                  Action:
-                    - ec2:DescribeVpcs
-                    - ec2:DescribeSubnets
-                    - ec2:DescribeVpcBlockPublicAccessOptions
-                    - ec2:DescribeVpcBlockPublicAccessExclusions
-                  Resource: '*'
-          - !Ref AWS::NoValue
 
+  # The retired runner's run history. Nothing reads or writes it any more; it
+  # stays this release because deleting a table is a stateful deletion that
+  # idp-cli deploy --terraform refuses, which would block the upgrade of every
+  # host that had the runner. A later release removes it.
   ExtensionTerraformRunsTable:
     Type: AWS::DynamoDB::Table
     Condition: IsExtensionTerraformRunner
@@ -1616,10 +1557,12 @@ Resources:
         SSEType: KMS
         KMSMasterKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
-  # The runner's Terraform state, one object per extension
-  # (extensions/<host>-feature-<id>/terraform.tfstate), locked with S3-native
-  # locking (use_lockfile). Retained: deleting the host must not orphan the
-  # extensions it installed by losing their state.
+  # The Terraform state the retired runner kept, one object per extension
+  # (extensions/<host>-feature-<id>/terraform.tfstate, with the
+  # installed-module.zip record beside it), locked with S3-native locking
+  # (use_lockfile). idp-feature-cli deploy --terraform --terraform-state runner
+  # and the generated configuration use it now. Retained: deleting the host
+  # must not orphan the extensions it installed by losing their state.
   ExtensionTerraformStateBucket:
     Type: AWS::S3::Bucket
     Condition: IsExtensionTerraformRunner
@@ -1677,587 +1620,17 @@ Resources:
               Bool:
                 aws:SecureTransport: 'false'
 
-  ExtensionTerraformRunnerCluster:
-    Type: AWS::ECS::Cluster
-    Condition: IsExtensionTerraformRunner
-    Properties:
-      ClusterSettings:
-        - Name: containerInsights
-          Value: disabled
-
-  ExtensionTerraformRunnerLogGroup:
-    Type: AWS::Logs::LogGroup
-    Condition: IsExtensionTerraformRunner
-    Properties:
-      LogGroupName: !Sub '/${AWS::StackName}/ecs/ExtensionTerraformRunner'
-      RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
-
-  # Pulls the runner image and writes its log; nothing else.
-  ExtensionTerraformRunnerExecutionRole:
-    Type: AWS::IAM::Role
-    Condition: IsExtensionTerraformRunner
-    Properties:
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal: { Service: !Sub "ecs-tasks.${AWS::URLSuffix}" }
-            Action: sts:AssumeRole
-            Condition:
-              StringEquals:
-                aws:SourceAccount: !Ref AWS::AccountId
-      Policies:
-        - PolicyName: PullImageWriteLog
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              # GetAuthorizationToken supports no resource-level permissions.
-              - Effect: Allow
-                Action: ecr:GetAuthorizationToken
-                Resource: '*'
-              - Effect: Allow
-                Action:
-                  - ecr:BatchGetImage
-                  - ecr:GetDownloadUrlForLayer
-                  - ecr:BatchCheckLayerAvailability
-                Resource: !Sub
-                  - 'arn:${AWS::Partition}:ecr:${RepositoryRegion}:${RepositoryAccount}:repository/${RepositoryName}'
-                  - RepositoryAccount: !Select [0, !Split ['.', !Ref ImageRepositoryUri]]
-                    RepositoryRegion: !Select [3, !Split ['.', !Ref ImageRepositoryUri]]
-                    RepositoryName: !Select [1, !Split ['/', !Ref ImageRepositoryUri]]
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub '${ExtensionTerraformRunnerLogGroup.Arn}:*'
-
-  # What a run may do in the account: create, update and delete the resources of
-  # this host's extension modules, which every extension names
-  # <MainStackName>-feature-<id>..., and nothing of the host's. Scoped by that
-  # name wherever the service puts the name in the ARN; the exceptions are
-  # stated where they occur. With a permissions boundary every role a run
-  # creates must carry the same boundary, so a run cannot create a role with
-  # more than the boundary allows.
-  ExtensionTerraformRunnerTaskRole:
-    Type: AWS::IAM::Role
-    Condition: IsExtensionTerraformRunner
-    Properties:
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal: { Service: !Sub "ecs-tasks.${AWS::URLSuffix}" }
-            Action: sts:AssumeRole
-            Condition:
-              StringEquals:
-                aws:SourceAccount: !Ref AWS::AccountId
-      ManagedPolicyArns:
-        - !Ref ExtensionTerraformRunnerFunctionsPolicy
-        - !Ref ExtensionTerraformRunnerDataPolicy
-      Policies:
-        - PolicyName: RunnerOwnState
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              # The state, its lock file and the installed module, per extension.
-              - Effect: Allow
-                Action:
-                  - s3:GetObject
-                  - s3:PutObject
-                  - s3:DeleteObject
-                Resource: !Sub '${ExtensionTerraformStateBucket.Arn}/extensions/*'
-              - Effect: Allow
-                Action: s3:ListBucket
-                Resource: !GetAtt ExtensionTerraformStateBucket.Arn
-                Condition:
-                  StringLike:
-                    s3:prefix: 'extensions/*'
-              - Effect: Allow
-                Action:
-                  - dynamodb:GetItem
-                  - dynamodb:UpdateItem
-                  - dynamodb:DeleteItem
-                Resource: !GetAtt ExtensionTerraformRunsTable.Arn
-              # The catalog and the published modules (as the function above).
-              - Effect: Allow
-                Action: s3:GetObject
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:s3:::${ConfigurationBucketName}/${CatalogKey}'
-                  - !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/extensions/*'
-              # The host values the module reads as aws_ssm_parameter data sources.
-              - Effect: Allow
-                Action:
-                  - ssm:GetParameter
-                  - ssm:GetParameters
-                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/idp/${MainStackName}/*'
-              # The host's key: the state bucket, the runs table, and the
-              # extension's own log groups, tables and buckets, which use it.
-              - !If
-                - HasCustomerManagedEncryptionKey
-                - Effect: Allow
-                  Action:
-                    - kms:Encrypt
-                    - kms:Decrypt
-                    - kms:ReEncrypt*
-                    - kms:GenerateDataKey*
-                    - kms:DescribeKey
-                  Resource: !Ref CustomerManagedEncryptionKeyArn
-                - !Ref AWS::NoValue
-              - !If
-                - HasCustomerManagedEncryptionKey
-                - Effect: Allow
-                  Action: kms:CreateGrant
-                  Resource: !Ref CustomerManagedEncryptionKeyArn
-                  Condition:
-                    Bool:
-                      kms:GrantIsForAWSResource: 'true'
-                - !Ref AWS::NoValue
-        - PolicyName: ExtensionRoles
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              # Every resource a run creates carries the tag
-              # idp:extension-runner=<MainStackName> (the provider's default_tags
-              # in the root configuration), and every write below that IAM can
-              # condition on a tag (IAM, Lambda, Step Functions, ECR) needs it: on the request when the resource is
-              # created, on the resource afterwards. With the Deny of anything
-              # CloudFormation made below, a CloudFormation-installed extension or host
-              # is out of reach; an extension installed with idp-feature-cli deploy
-              # --terraform is not (docs/feature-platform.md).
-              - Effect: Allow
-                Action:
-                  - iam:GetRole
-                  - iam:ListRoleTags
-                  - iam:GetRolePolicy
-                  - iam:ListRolePolicies
-                  - iam:ListAttachedRolePolicies
-                  - iam:ListInstanceProfilesForRole
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
-              - Effect: Allow
-                Action:
-                  - iam:UpdateRole
-                  - iam:UpdateRoleDescription
-                  - iam:UpdateAssumeRolePolicy
-                  - iam:DeleteRole
-                  - iam:TagRole
-                  - iam:UntagRole
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
-                Condition:
-                  StringEquals:
-                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
-              - Effect: Allow
-                Action: iam:TagRole
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
-                Condition:
-                  StringEquals:
-                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
-              # What can grant a role permissions: only on a role a run made that
-              # carries the extension role boundary (the host's
-              # PermissionsBoundaryArn, or ExtensionRoleBoundaryPolicy below), so
-              # no role a run creates can hold more than that boundary allows.
-              - Effect: Allow
-                Action: iam:CreateRole
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
-                Condition:
-                  StringEquals:
-                    iam:PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
-                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
-              - Effect: Allow
-                Action:
-                  - iam:PutRolePolicy
-                  - iam:DeleteRolePolicy
-                  - iam:PutRolePermissionsBoundary
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
-                Condition:
-                  StringEquals:
-                    iam:PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
-                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
-              # Attaching: AWS managed service-role policies and the extension's
-              # own managed policies only, to a role with the boundary.
-              - Effect: Allow
-                Action:
-                  - iam:AttachRolePolicy
-                  - iam:DetachRolePolicy
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
-                Condition:
-                  StringEquals:
-                    iam:PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
-                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
-                  ArnLike:
-                    iam:PolicyARN:
-                      - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/*'
-                      - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess'
-                      - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${MainStackName}-feature-*'
-              # Nothing CloudFormation made: a run may not write, tag or pass a
-              # resource that carries CloudFormation's stack tag (an extension or a
-              # host installed with CloudFormation), so a module cannot claim one
-              # by tagging it.
-              - Effect: Deny
-                NotAction:
-                  - iam:Get*
-                  - iam:List*
-                  - lambda:Get*
-                  - lambda:List*
-                  - states:Describe*
-                  - states:List*
-                  - ecr:Describe*
-                  - ecr:Get*
-                  - ecr:List*
-                  - logs:Describe*
-                  - logs:List*
-                  - dynamodb:Describe*
-                  - dynamodb:List*
-                  - sqs:Get*
-                  - sqs:List*
-                  - sns:Get*
-                  - sns:List*
-                  - cloudwatch:Describe*
-                  - cloudwatch:List*
-                  - s3:*
-                  - ssm:GetParameter*
-                  - kms:*
-                  - sts:GetCallerIdentity
-                Resource: '*'
-                Condition:
-                  'Null':
-                    "aws:ResourceTag/aws:cloudformation:stack-id": 'false'
-              - Effect: Deny
-                Action: iam:PassRole
-                Resource: '*'
-                Condition:
-                  'Null':
-                    "iam:ResourceTag/aws:cloudformation:stack-id": 'false'
-              - Effect: Deny
-                Action: iam:DeleteRolePermissionsBoundary
-                Resource: '*'
-              # Changing an extension role's trust cannot hand the runner that
-              # role: the runner may assume no role at all.
-              - Effect: Deny
-                Action:
-                  - sts:AssumeRole
-                  - sts:AssumeRoleWithWebIdentity
-                  - sts:AssumeRoleWithSAML
-                Resource: '*'
-              - Effect: Allow
-                Action:
-                  - iam:GetPolicy
-                  - iam:GetPolicyVersion
-                  - iam:ListPolicyVersions
-                  - iam:ListPolicyTags
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${MainStackName}-feature-*'
-              - Effect: Allow
-                Action:
-                  - iam:CreatePolicy
-                  - iam:TagPolicy
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${MainStackName}-feature-*'
-                Condition:
-                  StringEquals:
-                    "aws:RequestTag/idp:extension-runner": !Ref MainStackName
-              - Effect: Allow
-                Action:
-                  - iam:DeletePolicy
-                  - iam:CreatePolicyVersion
-                  - iam:DeletePolicyVersion
-                  - iam:TagPolicy
-                  - iam:UntagPolicy
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/${MainStackName}-feature-*'
-                Condition:
-                  StringEquals:
-                    "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
-              # Reading an AWS managed policy the extension attaches.
-              - Effect: Allow
-                Action:
-                  - iam:GetPolicy
-                  - iam:GetPolicyVersion
-                Resource: !Sub 'arn:${AWS::Partition}:iam::aws:policy/*'
-              # Handing a role a run made to the services that run its code.
-              - Effect: Allow
-                Action: iam:PassRole
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*'
-                Condition:
-                  StringEquals:
-                    "iam:ResourceTag/idp:extension-runner": !Ref MainStackName
-                    iam:PassedToService:
-                      - !Sub "lambda.${AWS::URLSuffix}"
-                      - !Sub "states.${AWS::URLSuffix}"
-                      - !Sub "apigateway.${AWS::URLSuffix}"
-                      - !Sub "bedrock-agentcore.${AWS::URLSuffix}"
-  # The extension Terraform runner's writes to an extension's resources other
-  # than IAM. Managed policies rather than inline ones: IAM allows 10,240
-  # characters of inline policy per role, and these did not fit beside the role's
-  # own (ExtensionRoles and RunnerOwnState stay inline, with the Denies).
-  ExtensionTerraformRunnerFunctionsPolicy:
-    Type: AWS::IAM::ManagedPolicy
-    Condition: IsExtensionTerraformRunner
-    Properties:
-      Description: Extension Terraform runner - an extension's functions, log groups and repositories.
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          # Functions, their versions, aliases and permissions; Invoke runs the
-          # extension's custom-resource bridge, which registers the extension
-          # with the host through the host's own handler.
-          - Effect: Allow
-            Action:
-              - lambda:CreateFunction
-              - lambda:TagResource
-            Resource:
-              - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
-              - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*'
-            Condition:
-              StringEquals:
-                "aws:RequestTag/idp:extension-runner": !Ref MainStackName
-          # Reads need no tag: Terraform reads a function after deleting it,
-          # when it has none left.
-          - Effect: Allow
-            Action:
-              - lambda:Get*
-              - lambda:List*
-            Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
-          - Effect: Allow
-            Action: 'lambda:*'
-            Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
-            Condition:
-              StringEquals:
-                "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
-          # CreateEventSourceMapping supports no resource ARN, so it is on
-          # '*', narrowed to the extension's functions by lambda:FunctionArn.
-          - Effect: Allow
-            Action: lambda:CreateEventSourceMapping
-            Resource: '*'
-            Condition:
-              ArnLike:
-                lambda:FunctionArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
-          - Effect: Allow
-            Action:
-              - lambda:UpdateEventSourceMapping
-              - lambda:DeleteEventSourceMapping
-              - lambda:GetEventSourceMapping
-            Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*'
-            Condition:
-              ArnLike:
-                lambda:FunctionArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*'
-          - Effect: Allow
-            Action:
-              - logs:CreateLogGroup
-              - logs:DeleteLogGroup
-              - logs:PutRetentionPolicy
-              - logs:DeleteRetentionPolicy
-              - logs:AssociateKmsKey
-              - logs:DisassociateKmsKey
-              - logs:TagResource
-              - logs:UntagResource
-              - logs:TagLogGroup
-              - logs:UntagLogGroup
-              - logs:ListTagsForResource
-              - logs:ListTagsLogGroup
-            Resource:
-              - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${MainStackName}-feature-*'
-              - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${MainStackName}-feature-*:*'
-              - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/vendedlogs/states/${MainStackName}-feature-*'
-              - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/vendedlogs/states/${MainStackName}-feature-*:*'
-          # Describe calls and the Step Functions and API Gateway log
-          # deliveries support no resource-level permissions. PutResourcePolicy
-          # is one of the actions API Gateway documents as needed to turn on an
-          # HTTP API stage's access logging, which every extension FeatureApi has.
-          # Measured on a live install: that logging added no statement to the
-          # account's CloudWatch Logs resource policy, so installs do not grow it.
-          - Effect: Allow
-            Action:
-              - logs:DescribeLogGroups
-              - logs:CreateLogDelivery
-              - logs:GetLogDelivery
-              - logs:UpdateLogDelivery
-              - logs:DeleteLogDelivery
-              - logs:ListLogDeliveries
-              - logs:DescribeResourcePolicies
-              - logs:PutResourcePolicy
-              - ec2:DescribeVpcs
-              - ec2:DescribeSubnets
-              - ec2:DescribeSecurityGroups
-              - ec2:DescribeNetworkInterfaces
-              - states:ListStateMachines
-            Resource: '*'
-          - Effect: Allow
-            Action:
-              - ecr:DescribeRepositories
-              - ecr:GetLifecyclePolicy
-              - ecr:GetRepositoryPolicy
-              - ecr:ListTagsForResource
-              - ecr:ListImages
-            Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*-feature-*'
-          # Repository names are lower-cased by the module, and the host's
-          # name may hold capitals, so the host part cannot be written; the
-          # -feature- infix still keeps the host's own repository out.
-          - Effect: Allow
-            Action:
-              - ecr:DeleteRepository
-              - ecr:PutLifecyclePolicy
-              - ecr:DeleteLifecyclePolicy
-              - ecr:SetRepositoryPolicy
-              - ecr:DeleteRepositoryPolicy
-              - ecr:PutImageScanningConfiguration
-              - ecr:PutImageTagMutability
-              - ecr:TagResource
-              - ecr:UntagResource
-              - ecr:BatchDeleteImage
-            Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*-feature-*'
-            Condition:
-              StringEquals:
-                "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
-          - Effect: Allow
-            Action:
-              - ecr:CreateRepository
-              - ecr:TagResource
-            Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*-feature-*'
-            Condition:
-              StringEquals:
-                "aws:RequestTag/idp:extension-runner": !Ref MainStackName
-
-  ExtensionTerraformRunnerDataPolicy:
-    Type: AWS::IAM::ManagedPolicy
-    Condition: IsExtensionTerraformRunner
-    Properties:
-      Description: Extension Terraform runner - an extension's buckets, tables, queues, topics, alarms, state machines and HTTP APIs.
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          # Buckets: the module's custom-resource bridge bucket is named from
-          # the first 20 characters of the extension's name, lower-cased,
-          # then -cfnbridge-, and an extension's own buckets are lower-cased
-          # too, so neither can be scoped to the host's name.
-          - Effect: Allow
-            Action:
-              - s3:CreateBucket
-              - s3:DeleteBucket
-              - s3:ListBucket
-              - s3:ListBucketVersions
-              - s3:GetBucket*
-              - s3:PutBucket*
-              - s3:DeleteBucketPolicy
-              - s3:GetEncryptionConfiguration
-              - s3:PutEncryptionConfiguration
-              - s3:GetLifecycleConfiguration
-              - s3:PutLifecycleConfiguration
-              - s3:GetAccelerateConfiguration
-              - s3:GetReplicationConfiguration
-              - s3:GetAnalyticsConfiguration
-              - s3:GetIntelligentTieringConfiguration
-              - s3:GetInventoryConfiguration
-              - s3:GetMetricsConfiguration
-            Resource:
-              - !Sub 'arn:${AWS::Partition}:s3:::*-cfnbridge-*'
-              - !Sub 'arn:${AWS::Partition}:s3:::*-feature-*'
-          # Emptying a bridge bucket before deleting it (force_destroy). A
-          # bridge bucket is named <first 20 characters>-cfnbridge-<suffix>.
-          - Effect: Allow
-            Action:
-              - s3:DeleteObject
-              - s3:DeleteObjectVersion
-            Resource: !Sub 'arn:${AWS::Partition}:s3:::*-cfnbridge-*/*'
-          - Effect: Allow
-            Action:
-              - dynamodb:CreateTable
-              - dynamodb:DeleteTable
-              - dynamodb:DescribeTable
-              - dynamodb:UpdateTable
-              - dynamodb:DescribeContinuousBackups
-              - dynamodb:UpdateContinuousBackups
-              - dynamodb:DescribeTimeToLive
-              - dynamodb:UpdateTimeToLive
-              - dynamodb:TagResource
-              - dynamodb:UntagResource
-              - dynamodb:ListTagsOfResource
-            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MainStackName}-feature-*'
-          - Effect: Allow
-            Action:
-              - sqs:CreateQueue
-              - sqs:DeleteQueue
-              - sqs:GetQueueAttributes
-              - sqs:SetQueueAttributes
-              - sqs:GetQueueUrl
-              - sqs:TagQueue
-              - sqs:UntagQueue
-              - sqs:ListQueueTags
-            Resource: !Sub 'arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${MainStackName}-feature-*'
-          - Effect: Allow
-            Action:
-              - sns:CreateTopic
-              - sns:DeleteTopic
-              - sns:GetTopicAttributes
-              - sns:SetTopicAttributes
-              - sns:Subscribe
-              - sns:Unsubscribe
-              - sns:GetSubscriptionAttributes
-              - sns:SetSubscriptionAttributes
-              - sns:TagResource
-              - sns:UntagResource
-              - sns:ListTagsForResource
-            Resource: !Sub 'arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${MainStackName}-feature-*'
-          - Effect: Allow
-            Action:
-              - cloudwatch:PutMetricAlarm
-              - cloudwatch:DeleteAlarms
-              - cloudwatch:DescribeAlarms
-              - cloudwatch:TagResource
-              - cloudwatch:UntagResource
-              - cloudwatch:ListTagsForResource
-            Resource: !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${MainStackName}-feature-*'
-          - Effect: Allow
-            Action:
-              - states:DescribeStateMachine
-              - states:ListStateMachineVersions
-              - states:ListTagsForResource
-            Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-feature-*'
-          # An extension's state machine is named <MainStackName>-feature-...,
-          # which the host's own are not.
-          - Effect: Allow
-            Action:
-              - states:CreateStateMachine
-              - states:TagResource
-            Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-feature-*'
-            Condition:
-              StringEquals:
-                "aws:RequestTag/idp:extension-runner": !Ref MainStackName
-          - Effect: Allow
-            Action:
-              - states:DeleteStateMachine
-              - states:UpdateStateMachine
-              - states:ListStateMachineVersions
-              - states:TagResource
-              - states:UntagResource
-              - states:ListTagsForResource
-            Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-feature-*'
-            Condition:
-              StringEquals:
-                "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
-          # HTTP APIs carry their id, not their name, in the ARN. The host has
-          # none (its API is a REST API, /restapis, which this does not reach).
-          - Effect: Allow
-            Action:
-              - apigateway:GET
-              - apigateway:POST
-              - apigateway:PUT
-              - apigateway:PATCH
-              - apigateway:DELETE
-              - apigateway:TagResource
-              - apigateway:UntagResource
-            Resource:
-              - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
-              - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
-              - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*'
-
-  # The boundary every role a run creates carries when the host has no
-  # PermissionsBoundaryArn of its own (with one, that boundary is used). It
-  # allows the services extension functions call and no IAM write, passes only
-  # extension roles, and grants keys only to AWS services. It still allows data
-  # access to the host's buckets, tables, queues and topics, which extensions
-  # read and write, but no change to their policies, encryption, lifecycle or
-  # existence (NoHostResourceControl). Not named <MainStackName>-feature-*, so a
-  # run cannot change it.
+  # The boundary every role a run of the retired runner created carries when
+  # the host has no PermissionsBoundaryArn of its own (with one, that boundary
+  # is used), and that --terraform-state runner and the generated configuration
+  # keep on them. It allows the services extension functions call and no IAM
+  # write, passes only extension roles, and grants keys only to AWS services. It
+  # still allows data access to the host's buckets, tables, queues and topics,
+  # which extensions read and write, but no change to their policies,
+  # encryption, lifecycle or existence (NoHostResourceControl). Not named
+  # <MainStackName>-feature-*, so an extension cannot change it. Its
+  # Description is create-only: leave it as it is, or the policy is replaced
+  # under the roles that use it.
   ExtensionRoleBoundaryPolicy:
     Type: AWS::IAM::ManagedPolicy
     Condition: IsExtensionTerraformRunnerWithoutBoundary
@@ -2412,67 +1785,6 @@ Resources:
               StringEquals:
                 "aws:ResourceTag/idp:extension-runner": !Ref MainStackName
 
-  ExtensionTerraformRunnerTaskDefinition:
-    Type: AWS::ECS::TaskDefinition
-    Condition: IsExtensionTerraformRunner
-    Metadata:
-      IdpImage:
-        source: feature-platform/main-stack-extensions/terraform_runner
-        recipe: python-terraform
-    Properties:
-      Family: !Sub '${AWS::StackName}-extension-terraform-runner'
-      RequiresCompatibilities: [FARGATE]
-      NetworkMode: awsvpc
-      # The aws provider's plan of an extension module needs about 1.5 GB.
-      Cpu: '1024'
-      Memory: '4096'
-      RuntimePlatform:
-        CpuArchitecture: ARM64
-        OperatingSystemFamily: LINUX
-      EphemeralStorage:
-        SizeInGiB: 30
-      ExecutionRoleArn: !GetAtt ExtensionTerraformRunnerExecutionRole.Arn
-      TaskRoleArn: !GetAtt ExtensionTerraformRunnerTaskRole.Arn
-      ContainerDefinitions:
-        - Name: runner
-          Essential: true
-          Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:extension-terraform-runner>"
-          StopTimeout: 120
-          Environment:
-            - Name: MAIN_STACK_NAME
-              Value: !Ref MainStackName
-            - Name: CONFIGURATION_BUCKET
-              Value: !Ref ConfigurationBucketName
-            - Name: CATALOG_KEY
-              Value: !Ref CatalogKey
-            - Name: ARTIFACT_BUCKET
-              Value: !Ref ArtifactBucketName
-            - Name: ARTIFACT_PREFIX
-              Value: !Ref ArtifactPrefix
-            - Name: STATE_BUCKET
-              Value: !Ref ExtensionTerraformStateBucket
-            - Name: STATE_KMS_KEY_ARN
-              Value: !Ref CustomerManagedEncryptionKeyArn
-            - Name: RUNS_TABLE
-              Value: !Ref ExtensionTerraformRunsTable
-            # The host value LoggingBucketName, for a module's bridge bucket.
-            - Name: LOGGING_BUCKET_NAME
-              Value: !Ref LoggingBucketName
-            # Every role the module creates carries it (the task role's policy
-            # refuses a role without it).
-            - Name: PERMISSIONS_BOUNDARY_ARN
-              Value: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref ExtensionRoleBoundaryPolicy]
-            - Name: AWS_REGION
-              Value: !Ref AWS::Region
-            - Name: AWS_DEFAULT_REGION
-              Value: !Ref AWS::Region
-          LogConfiguration:
-            LogDriver: awslogs
-            Options:
-              awslogs-group: !Ref ExtensionTerraformRunnerLogGroup
-              awslogs-region: !Ref AWS::Region
-              awslogs-stream-prefix: run
-
   ###########################################################################
   # Host values for extensions (idp_feature_sdk.host_values). One String
   # parameter per value at /idp/<MainStackName>/<Name>, the same names as the
@@ -2595,12 +1907,12 @@ Resources:
       Description: Host value LoggingBucketName for extensions (same value as the export).
       Value: !Ref LoggingBucketName
 
-  # Where the extension Terraform runner keeps each extension's state
+  # Where the retired extension Terraform runner kept each extension's state
   # (idp_feature_sdk.host_values.RUNNER_STATE_BUCKET_NAME), so `idp-feature-cli
-  # deploy --terraform --terraform-state runner` keeps an extension's state where
-  # the runner does, and either can manage what the other installed. A contract
-  # value, like HostDeploymentTool: it has no export, and only a Terraform host
-  # with the runner on publishes it.
+  # deploy --terraform --terraform-state runner` manages an extension the runner
+  # installed in the state it was installed with. A contract value, like
+  # HostDeploymentTool: it has no export, and only a Terraform host that had the
+  # runner publishes it.
   ExtensionTerraformStateBucketNameParameter:
     Type: AWS::SSM::Parameter
     Condition: IsExtensionTerraformRunner
@@ -2610,11 +1922,11 @@ Resources:
       Description: The bucket the extension Terraform runner keeps extension state in.
       Value: !Ref ExtensionTerraformStateBucket
 
-  # The permissions boundary the runner puts on every role an extension creates
-  # (idp_feature_sdk.host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME): the same value
-  # as the runner task's PERMISSIONS_BOUNDARY_ARN. `--terraform-state runner`
-  # applies it too, so a deploy sharing the runner's state never plans its
-  # removal from the roles the runner made. Published only with the runner on.
+  # The permissions boundary the retired runner put on every role an extension
+  # created (idp_feature_sdk.host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME).
+  # `--terraform-state runner` applies it too, so a deploy sharing the runner's
+  # state never plans its removal from the roles the runner made. Published only
+  # by a Terraform host that had the runner.
   ExtensionTerraformPermissionsBoundaryArnParameter:
     Type: AWS::SSM::Parameter
     Condition: IsExtensionTerraformRunner

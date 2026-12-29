@@ -746,8 +746,8 @@ class PublishOperation:
                     else:
                         terraform_info = info
                 # Each bundled extension's module, beside its template, so a
-                # Terraform host can install it (the web UI and the extension
-                # Terraform runner read <prefix>/extensions/<id>/terraform/).
+                # Terraform host can install it (the web UI's configuration
+                # reads <prefix>/extensions/<id>/terraform/).
                 try:
                     self.publish_bundled_extension_modules(
                         source_dir=source_dir,

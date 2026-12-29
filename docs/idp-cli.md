@@ -1151,7 +1151,7 @@ ended. That is more than the buckets. The retained resources encrypted with it a
 | `ConfigurationBucket`, `TestSetBucket`, `WebUIBucket` | `template.yaml` | `Retain` | yes |
 | The other data buckets: `InputBucket`, `OutputBucket`, `WorkingBucket`, `DiscoveryBucket`, `ReportingBucket`, `EvaluationBaselineBucket`, `MCPContentBucket`, `FinetuningDataBucket` (see [S3 Bucket Behavior](#delete)) | `template.yaml` | `RetainExceptOnCreate` | yes |
 | `InstalledFeaturesTable` (DynamoDB) | the `FeaturePlatformStack` nested stack (`feature-platform/main-stack-extensions/template.yaml`) | `Retain` | yes |
-| `ExtensionTerraformStateBucket`, when the extension Terraform runner is enabled | the `FeaturePlatformStack` nested stack | `Retain` | yes |
+| `ExtensionTerraformStateBucket`, on a Terraform deployment with `EnableExtensionTerraformRunner=true` (the state of the extensions the runner, removed in 0.7.1, installed) | the `FeaturePlatformStack` nested stack | `Retain` | yes |
 | `WorkflowsTable`, `CasesTable`, `PoliciesTable` (DynamoDB), when the workflows stack is enabled | the `WORKFLOWSSTACK` nested stack (`nested/workflows/template.yaml`) | `RetainExceptOnCreate` | yes |
 | An installed PII anonymizer's `RestrictedBucket` | the extension's own stack, which encrypts it with the host's key | `Retain`, when the extension's stack is deleted | no; it belongs to the extension's stack |
 

@@ -51,8 +51,9 @@ set up. That is why this page has no sign-up form.
    pre-filled with the extension's template and the parameters it needs from your IDP
    stack: review them and choose **Create stack**. **From a terminal** gives the
    `idp-feature-cli deploy` command that does the same, with every value filled in. On a stack deployed with Terraform the dialog offers
-   the Terraform configuration and its command instead, and a run in the account
-   when the stack has the extension Terraform runner. The extension registers itself
+   the Terraform configuration, the `terraform` commands and the equivalent
+   `idp-feature-cli deploy --terraform` command instead, which you run yourself. The
+   extension registers itself
    back to your IDP console when it finishes, typically in 2–3 minutes. See
    [Installing, updating and uninstalling from the Extensions page](./feature-platform.md#installing-updating-and-uninstalling-from-the-extensions-page).
 

@@ -587,23 +587,6 @@ ACCEPTED_MISMATCHES: Dict[CallSite, str] = {
         "terraform."
     ),
     (
-        "components/feature-page/ExtensionTerraformModal.tsx::ExtensionTerraformModal",
-        "getExtensionTerraformRun",
-        ("Author", "Reviewer", "Viewer"),
-    ): (
-        "Read only inside the dialog, which FeaturePage mounts only after an Admin "
-        "action (install, update or Uninstall, each gated on isAdmin from the groups "
-        "prop)."
-    ),
-    (
-        "components/feature-page/ExtensionTerraformModal.tsx::ExtensionTerraformModal",
-        "startExtensionTerraformRun",
-        ("Author", "Reviewer", "Viewer"),
-    ): (
-        "Sent only from the dialog's confirmation, and FeaturePage mounts the dialog "
-        "only after an Admin action (isAdmin from the groups prop)."
-    ),
-    (
         "components/genaiidp-layout/GenAIIDPLayout.tsx::GenAIIDPLayout",
         "abortWorkflow",
         ("Reviewer", "Viewer"),
