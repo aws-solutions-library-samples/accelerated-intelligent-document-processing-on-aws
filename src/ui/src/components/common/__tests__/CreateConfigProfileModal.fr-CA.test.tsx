@@ -133,14 +133,14 @@ describe('CreateConfigProfileModal under fr-CA', () => {
     await screen.findByText('Configuration validation failed');
   });
 
-  it('stores the copy description in the language of the person creating the profile', async () => {
+  it('stores the copy description in English whatever the UI language', async () => {
     saveAsNewVersion.mockResolvedValueOnce({ success: true });
     const onCreated = vi.fn();
     renderWithIntl(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={onCreated} />, FR_CA);
     await screen.findByText(/⟦Create New Configuration Profile⟧/);
     await create('lending-copy');
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
-    expect(saveAsNewVersion.mock.calls[0][2]).toBe('⟦Copied from ⟧lending');
+    expect(saveAsNewVersion.mock.calls[0][2]).toBe('Copied from lending');
   });
 
   it('words a thrown error with a server code in French, and as sent in English after a switch', async () => {

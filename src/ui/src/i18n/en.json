@@ -9129,7 +9129,7 @@
   },
   "configuration.createProfile.copiedFrom": {
     "defaultMessage": "Copied from {name}",
-    "description": "The description a new configuration profile gets when none is typed in the Create New Configuration Profile dialog. It is stored with the profile and shown later as stored (in the profiles lists), in the language it was written in. {name} is the source profile name, as stored."
+    "description": "The description a new configuration profile gets when none is typed in the Create New Configuration Profile dialog. It is stored with the profile in English, whatever the UI language, and shown later as stored (in the profiles lists). {name} is the source profile name, as stored."
   },
   "configuration.createProfile.create": {
     "defaultMessage": "Create profile",
@@ -11869,7 +11869,7 @@
   },
   "discovery.job.revisionDescription": {
     "defaultMessage": "Discovery suggestion: several records per section on ''{className}''",
-    "description": "The description of the configuration revision that 'Enable several records per section' saves. It is stored with the revision and shown later as stored, in the language it was written in. {className} is a document class name, as stored, between quotation marks."
+    "description": "The description of the configuration revision that 'Enable several records per section' saves. It is stored with the revision in English, whatever the UI language, and shown later as stored. {className} is a document class name, as stored, between quotation marks."
   },
   "discovery.job.sourceDocuments": {
     "defaultMessage": "{count, plural, one {# document} other {# documents}}",
@@ -28029,7 +28029,7 @@
   },
   "schemaBuilder.constraints.examples.defaultName": {
     "defaultMessage": "Example {number}",
-    "description": "Name of a few-shot example in the schema builder: the default name given to a new example, which is stored in the configuration and shown later as stored, and the heading of an example that has no name. {number} is its position in the list, starting at 1."
+    "description": "Heading of a few-shot example that has no name, in the schema builder. A new example is stored with this name in English, whatever the UI language, as page types keep their English default. {number} is its position in the list, starting at 1."
   },
   "schemaBuilder.constraints.examples.extractionService": {
     "defaultMessage": "Extraction Service",
@@ -33553,7 +33553,7 @@
   },
   "testStudio.runner.context.default": {
     "defaultMessage": "Test set: {testSetName} using version ({versionName}) with {files, plural, one {# file} other {# files}}",
-    "description": "Text the Run Test Set form puts in its Context field once a test set and a configuration profile are chosen; the user may edit it, and it is saved with the run. {testSetName} is the test set name, followed by its file pattern in parentheses when it has one; {versionName} is the name of the configuration profile, which the English still calls a version; {files} is how many documents the run processes."
+    "description": "Text the Run Test Set form puts in its Context field once a test set and a configuration profile are chosen; the user may edit it. Left as it is, it is saved with the run in English, so this translation is only what the field shows. {testSetName} is the test set name, followed by its file pattern in parentheses when it has one; {versionName} is the name of the configuration profile, which the English still calls a version; {files} is how many documents the run processes."
   },
   "testStudio.runner.context.description": {
     "defaultMessage": "Optional context information for this test run",

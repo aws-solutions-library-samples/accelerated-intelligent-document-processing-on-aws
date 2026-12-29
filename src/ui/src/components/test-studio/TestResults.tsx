@@ -2049,7 +2049,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       error.message.includes('not complete') ||
       error.message.includes('QUEUED') ||
       error.message.includes('RUNNING');
-    // The text develop showed, worded as the draft-labeling start error is; an error the UI raised
+    // The server's text, worded as the draft-labeling start error is; an error the UI raised
     // itself is worded as raised.
     const shownError = !error.message
       ? intl.formatMessage(messages.unknownError)
