@@ -47,8 +47,16 @@ account's credentials can expire during a long run; start with a fresh session.
 
 ## Procedure
 
-1. **Dry run.** `make release DRY_RUN=1`. Report any `STOPPED:` line and stop there.
-2. **Credentials.** Each `!` command and each Bash tool call starts a new shell, so
+1. **GovCloud test of the release candidate.** Confirm that the release candidate's
+   commit (the `develop` head with the final `VERSION`) has passed the GovCloud test:
+   the "GovCloud integration tests (PASS)" post in the CI/CD Slack channel, or, while
+   `govcloud_deploy` cannot complete on its runner, a passing
+   `make transform-deploy-test-govcloud REGION=us-gov-west-1`. If neither exists, stop
+   and ask; `make release` tags, so this cannot wait until after it. See
+   `docs/release-runbook.md`, Step 5. After the `main` push, CI asks for a test of the
+   release itself as well; report that the request went out.
+2. **Dry run.** `make release DRY_RUN=1`. Report any `STOPPED:` line and stop there.
+3. **Credentials.** Each `!` command and each Bash tool call starts a new shell, so
    exported credentials do not carry over. Recommend the user runs the release in their
    own terminal: paste the credentials, then `make release CONFIRM=<x.y.z>`. To run it
    from the session instead, ask them to write the export lines to
@@ -57,15 +65,15 @@ account's credentials can expire during a long run; start with a fresh session.
    background, and delete the file afterwards. Never ask for credentials in the chat,
    and never write the account id into a tracked file: the repository is public and
    `scripts/check_account_ids.py` refuses it.
-3. **Check the account** the preflight prints before the confirmation is given, and stop
+4. **Check the account** the preflight prints before the confirmation is given, and stop
    if it is not the publishing account.
-4. **Report.** Give the release URL (`gh release view v<x.y.z> --json url`), the
+5. **Report.** Give the release URL (`gh release view v<x.y.z> --json url`), the
    per-Region durations and verification results, the docs deploy result, and the new
    `develop` version and commit. Check that the *Solution profile release asset* workflow
    succeeded (`gh run list --workflow solution-profile-release.yml --limit 1`) and that
    the release carries its tarball and `.sha256`. New docs pages return 404 until the
    GitHub Pages build that `docs-deploy` starts has finished, a few minutes later.
-5. **Hand over** the live validation battery, which this skill does not run:
+6. **Hand over** the live validation battery, which this skill does not run:
    [release-validation](../release-validation/SKILL.md).
 
 ## When a phase stops

@@ -1423,7 +1423,9 @@ variable it would post to, and posts nothing.
 4. In GitLab, **Settings → CI/CD → Variables**, add `GOVCLOUD_REQUEST_WEBHOOK_URL`
    with that URL, **Visibility** Masked and **Protect variable** set. A protected
    variable reaches only pipelines on protected branches and tags, so a merge request
-   pipeline from an unprotected branch does not see it and uses the fallback below.
+   pipeline from an unprotected branch does not see it and uses the fallback below,
+   which it can see only while `SLACK_WEBHOOK_URL` itself is not protected; with
+   both protected, such a pipeline posts nothing.
 5. Create a project label named `govcloud-test`, for asking on a merge request that
    does not change `VERSION`.
 
@@ -1440,7 +1442,7 @@ nothing scans for a webhook URL.)
 The merge request's title, the branch name and `VERSION` are text a merge request's
 author controls, so the script reduces each to plain words before it posts: it
 removes the characters Slack reads as links and mentions (`<`, `>`, `&`, `@`, `|`)
-and control characters, and truncates the title.
+and control, zero-width and bidirectional characters, and truncates the title.
 
 ### Why fast_checks is eight jobs
 

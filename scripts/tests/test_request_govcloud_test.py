@@ -230,7 +230,7 @@ def test_author_controlled_text_cannot_mention_or_link(tmp_path):
         **BASE_ENV,
         "CI_MERGE_REQUEST_TITLE": "Fix <!channel> and <https://evil.example|docs> @here &amp; "
         + "x" * 300,
-        "CI_COMMIT_REF_NAME": "feature/a@b<c>",
+        "CI_COMMIT_REF_NAME": "feature/a@b<c>\u202e\u200b",
         "REQUEST_GOVCLOUD_TEST": "true",
     }
     _, (payload,), _ = _run(tmp_path, env, "<@U123>")

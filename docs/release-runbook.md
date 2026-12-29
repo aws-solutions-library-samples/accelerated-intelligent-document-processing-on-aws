@@ -148,6 +148,13 @@ Run the offline checks on the release commit before publishing: `make lint`,
 `make srt-setup` followed by `make srt-scan`. Run the scan before you build, because
 publishing adds build output to the tree.
 
+Wait, too, for a passing GovCloud test of the release candidate's commit. It is a
+manual test that only people on the GovCloud access list can start, so CI asks them
+for it in Slack once `VERSION` is stamped and pushed;
+[the GovCloud test](#first-a-passing-govcloud-test-of-the-release-candidate) under
+Step 5 describes the request and what counts as a pass. `make release` runs Steps 3
+to 7 in one command, tag included, so this has to pass before you start it.
+
 The fuller validation programme, including the tiers that deploy the published
 template, is described in [Release Validation](./release-validation/README.md) and
 `.claude/skills/release-validation/SKILL.md`. Most of its tiers test the published artifact,
@@ -378,7 +385,9 @@ instead.
 Before tagging, wait for a passing GovCloud test of the release candidate's commit:
 the **GovCloud integration tests (PASS)** post once the pipeline job can run, and
 the hand-run test above until then. A FAIL is a reason to stop and fix before
-tagging. The request and the Slack setup it needs are described in
+tagging. With `make release` that means before running it, since it tags as well
+(see [1.2](#12-validation-before-you-publish)). The request and the Slack setup it
+needs are described in
 [CI/CD Automated Test Coverage](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).
 
 #### Then: tag and push
