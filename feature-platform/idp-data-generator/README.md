@@ -53,8 +53,18 @@ The AgentCore runtime installs `seed-data` **0.0.7**, pinned exactly in
 re-read this section against the new release's source before moving the pin.
 The inventory below was taken by reading the 0.0.7 wheel, not by running it.
 The `Dockerfile` also pins `xhtml2pdf==0.2.28` and installs SEED's `augment`
-extra, which the optional scan/fax effects need. `strands-agents-tools` is not
-pinned here (SEED requires `>=0.8`; 0.9.0 was read).
+extra, which the optional scan/fax effects need. It pins
+`strands-agents-tools==0.8.12` and `strands-agents==1.71.0` as well. SEED 0.0.7's
+document generator imports `file_write`, `editor` and `shell` from
+`strands-agents-tools` when the module loads, and `strands-agents-tools` 0.9.0 made
+all three raise `ImportError`, so an image with 0.9.0 fails every generation job
+before it writes a document. 0.8.12 is the newest release that still has them, and
+it satisfies SEED's `>=0.8`; the three tools log a deprecation warning when called.
+`strands-agents` is pinned to the release that pair was checked with in a built
+image. Move both pins only with the `seed-data` pin, to a SEED release that no
+longer imports those tools. The three modules in 0.8.12 differ from 0.9.0's only by
+that import guard and the wording of the deprecation message, so the inventory
+below holds for 0.8.12.
 
 `idp_common.synthesis.engine` calls only `Generator(...).generate_batch`, and it
 names the PDF backend explicitly (`SEED_RENDERER = "xhtml2pdf"`). These are the

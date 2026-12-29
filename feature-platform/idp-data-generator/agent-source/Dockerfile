@@ -55,7 +55,17 @@ WORKDIR /app
 # synthesis adapter renders through its ResourceAccessPolicy, which 0.2.17 (the
 # lowest version SEED accepts) does not have; without it the adapter falls back
 # to SEED's renderer.
-RUN pip install "seed-data[augment]==0.0.7" "xhtml2pdf==0.2.28"
+#
+# strands-agents-tools is pinned because SEED's document generator imports its
+# file_write, editor and shell tools at module load, and strands-agents-tools
+# 0.9.0 made all three raise ImportError, so with it no job generates anything.
+# 0.8.12 is the last release that still has them (they log a deprecation warning
+# when called). strands-agents is pinned with it, to the release this pair was
+# checked with in a built image, so a later strands-agents cannot change how these
+# deprecated module tools load. Move these pins only together with seed-data, to
+# a SEED release that no longer imports those tools.
+RUN pip install "seed-data[augment]==0.0.7" "xhtml2pdf==0.2.28" \
+        "strands-agents-tools==0.8.12" "strands-agents==1.71.0"
 
 # Extra runtime deps not in seed-data (AgentCore HTTP server + SigV4 helpers)
 # plus idp_common[synthesis] for the synthesis adapter glue.
