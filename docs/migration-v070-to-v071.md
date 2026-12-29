@@ -1,6 +1,6 @@
 ---
 title: "v0.7.0 → v0.7.1 Migration"
-description: "The tightened access controls and what each role can no longer do, Terraform state in S3, short sections read by one agent, discovery uploads, reporting tables, saved prices, idp-cli permissions, and host contract revisions 2 to 7"
+description: "The tightened access controls and what each role can no longer do, the extension Terraform runner's removal, Terraform state in S3, short sections read by one agent, discovery uploads, reporting tables, saved prices, idp-cli permissions, and host contract revisions 2 to 7"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -40,6 +40,7 @@ Check each of these that applies to you:
 | use few-shot examples with images, document name or page-content patterns, or `$ref` in class schemas | [Configuration checks on save](#configuration-checks-on-save) |
 | run `idp-cli delete`, `remove-deleted-stack-resources`, `process --test-set` or the blueprint commands with a narrowly scoped identity | [idp-cli and SDK](#idp-cli-and-sdk) |
 | deploy with `idp-cli deploy --terraform` or a Terraform root configuration of your own | [Terraform](#terraform) |
+| deployed with Terraform and `EnableExtensionTerraformRunner=true` | [The extension Terraform runner is removed](#the-extension-terraform-runner-is-removed) |
 | have extensions installed, or build or install your own extensions | [Extensions](#extensions) and [Host contract revisions 2 to 7](#host-contract-revisions-2-to-7) |
 | use the PII Anonymizer's Tokenize and restore mode with the LLM method | [PII Anonymizer](#pii-anonymizer) |
 
@@ -583,6 +584,54 @@ relied on the exit status of `remove-deleted-stack-resources`.
   role while the Region's setting still names it. See
   [Monitoring](./monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role).
 
+## The extension Terraform runner is removed
+
+**Who:** deployments made with Terraform whose `EnableExtensionTerraformRunner` was
+`true`, where an Admin installed, updated or uninstalled extensions with **Run in this
+account** on the extension's page.
+
+**What changes:** v0.7.1 no longer bundles a Terraform binary, and the extension
+Terraform runner is removed: the update deletes its ECS cluster, task definition,
+roles, managed policies and log group, and the extension page no longer offers **Run in
+this account**. `startExtensionTerraformRun` and `getExtensionTerraformRun` remain,
+Admin only, and refuse every call with "The extension Terraform runner was removed in
+0.7.1; run the commands shown on the extension's page." What the runner left is kept,
+unchanged: its state bucket (versioned and retained) with each extension's state at
+`extensions/<host>-feature-<id>/terraform.tfstate` and the `installed-module.zip` record
+beside it, the permissions boundary policy on every role a run created, and the
+Parameter Store values `/idp/<host>/ExtensionTerraformStateBucketName` and
+`/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`. The runner's runs table is kept
+too, unused, and a later release removes it. The parameter stays for this release so
+that parameter files keep working, and now only keeps those resources.
+
+**What to do:**
+
+1. Before you update, let every run in progress finish. A run's task stopped by the
+   update can leave its lock file, `extensions/<host>-feature-<id>/terraform.tfstate.tflock`,
+   in the state bucket.
+2. Leave `EnableExtensionTerraformRunner` as it was. Setting it to `false` removes the
+   bucket policy, the boundary policy and the Parameter Store values that the state and
+   the roles the runner created depend on.
+3. After the update, install, update and uninstall extensions with the commands the
+   extension's page shows. On this host the page's configuration keeps its state in the
+   runner's bucket, tags every resource `idp:extension-runner=<host>` as the runner did,
+   and gives the command with `--terraform-state runner`. For an extension the runner
+   installed, prefer that `idp-feature-cli deploy --terraform --terraform-state runner`
+   command: it also keeps the `installed-module.zip` record that its next update and
+   its uninstall read.
+4. Give whoever runs those commands read and write access to the extension's state
+   object, its `.tflock` lock file and `installed-module.zip` in the state bucket,
+   `kms:Decrypt` and `kms:GenerateDataKey` on the stack's `CustomerManagedEncryptionKeyArn`
+   when it has one, and `ssm:GetParameter` on the two Parameter Store values for the
+   command line. The commands need Terraform or OpenTofu 1.10 or later, for S3-native
+   locking.
+5. If a command reports that the state is locked and no other apply is running, release
+   it with `terraform force-unlock <lock id>` from the directory configured with that
+   backend, or delete the `.tflock` object.
+
+See [Extensions on a Terraform host](./feature-platform.md#extensions-on-a-terraform-host)
+and [One state per extension](./feature-platform.md#one-state-per-extension).
+
 ## Extensions
 
 - **`idp-cli deploy --wait` and `idp-cli upgrade reapply-extensions` switch
@@ -595,11 +644,11 @@ relied on the exit status of `remove-deleted-stack-resources`.
 - **Extension backend APIs write an access log** to `/<stack name>/apigateway/FeatureApi`.
   Whoever installs an extension with a backend API needs the CloudWatch Logs delivery
   actions API Gateway requires for that logging; the example CloudFormation service role
-  already holds `logs:*`, and the host's extension Terraform runner gains
-  `logs:PutResourcePolicy`.
-- **On a Terraform host, one state per extension.** `idp-feature-cli deploy --terraform
-  --terraform-state runner` keeps an extension's state where the web UI's runner keeps
-  it, so either can manage what the other installed. See
+  already holds `logs:*`.
+- **On a Terraform host, one state per extension.** On a host that used the extension
+  Terraform runner, the extension page's configuration and `idp-feature-cli deploy
+  --terraform --terraform-state runner` keep an extension's state where the runner kept
+  it, so they manage what the runner installed. See
   [One state per extension](./feature-platform.md#one-state-per-extension).
 - **`idp-feature-cli publish --public`** and `seller-service publish-endpoint` grant read
   through a bucket policy instead of object ACLs, and need `s3:GetBucketPublicAccessBlock`,

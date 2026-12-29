@@ -357,8 +357,8 @@ Resources:
   IngestStateMachine:
     Type: AWS::Serverless::StateMachine
     Properties:
-      # <MainStackName>-feature-..., like every other name of the extension, so the
-      # extension Terraform runner's role reaches it and not the host's own
+      # <MainStackName>-feature-..., like every other name of the extension, so a
+      # role scoped to the extension's names reaches it and not the host's own
       # state machines.
       Name: !Sub '${MainStackName}-feature-${FeatureId}-ingest'
       Role: !GetAtt IngestStateMachineRole.Arn

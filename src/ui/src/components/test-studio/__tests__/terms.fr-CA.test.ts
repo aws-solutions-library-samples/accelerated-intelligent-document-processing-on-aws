@@ -50,8 +50,7 @@ describe("Test Studio's French terms", () => {
     expect(FR[`${T}.testSetOptions.classTypePacketSplitting`]).toBe('Fractionnement de paquets');
   });
 
-  it('asks for the confirmation with « saisissez », as the other type-to-confirm label', () => {
-    expect(FR['featurePage.terraform.confirmTypeLabel']).toContain('saisissez');
+  it('asks for the confirmation with « saisissez »', () => {
     expect(FR[`${T}.testSetDetail.resetConfirmLabel`]).toMatch(/^Pour confirmer, saisissez /);
   });
 

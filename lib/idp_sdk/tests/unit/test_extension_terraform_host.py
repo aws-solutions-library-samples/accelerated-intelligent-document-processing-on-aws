@@ -463,6 +463,26 @@ def test_no_command_or_backend_holds_a_placeholder(action, runner):
     assert ("--destroy" in out["cliCommand"]) == (action == "uninstall")
 
 
+@pytest.mark.parametrize("action", ["install", "update", "uninstall"])
+def test_the_runner_state_note_offers_no_run_and_names_what_access_it_needs(action):
+    """The runner was removed in 0.7.1. The note for a host that kept its state
+    says so, sends the reader to the command line rather than a Run button, and
+    names the key and lock-file access the state needs."""
+    out = host.generate_configuration(
+        _module(), action=action, host="xc-host", runner=RUNNER
+    )
+    note = out["backendNote"]
+    assert "Run in this account" not in note
+    assert "removed in 0.7.1" in note
+    assert ".tflock" in note
+    assert "kms:Decrypt and kms:GenerateDataKey" in note
+    assert "s3://runner-bucket/extensions/xc-host-feature-sample-feature/" in note
+    assert "--terraform-state runner" in out["cliCommand"]
+    without = host.generate_configuration(_module(), action=action, host="xc-host")
+    assert "runner" not in without["backendNote"]
+    assert "--terraform-state" not in without["cliCommand"]
+
+
 def _generated_runner_backend(tmp_path: Path) -> Tuple[Path, str]:
     """The directory an admin pastes the generated runner configuration into,
     holding its backend.tf (with the host's comment header), and the stack."""
