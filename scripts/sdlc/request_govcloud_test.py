@@ -128,21 +128,23 @@ def is_release_pipeline(env: Mapping[str, str]) -> bool:
     today's pipeline; it is answered the same way so that admitting tag pipelines
     later cannot turn a release into a "release candidate" post.
     """
-    if RELEASE_TAG_RE.match(env.get("CI_COMMIT_TAG", "")):
+    if RELEASE_TAG_RE.fullmatch(env.get("CI_COMMIT_TAG", "")):
         return True
     return env.get("CI_COMMIT_BRANCH", "") == "main"
 
 
 def decide(env: Mapping[str, str], version: str) -> tuple[bool, str, str]:
     """Whether to post, the ``status`` line, and the reason for the post or log."""
+    # An explicit request outranks the release/candidate reading on purpose: whoever
+    # asked chose this pipeline, and the post says so whatever VERSION holds.
     if env.get("REQUEST_GOVCLOUD_TEST", "") == "true":
         return True, STATUS_REQUESTED, "requested via REQUEST_GOVCLOUD_TEST"
     if REQUEST_LABEL in merge_request_labels(env):
         return True, STATUS_REQUESTED, f"requested via {REQUEST_LABEL} label"
-    if FINAL_VERSION_RE.match(version):
+    if FINAL_VERSION_RE.fullmatch(version):
         if is_release_pipeline(env):
-            return True, STATUS_RELEASE, f"release v{version}"
-        return True, STATUS_CANDIDATE, f"release candidate v{version}"
+            return True, STATUS_RELEASE, f"release v{plain(version)}"
+        return True, STATUS_CANDIDATE, f"release candidate v{plain(version)}"
     shown = version or "missing"
     return (
         False,
@@ -230,7 +232,8 @@ def choose_webhook(env: Mapping[str, str]) -> tuple[str, str]:
 # (`usable_webhook`, `post_slack`), which in turn follow `ai_ux_test_stories`'.
 # They are restated rather than imported because that module needs PyYAML and
 # the repository's test modules, and this job runs on the bare Python image with
-# nothing installed.
+# nothing installed. `take_webhook` (which pops the URL out of the environment so
+# a child process cannot inherit it) is not needed: this script starts none.
 
 
 class _RedirectRefused(HTTPRedirectHandler):

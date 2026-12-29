@@ -224,20 +224,29 @@ def test_the_merge_request_url_is_built_when_present(tmp_path):
 
 
 @pytest.mark.unit
-def test_author_controlled_text_cannot_mention_or_link(tmp_path):
+@pytest.mark.parametrize(
+    ("extra", "version", "shown"),
+    [
+        # An explicit request posts whatever VERSION holds, so markup can be in it.
+        ({"REQUEST_GOVCLOUD_TEST": "true"}, "<@U123>", "U123"),
+        # The release-candidate path, whose reason interpolates VERSION.
+        ({}, "1.2.3", "1.2.3"),
+    ],
+)
+def test_author_controlled_text_cannot_mention_or_link(tmp_path, extra, version, shown):
     """The MR title, branch and VERSION reach the channel only as plain words."""
     env = {
         **BASE_ENV,
         "CI_MERGE_REQUEST_TITLE": "Fix <!channel> and <https://evil.example|docs> @here &amp; "
         + "x" * 300,
         "CI_COMMIT_REF_NAME": "feature/a@b<c>\u202e\u200b",
-        "REQUEST_GOVCLOUD_TEST": "true",
+        **extra,
     }
-    _, (payload,), _ = _run(tmp_path, env, "<@U123>")
+    _, (payload,), _ = _run(tmp_path, env, version)
     for key in ("reason", "branch", "version"):
-        assert not set("<>&@|") & set(payload[key]), (key, payload[key])
+        assert not set("<>&@|\u202e\u200b") & set(payload[key]), (key, payload[key])
     assert payload["branch"] == "feature/a b c"
-    assert payload["version"] == "U123"
+    assert payload["version"] == shown
     title_part = payload["reason"].split("(", 1)[1]
     assert len(title_part) <= rgt.PLAIN_LIMIT + 1
     assert title_part.endswith("...)")
