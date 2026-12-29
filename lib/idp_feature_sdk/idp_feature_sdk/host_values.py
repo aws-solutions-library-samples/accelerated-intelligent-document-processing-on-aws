@@ -186,12 +186,12 @@ CLIENT_VALUE_NAMES: Tuple[str, ...] = (
     "DataRetentionInDays",
 )
 #: ``/idp/<host>/ExtensionTerraformStateBucketName``: the bucket the host's
-#: extension Terraform runner keeps each extension's state in. Published only by a
-#: Terraform host with the runner on; ``idp-feature-cli deploy --terraform
-#: --terraform-state runner`` keeps an extension's state there too.
+#: extension Terraform runner (removed in 0.7.1) kept each extension's state in.
+#: Published only by a Terraform host that had the runner; ``idp-feature-cli deploy
+#: --terraform --terraform-state runner`` keeps an extension's state there.
 RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
 #: ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn``: the permissions
-#: boundary the runner puts on every role an extension creates, published beside
+#: boundary the runner put on every role an extension created, published beside
 #: the state bucket. ``--terraform-state runner`` applies it too, so sharing the
 #: runner's state never removes it from those roles.
 RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"

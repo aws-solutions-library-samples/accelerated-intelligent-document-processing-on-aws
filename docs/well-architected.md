@@ -369,7 +369,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the 17 templates that make up the solution, its optional
-extensions and the example IAM roles, 169 IAM policy statements are written against `Resource: "*"` — 58 in
+extensions and the example IAM roles, 161 IAM policy statements are written against `Resource: "*"` — 58 in
 `template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -415,7 +415,7 @@ justification in `scripts/security/dep_audit_allowlist.json`.
 | Do you accept that the 6 `groups: ANY` operations carrying no ownership or scope check are reachable by any authenticated user, including one in no group? They are a public version number, the two fine-tuning job reads and the three feature-platform reads — nothing derived from a document. Separately: every document read now goes through a resolver, so the question to answer is not who can reach S3 directly but **which documents an onboarded user may read**. A caller holding any group whose `allowedConfigVersions` is unset reads any document's bytes through `getFileContents` / `getFilePresignedUrl` / `getFilePresignedUrls`; one with a scope set is refused a document outside their profiles. Document ownership is not modelled, so that is the whole of the per-document boundary. Does it meet your data classification? | | | |
 | Have you restricted `WAFAllowedIPv4Ranges`, and if the API is reachable from the internet, have you added AWS Managed Rules and a rate-based rule beyond the IP allow-list? | | | |
 | Have you supplied a `PermissionsBoundaryArn`, and does your organization require one? | | | |
-| Is the 123-statement `Resource: "*"` surface acceptable under your service control policies, and have you reviewed the statements that are not forced by an account-scoped API? | | | |
+| Is the 161-statement `Resource: "*"` surface acceptable under your service control policies, and have you reviewed the statements that are not forced by an account-scoped API? | | | |
 | Have you created a Bedrock Guardrail and set `BedrockGuardrailId` / `BedrockGuardrailVersion`, or accepted running without content policy enforcement? | | | |
 | Are uploaded files scanned for malware before the pipeline reads them? `MalwareScanning` defaults to `DISABLED`, so by default any file in the input bucket is fetched by OCR, rendered to images and sent to Bedrock. Note that Bedrock Guardrails do **not** cover this — they inspect model text, not the file. If you enable it, have you decided what happens to a document GuardDuty cannot scan (`AllowUnscannableDocuments`, default fail-closed), and do you accept that the detection is signature/heuristic-based with no behavioural analysis? See [malware-scanning.md](./malware-scanning.md) | | | |
 | Have you reviewed the `CustomerManagedEncryptionKey` key policy, and do you need a key you manage outside the stack instead? | | | |
