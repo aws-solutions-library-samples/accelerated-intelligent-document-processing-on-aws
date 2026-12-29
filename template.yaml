@@ -7989,6 +7989,38 @@ Resources:
                   - HasReportingBucketKmsKey
                   - !Ref ReportingBucketKmsKeyArn
                   - !Ref AWS::NoValue
+        # The bucket is versioned, so the moved original is deleted with every
+        # version and delete marker (delete_every_version: ListObjectVersions with
+        # the key as prefix, then DeleteObjects by VersionId); a delete without a
+        # version id leaves the moved rows recoverable as a noncurrent version.
+        # Only the old layout, metering/date=X/<file>.parquet: the Deny keeps the
+        # hour-partitioned copies out of reach, since an IAM * also matches "/".
+        # scripts/tests/test_reporting_row_version_grants.py checks both.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucketVersions
+              Resource: !Sub
+                - "arn:${AWS::Partition}:s3:::${Bucket}"
+                - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+              Condition:
+                StringLike:
+                  "s3:prefix":
+                    - "metering/date=*"
+            - Effect: Allow
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/metering/date=*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+            - Effect: Deny
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/metering/date=*/hour=*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).

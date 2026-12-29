@@ -1,0 +1,111 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The metering hour migration deletes every version of a file it has moved.
+
+The reporting bucket is versioned. The migration copies each old-layout file to
+``date=X/hour=HH/`` and then deletes the original; a delete without a version id
+only writes a delete marker, so the moved rows would stay recoverable under the
+old name until the lifecycle rule expires them, out of reach of a later deletion
+of the document's rows, which deletes the new key. These tests run the
+migration's per-file step against a versioned moto bucket and read the old key's
+versions back, which is the only place that leftover is visible.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+from unittest.mock import patch
+
+import boto3
+import pytest
+from moto import mock_aws
+
+pytestmark = pytest.mark.unit
+
+BUCKET = "reporting-versions"
+OLD = "metering/date=2026-12-24/0f3c2a.parquet"
+NEW = "metering/date=2026-12-24/hour=07/0f3c2a.parquet"
+
+
+def _load_module():
+    spec = importlib.util.spec_from_file_location(
+        "metering_hour_migration_versions",
+        os.path.join(
+            os.path.dirname(__file__),
+            "../../../../../src/lambda/metering_hour_migration/index.py",
+        ),
+    )
+    assert spec and spec.loader
+    with patch("boto3.client"):
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def s3():
+    with patch.dict(
+        os.environ,
+        {
+            "AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE",
+            "AWS_SECRET_ACCESS_KEY": "testing",  # nosec B105 - moto placeholder
+            "AWS_DEFAULT_REGION": "us-east-1",
+        },
+    ):
+        with mock_aws():
+            client = boto3.client("s3", region_name="us-east-1")
+            client.create_bucket(Bucket=BUCKET)
+            client.put_bucket_versioning(
+                Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"}
+            )
+            yield client
+
+
+@pytest.fixture
+def mig(s3, monkeypatch):
+    module = _load_module()
+    monkeypatch.setattr(module, "s3_client", s3)
+    # The hour comes from the Parquet's timestamp column through pyarrow's own
+    # S3 filesystem, which moto does not serve; the tests are about the delete.
+    monkeypatch.setattr(module, "_infer_hour", lambda bucket, key: ("07", True))
+    return module
+
+
+def _entries(s3, key):
+    """Every version and delete marker of exactly ``key``."""
+    found = []
+    for page in s3.get_paginator("list_object_versions").paginate(
+        Bucket=BUCKET, Prefix=key
+    ):
+        for entry in (page.get("Versions") or []) + (page.get("DeleteMarkers") or []):
+            if entry["Key"] == key:
+                found.append(entry["VersionId"])
+    return found
+
+
+def test_a_moved_file_leaves_no_version_or_delete_marker_under_its_old_name(s3, mig):
+    # Two versions of the original (a file rewritten in place before the
+    # upgrade) and a delete marker between them.
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"first")
+    s3.delete_object(Bucket=BUCKET, Key=OLD)
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    assert len(_entries(s3, OLD)) == 3
+
+    assert mig._migrate_one(BUCKET, OLD) == "moved"
+
+    assert _entries(s3, OLD) == []
+    assert s3.get_object(Bucket=BUCKET, Key=NEW)["Body"].read() == b"rows"
+
+
+def test_a_leftover_original_of_an_earlier_partial_run_goes_with_every_version(s3, mig):
+    # An earlier run copied the file and did not delete the original.
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    s3.put_object(Bucket=BUCKET, Key=NEW, Body=b"rows")
+
+    assert mig._migrate_one(BUCKET, OLD) == "moved"
+
+    assert _entries(s3, OLD) == []
+    assert len(_entries(s3, NEW)) == 1

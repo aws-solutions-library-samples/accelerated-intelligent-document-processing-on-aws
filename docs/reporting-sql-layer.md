@@ -252,6 +252,13 @@ python scripts/migrate_metering_hour_partition.py --bucket <reporting-bucket> --
 python scripts/migrate_metering_hour_partition.py --bucket <reporting-bucket>
 ```
 
+Both the custom resource and the script delete each relocated original with every
+version and delete marker it has, because the reporting bucket is versioned and a
+delete without a version id would leave the moved rows recoverable under the old
+name. The identity that runs the script needs `s3:ListBucketVersions` and
+`s3:DeleteObjectVersion` on `metering/date=*`, besides `s3:ListBucket`,
+`s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`.
+
 To check whether any straggler exists at all, list for old-layout keys — a
 metering parquet whose path has no `hour=` segment:
 

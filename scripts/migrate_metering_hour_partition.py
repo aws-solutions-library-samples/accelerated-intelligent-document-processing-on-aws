@@ -41,6 +41,12 @@ Safety
   copies. Deleting the source after a verified copy keeps exactly one
   physical location per row regardless of which Glue projection is
   committed. A re-run picks up any missed deletes idempotently.
+- **Every version of the original goes.** The reporting bucket is
+  versioned, so each original is deleted with every version and delete
+  marker it has (``idp_common.reporting.document_objects.delete_every_version``).
+  The identity running this needs ``s3:ListBucketVersions`` and
+  ``s3:DeleteObjectVersion`` on ``metering/date=*`` as well as
+  ``s3:GetObject``, ``s3:PutObject`` and ``s3:DeleteObject``.
 - Skips writes to Athena — the projection picks up the new partitions
   automatically once objects land under the ``hour=`` subpath.
 - Parallelized with a ThreadPoolExecutor; ``--concurrency`` (default 50)
@@ -55,9 +61,20 @@ import io
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Iterator, Optional
 
 import boto3
+
+# The shared library comes from this checkout, never from an installed copy of
+# another tree; it deletes every version of an object (see _process_one).
+sys.path.insert(
+    0, str(Path(__file__).resolve().parent.parent / "lib" / "idp_common_pkg")
+)
+
+from idp_common.reporting.document_objects import (  # noqa: E402
+    delete_every_version,
+)
 
 # pyarrow imported at module scope so a missing dep fails the OPERATOR
 # process cleanly at startup instead of being caught by
@@ -197,13 +214,16 @@ def _process_one(s3, bucket: str, key: str, dry_run: bool) -> str:
     try:
         # Copy-then-delete: after a verified copy, remove the original so
         # a rolled-back projection (that would read `date=X/` recursively)
-        # doesn't double-scan both the source and the new hour subdir.
+        # doesn't double-scan both the source and the new hour subdir. The
+        # bucket is versioned, so the original is deleted with every version
+        # and delete marker; a delete without a version id would leave the
+        # moved rows recoverable as a noncurrent version of the old key.
         s3.copy_object(
             Bucket=bucket,
             Key=target,
             CopySource={"Bucket": bucket, "Key": key},
         )
-        s3.delete_object(Bucket=bucket, Key=key)
+        delete_every_version(s3, bucket, [key], workers=1)
         print(f"  MOVED {key} -> {target}")
         return "moved"
     except Exception as e:

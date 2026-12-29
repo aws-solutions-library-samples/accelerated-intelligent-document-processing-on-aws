@@ -216,3 +216,56 @@ def test_no_reporting_table_has_a_fixed_end_date():
             end = value.split(",")[1].strip()
             assert end.startswith("NOW"), f"{name}: {value}"
     assert checked, "no Glue table with a projected date range was found"
+
+
+def _old_layout_version_grants(function: Dict[str, Any]):
+    """What the versioned actions reach in the migration role, by effect."""
+    reach: Dict[str, List[str]] = {}
+    for entry in function["Properties"].get("Policies") or []:
+        if not isinstance(entry, dict):
+            continue
+        for statement in entry.get("Statement") or []:
+            actions = _actions(statement)
+            for action in ("s3:DeleteObjectVersion", "s3:ListBucketVersions"):
+                if action not in actions:
+                    continue
+                assert actions == [action], actions
+                label = f"{statement['Effect']} {action}"
+                if action == "s3:ListBucketVersions":
+                    prefixes = statement["Condition"]["StringLike"]["s3:prefix"]
+                    reach.setdefault(label, []).extend(
+                        prefixes if isinstance(prefixes, list) else [prefixes]
+                    )
+                    continue
+                resources = statement["Resource"]
+                for resource in (
+                    resources if isinstance(resources, list) else [resources]
+                ):
+                    reach.setdefault(label, []).append(
+                        _sub_text(resource).split("}/", 1)[1]
+                    )
+    return reach
+
+
+def test_the_metering_migration_may_delete_every_version_of_old_layout_files_only():
+    """The migration deletes a moved original by version id, and only the original.
+
+    An IAM ``*`` also matches ``/``, so ``metering/date=*`` alone would reach the
+    hour-partitioned copies as well; the Deny is what keeps them out of reach.
+    The keys are checked with ``fnmatch``, whose ``*`` matches ``/`` the same way.
+    """
+    from fnmatch import fnmatchcase
+
+    function = _resources(TEMPLATE)["MeteringHourMigrationFunction"]
+    reach = _old_layout_version_grants(function)
+    assert reach == {
+        "Allow s3:ListBucketVersions": ["metering/date=*"],
+        "Allow s3:DeleteObjectVersion": ["metering/date=*"],
+        "Deny s3:DeleteObjectVersion": ["metering/date=*/hour=*"],
+    }
+    old = "metering/date=2026-12-24/0f3c2a.parquet"
+    new = "metering/date=2026-12-24/hour=07/0f3c2a.parquet"
+    allowed, denied = "metering/date=*", "metering/date=*/hour=*"
+    assert fnmatchcase(old, allowed) and not fnmatchcase(old, denied)
+    assert fnmatchcase(new, allowed) and fnmatchcase(new, denied)
+    assert old.startswith(tuple(_row_folders()))

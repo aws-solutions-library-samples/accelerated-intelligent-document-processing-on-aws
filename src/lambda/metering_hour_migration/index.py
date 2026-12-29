@@ -51,6 +51,7 @@ from typing import Iterator, Optional
 import boto3
 
 from idp_common.cfn import custom_resource
+from idp_common.reporting.document_objects import delete_every_version
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # pyarrow comes from idp_common's `reporting` extra, which this function's
@@ -374,7 +375,7 @@ def _migrate_one(bucket: str, key: str) -> str:
       both exist for this one file. Same double-count risk as the
       "leave originals" design, but scoped to one file rather than the
       whole dataset. A re-run picks up the delete idempotently
-      (``delete_object`` on a missing key is a no-op).
+      (deleting the versions of a key that has none is a no-op).
     - **Files parked at hour=00 by a prior run** — the lister excludes
       any key already under ``/hour=NN/``, so those files are NOT
       re-attempted here. If a hypothetical v1.0-like bad run parked
@@ -455,7 +456,7 @@ def _migrate_one(bucket: str, key: str) -> str:
                 f"Target already exists with matching size ({target_size} bytes): "
                 f"{target}. Cleaning up leftover source."
             )
-            s3_client.delete_object(Bucket=bucket, Key=key)
+            _delete_source(bucket, key)
             return "moved"
         logger.warning(
             f"Target exists but size mismatch (source={source_size}, "
@@ -493,8 +494,22 @@ def _migrate_one(bucket: str, key: str) -> str:
             except s3_client.exceptions.ClientError:
                 pass
         raise
-    s3_client.delete_object(Bucket=bucket, Key=key)
+    _delete_source(bucket, key)
     return "moved"
+
+
+def _delete_source(bucket: str, key: str) -> None:
+    """Delete the old-layout ``key`` with every version and delete marker.
+
+    The reporting bucket is versioned, so a delete without a version id only
+    writes a delete marker and the moved rows stay recoverable as a noncurrent
+    version of the old key, which a later deletion of the document's rows does
+    not reach because it deletes the new key. Deleting by version id leaves the
+    copy under ``hour=HH/`` as the only one. ``delete_every_version`` raises if
+    S3 refuses a version, so the file is counted as failed and the migration
+    answers FAILED rather than reporting a clean move.
+    """
+    delete_every_version(s3_client, bucket, [key], workers=1)
 
 
 def _open_parquet_range_read(bucket: str, key: str):

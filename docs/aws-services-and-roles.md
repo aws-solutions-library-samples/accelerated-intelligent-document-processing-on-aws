@@ -545,6 +545,7 @@ Key role scopes include:
 * **Metering Hour Migration Lambda Role** (`MeteringHourMigrationFunction`, one-shot CFN custom resource):
   * `s3:ListBucket` (reporting bucket) for listing pre-migration parquet files
   * `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` (scoped to `metering/*` under the reporting bucket) for the copy-then-delete relocation
+  * `s3:ListBucketVersions` on the reporting bucket, conditioned on `s3:prefix` `metering/date=*`, and `s3:DeleteObjectVersion` on `metering/date=*` with an explicit deny on `metering/date=*/hour=*`, so each relocated original is deleted with every version and delete marker it has and the moved rows do not stay recoverable under the old name; the hour-partitioned copies are out of reach of the versioned delete
   * KMS on the stack CMK
   * See [Reporting SQL Layer](reporting-sql-layer.md) §2.3 for the migration's purpose (backwards-compat upgrade to the `hour`-partitioned metering layout)
 
