@@ -229,44 +229,43 @@ class FeaturePublisher:
             self.console.print(result.stderr)
             raise RuntimeError(f"{step_name} failed with exit code {result.returncode}")
 
-    def _publish_source_bundle(
+    def _publish_third_party_sources(
         self, s3: Any, bucket: str, prefix_and_version: str, images: Any, request: dict
     ) -> None:
-        """The extension's source bundle, before the template that names its images.
+        """The extension's third-party sources, before its image layout is uploaded.
 
-        ``idp-cli publish``'s step (``IDPClient().publish.source_bundle``), from this
-        extension's own image layout and its ``feature-ui`` lockfile; on unless
-        ``--no-source-bundle``.
+        ``idp-cli publish``'s step (``IDPClient().publish.third_party_sources``):
+        every image of this extension's layout is checked against the platform
+        checkout's ``third-party-sources.json``, and the sources its images hold go
+        to ``<base>/<version>/sources/``; on unless ``--no-third-party-sources``.
         """
-        if request.get("source_bundle") is False:
+        if images is None:
+            return
+        if request.get("third_party_sources") is False:
             self.console.log(
-                "[yellow]![/yellow] Source bundle not published (--no-source-bundle)"
+                "[yellow]![/yellow] Third-party sources not checked or published "
+                "(--no-third-party-sources)"
             )
             return
-        layout = self.project_dir / ".aws-sam" / "images" / "oci"
-        lockfile = self.project_dir / "feature-ui" / "package-lock.json"
-        if images is None and not lockfile.is_file():
-            return
         try:
-            result = _publish_operations().source_bundle(
+            result = _publish_operations().third_party_sources(
                 s3,
                 bucket,
                 prefix_and_version,
-                cache_dir=str(self.project_dir / ".aws-sam" / "source-bundle"),
-                layout_dir=str(layout) if images is not None else None,
-                ui_lockfiles=[("extension UI", str(lockfile))]
-                if lockfile.is_file()
-                else [],
-                mirror_flags=request.get("mirror_flags"),
+                project_dir=str(images.checkout),
+                layout_dir=str(images.layout_dir),
+                cache_dir=str(self.project_dir / ".aws-sam" / "sources"),
+                version=prefix_and_version.rsplit("/", 1)[-1],
                 log=lambda line: self.console.log(escape(line), highlight=False),
             )
         except Exception as exc:  # noqa: BLE001 - idp_sdk's IDPStackError
             raise RuntimeError(str(exc)) from None
-        self.console.log(
-            f"[green]✓[/green] Source bundle: {escape(str(result.components))} components, "
-            f"{escape(str(result.files_uploaded))} of {escape(str(result.files_total))} "
-            f"files uploaded, index {escape(result.index_key)}"
-        )
+        if result is not None:
+            self.console.log(
+                f"[green]✓[/green] Third-party sources: {escape(str(result.packages))} "
+                f"packages, {escape(str(result.files_uploaded))} files uploaded, "
+                f"manifest {escape(result.manifest_key)}"
+            )
 
     def publish(
         self,
@@ -322,7 +321,7 @@ class FeaturePublisher:
         # template the publish could not complete costs nothing and uploads
         # nothing, and the mirror settings reach the UI's npm too.
         images = self._prepare_images(manifest, image_request)
-        # The image flags again for the source bundle step, which runs at upload.
+        # The image flags again for the third-party sources step, which runs at upload.
         self._image_request = dict(image_request or {})
         self._precheck_template(manifest, images, extension_base, feature_bucket)
         checkout = (
@@ -858,6 +857,12 @@ class FeaturePublisher:
                 publish_operations.refuse_unresolved_tokens(baked_text, where)
             except Exception as exc:  # noqa: BLE001 - a digest or token refusal
                 raise RuntimeError(str(exc)) from None
+            # The images are checked against third-party-sources.json, and the
+            # sources they hold published, before the layout is uploaded.
+            self._publish_third_party_sources(
+                s3, bucket, f"{extension_base}/{manifest.version}", images,
+                getattr(self, "_image_request", {}),
+            )  # fmt: skip
             if images is not None:
                 # The layout before the template that names it, so a reader never
                 # sees a template whose images are not there.
@@ -870,10 +875,6 @@ class FeaturePublisher:
                 self.console.log(
                     f"[green]✓[/green] Image layout: {escape(result.summary())}"
                 )
-            self._publish_source_bundle(
-                s3, bucket, f"{extension_base}/{manifest.version}", images,
-                getattr(self, "_image_request", {}),
-            )  # fmt: skip
             baked_template.write_text(baked_text, encoding="utf-8")
             if terraform_checkout is not None:
                 # The module is translated from exactly the template published,

@@ -32,8 +32,8 @@ from idp_sdk.models.publish import (
     ImageLayoutResult,
     ImagePushResult,
     PublishResult,
-    SourceBundleResult,
     TemplateTransformResult,
+    ThirdPartySourcesResult,
 )
 
 # Where the publisher's local OCI image layout lives, relative to the source
@@ -188,22 +188,19 @@ def _publisher_images(
     )
 
 
-def _publisher_source_bundle(publisher) -> Optional[SourceBundleResult]:
-    """What a finished publisher uploaded of the source bundle, as the SDK model."""
-    from idp_sdk._core import source_bundle
+def _sources_result(upload) -> Optional[ThirdPartySourcesResult]:
+    """The SDK model of a ``sources.collect.PublishedSources``, or None."""
+    from idp_sdk._core.sources import collect
 
-    upload = getattr(publisher, "source_bundle_upload", None)
-    if not isinstance(upload, source_bundle.BundleUploadResult):
+    if not isinstance(upload, collect.PublishedSources):
         return None
-    return SourceBundleResult(
-        index_key=upload.index_key,
-        components=upload.components,
-        counts=dict(upload.counts),
-        files_total=upload.files_total,
+    return ThirdPartySourcesResult(
+        manifest_key=upload.manifest_key,
+        packages=upload.packages,
         files_uploaded=upload.files_uploaded,
         bytes_total=upload.bytes_total,
         bytes_uploaded=upload.bytes_uploaded,
-        index_uploaded=upload.index_uploaded,
+        manifest_written=upload.manifest_written,
     )
 
 
@@ -353,7 +350,7 @@ class PublishOperation:
         buildkit_image: Optional[str] = None,
         registry_mirrors: Optional[List[str]] = None,
         remote_arm64_builder: Optional[str] = None,
-        source_bundle: Optional[bool] = None,
+        third_party_sources: Optional[bool] = None,
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
@@ -421,12 +418,13 @@ class PublishOperation:
                 ``never`` refuses where the host cannot build it. Default
                 ``IDP_REMOTE_ARM64_BUILDER``, then ``auto``. Setting
                 ``IDP_SKIP_DOCKERFILE_IMAGES=1`` leaves those images out instead.
-            source_bundle: Whether to publish the source of the third-party
-                components the images and web UI carry under
-                ``<prefix>/<version>/source/``, with ``index.json`` mapping each
-                component to its source files. ``None`` (the default) and ``True``
-                publish it; ``False`` is for a developer publish. The publish fails,
-                naming the component, when a source cannot be found.
+            third_party_sources: Whether to check the images against
+                ``third-party-sources.json`` and publish the source of their
+                third-party components under ``<prefix>/<version>/sources/``, with
+                ``SOURCES-MANIFEST.json`` listing each file. ``None`` (the default)
+                and ``True`` do; ``False`` is for a developer publish. The publish
+                fails, naming the image and component, when an image holds a
+                component the spec does not list or lacks its licence files.
 
         Returns:
             PublishResult with template paths, URLs, and status.
@@ -507,8 +505,10 @@ class PublishOperation:
                     f"{remote_arm64_builder!r}"
                 )
             publish_args.extend(["--remote-arm64-builder", remote_arm64_builder])
-        if source_bundle is not None:
-            publish_args.extend(["--source-bundle", "on" if source_bundle else "off"])
+        if third_party_sources is not None:
+            publish_args.extend(
+                ["--third-party-sources", "on" if third_party_sources else "off"]
+            )
         publish_args.extend(
             _mirror_args(
                 {
@@ -549,7 +549,7 @@ class PublishOperation:
             finally:
                 os.chdir(original_cwd)
             image_push, image_layout, extensions_left_out = _publisher_images(publisher)
-            source_bundle_result = _publisher_source_bundle(publisher)
+            sources_result = _sources_result(getattr(publisher, "sources_upload", None))
 
             # Read VERSION for result
             version = ""
@@ -775,7 +775,7 @@ class PublishOperation:
                 success=True,
                 image_push=image_push,
                 image_layout=image_layout,
-                source_bundle=source_bundle_result,
+                third_party_sources=sources_result,
                 extensions_left_out=extensions_left_out,
                 terraform_module_url=terraform_info.get("moduleUrl"),
                 terraform_module_sha256=terraform_info.get("sha256"),
@@ -952,65 +952,51 @@ class PublishOperation:
         images.apply_settings()
         return images
 
-    def source_bundle(
+    def third_party_sources(
         self,
         s3: Any,
         bucket: str,
         prefix_and_version: str,
         *,
+        project_dir: str,
+        layout_dir: str,
         cache_dir: str,
-        layout_dir: Optional[str] = None,
-        ui_lockfiles: Optional[List[Tuple[str, str]]] = None,
-        mirror_flags: Optional[dict] = None,
+        version: str,
         log=None,
-    ) -> SourceBundleResult:
-        """Build and upload the source bundle of a layout and UI lockfiles.
+    ) -> Optional[ThirdPartySourcesResult]:
+        """Check a layout's images and upload the sources of what they hold.
 
-        The same step ``idp-cli publish`` runs (``idp_sdk/_core/source_bundle``),
-        for ``idp-feature-cli publish``: the third-party components of the images in
-        ``layout_dir`` and of the npm packages in each ``(label, package-lock.json)``
-        get their source fetched, checked and uploaded to
-        ``<prefix_and_version>/source/`` with ``index.json``.
+        The step ``idp-cli publish`` runs (``idp_sdk/_core/sources``), for
+        ``idp-feature-cli publish``: every image of ``layout_dir`` is checked against
+        ``project_dir``'s ``third-party-sources.json`` and
+        ``images/base-images.lock.json``, then each source its images hold is
+        fetched, checked and uploaded to ``<prefix_and_version>/sources/`` with
+        ``SOURCES-MANIFEST.json``. ``None`` when no image holds a listed component.
 
         Raises:
-            IDPStackError: A component's source cannot be found or checked; the
-                message names every one, and nothing is uploaded.
+            IDPStackError: An image holds a component the spec does not list, lacks
+                a licence file or ``SOURCES.txt``, or a source cannot be fetched or
+                differs from a file already published; the message names each one,
+                and nothing is uploaded when the check fails.
         """
         from pathlib import Path
 
-        from idp_sdk._core import extension_images as ext
-        from idp_sdk._core import image_publish
-        from idp_sdk._core import source_bundle as sb
+        from idp_sdk._core import sources
 
-        settings = ext.mirror_settings(dict(mirror_flags or {}), os.environ)
         try:
-            upload = sb.publish_for_layout(
+            upload = sources.release.publish_release_sources(
                 s3,
                 bucket,
                 prefix_and_version,
-                Path(layout_dir) if layout_dir else None,
+                Path(project_dir),
+                [Path(layout_dir)],
                 Path(cache_dir),
-                ui_lockfiles=[
-                    (label, Path(path)) for label, path in ui_lockfiles or []
-                ],
-                settings=settings,
-                transfer_config=image_publish.layout_transfer_config(),
+                version,
                 log=log or (lambda _m: None),
             )
-        except sb.SourceBundleError as error:
-            raise IDPStackError(
-                f"Publishing the source bundle failed: {error}"
-            ) from None
-        return SourceBundleResult(
-            index_key=upload.index_key,
-            components=upload.components,
-            counts=dict(upload.counts),
-            files_total=upload.files_total,
-            files_uploaded=upload.files_uploaded,
-            bytes_total=upload.bytes_total,
-            bytes_uploaded=upload.bytes_uploaded,
-            index_uploaded=upload.index_uploaded,
-        )
+        except sources.SourcesError as error:
+            raise IDPStackError(f"Third-party sources: {error}") from None
+        return _sources_result(upload)
 
     def backfill_compliance(
         self,

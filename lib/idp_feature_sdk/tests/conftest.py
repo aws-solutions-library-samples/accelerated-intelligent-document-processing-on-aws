@@ -299,17 +299,17 @@ _assert_first_party_provenance(FIRST_PARTY_UNDER_TEST)
 
 
 @pytest.fixture(autouse=True)
-def source_bundle_calls(monkeypatch):
-    """The publish's source bundle step, recorded instead of run.
+def third_party_sources_calls(monkeypatch):
+    """The publish's third-party sources step, recorded instead of run.
 
-    Every extension publish builds a source bundle by default, which fetches each
-    component's source from its upstream; the suite has no network and most tests
-    are about something else. ``test_publisher_source_bundle.py`` overrides this
-    fixture and runs the real step against a fake upstream.
+    Every extension publish with images runs it by default, which scans the image
+    layout and fetches each source from its upstream; the suite has no network and
+    most tests are about something else. ``test_publisher_third_party_sources.py``
+    overrides this fixture and runs the real step against a fake upstream.
     """
     calls: list = []
     try:
-        from idp_sdk.models.publish import SourceBundleResult
+        from idp_sdk.models.publish import ThirdPartySourcesResult
         from idp_sdk.operations.publish import PublishOperation
     except ImportError:  # the tests that run without idp_sdk
         return calls
@@ -318,7 +318,9 @@ def source_bundle_calls(monkeypatch):
         calls.append(
             {"bucket": bucket, "prefix_and_version": prefix_and_version, **kwargs}
         )
-        return SourceBundleResult(index_key=f"{prefix_and_version}/source/index.json")
+        return ThirdPartySourcesResult(
+            manifest_key=f"{prefix_and_version}/sources/SOURCES-MANIFEST.json"
+        )
 
-    monkeypatch.setattr(PublishOperation, "source_bundle", record)
+    monkeypatch.setattr(PublishOperation, "third_party_sources", record)
     return calls

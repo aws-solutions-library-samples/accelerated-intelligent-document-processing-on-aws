@@ -56,6 +56,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 from . import (
     dockerfile_build,
     java_build,
+    notices,
     python_build,
     recipes,
     remote,
@@ -540,6 +541,8 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             )
         )
 
+        image_notices = notices.Notices(platform_dir, cache)
+
         def build_one(spec: ImageSpec) -> tuple[dict, bool]:
             return _build_image(
                 spec,
@@ -559,6 +562,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
                 locks,
                 jobs,
                 arm64,
+                image_notices,
             )
 
         results = list(pool.map(build_one, specs))
@@ -651,6 +655,7 @@ def _build_image(
     locks: _KeyedLocks,
     jobs: int,
     arm64: "_Arm64Placement | None" = None,
+    image_notices: "notices.Notices | None" = None,
 ) -> tuple[dict, bool]:
     contexts: dict[str, Path] = {}
     build_args: dict[str, str] = {}
@@ -688,13 +693,20 @@ def _build_image(
                 "build context"
             )
         added = dockerfile_build.stage_added_files(descriptor, build_context, cache)
+        notice_layer = (
+            image_notices.for_base(descriptor.base_lock) if image_notices else None
+        )
         generated_dockerfile: Path | None = None
-        if added is not None:
-            contexts[dockerfile_build.ADDED_FILES_CONTEXT], added_hash = added
-            inputs.append(("added-files", added_hash))
-            text = dockerfile_build.with_added_files(
-                dockerfile_path.read_text(encoding="utf-8")
-            )
+        if added is not None or notice_layer is not None:
+            text = dockerfile_path.read_text(encoding="utf-8")
+            if added is not None:
+                contexts[dockerfile_build.ADDED_FILES_CONTEXT], added_hash = added
+                inputs.append(("added-files", added_hash))
+                text = dockerfile_build.with_added_files(text)
+            if notice_layer is not None:
+                contexts[notices.DOCKERFILE_CONTEXT], notices_hash = notice_layer
+                inputs.append(("notices", notices_hash))
+                text = notices.with_notices(text)
             # BuildKit reads <Dockerfile>.dockerignore beside the Dockerfile it is
             # given, so a Dockerfile-specific ignore file moves with it.
             own_ignore = dockerfile_path.with_name(
@@ -746,6 +758,12 @@ def _build_image(
                 )
             inputs.append(("added", added_hash))
         base = images["lambda-python"]
+        notice_layer = (
+            image_notices.for_base("lambda-python") if image_notices else None
+        )
+        if notice_layer is not None:
+            contexts[notices.CONTEXT], notices_hash = notice_layer
+            inputs.append(("notices", notices_hash))
         if lock is not None:
             lock_info = python_build.lock_summary(lock)
             labels["org.idp.image.lock-sha256"] = lock.sha256
@@ -770,6 +788,10 @@ def _build_image(
             )
         contexts["code"] = code
         base = images["lambda-java"]
+        notice_layer = image_notices.for_base("lambda-java") if image_notices else None
+        if notice_layer is not None:
+            contexts[notices.CONTEXT], notices_hash = notice_layer
+            inputs.append(("notices", notices_hash))
         inputs += [("jar", code_hash, maven.digest, java_build.JAVA_RECIPE_VERSION)]
     if descriptor is None:
         build_args["BASE_IMAGE"] = base.pinned
@@ -778,6 +800,7 @@ def _build_image(
             deps="deps" in contexts,
             code=True,
             added="added" in contexts,
+            notices=notices.CONTEXT in contexts,
         )
         text = recipes.dockerfile(spec.recipe, layers, _common_command(spec), labels)
     else:

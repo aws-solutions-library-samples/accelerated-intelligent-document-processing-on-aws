@@ -508,11 +508,11 @@ def run_variant(
         # (codebuild_deployment.build_publish_command): no extension is deployed
         # here, and the publish would otherwise build them in AWS CodeBuild on
         # every run. The release builds them (scripts/aws-release.sh); CI does not.
-        # The source bundle is left out for the same reason as in the CI publish.
+        # The third-party sources step is left out, as in the CI publish.
         cmd = (
             "IDP_SKIP_DOCKERFILE_IMAGES=1 "
             f"idp-cli deploy --stack-name {stack_name} {variant.cli_flag} "
-            f"--from-code . --no-source-bundle --region {region} --wait --role-arn {role_arn} "
+            f"--from-code . --no-third-party-sources --region {region} --wait --role-arn {role_arn} "
             f'--parameters "{params}"'
         )
         if variant.needs_admin_email:

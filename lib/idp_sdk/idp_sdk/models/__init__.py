@@ -95,7 +95,7 @@ from .publish import (
     BackfillTarget,
     ImagePushResult,
     PublishResult,
-    SourceBundleResult,
+    ThirdPartySourcesResult,
     TemplateTransformResult,
 )
 from .review_queues import ReviewQueueDefinition, ReviewQueuePage, ReviewReasonEntry
@@ -244,9 +244,9 @@ __all__ = [
     # Publish models
     "ImagePushResult",
     "PublishResult",
-    "SourceBundleResult",
     "BackfillResult",
     "BackfillTarget",
+    "ThirdPartySourcesResult",
     "TemplateTransformResult",
     # Assessment models
     "AssessmentConfidenceResult",
