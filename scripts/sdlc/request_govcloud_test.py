@@ -62,6 +62,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 #: A final release version. ``0.7.1`` matches; ``0.7.2.dev1`` and ``0.7.2rc1`` do not.
 FINAL_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
+#: Any version shape this project writes: final, or with a ``.devN``, ``rcN``,
+#: ``-rc.N``, ``aN`` or ``bN`` suffix. Anything else is posted as ``unknown``.
+VERSION_SHAPE_RE = re.compile(r"^\d+\.\d+\.\d+(?:\.dev\d+|rc\d+|-rc\.\d+|a\d+|b\d+)?$")
+
 #: The merge request label that asks for a GovCloud test on any version.
 REQUEST_LABEL = "govcloud-test"
 
@@ -143,11 +147,11 @@ def decide(env: Mapping[str, str], version: str) -> tuple[bool, str, str]:
         return True, STATUS_REQUESTED, f"requested via {REQUEST_LABEL} label"
     if FINAL_VERSION_RE.fullmatch(version):
         if is_release_pipeline(env):
-            return True, STATUS_RELEASE, f"release v{plain(version, links=True)}"
+            return True, STATUS_RELEASE, f"release v{plain(version)}"
         return (
             True,
             STATUS_CANDIDATE,
-            f"release candidate v{plain(version, links=True)}",
+            f"release candidate v{plain(version)}",
         )
     shown = version or "missing"
     return (
@@ -176,21 +180,18 @@ _LINKABLE_RE = re.compile(r"://|\.(?=[^\s\d])|(?<=[^\d\s])\.(?=\S)")
 PLAIN_LIMIT = 120
 
 
-def plain(text: str, *, links: bool = False) -> str:
+def plain(text: str) -> str:
     """``text`` as plain words: Slack markup removed, whitespace folded, truncated.
 
-    Applied to every value a merge request's author controls (its title, its
-    branch name and the ``VERSION`` it carries), so none of them can mention a
-    person or a channel, or show a link whose text differs from its target.
-    Unless ``links`` is set, a ``://`` and any full stop that could join a domain
-    name go too, so Slack finds no bare URL or domain to link; a full stop between
-    two digits (``1.2.3``) or before a space stays. ``VERSION`` keeps its full
-    stops (``links=True``), so ``0.7.2.dev1`` reads as written: it reaches a post
-    only as a final ``x.y.z`` or on a maintainer's explicit request.
+    Applied to the values a merge request's author controls in free text (its
+    title and its branch name), so neither can mention a person or a channel, or
+    show a link whose text differs from its target. A ``://`` and any full stop
+    that could join a domain name go too, so Slack finds no bare URL or domain to
+    link; a full stop between two digits (``1.2.3``) or before a space stays.
+    ``VERSION`` is posted only when it has a version's shape
+    (:data:`VERSION_SHAPE_RE`), and as ``unknown`` otherwise.
     """
-    text = _MARKUP_RE.sub(" ", text)
-    if not links:
-        text = _LINKABLE_RE.sub(" ", text)
+    text = _LINKABLE_RE.sub(" ", _MARKUP_RE.sub(" ", text))
     folded = " ".join(text.split())
     if len(folded) > PLAIN_LIMIT:
         folded = folded[: PLAIN_LIMIT - 3].rstrip() + "..."
@@ -207,7 +208,7 @@ def request_payload(
         reason = f"{reason} ({title})"
     return {
         "status": status,
-        "version": plain(version, links=True) or "unknown",
+        "version": version if VERSION_SHAPE_RE.fullmatch(version) else "unknown",
         "commit": env.get("CI_COMMIT_SHA", "")[:8],
         "branch": branch,
         "pipeline_url": env.get("CI_PIPELINE_URL", ""),

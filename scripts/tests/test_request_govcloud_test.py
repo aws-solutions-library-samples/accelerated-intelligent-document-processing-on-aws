@@ -228,7 +228,10 @@ def test_the_merge_request_url_is_built_when_present(tmp_path):
     ("extra", "version", "shown"),
     [
         # An explicit request posts whatever VERSION holds, so markup can be in it.
-        ({"REQUEST_GOVCLOUD_TEST": "true"}, "<@U123>", "U123"),
+        ({"REQUEST_GOVCLOUD_TEST": "true"}, "<@U123>", "unknown"),
+        # Not a version shape at all: never posted as written.
+        ({"REQUEST_GOVCLOUD_TEST": "true"}, "evil.example/x", "unknown"),
+        ({"REQUEST_GOVCLOUD_TEST": "true"}, "0.7.2.dev1", "0.7.2.dev1"),
         # The release-candidate path, whose reason interpolates VERSION.
         ({}, "1.2.3", "1.2.3"),
     ],

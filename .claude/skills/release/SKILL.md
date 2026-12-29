@@ -57,8 +57,9 @@ account's credentials can expire during a long run; start with a fresh session.
    The pass must cover the commit being released: CI asks once, when `VERSION` turns
    final, so if `develop` has moved since, ask again for its head with Run pipeline on
    `develop` and `REQUEST_GOVCLOUD_TEST=true`. See `docs/release-runbook.md`, Step 5.
-   After the `main` push, CI asks for a test of the release itself as well; report
-   that the request went out.
+   After the `main` push, CI asks for a test of the release itself as well. The job is
+   green whether or not it posted, so report what its log says: `GovCloud test request
+   posted through ...`, or the line saying why it did not post.
 2. **Dry run.** `make release DRY_RUN=1`. Report any `STOPPED:` line and stop there.
 3. **Credentials.** Each `!` command and each Bash tool call starts a new shell, so
    exported credentials do not carry over. Recommend the user runs the release in their
