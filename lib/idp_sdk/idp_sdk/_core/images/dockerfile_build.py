@@ -509,8 +509,8 @@ def read_descriptor(
                 where,
                 f"recordedBy of {model} is {{'model', 'file', 'key'}}",
             )
-            _relative(where, record["file"], f"recordedBy file of {model}")
-            records.append((model, record["model"], record["file"], record["key"]))
+            file = _relative(where, record["file"], f"recordedBy file of {model}")
+            records.append((model, record["model"], file, record["key"]))
     pinned = {model for model, _ in models}
     for model, source_model, _file, _key in records:
         _require(

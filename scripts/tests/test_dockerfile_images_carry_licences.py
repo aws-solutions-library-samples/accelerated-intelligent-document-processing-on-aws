@@ -217,6 +217,33 @@ def test_the_upstream_dockerfile_supplies_every_value_the_notice_reads(tmp_path)
     assert "PyTorch 2.14.1 " in notice and "Transformers\n  5.20.2," in notice
 
 
+def test_the_model_files_and_steps_are_the_ones_upstream_writes():
+    """The /opt/model paths requiredFiles names, and the steps the notice states,
+    are the ones the recorded upstream lines write and run."""
+    document = _load(DECIDER)
+    recorded = UPSTREAM_PINS.read_text(encoding="utf-8")
+    assert "COPY --from=model /model /opt/model" in recorded
+    model_files = [
+        p.removeprefix("/opt/model/")
+        for p in document["requiredFiles"]
+        if p.startswith("/opt/model/")
+    ]
+    for name in model_files:
+        if name.startswith("assets/"):
+            assert "mv /tmp/out/assets /model/" in recorded
+            assert f'"{name.removeprefix("assets/")}"' in recorded, name
+        else:
+            assert re.search(rf"/model/(?:{re.escape(name)})?[\s;]", recorded), name
+    template = (REPO_ROOT / DECIDER_DIR / "MODIFICATIONS.md.in").read_text()
+    for step in ("merge_and_unload", "convert_hf_to_gguf.py", "llama-quantize"):
+        assert step in recorded and step in template, step
+    assert "--mmproj" in recorded and "--mmproj" in template
+    # vision.gguf is written only with VISION=true, so it is required only then.
+    assert ("/opt/model/vision.gguf" in document["requiredFiles"]) == (
+        document["buildArgs"]["VISION"] == "true"
+    )
+
+
 def test_the_notice_maps_every_model_file_to_its_licence(tmp_path):
     """Each file under /opt/model has a section naming its licence, and the files
     described are the ones the build requires the image to hold."""

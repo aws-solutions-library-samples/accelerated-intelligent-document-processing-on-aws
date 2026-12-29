@@ -1,10 +1,18 @@
-# The lines of deploy/lambda/Dockerfile in https://github.com/strands-labs/strands-decider
-# that /licenses/MODIFICATIONS.md reads its arg. and pip. values from, copied verbatim.
+# The upstream lines /licenses/MODIFICATIONS.md depends on, copied verbatim from
+# https://github.com/strands-labs/strands-decider at the source commit below: the
+# ARG and pip lines the notice reads its arg. and pip. values from, the model stage
+# that writes the files under /opt/model, and the lines of the build script and
+# the package that name those files and the steps the notice describes.
 # source-revision: 79bf6e7184c166990eec79034667cc0bfd445e12
 # dockerfile-sha256: e19348ea380f5bb76cb3f6dd1feea2143a93803e898f53742671525404760d3d
+#   (a record of which deploy/lambda/Dockerfile the lines came from; no test reads
+#   it, and the single-pin check on torch and transformers is only as complete as
+#   this copy, so copy every line of the Dockerfile that pins either.)
 # When image/image.json moves to another source commit, copy these lines again from
-# the Dockerfile at that commit and update both header values; the test fails until
-# the revision here matches the descriptor's.
+# that commit and update both header values; the test fails until the revision here
+# matches the descriptor's.
+#
+# deploy/lambda/Dockerfile
 ARG BASE=public.ecr.aws/lambda/python:3.12
 ARG LLAMA_CPP_REV=6184e92c57dcd34de8a3e381d7641a5e75250d5f
 RUN pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu \
@@ -14,4 +22,24 @@ ARG MODEL_REVISION=main
 ARG VISION=false
 ARG DECODER_PRECISION=q8_0
 ARG VISION_PRECISION=f16
+RUN --mount=type=tmpfs,target=/tmp/gguf \
+    && python prepare_model.py "${MODEL}" "${MODEL_REVISION}" /tmp/out "${VISION}" "${DECODER_PRECISION}" \
+    && mkdir /model \
+      python /llama/convert_hf_to_gguf.py /tmp/out/vision --mmproj --outtype "${VISION_PRECISION}" \
+        --outfile /tmp/gguf/vision.gguf && mv /tmp/gguf/vision.gguf /model/; fi \
+    && python /llama/convert_hf_to_gguf.py /tmp/out/torso --outtype f16 --outfile /tmp/gguf/torso.gguf \
+    && rm -rf /tmp/out/torso && mv /tmp/out/assets /model/ \
+      llama-quantize /tmp/gguf/torso.gguf /model/decider.gguf Q8_0; \
+    else mv /tmp/gguf/torso.gguf /model/decider.gguf; fi \
+COPY --from=model /model /opt/model
       pydantic==2.14.0 numpy==2.5.3 tokenizers==0.23.2 safetensors==0.8.0 pillow==12.0.0 \
+#
+# deploy/lambda/scripts/prepare_model.py
+#         model.torso.merge_and_unload() if hasattr(model.torso, "merge_and_unload") else model.torso
+#     lm.save_pretrained(os.path.join(out, "torso"))
+#     save_assets(model, os.path.join(out, "assets"), f"{model_id.split('/')[-1]}-{decoder}")
+#
+# src/strands_decider/hidden_engine.py (save_assets)
+#     model.tokenizer.backend_tokenizer.save(os.path.join(path, "tokenizer.json"))
+#     save_file(weights, os.path.join(path, "head.safetensors"))
+#     with open(os.path.join(path, "head_config.json"), "w", encoding="utf-8") as f:

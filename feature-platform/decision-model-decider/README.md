@@ -35,7 +35,7 @@ whose bytes changed), and read `image/MODIFICATIONS.md.in` again, since it state
 in prose what each build step does to the model files. Setting `VISION` to `false`
 also means removing `/opt/model/vision.gguf` from `requiredFiles` and its section
 from the template; otherwise the publish refuses the smaller image. A new source
-commit also means copying the Dockerfile lines the notice reads into
+commit also means copying the upstream lines the notice depends on into
 `scripts/tests/fixtures/strands_decider_dockerfile_pins.txt` again.
 
 Tests: `ui-deployer/tests`, run by `make test` and `make test-packages-cicd`; the
