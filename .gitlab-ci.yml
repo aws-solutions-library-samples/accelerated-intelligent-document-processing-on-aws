@@ -1765,11 +1765,12 @@ load_probe:
 # push to that branch, so a develop or main push matches once, when VERSION moves.
 # For any other source (web, api, trigger) GitLab treats `changes` as always
 # true, which is why the branch rules are limited to `push`; Run pipeline asks
-# with REQUEST_GOVCLOUD_TEST=true instead. An MR pipeline and a branch pipeline
-# cannot both post for one push: the workflow rules at the top of this file
-# create no branch pipeline while the branch has an open MR. Merging such an MR on
-# GitLab does post once more, for the merge commit on develop, which is a
-# different commit.
+# with REQUEST_GOVCLOUD_TEST=true instead, a per-run variable set on Run
+# pipeline (as a project variable it would post on every such pipeline). An MR
+# pipeline and a branch pipeline cannot both post for one push: the workflow
+# rules at the top of this file create no branch pipeline while the branch has
+# an open MR. Merging such an MR on GitLab does post once more, for the merge
+# commit on develop, which is a different commit.
 #
 # A label added to an open MR starts no pipeline, so it takes effect on the next
 # push or on "Run pipeline" for the MR.

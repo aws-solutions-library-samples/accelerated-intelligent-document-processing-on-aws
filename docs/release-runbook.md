@@ -347,7 +347,9 @@ before announcing the release.
 Run the checklist in [§5](#5-post-release-verification-checklist) before announcing
 anything.
 
-#### Before tagging: the GovCloud test of the release candidate
+### Step 5 — Tag and push
+
+#### First: a passing GovCloud test of the release candidate
 
 The GovCloud deploy test is a manual job (`govcloud_deploy`) in the GitLab pipeline,
 and only a person on the GovCloud access list can start it. So that the right people
@@ -376,10 +378,10 @@ instead.
 Before tagging, wait for a passing GovCloud test of the release candidate's commit:
 the **GovCloud integration tests (PASS)** post once the pipeline job can run, and
 the hand-run test above until then. A FAIL is a reason to stop and fix before
-Step 5. The request and the Slack setup it needs are described in
+tagging. The request and the Slack setup it needs are described in
 [CI/CD Automated Test Coverage](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).
 
-### Step 5 — Tag and push
+#### Then: tag and push
 
 ```bash
 git tag v<x.y.z>

@@ -90,9 +90,16 @@ STATUS = "GovCloud test needed"
 STATUS_CANDIDATE = f"{STATUS}: release candidate"
 STATUS_RELEASE = f"{STATUS}: release"
 STATUS_REQUESTED = f"{STATUS}: requested"
+#: Delete this caveat, and its mention in INSTRUCTIONS, once govcloud_deploy has a
+#: privileged runner (see `.docker_in_docker_service` in `.gitlab-ci.yml`).
+RUNNER_CAVEAT = (
+    "Until govcloud_deploy has a privileged runner it cannot complete: run "
+    "make transform-deploy-test-govcloud REGION=us-gov-west-1 by hand from a host "
+    "with Docker and GovCloud credentials instead, and post the result here"
+)
 INSTRUCTIONS = (
     "Click ▶ on govcloud_deploy in this pipeline; the result posts here when "
-    "teardown finishes"
+    f"teardown finishes. {RUNNER_CAVEAT}"
 )
 TIMEOUT_SECONDS = 15
 
@@ -279,7 +286,7 @@ def post(url: str, payload: Mapping[str, str]) -> bool:
         error.close()
         print(f"GovCloud test request was not posted: Slack answered {error.code}")
         return False
-    except (OSError, ValueError) as error:
+    except Exception as error:  # noqa: BLE001 - a failed post never fails the job
         # The class name only: the text of a URL error can quote the URL.
         print(f"GovCloud test request was not posted ({type(error).__name__})")
         return False

@@ -1372,7 +1372,9 @@ The job's rules, in order. The first that matches decides:
    created either);
 2. never on a scheduled pipeline (nor are they);
 3. run when `REQUEST_GOVCLOUD_TEST == "true"` on a merge request pipeline targeting
-   `develop` or a `develop` or `main` branch pipeline;
+   `develop` or a `develop` or `main` branch pipeline. It is a per-run variable, set
+   on Run pipeline; saved as a project variable it would post on every such
+   pipeline;
 4. run on a merge request pipeline targeting `develop` whose labels include
    `govcloud-test`;
 5. run on a merge request pipeline targeting `develop` with `changes: [VERSION]`;
@@ -1403,7 +1405,7 @@ Builder webhook variable is a string:
 | `pipeline_url` | `CI_PIPELINE_URL`, the pipeline whose button to press |
 | `mr_url` | the merge request's URL on a merge request pipeline, otherwise an empty string |
 | `reason` | as above, followed by the merge request's title in parentheses when there is one |
-| `instructions` | `Click ▶ on govcloud_deploy in this pipeline; the result posts here when teardown finishes` |
+| `instructions` | `Click ▶ on govcloud_deploy in this pipeline; the result posts here when teardown finishes.` followed, while `govcloud_deploy` cannot complete on its runner, by a sentence asking for the hand-run `make transform-deploy-test-govcloud REGION=us-gov-west-1` instead |
 
 `python3 scripts/sdlc/request_govcloud_test.py --dry-run` prints the payload and the
 variable it would post to, and posts nothing.
