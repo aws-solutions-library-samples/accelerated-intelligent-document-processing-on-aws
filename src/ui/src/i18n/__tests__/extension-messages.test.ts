@@ -6,7 +6,7 @@
  * The bundled extensions' own text is catalogued and translated with the UI's (issue #2267).
  *
  * An extension's page is a bundle of its own and cannot read the UI's catalogs, so its English
- * is declared in `feature-platform/<extension>/feature-ui/src/messages.ts` and
+ * is declared with `defineMessages` in the files of `feature-platform/<extension>/feature-ui/src` and
  * `make ui-i18n-extensions` writes it twice: into `extension-messages.generated.ts`, which the
  * extraction reads, and with its translations into the extension's `i18n.generated.ts`, which
  * its bundle carries with a small formatter. These tests hold both files to what the target
@@ -29,7 +29,7 @@ import frCA from '../fr-CA.json';
 /**
  * Each extension's generated module, through the alias only Vitest defines (see
  * src/test-utils/feature-platform.d.ts). Listed by name so that a test fails when an
- * extension gains a messages.ts without being listed here.
+ * extension gains messages without being listed here.
  */
 import * as docsByStatus from '@feature-platform/sample-feature/feature-ui/src/i18n.generated';
 import * as decisionModelDecider from '@feature-platform/decision-model-decider/feature-ui/src/i18n.generated';
@@ -85,7 +85,7 @@ const expected = (source: string, locale: string, values: Record<string, Value>)
 };
 
 describe("the bundled extensions' messages", () => {
-  it('are what make ui-i18n-extensions writes from each messages.ts and the catalogs', async () => {
+  it('are what make ui-i18n-extensions writes from the defineMessages calls and the catalogs', async () => {
     const outputs = await renderAll();
     expect(outputs.length).toBeGreaterThan(1);
     for (const [path, text] of outputs) {
@@ -123,7 +123,7 @@ describe("the bundled extensions' messages", () => {
     expect(checked).toBeGreaterThan(0);
   });
 
-  it('are listed here for every extension that has a messages.ts', () => {
+  it('are listed here for every extension that declares messages', () => {
     expect(Object.keys(MODULES).sort()).toEqual(collect().map((extension) => extension.name));
   });
 });
@@ -167,13 +167,14 @@ describe("the formatter an extension's bundle carries", () => {
   beforeAll(async () => {
     directory = mkdtempSync(join(tmpdir(), 'extension-text-'));
     const modulePath = join(directory, 'i18n.generated.ts');
+    const file = join(directory, 'App.tsx');
     const extension = {
       name: 'fixture',
       featureId: 'fixture',
       prefix: 'extensions.fixture.',
-      messagesPath: join(directory, 'messages.ts'),
+      files: [file],
       modulePath,
-      messages: Object.entries(fixture).map(([key, m]) => ({ key, ...m })),
+      messages: Object.entries(fixture).map(([key, m]) => ({ key, ...m, file })),
     };
     writeFileSync(modulePath, await renderModule(extension, translations));
     module = (await import(/* @vite-ignore */ pathToFileURL(modulePath).href)) as TextModule;

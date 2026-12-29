@@ -22,33 +22,33 @@ declare module '@feature-platform/sample-health-insurance-review/feature-ui/src/
 declare module '@feature-platform/*/feature-ui/src/i18n.generated' {
   import type { ReactNode } from 'react';
 
-  export interface MessageDescriptor {
+  export type TagFunction = (chunks: ReactNode[], key: string) => ReactNode;
+  export type NoMessageValues = Record<never, never>;
+  export type MessageValues = Record<string, string | number | TagFunction>;
+  export interface MessageDescriptor<V extends object = MessageValues> {
     id: string;
     defaultMessage: string;
     description: string;
+    readonly values?: (values: V) => void;
   }
-  export type TagFunction = (chunks: ReactNode[], key: string) => ReactNode;
-  export type Values = Record<string, string | number>;
-  export type RichValues = Record<string, string | number | TagFunction>;
+  export function defineMessages<Shape extends Record<string, object>>(messages: {
+    [K in keyof Shape]: MessageDescriptor<Shape[K]>;
+  }): { [K in keyof Shape]: MessageDescriptor<Shape[K]> };
   export interface Text {
-    t(message: MessageDescriptor, values?: Values): string;
-    rich(message: MessageDescriptor, values: RichValues): ReactNode[];
+    t(message: MessageDescriptor<NoMessageValues>): string;
+    t<V extends Record<string, string | number>>(message: MessageDescriptor<V>, values: V): string;
+    rich<V extends MessageValues>(message: MessageDescriptor<V>, values: V): ReactNode[];
     number(value: number, options?: Intl.NumberFormatOptions): string;
     fixed(value: number, digits: number): string;
     date(value: string | number | Date, options?: Intl.DateTimeFormatOptions): string;
   }
   export function createText(locale: string | undefined): Text;
   export class WordedError extends Error {
-    readonly descriptor: MessageDescriptor;
-    readonly values?: Values;
-    constructor(descriptor: MessageDescriptor, values?: Values);
+    readonly descriptor: MessageDescriptor<never>;
+    readonly values: Record<string, string | number>;
+    constructor(descriptor: MessageDescriptor<never>, values?: Record<string, string | number>);
   }
   export function errorText(text: Text, error: unknown): string;
-}
-
-/** Each bundled extension's English (its feature-ui/src/messages.ts). */
-declare module '@feature-platform/*/feature-ui/src/messages' {
-  export const messages: Record<string, { id: string; defaultMessage: string; description: string }>;
 }
 
 /*

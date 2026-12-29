@@ -7,6 +7,8 @@ export interface ExtensionMessage {
   id: string;
   defaultMessage: string;
   description: string;
+  /** The source file whose defineMessages call declares it. */
+  file: string;
 }
 
 export interface Extension {
@@ -15,7 +17,8 @@ export interface Extension {
   featureId: string;
   /** The start every one of its message ids has: `extensions.<featureId in camelCase>.`. */
   prefix: string;
-  messagesPath: string;
+  /** Its feature-ui/src files that call defineMessages, sorted. */
+  files: string[];
   modulePath: string;
 }
 

@@ -1064,9 +1064,9 @@ A library such as react-intl works too, if you bundle it; the host's message
 catalogs are not available to extensions. Treat `locale` like any other prop:
 never build HTML or a URL from it.
 
-The extensions bundled with the solution keep their English in
-`feature-ui/src/messages.ts` and are translated with the web UI's catalogs, which
-write each bundle its own translations (`make ui-i18n-extensions`, see the
+The extensions bundled with the solution declare their English as the web UI does,
+with `defineMessages` in the file that shows it, and are translated with the web UI's
+catalogs, which write each bundle its own translations (`make ui-i18n-extensions`, see the
 [i18n README](../src/ui/src/i18n/README.md#the-bundled-extensions-text)), so their
 code differs from the example above.
 
