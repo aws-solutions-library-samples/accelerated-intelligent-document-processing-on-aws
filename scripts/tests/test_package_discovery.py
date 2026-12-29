@@ -436,10 +436,11 @@ def test_no_built_wheel_carries_test_code(pyproject: Path) -> None:
 
     Function images install the first-party wheels (``idp_sdk/_core/images``), so
     whatever a wheel carries is in every image that names the distribution.
-    ``idp_common_pkg``'s ``packages.find`` once had no ``include``; with pyproject's
-    ``namespaces = true`` default it discovered ``tests`` and ``manual_tests`` as
-    packages beside ``idp_common``, and the shared install layer of every image that
-    installs ``idp_common`` held them.
+    ``idp_common_pkg``'s ``packages.find`` once had no ``include``, so it took every
+    top-level package beside ``idp_common``: ``tests``, a regular package with an
+    ``__init__.py``, and ``manual_tests``, a PEP 420 directory that pyproject's
+    ``namespaces = true`` default counts. The shared install layer of every image
+    that installs ``idp_common`` held both.
     """
     entries = _wheel_entries(pyproject)
     assert entries, f"{pyproject} built an empty wheel"
