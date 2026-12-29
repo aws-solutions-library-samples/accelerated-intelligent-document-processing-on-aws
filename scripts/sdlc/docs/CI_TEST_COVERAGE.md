@@ -1405,7 +1405,7 @@ Builder webhook variable is a string:
 | `pipeline_url` | `CI_PIPELINE_URL`, the pipeline whose button to press |
 | `mr_url` | the merge request's URL on a merge request pipeline, otherwise an empty string |
 | `reason` | as above, followed by the merge request's title in parentheses when there is one |
-| `instructions` | `Click ▶ on govcloud_deploy in this pipeline; the result posts here when teardown finishes.` followed, while `govcloud_deploy` cannot complete on its runner, by a sentence asking for the hand-run `make transform-deploy-test-govcloud REGION=us-gov-west-1` instead |
+| `instructions` | while `govcloud_deploy` cannot complete on its runner, a sentence asking for the hand-run `make transform-deploy-test-govcloud REGION=us-gov-west-1` instead, then `Once it can: click ▶ on govcloud_deploy in this pipeline; the result posts here when teardown finishes` |
 
 `python3 scripts/sdlc/request_govcloud_test.py --dry-run` prints the payload and the
 variable it would post to, and posts nothing.

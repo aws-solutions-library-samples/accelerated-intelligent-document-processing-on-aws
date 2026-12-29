@@ -1811,6 +1811,8 @@ govcloud_test_request:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $REQUEST_GOVCLOUD_TEST == "true" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop" || $CI_COMMIT_BRANCH == "develop" || $CI_COMMIT_BRANCH == "main")
+    # GitLab joins CI_MERGE_REQUEST_LABELS with bare commas, which is what the
+    # anchors match; the script splits on commas and strips each label.
     - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop" && $CI_MERGE_REQUEST_LABELS =~ /(^|,)govcloud-test(,|$)/
     - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "develop"
       changes: [VERSION]

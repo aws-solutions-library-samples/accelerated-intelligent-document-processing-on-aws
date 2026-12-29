@@ -48,6 +48,7 @@ missing or refused webhook is one line in the job log and exit status 0.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -98,8 +99,8 @@ RUNNER_CAVEAT = (
     "with Docker and GovCloud credentials instead, and post the result here"
 )
 INSTRUCTIONS = (
-    "Click ▶ on govcloud_deploy in this pipeline; the result posts here when "
-    f"teardown finishes. {RUNNER_CAVEAT}"
+    f"{RUNNER_CAVEAT}. Once it can: click ▶ on govcloud_deploy in this pipeline; "
+    "the result posts here when teardown finishes"
 )
 TIMEOUT_SECONDS = 15
 
@@ -284,7 +285,8 @@ def post(url: str, payload: Mapping[str, str]) -> bool:
         with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
             status = response.status
     except HTTPError as error:
-        error.close()
+        with contextlib.suppress(Exception):
+            error.close()
         print(f"GovCloud test request was not posted: Slack answered {error.code}")
         return False
     except Exception as error:  # noqa: BLE001 - a failed post never fails the job
