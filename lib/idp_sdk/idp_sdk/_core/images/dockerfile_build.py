@@ -9,8 +9,8 @@ Dockerfiles install system packages or compile and convert things with ``RUN``:
 * the decision-model decider's Lambda image, whose Dockerfile belongs to the
   upstream ``strands-decider`` repository (it compiles llama.cpp and downloads,
   merges and quantizes the model);
-* the Test Set Generator's AgentCore Runtime container, which needs Debian's Pango
-  and cairo for WeasyPrint.
+* the Test Set Generator's AgentCore Runtime container, which needs Debian's Pango,
+  HarfBuzz and fontconfig for WeasyPrint.
 
 Their ``RUN`` steps execute arm64 code, so the build needs an arm64 host or QEMU
 user-mode emulation registered with the kernel (``binfmt_misc``).
