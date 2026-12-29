@@ -4,7 +4,7 @@
 /**
  * The Queue Progress panel's line in French (Canada), with the committed catalog. A Test Studio queue counts its
  * completed documents: the count stands alone and the noun agrees with the total, so no count reads with a plural
- * the total chose (« 0 documents sur 2 000 terminés » was the defect).
+ * the total chose (« 0 sur 2 000 documents terminés », never « 0 documents sur 2 000 terminés »).
  */
 
 import React from 'react';

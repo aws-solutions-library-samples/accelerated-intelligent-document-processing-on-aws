@@ -4,8 +4,9 @@ import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl
 
 /**
  * A document's evaluation status as its label. The status is the value the backend stores on the
- * document (`EvaluationStatus`): the evaluation step writes the first six and the baseline copy
- * writes `BASELINE_COPYING`, `BASELINE_AVAILABLE` and `BASELINE_ERROR`.
+ * document (`EvaluationStatus`): the evaluation step writes `RUNNING`, `COMPLETED`, `FAILED`,
+ * `NO_BASELINE`, `TIMED_OUT` and `DISABLED`, and the baseline copy writes `BASELINE_COPYING`,
+ * `BASELINE_AVAILABLE` and `BASELINE_ERROR`.
  *
  * English is the stored value itself, so the English screen reads like the CLI and the SDK; a
  * translation spells it out as a short label. A value this map does not know is shown as stored in

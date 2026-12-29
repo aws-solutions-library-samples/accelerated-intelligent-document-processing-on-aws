@@ -184,7 +184,7 @@ const messages = defineMessages<{
   },
 });
 
-/** A JSON panel's error: what failed, and the JSON parser's own message. */
+/** A JSON panel's error: what failed, and why: a readable reason for the common cases, else the browser's JSON parser message. */
 interface JsonError {
   kind: 'invalid' | 'cannotFormat';
   detail: string;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 /**
  * The JSON Editor tab's parser error: a common case reads as a readable reason in the UI's
- * language, not as the browser's English parser message (review of PR 1, C4).
+ * language, not as the browser's English parser message.
  */
 import React from 'react';
 import { screen } from '@testing-library/react';

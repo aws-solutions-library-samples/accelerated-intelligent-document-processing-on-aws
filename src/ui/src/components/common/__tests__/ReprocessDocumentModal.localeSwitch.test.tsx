@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 /**
  * The Reprocess dialog keeps the chosen profile's name, not its option, so after a language
- * switch the profile field shows « {name} (Active) » in the new language (ruling 25).
+ * switch the profile field shows « {name} (Active) » in the new language.
  */
 import React from 'react';
 import { screen, waitFor } from '@testing-library/react';

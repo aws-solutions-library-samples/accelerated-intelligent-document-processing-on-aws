@@ -4,8 +4,9 @@
  * Reports › Evaluation Report under `fr-CA`: with a fixture catalog the headline scores' labels,
  * notes and ratings, the count of sections not evaluated, the misclassified-pages warning, a
  * section's How to fix steps, a list value's size and the help on how scores are computed read
- * French. The comparison method names, the metric keys, the classes and the evaluation's own
- * reasons stay as the evaluation writes them. The results are requested once: neither the
+ * French. The comparison method names, the metric keys, the class names and the reasons a class
+ * author wrote stay as recorded; a no_extractable_schema reason and a page with no recorded
+ * class read from the catalog. The results are requested once: neither the
  * catalog's arrival nor a language switch requests them again, and a field row opened before the
  * switch stays open. Under `en` the same renders read today's English, with the singular for a
  * total of one.

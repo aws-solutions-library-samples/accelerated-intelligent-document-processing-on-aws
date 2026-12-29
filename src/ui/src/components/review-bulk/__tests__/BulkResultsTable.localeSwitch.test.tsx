@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 /**
  * The outcome filter keeps the chosen outcome's value, not its option, so after a language
- * switch the filter shows the outcome's label in the new language (ruling 25).
+ * switch the filter shows the outcome's label in the new language.
  */
 import React from 'react';
 import { act, screen } from '@testing-library/react';

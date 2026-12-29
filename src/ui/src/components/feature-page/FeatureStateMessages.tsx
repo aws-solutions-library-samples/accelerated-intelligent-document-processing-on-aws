@@ -575,8 +575,6 @@ export const SubscriptionRequired: React.FC<{
 
 /**
  * The Install and Update wording for a host that installs extensions with Terraform.
- * Only these go through react-intl: the CloudFormation wording around them is
- * untouched, so a CloudFormation host renders exactly what it did before.
  */
 const terraformMessages = defineMessages<{
   install: NoMessageValues;
@@ -662,7 +660,7 @@ const terraformMessages = defineMessages<{
  * (and its two copies in the `list_catalog_features` and `get_feature_launch_url`
  * resolvers) writes it. The server sends English text rather than a code, so the
  * known sentence is recognised here and rendered in the UI's language; any other
- * text is shown as the server sent it.
+ * text is shown as the server sent it, with its codes worded in the UI's language.
  */
 const TERRAFORM_NO_MODULE_REASON =
   /^(\S+) is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module \(its catalog entry does not list ssm in hostValueSources\)\. It can be installed on this host once a release of it reads host values from Parameter Store\.$/;
@@ -678,7 +676,8 @@ const TERRAFORM_NO_POINTER_REASON =
 
 /**
  * The reason a Terraform host cannot install the release, in the UI's language when the
- * server sent one of the known sentences, and as the server sent it otherwise.
+ * server sent one of the known sentences, and otherwise as the server sent it, with its codes
+ * worded in the UI's language.
  */
 export const TerraformUnavailableReason: React.FC<{ reason: string }> = ({ reason }) => {
   const intl = useIntl();

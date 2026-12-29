@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * The hooks whose own errors became UiError (issue #2267, PR 1). A hook that has no intl keeps
+ * The hooks whose own errors are a UiError. A hook that has no intl keeps
  * the UiError it raised, so the screen words it in the UI's language; a hook that has intl words
  * its error in French (Canada) under fr-CA. The English is the text the error always had.
  */

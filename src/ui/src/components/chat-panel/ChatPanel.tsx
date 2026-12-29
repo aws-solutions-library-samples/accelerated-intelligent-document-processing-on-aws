@@ -61,8 +61,9 @@ interface ChatDocumentUpdate {
 type StatusType = 'loading' | 'info' | 'error' | 'success';
 
 /**
- * The error above the chat: text from the server or from a thrown error, kept as it arrives, or one
- * of the panel's messages, formatted at render so it follows a language switch.
+ * The error above the chat: the server's or a thrown error's text, with its codes worded in the
+ * UI's language when it is caught, or a UiError or one of the panel's messages, formatted at render
+ * so it follows a language switch.
  */
 type PanelError =
   | string

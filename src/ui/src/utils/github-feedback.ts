@@ -300,11 +300,13 @@ const MAX_FIELD_UNITS = 20000;
  * estimate: a pass whose estimate is unusable halves the field instead, and a
  * terminating fallback below drops fields until the URL fits.
  *
- * ⚠️ Not every pass strictly shrinks its field. `TRUNCATION_NOTE` is appended
- * unconditionally, so for a value under about 149 units halving and re-noting
- * makes it *longer*, converging to a fixed point rather than descending. That is
- * why `MAX_SHRINK_PASSES` and the fallback exist — the floor is around 149 units
- * per field, and five such fields cannot approach the budget.
+ * ⚠️ Not every pass strictly shrinks its field. The note (`TRUNCATION_NOTE`, with
+ * its translation when one is given) is appended unconditionally, so for a value
+ * under about twice the note's length halving and re-noting makes it *longer*,
+ * converging to a fixed point rather than descending. That is why
+ * `MAX_SHRINK_PASSES` and the fallback exist — the floor is about twice the note
+ * per field (around 149 units with the English note alone), and five such fields
+ * of English or French text stay well under the budget.
  */
 const buildUrl = (template: string, title: string, fields: Record<string, string | undefined>, notes?: FeedbackNotes): string => {
   // The note actually written (English, plus the translation when given): the byte budget counts this one.
