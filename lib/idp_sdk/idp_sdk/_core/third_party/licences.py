@@ -163,7 +163,6 @@ def election_applies(election: Election, declared: str) -> bool:
     return bool(re.search(election.offered, declared or "", re.IGNORECASE))
 
 
-
 #: ``(pattern, name)`` matched against a licence's title (its first 600 characters).
 #: The earliest match wins, because a licence's body can name another licence (the
 #: GPL-2.0 preamble mentions the Library GPL).

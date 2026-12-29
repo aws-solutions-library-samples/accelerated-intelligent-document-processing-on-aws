@@ -474,7 +474,8 @@ def test_missing_and_unknown_licences_are_listed_not_dropped(layout, tmp_path):
         "** silentlib; version 2.0 -- https://pypi.org/project/silentlib/2.0/\n"
         f"{notice.NO_COPYRIGHT}\nLicense: NOT DECLARED"
     )
-    assert "\nLicense: License: Weird Proprietary Terms 1.0\n" in entry(text, "oddlib")
+    # The field name is the inventory's, not the notice's.
+    assert "\nLicense: Weird Proprietary Terms 1.0\n" in entry(text, "oddlib")
     assert entry(text, "silentlib").endswith(notice.NO_TEXT)
     assert [e.component.name for e in result.blockers if e.blockers] == [
         e.component.name for e in result.blockers
@@ -1782,11 +1783,16 @@ def test_a_library_the_runtime_copies_takes_the_licence_files_the_image_build_ad
     assert notice.SOURCES_MANIFEST in gdbm and GPL3_TEXT.strip() in gdbm
     bzip2 = next(e for e in built.entries if e.component.name == "bzip2")
     assert bzip2.blockers and "published with each release" not in entry(text, "bzip2")
-    assert "SOURCES.txt" not in {e.component.name for e in built.entries}
+    assert not [e for e in built.entries if "SOURCES.txt" in e.component.evidence]
 
 
 def test_code_that_only_carries_a_licence_like_name_is_not_licence_text():
-    for name in ("licences.py", "notice.cpython-312.pyc", "license-update.mjs", "LICENSE.json"):
+    for name in (
+        "licences.py",
+        "notice.cpython-312.pyc",
+        "license-update.mjs",
+        "LICENSE.json",
+    ):
         assert not layers.licence_name(name), name
     for name in ("LICENSE", "NOTICE.txt", "COPYING.LIB", "LICENSE.md", "notice.html"):
         assert layers.licence_name(name), name
@@ -1880,4 +1886,112 @@ def test_what_the_notice_could_not_read_is_reported_and_refused_when_strict():
     publishing.refuse_blockers(built, {}, said.append)
     assert said == ["Third-party notice: not read: layer sha256:ab: not a gzip stream"]
     with pytest.raises(publishing.NoticeError, match="1 items it could not read"):
-        publishing.refuse_blockers(built, {"IDP_THIRD_PARTY_NOTICE_STRICT": "1"}, said.append)
+        publishing.refuse_blockers(
+            built, {"IDP_THIRD_PARTY_NOTICE_STRICT": "1"}, said.append
+        )
+
+
+def _npm_layer_image(out: Layout, key: str) -> None:
+    out.image(
+        key,
+        out.blob(
+            _tar_layer(
+                {"usr/local/bin/npm": b"#!/usr/bin/env node\n"},
+                executable=("usr/local/bin/npm",),
+            )
+        ),
+    )
+
+
+def test_the_publisher_puts_each_image_s_notice_in_it_and_refuses_a_package_manager(
+    tmp_path, monkeypatch
+):
+    import idp_sdk._core.publish as publish_module
+
+    layout = _manifest_layout(tmp_path)
+    monkeypatch.setattr(publish_module, "IMAGE_LAYOUT_DIR", str(layout))
+    monkeypatch.setattr(publish_module, "IMAGE_WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    pub = _bare_publisher(tmp_path, monkeypatch)
+    found = pub.add_third_party_notices_to_images()
+    assert found is not None
+    _, text = _notice_in_image(layout, "with-app")
+    assert text.startswith("The GenAI IDP Accelerator container image with-app ")
+    future, executor = pub.start_third_party_scan()
+    assert future.result() is found  # the scan is not repeated
+    executor.shutdown()
+    # With the notice off nothing is added, but what no image may hold is still read.
+    monkeypatch.setenv("IDP_THIRD_PARTY_NOTICE", "off")
+    assert (
+        _bare_publisher(tmp_path, monkeypatch).add_third_party_notices_to_images()
+        is None
+    )
+    forbidden = Layout(tmp_path / "forbidden")
+    _npm_layer_image(forbidden, "node")
+    monkeypatch.setattr(publish_module, "IMAGE_LAYOUT_DIR", str(forbidden.write()))
+    with pytest.raises(Exception, match="The images cannot be published: .*npm"):
+        _bare_publisher(tmp_path, monkeypatch).add_third_party_notices_to_images()
+    monkeypatch.setattr(publish_module, "IMAGE_LAYOUT_DIR", str(tmp_path / "none"))
+    assert (
+        _bare_publisher(tmp_path, monkeypatch).add_third_party_notices_to_images()
+        is None
+    )
+
+
+def test_the_extension_operation_puts_each_image_s_notice_in_it(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from idp_sdk import IDPClient
+    from idp_sdk.exceptions import IDPValidationError
+
+    layout = _manifest_layout(tmp_path)
+    images_ = SimpleNamespace(
+        layout_dir=str(layout),
+        work_dir=str(tmp_path / "work"),
+        checkout=str(tmp_path),
+        digests={},
+    )
+    operations = IDPClient(region="us-east-1").publish
+    changed = operations.add_extension_image_notices(
+        images_, version="1.0.0", product="Demo extension"
+    )
+    assert set(changed) == {"with-app", "base-only"}
+    assert images_.digests == changed
+    _, text = _notice_in_image(layout, "base-only")
+    assert text.startswith("The Demo extension container image base-only ")
+    forbidden = Layout(tmp_path / "forbidden")
+    _npm_layer_image(forbidden, "node")
+    images_.layout_dir = str(forbidden.write())
+    with pytest.raises(IDPValidationError, match="cannot be published"):
+        operations.add_extension_image_notices(
+            images_, version="1.0.0", product="Demo extension"
+        )
+    images_.layout_dir = str(tmp_path / "none")
+    assert (
+        operations.add_extension_image_notices(
+            images_, version="1.0.0", product="Demo extension"
+        )
+        == {}
+    )
+
+
+@pytest.mark.parametrize(
+    "declared, shown",
+    [
+        ("License-Expression: MIT | Classifier: OSI Approved :: MIT License", "MIT"),
+        ("License: BSD | Classifier: OSI Approved :: BSD License", "BSD"),
+        (
+            "Classifier: OSI Approved :: Apache Software License",
+            "Apache Software License",
+        ),
+        ("Apache-2.0", "Apache-2.0"),
+    ],
+)
+def test_a_python_licence_is_shown_without_its_metadata_field_names(declared, shown):
+    built = notice.build(
+        version="9.9.9",
+        components=[images.Component("python", "pkg", "1.0", declared)],
+        texts={},
+    )
+    assert f"\nLicense: {shown}\n" in built.text()
+    assert json.loads(built.json())["components"][0]["licenceDeclared"] == declared

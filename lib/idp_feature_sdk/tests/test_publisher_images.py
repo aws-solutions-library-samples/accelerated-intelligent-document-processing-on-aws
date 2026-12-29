@@ -656,9 +656,7 @@ def test_an_extension_publish_produces_its_third_party_notice(
         "following third-party software/licensing:\n\n"
     )
     assert "\n\n----------------\n\n** leftpad; version 1.0 -- " in text
-    assert (
-        "\nCopyright 2020 Leftpad Authors\nLicense: License-Expression: MIT\n" in text
-    )
+    assert "\nCopyright 2020 Leftpad Authors\nLicense: MIT\n" in text
 
 
 def _image_notice(objects: dict[str, bytes]) -> str:

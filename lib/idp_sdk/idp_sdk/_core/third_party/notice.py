@@ -412,9 +412,32 @@ def _address(component: Component) -> str:
     return "no address recorded"
 
 
+def _python_licence(declared: str) -> str:
+    """The licence a Python distribution's metadata states, without the field names.
+
+    ``images.dist_declared`` keeps every field verbatim (``License-Expression: MIT |
+    Classifier: OSI Approved :: MIT License``), which the inventory records; the
+    notice shows the most specific one, as the attribution format has it.
+    """
+    fields: dict[str, str] = {}
+    for part in declared.split(" | "):
+        name, _, value = part.partition(": ")
+        if name in ("License-Expression", "License", "Classifier") and value:
+            fields.setdefault(name, value)
+    if not fields:
+        return declared
+    if "License-Expression" in fields:
+        return fields["License-Expression"]
+    if "License" in fields:
+        return fields["License"]
+    return fields["Classifier"].replace("OSI Approved :: ", "")
+
+
 def _licence_line(entry: Entry) -> str:
     component = entry.component
     licence = entry.licence
+    if component.kind == "python" and licence == component.declared:
+        licence = _python_licence(licence)
     if not licence:
         return "NOT DECLARED (no licence metadata and no recognisable licence file in the artifact)"
     if component.declared_from == "text" and not (
