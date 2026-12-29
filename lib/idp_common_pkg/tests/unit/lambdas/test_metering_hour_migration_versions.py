@@ -229,7 +229,8 @@ def test_a_sweep_with_time_left_is_not_cut_short(s3, mig, monkeypatch):
 
 
 def test_a_listing_that_runs_long_still_leaves_time_to_delete(s3, mig, monkeypatch):
-    """The listing stops halfway, so what it found can still be deleted."""
+    """The listing stops halfway, so what it found can still be deleted, and the
+    sweep says it did not see everything."""
     keys = [f"metering/date=2026-12-24/{n}abc.parquet" for n in range(2)]
     for key in keys:
         s3.put_object(Bucket=BUCKET, Key=key, Body=b"rows")
@@ -255,5 +256,6 @@ def test_a_listing_that_runs_long_still_leaves_time_to_delete(s3, mig, monkeypat
     swept, problem = mig._sweep_if_time(Context(), BUCKET)
 
     assert swept == 2
-    assert problem == ""
+    assert "ran out of time" in problem
+    assert "migrate_metering_hour_partition.py" in problem
     assert all(_entries(s3, key) == [] for key in keys)

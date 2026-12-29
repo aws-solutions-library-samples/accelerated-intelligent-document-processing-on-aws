@@ -357,8 +357,8 @@ def keys_deleted_with_versions_left(
     Such a key was deleted without a version id, so its earlier versions are
     still recoverable. ``delimiter`` leaves out every key that contains it after
     the prefix, as ``ListObjectVersions`` does. ``stop`` is asked after each
-    page; when it answers true, no further page is requested and the keys found
-    so far are returned. Returned in key order.
+    page that has another after it; when it answers true, no further page is
+    requested and the keys found so far are returned. Returned in key order.
     """
     found: Set[str] = set()
     paginator = s3_client.get_paginator("list_object_versions")
@@ -369,7 +369,7 @@ def keys_deleted_with_versions_left(
         for marker in page.get("DeleteMarkers") or []:
             if marker.get("IsLatest") and marker.get("Key"):
                 found.add(marker["Key"])
-        if stop is not None and stop():
+        if page.get("IsTruncated") and stop is not None and stop():
             break
     return sorted(found)
 

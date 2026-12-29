@@ -245,7 +245,10 @@ def test_the_writer_removes_every_version_of_an_earlier_name(s3):
 
 def test_listing_deleted_keys_requests_no_page_after_it_is_told_to_stop():
     pages = [
-        {"DeleteMarkers": [{"Key": "metering/a", "IsLatest": True}]},
+        {
+            "DeleteMarkers": [{"Key": "metering/a", "IsLatest": True}],
+            "IsTruncated": True,
+        },
         {"DeleteMarkers": [{"Key": "metering/b", "IsLatest": True}]},
     ]
     pulled = []
@@ -268,3 +271,19 @@ def test_listing_deleted_keys_requests_no_page_after_it_is_told_to_stop():
         "metering/a",
         "metering/b",
     ]
+
+
+def test_listing_deleted_keys_does_not_ask_to_stop_after_the_last_page():
+    """A stop asked after the last page would report a complete listing as cut."""
+    asked = []
+    client = MagicMock()
+    client.get_paginator.return_value.paginate.return_value = [
+        {"DeleteMarkers": [{"Key": "metering/a", "IsLatest": True}]}
+    ]
+
+    found = d.keys_deleted_with_versions_left(
+        client, BUCKET, "metering/", stop=lambda: asked.append(1) or True
+    )
+
+    assert found == ["metering/a"]
+    assert asked == []

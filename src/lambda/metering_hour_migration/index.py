@@ -112,10 +112,14 @@ DATE_PART_PATTERN = re.compile(r"^metering/date=(\d{4}-\d{2}-\d{2})/([^/]+\.parq
 
 # Cap boto3 retries and per-call timeouts so a hung S3 API doesn't
 # stretch a single worker past the outer deadline. Round-8 review fix.
+# Adaptive mode keeps that cap and adds client-side rate limiting, which the
+# per-key ListObjectVersions of delete_every_version needs at this
+# concurrency; the pool holds a connection for every worker.
 _boto_config = boto3.session.Config(
-    retries={"max_attempts": 3, "mode": "standard"},
+    retries={"max_attempts": 3, "mode": "adaptive"},
     connect_timeout=5,
     read_timeout=15,
+    max_pool_connections=COPY_CONCURRENCY,
 )
 s3_client = boto3.client("s3", config=_boto_config)
 
@@ -375,7 +379,8 @@ def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
     hour-partitioned copies out of the listing.
 
     The listing stops halfway to ``stop_at``, so a listing that runs long
-    still leaves time to delete what it found. Keys are then deleted
+    still leaves time to delete what it found; a listing cut short is
+    reported as a sweep that ran out of time. Keys are then deleted
     ``SWEEP_BATCH`` at a time until ``_clock()`` passes ``stop_at``, leaving
     the rest.
 
@@ -389,9 +394,12 @@ def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
         return stop_at is not None and _clock() >= stop_at
 
     list_until = None if stop_at is None else (_clock() + stop_at) / 2
+    listing_cut = False
 
     def listing_out_of_time() -> bool:
-        return list_until is not None and _clock() >= list_until
+        nonlocal listing_cut
+        listing_cut = list_until is not None and _clock() >= list_until
+        return listing_cut
 
     try:
         keys = [
@@ -421,7 +429,7 @@ def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
         swept += len(batch)
     if swept:
         logger.info(f"Deleted every version of {swept} moved metering files")
-    if out_of_time():
+    if out_of_time() or listing_cut:
         logger.warning(
             f"Stopped the version sweep after {swept} files to leave time to "
             f"answer CloudFormation; {_RUN_THE_SCRIPT} (--bucket {bucket})"
