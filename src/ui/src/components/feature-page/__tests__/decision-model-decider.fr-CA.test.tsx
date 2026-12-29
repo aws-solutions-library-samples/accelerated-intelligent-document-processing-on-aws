@@ -15,6 +15,9 @@ import { catalogText, extensionContext } from '../../../test-utils/bundledExtens
 
 const fr = (id: string) => catalogText('fr-CA', `extensions.decisionModelDecider.${id}`);
 const english = (id: string) => catalogText('en', `extensions.decisionModelDecider.${id}`);
+/** The line under the title, with the installed version. */
+const description = (locale: 'en' | 'fr-CA', version: string) =>
+  catalogText(locale, 'extensions.decisionModelDecider.page.description', { version });
 const textOf = (element: Element | null) => element?.textContent?.replace(/\s+/g, ' ').trim();
 
 afterEach(() => vi.restoreAllMocks());
@@ -25,6 +28,7 @@ describe('the Strands Decider extension page in French (Canada)', () => {
     const context = extensionContext({ featureId: 'decision-model-decider', installedVersion: '0.1.9', mainStackName: 'IDP-test' });
     const { container } = render(<App {...context} />);
     expect(screen.getByText(fr('page.title'))).toBeTruthy();
+    expect(screen.getByText(description('fr-CA', '0.1.9'))).toBeTruthy();
     expect(screen.getByText(fr('page.intro'))).toBeTruthy();
     for (const label of ['page.configurationProfile', 'page.hostStack', 'page.endpoint', 'page.endpointValue']) {
       expect(screen.getByText(fr(label))).toBeTruthy();
@@ -44,8 +48,10 @@ describe('the Strands Decider extension page in French (Canada)', () => {
   it('re-words the page when the language switches, without a remount', () => {
     const { rerender } = render(<App {...extensionContext()} />);
     expect(screen.getByText(fr('page.title'))).toBeTruthy();
+    expect(screen.getByText(description('fr-CA', '0.1.0'))).toBeTruthy();
     rerender(<App {...extensionContext({ locale: 'en' })} />);
     expect(screen.getByText(english('page.title'))).toBeTruthy();
+    expect(screen.getByText(description('en', '0.1.0'))).toBeTruthy();
     expect(screen.getByText(english('page.intro'))).toBeTruthy();
   });
 });
