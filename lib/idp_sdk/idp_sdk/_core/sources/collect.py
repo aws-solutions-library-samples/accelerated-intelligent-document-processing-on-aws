@@ -9,9 +9,10 @@ the named text (Corretto's ``version.txt`` holds the tag), so a pin that names t
 wrong archive is refused when it is made, not only when the bytes change.
 
 The release's files go to ``<prefix>/<version>/sources/<file>``, each once, with its
-SHA-256 as object metadata, and ``sources/SOURCES-MANIFEST.json`` lists them. A
-file already there with the same SHA-256 is left as it is, and one with other bytes
-is never replaced: the publish stops, naming the key, because a published source
+SHA-256 as object metadata, and ``sources/SOURCES-MANIFEST.json`` lists them (the
+manifest is rewritten when it differs, because it is derived from the spec). A
+source file already there with the same SHA-256 is left as it is, and one with
+other bytes is never replaced: the publish stops, naming the key, because a published source
 file is what an earlier deployment's notice points at. A source that cannot be
 fetched, or whose bytes differ from the pin, stops the publish too.
 """
@@ -61,7 +62,10 @@ def _delay(attempt: int, retry_after: str | None) -> float:
         try:
             return min(MAX_DELAY, max(0.0, float(retry_after)))
         except ValueError:
-            when = email.utils.parsedate_to_datetime(retry_after)
+            try:
+                when = email.utils.parsedate_to_datetime(retry_after)
+            except (TypeError, ValueError):
+                when = None  # neither seconds nor a date: back off as usual
             if when is not None:
                 return min(MAX_DELAY, max(0.0, when.timestamp() - time.time()))
     return random.uniform(0, min(MAX_DELAY, 2.0**attempt))  # nosec B311 - jitter, not security
@@ -324,7 +328,9 @@ def publish_sources(
     document = manifest(spec, idp_version, chosen)
     body = manifest_body(document)
     digest = hashlib.sha256(body).hexdigest()
-    if not _present(s3, bucket, key, digest):
+    # The manifest is derived from the spec and names content-addressed files, so a
+    # re-publish of the version after a spec edit rewrites it; the files never are.
+    if (_remote(s3, bucket, key) or {}).get("sha256") != digest:
         s3.put_object(
             Bucket=bucket,
             Key=key,
