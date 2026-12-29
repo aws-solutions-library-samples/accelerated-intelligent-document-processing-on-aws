@@ -425,8 +425,17 @@ name; once the rollback restores the earlier `metering` table, Athena reads both
 counts those rows twice. To clear them, grant the two actions to the identity that
 runs `scripts/migrate_metering_hour_partition.py` and run it: it copies each such file
 again and deletes the original with every version. The sweep of earlier versions
-only reports that it could not delete them, the update completes, and those versions
-expire with the bucket's retention, or are deleted when you run the same script.
+does not fail the update: when it is refused, or runs out of the time its invocation
+has left, it records that only in the `MeteringHourMigrationFunction` log group (CloudFormation names it `<stack name>-MeteringHourMigrationFunctionLogGroup-<suffix>`), and the versions it left are deleted when you
+run the same script.
+
+The custom resource now migrates at most 25,000 old-layout metering files inline,
+where it migrated 30,000 before, because each file also has its versions listed. A
+stack with more fails the update before its `metering` table changes, and the stack
+rolls back. Count the old-layout files first with the listing in
+[`metering` partitioning](./reporting-sql-layer.md#23-metering-partitioning-write-time-not-queue-time),
+and above that number run `scripts/migrate_metering_hour_partition.py` before the
+update. Only a stack that has not updated since a release before 0.6.7 has such files.
 
 **What changes:** every document and every class keeps reporting data of its own. A
 document key with characters other than letters, digits, `.` and `-` gets a new file
