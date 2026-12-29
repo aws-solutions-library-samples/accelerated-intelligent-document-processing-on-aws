@@ -34,11 +34,14 @@ export const onImportExcelAsync = (file: Event): Promise<Record<string, unknown>
     fileReader.readAsBinaryString(files![0]);
   });
 
+/** The cell where the sheet's rows start (row 1 stays free for a heading): technical, never shown. */
+const SHEET_ORIGIN = 'A2';
+
 export const exportToExcel = async (data: Record<string, unknown>[], nameFile: string): Promise<void> => {
   if (data.length > 0) {
     const wb = XLSX.utils.book_new();
 
-    const ws = XLSX.utils.json_to_sheet(data, { origin: 'A2' });
+    const ws = XLSX.utils.json_to_sheet(data, { origin: SHEET_ORIGIN });
     XLSX.utils.sheet_add_aoa(ws, []); // heading: array of arrays
 
     XLSX.utils.book_append_sheet(wb, ws);

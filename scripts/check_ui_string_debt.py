@@ -60,7 +60,7 @@ a. ``eslint-plugin-i18next`` skips every string inside a ``const ALL_CAPS = ...`
    running the same rule and lists with that skip neutralised: **679 strings inside
    184 ALL-CAPS declarations in 78 files** are not counted, 552 of them inside
    object or array literals under user-facing keys (``COLUMN_DEFINITIONS_MAIN``,
-   ``FORMAT_OPTIONS``, ``METRIC_CONFIGS``, ``LANGUAGE_CODES`` ...), 77 bare string
+   ``FORMAT_OPTIONS``, ``METRIC_CONFIGS`` ...), 77 bare string
    constants (``const DISMISS_LABEL = 'Dismiss'``), the rest inside arrow functions
    and templates. They are paid down as the conversion PRs replace those constants
    with ``defineMessages`` descriptors and render-time formatting; the gap is

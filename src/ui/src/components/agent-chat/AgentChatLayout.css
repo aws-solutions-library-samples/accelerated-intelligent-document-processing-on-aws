@@ -35,7 +35,9 @@
   text-align: center;
   opacity: 0;
   transform: translateY(20px);
-  transition: opacity 0.8s ease-out, transform 0.8s ease-out;
+  transition:
+    opacity 0.8s ease-out,
+    transform 0.8s ease-out;
 }
 
 .welcome-text.animate-in {
@@ -43,18 +45,17 @@
   transform: translateY(0);
 }
 
+/* A line height that scales with the font size, so a heading that wraps (a longer
+   translated name) does not draw its second line over its first. */
 .welcome-text h2 {
   font-size: 2rem;
+  line-height: 1.25;
 }
 
 .welcome-text h2 span {
-  background-image: linear-gradient(#09f,
-      #5c7fff,
-      #5c7fff,
-      #8575ff,
-      #962eff);
+  background-image: linear-gradient(#09f, #5c7fff, #5c7fff, #8575ff, #962eff);
   background-clip: text;
-  color: transparent
+  color: transparent;
 }
 
 /* Custom styling for user and assistant messages */
@@ -233,7 +234,7 @@
 }
 
 .tool-usage-container details summary::before {
-  content: "▶";
+  content: '▶';
   display: inline-block;
   width: 16px;
   transition: transform 0.2s ease;
@@ -249,7 +250,6 @@
 .tool-usage-container details summary:hover {
   background: #f2f3f3;
 }
-
 
 /* Custom button styling for agent tool component - primary button appearance */
 .agent-tool-component button {

@@ -138,8 +138,9 @@ MCOE_PAGE = "marginal-cost-of-error.md"
 #: config_library/ sits outside docs/, so the docs site rewrites this to a blob URL.
 PRICING_FROM_PAGES = "../../config_library/pricing.yaml"
 COLD_NOTE = (
-    "*Costs come from each value's first, cold-cache run: repeat runs reuse the prompt "
-    "cache the first run wrote, which a document processed once would not.*"
+    "*Costs come from one run of each value, the one that wrote the most prompt cache "
+    "(the earliest, on a tie): the other runs read cache an earlier run wrote, which a "
+    "document processed once would not.*"
 )
 MCOE_CAPTION = (
     f" Lines give the [marginal cost of error]({MCOE_PAGE}) from the cheapest value: "
@@ -1931,7 +1932,7 @@ def strata_table(
         f"{thing}'s own Amazon Bedrock and Amazon Textract metering, without the "
         f"{things} left out, so it can be lower than the run cost in the table above"
         + (
-            ", from each value's first, cold-cache run"
+            ", from the run of each value that wrote the most prompt cache"
             if cold
             else ", averaged over runs that share no prompt cache"
         )

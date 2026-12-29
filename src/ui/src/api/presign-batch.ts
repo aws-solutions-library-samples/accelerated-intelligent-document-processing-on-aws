@@ -171,8 +171,11 @@ export const presignedUrlsNeedRefresh = (
  */
 const normaliseVersionId = (versionId?: string | null): string | undefined => (versionId && versionId !== 'null' ? versionId : undefined);
 
-/** Map key for an object identity. `\u0000` cannot occur in an S3 key or a VersionId. */
-const pairKey = (s3Uri: string, versionId?: string | null): string => `${s3Uri}\u0000${normaliseVersionId(versionId) ?? ''}`;
+/** Joins the two halves of a map key. `\u0000` cannot occur in an S3 key or a VersionId. */
+const KEY_SEPARATOR = '\u0000';
+
+/** Map key for an object identity. */
+const pairKey = (s3Uri: string, versionId?: string | null): string => `${s3Uri}${KEY_SEPARATOR}${normaliseVersionId(versionId) ?? ''}`;
 
 // No `signedAt`: nothing was signed, so there is no minting time and
 // `presignedUrlsNeedRefresh` must answer false for it.

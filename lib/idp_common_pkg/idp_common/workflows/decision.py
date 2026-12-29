@@ -206,26 +206,79 @@ def evaluate_decision_step(
 
     ``model_ref`` is what the step named (``ruleset:<name>`` or a workflow model) and is
     recorded with the event. An engine refusal or a model that does not compile refers.
+
+    ``model_name`` is the key the model is stored under in ``models``. The engine finds a
+    model by the namespace and name on its ``definitions`` element, which the key need
+    not equal, so those are read from the keyed model and sent instead; a keyed model
+    with no definitions name refers, naming the key.
     """
     engine = engine or KieEngine()
+    namespace, engine_name = "", model_name
+    if model_name and isinstance(models.get(model_name), str):
+        from .dmn_guard import model_identity
+
+        identity = model_identity(models[model_name])
+        # An unreadable model goes to the engine under its key, which refuses it.
+        if identity is not None:
+            namespace, engine_name = identity
+            # Both refused here, before any engine request: the reason says so.
+            if not engine_name.strip():
+                return _refused(
+                    model_ref,
+                    inputs,
+                    "NO_MODEL_NAME",
+                    f"the model {model_name!r} has no definitions name",
+                    [],
+                    reason="the model cannot be identified: NO_MODEL_NAME",
+                )
+            # Every other key with the same identity, so the message names them all.
+            others = sorted(
+                key
+                for key, xml in models.items()
+                if key != model_name
+                and isinstance(xml, str)
+                and model_identity(xml) == identity
+            )
+            if others:
+                return _refused(
+                    model_ref,
+                    inputs,
+                    "DUPLICATE_MODEL_NAME",
+                    f"the model {model_name!r} has the same namespace and "
+                    f"definitions name as {', '.join(repr(o) for o in others)}",
+                    [],
+                    reason="the model cannot be identified: DUPLICATE_MODEL_NAME",
+                )
     try:
         evaluation = engine.evaluate_model(
-            models, inputs, decisions=decisions, model_name=model_name
+            models,
+            inputs,
+            decisions=decisions,
+            namespace=namespace,
+            model_name=engine_name,
         )
     except EngineRefusal as refusal:
-        return DecisionStepOutcome(
-            status="refer",
-            reason=f"the decision engine refused the model: {refusal.code}",
-            event={
-                "type": "decision_evaluated",
-                "model": model_ref,
-                "inputs_used": dict(inputs),
-                "outcome": "refer",
-                "error": {
-                    "code": refusal.code,
-                    "message": str(refusal),
-                    "findings": refusal.findings,
-                },
-            },
-        )
+        return _refused(model_ref, inputs, refusal.code, str(refusal), refusal.findings)
     return interpret(evaluation, required=required, model=model_ref, inputs=inputs)
+
+
+def _refused(
+    model_ref: str,
+    inputs: Mapping[str, Any],
+    code: str,
+    message: str,
+    findings: Any = None,
+    *,
+    reason: str = "",
+) -> DecisionStepOutcome:
+    return DecisionStepOutcome(
+        status="refer",
+        reason=reason or f"the decision engine refused the model: {code}",
+        event={
+            "type": "decision_evaluated",
+            "model": model_ref,
+            "inputs_used": dict(inputs),
+            "outcome": "refer",
+            "error": {"code": code, "message": message, "findings": findings},
+        },
+    )

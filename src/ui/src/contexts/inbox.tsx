@@ -23,7 +23,7 @@ import type { InboxMessage, InboxMutationResult } from '../graphql/generated/ope
 import { localizeInboxMessage } from '../components/inbox/server-messages';
 import useAppContext from './app';
 import usePolling from '../hooks/use-polling';
-import { describeApiError } from '../hooks/utils/graphql-error';
+import { describeApiError, raisedErrorMessages, UiError } from '../hooks/utils/graphql-error';
 
 const client = generateClient();
 const logger = new ConsoleLogger('InboxProvider');
@@ -150,7 +150,7 @@ const messages = defineMessages<{
 
 // The API returns null only when the resolver failed without an error envelope.
 const requireResult = (value: InboxMutationResult | null | undefined, field: string): InboxMutationResult => {
-  if (value == null) throw new Error(`${field} returned no result`);
+  if (value == null) throw new UiError(raisedErrorMessages.noResult, { operation: field });
   return value;
 };
 

@@ -137,6 +137,7 @@ datasets:
   omniai: {name: "OmniAI-OCR-Benchmark, bank checks (20)", short: "OmniAI, bank checks", chart: "OmniAI bank checks", kind: fields, link: "../idp-fundamentals/benchmark-datasets.md#omniai-ocr-benchmark", preset: ocr-benchmark, testset: ocr-benchmark, docs: 20, max_failed: 3}
   omniai_all: {name: "OmniAI-OCR-Benchmark, all 9 formats (293 documents)", short: "OmniAI", chart: "OmniAI documents", kind: fields, link: "../idp-fundamentals/benchmark-datasets.md#omniai-ocr-benchmark", preset: ocr-benchmark, testset: ocr-benchmark, docs: 293}
   fake_w2: {name: "Fake-W2-Tax-Forms (W-2 forms, 45 fields)", short: "Fake-W2", chart: "Fake-W2 forms", kind: fields, link: "../idp-fundamentals/benchmark-datasets.md#fake-w2-tax-forms", preset: fake-w2, testset: fake-w2, docs: 20}
+  extractbenchpro: {name: "ExtractBench Pro, stratified sample (26 documents, 1 to 56 pages)", short: "ExtractBench Pro", chart: "ExtractBench Pro documents", kind: fields, link: "../idp-fundamentals/benchmark-datasets.md#extractbench-pro", preset: extractbenchpro, testset: extractbenchpro-stratified, docs: 26}
   docsplit: {name: "DocSplit-Poly-Seq (20 packets)", short: "DocSplit", chart: "DocSplit packets", kind: packet, link: "../idp-fundamentals/benchmark-datasets.md#docsplit-poly-seq", preset: docsplit, testset: docsplit, docs: 20, max_failed: 6}
   docsplit_100: {name: "DocSplit-Poly-Seq (100 packets)", short: "DocSplit", chart: "DocSplit packets", kind: packet, link: "../idp-fundamentals/benchmark-datasets.md#docsplit-poly-seq", preset: docsplit, testset: docsplit, docs: 100, max_failed: 10}
   docsplit_sameclass: {name: "DocSplit same-class runs (60 packets)", short: "Same-class runs", chart: "Same-class packets", kind: packet, about: "60 packets we built from the pages of DocSplit packets 101 to 500, 879 pages in all. Each packet holds one run of documents of the same class back to back: 40 runs of two and 20 of three, over all 13 classes. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.", preset: docsplit, testset: docsplit-sameclass, docs: 60, max_failed: 6}
@@ -693,6 +694,21 @@ ablations:
     runs: 3
     metrics: [weighted_accuracy, all_fields_right, median_seconds]
     plot: [weighted_accuracy, all_fields_right]
+  - id: EX-17
+    page: extraction
+    notes: "Scored with the ExtractBench evaluator, single-pass scored a mean value F1 of 55.2 and 51.5 in its two runs against agentic's 36.5 and 36.4, and cell accuracy (matched values over compared values, from the stack's evaluator) of 46.3 and 42.1 against 19.8 and 19.3; no document failed in any run. Single-pass returned almost nothing on three documents, the two largest among them, and flagged each `extraction_incomplete` in both runs, where agentic scored 24 to 65; it scored 99 to 100 on the next four largest. The correction pass changed 9 to 12 of the 20 sharded sections a run and moved value F1 by 3.0 points on average, within two standard errors (3.1), for 28% more cost (the metered Bedrock, Textract and Lambda cost of its two runs against agentic's; the table's cost comes from one cold run of each and leaves Lambda out). The two single-page charts many feet long scored 0 in every run of every value: the default 2,600 by 3,600 pixel page ceiling leaves about 16 to 20 pixels per inch, OCR finds no text and the model returns every value empty."
+    question: "Is agentic extraction worth it on documents whose values need rules, charts or custom terms?"
+    heading: "Agentic extraction on hard documents"
+    takeaway: "Single-pass scored higher on hard documents, unless output runs out"
+    varies: "extraction mode and the correction pass"
+    changes: "Extraction mode (`extraction.mode`) and, in agentic mode, the correction pass (`extraction.agentic.correction_pass.enabled`)"
+    values: ["Single-pass (Simple, preset default)", "Agentic (Advanced)", "Agentic, correction pass on"]
+    set: [{"extraction.mode": "simple"}, {"extraction.mode": "advanced"}, {"extraction.mode": "advanced", "extraction.agentic.correction_pass.enabled": true}]
+    holds: "The stack-managed `extractbenchpro` profile as shipped: Claude Sonnet 5.5 extraction, one class per document matched by file name, separate confidence scoring with Amazon Nova Lite and escalation. The profile sets Claude Sonnet 5.5, overriding the solution-wide default extraction model, Claude Sonnet 5; summarization and rule validation are off, so the costs include neither; the confidence settings are the solution defaults. Agentic values use the shipped agentic defaults: a section of up to 12,000 OCR tokens and 30 pages goes to one agent, a longer one to shards of five pages"
+    datasets: [extractbenchpro]
+    runs: 2
+    metrics: [weighted_accuracy, all_fields_right, extraction_tokens, total_tokens, median_seconds]
+    plot: weighted_accuracy
   - id: EX-13
     page: extraction
     question: "How should I extract sections that hold several records?"

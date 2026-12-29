@@ -6,7 +6,6 @@
 // inline (results shown at once) or as a background job (Home › Jobs).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Checkbox, FormField, Select, SpaceBetween, Spinner } from '@cloudscape-design/components';
-import type { SelectProps } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
 import DateRangeFields, { lastDaysRange, toIsoRange, validateDateRange } from '../common/DateRangeFields';
@@ -186,21 +185,17 @@ interface BulkSkipModalProps {
   onJobStarted: (jobId: string) => void;
 }
 
-const ProfileSelect = ({
-  value,
-  onChange,
-}: {
-  value: SelectProps.Option | null;
-  onChange: (option: SelectProps.Option) => void;
-}): React.JSX.Element => {
+/** The profile picker. It keeps the profile's name, and shows the option built from the current list, so its label follows a language switch. */
+const ProfileSelect = ({ value, onChange }: { value: string | null; onChange: (profile: string | null) => void }): React.JSX.Element => {
   const intl = useIntl();
   const { getVersionOptions, loading } = useConfigurationVersions();
+  const options = getVersionOptions();
   return (
     <FormField label={intl.formatMessage(messages.profileLabel)} description={intl.formatMessage(messages.profileDescription)}>
       <Select
-        selectedOption={value}
-        onChange={({ detail }) => onChange(detail.selectedOption)}
-        options={getVersionOptions()}
+        selectedOption={value ? (options.find((option) => option.value === value) ?? { value, label: value }) : null}
+        onChange={({ detail }) => onChange(detail.selectedOption.value ?? null)}
+        options={options}
         statusType={loading ? 'loading' : 'finished'}
         loadingText={intl.formatMessage(messages.profilesLoading)}
         placeholder={intl.formatMessage(messages.profilePlaceholder)}
@@ -213,7 +208,7 @@ const ProfileSelect = ({
 
 const BulkSkipModal = ({ mode, objectKeys = [], onDismiss, onFinished, onJobStarted }: BulkSkipModalProps): React.JSX.Element => {
   const intl = useIntl();
-  const [profile, setProfile] = useState<SelectProps.Option | null>(null);
+  const [profile, setProfile] = useState<string | null>(null);
   const [range, setRange] = useState<DateRangeValue>(() => lastDaysRange(7));
   const [dryRun, setDryRun] = useState<BulkSkipAllReviewsResult | null>(null);
   const [counting, setCounting] = useState(false);
@@ -225,9 +220,9 @@ const BulkSkipModal = ({ mode, objectKeys = [], onDismiss, onFinished, onJobStar
   const rangeProblem = mode === 'PROFILE' ? validateDateRange(range, intl) : null;
   const scope = useMemo<BulkSkipScope | null>(() => {
     if (mode === 'SELECTED') return objectKeys.length > 0 ? { mode, objectKeys } : null;
-    if (!profile?.value || rangeProblem) return null;
+    if (!profile || rangeProblem) return null;
     const { startDateTime, endDateTime } = toIsoRange(range);
-    return { mode, profile: profile.value, submittedFrom: startDateTime, submittedTo: endDateTime };
+    return { mode, profile, submittedFrom: startDateTime, submittedTo: endDateTime };
   }, [mode, objectKeys, profile, range, rangeProblem]);
 
   useEffect(() => {
@@ -245,7 +240,7 @@ const BulkSkipModal = ({ mode, objectKeys = [], onDismiss, onFinished, onJobStar
             if (id === request.current) setDryRun(result);
           })
           .catch((e) => {
-            if (id === request.current) setError(intl.formatMessage(messages.countFailed, { error: getErrorMessage(e) }));
+            if (id === request.current) setError(intl.formatMessage(messages.countFailed, { error: getErrorMessage(e, intl) }));
           })
           .finally(() => {
             if (id === request.current) setCounting(false);
@@ -265,7 +260,7 @@ const BulkSkipModal = ({ mode, objectKeys = [], onDismiss, onFinished, onJobStar
       if (result.runMode === 'ASYNC' && result.jobId) onJobStarted(result.jobId);
       else onFinished(result);
     } catch (e) {
-      setError(intl.formatMessage(messages.runFailed, { error: getErrorMessage(e) }));
+      setError(intl.formatMessage(messages.runFailed, { error: getErrorMessage(e, intl) }));
     } finally {
       setRunning(false);
     }

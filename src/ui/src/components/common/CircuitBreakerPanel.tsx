@@ -18,6 +18,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 
 import useUserRole from '../../hooks/use-user-role';
+import { getErrorMessage } from '../../utils/errorUtils';
 import type { CircuitBreakerStatus } from '../../graphql/generated/operation-types';
 import { formatDateTime, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
@@ -253,13 +254,14 @@ const fieldLabels = defineMessages<{
 });
 
 /**
- * The notice after an action: a failure's own text (the server's or a thrown error's), kept as it
- * arrives, or one of the dialog's messages, worded at render so it follows a language switch. The
- * dialog stays mounted, and only a new action or a dismiss clears the notice.
+ * The notice after an action: a failure's own error (the server's text or a thrown error), or one
+ * of the dialog's messages. Both are worded at render, so they follow a language switch: the error
+ * through getErrorMessage, which words a UiError and the server's codes and leaves other text as
+ * sent. The dialog stays mounted, and only a new action or a dismiss clears the notice.
  */
 type Feedback =
   | { readonly type: 'success' | 'error'; readonly message: TypedMessageDescriptor<NoMessageValues> }
-  | { readonly type: 'error'; readonly text: string };
+  | { readonly type: 'error'; readonly error: unknown };
 
 interface CircuitBreakerPanelProps {
   visible: boolean;
@@ -307,8 +309,8 @@ const CircuitBreakerPanel = ({ visible, status, onDismiss, onPause, onResume, on
     } catch (err) {
       logger.error(`${activeAction} failed`, err);
       const gqlError = err as { errors?: { message?: string }[] };
-      const detail = gqlError?.errors?.[0]?.message || (err instanceof Error ? err.message : null);
-      setFeedback(detail === null ? { type: 'error', message: messages.requestFailed } : { type: 'error', text: detail });
+      const hasText = Boolean(gqlError?.errors?.[0]?.message || (err instanceof Error && err.message));
+      setFeedback(hasText ? { type: 'error', error: err } : { type: 'error', message: messages.requestFailed });
     } finally {
       setSubmitting(false);
     }
@@ -365,7 +367,7 @@ const CircuitBreakerPanel = ({ visible, status, onDismiss, onPause, onResume, on
 
         {feedback && (
           <Alert type={feedback.type} dismissible onDismiss={() => setFeedback(null)}>
-            {'text' in feedback ? feedback.text : <FormattedMessage {...feedback.message} />}
+            {'error' in feedback ? getErrorMessage(feedback.error, intl) : <FormattedMessage {...feedback.message} />}
           </Alert>
         )}
 
