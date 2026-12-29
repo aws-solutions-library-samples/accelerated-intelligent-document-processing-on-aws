@@ -488,8 +488,8 @@ const ConfigurationVersionsTable = ({
       sortingField: 'createdAt',
       // 226: the French (Canada) date (`2026-12-28 23 h 58 min 58 s`) is 184 px
       // wide at the default 14 px font (Noto Sans digits are 8 px each, so every date is the
-      // same width) and the cell adds 19 px of padding on each side.
-      // 184 + 38 = 222, plus 4 px to spare for a font with wider letters.
+      // same width) and the cell adds 19 px of padding on each side. 184 + 38 = 222, plus 4 px
+      // to spare for a font with wider letters.
       // The Korean date (`2026. 12. 28. 오후 11:58:58`, 171 px) and the English one
       // (`12/28/2026, 11:58:58 PM`, 162 px) fit in it too.
       width: 226,

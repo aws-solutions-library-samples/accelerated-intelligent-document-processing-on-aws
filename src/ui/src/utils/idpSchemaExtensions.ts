@@ -148,7 +148,7 @@ export const unresolvedRefs = (cls: unknown, classes: readonly unknown[] = []): 
 };
 
 let englishIntl: IntlShape | null = null;
-/** English formatting for callers given no IntlShape, such as the schema hooks without an IntlProvider. */
+/** English formatting for callers given no IntlShape, such as useSchemaValidation without an IntlProvider. */
 export const english = (): IntlShape => {
   englishIntl ??= createIntl({ locale: 'en', defaultLocale: 'en', messages: {}, onError: () => undefined });
   return englishIntl;

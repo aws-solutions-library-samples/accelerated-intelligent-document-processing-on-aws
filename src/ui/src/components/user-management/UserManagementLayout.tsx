@@ -1132,8 +1132,8 @@ const UserManagementLayout = (): React.JSX.Element => {
     {
       id: 'allowedConfigVersions',
       // The two scope headers may wrap. In French (« Périmètre des profils », « Périmètre des jeux de
-      // tests ») they made the table 1,436 px wide at 1,600 px with the navigation open, in a 1,191 px
-      // box, and pushed the Actions column out of view; the English (1,203 px) fitted but for 12 px.
+      // tests ») they made the table 1,436 px wide in a test page at 1,600 px with the navigation open, in a
+      // 1,191 px box, and pushed the Actions column out of view; the English (1,203 px) fitted but for 12 px.
       header: <span style={WRAPPING_HEADER}>{intl.formatMessage(messages.configScopeColumn)}</span>,
       cell: (item: User) => formatConfigVersions(item.allowedConfigVersions, item),
     },
@@ -1187,7 +1187,7 @@ const UserManagementLayout = (): React.JSX.Element => {
       // « Modifier le » on one line (75.5 px in the button's font, plus 40 for the button's padding, 40 for the
       // cell's and 4): « Modifier le périmètre » then takes two lines, with « Supprimer » under it. Narrower, the
       // column wrapped its header and buttons one letter per line. At 160 the French table needs 1,135 px for 17
-      // users in its 1,161 px box with the navigation open.
+      // users, and the app at 1,600 × 1,000 with the navigation open gives it a 1,161 px box.
       minWidth: 160,
       cell: (item: User) => (
         <SpaceBetween direction="horizontal" size="xs">
