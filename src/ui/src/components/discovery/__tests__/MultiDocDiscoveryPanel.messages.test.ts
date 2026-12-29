@@ -4,7 +4,7 @@
 /**
  * The Multiple Documents tab's messages in English, read from the extracted catalog (`en.json`) so the test sees what the screen ships: each
  * plural reads right at 0, 1 and 2, and each message that holds an apostrophe, a pair of tags or
- * a dash formats to the literal it replaced.
+ * a dash formats to the English the screen shows.
  */
 
 import { createIntl } from 'react-intl';
@@ -42,7 +42,7 @@ describe('Multiple Documents messages with an apostrophe, a tag or a dash, in En
     );
   });
 
-  it('keeps the text around the bold parts, as the JSX had it', () => {
+  it('keeps the text around the bold parts', () => {
     expect(sayRich('discovery.multiDoc.defaultProfileReadOnly')).toBe(
       'The default configuration profile is read-only and cannot be overwritten by discovery. Click Create profile to save the discovered schema to a new configuration profile (it will be seeded from default).',
     );

@@ -6,9 +6,8 @@
  * header and its Export menu, the selection bar, the class lists, the validation alert and the
  * Add Class, Add Attribute / Rule, Edit Class, Delete Class and Wipe All dialogs.
  *
- * The inspector (right column) is converted by another change and the five type labels of the
- * Attribute Type drop-down by the schemaConstants change, so the checks read the header, the class
- * column, the attribute list column and the dialogs, and name the type labels in `allowed`.
+ * The checks read the header, the class column, the attribute list column and the dialogs; the
+ * inspector (right column) has its own test (SchemaInspector.fr-CA.test.tsx).
  * Class, attribute and rule names are data and stay as stored.
  */
 import React from 'react';

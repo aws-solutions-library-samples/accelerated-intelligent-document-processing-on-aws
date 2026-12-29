@@ -3,7 +3,7 @@
 
 /**
  * The schema editors' option lists (`constants/schemaConstants.ts`): each label and description is a
- * message, formatted where the option is shown. In English every one reads as the literal it replaced
+ * message, formatted where the option is shown. In English every one reads as its default message
  * (including the URI template format, whose braces are escaped in ICU), model ids stay as they are, and
  * under `fr-CA` each comes from the catalog.
  */

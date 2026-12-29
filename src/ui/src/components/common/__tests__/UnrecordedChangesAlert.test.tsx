@@ -38,7 +38,7 @@ describe('UnrecordedChangesAlert', () => {
     expect(screen.getByText('MyI9').tagName).toBe('STRONG');
   });
 
-  it('keeps the old English sentence', () => {
+  it('words the sentence in English', () => {
     const { container } = render(<UnrecordedChangesAlert profileName="MyI9" publishedRevision={2} profileMatchesPublished={false} />);
     expect(container.textContent).toContain(
       'The configuration of MyI9 was changed without recording a revision, so documents processed with this profile still run r2. Make any change and save the profile to record a revision that matches what is shown here; saving it unchanged does not.',

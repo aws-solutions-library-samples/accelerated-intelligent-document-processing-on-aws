@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The inspector's messages in English read as the literals they replaced: the ones that hold braces,
+ * The inspector's messages in English: the ones that hold braces,
  * angle brackets, backslashes, apostrophes and line breaks (ICU escapes), the plural of the class
  * usage count, and the sentence built around the wrapper property name.
  */

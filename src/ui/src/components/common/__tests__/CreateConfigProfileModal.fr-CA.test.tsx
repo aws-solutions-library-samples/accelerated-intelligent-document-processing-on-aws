@@ -4,7 +4,7 @@
  * The Create New Configuration Profile dialog under `fr-CA` with a marked catalog: its title,
  * buttons, fields, help and constraint texts, the Copy from profile drop-down, and every error
  * it can show come from the catalog. Profile names are data and stay as typed. The English of
- * the messages with an argument is pinned to the text they replaced.
+ * the messages with an argument is asserted word for word.
  */
 import React from 'react';
 import { act, screen, waitFor } from '@testing-library/react';
@@ -223,7 +223,7 @@ describe('CreateConfigProfileModal in English', () => {
       </IntlProvider>,
     );
 
-  it('stores the old English copy description', async () => {
+  it('stores the copy description in English', async () => {
     saveAsNewVersion.mockResolvedValueOnce({ success: true });
     const onCreated = vi.fn();
     english(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={onCreated} />);
@@ -234,7 +234,7 @@ describe('CreateConfigProfileModal in English', () => {
     expect(saveAsNewVersion.mock.calls[0][2]).toBe('Copied from lending');
   });
 
-  it('keeps the old English of every error', async () => {
+  it('words every error in English', async () => {
     const user = userEvent.setup();
     english(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="default" onCreated={vi.fn()} />);
     const type = async (name: string) => {

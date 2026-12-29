@@ -3,8 +3,8 @@
 
 /**
  * The English of the schema builder page's messages: the plurals at 0, 1 and 2, the
- * Document/Policy wording, the Export menu and the dialogs; and that adding an attribute still
- * works with the default and a picked type (the selected type is no longer an object with a label).
+ * Document/Policy wording, the Export menu and the dialogs; and that adding an attribute works
+ * with the default and a picked type (the state holds the type's value).
  */
 import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
