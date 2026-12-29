@@ -8946,6 +8946,14 @@ def multi_discover(
     "IDP_REMOTE_ARM64_BUILDER, then auto). IDP_SKIP_DOCKERFILE_IMAGES=1 leaves "
     "those images out instead",
 )
+@click.option(
+    "--source-bundle/--no-source-bundle",
+    default=None,
+    help="Publish the source of the third-party components the images and web UI "
+    "carry under <prefix>/<version>/source/ (default: on; --no-source-bundle is for "
+    "developer publishes). The publish fails, naming the component, when a source "
+    "cannot be found",
+)
 def publish(
     source_dir: str,
     bucket_basename: Optional[str],
@@ -8973,6 +8981,7 @@ def publish(
     buildkit_image: Optional[str],
     registry_mirror: tuple,
     remote_arm64_builder: Optional[str],
+    source_bundle: Optional[bool],
 ):
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
@@ -9044,6 +9053,7 @@ def publish(
             buildkit_image=buildkit_image,
             registry_mirrors=list(registry_mirror) or None,
             remote_arm64_builder=remote_arm64_builder,
+            source_bundle=source_bundle,
         )
 
         if not result.success:
@@ -9078,6 +9088,15 @@ def publish(
                     "so a lifecycle rule expiring untagged images could remove "
                     "them[/yellow]"
                 )
+
+        if result.source_bundle:
+            bundle = result.source_bundle
+            console.print(
+                f"[green]✓ Source bundle: {escape(str(bundle.components))} components, "
+                f"{escape(str(bundle.files_uploaded))} of {escape(str(bundle.files_total))} "
+                f"archives uploaded ({bundle.bytes_total / 1e6:.1f} MB in all), index "
+                f"{escape(bundle.index_key)}[/green]"
+            )
 
         # Print deployment URLs
         console.print()

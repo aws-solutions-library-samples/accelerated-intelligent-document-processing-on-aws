@@ -90,7 +90,12 @@ from .evaluation import (
 from .fit_check import FitCheckResult
 from .manifest import ManifestDocument, ManifestResult, ManifestValidationResult
 from .mcp import McpCredential, McpCredentialIssued
-from .publish import ImagePushResult, PublishResult, TemplateTransformResult
+from .publish import (
+    ImagePushResult,
+    PublishResult,
+    SourceBundleResult,
+    TemplateTransformResult,
+)
 from .review_queues import ReviewQueueDefinition, ReviewQueuePage, ReviewReasonEntry
 from .search import SearchCitation, SearchDocumentReference, SearchResult
 from .stack import (
@@ -237,6 +242,7 @@ __all__ = [
     # Publish models
     "ImagePushResult",
     "PublishResult",
+    "SourceBundleResult",
     "TemplateTransformResult",
     # Assessment models
     "AssessmentConfidenceResult",

@@ -89,6 +89,34 @@ class ImageLayoutResult(BaseModel):
     )
 
 
+class SourceBundleResult(BaseModel):
+    """What a publish put under ``<prefix>/<version>/source/`` of the artifacts bucket."""
+
+    index_key: str = Field(
+        description="Key of index.json, which maps each component to its source archive"
+    )
+    components: int = Field(
+        default=0, description="Components whose source the bundle carries"
+    )
+    counts: Dict[str, int] = Field(
+        default_factory=dict,
+        description=(
+            "Components by kind (python-distribution, wheel-bundled-library, "
+            "embedded-java-library, java-runtime)"
+        ),
+    )
+    files_total: int = Field(default=0, description="Source archives in the bundle")
+    files_uploaded: int = Field(
+        default=0,
+        description="Archives this publish uploaded (the others were present)",
+    )
+    bytes_total: int = Field(default=0, description="Bytes of those archives")
+    bytes_uploaded: int = Field(default=0, description="Bytes this publish uploaded")
+    index_uploaded: bool = Field(
+        default=False, description="Whether index.json was written (it had changed)"
+    )
+
+
 class PublishResult(BaseModel):
     """Result of a publish (build + upload) operation."""
 
@@ -155,6 +183,13 @@ class PublishResult(BaseModel):
     image_layout: Optional[ImageLayoutResult] = Field(
         default=None,
         description="What the publish uploaded of the image layout (None with no images)",
+    )
+    source_bundle: Optional[SourceBundleResult] = Field(
+        default=None,
+        description=(
+            "What the publish uploaded of the source bundle (None when it was not "
+            "published: --source-bundle off, or a private publish without on)"
+        ),
     )
     extensions_left_out: List[str] = Field(
         default_factory=list,

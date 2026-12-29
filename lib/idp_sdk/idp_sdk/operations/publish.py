@@ -30,6 +30,7 @@ from idp_sdk.models.publish import (
     ImageLayoutResult,
     ImagePushResult,
     PublishResult,
+    SourceBundleResult,
     TemplateTransformResult,
 )
 
@@ -185,6 +186,25 @@ def _publisher_images(
     )
 
 
+def _publisher_source_bundle(publisher) -> Optional[SourceBundleResult]:
+    """What a finished publisher uploaded of the source bundle, as the SDK model."""
+    from idp_sdk._core import source_bundle
+
+    upload = getattr(publisher, "source_bundle_upload", None)
+    if not isinstance(upload, source_bundle.BundleUploadResult):
+        return None
+    return SourceBundleResult(
+        index_key=upload.index_key,
+        components=upload.components,
+        counts=dict(upload.counts),
+        files_total=upload.files_total,
+        files_uploaded=upload.files_uploaded,
+        bytes_total=upload.bytes_total,
+        bytes_uploaded=upload.bytes_uploaded,
+        index_uploaded=upload.index_uploaded,
+    )
+
+
 def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
     """The SDK model of an ``image_publish.LayoutUploadResult``, or None."""
     if upload is None:
@@ -288,6 +308,7 @@ class PublishOperation:
         buildkit_image: Optional[str] = None,
         registry_mirrors: Optional[List[str]] = None,
         remote_arm64_builder: Optional[str] = None,
+        source_bundle: Optional[bool] = None,
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
@@ -355,6 +376,12 @@ class PublishOperation:
                 ``never`` refuses where the host cannot build it. Default
                 ``IDP_REMOTE_ARM64_BUILDER``, then ``auto``. Setting
                 ``IDP_SKIP_DOCKERFILE_IMAGES=1`` leaves those images out instead.
+            source_bundle: Whether to publish the source of the third-party
+                components the images and web UI carry under
+                ``<prefix>/<version>/source/``, with ``index.json`` mapping each
+                component to its source files. ``None`` (the default) and ``True``
+                publish it; ``False`` is for a developer publish. The publish fails,
+                naming the component, when a source cannot be found.
 
         Returns:
             PublishResult with template paths, URLs, and status.
@@ -435,6 +462,8 @@ class PublishOperation:
                     f"{remote_arm64_builder!r}"
                 )
             publish_args.extend(["--remote-arm64-builder", remote_arm64_builder])
+        if source_bundle is not None:
+            publish_args.extend(["--source-bundle", "on" if source_bundle else "off"])
         publish_args.extend(
             _mirror_args(
                 {
@@ -475,6 +504,7 @@ class PublishOperation:
             finally:
                 os.chdir(original_cwd)
             image_push, image_layout, extensions_left_out = _publisher_images(publisher)
+            source_bundle_result = _publisher_source_bundle(publisher)
 
             # Read VERSION for result
             version = ""
@@ -700,6 +730,7 @@ class PublishOperation:
                 success=True,
                 image_push=image_push,
                 image_layout=image_layout,
+                source_bundle=source_bundle_result,
                 extensions_left_out=extensions_left_out,
                 terraform_module_url=terraform_info.get("moduleUrl"),
                 terraform_module_sha256=terraform_info.get("sha256"),
@@ -875,6 +906,66 @@ class PublishOperation:
         images.plan()
         images.apply_settings()
         return images
+
+    def source_bundle(
+        self,
+        s3: Any,
+        bucket: str,
+        prefix_and_version: str,
+        *,
+        cache_dir: str,
+        layout_dir: Optional[str] = None,
+        ui_lockfiles: Optional[List[Tuple[str, str]]] = None,
+        mirror_flags: Optional[dict] = None,
+        log=None,
+    ) -> SourceBundleResult:
+        """Build and upload the source bundle of a layout and UI lockfiles.
+
+        The same step ``idp-cli publish`` runs (``idp_sdk/_core/source_bundle``),
+        for ``idp-feature-cli publish``: the third-party components of the images in
+        ``layout_dir`` and of the npm packages in each ``(label, package-lock.json)``
+        get their source fetched, checked and uploaded to
+        ``<prefix_and_version>/source/`` with ``index.json``.
+
+        Raises:
+            IDPStackError: A component's source cannot be found or checked; the
+                message names every one, and nothing is uploaded.
+        """
+        from pathlib import Path
+
+        from idp_sdk._core import extension_images as ext
+        from idp_sdk._core import image_publish
+        from idp_sdk._core import source_bundle as sb
+
+        settings = ext.mirror_settings(dict(mirror_flags or {}), os.environ)
+        try:
+            upload = sb.publish_for_layout(
+                s3,
+                bucket,
+                prefix_and_version,
+                Path(layout_dir) if layout_dir else None,
+                Path(cache_dir),
+                ui_lockfiles=[
+                    (label, Path(path)) for label, path in ui_lockfiles or []
+                ],
+                settings=settings,
+                transfer_config=image_publish.layout_transfer_config(),
+                log=log or (lambda _m: None),
+            )
+        except sb.SourceBundleError as error:
+            raise IDPStackError(
+                f"Publishing the source bundle failed: {error}"
+            ) from None
+        return SourceBundleResult(
+            index_key=upload.index_key,
+            components=upload.components,
+            counts=dict(upload.counts),
+            files_total=upload.files_total,
+            files_uploaded=upload.files_uploaded,
+            bytes_total=upload.bytes_total,
+            bytes_uploaded=upload.bytes_uploaded,
+            index_uploaded=upload.index_uploaded,
+        )
 
     def refuse_unresolved_tokens(self, text: str, where: str) -> None:
         """Refuse a template that still holds a publish token.

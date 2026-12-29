@@ -574,6 +574,7 @@ def test_from_code_hands_the_image_flags_and_the_platform_checkout_to_the_publis
     assert published["image_request"] == {
         "mirror_flags": {},
         "remote_arm64_builder": "never",
+        "source_bundle": True,
         "platform_checkout": "/checkouts/idp",
         "extension_root": None,
     }

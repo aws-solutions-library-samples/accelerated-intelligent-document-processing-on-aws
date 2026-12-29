@@ -467,6 +467,50 @@ A publish for another Region reuses every image from the local build cache, beca
 
 The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack has its own image repository and its own `ImageBootstrap`, the same code as the main stack's in copy mode, which copies only the images of that extension's template from the release's layout before any of its functions is created; the extension template names the release's image list and the artifacts bucket, which the publish writes into it. Installing, updating and uninstalling an extension therefore needs nothing from the main stack's repository. A publish that leaves an extension's images out (`IDP_SKIP_DOCKERFILE_IMAGES=1`) leaves that extension out of the catalog; the host answers a launch or update link for it with "not in this deployment's extension catalog".
 
+### The source bundle
+
+The images and the web UI carry third-party components, and some of their licences ask whoever distributes them to make the source available as well. Every publish therefore also publishes that source, beside the images and with the same visibility:
+
+```
+<prefix>/<version>/source/<upstream>/<file>   the source files, one directory per upstream (pypi/, maven/, npm/, debian/<package>/, amazon-linux/, go/, crates/, ...)
+<prefix>/<version>/source/index.json          each component, its licence, the images (or web UI) that carry it, where it was found, and its source files
+```
+
+The publish works out the set from what it has just built, reading every layer of the image layout as data, and from the lockfiles of the web UIs it compiles. The bundle therefore follows the images rather than a list kept by hand. A component is in the bundle when its licence is copyleft or weak copyleft (GPL, LGPL, MPL, EPL and the like), carries an exception (such as the Classpath Exception), offers a choice of licences, or is not declared at all. The kinds of component it recognises, and where each one's source comes from, are these:
+
+| Component | Found from | Source |
+|---|---|---|
+| Python distributions | `*.dist-info/METADATA` | the sdist on the Python package index (or `--python-index-url`) |
+| Libraries a wheel bundles in `<package>.libs/` | the file name, against a licence table for each kind of library | FFmpeg, Qt (`qtbase`), FreeType and Zstandard release sources; a library no rule names stops the publish |
+| FreeType compiled into pypdfium2's PDFium | `pypdfium2_raw/version.json` | FreeType at the revision PDFium's `DEPS` pins |
+| Java libraries | each jar's `pom.properties` and `META-INF/DEPENDENCIES`, and the Saxon-HE and ECJ classes; every class package must be in one of the sources jars | the `-sources.jar` on Maven Central (or `--maven-mirror-url`) |
+| The Java runtime | `release` and `lib/server/libjvm.so` | Amazon Corretto at the matching tag |
+| Debian packages (any image on a Debian base) | `var/lib/dpkg/status` | the source package (`.dsc` and its tarballs), from the suite's signed `Sources` index, or snapshot.debian.org for a version that has left the suite |
+| Amazon Linux libraries copied outside the package manager (into `/var/lang`, `/opt` and the like) | the library's ELF package note, or its bytes against the image's rpm database | the source rpm from the Amazon Linux 2023 repository |
+| Go modules compiled into a binary | the binary's Go build information | the module zip from the Go module proxy |
+| Rust crates compiled into a binary | cargo-auditable data, or the crate paths rustc embeds | the `.crate` from crates.io |
+| Terraform providers | the provider mirror in the Terraform runner image | the provider repository at the release tag |
+| npm packages of the web UI and of each bundled extension's UI | every production package in `package-lock.json` | the tarball the lockfile names |
+
+Operating system packages that Amazon Linux installs with its own package manager are not copied into the bundle, because the distribution publishes their source.
+
+Every file is checked before it is published:
+
+- against the checksum its upstream publishes: the package index's SHA-256, Maven's `.sha512`, `.sha256` or `.sha1`, the lockfile's integrity hash, the Go module hash the binary itself records, crates.io's SHA-256, and Qt's and Zstandard's `.sha256`;
+- Debian files through the signed `InRelease` file of their suite, verified against pinned Debian archive keys;
+- Amazon Linux source rpms by their header signature (against the pinned Amazon Linux 2023 key) and payload digest, as well as by the repository's SHA-256.
+
+FFmpeg, FreeType's releases and GitHub tag archives publish no checksum, so for those `index.json` records the SHA-256 that was downloaded, and the Corretto archive must hold the tag's `version.txt`. If any component's source cannot be found or checked, or a library is recognised but cannot be identified, the publish fails and the error names every such component.
+
+The step runs on every publish; `--no-source-bundle` (`--source-bundle off` for `publish.py`) turns it off for a developer publish. It needs HTTPS access to the upstreams above. Downloads are cached by content hash under `.aws-sam/source-bundle/`, and each component's resolution is cached too, so publishing the same release again, or to another Region, downloads nothing. A file is uploaded only when its key does not already hold the same bytes, and `index.json` is written last and only when it changed. `idp-feature-cli publish` runs the same step for an extension, from the extension's own images and UI lockfile, into `<extension base>/<version>/source/`.
+
+To build the bundle without uploading anything, run it against a local layout:
+
+```bash
+python3 -m idp_sdk._core.source_bundle --layout .aws-sam/images/oci \
+  --ui-lockfile src/ui/package-lock.json --out /path/to/source-bundle
+```
+
 ### How the stack gets its images
 
 At deployment, `ImageBootstrap` (a custom resource, the first thing the stack creates after its preflight check) copies the images of the root stack and its nested stacks from the artifacts bucket into the stack's own ECR repository, `ImageRepository`, byte for byte through ECR's layer-upload API, skipping blobs the repository already has. Every function then pulls its image from that repository by digest, so CloudFormation and Lambda refuse any image that is not the released one. On a stack update it copies only what changed and deletes images that belong to neither the new release nor the previous one, so a rollback still finds its images. The copier needs read access to `<prefix>/*/images/*` of the artifacts bucket, which the template grants its role.

@@ -229,6 +229,45 @@ class FeaturePublisher:
             self.console.print(result.stderr)
             raise RuntimeError(f"{step_name} failed with exit code {result.returncode}")
 
+    def _publish_source_bundle(
+        self, s3: Any, bucket: str, prefix_and_version: str, images: Any, request: dict
+    ) -> None:
+        """The extension's source bundle, before the template that names its images.
+
+        ``idp-cli publish``'s step (``IDPClient().publish.source_bundle``), from this
+        extension's own image layout and its ``feature-ui`` lockfile; on unless
+        ``--no-source-bundle``.
+        """
+        if request.get("source_bundle") is False:
+            self.console.log(
+                "[yellow]![/yellow] Source bundle not published (--no-source-bundle)"
+            )
+            return
+        layout = self.project_dir / ".aws-sam" / "images" / "oci"
+        lockfile = self.project_dir / "feature-ui" / "package-lock.json"
+        if images is None and not lockfile.is_file():
+            return
+        try:
+            result = _publish_operations().source_bundle(
+                s3,
+                bucket,
+                prefix_and_version,
+                cache_dir=str(self.project_dir / ".aws-sam" / "source-bundle"),
+                layout_dir=str(layout) if images is not None else None,
+                ui_lockfiles=[("extension UI", str(lockfile))]
+                if lockfile.is_file()
+                else [],
+                mirror_flags=request.get("mirror_flags"),
+                log=lambda line: self.console.log(escape(line), highlight=False),
+            )
+        except Exception as exc:  # noqa: BLE001 - idp_sdk's IDPStackError
+            raise RuntimeError(str(exc)) from None
+        self.console.log(
+            f"[green]✓[/green] Source bundle: {escape(str(result.components))} components, "
+            f"{escape(str(result.files_uploaded))} of {escape(str(result.files_total))} "
+            f"files uploaded, index {escape(result.index_key)}"
+        )
+
     def publish(
         self,
         *,
@@ -283,6 +322,8 @@ class FeaturePublisher:
         # template the publish could not complete costs nothing and uploads
         # nothing, and the mirror settings reach the UI's npm too.
         images = self._prepare_images(manifest, image_request)
+        # The image flags again for the source bundle step, which runs at upload.
+        self._image_request = dict(image_request or {})
         self._precheck_template(manifest, images, extension_base, feature_bucket)
         checkout = (
             self._precheck_terraform(manifest, image_request) if terraform else None
@@ -829,6 +870,10 @@ class FeaturePublisher:
                 self.console.log(
                     f"[green]✓[/green] Image layout: {escape(result.summary())}"
                 )
+            self._publish_source_bundle(
+                s3, bucket, f"{extension_base}/{manifest.version}", images,
+                getattr(self, "_image_request", {}),
+            )  # fmt: skip
             baked_template.write_text(baked_text, encoding="utf-8")
             if terraform_checkout is not None:
                 # The module is translated from exactly the template published,

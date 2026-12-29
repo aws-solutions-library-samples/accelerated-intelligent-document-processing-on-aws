@@ -2039,6 +2039,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `lambda_python_base_image`, `lambda_java_base_image`, `maven_image`, `lambda_adapter_image`, `buildkit_image` (str, optional): Replace one of the container images pinned in `images/base-images.lock.json`, as `<ref>@sha256:<digest>` (a base, Maven or adapter image without a digest is pinned by asking the registry; a BuildKit image without one is used as given). Default: `None` (the environment variable, else the pin).
 - `registry_mirrors` (list of str, optional): `PREFIX=REPLACEMENT` rewrites applied to every container image reference, keeping its digest. Default: `None` (`IDP_REGISTRY_MIRRORS`, comma-separated). The table of flags and variables is in [Dependency Mirroring](./dependency-mirroring.md#publish-flags-for-mirrors-and-registries).
 - `remote_arm64_builder` (str, optional): `"auto"`, `"always"` or `"never"`: where an image whose build steps run arm64 code is built. `auto` builds it locally on an arm64 host, locally under QEMU when its `image.json` declares it `qemuSafe`, and otherwise in an AWS CodeBuild arm64 build in the publishing account; `always` uses CodeBuild on any host; `never` fails the publish where CodeBuild would be needed. Another value raises `IDPValidationError`. Default: `None` (`IDP_REMOTE_ARM64_BUILDER`, else `auto`). See [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
+- `source_bundle` (bool, optional): Whether to publish the source of the third-party components the release's images and web UI carry under `<prefix>/<version>/source/` (see [Deployment](./deployment.md#the-source-bundle)). Default: `None`, which publishes it; `False` is for a developer publish. The publish fails, naming every component whose source cannot be found or checked
 
 **Returns:** `PublishResult` with:
 - `success` (bool)
@@ -2052,6 +2053,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `terraform_module_url`, `terraform_module_sha256`, `terraform_pointer_url`, `terraform_versions_index_url` (str, optional): The Terraform module zip's HTTPS URL, its SHA-256, the latest-pointer URL and the [versions index](./terraform.md#the-versions-index) URL (only when `terraform=True`)
 - `terraform_variant_modules` (dict): Variant name (`headless`, `govcloud`) to `{"moduleUrl", "sha256", "pointerUrl", "versionsIndexUrl", "version"}`, for the variant modules published with `terraform=True`
 - `image_push` (`ImagePushResult`, optional): What `ecr_repository` pushed (see [`publish.push_images()`](#publishpush_images))
+- `source_bundle` (`SourceBundleResult`, optional): What the publish uploaded under `<prefix>/<version>/source/`: `index_key`, `components`, `counts` (by kind), `files_total` and `files_uploaded`, `bytes_total` and `bytes_uploaded`, and `index_uploaded`. `None` when the bundle was not published
 - `image_layout` (`ImageLayoutResult`, optional): What the publish uploaded under `<prefix>/<version>/images/`: `manifest_key` and `manifest_sha256` (the published `images.json`, which the stack's `ImageBootstrap` names), `images`, `blobs_total`, `blobs_uploaded`, `bytes_total`, `bytes_uploaded`, `manifest_uploaded` (whether `images.json` changed), and `manifests_only` (true with `ecr_repository`). A second publish of the same checkout reports `blobs_uploaded` 0 and `manifest_uploaded` false. `None` when the publish built no image
 - `extensions_left_out` (list of str): Bundled extensions not published, because an image of theirs was left out with `IDP_SKIP_DOCKERFILE_IMAGES=1`; they are not in the catalog and their templates were not uploaded
 - `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs before any template is uploaded, so no template of that publish was published
@@ -2225,6 +2227,31 @@ result = client.publish.push_images(
 )
 print(result.verified, result.images["api-handler"])
 ```
+
+### publish.source_bundle()
+
+Build and upload the source bundle of an image layout and web UI lockfiles: the step `publish.build()` runs, for a caller that builds its own layout. `idp-feature-cli publish` calls it for every extension. See [The source bundle](./deployment.md#the-source-bundle).
+
+```python
+result = client.publish.source_bundle(
+    s3_client, "my-bucket", "extensions/my-extension/1.0.0",
+    cache_dir=".aws-sam/source-bundle",
+    layout_dir=".aws-sam/images/oci",
+    ui_lockfiles=[("extension UI", "feature-ui/package-lock.json")],
+)
+print(result.index_key, result.files_uploaded, result.files_total)
+```
+
+**Parameters:**
+- `s3`, `bucket`, `prefix_and_version`: Where to upload; the bundle goes under `<prefix_and_version>/source/`
+- `cache_dir` (str): Where downloads and resolutions are cached
+- `layout_dir` (str, optional): The OCI image layout to read; `None` for UI lockfiles only
+- `ui_lockfiles` (list of `(label, path)`, optional): `package-lock.json` files whose production packages are compiled into a UI bundle
+- `mirror_flags` (dict, optional): The same mirror settings as `publish.build()`; each defaults from its environment variable
+
+**Returns:** `SourceBundleResult` (see `publish.build()`).
+
+**Raises:** `IDPStackError` naming every component whose source cannot be found or checked; nothing is uploaded then.
 
 ### Deploying a Headless Stack Programmatically
 

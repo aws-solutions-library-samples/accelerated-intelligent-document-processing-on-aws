@@ -138,6 +138,7 @@ def image_build_options(command):
         kwargs["image_request"] = {
             "mirror_flags": flags,
             "remote_arm64_builder": kwargs.pop("remote_arm64_builder"),
+            "source_bundle": kwargs.pop("source_bundle"),
             "platform_checkout": (
                 str(platform_checkout) if platform_checkout is not None else None
             ),
@@ -161,6 +162,14 @@ def image_build_options(command):
                 "(docs/dependency-mirroring.md)."
             ),
         )(wrapper)
+    wrapper = click.option(
+        "--source-bundle/--no-source-bundle",
+        "source_bundle",
+        default=True,
+        help="Publish the source of the third-party components the extension's "
+        "images and UI carry under <base>/<version>/source/ (default: on; "
+        "--no-source-bundle is for developer publishes). Matches `idp-cli publish`.",
+    )(wrapper)
     wrapper = click.option(
         "--extension-root",
         "extension_root",

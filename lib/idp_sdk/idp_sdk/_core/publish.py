@@ -39,7 +39,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
-from . import image_bootstrap_inline, image_publish, webui_bundle
+from . import image_bootstrap_inline, image_publish, source_bundle, webui_bundle
 from .cfn_yaml import load_cfn_template, load_cfn_yaml, make_cfn_loader
 from .images import engine as image_engine
 from .images import settings as image_settings
@@ -242,6 +242,8 @@ MIN_BUILDKIT_VERSION = "0.13.0"
 
 # The image build's local OCI layout and its caches (idp_sdk/_core/images).
 IMAGE_LAYOUT_DIR = os.path.join(".aws-sam", "images", "oci")
+#: The source bundle's layer findings and downloaded archives, by content hash.
+SOURCE_BUNDLE_CACHE_DIR = os.path.join(".aws-sam", "source-bundle")
 IMAGE_WORK_DIR = os.path.join(".aws-sam", "images", "work")
 
 # Publish flags for mirrors and registries -> setting names in
@@ -341,6 +343,10 @@ class IDPPublisher:
         # What publish_image_layout did: the S3 upload, and the ECR push if any.
         self.layout_upload = None
         self.image_push = None
+        # --source-bundle on|off; None publishes the source bundle on every
+        # publish unless it is off (source_bundle.bundle_enabled). What it uploaded.
+        self.source_bundle_mode = None
+        self.source_bundle_upload = None
         # Extensions left out of the catalog because an image of theirs was.
         self.extensions_left_out = []
         # Each bundled extension's template as uploaded, for the Terraform module
@@ -723,6 +729,11 @@ STDERR:
             "image layout to S3 (only images.json and the image manifests are "
             "uploaded); stacks from this publish then need ExternalImageRepositoryUri"
         )
+        self.console.print(
+            "  [yellow][--source-bundle on|off][/yellow]: Optional. Publish the source "
+            "of the third-party components the images and web UI carry under "
+            "<prefix>/<version>/source/ (default: on; off is for developer publishes)"
+        )
 
     def check_parameters(self, args):
         """Check and validate input parameters"""
@@ -826,6 +837,20 @@ STDERR:
                     self.print_usage()
                     sys.exit(1)
                 self.ecr_repository = remaining_args[i + 1].strip()
+                i += 1
+            elif arg == "--source-bundle":
+                value = (
+                    remaining_args[i + 1].strip().lower()
+                    if i + 1 < len(remaining_args)
+                    else ""
+                )
+                if value not in source_bundle.MODES:
+                    self.console.print(
+                        "[red]Error: --source-bundle must be on or off[/red]"
+                    )
+                    self.print_usage()
+                    sys.exit(1)
+                self.source_bundle_mode = value
                 i += 1
             elif arg in MIRROR_FLAGS:
                 if i + 1 >= len(remaining_args):
@@ -1143,6 +1168,68 @@ STDERR:
             raise Exception(f"Uploading the image layout failed: {e}") from None
         self.layout_upload = result
         self.console.print(f"[green]✅ Image layout: {result.summary()}[/green]")
+        return result
+
+    #: The web UI lockfile the release's UI bundle is built from.
+    UI_LOCKFILE = os.path.join("src", "ui", "package-lock.json")
+
+    def source_bundle_lockfiles(self):
+        """``(label, lockfile)`` of every web UI this publish compiles and uploads.
+
+        The main web UI, and each bundled extension's ``feature-ui``, whose
+        ``ui-bundle.js`` the publish uploads with that extension.
+        """
+        found = []
+        if os.path.isfile(self.UI_LOCKFILE):
+            found.append(("web UI", Path(self.UI_LOCKFILE)))
+        for feature_dir in self._bundled_feature_dirs():
+            if feature_dir in getattr(self, "extensions_left_out", []):
+                continue
+            lockfile = Path(feature_dir) / "feature-ui" / "package-lock.json"
+            if lockfile.is_file():
+                found.append((f"{Path(feature_dir).name} extension UI", lockfile))
+        return found
+
+    def publish_source_bundle(self):
+        """Publish the source of the release's third-party components under ``source/``.
+
+        On for every publish unless ``--source-bundle off``. The components are
+        derived from the built image layout and the web UI lockfiles, and each
+        source is fetched from its upstream and checked
+        (``source_bundle.publish_for_layout``, which the extension publish calls
+        too); a component whose source cannot be found fails the publish, naming
+        it. The files and ``index.json`` go to ``<prefix>/<version>/source/``, which
+        the public ACL pass covers like the images.
+        """
+        try:
+            enabled = source_bundle.bundle_enabled(self.source_bundle_mode)
+        except source_bundle.SourceBundleError as e:
+            raise Exception(str(e)) from None
+        if not enabled:
+            self.console.print(
+                "[yellow]Source bundle not published (--source-bundle off); a "
+                "release publish must publish it[/yellow]"
+            )
+            return None
+        layout = Path(IMAGE_LAYOUT_DIR)
+        has_images = layout.is_dir() and bool(image_publish.read_records(layout))
+        self.console.print("[cyan]Building the source bundle...[/cyan]")
+        try:
+            result = source_bundle.publish_for_layout(
+                self.s3_client,
+                self.bucket,
+                self.prefix_and_version,
+                layout if has_images else None,
+                Path(SOURCE_BUNDLE_CACHE_DIR),
+                ui_lockfiles=self.source_bundle_lockfiles(),
+                settings=self.mirror_settings,
+                transfer_config=image_publish.layout_transfer_config(),
+                log=self.log_verbose,
+            )
+        except (source_bundle.SourceBundleError, ClientError, BotoCoreError) as e:
+            raise Exception(f"Publishing the source bundle failed: {e}") from None
+        self.source_bundle_upload = result
+        self.console.print(f"[green]✅ Source bundle: {result.summary()}[/green]")
         return result
 
     def push_images_to_ecr(self, layout):
@@ -4531,6 +4618,9 @@ STDERR:
             ),
             (self.version_pointer_key(), "version pointer (update indicator)"),
         ]
+        bundle_upload = getattr(self, "source_bundle_upload", None)
+        if bundle_upload is not None:
+            checks.append((bundle_upload.index_key, "source bundle index"))
 
         self.console.print(
             "\n[cyan]Verifying anonymous readability of advertised keys...[/cyan]"
@@ -4747,6 +4837,11 @@ STDERR:
             step_start = time.time()
             self.publish_image_layout()
             timing_breakdown["Publish image layout"] = time.time() - step_start
+
+            # The source of the images' copyleft components, beside the images.
+            step_start = time.time()
+            self.publish_source_bundle()
+            timing_breakdown["Publish source bundle"] = time.time() - step_start
 
             # Perform smart rebuild detection and cache management
             step_start = time.time()
