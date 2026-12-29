@@ -21,7 +21,7 @@ import { IntlMessageFormat } from 'intl-messageformat';
 import { parse, TYPE, type MessageFormatElement } from '@formatjs/icu-messageformat-parser';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { collect, MIRROR, renderAll, renderModule } from '../../../scripts/i18n/extension-messages.mjs';
+import { collect, compileExtension, MIRROR, renderAll, renderModule } from '../../../scripts/i18n/extension-messages.mjs';
 import { sourceHash } from '../../../scripts/i18n/catalog.mjs';
 import en from '../en.json';
 import frCA from '../fr-CA.json';
@@ -245,5 +245,36 @@ describe("the formatter an extension's bundle carries", () => {
     expect(module.errorText(module.createText('fr-CA'), new module.WordedError(fixture.documents, { count: 2 }))).toBe('2 documents (FR)');
     expect(module.errorText(module.createText('en'), new Error('Sent by the server'))).toBe('Sent by the server');
     expect(module.errorText(module.createText('en'), 'a string')).toBe('a string');
+  });
+});
+
+describe('a translation the formatter cannot format', () => {
+  const message = (key: string, defaultMessage: string) => ({
+    key,
+    id: `extensions.fixture.${key}`,
+    defaultMessage,
+    description: 'x',
+    file: 'App.tsx',
+  });
+  const extension = {
+    name: 'fixture',
+    featureId: 'fixture',
+    prefix: 'extensions.fixture.',
+    files: ['App.tsx'],
+    modulePath: 'i18n.generated.ts',
+    messages: [message('share', '{n} done'), message('when', 'Updated {d}')],
+  };
+  const entry = (m: { id: string; defaultMessage: string }, text: string) => ({
+    [m.id]: { message: text, sourceHash: sourceHash(m.defaultMessage) },
+  });
+
+  it('is refused for every locale, naming the locale, the message and the kind', () => {
+    const [share, when] = extension.messages;
+    expect(() => compileExtension(extension, { 'fr-CA': entry(share, '{n, number, percent} terminé') })).toThrow(
+      /fr-CA.*extensions\.fixture\.share.*a number with a style \(percent\)/,
+    );
+    expect(() => compileExtension(extension, { 'fr-CA': entry(when, 'Mis à jour {d, date}') })).toThrow(
+      /fr-CA.*extensions\.fixture\.when.*date/,
+    );
   });
 });

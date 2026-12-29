@@ -227,7 +227,8 @@ export function readTranslations(catalogDir = CATALOG_DIR) {
 
 /**
  * One extension's catalogs: `en` from its English, and each locale's current, valid entries
- * for its ids. A locale with none is left out.
+ * for its ids. A locale with none is left out. A translation the formatter cannot format is
+ * refused, as the English is in `collect`.
  */
 export function compileExtension(extension, translations) {
   // The English comes from the sources, not en.json: this runs before the extraction.
@@ -242,6 +243,14 @@ export function compileExtension(extension, translations) {
     // The host build's own per-message check (compileCatalog); an entry it refuses is left out,
     // as make check-ui-i18n-catalog fails on it anyway.
     const { messages } = compileCatalog(english, current, locale);
+    for (const [id, elements] of Object.entries(messages)) {
+      const kinds = unsupported(elements);
+      if (kinds.size) {
+        throw new Error(
+          `${locale} "${id}": the formatter does not handle ${[...kinds].join(', ')}; format the value in the code and pass the text`,
+        );
+      }
+    }
     if (Object.keys(messages).length) catalogs[locale] = messages;
   }
   return catalogs;
