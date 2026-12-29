@@ -462,6 +462,7 @@ idp-cli deploy [OPTIONS]
 
 **Optional Parameters:**
 - `--from-code`: Deploy from local code by building and publishing artifacts (path to project root). With `--terraform`, it also publishes the Terraform module from that checkout and deploys it
+- `--source-bundle` / `--no-source-bundle`: With `--from-code`, publish (default) or skip the source bundle of the build's third-party components, as `idp-cli publish` does ([The source bundle](./deployment.md#the-source-bundle)). `--no-source-bundle` suits a development deploy, which then does not depend on every source upstream being reachable
 - `--template-url`: URL to CloudFormation template in S3 (optional, auto-selected based on region)
 - `--template-file`: Local path to a pre-built CloudFormation template (from a previous `publish`)
 - `--custom-config`: Path to local config file or S3 URI
