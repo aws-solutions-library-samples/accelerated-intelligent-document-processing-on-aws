@@ -23,7 +23,7 @@
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
     "files": 38,
-    "findings": 1153
+    "findings": 1159
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -38,7 +38,8 @@
     "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts: a configuration profile as the Test Studio CSV and JSON downloads and the document list's Excel export write it (the profile with its revision, N/A when there is none, (deleted) when it is gone), English by design; the screens show it through formatConfigVersionLink's messages (#2267)",
     "src/ui/src/components/test-studio/TestResultsList.export.ts: the Test Studio run list's CSV download (its column headers and the quoting of its rows), English by design; the list itself shows every text through messages (#2267)",
     "src/ui/src/components/test-studio/TestComparison.export.ts: the Compare Test Runs CSV download (its section headings, column headers, row names and the words in its cells), English by design; the page shows the same figures through messages (#2267)",
-    "PR 3 (#2267), text these screens show but keep as written, now under names that are not ALL-CAPS so the gate counts it: src/ui/src/components/configuration-layout/PromptPreview.tsx, the classification class list's markup and its '(no schema)' and '(+N more)' words, which the preview shows as the model receives them, English by design (docs/web-ui.md, What stays English, Preview prompts); src/ui/src/components/json-schema-builder/constraints/ContainsSchemaBuilder.tsx, the custom schema field's placeholder, a JSON Schema document (code, the same in every language); src/ui/src/hooks/useSchemaDesigner.ts, the 'Item' suffix of a class name generated from a list's inline items, a stored configuration value the screen shows unchanged"
+    "PR 3 (#2267), text these screens show but keep as written, now under names that are not ALL-CAPS so the gate counts it: src/ui/src/components/configuration-layout/PromptPreview.tsx, the classification class list's markup and its '(no schema)' and '(+N more)' words, which the preview shows as the model receives them, English by design (docs/web-ui.md, What stays English, Preview prompts); src/ui/src/components/json-schema-builder/constraints/ContainsSchemaBuilder.tsx, the custom schema field's placeholder, a JSON Schema document (code, the same in every language); src/ui/src/hooks/useSchemaDesigner.ts, the 'Item' suffix of a class name generated from a list's inline items, a stored configuration value the screen shows unchanged",
+    "PR 3 (#2267), ruling 40e: src/ui/src/components/configuration-layout/PromptPreview.tsx, develop's forced tool description and 'Expected Schema:' label, which the preview shows as the model receives them, English by design (docs/web-ui.md, What stays English, Preview prompts), now under names that are not ALL-CAPS so the gate counts them"
   ],
   "stringDebt": {
     "src/ui/src/api/rest-client.ts": 1,
@@ -50,7 +51,7 @@
     "src/ui/src/components/config-prefix-mappings/TenantsSection.tsx": 60,
     "src/ui/src/components/config-prefix-mappings/tools-panel.tsx": 24,
     "src/ui/src/components/configuration-layout/ConfigurationComparison.export.ts": 2,
-    "src/ui/src/components/configuration-layout/PromptPreview.tsx": 6,
+    "src/ui/src/components/configuration-layout/PromptPreview.tsx": 12,
     "src/ui/src/components/custom-models/CreateConfigVersionModal.tsx": 35,
     "src/ui/src/components/custom-models/CustomModelsLayout.tsx": 67,
     "src/ui/src/components/custom-models/FinetuningJobDetail.tsx": 62,

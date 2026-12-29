@@ -984,9 +984,10 @@ export const EXTRACTION_TOOL_NAME = 'emit_extracted_fields';
  * The tool description sent with the toolSpec. Copied verbatim from
  * ``idp_common.extraction.forced_tool._TOOL_DESCRIPTION``: it is prompt text the
  * model reads, so showing an approximation of it would defeat the point of the
- * preview.
+ * preview. The Tool Schema tab shows it, English by design (docs/web-ui.md, "What stays
+ * English"), so its name is not ALL-CAPS and the string-debt gate counts it.
  */
-export const EXTRACTION_TOOL_DESCRIPTION =
+export const extractionToolDescription =
   "Return the extracted values as the TOP-LEVEL properties of this tool's input, " +
   'exactly as the schema declares them. Do NOT nest them under a wrapper key ' +
   "such as 'fields', 'data' or 'result'. Every value must come from the document " +
@@ -1015,8 +1016,12 @@ const TOOL_PROPERTY_NAME_PATTERN_TEXT = TOOL_PROPERTY_NAME_PATTERN.source;
 /** The forced-tool section's name as the settings form shows it (its `sectionLabel` in patterns/unified/template.yaml, without "(experimental)"). */
 export const FORCED_TOOL_SETTING = String(messages.settingForcedTool.defaultMessage);
 
-/** The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). */
-const EXPECTED_SCHEMA_LABEL = 'Expected Schema:';
+/**
+ * The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). The System
+ * Prompt tab shows it, English by design (docs/web-ui.md, "What stays English"), so its name is not
+ * ALL-CAPS and the string-debt gate counts it.
+ */
+const expectedSchemaLabel = 'Expected Schema:';
 
 /**
  * Placeholder → the icon and message of the marker shown in its place. The marker
@@ -1728,7 +1733,7 @@ function formatSchemaForPrompt(schema: ClassSchema): string {
 function toolSpecFor(schema: ClassSchema): Record<string, unknown> {
   return {
     name: EXTRACTION_TOOL_NAME,
-    description: EXTRACTION_TOOL_DESCRIPTION,
+    description: extractionToolDescription,
     inputSchema: { json: toolInputSchemaFor(schema) },
   };
 }
@@ -1780,7 +1785,7 @@ export function toolSpecWireText(schema: ClassSchema): string {
  * generator; saying what it does is.
  */
 export function expectedSchemaBlockFor(schema: ClassSchema): string {
-  return EXPECTED_SCHEMA_LABEL + NEWLINE + formatSchemaForPrompt(schema);
+  return expectedSchemaLabel + NEWLINE + formatSchemaForPrompt(schema);
 }
 
 /**
@@ -2518,7 +2523,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                   {...messages.divergenceRestatesSchema}
                   values={{
                     setting: intl.formatMessage(messages.settingRestateSchema),
-                    label: EXPECTED_SCHEMA_LABEL,
+                    label: expectedSchemaLabel,
                     nullType: '{"type": "null"}',
                     strong,
                     code,
@@ -2648,7 +2653,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 )}
                 {schemaDivergence.restatesSchema && (
                   <Box variant="small" color="text-body-secondary">
-                    <FormattedMessage {...messages.systemRestated} values={{ label: EXPECTED_SCHEMA_LABEL, strong, code }} />
+                    <FormattedMessage {...messages.systemRestated} values={{ label: expectedSchemaLabel, strong, code }} />
                   </Box>
                 )}
                 {/* In Advanced mode with no restatement there is nothing the preview
