@@ -69,7 +69,9 @@ def _pin(name):
     """
     pattern = re.compile(rf"^{re.escape(name)}(\[[^\]]*\])?==([\w-]+)$")
     words = [_normalise(w) for w in _run_words()]
-    mentions = [w for w in words if re.match(rf"^{re.escape(name)}(?![a-z0-9])", w)]
+    # The lookahead excludes `-` as well, so `strands-agents-tools` is not a
+    # mention of `strands-agents`.
+    mentions = [w for w in words if re.match(rf"^{re.escape(name)}(?![a-z0-9-])", w)]
     pins = [m for w in mentions if (m := pattern.match(w))]
     assert len(pins) == 1 and len(mentions) == 1, mentions
     return pins[0].group(1) or "", pins[0].group(2).replace("-", ".")
@@ -93,7 +95,50 @@ def test_readme_inventory_names_the_pinned_seed_release():
 
 def test_xhtml2pdf_is_pinned_to_a_release_with_the_access_policy():
     _, version = _pin("xhtml2pdf")
-    assert tuple(int(p) for p in version.split(".")) >= FIRST_XHTML2PDF_WITH_POLICY
+    assert _version(version) >= FIRST_XHTML2PDF_WITH_POLICY
+
+
+# What SEED's document generator (seed_data/stages/document.py) imports when its
+# module loads, read from the pinned seed-data wheel:
+# `from strands_tools import file_write, shell, editor`. strands-agents-tools 0.9.0
+# made all three modules raise ImportError on import, so an image that resolves
+# 0.9.0 fails every generation job before it writes a document (#3235).
+SEED_IMPORTED_TOOLS = {"strands-agents-tools": ("file_write", "editor", "shell")}
+TOOLS_REMOVED_IN = {"strands-agents-tools": (0, 9, 0)}
+# SEED 0.0.7 requires strands-agents-tools>=0.8.
+SEED_TOOLS_FLOOR = {"strands-agents-tools": (0, 8)}
+# Packages pinned beside seed-data so that a later release cannot change the image.
+SEED_COMPANION_PACKAGES = ("strands-agents-tools", "strands-agents")
+
+
+def _version(text):
+    return tuple(int(p) for p in text.split("."))
+
+
+@pytest.mark.parametrize("package", sorted(SEED_IMPORTED_TOOLS))
+def test_every_package_seed_imports_tools_from_is_pinned_before_their_removal(package):
+    """An unpinned tools package resolves the newest release, whatever it removed."""
+    extras, version = _pin(package)
+    assert not extras, extras
+    assert SEED_TOOLS_FLOOR[package] <= _version(version) < TOOLS_REMOVED_IN[package]
+
+
+@pytest.mark.parametrize("package", SEED_COMPANION_PACKAGES)
+def test_packages_pinned_with_seed_are_pinned_exactly_and_named_in_the_readme(package):
+    _, version = _pin(package)
+    readme = README.read_text(encoding="utf-8")
+    assert f"`{package}=={version}`" in readme, (package, version)
+
+
+def test_readme_pin_paragraph_names_every_tool_seed_imports_from_the_package():
+    """The paragraph explaining a pin names each tool the pin exists to keep."""
+    paragraphs = README.read_text(encoding="utf-8").split("\n\n")
+    for package, tools in SEED_IMPORTED_TOOLS.items():
+        _, version = _pin(package)
+        found = [p for p in paragraphs if f"`{package}=={version}`" in p]
+        assert len(found) == 1, (package, version)
+        for tool in tools:
+            assert f"`{tool}`" in found[0], (package, tool)
 
 
 def test_app_directory_is_not_handed_to_the_runtime_user():
@@ -152,8 +197,10 @@ def test_runtime_requirements_do_not_restate_the_pinned_packages():
     """A second spec in requirements.txt would be installed after the pins."""
     req = (EXT / "agent-source" / "requirements.txt").read_text(encoding="utf-8")
     lines = [ln.split("#")[0].strip() for ln in req.splitlines()]
-    for name in ("seed-data", "xhtml2pdf"):
-        hits = [ln for ln in lines if re.match(rf"^{name}(?![a-z0-9])", _normalise(ln))]
+    for name in ("seed-data", "xhtml2pdf", *SEED_COMPANION_PACKAGES):
+        hits = [
+            ln for ln in lines if re.match(rf"^{name}(?![a-z0-9-])", _normalise(ln))
+        ]
         assert not hits, hits
 
 

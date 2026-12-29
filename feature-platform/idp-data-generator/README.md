@@ -39,10 +39,12 @@ and driven through its typed `Generator` API by `idp_common.synthesis.engine`
 
 ### Dependency isolation (important)
 
-`seed-data` brings its own numpy 2.x stack (opencv/scikit-image/numba) and needs a
-Pillow older than the one `idp_common` pins. `idp_common`'s `ocr`/`evaluation`/`all`
-extras pin numpy and Pillow exactly, and nothing keeps those pins in step with
-`seed-data`'s. The image therefore installs only `idp_common[synthesis]`
+`seed-data` brings its own numpy 2.x stack (opencv/scikit-image/numba) and its own
+Pillow. `idp_common`'s `ocr`/`evaluation`/`all` extras pin numpy and Pillow exactly,
+and nothing keeps those pins in step with what `seed-data` and its dependencies
+resolve. At the versions the image pins they differ for numpy and happen to agree
+for Pillow (13.0.0 on both sides), and a later release on either side can split
+them again. The image therefore installs only `idp_common[synthesis]`
 (jsonschema-only), and the generator runs in its own container — never co-located
 with those extras.
 
@@ -53,8 +55,21 @@ The AgentCore runtime installs `seed-data` **0.0.7**, pinned exactly in
 re-read this section against the new release's source before moving the pin.
 The inventory below was taken by reading the 0.0.7 wheel, not by running it.
 The `Dockerfile` also pins `xhtml2pdf==0.2.28` and installs SEED's `augment`
-extra, which the optional scan/fax effects need. `strands-agents-tools` is not
-pinned here (SEED requires `>=0.8`; 0.9.0 was read).
+extra, which the optional scan/fax effects need. It pins
+`strands-agents-tools==0.8.12` and `strands-agents==1.71.0` as well. SEED 0.0.7's
+document generator imports `file_write`, `editor` and `shell` from
+`strands-agents-tools` when the module loads, and `strands-agents-tools` 0.9.0 made
+all three raise `ImportError`, so an image with 0.9.0 fails every generation job
+before it writes a document. 0.8.12 is the newest release that still has them, and
+it satisfies SEED's `>=0.8`; the three tools log a deprecation warning when called.
+`strands-agents` is pinned to the release that pair was checked with in a built
+image. Move the `strands-agents-tools` pin only with the `seed-data` pin, to a SEED
+release that no longer imports those tools. The `strands-agents` pin can move on its
+own, for example for a security fix, after checking in a built image that the three
+tools still import and run. The three modules in 0.8.12 differ from 0.9.0's only by
+that import guard and the wording of the deprecation message, so the inventory
+below holds for 0.8.12. The pin does not change which Pillow the image resolves:
+0.8.12 and 0.9.0 both declare `pillow<14.0.0,>=12.1.1`.
 
 `idp_common.synthesis.engine` calls only `Generator(...).generate_batch`, and it
 names the PDF backend explicitly (`SEED_RENDERER = "xhtml2pdf"`). These are the
