@@ -1240,7 +1240,10 @@ STDERR:
                 version=self.version,
                 images_found=images_found,
                 ui=ui,
-                web_ui_bundle=ui_bundle.bundle_id,
+                web_ui_bundle=(
+                    f"{ui_bundle.bundle_id} (the build this notice was generated "
+                    "from; the published bundle is that build with this file added)"
+                ),
                 sources=publishing.read_source_index(
                     self.s3_client, self.bucket, self.prefix_and_version
                 ),

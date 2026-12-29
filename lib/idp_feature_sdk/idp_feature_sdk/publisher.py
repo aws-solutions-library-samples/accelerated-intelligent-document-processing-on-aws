@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -299,8 +300,6 @@ class FeaturePublisher:
         # The UI build records the bundle's module graph here when its bundler
         # configuration includes the accelerator's module-graph plugin
         # (src/ui/scripts/vite-plugin-module-graph.mjs); the notice is made from it.
-        import os
-
         module_graph = (
             self.project_dir / ".aws-sam" / "third-party" / "ui-module-graph.json"
         )
@@ -557,11 +556,11 @@ class FeaturePublisher:
         """The extension's notice, from its images and its UI project's lockfile.
 
         Through ``IDPClient().publish.extension_third_party_notice``, which reads the
-        images as the main publish reads its own; the UI's npm packages come from
-        the UI project (the nearest directory above the bundle holding a
-        ``package.json``) and its ``package-lock.json``, because an extension's
-        bundler configuration is its own. Blockers are printed, and refused under
-        ``IDP_THIRD_PARTY_NOTICE_STRICT=1``.
+        images as the main publish reads its own. The UI's npm packages come from
+        the module graph the UI build recorded (``module_graph``); without one they
+        come from the UI project's ``package-lock.json`` (the nearest directory above
+        the bundle holding a ``package.json``) and the missing graph is a blocker.
+        Blockers are printed, and refused under ``IDP_THIRD_PARTY_NOTICE_STRICT=1``.
         """
         bundle_path = (self.project_dir / manifest.ui.bundlePath).resolve()
         ui_project = next(
@@ -577,7 +576,10 @@ class FeaturePublisher:
             notice = _publish_operations().extension_third_party_notice(
                 images=images,
                 ui_project=str(ui_project),
-                ui_bundle=f"{manifest.featureId}'s ui-bundle.js (SHA-256 {bundle_info.sha256})",
+                ui_bundle=(
+                    f"{manifest.featureId}'s ui-bundle.js as built (SHA-256 "
+                    f"{bundle_info.sha256} before this notice was added to it)"
+                ),
                 version=manifest.version,
                 product=f"{manifest.displayName} ({manifest.featureId}), an extension "
                 "of the GenAI Intelligent Document Processing Accelerator",

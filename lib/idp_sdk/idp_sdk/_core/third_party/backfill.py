@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT-0
 """Write the third-party notice into a release that was published without one.
 
-``idp-cli backfill-compliance`` rebuilds a published release's image layout from
-its bucket, builds and uploads its source bundle, and then calls
-:func:`backfill_notice` with what it rebuilt. For each target (the release, and
+:func:`backfill_notice` is the library entry point for a backfill: a command that
+rebuilds a published release's image layout from its bucket and builds and uploads
+its source bundle calls it afterwards with what it rebuilt (no command in this tree
+calls it yet; the compliance backfill command is a separate change). For each target (the release, and
 each extension published with it) this generates the notice from that layout, the
 UI lockfiles of the release's tag and the source bundle's index, and writes
 ``THIRD-PARTY-NOTICES.txt`` and ``third-party-inventory.json`` under the target's

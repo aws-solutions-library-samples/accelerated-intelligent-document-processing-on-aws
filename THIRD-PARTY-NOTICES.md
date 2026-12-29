@@ -24,9 +24,9 @@ prefix:
 | `<prefix>/<version>/THIRD-PARTY-NOTICES.txt` | Every third-party component the release redistributes: its version, its licence as the component declares it, the images (or the web UI bundle) that contain it, and the full text of every distinct licence, copyright and notice file the components carry. It also states the licence the project elects for a component that offers a choice, and, for each component whose licence asks for its source, the archive of that source in the release's source bundle. |
 | `<prefix>/<version>/third-party-inventory.json` | The same inventory, machine-readable, including each operating system package. |
 
-For the project's public releases the prefix is `artifacts/genai-idp`, in the
-buckets the CHANGELOG's `## Templates` list names for each release. For example,
-the 0.7.1 notice in us-east-1 is
+For the project's public releases, from 0.7.1 on, the prefix is `artifacts/genai-idp`,
+in the buckets the CHANGELOG's `## Templates` list names for each release. For
+example, once 0.7.1 is published its notice in us-east-1 is
 `https://s3.us-east-1.amazonaws.com/aws-ml-blog-us-east-1/artifacts/genai-idp/0.7.1/THIRD-PARTY-NOTICES.txt`.
 
 The web UI bundle carries the same notice at `/third-party-notices.txt`: a deployed
