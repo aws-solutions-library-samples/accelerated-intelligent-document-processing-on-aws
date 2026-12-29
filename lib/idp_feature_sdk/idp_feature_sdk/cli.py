@@ -772,6 +772,7 @@ def deploy_pack_cmd(
                     region=region,
                     console=console,
                     make_public=make_public,
+                    source_bundle=(image_request or {}).get("source_bundle"),
                 )
             except (RuntimeError, ValueError) as exc:
                 console.print(f"[red]✗ Host accelerator publish failed: {exc}[/red]")
