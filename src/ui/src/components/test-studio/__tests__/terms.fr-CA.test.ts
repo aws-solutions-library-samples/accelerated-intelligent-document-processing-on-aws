@@ -3,9 +3,9 @@
 
 /**
  * The French words Test Studio's screens share, read from the real catalog: one English term reads with one
- * French word on the same screens, as the rest of the catalog words it, sentences read as the English means
- * them, the wizard's example name is French and still a valid name, and the label-quality tiers and the other
- * Test Studio product terms read as the glossary names them.
+ * French word on the same screens, as the rest of the catalog words it, the sentences that misread are fixed, the
+ * wizard's example name is French and still a valid name, and the label-quality tiers and the other product terms
+ * Test Studio puts in French read as the glossary names them.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

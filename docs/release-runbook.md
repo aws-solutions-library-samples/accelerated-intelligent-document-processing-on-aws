@@ -148,6 +148,13 @@ Run the offline checks on the release commit before publishing: `make lint`,
 `make srt-setup` followed by `make srt-scan`. Run the scan before you build, because
 publishing adds build output to the tree.
 
+Wait, too, for a passing GovCloud test of the release candidate's commit. It is a
+manual test that only people on the GovCloud access list can start, so CI asks them
+for it in Slack once `VERSION` is stamped and pushed;
+[the GovCloud test](#first-a-passing-govcloud-test-of-the-release-candidate) under
+Step 5 describes the request and what counts as a pass. `make release` runs Steps 3
+to 7 in one command, tag included, so this has to pass before you start it.
+
 The fuller validation programme, including the tiers that deploy the published
 template, is described in [Release Validation](./release-validation/README.md) and
 `.claude/skills/release-validation/SKILL.md`. Most of its tiers test the published artifact,
@@ -348,6 +355,44 @@ Run the checklist in [§5](#5-post-release-verification-checklist) before announ
 anything.
 
 ### Step 5 — Tag and push
+
+#### First: a passing GovCloud test of the release candidate
+
+The GovCloud deploy test is a manual job (`govcloud_deploy`) in the GitLab pipeline,
+and only a person on the GovCloud access list can start it. So that the right people
+start it on the right pipeline, the `govcloud_test_request` job posts a request to
+the CI/CD Slack channel when a pipeline needs one:
+
+- **The release candidate.** Once `VERSION` is stamped final (Step 1) and pushed to
+  `develop`, that pipeline posts **GovCloud test needed: release candidate** with the
+  reason `release candidate v<x.y.z>`, the commit and a link to the pipeline.
+- **The release.** When `make release` merges `develop` into `main` and pushes
+  `main` (its git phase, which also does Step 5's tagging), the `main` pipeline posts
+  **GovCloud test needed: release** with the reason `release v<x.y.z>`, so the
+  released commit is tested as well. GitLab runs no pipeline for the tag push, so
+  this is the one post per release. Tagging by hand as Step 5 shows pushes no `main`,
+  so it starts no such pipeline.
+
+⚠️ **`govcloud_deploy` cannot complete on its current runner.** Its image build needs
+the docker-in-docker service, which must run privileged, and the GovCloud runner is
+not privileged, so the job fails before it publishes or deploys anything and no PASS
+can arrive from the pipeline. Until the job has a privileged runner, treat the request
+as the prompt to run the same test by hand from a host with Docker and GovCloud
+credentials, `make transform-deploy-test-govcloud REGION=us-gov-west-1` (see
+`.claude/skills/transform-deploy-test/SKILL.md`), and wait for that run to pass
+instead.
+
+Before tagging, wait for a passing GovCloud test of the release candidate's commit:
+the **GovCloud integration tests (PASS)** post once the pipeline job can run, and
+the hand-run test above until then. The pass must cover the commit you release:
+the request goes out once, when `VERSION` turns final, so if `develop` has moved
+since, ask again for its head with Run pipeline on `develop` and
+`REQUEST_GOVCLOUD_TEST=true`. A FAIL is a reason to stop and fix before tagging. With `make release` that means before running it, since it tags as well
+(see [1.2](#12-validation-before-you-publish)). The request and the Slack setup it
+needs are described in
+[CI/CD Automated Test Coverage](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).
+
+#### Then: tag and push
 
 ```bash
 git tag v<x.y.z>

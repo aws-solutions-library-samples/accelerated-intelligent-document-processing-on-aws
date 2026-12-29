@@ -3,7 +3,8 @@
 
 /**
  * The Run Test Set form keeps the chosen test set and profile as values: after a language
- * switch both fields read their option labels (catalog text) in the new language.
+ * switch both fields read their option labels (catalog text) in the new language. A Context
+ * the user typed stays as typed; the default Context is written again in the new language.
  */
 
 import React from 'react';
@@ -152,5 +153,44 @@ describe('the Run Test Set form across a language switch', () => {
     };
     expect(start.variables.input.context).toBe('Test set: invoices (*.pdf) using version (lending) with 4 files');
     expect(onTestStart.mock.calls[0][2]).toBe('Test set: invoices (*.pdf) using version (lending) with 4 files');
+  });
+});
+
+describe("the Run Test Set form's Context across a language switch", () => {
+  /** The form in French with a test set chosen, once its Context holds the default the form writes. */
+  const renderWithSetChosen = async () => {
+    graphql.mockImplementation(({ query }: { query: string }) =>
+      Promise.resolve(query === 'getTestSets' ? { data: { getTestSets: [SET] } } : { data: { getTestSetVersions: [] } }),
+    );
+    const view = renderWithIntl(<TestRunner onTestStart={vi.fn()} onTestComplete={vi.fn()} activeTestRuns={[]} />, {
+      locale: 'fr-CA',
+      enabledLocales: ['en', 'fr-CA'],
+      messages: markedCatalog(),
+    });
+    await waitFor(() => expect(graphql).toHaveBeenCalledWith({ query: 'getTestSets' }));
+    const wrapper = createWrapper(view.container);
+    const [setSelect] = wrapper.findAllSelects();
+    act(() => setSelect.openDropdown());
+    act(() => setSelect.selectOptionByValue('set-1'));
+    const context = () => wrapper.findTextarea()!.getTextareaValue();
+    await waitFor(() => expect(context()).toContain('⟦'));
+    const setField = () => wrapper.findAllSelects()[0].findTrigger().getElement().textContent;
+    return { view, wrapper, context, setField };
+  };
+
+  it('keeps a Context the user typed', async () => {
+    const { view, wrapper, context, setField } = await renderWithSetChosen();
+    act(() => wrapper.findTextarea()!.setTextareaValue('Lot de mars, relu à la main'));
+
+    view.setLocale('en');
+    await waitFor(() => expect(setField()).toBe('invoices (*.pdf) - 4 files'));
+    expect(context()).toBe('Lot de mars, relu à la main');
+  });
+
+  it('writes the default Context the user left as it is in the new language', async () => {
+    const { view, context } = await renderWithSetChosen();
+
+    view.setLocale('en');
+    await waitFor(() => expect(context()).toBe('Test set: invoices (*.pdf) using version (lending) with 4 files'));
   });
 });

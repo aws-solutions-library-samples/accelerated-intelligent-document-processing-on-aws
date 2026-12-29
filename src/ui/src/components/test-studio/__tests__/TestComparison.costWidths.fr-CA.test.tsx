@@ -6,7 +6,7 @@
  * and then in French (Canada), whose phases are the longest (« Classification selon les règles de politique » in a
  * 180 px column): every cell shows its whole text, on one line or wrapping in its column (the phases, units and
  * subtotals), each run's column is as wide as its longest amount or count, and the columns fit together in the
- * 1,136 px the page gives the table at 1,600 px with the navigation open, as measured in the UX test browser. The French
+ * 1,136 px the page gives the table at 1,600 px with the navigation open. The French
  * catalog arrives after the switch, as it does in the browser, so the widths must follow the language shown. The
  * widths are the ones the tables hold (`style.width`), not only the ones the code asks for.
  */
@@ -58,7 +58,7 @@ const contextTables = (context: string): HTMLElement[] =>
 /** A one-line cell text's width as the tables estimate it: 8 px a character, plus the cell's 40 px of padding. */
 const oneLine = (text: string): number => text.length * 8 + 40;
 
-/** The width the page gives either table at 1,600 px with the navigation open, as measured in the UX test browser. */
+/** The width the page gives either table at 1,600 px with the navigation open. */
 const PAGE_BOX = 1136;
 
 /** The cell's text wraps in its column: it sits in an element whose white-space is normal. */

@@ -1,8 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * The results page's load error. It shows the server's text, which is also the text the page reads to tell a run
- * still processing, worded by `describeServerText` as the draft-labeling start error is. In English that is the server's text as sent, also for an error that carries its own message as well; under
+ * The results page's load error. It shows the server's text, which is also the text the page reads to
+ * tell a run still processing, worded by `describeServerText` as the draft-labeling start error is.
+ * In English that is the server's text as sent, also for an error that carries its own message as well; under
  * fr-CA a code the UI knows reads in French, and an error the UI raised itself (`UiError`) is still worded. The
  * French is read from the committed `fr-CA.json`.
  */

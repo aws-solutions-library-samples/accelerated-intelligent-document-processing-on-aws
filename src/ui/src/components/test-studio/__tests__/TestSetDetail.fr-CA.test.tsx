@@ -5,8 +5,8 @@
  * from the catalog, apart from fixture data, the numbers, dates and percentages `Intl` formats,
  * Cloudscape's own French built-ins. Checked for the page loading, failing, empty
  * and with documents; a set in each status the publish guard words; the search, its count and
- * its empty state; the Add documents menu with and without the Test Set Generator extension
- * (the review stack does not have it), and the notices of an add, a generation, a removal, a
+ * its empty state; the Add documents menu with and without the Test Set Generator extension,
+ * and the notices of an add, a generation, a removal, a
  * publish, a draft labeling job and a clear or reset; the Clear draft labels dialog with its
  * Advanced section; the confidence alerts popover; and the label-quality renderers the Test
  * Sets list uses.
