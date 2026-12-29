@@ -220,12 +220,12 @@ describe('PageTypesEditor under fr-CA', () => {
 });
 
 describe('the names a new example and a new page type are stored with', () => {
-  it('names a new example in the language of the user who adds it, from the catalog', async () => {
+  it('names a new example in English whatever the language, as a page type is named', async () => {
     const onChange = vi.fn();
     renderWithIntl(<ExamplesEditor examples={[{ id: 'e1' }, { id: 'e2' }]} onChange={onChange} />, FR_CA);
     const add = await screen.findByRole('button', { name: /⟦Add Example⟧/ });
     act(() => add.click());
-    expect(onChange.mock.calls[0][0][2].name).toBe('⟦Example ⟧3');
+    expect(onChange.mock.calls[0][0][2].name).toBe('Example 3');
   });
 
   it('names a new page type with a key that stays English, whatever the language', async () => {

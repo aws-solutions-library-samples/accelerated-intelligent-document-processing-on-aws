@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
+import { createIntl, defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Box,
   SpaceBetween,
@@ -15,6 +15,9 @@ import {
 } from '@cloudscape-design/components';
 import { X_AWS_IDP_ATTRIBUTES_PROMPT, X_AWS_IDP_CLASS_PROMPT, X_AWS_IDP_IMAGE_PATH } from '../../../constants/schemaConstants';
 import { useSchemaBuilderReadOnly } from '../../../contexts/schema-builder-read-only';
+
+// Words the defaults this file stores, which stay English.
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 /**
  * A few-shot example entry inside a class's `x-aws-idp-examples` array.
@@ -114,7 +117,7 @@ const messages = defineMessages<{
     id: 'schemaBuilder.constraints.examples.defaultName',
     defaultMessage: 'Example {number}',
     description:
-      'Name of a few-shot example in the schema builder: the default name given to a new example, which is stored in the configuration and shown later as stored, and the heading of an example that has no name. {number} is its position in the list, starting at 1.',
+      'Heading of a few-shot example that has no name, in the schema builder. A new example is stored with this name in English, whatever the UI language, as page types keep their English default. {number} is its position in the list, starting at 1.',
   },
   removeExample: {
     id: 'schemaBuilder.constraints.examples.removeExample',
@@ -255,7 +258,8 @@ const ExamplesEditor = ({ examples = [], onChange }: ExamplesEditorProps): React
   const handleAddExample = (): void => {
     const newExample: Example = {
       id: crypto.randomUUID(),
-      name: intl.formatMessage(messages.defaultName, { number: examples.length + 1 }),
+      // Stored in the configuration, so in English whatever the UI language, as PageTypesEditor's default is.
+      name: englishIntl.formatMessage(messages.defaultName, { number: examples.length + 1 }),
       [X_AWS_IDP_CLASS_PROMPT]: '',
       [X_AWS_IDP_ATTRIBUTES_PROMPT]: '',
       [X_AWS_IDP_IMAGE_PATH]: '',

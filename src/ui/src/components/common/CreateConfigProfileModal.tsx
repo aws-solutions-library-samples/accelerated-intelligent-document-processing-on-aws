@@ -18,13 +18,16 @@
  * "Save current edits as new profile…" action instead.
  */
 import React, { useState, useEffect, useCallback } from 'react';
-import { defineMessages, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+import { createIntl, defineMessages, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 import { Modal, Box, SpaceBetween, Button, FormField, Input, Select, Alert } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { deepMerge } from '../../utils/configUtils';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { useProfileCreateAbility } from './profileCreateScope';
+
+// Words the defaults this file stores, which stay English.
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const messages = defineMessages<{
   selectSourceError: NoMessageValues;
@@ -95,7 +98,7 @@ const messages = defineMessages<{
     id: 'configuration.createProfile.copiedFrom',
     defaultMessage: 'Copied from {name}',
     description:
-      'The description a new configuration profile gets when none is typed in the Create New Configuration Profile dialog. It is stored with the profile and shown later as stored (in the profiles lists), in the language it was written in. {name} is the source profile name, as stored.',
+      'The description a new configuration profile gets when none is typed in the Create New Configuration Profile dialog. It is stored with the profile in English, whatever the UI language, and shown later as stored (in the profiles lists). {name} is the source profile name, as stored.',
   },
   unexpectedError: {
     id: 'configuration.createProfile.unexpectedError',
@@ -279,8 +282,8 @@ const CreateConfigProfileModal = ({
       const result = await saveAsNewVersion(
         { ...fullConfig, copyOf: selectedSourceName },
         name,
-        // Worded once, now, in the language of the person creating the profile, and stored as written.
-        description.trim() || intl.formatMessage(messages.copiedFrom, { name: selectedSourceName! }),
+        // Stored with the profile and read by every user, so in English whatever the UI language.
+        description.trim() || englishIntl.formatMessage(messages.copiedFrom, { name: selectedSourceName! }),
       );
       if (!result.success) {
         console.error('Error creating configuration profile:', result.error);

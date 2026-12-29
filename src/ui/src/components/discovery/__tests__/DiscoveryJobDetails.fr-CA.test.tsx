@@ -160,9 +160,9 @@ describe('DiscoveryJobDetails under fr-CA', () => {
     });
     await screen.findByText(/Existing evaluation baselines/);
     await check(container);
-    // The description saved with the revision is worded in the language of the user who made the change.
+    // The description saved with the revision is English whatever the UI language.
     const update = graphql.mock.calls.find(([arg]) => arg.query === 'updateConfiguration')![0];
-    expect(update.variables.description).toBe("⟦Discovery suggestion: several records per section on '⟧invoice_class⟦'⟧");
+    expect(update.variables.description).toBe("Discovery suggestion: several records per section on 'invoice_class'");
   });
 
   it('shows catalog text when the class is missing from the profile, and when the profile cannot be read', async () => {
