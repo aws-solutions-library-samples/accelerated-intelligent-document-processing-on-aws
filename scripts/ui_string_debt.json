@@ -22,8 +22,8 @@
   "eslintConfig": "src/ui/eslint.i18n.config.js",
   "configSha256": "cb45fe1a1ae9ec571c38a4d7523f7a6f056bdcd2e432aee71b1a739e15359e33",
   "highWaterMark": {
-    "files": 38,
-    "findings": 1159
+    "files": 40,
+    "findings": 1166
   },
   "newDebtReasons": [
     "upstream dff175de8 (merged 2026-11-05, before this PR): the Prefix Mappings help panel added config-prefix-mappings/tools-panel.tsx (24 strings) and 2 strings to user-management/tools-panel.tsx; code written before the gate existed, converted with its screen in a later PR (#1770)",
@@ -39,7 +39,9 @@
     "src/ui/src/components/test-studio/TestResultsList.export.ts: the Test Studio run list's CSV download (its column headers and the quoting of its rows), English by design; the list itself shows every text through messages (#2267)",
     "src/ui/src/components/test-studio/TestComparison.export.ts: the Compare Test Runs CSV download (its section headings, column headers, row names and the words in its cells), English by design; the page shows the same figures through messages (#2267)",
     "PR 3 (#2267), text these screens show but keep as written, now under names that are not ALL-CAPS so the gate counts it: src/ui/src/components/configuration-layout/PromptPreview.tsx, the classification class list's markup and its '(no schema)' and '(+N more)' words, which the preview shows as the model receives them, English by design (docs/web-ui.md, What stays English, Preview prompts); src/ui/src/components/json-schema-builder/constraints/ContainsSchemaBuilder.tsx, the custom schema field's placeholder, a JSON Schema document (code, the same in every language); src/ui/src/hooks/useSchemaDesigner.ts, the 'Item' suffix of a class name generated from a list's inline items, a stored configuration value the screen shows unchanged",
-    "PR 3 (#2267), ruling 40e: src/ui/src/components/configuration-layout/PromptPreview.tsx, develop's forced tool description and 'Expected Schema:' label, which the preview shows as the model receives them, English by design (docs/web-ui.md, What stays English, Preview prompts), now under names that are not ALL-CAPS so the gate counts them"
+    "PR 3 (#2267), ruling 40e: src/ui/src/components/configuration-layout/PromptPreview.tsx, develop's forced tool description and 'Expected Schema:' label, which the preview shows as the model receives them, English by design (docs/web-ui.md, What stays English, Preview prompts), now under names that are not ALL-CAPS so the gate counts them",
+    "src/ui/src/components/test-studio/AddDocumentsModals.tsx: the drawing of a zip's required structure that the Add documents dialog shows (requiredStructure): the folder and file names the importer reads (documents/, input/, baseline/, sections/, result.json) and two example file names, which stay as they are in every language; its one sentence is the message testStudio.addDocuments.structureOptionalNote. Named in camelCase so this gate counts it, ruling (40e) (#2267)",
+    "src/ui/src/components/test-studio/CreateTestSetWizard.tsx: the Create test set wizard's drawing of a zip's folder tree (zipTreeUntilNote, zipTreeAfterNote: the folder and file names the zip extractor reads, and two example file names) and its two placeholders (examplePattern, the file pattern *.pdf; timeFormatPlaceholder, the HH:mm:ss format the time field takes), which stay as they are in every language; the one sentence in the tree is the message testStudio.createTestSetWizard.zipStructureBaselineNote. Named in camelCase so this gate counts them, ruling (40d) (#2267)"
   ],
   "stringDebt": {
     "src/ui/src/api/rest-client.ts": 1,
@@ -66,6 +68,8 @@
     "src/ui/src/components/pages-panel/PageTextEditorModal.tsx": 1,
     "src/ui/src/components/pricing-layout/PricingLayout.tsx": 74,
     "src/ui/src/components/pricing-layout/tools-panel.tsx": 9,
+    "src/ui/src/components/test-studio/AddDocumentsModals.tsx": 1,
+    "src/ui/src/components/test-studio/CreateTestSetWizard.tsx": 6,
     "src/ui/src/components/test-studio/TestComparison.export.ts": 37,
     "src/ui/src/components/test-studio/TestResultsList.export.ts": 8,
     "src/ui/src/components/test-studio/utils/configVersionUtils.export.ts": 1,

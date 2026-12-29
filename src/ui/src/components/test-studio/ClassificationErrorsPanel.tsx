@@ -22,6 +22,7 @@ import type { ClassificationError, ClassificationErrors, PredictedSectionSummary
 import { compareByShownText } from '../../i18n/collate';
 import { testSetAnnotateHref } from '../../routes/constants';
 import { formatPageRanges } from '../common/classification-comparison-utils';
+import { headerWidth, textColumnWidth } from './headerWidths';
 
 interface ClassificationErrorsPanelProps {
   classificationErrors: ClassificationErrors | null;
@@ -226,14 +227,20 @@ const predictedSplit = (intl: IntlShape, sections: PredictedSectionSummary[], co
   return (
     <span>
       {groups.map(({ name, size }) => (size > 1 ? `${name} ×${size}` : name)).join(' | ')}
+      {/* The table does not wrap its cells, so the notes under the classes wrap themselves: « les 5 premières des
+          11 sections prédites » is wider than the column in French (review round 3, S1). */}
       {count > sections.length && (
         <Box variant="small" color="text-body-secondary" display="block">
-          <FormattedMessage {...messages.firstSections} values={{ shown: sections.length, count }} />
+          <span style={{ whiteSpace: 'normal' }}>
+            <FormattedMessage {...messages.firstSections} values={{ shown: sections.length, count }} />
+          </span>
         </Box>
       )}
       {incomplete && (
         <Box variant="small" color="text-body-secondary" display="block">
-          <FormattedMessage {...messages.somePagesNotRecorded} />
+          <span style={{ whiteSpace: 'normal' }}>
+            <FormattedMessage {...messages.somePagesNotRecorded} />
+          </span>
         </Box>
       )}
     </span>
@@ -277,6 +284,18 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
     return label ? intl.formatMessage(label) : (item.kind ?? intl.formatMessage(messages.unknown));
   };
 
+  // The table does not wrap its lines. In the language shown, Pages is as wide as its header (« Pages (attendues /
+  // prédites) », like the English, did not fit its share of the box) and Issue as its badges (« Aucune section
+  // correspondante » had 7 px left in its share); the document and the classes, which are data, share the rest of
+  // the box, so the table does not scroll sideways (review round 3, S8). Keyed by the two widths, which follow the
+  // language shown.
+  const issueWidth = textColumnWidth(
+    intl.formatMessage(messages.columnIssue),
+    Object.values(KIND_LABEL).map((label) => intl.formatMessage(label)),
+    120,
+  );
+  const pagesWidth = headerWidth(intl.formatMessage(messages.columnPages), 120);
+
   return (
     <Container
       header={
@@ -293,6 +312,7 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
         </Box>
       )}
       <Table
+        key={`${issueWidth}:${pagesWidth}`}
         resizableColumns
         variant="embedded"
         contentDensity="compact"
@@ -304,6 +324,7 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
           {
             id: 'kind',
             header: intl.formatMessage(messages.columnIssue),
+            width: issueWidth,
             cell: (item: ClassificationError) => <Badge color={KIND_COLOUR[item.kind ?? 'order'] ?? 'grey'}>{kindLabel(item)}</Badge>,
             sortingField: 'kind',
             sortingComparator: compareByShownText(kindLabel, intl.locale, (item) => item.kind ?? ''),
@@ -350,6 +371,8 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
           {
             id: 'pages',
             header: intl.formatMessage(messages.columnPages),
+            width: pagesWidth,
+            minWidth: pagesWidth,
             cell: (item: ClassificationError) =>
               item.kind === 'order'
                 ? `${formatPagesInOrder(item.expected_pages)} / ${formatPagesInOrder(item.predicted_pages)}`
