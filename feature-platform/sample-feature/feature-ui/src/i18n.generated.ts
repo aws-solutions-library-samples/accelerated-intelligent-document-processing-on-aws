@@ -246,7 +246,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 0, value: '%' },
     ],
     'extensions.docsByStatus.chart.segment': [
-      { type: 1, value: 'count' },
+      { type: 2, value: 'count', style: null },
       { type: 0, value: ' (' },
       { type: 1, value: 'percent' },
       { type: 0, value: '%)' },
@@ -269,12 +269,6 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.docsByStatus.chart.ariaLabel': [{ type: 0, value: 'Répartition des documents par statut' }],
     'extensions.docsByStatus.chart.count': [{ type: 0, value: 'Nombre' }],
     'extensions.docsByStatus.chart.empty': [{ type: 0, value: 'Aucun document' }],
-    'extensions.docsByStatus.chart.segment': [
-      { type: 1, value: 'count' },
-      { type: 0, value: ' (' },
-      { type: 1, value: 'percent' },
-      { type: 0, value: ' %)' },
-    ],
     'extensions.docsByStatus.chart.share': [{ type: 0, value: 'Proportion' }],
     'extensions.docsByStatus.chart.sharePercent': [
       { type: 1, value: 'percent' },

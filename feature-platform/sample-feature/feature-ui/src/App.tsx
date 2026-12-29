@@ -143,9 +143,9 @@ const messages = defineMessages<{
   },
   chartSegment: {
     id: 'extensions.docsByStatus.chart.segment',
-    defaultMessage: '{count} ({percent}%)',
+    defaultMessage: '{count, number} ({percent}%)',
     description:
-      "Text beside a slice of the pie chart on the sample extension's page. {count} is the number of documents in that status; {percent} is their share of all documents, already formatted, such as 40.",
+      "Text beside a slice of the pie chart on the sample extension's page. {count} is the number of documents in that status, such as 12; {percent} is their share of all documents, already formatted, such as 40.",
   },
   chartAriaLabel: {
     id: 'extensions.docsByStatus.chart.ariaLabel',
@@ -357,7 +357,7 @@ const App: React.FC<FeatureContext> = ({
             <KeyValuePairs
               columns={3}
               items={[
-                { label: text.t(messages.total), value: String(data.total) },
+                { label: text.t(messages.total), value: text.number(data.total) },
                 { label: text.t(messages.window), value: windowText(text, data.window) },
                 { label: text.t(messages.asOf), value: text.date(data.asOf) },
               ]}
@@ -366,7 +366,7 @@ const App: React.FC<FeatureContext> = ({
               <PieChart
                 data={pieData}
                 detailPopoverContent={(datum, sum) => [
-                  { key: text.t(messages.chartCount), value: datum.value },
+                  { key: text.t(messages.chartCount), value: text.number(datum.value) },
                   {
                     key: text.t(messages.chartShare),
                     value: text.t(messages.chartSharePercent, { percent: text.fixed((datum.value / sum) * 100, 1) }),

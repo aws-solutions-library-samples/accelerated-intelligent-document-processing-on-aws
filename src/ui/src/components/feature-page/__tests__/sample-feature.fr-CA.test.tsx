@@ -15,12 +15,13 @@ import { catalogText, extensionContext } from '../../../test-utils/bundledExtens
 const fr = (id: string, values?: Record<string, string | number>) => catalogText('fr-CA', `extensions.docsByStatus.${id}`, values);
 const english = (id: string, values?: Record<string, string | number>) => catalogText('en', `extensions.docsByStatus.${id}`, values);
 
-function serveCounts(window: string) {
+function serveCounts(window: string, counts: Record<string, number> = { COMPLETED: 3, FAILED: 1, QUEUED: 0 }) {
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
   vi.stubGlobal(
     'fetch',
     vi.fn(
       async () =>
-        new Response(JSON.stringify({ counts: { COMPLETED: 3, FAILED: 1, QUEUED: 0 }, total: 4, window, asOf: '2026-12-29T03:00:00Z' }), {
+        new Response(JSON.stringify({ counts, total, window, asOf: '2026-12-29T03:00:00Z' }), {
           status: 200,
         }),
     ),
@@ -56,5 +57,18 @@ describe('the sample extension page in French (Canada)', () => {
     expect(screen.getByText(english('page.noEndpoint'))).toBeTruthy();
     expect(screen.queryByText(fr('page.noEndpoint'))).toBeNull();
     expect(screen.getByText(english('page.title'))).toBeTruthy();
+  });
+
+  it('groups the counts of 1,000 or more as each language writes them', async () => {
+    serveCounts('all', { COMPLETED: 12000, FAILED: 345 });
+    const page = extensionContext({ featureApiEndpoint: 'https://api.example.test' });
+    const { rerender } = render(<App {...page} locale="en" />);
+    await waitFor(() => expect(screen.getByText('12,345')).toBeTruthy());
+    rerender(<App {...page} />);
+    // French groups with a no-break space: « 12 345 ».
+    await waitFor(() => expect(screen.getByText(fr('summary.total'))).toBeTruthy());
+    // The page writes a no-break space; Testing Library compares a page's text with its spaces made plain.
+    expect(new Intl.NumberFormat('fr-CA').format(12345)).toBe('12\u00a0345');
+    expect(screen.getByText('12 345')).toBeTruthy();
   });
 });

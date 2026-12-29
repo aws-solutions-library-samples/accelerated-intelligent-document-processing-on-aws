@@ -19516,8 +19516,8 @@
     "description": "Text in the pie chart on the sample extension's page when no document was counted in the chosen period."
   },
   "extensions.docsByStatus.chart.segment": {
-    "defaultMessage": "{count} ({percent}%)",
-    "description": "Text beside a slice of the pie chart on the sample extension's page. {count} is the number of documents in that status; {percent} is their share of all documents, already formatted, such as 40."
+    "defaultMessage": "{count, number} ({percent}%)",
+    "description": "Text beside a slice of the pie chart on the sample extension's page. {count} is the number of documents in that status, such as 12; {percent} is their share of all documents, already formatted, such as 40."
   },
   "extensions.docsByStatus.chart.share": {
     "defaultMessage": "Share",

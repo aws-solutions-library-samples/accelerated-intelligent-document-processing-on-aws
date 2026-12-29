@@ -1539,9 +1539,9 @@ export const docsByStatusAppMessages = defineMessages({
   },
   chartSegment: {
     id: 'extensions.docsByStatus.chart.segment',
-    defaultMessage: '{count} ({percent}%)',
+    defaultMessage: '{count, number} ({percent}%)',
     description:
-      "Text beside a slice of the pie chart on the sample extension's page. {count} is the number of documents in that status; {percent} is their share of all documents, already formatted, such as 40.",
+      "Text beside a slice of the pie chart on the sample extension's page. {count} is the number of documents in that status, such as 12; {percent} is their share of all documents, already formatted, such as 40.",
   },
   chartAriaLabel: {
     id: 'extensions.docsByStatus.chart.ariaLabel',
