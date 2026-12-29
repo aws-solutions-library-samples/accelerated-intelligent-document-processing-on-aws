@@ -431,8 +431,9 @@ updated the next time a document of its class is saved.
 `UNION ALL`, because its rows from earlier releases stay in the earlier table. No shipped
 configuration has such a class. To remove the reporting rows of Test Studio runs deleted
 before this release, run `idp-cli clean-test-run-reporting` and then again with
-`--apply`; the identity that runs it now also needs `s3:ListBucketVersions` and
-`s3:DeleteObjectVersion` on the reporting bucket. See [Object and table names](./reporting-database.md#object-and-table-names).
+`--apply`. The identity that runs it needs the permissions listed under
+[`clean-test-run-reporting`](./idp-cli.md#clean-test-run-reporting), which include
+`s3:ListBucketVersions` and `s3:DeleteObjectVersion` on the reporting bucket. See [Object and table names](./reporting-database.md#object-and-table-names).
 
 ## idp-cli and SDK
 
