@@ -107,7 +107,10 @@ const renderJob = (options: Record<string, unknown> = FR_CA) =>
     options,
   );
 
-const check = (root: Element) => expect(textOutsideCatalog(root, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]);
+// The LocaleProvider loads Cloudscape's French on its own, after the catalog: under a loaded run the breadcrumb's path
+// button can still read "Show path" when the page's text is in. Each check of the labels waits for it.
+const check = (root: Element) =>
+  waitFor(() => expect(textOutsideCatalog(root, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]));
 
 describe('DiscoveryJobDetails under fr-CA', () => {
   it('shows only catalog text for a completed single-document job with its suggestion and warnings', async () => {
@@ -122,7 +125,7 @@ describe('DiscoveryJobDetails under fr-CA', () => {
     });
     const { container } = renderJob();
     await screen.findByText('Extracted 3 fields');
-    check(container);
+    await check(container);
     expect(container.textContent).toContain('⟦Single Document Job⟧');
     expect(container.textContent).toContain('⟦Enable several records per section⟧');
     // The duration's units come from the catalog: 2 minutes 15 seconds.
@@ -151,7 +154,7 @@ describe('DiscoveryJobDetails under fr-CA', () => {
       fireEvent.click(screen.getByRole('button', { name: /Enable several records per section/ }));
     });
     await screen.findByText(/Existing evaluation baselines/);
-    check(container);
+    await check(container);
     // The description saved with the revision is worded in the language of the user who made the change.
     const update = graphql.mock.calls.find(([arg]) => arg.query === 'updateConfiguration')![0];
     expect(update.variables.description).toBe("⟦Discovery suggestion: several records per section on '⟧invoice_class⟦'⟧");
@@ -193,7 +196,7 @@ describe('DiscoveryJobDetails under fr-CA', () => {
       fireEvent.click(screen.getByRole('button', { name: /Enable several records per section/ }));
     });
     await screen.findByText(/⟦Could not load the configuration version⟧/);
-    check(second.container);
+    await check(second.container);
   });
 
   it('shows only catalog text for a running multi-document job, with its pipeline and classes', async () => {
@@ -209,7 +212,7 @@ describe('DiscoveryJobDetails under fr-CA', () => {
     });
     const { container } = renderJob();
     await screen.findAllByText('Embedding documents');
-    check(container);
+    await check(container);
     for (const step of ['Queued', 'Listing Documents', 'Generating Embeddings', 'Clustering Documents', 'Analyzing Clusters', 'Complete']) {
       expect(container.textContent).toContain(`⟦${step}⟧`);
     }
@@ -222,7 +225,7 @@ describe('DiscoveryJobDetails under fr-CA', () => {
     await screen.findAllByText(/⟦Generating Embeddings⟧/);
     const summaryStatus = createWrapper(container).findAllStatusIndicators()[0].getElement().textContent;
     expect(summaryStatus).toBe('⟦Generating Embeddings⟧');
-    check(container);
+    await check(container);
   });
 
   it('shows a step the page has no label for as stored, and the in-progress label when there is no step', async () => {
@@ -242,28 +245,28 @@ describe('DiscoveryJobDetails under fr-CA', () => {
     respond({ status: 'FAILED', jobType: 'multi-document', errorMessage: 'Model refused the request', totalDocuments: 7 });
     const failed = renderJob();
     await screen.findByText('Model refused the request');
-    check(failed.container);
+    await check(failed.container);
     expect(failed.container.textContent).toContain('⟦Failed⟧');
     failed.unmount();
 
     respond({ status: 'OPTIMIZATION_FAILED', documentKey: 'document/invoice.pdf', discoveredClassName: 'invoice_class' });
     const optimization = renderJob();
     await screen.findByText(/⟦Optimization failed⟧/);
-    check(optimization.container);
+    await check(optimization.container);
   });
 
   it('shows catalog text for a policy job, an unknown job, a failed load and while loading', async () => {
     respond({ status: 'PENDING', jobType: 'rules', documentKey: 'document/invoice.pdf' });
     const policy = renderJob();
     await screen.findAllByText(/⟦Policy Discovery Job⟧/);
-    check(policy.container);
+    await check(policy.container);
     expect(policy.container.textContent).toContain('⟦Pending⟧');
     policy.unmount();
 
     respond(null);
     const missing = renderJob();
     await screen.findByText(/job-1234⟦ not found⟧/);
-    check(missing.container);
+    await check(missing.container);
     expect(missing.container.textContent).toContain('⟦Back to Discovery⟧');
     missing.unmount();
 
@@ -413,9 +416,12 @@ describe('Policy Discovery warnings on the Discovery job page', () => {
     respond({ ...policyJob, warnings: JSON.stringify(WARNINGS) });
     const { container } = renderJob();
     await screen.findByText('Extracted 3 fields');
-    expect(
-      textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'max_amount', '$5.47, 10/31/2024', MORE], attributes: ['aria-label'] }),
-    ).toEqual([]);
+    // Cloudscape's French comes after the catalog: wait for the breadcrumb's path button, as `check` does.
+    await waitFor(() =>
+      expect(
+        textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'max_amount', '$5.47, 10/31/2024', MORE], attributes: ['aria-label'] }),
+      ).toEqual([]),
+    );
     expect(container.textContent).toContain("⟦Rule '⟧max_amount⟦' may hold values from one document: ⟧$5.47, 10/31/2024");
     expect(container.textContent).toContain('⟦' + SAMPLE + '⟧');
     expect(container.textContent).toContain(MORE);
