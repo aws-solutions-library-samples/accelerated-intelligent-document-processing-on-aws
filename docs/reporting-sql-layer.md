@@ -260,9 +260,12 @@ so the moved rows of a stack that migrated before stay recoverable under the old
 behind a delete marker. On upgrade the custom resource runs again
 (`MigrationVersion` changed) and deletes every version of each old-layout key whose
 latest entry is a delete marker; the script does the same after a clean run, and
-`--dry-run` only counts them. If that sweep cannot list or delete, the stack update
-still succeeds, its reason says so, and the versions expire with the bucket's
-retention (`DataRetentionInDays`). The identity that runs the script needs
+`--dry-run` only counts them. The custom resource's sweep runs within the time its
+invocation has left and stops early rather than leave CloudFormation unanswered. If
+it stops early, or cannot list or delete, the stack update still succeeds and its
+reason says so; run the script to delete the rest, because updating the stack again
+does not re-run the custom resource while `MigrationVersion` is unchanged. Otherwise
+the versions expire with the bucket's retention (`DataRetentionInDays`). The identity that runs the script needs
 `s3:ListBucketVersions` (with the prefixes `metering/` and `metering/date=*`) and
 `s3:DeleteObjectVersion` on `metering/date=*`, besides `s3:ListBucket`,
 `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`.

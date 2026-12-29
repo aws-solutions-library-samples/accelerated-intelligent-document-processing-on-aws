@@ -165,9 +165,11 @@ uses it to delete each old-layout `metering/date=X/<file>.parquet` it has moved 
 with an explicit deny on `metering/date=*/hour=*` (`MeteringHourMigrationFunction`
 in `template.yaml`).
 
-`keys_deleted_with_versions_left(s3_client, bucket, prefix, delimiter=None)` returns
-the keys under a prefix whose latest entry is a delete marker: objects deleted
-without a version id, whose earlier versions are still recoverable. The metering
+`keys_deleted_with_versions_left(s3_client, bucket, prefix, delimiter=None, stop=None)`
+returns the keys under a prefix whose latest entry is a delete marker: objects deleted
+without a version id, whose earlier versions are still recoverable. `stop` is asked
+after each listing page, and a true answer ends the listing with the keys found so far,
+which is how the metering migration keeps the listing inside its time budget. The metering
 migration passes its result to `delete_every_version` to remove the copies an
 earlier release's migration left behind.
 

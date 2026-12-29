@@ -345,13 +345,20 @@ def _versions_of(s3_client: Any, bucket: str, key: str) -> List[Dict[str, str]]:
 
 
 def keys_deleted_with_versions_left(
-    s3_client: Any, bucket: str, prefix: str, *, delimiter: Optional[str] = None
+    s3_client: Any,
+    bucket: str,
+    prefix: str,
+    *,
+    delimiter: Optional[str] = None,
+    stop: Optional[Callable[[], bool]] = None,
 ) -> List[str]:
     """Keys under ``prefix`` whose latest entry is a delete marker.
 
     Such a key was deleted without a version id, so its earlier versions are
     still recoverable. ``delimiter`` leaves out every key that contains it after
-    the prefix, as ``ListObjectVersions`` does. Returned in key order.
+    the prefix, as ``ListObjectVersions`` does. ``stop`` is asked after each
+    page; when it answers true, no further page is requested and the keys found
+    so far are returned. Returned in key order.
     """
     found: Set[str] = set()
     paginator = s3_client.get_paginator("list_object_versions")
@@ -362,6 +369,8 @@ def keys_deleted_with_versions_left(
         for marker in page.get("DeleteMarkers") or []:
             if marker.get("IsLatest") and marker.get("Key"):
                 found.add(marker["Key"])
+        if stop is not None and stop():
+            break
     return sorted(found)
 
 

@@ -418,10 +418,15 @@ deletes each file it moves with every version, and on this update it runs once m
 to delete the earlier versions that a migration in an earlier release left under the
 old `metering/date=X/` names. Its role needs `s3:ListBucketVersions` and
 `s3:DeleteObjectVersion` for both. If a permissions boundary or service control policy
-denies them, the two steps behave differently: on a stack that still has metering
-files in the old layout, moving them fails and the stack update rolls back; the
-sweep of earlier versions only reports that it could not delete them, the update
-completes, and those versions expire with the bucket's retention.
+denies them, the two steps behave differently. On a stack that still has metering
+files in the old layout, moving them fails and the stack update rolls back, and every
+file copied before the delete was refused is left under both its old and its new
+name; once the rollback restores the earlier `metering` table, Athena reads both and
+counts those rows twice. To clear them, grant the two actions to the identity that
+runs `scripts/migrate_metering_hour_partition.py` and run it: it copies each such file
+again and deletes the original with every version. The sweep of earlier versions
+only reports that it could not delete them, the update completes, and those versions
+expire with the bucket's retention, or are deleted when you run the same script.
 
 **What changes:** every document and every class keeps reporting data of its own. A
 document key with characters other than letters, digits, `.` and `-` gets a new file

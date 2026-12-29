@@ -128,7 +128,7 @@ def test_an_already_migrated_stack_loses_the_versions_an_earlier_run_left(s3, mi
     s3.delete_object(Bucket=BUCKET, Key=deleted_new)
     assert len(_entries(s3, OLD)) == 2
 
-    assert mig._sweep_leftovers(BUCKET) == (1, "")
+    assert mig._sweep_leftovers(BUCKET, stop_at=None) == (1, "")
 
     assert _entries(s3, OLD) == []
     assert len(_entries(s3, NEW)) == 1
@@ -176,4 +176,53 @@ def test_the_sweep_does_not_start_inside_the_time_kept_for_answering(s3, mig):
     assert outcome["status"] == "SUCCESS"
     assert outcome["data"]["Swept"] == 0
     assert "too little time" in outcome["reason"]
+    assert "migrate_metering_hour_partition.py" in outcome["reason"]
     assert len(_entries(s3, OLD)) == 2
+
+
+def test_the_sweep_stops_between_batches_once_the_answer_reserve_is_reached(
+    s3, mig, monkeypatch
+):
+    """Started with time to spare, the sweep still stops before the reserve."""
+    keys = [f"metering/date=2026-12-24/{n}abc.parquet" for n in range(3)]
+    for key in keys:
+        s3.put_object(Bucket=BUCKET, Key=key, Body=b"rows")
+        s3.delete_object(Bucket=BUCKET, Key=key)
+    clock = {"now": 0.0}
+    monkeypatch.setattr(mig, "_clock", lambda: clock["now"])
+    monkeypatch.setattr(mig, "SWEEP_BATCH", 1)
+    real_delete = mig.delete_every_version
+
+    def slow_delete(*args, **kwargs):
+        clock["now"] += 1000.0  # one batch takes longer than the time left
+        return real_delete(*args, **kwargs)
+
+    monkeypatch.setattr(mig, "delete_every_version", slow_delete)
+
+    class Context:
+        def get_remaining_time_in_millis(self):
+            return (mig.SWEEP_MIN_REMAINING_SEC + 60) * 1000
+
+    swept, problem = mig._sweep_if_time(Context(), BUCKET)
+
+    assert swept == 1
+    assert "ran out of time" in problem
+    assert "migrate_metering_hour_partition.py" in problem
+    assert _entries(s3, keys[0]) == []
+    assert len(_entries(s3, keys[1])) == 2
+    assert len(_entries(s3, keys[2])) == 2
+
+
+def test_a_sweep_with_time_left_is_not_cut_short(s3, mig, monkeypatch):
+    keys = [f"metering/date=2026-12-24/{n}abc.parquet" for n in range(3)]
+    for key in keys:
+        s3.put_object(Bucket=BUCKET, Key=key, Body=b"rows")
+        s3.delete_object(Bucket=BUCKET, Key=key)
+    monkeypatch.setattr(mig, "_clock", lambda: 0.0)
+    monkeypatch.setattr(mig, "SWEEP_BATCH", 1)
+
+    class Context:
+        def get_remaining_time_in_millis(self):
+            return (mig.SWEEP_MIN_REMAINING_SEC + 60) * 1000
+
+    assert mig._sweep_if_time(Context(), BUCKET) == (3, "")

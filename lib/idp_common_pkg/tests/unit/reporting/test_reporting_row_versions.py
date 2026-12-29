@@ -241,3 +241,30 @@ def test_the_writer_removes_every_version_of_an_earlier_name(s3):
         saver.save_document_sections(doc)
 
     assert _entries(s3, legacy) == []
+
+
+def test_listing_deleted_keys_requests_no_page_after_it_is_told_to_stop():
+    pages = [
+        {"DeleteMarkers": [{"Key": "metering/a", "IsLatest": True}]},
+        {"DeleteMarkers": [{"Key": "metering/b", "IsLatest": True}]},
+    ]
+    pulled = []
+
+    def paginate(**kwargs):
+        for page in pages:
+            pulled.append(page)
+            yield page
+
+    client = MagicMock()
+    client.get_paginator.return_value.paginate.side_effect = paginate
+
+    found = d.keys_deleted_with_versions_left(
+        client, BUCKET, "metering/", stop=lambda: True
+    )
+
+    assert found == ["metering/a"]
+    assert len(pulled) == 1
+    assert d.keys_deleted_with_versions_left(client, BUCKET, "metering/") == [
+        "metering/a",
+        "metering/b",
+    ]

@@ -89,9 +89,18 @@ COPY_BUDGET_SEC = 780
 # through to the "run the manual script" fail path.
 MAX_INLINE_FILES = 25_000
 # The version sweep (_sweep_leftovers) starts only with this much of the
-# invocation left: its own work, bounded by MAX_INLINE_FILES keys listed
-# 50 at a time, plus the time to answer CloudFormation.
+# invocation left.
 SWEEP_MIN_REMAINING_SEC = 240
+# Once started, the sweep stops between pages and batches with this much of
+# the invocation left, for answering CloudFormation.
+SWEEP_ANSWER_RESERVE_SEC = 60
+# Keys deleted per batch of the sweep, so it can stop between batches.
+SWEEP_BATCH = 500
+# A repeat update with an unchanged MigrationVersion does not re-run this
+# custom resource, so the script is the way to finish what the sweep left.
+_RUN_THE_SCRIPT = "run scripts/migrate_metering_hour_partition.py to delete the rest"
+# The sweep's clock; tests replace it.
+_clock = time.time
 # S3 CopyObject concurrency inside one Lambda.
 COPY_CONCURRENCY = 50
 
@@ -329,25 +338,30 @@ def _migrate(event, context, bucket: str):
 
 
 def _sweep_if_time(context, bucket: str) -> tuple[int, str]:
-    """Run the version sweep only when the invocation has time left for it.
+    """Run the version sweep within the time the invocation has left.
 
-    The time the copy budget leaves is for answering CloudFormation: a sweep
-    that overran it would leave the custom resource unanswered and fail the
-    stack update, so with less than ``SWEEP_MIN_REMAINING_SEC`` left the
-    sweep is reported as not run instead.
+    The last ``SWEEP_ANSWER_RESERVE_SEC`` of the invocation are for answering
+    CloudFormation: a sweep that overran them would leave the custom resource
+    unanswered and fail the stack update. So the sweep does not start with less
+    than ``SWEEP_MIN_REMAINING_SEC`` left, and once started it stops between
+    pages and batches when it reaches that reserve. Without a Lambda context
+    (a direct call) it is not bounded.
     """
     remaining_ms = None
     if context is not None and hasattr(context, "get_remaining_time_in_millis"):
         remaining_ms = context.get_remaining_time_in_millis()
-    if isinstance(remaining_ms, int) and remaining_ms < SWEEP_MIN_REMAINING_SEC * 1000:
+    if not isinstance(remaining_ms, int):
+        return _sweep_leftovers(bucket, stop_at=None)
+    if remaining_ms < SWEEP_MIN_REMAINING_SEC * 1000:
         logger.warning(
             f"{remaining_ms // 1000}s left; not sweeping the versions of moved files"
         )
-        return 0, "too little time was left; update the stack again to delete them"
-    return _sweep_leftovers(bucket)
+        return 0, f"too little time was left; {_RUN_THE_SCRIPT}"
+    stop_at = _clock() + remaining_ms / 1000 - SWEEP_ANSWER_RESERVE_SEC
+    return _sweep_leftovers(bucket, stop_at=stop_at)
 
 
-def _sweep_leftovers(bucket: str) -> tuple[int, str]:
+def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
     """Delete the versions an earlier release's migration left under old names.
 
     Before this release the migration deleted each moved original without a
@@ -359,40 +373,49 @@ def _sweep_leftovers(bucket: str) -> tuple[int, str]:
     every version and delete marker. ``Delimiter="/hour="`` keeps the
     hour-partitioned copies out of the listing.
 
+    Keys are deleted ``SWEEP_BATCH`` at a time, and the listing and the
+    deletion stop once ``_clock()`` passes ``stop_at``, leaving the rest.
+
     Returns the number of keys deleted and a problem to report, if any. A
     problem does not fail the stack update: the leftovers expire with the
-    bucket's retention, and the migration itself has completed.
+    bucket's retention, the script deletes them on demand, and the migration
+    itself has completed.
     """
+
+    def out_of_time() -> bool:
+        return stop_at is not None and _clock() >= stop_at
+
     try:
         keys = [
             key
             for key in keys_deleted_with_versions_left(
-                s3_client, bucket, "metering/", delimiter="/hour="
+                s3_client, bucket, "metering/", delimiter="/hour=", stop=out_of_time
             )
             if DATE_PART_PATTERN.match(key)
         ]
     except Exception as e:
         logger.error(f"Could not list the versions of moved metering files: {e}")
         return 0, f"could not list the versions of moved files ({e})"
-    if not keys:
-        return 0, ""
-    if len(keys) > MAX_INLINE_FILES:
-        logger.error(
-            f"{len(keys)} moved metering files keep earlier versions, more than "
-            f"{MAX_INLINE_FILES}; run scripts/migrate_metering_hour_partition.py "
-            f"--bucket {bucket} to delete them"
+    swept = 0
+    for start in range(0, len(keys), SWEEP_BATCH):
+        if out_of_time():
+            break
+        batch = keys[start : start + SWEEP_BATCH]
+        try:
+            delete_every_version(s3_client, bucket, batch, workers=COPY_CONCURRENCY)
+        except Exception as e:
+            logger.error(f"Could not delete the versions of moved metering files: {e}")
+            return swept, f"could not delete the versions of moved files ({e})"
+        swept += len(batch)
+    if swept:
+        logger.info(f"Deleted every version of {swept} moved metering files")
+    if out_of_time():
+        logger.warning(
+            f"Stopped the version sweep after {swept} files to leave time to "
+            f"answer CloudFormation; {_RUN_THE_SCRIPT} (--bucket {bucket})"
         )
-        return 0, (
-            f"{len(keys)} moved files keep earlier versions; run "
-            f"scripts/migrate_metering_hour_partition.py to delete them"
-        )
-    try:
-        delete_every_version(s3_client, bucket, keys, workers=COPY_CONCURRENCY)
-    except Exception as e:
-        logger.error(f"Could not delete the versions of moved metering files: {e}")
-        return 0, f"could not delete the versions of moved files ({e})"
-    logger.info(f"Deleted every version of {len(keys)} moved metering files")
-    return len(keys), ""
+        return swept, f"the sweep ran out of time; {_RUN_THE_SCRIPT}"
+    return swept, ""
 
 
 def _sweep_note(swept: int, problem: str) -> str:
