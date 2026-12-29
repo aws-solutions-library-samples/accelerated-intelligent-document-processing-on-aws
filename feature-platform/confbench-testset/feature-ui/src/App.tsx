@@ -550,12 +550,14 @@ const worded = (text: Text, sent: string, known: MessageDescriptor<NoMessageValu
 // The size the page has always quoted for the whole dataset (32.71 GB).
 const FULL_DATASET_BYTES = 32.71e9;
 
+// On one line (wrapText={false}), so the jobs table, whose cells wrap, keeps the Status column as
+// wide as its status: a wrapping status indicator breaks anywhere in a word (« En cours d’exécu|tion »).
 const statusIndicator = (text: Text, status: string) => {
   const label = JOB_STATUSES[status] ? text.t(JOB_STATUSES[status]) : status;
-  if (status === 'COMPLETED') return <StatusIndicator type="success">{label}</StatusIndicator>;
-  if (status === 'FAILED') return <StatusIndicator type="error">{label}</StatusIndicator>;
-  if (status === 'RUNNING') return <StatusIndicator type="in-progress">{label}</StatusIndicator>;
-  return <StatusIndicator type="pending">{label}</StatusIndicator>;
+  if (status === 'COMPLETED') return <StatusIndicator type="success" wrapText={false}>{label}</StatusIndicator>;
+  if (status === 'FAILED') return <StatusIndicator type="error" wrapText={false}>{label}</StatusIndicator>;
+  if (status === 'RUNNING') return <StatusIndicator type="in-progress" wrapText={false}>{label}</StatusIndicator>;
+  return <StatusIndicator type="pending" wrapText={false}>{label}</StatusIndicator>;
 };
 
 const App: React.FC<FeatureContext> = ({ featureApiEndpoint, getAuthToken, locale }) => {
@@ -871,6 +873,7 @@ const App: React.FC<FeatureContext> = ({ featureApiEndpoint, getAuthToken, local
       >
         <Table
           variant="embedded"
+          wrapLines
           items={jobs}
           empty={
             <Box textAlign="center" padding="m" color="text-status-inactive">
