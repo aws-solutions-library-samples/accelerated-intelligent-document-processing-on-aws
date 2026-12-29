@@ -1032,8 +1032,13 @@ class TestSwitch:
             IDPPublisher, "_bundled_feature_dirs",
             lambda self: ["feature-platform/x", "feature-platform/y"],
         )  # fmt: skip
-        labels = [label for label, _ in IDPPublisher().source_bundle_lockfiles()]
+        publisher = IDPPublisher()
+        labels = [label for label, _ in publisher.source_bundle_lockfiles()]
         assert labels == ["web UI", "x extension UI"]
+        publisher.extensions_left_out = [
+            "x"
+        ]  # its images were left out of this publish
+        assert [label for label, _ in publisher.source_bundle_lockfiles()] == ["web UI"]
 
     def test_the_sdk_operation_publishes_a_bundle(
         self, layout, lockfile, tmp_path, s3, monkeypatch
