@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The Test Sets table across a language switch (review-pr2-r2.md R1). A resizable Cloudscape table reads its
+ * The Test Sets table across a language switch. A resizable Cloudscape table reads its
  * columns' widths once, when it mounts, so the table is keyed by them. Loaded in English and then switched to
  * French (Canada), whose catalog arrives after the switch as it does in the browser, every column is at least as
- * wide as its longest header word, so a header breaks only between words (« Identifia / nt » before the fix). The
+ * wide as its longest header word, so a header breaks only between words (never « Identifia / nt »). The
  * widths are the ones the table holds (`style.width`), which win over the `min-width` it also sets.
  */
 
