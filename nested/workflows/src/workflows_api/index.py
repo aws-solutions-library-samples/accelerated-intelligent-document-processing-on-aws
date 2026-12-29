@@ -91,11 +91,15 @@ _API = wf_api.Api(
 )
 
 
-def _kie_evaluate(models, context, decisions=None):
+def _kie_evaluate(models, context, decisions=None, namespace="", model_name=""):
     from idp_common.decision_tables.kie import KieEngine
 
     return KieEngine(function_name=os.environ["DMN_ENGINE_FUNCTION"]).evaluate_model(
-        models, context, decisions=decisions
+        models,
+        context,
+        decisions=decisions,
+        namespace=namespace,
+        model_name=model_name,
     )
 
 
