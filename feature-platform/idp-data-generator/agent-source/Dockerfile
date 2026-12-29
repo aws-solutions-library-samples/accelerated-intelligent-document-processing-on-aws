@@ -7,36 +7,29 @@
 #
 # AgentCore Runtime requires a linux/arm64 image serving the HTTP service
 # contract on port 8080. A full Debian base is used (not the Lambda base)
-# because WeasyPrint's native stack (Pango, cairo, GDK-Pixbuf, HarfBuzz,
-# fontconfig, fonts) and OpenCV install cleanly there. The build passes
+# because WeasyPrint's native stack (Pango, HarfBuzz, fontconfig, fonts) and
+# OpenCV install cleanly there. The image is built in two stages from the same
+# base: a builder stage that has the compilers and installs every Python
+# package, and the runtime stage that is published, which has no compiler,
+# linker or make and copies only the installed packages. The build passes
 # BASE_IMAGE pinned by digest from image.json (the ECR Public mirror of the
 # Docker Official Image, to avoid Docker Hub rate limits). The RUN steps below
 # execute arm64 code, so the publish needs an arm64 host or QEMU.
 ARG BASE_IMAGE=public.ecr.aws/docker/library/python:3.12-slim-bookworm
-FROM ${BASE_IMAGE}
+
+# Builder stage: the compiler toolchain is here only, so that a wheel with no
+# prebuilt arm64 build can still be compiled. Everything is installed into
+# /usr/local, which the runtime stage copies whole; the toolchain is never in
+# the published image.
+FROM ${BASE_IMAGE} AS builder
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
-# WeasyPrint runtime libs + fonts; build-essential/libffi-dev for any wheels
-# without prebuilt arm64 artifacts; libgl1/libglib2.0-0 for OpenCV (augraphy
-# pulls in non-headless opencv-python, which imports cv2 at module load).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
-        libpango-1.0-0 \
-        libpangocairo-1.0-0 \
-        libpangoft2-1.0-0 \
-        libcairo2 \
-        libgdk-pixbuf-2.0-0 \
         libffi-dev \
-        libharfbuzz0b \
-        libfribidi0 \
-        libfontconfig1 \
-        libgl1 \
-        libglib2.0-0 \
-        fonts-dejavu-core \
-        fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -76,6 +69,57 @@ RUN pip install "seed-data[augment]==0.0.7" "xhtml2pdf==0.2.28" \
 COPY --from=idp_common_pkg . /app/idp_common_pkg
 COPY requirements.txt /tmp/runtime-requirements.txt
 RUN cd /app && pip install -r /tmp/runtime-requirements.txt
+
+# Runtime stage: the same base, with only the OS libraries the installed packages
+# load, and the builder's /usr/local (Python, every installed package and their
+# console scripts). The list was taken from the built packages, not guessed:
+# ldd of every ELF file under site-packages, and the libraries weasyprint opens
+# with ffi.dlopen (weasyprint/text/ffi.py), which ldd cannot see. The versions
+# named below are the ones the build resolved; it does not pin them, so
+# re-derive the list from the built packages whenever the image is rebuilt
+# for a release.
+#   - weasyprint 70.0: libgobject-2.0 (libglib2.0-0), libpango-1.0, libharfbuzz,
+#     libfontconfig and libpangoft2-1.0. It no longer uses cairo or GDK-Pixbuf,
+#     and nothing else installed loads them.
+#   - opencv-python (augraphy requires the non-headless wheel, and cv2 is
+#     imported at module load): libGL (libgl1), libgthread-2.0 (libglib2.0-0),
+#     libX11 and libXext.
+#   - numba: libgomp1. numpy, scipy, Pillow, llvmlite and others: libstdc++6.
+#   - fonts-dejavu-core and fonts-liberation are the fonts fontconfig finds for
+#     WeasyPrint and xhtml2pdf rendering.
+FROM ${BASE_IMAGE}
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libglib2.0-0 \
+        libpango-1.0-0 \
+        libpangoft2-1.0-0 \
+        libharfbuzz0b \
+        libfontconfig1 \
+        libgl1 \
+        libx11-6 \
+        libxext6 \
+        libgomp1 \
+        libstdc++6 \
+        fonts-dejavu-core \
+        fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /usr/local /usr/local
+
+# A missing OS library fails only when the package that loads it is imported, so
+# import those packages and render a page with each PDF backend here, in the
+# stage that is published: an incomplete list fails the publish rather than the
+# first generation job. Fontconfig's per-user cache from the render is removed.
+RUN cd /tmp && python -c "import io, cv2, augraphy, numba, weasyprint; \
+import seed_data.stages.document, idp_common.synthesis.engine; \
+from xhtml2pdf import pisa; \
+assert weasyprint.HTML(string='<p>x</p>').write_pdf().startswith(b'%PDF-'); \
+assert not pisa.CreatePDF('<p>x</p>', dest=io.BytesIO()).err" \
+    && rm -rf /root/.cache
 
 # AgentCore runtime entrypoint (the /invocations + /ping HTTP server).
 COPY runtime/*.py /app/
