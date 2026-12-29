@@ -138,7 +138,7 @@ def image_build_options(command):
         kwargs["image_request"] = {
             "mirror_flags": flags,
             "remote_arm64_builder": kwargs.pop("remote_arm64_builder"),
-            "source_bundle": kwargs.pop("source_bundle"),
+            "third_party_sources": kwargs.pop("third_party_sources"),
             "platform_checkout": (
                 str(platform_checkout) if platform_checkout is not None else None
             ),
@@ -163,12 +163,13 @@ def image_build_options(command):
             ),
         )(wrapper)
     wrapper = click.option(
-        "--source-bundle/--no-source-bundle",
-        "source_bundle",
+        "--third-party-sources/--no-third-party-sources",
+        "third_party_sources",
         default=True,
-        help="Publish the source of the third-party components the extension's "
-        "images and UI carry under <base>/<version>/source/ (default: on; "
-        "--no-source-bundle is for developer publishes). Matches `idp-cli publish`.",
+        help="Check the extension's images against the platform checkout's "
+        "third-party-sources.json and publish the source of their third-party "
+        "components under <base>/<version>/sources/ (default: on; "
+        "--no-third-party-sources is for developer publishes). Matches `idp-cli publish`.",
     )(wrapper)
     wrapper = click.option(
         "--extension-root",
@@ -772,7 +773,7 @@ def deploy_pack_cmd(
                     region=region,
                     console=console,
                     make_public=make_public,
-                    source_bundle=(image_request or {}).get("source_bundle"),
+                    third_party_sources=(image_request or {}).get("third_party_sources"),
                 )
             except (RuntimeError, ValueError) as exc:
                 console.print(f"[red]✗ Host accelerator publish failed: {exc}[/red]")

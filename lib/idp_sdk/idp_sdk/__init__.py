@@ -143,7 +143,7 @@ from .models import (
     SearchCitation,
     SearchDocumentReference,
     SearchResult,
-    SourceBundleResult,
+    ThirdPartySourcesResult,
     StackDeletionResult,
     StackDeploymentResult,
     StackMonitorResult,
@@ -216,7 +216,7 @@ __all__ = [
     # Publish models
     "ImagePushResult",
     "PublishResult",
-    "SourceBundleResult",
+    "ThirdPartySourcesResult",
     "TemplateTransformResult",
     # Stack models
     "StackDeploymentResult",

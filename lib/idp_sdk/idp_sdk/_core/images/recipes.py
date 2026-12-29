@@ -9,6 +9,10 @@ build never assembles a combined context directory:
 
 ``base``
     The pinned AWS Lambda base image (``BASE_IMAGE``).
+``notices``
+    ``/usr/share/doc/idp/SOURCES.txt`` and the licence files the base image's own
+    components lack, for the group of ``third-party-sources.json`` the base image
+    is in (``notices.py``); the same layer in every image of that base.
 ``fp-<n>``
     One first-party package each (``idp_common`` today), installed ``--no-deps``,
     so the layer is byte-identical in every image that uses the package.
@@ -76,6 +80,8 @@ class Layers:
     #: ``Metadata.IdpImage.addFiles``: one more context, ``added``, copied to ``/``
     #: last. Absent, the Dockerfile is what it was, so no other image moves.
     added: bool = False
+    #: The ``notices`` context, copied to ``/`` straight after the base image.
+    notices: bool = False
 
 
 def _cmd(values: tuple[str, ...]) -> str:
@@ -104,6 +110,8 @@ def dockerfile(
             "LABEL "
             + " ".join(f"{k}={json.dumps(v)}" for k, v in sorted(labels.items()))
         )
+    if layers.notices:
+        lines.append("COPY --from=notices . /")
     if recipe == "python-lwa":
         lines.append(
             "COPY --from=adapter /lambda-adapter /opt/extensions/lambda-adapter"

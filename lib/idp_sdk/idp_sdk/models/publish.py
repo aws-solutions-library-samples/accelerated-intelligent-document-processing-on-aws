@@ -89,31 +89,24 @@ class ImageLayoutResult(BaseModel):
     )
 
 
-class SourceBundleResult(BaseModel):
-    """What a publish put under ``<prefix>/<version>/source/`` of the artifacts bucket."""
+class ThirdPartySourcesResult(BaseModel):
+    """What a publish put under ``<prefix>/<version>/sources/`` of the artifacts bucket."""
 
-    index_key: str = Field(
-        description="Key of index.json, which maps each component to its source archive"
+    manifest_key: str = Field(
+        description="Key of SOURCES-MANIFEST.json, which lists every source file"
     )
-    components: int = Field(
-        default=0, description="Components whose source the bundle carries"
+    packages: int = Field(
+        default=0, description="Third-party components whose source the release carries"
     )
-    counts: Dict[str, int] = Field(
-        default_factory=dict,
-        description=(
-            "Components by kind (python-distribution, wheel-bundled-library, "
-            "maven-artifact, java-runtime, debian-source-package, ...)"
-        ),
-    )
-    files_total: int = Field(default=0, description="Source archives in the bundle")
     files_uploaded: int = Field(
         default=0,
-        description="Archives this publish uploaded (the others were present)",
+        description="Source files this publish uploaded (the others were present)",
     )
-    bytes_total: int = Field(default=0, description="Bytes of those archives")
+    bytes_total: int = Field(default=0, description="Bytes of the source files")
     bytes_uploaded: int = Field(default=0, description="Bytes this publish uploaded")
-    index_uploaded: bool = Field(
-        default=False, description="Whether index.json was written (it had changed)"
+    manifest_written: bool = Field(
+        default=False,
+        description="Whether SOURCES-MANIFEST.json was written (it was not there yet)",
     )
 
 
@@ -184,10 +177,11 @@ class PublishResult(BaseModel):
         default=None,
         description="What the publish uploaded of the image layout (None with no images)",
     )
-    source_bundle: Optional[SourceBundleResult] = Field(
+    third_party_sources: Optional[ThirdPartySourcesResult] = Field(
         default=None,
         description=(
-            "What the publish uploaded of the source bundle (None with --source-bundle off)"
+            "What the publish uploaded of the third-party sources (None with "
+            "--third-party-sources off)"
         ),
     )
     extensions_left_out: List[str] = Field(

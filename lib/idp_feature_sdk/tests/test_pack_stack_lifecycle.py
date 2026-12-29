@@ -1372,12 +1372,12 @@ def test_no_service_role_is_sent_when_none_is_given(aws_env) -> None:
 
 
 @pytest.mark.parametrize(
-    "source_bundle, passed", [(None, False), (True, False), (False, True)]
+    "third_party_sources, passed", [(None, False), (True, False), (False, True)]
 )
-def test_the_accelerator_publish_turns_the_source_bundle_off_only_when_asked(
-    tmp_path, monkeypatch, source_bundle, passed
+def test_the_accelerator_publish_turns_the_third_party_sources_off_only_when_asked(
+    tmp_path, monkeypatch, third_party_sources, passed
 ) -> None:
-    """`deploy-pack --no-source-bundle` reaches the accelerator publish it runs; the
+    """`deploy-pack --no-third-party-sources` reaches the accelerator publish it runs; the
     default leaves the bundle on, as `idp-cli publish` does."""
     (tmp_path / "publish.py").write_text("# host\n", encoding="utf-8")
     recorded: list = []
@@ -1391,6 +1391,6 @@ def test_the_accelerator_publish_turns_the_source_bundle_off_only_when_asked(
         artifacts_prefix="host",
         region="us-east-1",
         console=_console(),
-        source_bundle=source_bundle,
+        third_party_sources=third_party_sources,
     )
-    assert ("--no-source-bundle" in recorded[0]) is passed
+    assert ("--no-third-party-sources" in recorded[0]) is passed

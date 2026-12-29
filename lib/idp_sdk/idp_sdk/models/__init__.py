@@ -93,7 +93,7 @@ from .mcp import McpCredential, McpCredentialIssued
 from .publish import (
     ImagePushResult,
     PublishResult,
-    SourceBundleResult,
+    ThirdPartySourcesResult,
     TemplateTransformResult,
 )
 from .review_queues import ReviewQueueDefinition, ReviewQueuePage, ReviewReasonEntry
@@ -242,7 +242,7 @@ __all__ = [
     # Publish models
     "ImagePushResult",
     "PublishResult",
-    "SourceBundleResult",
+    "ThirdPartySourcesResult",
     "TemplateTransformResult",
     # Assessment models
     "AssessmentConfidenceResult",

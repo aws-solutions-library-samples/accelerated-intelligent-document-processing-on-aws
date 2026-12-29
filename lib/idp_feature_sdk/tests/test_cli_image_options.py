@@ -47,7 +47,7 @@ _EXPECTED = {
         "python_extra_index_url": ["https://pypi.example.com/simple"],
     },
     "remote_arm64_builder": "never",
-    "source_bundle": True,
+    "third_party_sources": True,
     "platform_checkout": "/checkouts/idp",
     "extension_root": "/repos/ext",
 }
@@ -176,7 +176,7 @@ def test_no_flag_means_every_setting_defaults_from_the_environment(
         {
             "mirror_flags": {},
             "remote_arm64_builder": None,
-            "source_bundle": True,
+            "third_party_sources": True,
             "platform_checkout": None,
             "extension_root": None,
         }

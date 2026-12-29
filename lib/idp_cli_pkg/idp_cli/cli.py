@@ -178,7 +178,7 @@ def _build_terraform_module_from_local_code(
     max_workers: Optional[int] = None,
     clean_build: bool = False,
     no_validate: bool = False,
-    source_bundle: Optional[bool] = None,
+    third_party_sources: Optional[bool] = None,
 ) -> str:
     """Build and publish the templates from a local checkout, translate them to
     a Terraform module (`idp-cli publish --terraform`), and return the module
@@ -196,7 +196,7 @@ def _build_terraform_module_from_local_code(
     console.print()
     client = IDPClient(region=region)
     result = client.publish.build(
-        source_bundle=source_bundle,
+        third_party_sources=third_party_sources,
         source_dir=from_code_dir,
         bucket=bucket_basename,
         prefix=prefix,
@@ -245,7 +245,7 @@ def _build_from_local_code(
     no_validate: bool = False,
     verbose: bool = False,
     lint: bool = True,
-    source_bundle: Optional[bool] = None,
+    third_party_sources: Optional[bool] = None,
 ) -> tuple:
     """
     Build project from local code using the SDK publish operation.
@@ -292,7 +292,7 @@ def _build_from_local_code(
     try:
         client = IDPClient(region=region)
         result = client.publish.build(
-            source_bundle=source_bundle,
+            third_party_sources=third_party_sources,
             source_dir=from_code_dir,
             bucket=bucket_basename,
             prefix=prefix,
@@ -1045,11 +1045,11 @@ def cli():
     "--admin-email", help="Admin user email address (required for new stacks)"
 )
 @click.option(
-    "--source-bundle/--no-source-bundle",
-    "source_bundle",
+    "--third-party-sources/--no-third-party-sources",
+    "third_party_sources",
     default=None,
-    help="With --from-code: publish the source bundle of the build's third-party "
-    "components, as idp-cli publish does (default: on; --no-source-bundle for a "
+    help="With --from-code: check the images and publish their third-party sources, "
+    "as idp-cli publish does (default: on; --no-third-party-sources for a "
     "development deploy)",
 )
 @click.option(
@@ -1288,7 +1288,7 @@ def cli():
 def deploy(
     stack_name: str,
     admin_email: Optional[str],
-    source_bundle: Optional[bool],
+    third_party_sources: Optional[bool],
     from_code: Optional[str],
     template_url: str,
     template_file: Optional[str],
@@ -1399,7 +1399,7 @@ def deploy(
                 max_workers=build_max_workers,
                 clean_build=clean_build,
                 no_validate=no_validate_template,
-                source_bundle=source_bundle,
+                third_party_sources=third_party_sources,
             )
             region = build_region
             # The build already chose the variant's module, which is what these
@@ -1532,7 +1532,7 @@ def deploy(
                 max_workers=build_max_workers,
                 clean_build=clean_build,
                 no_validate=no_validate_template,
-                source_bundle=source_bundle,
+                third_party_sources=third_party_sources,
             )
 
         # Handle local template file (from a previous publish)
@@ -8962,12 +8962,13 @@ def multi_discover(
     "those images out instead",
 )
 @click.option(
-    "--source-bundle/--no-source-bundle",
+    "--third-party-sources/--no-third-party-sources",
     default=None,
-    help="Publish the source of the third-party components the images and web UI "
-    "carry under <prefix>/<version>/source/ (default: on; --no-source-bundle is for "
-    "developer publishes). The publish fails, naming the component, when a source "
-    "cannot be found",
+    help="Check the images against third-party-sources.json and publish the source "
+    "of their third-party components under <prefix>/<version>/sources/ (default: "
+    "on; --no-third-party-sources is for developer publishes). The publish fails, "
+    "naming the image and component, when an image holds a component the spec does "
+    "not list or lacks its licence files",
 )
 def publish(
     source_dir: str,
@@ -8996,7 +8997,7 @@ def publish(
     buildkit_image: Optional[str],
     registry_mirror: tuple,
     remote_arm64_builder: Optional[str],
-    source_bundle: Optional[bool],
+    third_party_sources: Optional[bool],
 ):
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
@@ -9068,7 +9069,7 @@ def publish(
             buildkit_image=buildkit_image,
             registry_mirrors=list(registry_mirror) or None,
             remote_arm64_builder=remote_arm64_builder,
-            source_bundle=source_bundle,
+            third_party_sources=third_party_sources,
         )
 
         if not result.success:
@@ -9104,13 +9105,13 @@ def publish(
                     "them[/yellow]"
                 )
 
-        if result.source_bundle:
-            bundle = result.source_bundle
+        if result.third_party_sources:
+            sources = result.third_party_sources
             console.print(
-                f"[green]✓ Source bundle: {escape(str(bundle.components))} components, "
-                f"{escape(str(bundle.files_uploaded))} of {escape(str(bundle.files_total))} "
-                f"archives uploaded ({bundle.bytes_total / 1e6:.1f} MB in all), index "
-                f"{escape(bundle.index_key)}[/green]"
+                f"[green]✓ Third-party sources: {escape(str(sources.packages))} "
+                f"packages ({sources.bytes_total / 1e6:.1f} MB), "
+                f"{escape(str(sources.files_uploaded))} files uploaded, manifest "
+                f"{escape(sources.manifest_key)}[/green]"
             )
 
         # Print deployment URLs

@@ -28,7 +28,16 @@ It builds them into ``.aws-sam/images-smoke/a`` and then, with every cache bypas
    this machine (the checkout, the build directory, the interpreter), and every
    hashed row of every ``.dist-info/RECORD`` matches the file it names (a stale row
    for a rewritten console script holds a hash of the interpreter's path);
-5. every pin of every Python image's lock is installed in that image.
+5. every pin of every Python image's lock is installed in that image;
+6. every image carries the notice files of its base image's group of
+   ``third-party-sources.json`` (``/usr/share/doc/idp/SOURCES.txt`` and the licence
+   files the base lacks) byte for byte as the checkout's spec renders them;
+7. no layer the build added changes the base image's rpm database, ``rpm`` or
+   ``microdnf`` (a file there, or a whiteout of it or of a directory above it), so
+   the images keep their package manager and the record of what it installed;
+8. where this host can run arm64 binaries (natively or under QEMU), each image,
+   loaded into Docker, lists its packages with ``docker run --entrypoint rpm <image>
+   -qa``, ``rpm`` among them. Elsewhere the run prints a note and checks 1-7 only.
 
 Docker is required. Without a reachable daemon the run prints ``SKIPPED`` and exits
 0, unless ``IMAGES_SMOKE_REQUIRE_DOCKER=1`` (both CIs set it), in which case it
@@ -37,6 +46,7 @@ fails: a CI job that cannot reach Docker has checked nothing.
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import json
 import os
@@ -76,6 +86,9 @@ MirrorSettings = engine.MirrorSettings
 build_images = engine.build_images
 bytecode_report = engine.bytecode_report
 docker_available = engine.docker_available
+sources_spec = importlib.import_module("idp_image_build.sources_spec")
+dockerfile_build = importlib.import_module("idp_image_build.dockerfile_build")
+load_lock = importlib.import_module("idp_image_build.settings").load_lock
 
 WORK = REPO_ROOT / ".aws-sam" / "images-smoke"
 SPECS = [
@@ -200,6 +213,150 @@ def layer_findings(store_dir: Path, records: list) -> list[str]:
     return found
 
 
+#: The base images' package manager and its database, which no build layer may touch.
+PACKAGE_MANAGER = (
+    "var/lib/rpm/rpmdb.sqlite",
+    "usr/bin/rpm",
+    "usr/bin/microdnf",
+    "usr/bin/dnf",
+)
+
+
+def _layer_entries(store_dir: Path, record: dict) -> list[dict[str, bytes | None]]:
+    """``{path: bytes, or None for a non-file}`` of each layer of ``record``, in order."""
+    import gzip
+    import tarfile
+
+    layers = []
+    for layer in record["layers"]:
+        path = store_dir / "blobs" / "sha256" / layer["digest"].split(":", 1)[1]
+        entries: dict[str, bytes | None] = {}
+        with gzip.open(path) as raw, tarfile.open(fileobj=raw, mode="r|") as tar:
+            for member in tar:
+                name = member.name.lstrip("./").rstrip("/")
+                handle = tar.extractfile(member) if member.isfile() else None
+                entries[name] = handle.read() if handle else None
+        layers.append(entries)
+    return layers
+
+
+def _touches(entries: dict, path: str) -> str | None:
+    """The entry of a layer that replaces or deletes ``path``, if any: the path itself,
+    a whiteout of it or of a directory above it, or an opaque directory above it."""
+    if path in entries:
+        return path
+    parts = path.split("/")
+    for depth in range(1, len(parts) + 1):
+        parent = "/".join(parts[: depth - 1])
+        prefix = f"{parent}/" if parent else ""
+        whiteout = f"{prefix}.wh.{parts[depth - 1]}"
+        if whiteout in entries:
+            return whiteout
+        if depth < len(parts) and f"{prefix}{parts[depth - 1]}/.wh..wh..opq" in entries:
+            return f"{prefix}{parts[depth - 1]}/.wh..wh..opq"
+    return None
+
+
+def notice_findings(store_dir: Path, records: list) -> list[str]:
+    """Checks 6 and 7: the notice files of each image's group, and an untouched
+    package manager."""
+    spec = sources_spec.load_spec(REPO_ROOT)
+    bases = {ref.digest: name for name, ref in load_lock(REPO_ROOT).items()}
+    found: list[str] = []
+    for record in records:
+        layers = _layer_entries(store_dir, record)
+        merged: dict[str, bytes | None] = {}
+        for entries in layers:
+            merged.update(entries)
+        group = spec.group_for_base(bases.get(record.get("baseImage")))
+        if group is None:
+            found.append(f"{record['key']}: its base is the base of no group")
+        else:
+            for name, data in sources_spec.image_files(spec, group, REPO_ROOT).items():
+                if merged.get(name) != data:
+                    found.append(f"{record['key']}: /{name} is missing or differs")
+        owner = next((i for i, e in enumerate(layers) if PACKAGE_MANAGER[0] in e), None)
+        if owner is None:
+            found.append(f"{record['key']}: no layer holds /{PACKAGE_MANAGER[0]}")
+            continue
+        for path in PACKAGE_MANAGER:
+            if not any(path in e for e in layers[: owner + 1]):
+                found.append(f"{record['key']}: the base image has no /{path}")
+            for entries in layers[owner + 1 :]:
+                entry = _touches(entries, path)
+                if entry is not None:
+                    found.append(f"{record['key']}: a build layer holds /{entry}")
+    return found
+
+
+def rpm_listings(store_dir: Path, records: list) -> list[str]:
+    """Check 8: each image, loaded into Docker, lists its packages with ``rpm -qa``."""
+    import io
+    import subprocess
+    import tarfile
+    import tempfile
+
+    try:
+        dockerfile_build.arm64_execution()
+    except engine.BuildError:
+        print("note: this host cannot run arm64 binaries, so rpm -qa was not run")
+        return []
+    found: list[str] = []
+    blob_dir = store_dir / "blobs" / "sha256"
+    for record in records:
+        manifest = json.loads(
+            (blob_dir / record["digest"].split(":", 1)[1]).read_bytes()
+        )
+        tag = f"idp-images-smoke/{record['key']}:check"
+        names = [manifest["config"]["digest"]] + [
+            layer["digest"] for layer in manifest["layers"]
+        ]
+        listing = [
+            {
+                "Config": f"blobs/sha256/{names[0].split(':', 1)[1]}",
+                "RepoTags": [tag],
+                "Layers": [f"blobs/sha256/{d.split(':', 1)[1]}" for d in names[1:]],
+            }
+        ]
+        with tempfile.TemporaryDirectory(dir=WORK) as scratch:
+            archive = Path(scratch) / "image.tar"
+            with tarfile.open(archive, "w") as tar:
+                data = json.dumps(listing).encode()
+                info = tarfile.TarInfo("manifest.json")
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+                for digest in dict.fromkeys(names):
+                    tar.add(
+                        blob_dir / digest.split(":", 1)[1],
+                        arcname=f"blobs/sha256/{digest.split(':', 1)[1]}",
+                    )
+            loaded = subprocess.run(
+                ["docker", "load", "-i", str(archive)], capture_output=True, text=True
+            )
+        if loaded.returncode != 0:
+            found.append(
+                f"{record['key']}: docker load failed: {loaded.stderr.strip()}"
+            )
+            continue
+        try:
+            run = subprocess.run(
+                ["docker", "run", "--rm", "--platform", "linux/arm64",
+                 "--entrypoint", "rpm", tag, "-qa"],
+                capture_output=True, text=True, timeout=600,
+            )  # fmt: skip
+        finally:
+            subprocess.run(["docker", "rmi", "-f", tag], capture_output=True)
+        packages = run.stdout.split()
+        if run.returncode != 0 or not any(p.startswith("rpm-4") for p in packages):
+            found.append(
+                f"{record['key']}: rpm -qa exited {run.returncode} and listed "
+                f"{len(packages)} packages, without rpm: {run.stderr.strip()[:200]}"
+            )
+        else:
+            print(f"  {record['key']}: rpm -qa lists {len(packages)} packages")
+    return found
+
+
 def foreign_files(root: Path) -> list[str]:
     uid = os.getuid()
     return [str(p) for p in root.rglob("*") if p.lstat().st_uid != uid]
@@ -250,6 +407,8 @@ def main() -> int:
     if str(REPO_ROOT) in one.decode() or str(WORK) in one.decode():
         failures.append("images.json holds a path of this machine")
     failures += layer_findings(WORK / "a" / "oci", first.records)
+    failures += notice_findings(WORK / "a" / "oci", first.records)
+    failures += rpm_listings(WORK / "a" / "oci", first.records)
 
     for record in first.records:
         print(f"  {record['key']}: {record['digest']} ({len(record['layers'])} layers)")
@@ -259,7 +418,8 @@ def main() -> int:
         return 1
     print(
         "images-smoke passed: identical images.json from two uncached builds, "
-        "unchecked-hash bytecode in every Python image, no foreign-owned file"
+        "unchecked-hash bytecode in every Python image, no foreign-owned file, "
+        "the notice files of every image's group, an intact rpm database"
     )
     return 0
 

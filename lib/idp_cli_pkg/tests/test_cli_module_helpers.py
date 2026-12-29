@@ -255,7 +255,7 @@ class TestBuildFromLocalCode:
             "no_validate": True,
             "verbose": True,
             "lint": False,
-            "source_bundle": None,
+            "third_party_sources": None,
         }
         out = capsys.readouterr().out
         assert "Building project from source" in out

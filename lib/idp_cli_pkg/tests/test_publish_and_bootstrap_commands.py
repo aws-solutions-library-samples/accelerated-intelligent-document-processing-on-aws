@@ -117,7 +117,7 @@ class TestPublishOptionTranslation:
             "buildkit_image": None,
             "registry_mirrors": None,
             "remote_arm64_builder": None,
-            "source_bundle": None,
+            "third_party_sources": None,
         }
 
     def test_every_flag_reaches_the_build_call(self, runner, tmp_path):
@@ -174,7 +174,7 @@ class TestPublishOptionTranslation:
                     "public.ecr.aws=m.example.com/ecr",
                     "--remote-arm64-builder",
                     "never",
-                    "--no-source-bundle",
+                    "--no-third-party-sources",
                 ],
             )
 
@@ -210,7 +210,7 @@ class TestPublishOptionTranslation:
             "buildkit_image": "m.example.com/buildkit:1",
             "registry_mirrors": ["public.ecr.aws=m.example.com/ecr"],
             "remote_arm64_builder": "never",
-            "source_bundle": False,
+            "third_party_sources": False,
         }
 
     def test_an_image_push_is_reported(self, runner, tmp_path):

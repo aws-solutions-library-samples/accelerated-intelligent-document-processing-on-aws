@@ -467,48 +467,55 @@ A publish for another Region reuses every image from the local build cache, beca
 
 The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack has its own image repository and its own `ImageBootstrap`, the same code as the main stack's in copy mode, which copies only the images of that extension's template from the release's layout before any of its functions is created; the extension template names the release's image list and the artifacts bucket, which the publish writes into it. Installing, updating and uninstalling an extension therefore needs nothing from the main stack's repository. A publish that leaves an extension's images out (`IDP_SKIP_DOCKERFILE_IMAGES=1`) leaves that extension out of the catalog; the host answers a launch or update link for it with "not in this deployment's extension catalog".
 
-### The source bundle
+### Third-party sources
 
-The images and the web UI carry third-party components, and some of their licences ask whoever distributes them to make the source available as well. Every publish therefore also publishes that source, beside the images and with the same visibility:
+A few third-party components in the container images were not installed by a distribution's package manager, and their licences ask whoever distributes them to make the source available. They are all in the AWS Lambda base images; with the base image digests `images/base-images.lock.json` pins, they are:
+
+| Component | Where | Licence | Base image |
+|---|---|---|---|
+| readline 8.1-2.amzn2023.0.2 | `/var/lang/lib/libreadline.so.8.1` | GPL-3.0-or-later | `lambda/python:3.12-arm64` |
+| gdbm 1.19-2.amzn2023.0.2 | `/var/lang/lib/libgdbm.so.6.0.0`, `libgdbm_compat.so.4.0.0` | GPL-3.0-or-later | `lambda/python:3.12-arm64` |
+| libxcrypt 4.4.33-7.amzn2023 | `/var/lang/lib/libcrypt.so.2.0.0` | LGPL-2.1-or-later | `lambda/python:3.12-arm64` |
+| Amazon Corretto 21.0.13.1.2 | `/var/lang` (the JDK) | GPL-2.0-only WITH Classpath-exception-2.0 | `lambda/java:21-arm64` |
+
+The checked-in spec `third-party-sources.json` at the repository root lists each one at its exact version, with the source file the release publishes, its SHA-256 and where it comes from: the Amazon Linux 2023 source RPM for the three libraries, and GitHub's archive of the `corretto-21` tag for the JDK. The other libraries AWS's runtime puts in `/var/lang/lib` (bzip2, xz and SQLite) are listed under `notShipped`, because their licences ask for no source; everything else in the images that Amazon Linux's package manager installed has its source in the distribution's own source packages, and `rpm -qa` in an image lists it (the build leaves the rpm database and `microdnf` as the base image has them).
+
+The image build adds one layer to every image built `FROM` one of those two bases, straight after the base image and the same in every image of that base:
 
 ```
-<prefix>/<version>/source/<upstream>/<file>   the source files, one directory per upstream (pypi/, maven/, npm/, debian/<package>/, amazon-linux/, go/, crates/, ...)
-<prefix>/<version>/source/index.json          each component, its licence, the images (or web UI) that carry it, where it was found, and its source files
+/usr/share/doc/idp/SOURCES.txt                  each component of the image, its licence, and its file and SHA-256 under sources/
+/usr/share/doc/idp/gdbm/COPYING                 the Python images: copied unmodified from the gdbm source RPM
+/usr/share/doc/idp/libxcrypt/AUTHORS            the Python images: copied unmodified from the libxcrypt source RPM
+/usr/share/doc/idp/libxcrypt/COPYING.LIB
+/usr/share/doc/idp/libxcrypt/LICENSING
 ```
 
-The publish works out the set from what it has just built, reading every layer of the image layout as data, and from the lockfiles of the web UIs it compiles. The bundle therefore follows the images rather than a list kept by hand. A component is in the bundle when its licence is copyleft or weak copyleft (GPL, LGPL, MPL, EPL and the like), carries an exception (such as the Classpath Exception), offers a choice of licences, or is not declared at all. The kinds of component it recognises, and where each one's source comes from, are these:
+readline's licence is already in the base image (`/usr/share/licenses/readline/COPYING`), and so is Corretto's (`/var/lang/legal/java.base/`). The licence copies are kept in `images/notices/` and checked against the SHA-256 the spec pins, so an edited copy fails the build.
 
-| Component | Found from | Source |
-|---|---|---|
-| Python distributions | `*.dist-info/METADATA` | the sdist on the Python package index (or `--python-index-url`) |
-| Libraries a wheel bundles in `<package>.libs/` | the file name, against a licence table for each kind of library | FFmpeg, Qt (`qtbase`), FreeType and Zstandard release sources; a library no rule names stops the publish |
-| FreeType compiled into pypdfium2's PDFium | `pypdfium2_raw/version.json` | FreeType at the revision PDFium's `DEPS` pins |
-| Java libraries | each jar's `pom.properties` and `META-INF/DEPENDENCIES`, and the Saxon-HE and ECJ classes; every class package must be in one of the sources jars | the `-sources.jar` on Maven Central (or `--maven-mirror-url`) |
-| The Java runtime | `release` and `lib/server/libjvm.so` | Amazon Corretto at the matching tag |
-| Debian packages (any image on a Debian base) | `var/lib/dpkg/status` | the source package (`.dsc` and its tarballs), from the suite's signed `Sources` index, or snapshot.debian.org for a version that has left the suite |
-| Amazon Linux libraries copied outside the package manager (into `/var/lang`, `/opt` and the like) | the library's ELF package note, or its bytes against the image's rpm database | the source rpm from the Amazon Linux 2023 repository |
-| Go modules compiled into a binary | the binary's Go build information | the module zip from the Go module proxy |
-| Rust crates compiled into a binary | cargo-auditable data, or the crate paths rustc embeds | the `.crate` from crates.io |
-| Terraform providers | the provider mirror in the Terraform runner image | the provider repository at the release tag |
-| npm packages of the web UI and of each bundled extension's UI | every production package in `package-lock.json` | the tarball the lockfile names |
+Every publish then checks the images it built and publishes their sources, before it uploads any image:
 
-Operating system packages that Amazon Linux installs with its own package manager are not copied into the bundle, because the distribution publishes their source.
+```
+<prefix>/<version>/sources/<name>-<version>.<ext>       one file per component (a source RPM, or the Corretto tag archive)
+<prefix>/<version>/sources/SOURCES-MANIFEST.json        each file with its version, licence, images, SHA-256 and origin
+```
 
-Every file is checked before it is published:
+The check reads every layer of every image as data, including files a later layer deletes. An image belongs to the group of the base image it is built `FROM`, and the publish fails, naming the image and the component, when:
 
-- against the checksum its upstream publishes: the package index's SHA-256, Maven's `.sha512`, `.sha256` or `.sha1`, the lockfile's integrity hash, the Go module hash the binary itself records, crates.io's SHA-256, and Qt's and Zstandard's `.sha256`;
-- Debian files through the signed `InRelease` file of their suite, verified against pinned Debian archive keys;
-- Amazon Linux source rpms by their header signature (against the pinned Amazon Linux 2023 key) and payload digest, as well as by the repository's SHA-256.
+- an image holds a component the spec does not list for its base at the version found (a new base image digest with a newer library, for example). The JDK's version is read from both `/var/lang/release` and `libjvm.so`, so a Java base whose JDK does not match the Corretto archive is refused;
+- an image that holds a component lacks one of its licence files, or holds one with other bytes than the spec pins;
+- an image lacks its `SOURCES.txt`, or holds one the spec no longer renders;
+- the spec lists a component that no image of its base holds.
 
-FFmpeg, FreeType's releases and GitHub tag archives publish no checksum, so for those `index.json` records the SHA-256 that was downloaded, and the Corretto archive must hold the tag's `version.txt`. If any component's source cannot be found or checked, or a library is recognised but cannot be identified, the publish fails and the error names every such component.
+Each source is downloaded once, from the address the spec pins, checked against its SHA-256 (and the Corretto archive must hold the tag in its `version.txt`), and cached by SHA-256 under `.aws-sam/sources/`, so publishing the same release again or to another Region downloads nothing. Throttling and server errors are retried with backoff. A file is uploaded only when its key is empty: a key that already holds the same SHA-256 is left alone, and one that holds other bytes is never replaced, so the publish stops and names it. The files have the same visibility as the images.
 
-The step runs on every publish; `--no-source-bundle` (`--source-bundle off` for `publish.py`) turns it off for a developer publish. It needs HTTPS access to the upstreams above. Downloads are cached by content hash under `.aws-sam/source-bundle/`, and each component's resolution is cached too, so publishing the same release again, or to another Region, downloads nothing. A file is uploaded only when its key does not already hold the same bytes, and `index.json` is written last and only when it changed. `idp-feature-cli publish` runs the same step for an extension, from the extension's own images and UI lockfile, into `<extension base>/<version>/source/`.
+`--no-third-party-sources` (`--third-party-sources off` for `publish.py`) turns the check and the upload off, for a developer publish; the image layer is added either way, so the images are the same. The step needs HTTPS access to `cdn.amazonlinux.com` and `github.com`. `idp-feature-cli publish` runs the same step for an extension's images, against the platform checkout's spec, into `<extension base>/<version>/sources/`.
 
-To build the bundle without uploading anything, run it against a local layout:
+To update a component (after a base image digest changes in `images/base-images.lock.json`), copy its entry in the spec, set the new version, file names and address with a SHA-256 of 64 zeros and a size of 0, and run `python -m idp_sdk._core.sources pin`, which downloads the file and writes its SHA-256 and size. For a source RPM, take the address `dnf download --source --url <name>-<version>` prints in an Amazon Linux 2023 container of the base image's release, and check the file with `rpm -K` before committing. Then check the new images as a publish does:
 
 ```bash
-python3 -m idp_sdk._core.source_bundle --layout .aws-sam/images/oci \
-  --ui-lockfile src/ui/package-lock.json --out /path/to/source-bundle
+python -m idp_sdk._core.sources check                    # the spec and the licence copies, offline
+python -m idp_sdk._core.sources scan .aws-sam/images/oci # every image of a local layout
+python -m idp_sdk._core.sources collect /path/to/dir     # fetch and check every source
 ```
 
 ### How the stack gets its images
