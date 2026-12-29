@@ -78,3 +78,27 @@ declare module '@feature-platform/idp-data-generator/feature-ui/src/App' {
   const App: ComponentType<FeatureContext>;
   export default App;
 }
+
+declare module '@feature-platform/confbench-testset/feature-ui/src/App' {
+  import type { ComponentType } from 'react';
+  import type { FeatureContext } from '@/types/feature-platform';
+
+  const App: ComponentType<FeatureContext>;
+  export default App;
+}
+
+declare module '@feature-platform/pii-anonymizer/feature-ui/src/App' {
+  import type { ComponentType } from 'react';
+  import type { FeatureContext } from '@/types/feature-platform';
+
+  const App: ComponentType<FeatureContext>;
+  export default App;
+}
+
+declare module '@feature-platform/sample-health-insurance-review/feature-ui/src/App' {
+  import type { ComponentType } from 'react';
+  import type { FeatureContext } from '@/types/feature-platform';
+
+  const App: ComponentType<FeatureContext>;
+  export default App;
+}

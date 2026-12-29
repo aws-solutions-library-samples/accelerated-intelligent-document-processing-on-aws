@@ -1,0 +1,253 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The health insurance review sample's page (feature-platform/sample-health-insurance-review)
+ * in French (Canada): its tabs, table, filters, claim page and Rules Discovery tab show their
+ * text from the catalog; the statuses and rule results the backend sends are worded by value,
+ * and one the page does not know is shown as sent; counts take the plural forms of the text's
+ * own language; a language switch rewords an error and the selected filter on screen without a
+ * remount (issue #2267).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+
+import App from '@feature-platform/sample-health-insurance-review/feature-ui/src/App';
+import { catalogText, extensionContext } from '../../../test-utils/bundledExtension';
+
+type Values = Record<string, string | number>;
+const fr = (id: string, values?: Values) => catalogText('fr-CA', `extensions.sampleHealthInsuranceReview.${id}`, values);
+const english = (id: string, values?: Values) => catalogText('en', `extensions.sampleHealthInsuranceReview.${id}`, values);
+const textOf = (element: Element | null | undefined) => element?.textContent?.replace(/\s+/g, ' ').trim();
+
+const PROFILE = 'sample-health-insurance-review';
+
+const claim = (documentId: string, overrides: Record<string, unknown> = {}) => ({
+  documentId,
+  status: 'CLEAN_CLAIM',
+  passCount: 3,
+  failCount: 0,
+  notFoundCount: 0,
+  totalRules: 3,
+  recommendationCounts: {},
+  policyTypes: ['prior_authorization'],
+  summaryJsonUri: '',
+  summaryMdUri: '',
+  executionArn: '',
+  updatedAt: '2026-12-29T03:00:00Z',
+  ...overrides,
+});
+
+const CLAIMS = [
+  claim('claim-a.pdf'),
+  claim('claim-b.pdf', { status: 'REVIEW_REQUIRED', passCount: 2, failCount: 1 }),
+  claim('claim-c.pdf', { status: 'INSUFFICIENT_DOCUMENTATION', passCount: 2, notFoundCount: 1 }),
+];
+
+const DETAIL = {
+  ...CLAIMS[1],
+  ruleDetails: {
+    prior_authorization: {
+      total_rules: 4,
+      pass_count: 1,
+      fail_count: 1,
+      information_not_found_count: 1,
+      pass_percentage: 25,
+      rules: [
+        { rule: 'Rule one', recommendation: 'Pass', supporting_pages: ['1'], reasoning: 'Met.' },
+        { rule: 'Rule two', recommendation: 'Fail', supporting_pages: ['2'], reasoning: 'Not met.' },
+        { rule: 'Rule three', recommendation: 'Information Not Found', supporting_pages: [], reasoning: 'Absent.' },
+        { rule: 'Rule four', recommendation: 'Needs a second look', supporting_pages: [], reasoning: 'Unclear.' },
+      ],
+    },
+  },
+};
+
+/** The feature API: the claims list, a claim, its summary and the configuration. */
+function serve(claims: unknown[] = CLAIMS) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const path = String(url).replace('https://api.example.test', '');
+      if (path === '/config') return new Response(JSON.stringify({ discoveryBucket: 'discovery-bucket' }), { status: 200 });
+      if (path.endsWith('/summary.md')) return new Response('# Summary', { status: 200 });
+      if (path.startsWith('/claims/')) return new Response(JSON.stringify(DETAIL), { status: 200 });
+      return new Response(JSON.stringify({ claims, total: claims.length, status: '', window: '', asOf: '2026-12-29T03:00:00Z' }), {
+        status: 200,
+      });
+    }),
+  );
+}
+
+/** A Cognito ID token whose `cognito:groups` claim holds `groups` (the page reads only that claim). */
+const idToken = (groups: string[]) => {
+  const part = (value: unknown) => btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${part({ alg: 'none' })}.${part({ 'cognito:groups': groups })}.signature`;
+};
+
+/** The host's GraphQL-shaped client: each test sets what its operations answer. */
+let hostAnswer: (query: string) => unknown = () => ({ data: {} });
+
+beforeEach(() => {
+  hostAnswer = () => ({ data: {} });
+  // The page keeps the first client it is given, so the stub answers through `hostAnswer`.
+  (window as unknown as { IdpFeatureHost?: unknown }).IdpFeatureHost = {
+    generateClient: () => ({ graphql: async ({ query }: { query: string }) => hostAnswer(query) }),
+  };
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete (window as unknown as { IdpFeatureHost?: unknown }).IdpFeatureHost;
+});
+
+const context = (overrides: Parameters<typeof extensionContext>[0] = {}) =>
+  extensionContext({
+    featureId: PROFILE,
+    installedVersion: '0.2.16',
+    featureApiEndpoint: 'https://api.example.test',
+    ...overrides,
+  });
+
+const triggers = () =>
+  createWrapper(document.body)
+    .findAllSelects()
+    .map((s) => textOf(s.findTrigger().getElement()));
+
+describe('the health insurance review sample page in French (Canada)', () => {
+  it('shows its title, tab, filters, columns and claim statuses from the catalog', async () => {
+    serve();
+    render(<App {...context()} />);
+    expect(screen.getByText(fr('page.title'))).toBeTruthy();
+    expect(screen.getByText(fr('page.description', { version: '0.2.16' }))).toBeTruthy();
+    expect(screen.getByRole('tab', { name: fr('tabs.claims') })).toBeTruthy();
+    await waitFor(() => expect(screen.getByText(fr('status.cleanClaim'))).toBeTruthy());
+    expect(screen.getByText(fr('status.reviewRequired'))).toBeTruthy();
+    expect(screen.getByText(fr('status.insufficientDocumentation'))).toBeTruthy();
+    expect(screen.getByText(fr('table.header'))).toBeTruthy();
+    for (const column of ['table.document', 'table.status', 'table.counts', 'table.totalRules', 'table.policyTypes', 'table.updated']) {
+      expect(screen.getAllByText(fr(column)).length).toBeGreaterThan(0);
+    }
+    expect(screen.getByText(fr('table.countsValue', { pass: 2, fail: 1, notFound: 0 }))).toBeTruthy();
+    expect(screen.getByRole('button', { name: fr('table.refresh') })).toBeTruthy();
+    expect(triggers()).toEqual([fr('status.all'), fr('window.allTime')]);
+    // An ID token with no Admin or Author group: no Rules Discovery tab.
+    expect(screen.queryByRole('tab', { name: fr('tabs.discovery') })).toBeNull();
+  });
+
+  it('shows the empty table’s sentence whole, its code inside it, with no key warning', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    serve([]);
+    const { container } = render(<App {...context()} />);
+    await waitFor(() => expect(screen.getByText(fr('table.emptyTitle'))).toBeTruthy());
+    const codes = [...container.querySelectorAll('code')];
+    expect(codes.map((code) => code.textContent)).toEqual([PROFILE, 'prior_auth_packet.pdf']);
+    expect(textOf(codes[0].parentElement)).toBe(fr('table.emptyBody', { profile: PROFILE, fileName: 'prior_auth_packet.pdf' }));
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('opens a claim: its status and rule results in French, a result the page does not know as sent', async () => {
+    serve();
+    render(<App {...context()} />);
+    await waitFor(() => expect(screen.getByText('claim-b.pdf')).toBeTruthy());
+    fireEvent.click(screen.getByText('claim-b.pdf'));
+    await waitFor(() => expect(screen.getByText(fr('detail.claimStatus'))).toBeTruthy());
+    expect(screen.getByRole('button', { name: fr('detail.back') })).toBeTruthy();
+    expect(screen.getByText(fr('status.reviewRequired'))).toBeTruthy();
+    expect(screen.getByText(fr('detail.policySection', { policyType: 'prior_authorization', passCount: 1, totalRules: 4 }))).toBeTruthy();
+    for (const column of ['detail.rule', 'detail.recommendation', 'detail.pages', 'detail.reasoning']) {
+      expect(screen.getByText(fr(column))).toBeTruthy();
+    }
+    expect(screen.getByText(fr('recommendation.pass'))).toBeTruthy();
+    expect(screen.getByText(fr('recommendation.fail'))).toBeTruthy();
+    expect(screen.getByText(fr('recommendation.notFound'))).toBeTruthy();
+    expect(screen.getByText('Needs a second look')).toBeTruthy();
+    expect(screen.getByText(fr('detail.fullSummary'))).toBeTruthy();
+  });
+
+  it('writes the counts of 1,000 or more with the English thousands separator', async () => {
+    serve([claim('claim-large.pdf', { passCount: 1234, failCount: 3, totalRules: 1500 })]);
+    render(<App {...context({ locale: 'en' })} />);
+    await waitFor(() => expect(screen.getByText(english('table.countsValue', { pass: '1,234', fail: 3, notFound: 0 }))).toBeTruthy());
+    expect(screen.getByText('1,500')).toBeTruthy();
+  });
+
+  it('shows Rules Discovery to an Admin, its rule counts with the plural forms of each language at 0, 1 and 2', async () => {
+    serve();
+    hostAnswer = (query) =>
+      query.includes('listDiscoveryJobs')
+        ? {
+            data: {
+              listDiscoveryJobs: { DiscoveryJobs: [{ jobId: 'j1', documentKey: 'policy.pdf', status: 'COMPLETED', jobType: 'rules' }] },
+            },
+          }
+        : {
+            data: {
+              getConfigVersion: {
+                success: true,
+                Custom: {
+                  policy_classes: [
+                    { 'x-aws-idp-policy-type': 'no_rules', rule_properties: {} },
+                    { 'x-aws-idp-policy-type': 'one_rule', rule_properties: { first: { description: 'The first rule.' } } },
+                    { 'x-aws-idp-policy-type': 'two_rules', rule_properties: { first: {}, second: {} } },
+                  ],
+                },
+              },
+            },
+          };
+    const admin = context({ getAuthToken: async () => idToken(['Admin']) });
+    const { rerender } = render(<App {...admin} />);
+    const tab = await screen.findByRole('tab', { name: fr('tabs.discovery') });
+    act(() => fireEvent.click(tab));
+    await waitFor(() => expect(screen.getByText(fr('discovery.policyRules', { policyType: 'two_rules', count: 2 }))).toBeTruthy());
+    expect(screen.getByText(fr('discovery.title'))).toBeTruthy();
+    expect(screen.getByText(fr('discovery.intro', { configVersion: PROFILE }))).toBeTruthy();
+    expect(screen.getByText(fr('discovery.jobsTitle'))).toBeTruthy();
+    expect(screen.getByText(fr('discovery.rulesTitle'))).toBeTruthy();
+    // French takes the singular at 0 and 1.
+    expect(screen.getByText('no_rules (0 règle)')).toBeTruthy();
+    expect(screen.getByText('one_rule (1 règle)')).toBeTruthy();
+    expect(screen.getByText('two_rules (2 règles)')).toBeTruthy();
+    rerender(<App {...admin} locale="en" />);
+    expect(screen.getByText('no_rules (0 rules)')).toBeTruthy();
+    expect(screen.getByText('one_rule (1 rule)')).toBeTruthy();
+    expect(screen.getByText('two_rules (2 rules)')).toBeTruthy();
+  });
+
+  it('words an error the Rules Discovery tab threw where it shows it, and rewords it on a switch', async () => {
+    serve();
+    hostAnswer = (query) =>
+      query.includes('listDiscoveryJobs')
+        ? { data: { listDiscoveryJobs: { DiscoveryJobs: [] } } }
+        : { data: { getConfigVersion: { success: false } } };
+    const admin = context({ getAuthToken: async () => idToken(['Author']) });
+    const { rerender } = render(<App {...admin} />);
+    // The tab appears once the ID token is read.
+    const tab = await screen.findByRole('tab', { name: fr('tabs.discovery') });
+    act(() => fireEvent.click(tab));
+    await waitFor(() => expect(screen.getByText(fr('errors.couldNotRead', { versionName: PROFILE }))).toBeTruthy());
+    rerender(<App {...admin} locale="en" />);
+    expect(screen.getByText(english('errors.couldNotRead', { versionName: PROFILE }))).toBeTruthy();
+    expect(screen.queryByText(fr('errors.couldNotRead', { versionName: PROFILE }))).toBeNull();
+  });
+
+  it('rewords an error and the chosen period on screen when the language switches, without a remount', async () => {
+    // Only the language changes, as when the host re-renders the page on a switch.
+    const noEndpoint = context({ featureApiEndpoint: null });
+    const { rerender } = render(<App {...noEndpoint} />);
+    await waitFor(() => expect(screen.getByText(fr('errors.noEndpoint'))).toBeTruthy());
+    const period = createWrapper(document.body).findAllSelects()[1];
+    act(() => period.openDropdown());
+    act(() => period.selectOptionByValue('24h'));
+    expect(triggers()).toEqual([fr('status.all'), fr('window.last24Hours')]);
+    // The new period loads the claims again, and the error comes back.
+    await waitFor(() => expect(screen.getByText(fr('errors.noEndpoint'))).toBeTruthy());
+    rerender(<App {...noEndpoint} locale="en" />);
+    expect(screen.getByText(english('errors.noEndpoint'))).toBeTruthy();
+    expect(screen.queryByText(fr('errors.noEndpoint'))).toBeNull();
+    expect(triggers()).toEqual([english('status.all'), english('window.last24Hours')]);
+    expect(screen.getByText(english('page.title'))).toBeTruthy();
+  });
+});
