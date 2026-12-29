@@ -22,7 +22,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 VIEW = ROOT / "feature-platform/pii-anonymizer/feature-ui/src/ConfigPairingView.tsx"
-MESSAGES = VIEW  # the view declares its own messages
 
 
 def _commit_verbs() -> tuple[str, ...]:
@@ -43,11 +42,10 @@ def _save_labels() -> list[str]:
         r"\{text\.t\(tokenize \? messages\.(\w+) : messages\.(\w+)\)\}", source
     )
     assert match, "the wizard's save button label was not found"
-    catalog = MESSAGES.read_text()
     labels = []
     for key in match.groups():
         english = re.search(
-            rf"\b{key}: \{{\s*id: '[^']+',\s*defaultMessage: '([^']+)'", catalog
+            rf"\b{key}: \{{\s*id: '[^']+',\s*defaultMessage: '([^']+)'", source
         )
         assert english, f"the English of {key} was not found in the view"
         labels.append(english.group(1))

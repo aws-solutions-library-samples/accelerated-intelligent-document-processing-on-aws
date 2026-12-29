@@ -3,9 +3,9 @@
 
 """The Config Pairing wizard's tokenize-and-restore profile.
 
-`tokenizeConfig.ts` ships in the UI bundle this deployer serves and has no
-imports, so it runs here under plain `node`, which strips the TypeScript types
-itself. Without these tests a wrong profile is caught only by the tokenizer's
+`tokenizeConfig.ts` ships in the UI bundle this deployer serves and imports
+nothing but `./i18n.generated.ts`; both hold only TypeScript that plain `node`
+strips itself, so it runs here under plain `node`. Without these tests a wrong profile is caught only by the tokenizer's
 preprocessing refusal, when a document is processed.
 """
 

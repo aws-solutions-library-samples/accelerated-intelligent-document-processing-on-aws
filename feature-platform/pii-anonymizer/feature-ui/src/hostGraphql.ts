@@ -26,8 +26,8 @@
  *
  * The page's own errors are WordedErrors (their `message` is the English, for logs; the view
  * words them in the UI's language). The import names its file with the `.ts` extension, which plain node
- * needs: `ui-deployer/tests/test_wizard_copy_of.py` runs this file under node, and that module
- * hold erasable TypeScript only. A server's text is thrown as it was sent.
+ * needs: `ui-deployer/tests/test_wizard_copy_of.py` runs this file under node, so this file and
+ * `i18n.generated.ts` hold only TypeScript that node can strip. A server's text is thrown as it was sent.
  */
 import { defineMessages, WordedError, type NoMessageValues } from './i18n.generated.ts';
 const messages = defineMessages<{

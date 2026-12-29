@@ -5,7 +5,8 @@
 
 A hook-only profile neither checks this extension's hook arguments nor refuses the
 hook, and the anonymizer's detection pass (and the tokenizer's ``llm`` method) call
-Bedrock directly. `hookOnly.ts` has no imports, so it runs here under plain `node`,
+Bedrock directly. `hookOnly.ts` imports nothing but `./i18n.generated.ts`, and both
+hold only TypeScript that plain `node` can strip, so it runs here under plain `node`,
 as `test_tokenize_config.py` runs `tokenizeConfig.ts`. The wizard reads the flag
 from the host's `getConfigVersions`, so the query must select it.
 """
