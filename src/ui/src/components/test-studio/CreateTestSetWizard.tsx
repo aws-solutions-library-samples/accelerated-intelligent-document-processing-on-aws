@@ -700,10 +700,12 @@ interface CreateTestSetWizardProps {
  * The folder tree a zip must have, as file and folder names, split around the note at
  * the line under baseline/ (`messages.zipStructureBaselineNote`, the one part to
  * translate, on a line of its own so a long translation never follows a name). The names are what the zip extractor reads, so they stay as they are.
+ * Users see these texts and the two placeholders below, so none has an ALL-CAPS name, which the string-debt gate
+ * would skip: the gate counts them (ruling 40d).
  */
-const ZIP_TREE_UNTIL_NOTE =
+const zipTreeUntilNote =
   ['my-test-set.zip', '├── input/', '│   ├── document1.pdf', '│   └── document2.pdf', '└── baseline/'].join('\n') + '\n    ';
-const ZIP_TREE_AFTER_NOTE = [
+const zipTreeAfterNote = [
   '',
   '    ├── document1.pdf/',
   '    │   └── sections/1/result.json',
@@ -712,9 +714,9 @@ const ZIP_TREE_AFTER_NOTE = [
 ].join('\n');
 
 /** An example file pattern, the same in every language. */
-const EXAMPLE_PATTERN = '*.pdf';
+const examplePattern = '*.pdf';
 /** The format the custom time field takes, kept as is: the time input and the error message name it. */
-const TIME_FORMAT_PLACEHOLDER = 'HH:mm:ss';
+const timeFormatPlaceholder = 'HH:mm:ss';
 
 const CreateTestSetWizard = ({
   visible,
@@ -1144,9 +1146,9 @@ const CreateTestSetWizard = ({
             <ExpandableSection headerText={intl.formatMessage(messages.requiredZipStructure)} variant="footer">
               <Box variant="code">
                 <pre style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
-                  {ZIP_TREE_UNTIL_NOTE}
+                  {zipTreeUntilNote}
                   <FormattedMessage {...messages.zipStructureBaselineNote} />
-                  {ZIP_TREE_AFTER_NOTE}
+                  {zipTreeAfterNote}
                 </pre>
               </Box>
             </ExpandableSection>
@@ -1176,7 +1178,7 @@ const CreateTestSetWizard = ({
                 setFilePattern(detail.value);
                 clearCheck();
               }}
-              placeholder={EXAMPLE_PATTERN}
+              placeholder={examplePattern}
             />
           </FormField>
           <FormField
@@ -1224,7 +1226,7 @@ const CreateTestSetWizard = ({
                     clearCheck();
                   }}
                   format="hh:mm:ss"
-                  placeholder={TIME_FORMAT_PLACEHOLDER}
+                  placeholder={timeFormatPlaceholder}
                 />
               </FormField>
             </ColumnLayout>

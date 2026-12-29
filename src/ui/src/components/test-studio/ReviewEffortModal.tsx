@@ -671,13 +671,14 @@ const messages = defineMessages<{
 
 const DEFAULT_TARGET = 99;
 
+// Users see these two, so neither has an ALL-CAPS name (ruling 40d); the string-debt gate counts no punctuation.
 /** Shown for a figure that has no value: punctuation, not text. */
-const NO_VALUE = '—';
+const noValue = '—';
 /** Joins the facts under the Reliability table heading. */
-const FACT_SEPARATOR = ' · ';
+const factSeparator = ' · ';
 
 const formatEffort = (minutes: number, locale: Locale, intl: IntlShape): string => {
-  if (!Number.isFinite(minutes) || minutes <= 0) return NO_VALUE;
+  if (!Number.isFinite(minutes) || minutes <= 0) return noValue;
   if (minutes < 60) return intl.formatMessage(messages.effortMinutes, { minutes: Math.round(minutes) });
   return intl.formatMessage(messages.effortHours, { hours: formatFixed(minutes / 60, locale, minutes < 600 ? 1 : 0) });
 };
@@ -696,7 +697,7 @@ const effortForAll = (e: ReviewEffortEstimate): number =>
 
 const pct = (fraction: number | null | undefined, locale: Locale): string =>
   fraction === null || fraction === undefined || !Number.isFinite(fraction)
-    ? NO_VALUE
+    ? noValue
     : formatPercent(fraction, locale, { fractionDigits: 1 });
 
 /** A percentage the UI holds as a number of percent (the slider, the chart), shown as it was: `99.5%`, `40%`. */
@@ -1127,7 +1128,7 @@ const ReviewEffortModal = ({ visible, testSetId, configVersion, onDismiss, onCon
                         <FormattedMessage {...messages.reliabilityHeader} />
                       </Box>
                       <Box fontSize="body-s" color="text-body-secondary" padding={{ bottom: 's' }}>
-                        {reliabilityFacts.join(FACT_SEPARATOR)}
+                        {reliabilityFacts.join(factSeparator)}
                       </Box>
                       <Table
                         variant="embedded"
