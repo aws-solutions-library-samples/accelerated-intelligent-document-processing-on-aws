@@ -1718,8 +1718,9 @@ def create_iam_resources(
     changed.
 
     extension_runner (with terraform_deployer_arn): the Terraform deploy role also
-    gets TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, for a host deployed with
-    EnableExtensionTerraformRunner=true.
+    gets TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, the ECS grants a host deployed
+    with EnableExtensionTerraformRunner=true needed while it created the extension
+    Terraform runner (removed in 0.7.1; see that constant).
 
     Returns (role_arn, boundary_arn), or (None, None) on failure.
     """
@@ -6207,18 +6208,22 @@ TERRAFORM_MIGRATION_ROLE_ADDITIONS = (
 )
 
 
-#: What a Terraform host with EnableExtensionTerraformRunner=true needs beyond
-#: the service role, which grants nothing in ECS: the runner's resources exist only
-#: on a Terraform host, so no stack deployed through the service role creates them
-#: (scripts/sdlc/tests/test_service_role_can_deploy_nested_stacks.py reads them as
-#: never created). The weekly no-CloudFormation run deploys such a host
-#: (run_terraform_no_cloudformation). The cluster and task-definition lifecycle the
-#: aws provider's aws_ecs_cluster and aws_ecs_task_definition call: CreateCluster,
+#: What a Terraform host with EnableExtensionTerraformRunner=true needed beyond
+#: the service role, which grants nothing in ECS, while that host created the
+#: extension Terraform runner. The runner was removed in 0.7.1: such a host now
+#: keeps only the runner's state location (its bucket, boundary policy and host
+#: values), which the service role's own grants cover, and creates no ECS
+#: resource (test_weekly_terraform_no_cloudformation.py::
+#: test_the_runner_host_declares_no_ecs_resource), so nothing a deploy makes uses
+#: these grants. The weekly no-CloudFormation run deploys such a host
+#: (run_terraform_no_cloudformation) and still adds them. The cluster and
+#: task-definition lifecycle the aws provider's aws_ecs_cluster and
+#: aws_ecs_task_definition call: CreateCluster,
 #: RegisterTaskDefinition, DescribeTaskDefinition and DeregisterTaskDefinition on
 #: "*", because they take no resource ARN, and every other call on the clusters and
 #: task definitions whose names start with the managed prefix, which the runner's
 #: cluster (``<stack>-FeaturePlatformStack-ExtensionTerraformRunnerCluster-<hash>``)
-#: and task family (``<stack>-extension-terraform-runner``) do; and iam:PassRole to
+#: and task family (``<stack>-extension-terraform-runner``) did; and iam:PassRole to
 #: ecs-tasks only, which registering a task
 #: definition with a task and an execution role requires, on the same role-name
 #: prefix the service role's own PassRole grant already covers (``role/idp*``).
@@ -16648,12 +16653,14 @@ TERRAFORM_UPGRADE_ANALYSIS_DESCRIPTION = (
 # TFDeployRole with a session policy denying `cloudformation:*`), an empty re-plan
 # under the same deny, no label stack, a processed document, the sample
 # extension installed, re-planned, updated and uninstalled with `idp-feature-cli
-# deploy --terraform` and installed and uninstalled by the extension Terraform
-# runner through the web UI's API, and no CloudFormation or Cloud Control call in
-# CloudTrail by those sessions, the runner's roles or the deployment's roles; then
-# it tears the deployment down. The TFDeployRole comes from the same `-iam`
-# pre-stack a Terraform nightly uses, with the ECS grants a runner host needs
-# (TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS); the driver's own reads, upload and
+# deploy --terraform`, the retired runner's two API operations refused, the
+# extension installed and uninstalled again with `--terraform-state runner` in the
+# state location the host kept for it, and no CloudFormation or Cloud Control call
+# in CloudTrail by those sessions or the deployment's roles; then it tears the
+# deployment down. The TFDeployRole comes from the same `-iam` pre-stack a
+# Terraform nightly uses, with the ECS grants a runner host needed before the
+# runner was removed (TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, still added); the
+# driver's own reads, upload and
 # CloudTrail lookup run as the build, and its destroy's providers assume the
 # TFDeployRole without the deny.
 # ---------------------------------------------------------------------------
@@ -16664,7 +16671,7 @@ TERRAFORM_NO_CLOUDFORMATION_VARIABLE = "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION"
 TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
 #: The CodeBuild project timeout the run needs. The driver budgets about two
 #: hours end to end (its own docstring: the apply, one document, the extension's
-#: install, re-plan, update and uninstall, the runner's install and uninstall, up
+#: install, re-plan, update and uninstall, its runner-state install and uninstall, up
 #: to half an hour of CloudTrail delivery, the destroy), and publish and the `-iam`
 #: pre-stack come in front of it. A shorter build is refused before publish
 #: (terraform_no_cloudformation_timeout_shortfall).
@@ -16673,9 +16680,9 @@ TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
 TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = (
     180 + TERRAFORM_ENI_RELEASE_SECONDS // 60
 )
-#: What the driver's failure teardown needs: the extension's (a runner uninstall
-#: run, measured at under two minutes and bounded at RUNNER_TIMEOUT_SECONDS, or
-#: the CLI's destroy), one deployment's destroy (25 and 51 minutes in two local
+#: What the driver's failure teardown needs: the extension's (the CLI's destroy,
+#: of the local-state install, the runner-state one or both), one deployment's
+#: destroy (25 and 51 minutes in two local
 #: runs of the same module size, before the destroy waited for the network
 #: interfaces, which adds TERRAFORM_ENI_RELEASE_SECONDS) and the sweep, and the
 #: `-iam` cleanup after it.
@@ -16840,19 +16847,18 @@ def run_terraform_no_cloudformation(
     iam_created = False
     try:
         print("🚫 Terraform no-CloudFormation run: this build's module")
-        # The host goes into the persistent test VPC, so the extension Terraform
-        # runner's Fargate task runs in its private subnets and reaches ECR and the
-        # other AWS APIs through the VPC's NAT gateway. Outside a VPC the runner
-        # uses the account's default VPC with a public IP, and the CI account's
-        # VPC Block Public Access (block-ingress) drops the replies to traffic
-        # through an internet gateway, so the task cannot pull its image; NAT
-        # traffic is what that mode allows. Refused before anything is created
-        # when the test VPC is not configured, rather than deployed where the
-        # runner phases cannot pass.
+        # The host goes into the persistent test VPC. That was chosen for the
+        # extension Terraform runner's Fargate task, which needed the VPC's NAT
+        # gateway: the CI account's VPC Block Public Access (block-ingress) drops
+        # the replies to traffic through the default VPC's internet gateway. The
+        # runner was removed in 0.7.1, and the run still deploys into the VPC, so
+        # it keeps testing the configuration it has been measured with. Refused
+        # before anything is created when the test VPC is not configured.
         vpc_params = _test_vpc_params()
         if vpc_params is None:
             return False, summary + f"❌ {TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT}"
-        # The driver deploys the host with the extension Terraform runner on.
+        # The driver deploys the host with EnableExtensionTerraformRunner=true,
+        # which keeps the runner's state location for the runner-state phases.
         role_arn, boundary_arn = create_iam_resources(
             stack_name,
             terraform_deployer_arn=_caller_principal_arn(),
@@ -16924,10 +16930,12 @@ TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION = (
     "checks an empty re-plan under the same deny, that no label stack exists, that "
     "a document is processed, installs, re-plans, updates and uninstalls the sample "
     "extension with `idp-feature-cli deploy --terraform` under the same deny, "
-    "installs and uninstalls it with the extension Terraform runner (an ECS "
-    "Fargate task started through the web UI's API), checks that CloudTrail "
-    "recorded no CloudFormation or Cloud Control call by any of those sessions, "
-    "the runner's roles or the deployment's roles, and destroys the deployment."
+    "checks that the retired extension Terraform runner's API operations "
+    "(startExtensionTerraformRun, getExtensionTerraformRun) are refused, "
+    "installs and uninstalls the extension again with `--terraform-state runner` "
+    "in the runner's state bucket the host kept, checks that CloudTrail recorded "
+    "no CloudFormation or Cloud Control call by any of those sessions or the "
+    "deployment's roles, and destroys the deployment."
 )
 
 

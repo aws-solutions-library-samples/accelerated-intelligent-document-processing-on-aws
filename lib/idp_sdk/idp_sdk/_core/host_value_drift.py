@@ -68,7 +68,7 @@ from idp_sdk._core.stack_info import (
 #: The root every host's parameters sit under (idp_feature_sdk.host_values.ROOT).
 ROOT = "/idp"
 CONTRACT_VERSION_NAME = "ContractVersion"
-#: The extension Terraform runner's state bucket and permissions boundary, and the
+#: The retired extension Terraform runner's state bucket and permissions boundary, and the
 #: marketplace simulator's control endpoint: contract values the host publishes
 #: under ``/idp/<host>/`` (``idp_feature_sdk.host_values``, which this package does
 #: not import).
