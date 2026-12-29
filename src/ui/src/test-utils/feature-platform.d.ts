@@ -17,3 +17,38 @@ declare module '@feature-platform/pii-anonymizer/feature-ui/src/hostGraphql' {
 declare module '@feature-platform/sample-health-insurance-review/feature-ui/src/hostGraphql' {
   export function getPolicyClasses(versionName: string): Promise<unknown[]>;
 }
+
+/** Each bundled extension's generated text module (src/ui/scripts/i18n/extension-messages.mjs). */
+declare module '@feature-platform/*/feature-ui/src/i18n.generated' {
+  import type { ReactNode } from 'react';
+
+  export interface MessageDescriptor {
+    id: string;
+    defaultMessage: string;
+    description: string;
+  }
+  export type TagFunction = (chunks: ReactNode[], key: string) => ReactNode;
+  export type Values = Record<string, string | number>;
+  export type RichValues = Record<string, string | number | TagFunction>;
+  export interface Text {
+    t(message: MessageDescriptor, values?: Values): string;
+    rich(message: MessageDescriptor, values: RichValues): ReactNode[];
+    number(value: number, options?: Intl.NumberFormatOptions): string;
+    fixed(value: number, digits: number): string;
+    date(value: string | number | Date, options?: Intl.DateTimeFormatOptions): string;
+  }
+  export function createText(locale: string | undefined): Text;
+}
+
+/** Each bundled extension's English (its feature-ui/src/messages.ts). */
+declare module '@feature-platform/*/feature-ui/src/messages' {
+  export const messages: Record<string, { id: string; defaultMessage: string; description: string }>;
+}
+
+/** Each bundled extension's page, rendered with a FeatureContext the test builds. */
+declare module '@feature-platform/*/feature-ui/src/App' {
+  import type { ComponentType } from 'react';
+
+  const App: ComponentType<Record<string, unknown>>;
+  export default App;
+}
