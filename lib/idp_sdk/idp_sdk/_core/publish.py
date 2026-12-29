@@ -2394,6 +2394,20 @@ STDERR:
     # samples/rule-validation, whose PDF is a policy document to extract policy
     # rules from and not a document to process.
     _SAMPLE_DOC_SUBDIRS = ("w2", "review-routing")
+    # Sample files kept in the repository but not put in the release's artifacts,
+    # because the repository holds no terms under which they may be redistributed.
+    # The release uploads samples/ to public buckets and every stack copies them,
+    # so each file there must be the project's own work or carry stated terms.
+    # Both walks over samples/ (generate_samples_manifest and iter_sample_files)
+    # read this, so the manifest never names a file the copy list lacks.
+    _UNSHIPPED_SAMPLES = {
+        "Nuveen.pdf": "a fund company's own publication; no terms stated",
+        "old_cal_license.png": "a photograph of a real identity card; no terms stated",
+        "rvl_cdip_package.pdf": "pages from the RVL-CDIP dataset; no terms stated",
+        "fcc-invoices-7429ba503d96718740c2f714598b40a4.pdf": (
+            "a RealKIE-FCC-Verified document; no terms stated in the repository"
+        ),
+    }
     # Directory holding the unified-pattern config-library presets. Used to
     # resolve a sample's associated config by folder-name convention when no
     # explicit configId override is provided.
@@ -2443,20 +2457,10 @@ STDERR:
             "Multi-section healthcare document packet.",
             "healthcare-multisection-package",
         ),
-        "rvl_cdip_package.pdf": (
-            "RVL-CDIP Package",
-            "Mixed-document packet from the RVL-CDIP set for classification testing.",
-            "rvl-cdip-package-sample",
-        ),
         "DS11-USPassportApplication.pdf": (
             "US Passport Application (DS-11)",
             "US passport application form.",
             "ds11-passport-application",
-        ),
-        "old_cal_license.png": (
-            "California Driver License",
-            "Driver license image sample.",
-            None,
         ),
         "w2": (
             "W-2 Forms",
@@ -2505,6 +2509,17 @@ STDERR:
             self._sample_config_id(None, sample_id),
         )
 
+    def _is_shipped_sample_file(self, path, name):
+        """Whether one file under samples/ is a sample document the release ships.
+
+        A document extension, and not named in :attr:`_UNSHIPPED_SAMPLES`.
+        """
+        return (
+            Path(path).is_file()
+            and name.lower().endswith(self._SAMPLE_DOC_EXTS)
+            and name not in self._UNSHIPPED_SAMPLES
+        )
+
     def generate_samples_manifest(self):
         """Scan samples/ and write config_library/samples-manifest.json.
 
@@ -2528,7 +2543,7 @@ STDERR:
         samples = []
         for entry in sorted(os.listdir(samples_dir)):
             path = samples_dir / entry
-            if path.is_file() and entry.lower().endswith(self._SAMPLE_DOC_EXTS):
+            if self._is_shipped_sample_file(path, entry):
                 name, desc, config_id = self._sample_label(entry)
                 samples.append(
                     {
@@ -2545,7 +2560,7 @@ STDERR:
                 docs = [
                     f
                     for f in sorted(os.listdir(path))
-                    if f.lower().endswith(self._SAMPLE_DOC_EXTS)
+                    if self._is_shipped_sample_file(path / f, f)
                 ]
                 if not docs:
                     continue
@@ -2612,11 +2627,11 @@ STDERR:
             return
         for entry in sorted(os.listdir(samples_dir)):
             path = samples_dir / entry
-            if path.is_file() and entry.lower().endswith(self._SAMPLE_DOC_EXTS):
+            if self._is_shipped_sample_file(path, entry):
                 yield entry
             elif path.is_dir() and entry in self._SAMPLE_DOC_SUBDIRS:
                 for f in sorted(os.listdir(path)):
-                    if f.lower().endswith(self._SAMPLE_DOC_EXTS):
+                    if self._is_shipped_sample_file(path / f, f):
                         yield f"{entry}/{f}"
 
     def generate_sample_file_list(self):

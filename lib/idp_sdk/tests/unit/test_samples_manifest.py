@@ -69,7 +69,7 @@ def test_indexes_docs_batches_and_skips_noise(publisher_in_tmp):
     samples = tmp_path / "samples"
     # Top-level docs
     _touch(samples / "lending_package.pdf")
-    _touch(samples / "Nuveen.pdf")
+    _touch(samples / "acme-report.pdf")
     _touch(samples / "notes.txt")  # non-document → skipped
     # Known batch subdir
     _touch(samples / "w2" / "W2_0.pdf")
@@ -82,7 +82,7 @@ def test_indexes_docs_batches_and_skips_noise(publisher_in_tmp):
 
     assert manifest["schemaVersion"] == "1.0"
     # txt + code subdir excluded; 2 docs + 1 batch indexed.
-    assert set(by_id) == {"lending_package", "Nuveen", "w2"}
+    assert set(by_id) == {"lending_package", "acme-report", "w2"}
 
     # Curated override applied.
     assert by_id["lending_package"]["name"] == "Lending Package"
@@ -91,7 +91,7 @@ def test_indexes_docs_batches_and_skips_noise(publisher_in_tmp):
     assert by_id["lending_package"]["fileCount"] == 1
 
     # Unknown file → filename-derived name.
-    assert by_id["Nuveen"]["name"] == "Nuveen"
+    assert by_id["acme-report"]["name"] == "Acme Report"
 
     # Batch subdir counts its docs and uses a trailing-slash key, and lists
     # each inner file's s3Key so the agent can link a representative example.
@@ -124,7 +124,7 @@ def test_config_id_association(publisher_in_tmp):
     (tmp_path / "config_library" / "unified" / "my-custom-sample").mkdir(parents=True)
     _touch(samples / "my-custom-sample.pdf")
     # No override, no matching config folder → configId is None.
-    _touch(samples / "Nuveen.pdf")
+    _touch(samples / "acme-report.pdf")
 
     manifest = pub.generate_samples_manifest()
     by_id = {s["id"]: s for s in manifest["samples"]}
@@ -133,7 +133,7 @@ def test_config_id_association(publisher_in_tmp):
     assert all("configId" in s for s in manifest["samples"])
     assert by_id["bank-statement-multipage"]["configId"] == "bank-statement-sample"
     assert by_id["my-custom-sample"]["configId"] == "my-custom-sample"
-    assert by_id["Nuveen"]["configId"] is None
+    assert by_id["acme-report"]["configId"] is None
 
 
 def test_batch_config_id_and_file_list(publisher_in_tmp):
@@ -221,3 +221,39 @@ def test_the_policy_document_of_rule_validation_is_not_a_sample_to_process(
     shipped = list(pub.iter_sample_files())
     assert not [f for f in shipped if f.startswith("rule-validation")]
     assert "bank-statement-multipage.pdf" in shipped
+
+
+def test_unshipped_samples_are_in_neither_walk(publisher_in_tmp):
+    """A file in ``_UNSHIPPED_SAMPLES`` is in neither the manifest nor the copy list,
+    at the top level or inside a batch folder, while its neighbours still ship."""
+    pub, tmp_path = publisher_in_tmp
+    samples = tmp_path / "samples"
+    names = sorted(IDPPublisher._UNSHIPPED_SAMPLES)
+    for name in names:
+        _touch(samples / name)
+        _touch(samples / "w2" / name)
+    _touch(samples / "lending_package.pdf")
+    _touch(samples / "w2" / "W2_0.pdf")
+
+    manifest = pub.generate_samples_manifest()
+    by_id = {s["id"]: s for s in manifest["samples"]}
+    assert set(by_id) == {"lending_package", "w2"}
+    assert by_id["w2"]["files"] == ["samples/w2/W2_0.pdf"]
+    assert pub.generate_sample_file_list() == ["lending_package.pdf", "w2/W2_0.pdf"]
+
+
+def test_every_unshipped_sample_is_in_the_repository():
+    """Each name in ``_UNSHIPPED_SAMPLES`` is a file the repository's samples/
+    holds, so a rename cannot quietly put the file back into the release."""
+    samples = REPO_ROOT / "samples"
+    missing = [
+        n for n in IDPPublisher._UNSHIPPED_SAMPLES if not (samples / n).is_file()
+    ]
+    assert not missing, missing
+
+
+def test_no_curated_label_names_an_unshipped_sample():
+    """A curated label for a file the release does not ship is dead."""
+    assert not set(IDPPublisher._SAMPLE_OVERRIDES) & set(
+        IDPPublisher._UNSHIPPED_SAMPLES
+    )
