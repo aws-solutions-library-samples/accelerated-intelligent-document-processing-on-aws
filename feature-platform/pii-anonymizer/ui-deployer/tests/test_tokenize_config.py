@@ -176,8 +176,12 @@ def test_a_pattern_javascript_cannot_compile_warns_instead_of_blocking() -> None
         [("customPatternProblems", [text]), ("customPatternWarnings", [text])]
     )
     assert problems["value"] == []
-    assert [w["message"]["id"] for w in warnings["value"]] == ["extensions.piiAnonymizer.pattern.noCompile"]
-    assert any("does not compile in the browser" in w["english"] for w in warnings["value"])
+    assert [w["message"]["id"] for w in warnings["value"]] == [
+        "extensions.piiAnonymizer.pattern.noCompile"
+    ]
+    assert any(
+        "does not compile in the browser" in w["english"] for w in warnings["value"]
+    )
 
 
 @pytest.mark.unit

@@ -60,7 +60,9 @@ def _run(calls: list[tuple[str, list]]) -> dict:
             "--input-type=module",
             "-e",
             HARNESS
-            % tuple(json.dumps(str(SRC / n)) for n in ("hookOnly.ts", "i18n.generated.ts")),
+            % tuple(
+                json.dumps(str(SRC / n)) for n in ("hookOnly.ts", "i18n.generated.ts")
+            ),
         ],
         input=json.dumps(calls),
         capture_output=True,
@@ -79,7 +81,9 @@ def _warning(base: dict | None, choices: dict) -> str | None:
 
 @pytest.mark.unit
 def test_a_hook_only_base_is_warned_about_in_the_redaction_modes() -> None:
-    assert _run([("hookOnlyBaseWarning", [HOOK_ONLY, REDACT])])["ids"] == ["extensions.piiAnonymizer.hookOnly.redact"]
+    assert _run([("hookOnlyBaseWarning", [HOOK_ONLY, REDACT])])["ids"] == [
+        "extensions.piiAnonymizer.hookOnly.redact"
+    ]
     warning = _warning(HOOK_ONLY, REDACT)
     assert warning and "hook-only" in warning
     assert "calls Amazon Bedrock directly" in warning
@@ -108,7 +112,9 @@ def test_tokenize_mode_with_the_llm_method_is_warned_about() -> None:
     """The wizard writes `llm_model_id` for the llm method (#2882), and the
     tokenizer then calls Bedrock directly with it; its hooks stop the run on an
     error, so a denied call fails every document."""
-    assert _run([("hookOnlyBaseWarning", [HOOK_ONLY, TOKENIZE_LLM])])["ids"] == ["extensions.piiAnonymizer.hookOnly.tokenize"]
+    assert _run([("hookOnlyBaseWarning", [HOOK_ONLY, TOKENIZE_LLM])])["ids"] == [
+        "extensions.piiAnonymizer.hookOnly.tokenize"
+    ]
     warning = _warning(HOOK_ONLY, TOKENIZE_LLM)
     assert warning and "hook-only" in warning
     assert "LLM detection method calls Amazon Bedrock directly" in warning
