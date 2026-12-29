@@ -216,8 +216,10 @@ def check_image(spec: Spec, image: ImageFindings, notices: bool = True) -> list:
     for (name, version), finding in sorted(unlisted.items()):
         if image.group is None:
             hint = (
-                f"its base ({image.base or 'unknown'}) is the base of no group of "
-                "third-party-sources.json"
+                f"its base ({image.base or 'not a pinned base image'}) is the base of "
+                "no group of third-party-sources.json (an image built FROM an "
+                "overridden base is checked only when its recipe names its group; "
+                "--no-third-party-sources skips the check)"
             )
         else:
             listed = sorted(
@@ -299,6 +301,15 @@ def check_images(spec: Spec, images: list, notices: bool = True) -> list:
     return problems
 
 
+#: The lock entry a generated recipe is always built ``FROM``, for an image whose
+#: base digest is not the pinned one (``--lambda-python-base-image`` and the like).
+RECIPE_BASES = {
+    "python": "lambda-python",
+    "python-lwa": "lambda-python",
+    "java": "lambda-java",
+}
+
+
 def layout_images(
     layout: Path, spec: Spec, bases: dict, cache_dir: Path | None = None
 ) -> list:
@@ -306,7 +317,8 @@ def layout_images(
 
     ``bases`` maps a base image digest to its lock entry name
     (``images/base-images.lock.json``); an image records the digest it is built
-    ``FROM`` as ``baseImage``.
+    ``FROM`` as ``baseImage``. An image of a generated recipe whose base digest is
+    not in the lock (an overridden base image) belongs to its recipe's base.
     """
     try:
         records = json.loads(
@@ -316,7 +328,9 @@ def layout_images(
         raise ScanError(f"{layout}/images.json cannot be read: {error}") from None
     images = []
     for record in records:
-        base = bases.get(record.get("baseImage"))
+        base = bases.get(record.get("baseImage")) or RECIPE_BASES.get(
+            str(record.get("recipe"))
+        )
         findings = scan_image(
             Path(layout),
             [layer["digest"] for layer in record["layers"]],

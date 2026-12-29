@@ -734,9 +734,9 @@ def test_a_published_source_is_never_replaced(project, tmp_path):
     with pytest.raises(spec_module.SourcesError, match="never replaced"):
         publish(project, layout, tmp_path, s3)
     assert s3.uploads == []
+    # The manifest is derived, so one with other bytes is rewritten.
     s3 = FakeS3({"idp/0.7.1/sources/SOURCES-MANIFEST.json": (b"{}", {})})
-    with pytest.raises(spec_module.SourcesError, match="not recorded"):
-        publish(project, layout, tmp_path, s3)
+    assert publish(project, layout, tmp_path, s3).manifest_written
 
 
 def test_a_failed_check_or_fetch_uploads_nothing(project, tmp_path):
@@ -938,3 +938,51 @@ def test_a_release_published_before_the_notices_is_checked_without_them(
     images = detect.layout_images(layout, spec, release.base_names(project))
     assert detect.check_images(spec, images, notices=False) == []
     assert "does not carry" in detect.check_images(spec, images)[0]
+
+
+def test_an_unparseable_retry_after_falls_back_to_backoff():
+    assert 0 <= collect._delay(1, "soon") <= collect.MAX_DELAY
+
+
+def test_an_image_on_an_overridden_base_is_checked_by_its_recipe(project, tmp_path):
+    other = "sha256:" + "d" * 64
+    layout = write_layout(
+        tmp_path / "oci",
+        [
+            (
+                "fn-a",
+                other,
+                [python_base_layer(), notice_layer(project, "lambda-python")],
+            )
+        ],
+    )
+    records = json.loads((layout / "images.json").read_text())
+    records["images"][0]["recipe"] = "python"
+    (layout / "images.json").write_text(json.dumps(records))
+    spec, images = check(project, layout, tmp_path)
+    assert images[0].group == "lambda-python"
+    records["images"][0]["recipe"] = "dockerfile"
+    (layout / "images.json").write_text(json.dumps(records))
+    with pytest.raises(spec_module.SourcesError, match="overridden base"):
+        check(project, layout, tmp_path)
+
+
+def test_a_spec_edit_rewrites_the_manifest_but_not_the_files(project, tmp_path):
+    layout = good_layout(tmp_path / "oci", project)
+    s3 = FakeS3()
+    publish(project, layout, tmp_path, s3)
+    document = spec_document()
+    document["notShipped"][0]["reason"] = (
+        "liblzma asks for no source at all, it is public domain."
+    )
+    (project / spec_module.SPEC_FILE).write_text(json.dumps(document))
+    again = publish(project, layout, tmp_path, s3, fetch=fake_fetch({}))
+    assert again is not None
+    assert (again.files_uploaded, again.manifest_written) == (0, True)
+
+
+def test_a_source_file_without_a_recorded_sha256_is_not_replaced(project, tmp_path):
+    layout = good_layout(tmp_path / "oci", project)
+    s3 = FakeS3({"idp/0.7.1/sources/gdbm-1.19-2.src.rpm": (SRPM, {})})
+    with pytest.raises(spec_module.SourcesError, match="not recorded"):
+        publish(project, layout, tmp_path, s3)
