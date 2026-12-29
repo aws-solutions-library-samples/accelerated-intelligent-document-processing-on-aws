@@ -52,7 +52,12 @@ What is built is declared in ``image.json``, in the directory that
 ``huggingFaceModels``
     Model revisions the Dockerfile downloads. Each must be a commit of that model on
     the Hugging Face Hub (a branch name resolves to its current commit, which
-    differs from the name), checked against the Hub's API before the build.
+    differs from the name), checked against the Hub's API before the build. An
+    entry the Dockerfile reads from another model's file rather than being given
+    (a base model revision a fine-tuned model records) adds ``"recordedBy":
+    {"model": "<other pinned model>", "file": "provenance.json", "key": "<key>"}``,
+    and the build refuses a pin that differs from what that file records at the
+    other model's pinned revision.
 ``qemuSafe``
     ``true`` when the Dockerfile's ``RUN`` steps are known to complete under QEMU
     user-mode emulation. The default is ``false``: an image not declared safe is
@@ -65,9 +70,13 @@ What is built is declared in ``image.json``, in the directory that
     ``{"to": "/abs/path", "context": "<path in the build context>"}`` or
     ``{"to": "/abs/path", "url": "https://...", "sha256": "<hex>"}``; a
     URL is fetched by the publishing host and refused unless its bytes hash to
-    the pin. The build appends ``COPY --from=idp-added-files . /`` to the
-    Dockerfile, so the files land in the final stage, and the image's cache key
-    covers them.
+    the pin. ``{"to": "/abs/path", "template": "<file in the descriptor's
+    directory>"}`` is a text file the build writes from the pins themselves (see
+    :func:`render_template`), for a notice that must state them, such as how a
+    bundled model was derived from its upstream release. The build appends
+    ``COPY --from=idp-added-files . /`` to the Dockerfile, so the files land in
+    the final stage, and the image's cache key covers them (a template's by the
+    bytes it renders).
 ``requiredFiles``
     Absolute paths the built image must contain, such as the upstream licence and
     notice files. After every build, native, emulated or remote, the layers are
@@ -150,12 +159,16 @@ class Descriptor:
     base_ref: ImageRef | None
     build_args: tuple[tuple[str, str], ...]
     hub_models: tuple[tuple[str, str], ...] = field(default=())
+    #: ``(model, source model, file, key)``: the revision pinned for ``model`` is
+    #: the value ``key`` has in the JSON ``file`` of ``source model`` at its pin.
+    hub_records: tuple[tuple[str, str, str, str], ...] = field(default=())
     timeout_minutes: int = DEFAULT_TIMEOUT_MINUTES
     qemu_safe: bool = False
     #: ``(to, kind, value, extra)``: kind is ``context`` (a file of the build
-    #: context), ``url`` (``extra`` is its pinned SHA-256) or ``checkout`` (an
+    #: context), ``url`` (``extra`` is its pinned SHA-256), ``checkout`` (an
     #: absolute file of a named root, the platform checkout or the extension
-    #: root, which is ``extra``).
+    #: root, which is ``extra``) or ``template`` (the absolute path of a template
+    #: in the descriptor's directory, which is ``extra``).
     add_files: tuple[tuple[str, str, str, str | None], ...] = field(default=())
     required_files: tuple[str, ...] = field(default=())
 
@@ -465,11 +478,15 @@ def read_descriptor(
         build_args.append((str(name), str(value)))
 
     models: list[tuple[str, str]] = []
+    records: list[tuple[str, str, str, str]] = []
     for entry in document.get("huggingFaceModels") or []:
         _require(
-            isinstance(entry, dict) and set(entry) == {"model", "revision"},
+            isinstance(entry, dict)
+            and set(entry)
+            in ({"model", "revision"}, {"model", "revision", "recordedBy"}),
             where,
-            "each huggingFaceModels entry is {'model', 'revision'}",
+            "each huggingFaceModels entry is {'model', 'revision'}, with an "
+            "optional 'recordedBy'",
         )
         model, revision = entry["model"], entry["revision"]
         _require(
@@ -483,6 +500,25 @@ def read_descriptor(
             f"the revision of {model} must be a full 40-character commit SHA",
         )
         models.append((model, revision))
+        if "recordedBy" in entry:
+            record = entry["recordedBy"]
+            _require(
+                isinstance(record, dict)
+                and set(record) == {"model", "file", "key"}
+                and all(isinstance(v, str) and v for v in record.values()),
+                where,
+                f"recordedBy of {model} is {{'model', 'file', 'key'}}",
+            )
+            file = _relative(where, record["file"], f"recordedBy file of {model}")
+            records.append((model, record["model"], file, record["key"]))
+    pinned = {model for model, _ in models}
+    for model, source_model, _file, _key in records:
+        _require(
+            source_model in pinned and source_model != model,
+            where,
+            f"recordedBy of {model} names {source_model!r}, which is not another "
+            "model huggingFaceModels pins",
+        )
 
     timeout = document.get("timeoutMinutes", DEFAULT_TIMEOUT_MINUTES)
     _require(
@@ -493,8 +529,15 @@ def read_descriptor(
     qemu_safe = document.get("qemuSafe", False)
     _require(isinstance(qemu_safe, bool), where, "qemuSafe must be true or false")
     add_files = _read_add_files(
-        where, document.get("addFiles") or [], platform_dir, extension_dir
+        where,
+        document.get("addFiles") or [],
+        Path(source_dir) / source,
+        platform_dir,
+        extension_dir,
     )
+    for _to, kind, value, _extra in add_files:
+        if kind == "template":
+            _check_template(where, Path(value), models, git_revision is not None)
     required = document.get("requiredFiles") or []
     _require(
         isinstance(required, list)
@@ -522,6 +565,7 @@ def read_descriptor(
         base_ref=base_ref,
         build_args=tuple(build_args),
         hub_models=tuple(models),
+        hub_records=tuple(records),
         timeout_minutes=timeout,
         qemu_safe=qemu_safe,
         add_files=add_files,
@@ -579,6 +623,7 @@ def missing_required_files(descriptor: Descriptor, layers: list[Path]) -> list[s
 def _read_add_files(
     where: str,
     entries: object,
+    descriptor_dir: Path,
     platform_dir: Path | None = None,
     extension_dir: Path | None = None,
 ) -> tuple[tuple[str, str, str, str | None], ...]:
@@ -637,10 +682,29 @@ def _read_add_files(
                 f"addFiles sha256 of {url} must be 64 lowercase hex digits",
             )
             found.append((str(to), "url", str(url), str(digest)))
+        elif set(entry) == {"to", "template"}:
+            rel = _relative(where, entry["template"], "addFiles template")
+            base = Path(descriptor_dir).resolve()
+            target = Path(descriptor_dir) / rel
+            _require(
+                target.is_file()
+                and not target.is_symlink()
+                and target.resolve().is_relative_to(base),
+                where,
+                f"addFiles template {rel!r} is not a file of the descriptor's "
+                "directory",
+            )
+            _require(
+                not _ignored_by_git(base, rel),
+                where,
+                f"addFiles template {rel!r} is a file git ignores, and an ignored "
+                "file is never put in an image",
+            )
+            found.append((str(to), "template", str(target), str(base)))
         else:
             raise BuildError(
-                f"{where}: an addFiles entry is {{'to', 'context'}} or "
-                "{'to', 'url', 'sha256'}"
+                f"{where}: an addFiles entry is {{'to', 'context'}}, "
+                "{'to', 'url', 'sha256'} or {'to', 'template'}"
             )
     return tuple(found)
 
@@ -650,11 +714,14 @@ def stage_added_files(
     build_context: Path,
     cache: Path,
     fetch: Callable[[str], bytes] | None = None,
+    hub_fetch: Callable[[str], object] | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> tuple[Path, str] | None:
     """The ``addFiles`` as a tree under their image paths; ``(dir, hash)``."""
     if not descriptor.add_files:
         return None
     fetch = fetch or fetch_bytes
+    hub_fetch = hub_fetch or fetch_json
     blobs: list[tuple[str, bytes]] = []
     for to, kind, value, digest in descriptor.add_files:
         if kind == "checkout":
@@ -685,6 +752,22 @@ def stage_added_files(
                     "which is not a file of the build context"
                 )
             data = path.read_bytes()
+        elif kind == "template":
+            path, root = Path(value), Path(str(digest)).resolve()
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                raise BuildError(
+                    f"{descriptor.source}/{DESCRIPTOR}: addFiles template {value} "
+                    "is a link or leads outside the descriptor's directory"
+                )
+            data = render_template(
+                descriptor,
+                path.read_text(encoding="utf-8"),
+                (Path(build_context) / descriptor.dockerfile).read_text(
+                    encoding="utf-8"
+                ),
+                hub_fetch,
+                environ,
+            ).encode("utf-8")
         else:
             try:
                 data = fetch(value)
@@ -720,6 +803,195 @@ def with_added_files(dockerfile_text: str) -> str:
         + "\n\n# Added by the dockerfile recipe (addFiles in image.json).\n"
         + f"COPY --from={ADDED_FILES_CONTEXT} . /\n"
     )
+
+
+#: ``{{ name }}`` in an ``addFiles`` template.
+_PLACEHOLDER = re.compile(r"\{\{\s*([^{}\s]+)\s*\}\}")
+_HUB_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})T")
+
+
+def _placeholders(text: str) -> list[str]:
+    return _PLACEHOLDER.findall(text)
+
+
+def _check_template(
+    where: str, path: Path, models: list[tuple[str, str]], git: bool
+) -> None:
+    """Refuse a template naming a value the descriptor cannot supply.
+
+    Values read from the Dockerfile (``arg.``, ``pip.``) are checked when the
+    template is rendered, because the Dockerfile is in the build context.
+    """
+    text = path.read_text(encoding="utf-8")
+    leftover = _PLACEHOLDER.sub("", text)
+    _require(
+        "{{" not in leftover and "}}" not in leftover,
+        where,
+        f"addFiles template {path.name} has a '{{{{' or '}}}}' that is not a "
+        "placeholder",
+    )
+    hub = {model for model, _ in models}
+    for name in _placeholders(text):
+        if name == "date":
+            _require(
+                bool(models),
+                where,
+                f"{path.name}: {{{{ date }}}} is the latest commit date of the "
+                "pinned huggingFaceModels, and the descriptor pins none",
+            )
+        elif name in ("source.repository", "source.revision"):
+            _require(
+                git,
+                where,
+                f"{path.name}: {{{{ {name} }}}} needs a git context",
+            )
+        elif name.startswith("hub."):
+            _require(
+                name[4:] in hub,
+                where,
+                f"{path.name}: {{{{ {name} }}}} names a model huggingFaceModels "
+                "does not pin",
+            )
+        elif name.startswith("arg."):
+            _require(
+                bool(_NAME.match(name[4:])),
+                where,
+                f"{path.name}: {{{{ {name} }}}} is not a build-argument name",
+            )
+        elif name.startswith("pip."):
+            _require(
+                bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name[4:])),
+                where,
+                f"{path.name}: {{{{ {name} }}}} is not a package name",
+            )
+        else:
+            raise BuildError(
+                f"{where}: {path.name}: unknown placeholder {{{{ {name} }}}}; a "
+                "template may use date, source.repository, source.revision, "
+                "hub.<model>, arg.<NAME> and pip.<package>"
+            )
+
+
+def _dockerfile_arg(dockerfile_text: str, name: str) -> str | None:
+    """The one default the Dockerfile's ``ARG name=<default>`` lines give."""
+    found = {
+        value.strip("\"'")
+        for value in re.findall(
+            rf"^\s*ARG\s+{re.escape(name)}=(\S+)\s*$", dockerfile_text, re.MULTILINE
+        )
+    }
+    if len(found) > 1:
+        raise BuildError(
+            f"the Dockerfile gives ARG {name} the defaults {sorted(found)}"
+        )
+    return next(iter(found), None)
+
+
+def _dockerfile_pip_pin(dockerfile_text: str, package: str) -> str:
+    """The one version the Dockerfile pins ``package`` to with ``package==<v>``."""
+    found = set(
+        re.findall(
+            rf"(?<![A-Za-z0-9_.-]){re.escape(package)}==([A-Za-z0-9.+!_-]+)",
+            dockerfile_text,
+        )
+    )
+    if len(found) != 1:
+        raise BuildError(
+            f"the Dockerfile pins {package} to {sorted(found) or 'no version'}; a "
+            "template names it only when it pins exactly one"
+        )
+    return next(iter(found))
+
+
+def _hub_date(
+    descriptor: Descriptor,
+    fetch: Callable[[str], object],
+    environ: Mapping[str, str] | None,
+) -> str:
+    """The latest commit date (UTC, ``YYYY-MM-DD``) of the pinned Hub revisions.
+
+    A commit's date is fixed by the commit, so the notice carries the same date
+    on every build; the clock is never read.
+    """
+    environ = os.environ if environ is None else environ
+    endpoint = (environ.get(HUB_ENDPOINT_VARIABLE) or DEFAULT_HUB_ENDPOINT).rstrip("/")
+    if urllib.parse.urlparse(endpoint).scheme != "https":
+        raise BuildError(f"{HUB_ENDPOINT_VARIABLE} {endpoint!r} is not an https URL")
+    dates: list[str] = []
+    for model, revision in descriptor.hub_models:
+        url = f"{endpoint}/api/models/{model}/revision/{revision}"
+        try:
+            answer = fetch(url)
+        except Exception as error:  # noqa: BLE001 - reported with the model named
+            raise BuildError(
+                f"could not read the date of revision {revision} of {model} from "
+                f"the Hub: {error}"
+            ) from None
+        when = answer.get("lastModified") if isinstance(answer, dict) else None
+        matched = _HUB_DATE.match(str(when or ""))
+        if not isinstance(answer, dict) or answer.get("sha") != revision or not matched:
+            raise BuildError(
+                f"the Hub gave no commit date for revision {revision} of {model}"
+            )
+        dates.append(matched.group(1))
+    return max(dates)
+
+
+def render_template(
+    descriptor: Descriptor,
+    template: str,
+    dockerfile_text: str,
+    hub_fetch: Callable[[str], object] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """An ``addFiles`` template with each ``{{ name }}`` replaced by its pin.
+
+    ``date``
+        The latest commit date of the ``huggingFaceModels`` revisions, from the Hub.
+    ``source.repository``, ``source.revision``
+        The git context.
+    ``hub.<model>``
+        The revision ``huggingFaceModels`` pins for ``<model>``.
+    ``arg.<NAME>``
+        The build argument: its ``buildArgs`` value, else the one default the
+        Dockerfile's ``ARG <NAME>=<default>`` gives it.
+    ``pip.<package>``
+        The one version the Dockerfile pins with ``<package>==<version>``.
+
+    A name with no value is refused, so a notice never states a value nobody
+    pinned.
+    """
+    args = dict(descriptor.build_args)
+    hub = dict(descriptor.hub_models)
+    cache: dict[str, str] = {}
+
+    def value(name: str) -> str:
+        if name in cache:
+            return cache[name]
+        if name == "date":
+            found = _hub_date(descriptor, hub_fetch or fetch_json, environ)
+        elif name == "source.repository" and descriptor.git_repository:
+            found = descriptor.git_repository
+        elif name == "source.revision" and descriptor.git_revision:
+            found = descriptor.git_revision
+        elif name.startswith("hub.") and name[4:] in hub:
+            found = hub[name[4:]]
+        elif name.startswith("arg."):
+            given = args.get(name[4:]) or _dockerfile_arg(dockerfile_text, name[4:])
+            if not given:
+                raise BuildError(
+                    f"{descriptor.source}: build argument {name[4:]} has no value "
+                    "in buildArgs or the Dockerfile"
+                )
+            found = given
+        elif name.startswith("pip."):
+            found = _dockerfile_pip_pin(dockerfile_text, name[4:])
+        else:
+            raise BuildError(f"{descriptor.source}: no value for {{{{ {name} }}}}")
+        cache[name] = found
+        return found
+
+    return _PLACEHOLDER.sub(lambda match: value(match.group(1)), template)
 
 
 def fetch_bytes(url: str) -> bytes:
@@ -954,6 +1226,24 @@ def verify_hub_revisions(
             raise BuildError(
                 f"Hub revision {revision} of {model} resolves to {sha!r}: it is not a "
                 "commit, so a later build could serve other weights"
+            )
+    pins = dict(descriptor.hub_models)
+    for model, source_model, file, key in descriptor.hub_records:
+        url = f"{endpoint}/{source_model}/resolve/{pins[source_model]}/{file}"
+        try:
+            answer = fetch(url)
+        except Exception as error:  # noqa: BLE001 - reported with the model named
+            raise BuildError(
+                f"could not read {file} of {source_model} at {pins[source_model]} "
+                f"to check the revision of {model}: {error}"
+            ) from None
+        recorded = answer.get(key) if isinstance(answer, dict) else None
+        if recorded != pins[model]:
+            raise BuildError(
+                f"{source_model} at {pins[source_model]} records {key} "
+                f"{recorded!r} in {file}, and the descriptor pins {model} at "
+                f"{pins[model]}: the build downloads the recorded revision, so the "
+                "pin would name other weights"
             )
 
 
