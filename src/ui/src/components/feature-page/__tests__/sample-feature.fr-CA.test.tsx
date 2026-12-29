@@ -7,10 +7,24 @@
  * an error on screen included, without a remount (issue #2267).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 
 import App from '@feature-platform/sample-feature/feature-ui/src/App';
 import { catalogText, extensionContext } from '../../../test-utils/bundledExtension';
+import { textOutsideCatalog } from '../../../test-utils/markedCatalog';
+
+// With `marks.on`, the page's formatter marks everything it words, so a test can list the text
+// the page shows that its catalog did not supply.
+const marks = vi.hoisted(() => ({ on: false }));
+vi.mock('@feature-platform/sample-feature/feature-ui/src/i18n.generated', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@feature-platform/sample-feature/feature-ui/src/i18n.generated')>();
+  const { markText } = await import('../../../test-utils/bundledExtension');
+  return {
+    ...actual,
+    createText: (locale: string | undefined) => (marks.on ? markText(actual.createText(locale)) : actual.createText(locale)),
+  };
+});
 
 const fr = (id: string, values?: Record<string, string | number>) => catalogText('fr-CA', `extensions.docsByStatus.${id}`, values);
 const english = (id: string, values?: Record<string, string | number>) => catalogText('en', `extensions.docsByStatus.${id}`, values);
@@ -28,7 +42,12 @@ function serveCounts(window: string, counts: Record<string, number> = { COMPLETE
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  marks.on = false;
+});
+
+const periodTrigger = () => createWrapper(document.body).findSelect()!.findTrigger().getElement().textContent?.replace(/\s+/g, ' ').trim();
 
 describe('the sample extension page in French (Canada)', () => {
   it('shows its title, period list, button and labels from the catalog', async () => {
@@ -59,6 +78,19 @@ describe('the sample extension page in French (Canada)', () => {
     expect(screen.getByText(english('page.title'))).toBeTruthy();
   });
 
+  it('rewords the chosen period when the language switches', async () => {
+    serveCounts('7d');
+    // Only the language changes, as when the host re-renders the page on a switch.
+    const page = extensionContext({ featureApiEndpoint: 'https://api.example.test' });
+    const { rerender } = render(<App {...page} />);
+    const period = createWrapper(document.body).findSelect()!;
+    act(() => period.openDropdown());
+    act(() => period.selectOptionByValue('7d'));
+    expect(periodTrigger()).toBe(fr('window.last7Days'));
+    rerender(<App {...page} locale="en" />);
+    expect(periodTrigger()).toBe(english('window.last7Days'));
+  });
+
   it('groups the counts of 1,000 or more as each language writes them', async () => {
     serveCounts('all', { COMPLETED: 12000, FAILED: 345 });
     const page = extensionContext({ featureApiEndpoint: 'https://api.example.test' });
@@ -70,5 +102,15 @@ describe('the sample extension page in French (Canada)', () => {
     // The page writes a no-break space; Testing Library compares a page's text with its spaces made plain.
     expect(new Intl.NumberFormat('fr-CA').format(12345)).toBe('12\u00a0345');
     expect(screen.getByText('12 345')).toBeTruthy();
+  });
+
+  it('shows no text of its own outside its catalog', async () => {
+    marks.on = true;
+    serveCounts('24h');
+    const { container } = render(
+      <App {...extensionContext({ featureApiEndpoint: 'https://api.example.test', installedVersion: '0.2.10' })} />,
+    );
+    await waitFor(() => expect(screen.getByText(/⟦Total⟧|⟦Total/)).toBeTruthy());
+    expect(textOutsideCatalog(container)).toEqual([]);
   });
 });
