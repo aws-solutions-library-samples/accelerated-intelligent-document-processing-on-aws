@@ -15,6 +15,19 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 
 import App from '@feature-platform/sample-health-insurance-review/feature-ui/src/App';
 import { catalogText, extensionContext } from '../../../test-utils/bundledExtension';
+import { textOutsideCatalog } from '../../../test-utils/markedCatalog';
+
+// With `marks.on`, the page's formatter marks everything it words, so a test can list the text
+// the page shows that its catalog did not supply.
+const marks = vi.hoisted(() => ({ on: false }));
+vi.mock('@feature-platform/sample-health-insurance-review/feature-ui/src/i18n.generated', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@feature-platform/sample-health-insurance-review/feature-ui/src/i18n.generated')>();
+  const { markText } = await import('../../../test-utils/bundledExtension');
+  return {
+    ...actual,
+    createText: (locale: string | undefined) => (marks.on ? markText(actual.createText(locale)) : actual.createText(locale)),
+  };
+});
 
 type Values = Record<string, string | number>;
 const fr = (id: string, values?: Values) => catalogText('fr-CA', `extensions.sampleHealthInsuranceReview.${id}`, values);
@@ -64,13 +77,20 @@ const DETAIL = {
   },
 };
 
+const S3_URL = 'https://s3.example.test/discovery-bucket';
+/** What the feature API's /config names as the discovery bucket (none: the page has no bucket). */
+let discoveryBucket: string | null = 'discovery-bucket';
+/** What the S3 POST answers. */
+let s3Answer: () => Promise<Response> | Response = () => new Response('', { status: 200 });
+
 /** The feature API: the claims list, a claim, its summary and the configuration. */
 function serve(claims: unknown[] = CLAIMS) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
       const path = String(url).replace('https://api.example.test', '');
-      if (path === '/config') return new Response(JSON.stringify({ discoveryBucket: 'discovery-bucket' }), { status: 200 });
+      if (String(url).startsWith(S3_URL)) return s3Answer();
+      if (path === '/config') return new Response(JSON.stringify(discoveryBucket ? { discoveryBucket } : {}), { status: 200 });
       if (path.endsWith('/summary.md')) return new Response('# Summary', { status: 200 });
       if (path.startsWith('/claims/')) return new Response(JSON.stringify(DETAIL), { status: 200 });
       return new Response(JSON.stringify({ claims, total: claims.length, status: '', window: '', asOf: '2026-12-29T03:00:00Z' }), {
@@ -91,6 +111,8 @@ let hostAnswer: (query: string) => unknown = () => ({ data: {} });
 
 beforeEach(() => {
   hostAnswer = () => ({ data: {} });
+  discoveryBucket = 'discovery-bucket';
+  s3Answer = () => new Response('', { status: 200 });
   // The page keeps the first client it is given, so the stub answers through `hostAnswer`.
   (window as unknown as { IdpFeatureHost?: unknown }).IdpFeatureHost = {
     generateClient: () => ({ graphql: async ({ query }: { query: string }) => hostAnswer(query) }),
@@ -100,6 +122,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  marks.on = false;
   delete (window as unknown as { IdpFeatureHost?: unknown }).IdpFeatureHost;
 });
 
@@ -264,5 +287,343 @@ describe('the health insurance review sample page in French (Canada)', () => {
     expect(screen.queryByText(fr('errors.noEndpoint'))).toBeNull();
     expect(triggers()).toEqual([english('status.all'), english('window.last24Hours')]);
     expect(screen.getByText(english('page.title'))).toBeTruthy();
+  });
+});
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+const PDF = () => new File(['%PDF-1.4'], 'policy-manual.pdf', { type: 'application/pdf' });
+const PRESIGNED = JSON.stringify({ url: S3_URL, fields: { key: 'policy-manual.pdf' } });
+const UPLOAD_OK = { data: { uploadDiscoveryDocument: { presignedUrl: PRESIGNED, objectKey: 'k', usePostMethod: 'true' } } };
+const NO_JOBS = { data: { listDiscoveryJobs: { DiscoveryJobs: [] } } };
+const CONFIG = (policyClasses: unknown[]) => ({ data: { getConfigVersion: { success: true, Custom: { policy_classes: policyClasses } } } });
+
+/** The host's answers on the Rules Discovery tab; each test sets the ones it changes. */
+function discoveryHost(answers: { upload?: () => unknown; jobs?: () => unknown; policyClasses?: unknown[] } = {}) {
+  hostAnswer = (query) => {
+    if (query.includes('uploadDiscoveryDocument')) return (answers.upload ?? (() => UPLOAD_OK))();
+    if (query.includes('listDiscoveryJobs')) return (answers.jobs ?? (() => NO_JOBS))();
+    return CONFIG(answers.policyClasses ?? [{ 'x-aws-idp-policy-type': 'one_rule', rule_properties: { first: {} } }]);
+  };
+}
+
+const admin = () => context({ getAuthToken: async () => idToken(['Admin']) });
+
+/** Opens the Rules Discovery tab of a page whose user is an Admin. */
+async function openDiscovery() {
+  const tab = await screen.findByRole('tab', { name: fr('tabs.discovery') });
+  act(() => fireEvent.click(tab));
+  await waitFor(() => expect(screen.getByText(fr('discovery.title'))).toBeTruthy());
+}
+
+/** Chooses `file` in the upload control. */
+function chooseFile(file = PDF()) {
+  const input = createWrapper(document.body).findFileUpload()!.findNativeInput().getElement();
+  act(() => fireEvent.change(input, { target: { files: [file] } }));
+}
+
+const startButton = () => screen.getByRole('button', { name: fr('discovery.start') });
+const start = () => act(() => fireEvent.click(startButton()));
+const modalText = () => textOf(createWrapper(document.body).findModal()!.getElement());
+
+describe('the health insurance review sample page: dialogs, upload phases, notices and plurals', () => {
+  it('words the claims table’s preferences dialog from the catalog, and rewords it on a switch', async () => {
+    serve();
+    const page = context();
+    const { rerender } = render(<App {...page} />);
+    await waitFor(() => expect(screen.getByText('claim-a.pdf')).toBeTruthy());
+    act(() => createWrapper(document.body).findCollectionPreferences()!.findTriggerButton().click());
+    const dialog = () => createWrapper(document.body).findCollectionPreferences()!.findModal()!;
+    const check = (words: (id: string, values?: Values) => string, other: (id: string, values?: Values) => string) => {
+      const text = textOf(dialog().getElement())!;
+      for (const id of [
+        'prefs.title',
+        'prefs.pageSize',
+        'prefs.wrapLines',
+        'prefs.wrapLinesDescription',
+        'prefs.visibleColumns',
+        'prefs.claimProperties',
+        'prefs.confirm',
+        'cancel',
+      ]) {
+        expect(text).toContain(words(id));
+      }
+      for (const column of ['table.document', 'table.status', 'table.counts', 'table.totalRules', 'table.policyTypes', 'table.updated']) {
+        expect(text).toContain(words(column));
+      }
+      expect(textOf(dialog().findConfirmButton()!.getElement())).toBe(words('prefs.confirm'));
+      expect(textOf(dialog().findCancelButton()!.getElement())).toBe(words('cancel'));
+      // The words of the other language are gone.
+      expect(text).not.toContain(other('prefs.wrapLinesDescription'));
+      expect(text).not.toContain(other('prefs.visibleColumns'));
+    };
+    check(fr, english);
+    rerender(<App {...page} locale="en" />);
+    check(english, fr);
+  });
+
+  it('words the page size options with each language’s plural rules at 10, 25 and 50', async () => {
+    serve();
+    const page = context();
+    const { rerender } = render(<App {...page} />);
+    await waitFor(() => expect(screen.getByText('claim-a.pdf')).toBeTruthy());
+    act(() => createWrapper(document.body).findCollectionPreferences()!.findTriggerButton().click());
+    const options = () =>
+      createWrapper(document.body)
+        .findCollectionPreferences()!
+        .findModal()!
+        .findPageSizePreference()!
+        .findOptions()
+        .map((option) => textOf(option.getElement()));
+    expect(options()).toEqual([10, 25, 50].map((count) => fr('prefs.pageSizeOption', { count })));
+    rerender(<App {...page} locale="en" />);
+    expect(options()).toEqual([10, 25, 50].map((count) => english('prefs.pageSizeOption', { count })));
+  });
+
+  it('shows no text of its own outside its catalog in the preferences dialog', async () => {
+    marks.on = true;
+    serve();
+    const { container } = render(<App {...context()} />);
+    await waitFor(() => expect(screen.getByText('claim-a.pdf')).toBeTruthy());
+    act(() => createWrapper(document.body).findCollectionPreferences()!.findTriggerButton().click());
+    const dialog = createWrapper(document.body).findCollectionPreferences()!.findModal()!.getElement();
+    expect(textOutsideCatalog(dialog, { attributes: ['aria-label'] })).toEqual([]);
+    expect(textOutsideCatalog(container, { allowed: [...CLAIMS.map((c) => c.documentId), 'prior_authorization'] })).toEqual([]);
+  });
+
+  it('words the upload section of the Rules Discovery tab, and rewords it on a switch', async () => {
+    serve();
+    discoveryHost();
+    const page = admin();
+    const { rerender } = render(<App {...page} />);
+    await openDiscovery();
+    const upload = () => createWrapper(document.body).findFileUpload()!;
+    const check = (words: (id: string, values?: Values) => string) => {
+      expect(textOf(upload().findUploadButton().getElement())).toBe(words('discovery.uploadButton'));
+      expect(textOf(upload().findConstraint()!.getElement())).toBe(words('discovery.uploadConstraint'));
+      expect(textOf(screen.getByText(words('discovery.title')))).toBe(words('discovery.title'));
+      expect(screen.getByRole('button', { name: words('discovery.start') })).toBeTruthy();
+    };
+    // The dropzone replaces the upload button while a file is dragged over the page.
+    const dropzone = async (words: (id: string, values?: Values) => string) => {
+      const files = { dataTransfer: { types: ['Files'] } };
+      act(() => fireEvent.dragOver(document, files));
+      expect(textOf(upload().getElement())).toContain(words('discovery.dropzone'));
+      act(() => fireEvent.dragLeave(document, files));
+      await waitFor(() => expect(upload().findUploadButton()).toBeTruthy());
+    };
+    check(fr);
+    await dropzone(fr);
+    chooseFile();
+    // The remove button of the chosen file, labelled by position.
+    const remove = () => upload().findFileToken(1)!.findRemoveButton().getElement().getAttribute('aria-label');
+    expect(remove()).toBe(fr('discovery.removeFile', { position: 1 }));
+    rerender(<App {...page} locale="en" />);
+    check(english);
+    await dropzone(english);
+    expect(remove()).toBe(english('discovery.removeFile', { position: 1 }));
+  });
+
+  it('shows the three phases of an upload one after the other, and rewords the one on screen on a switch', async () => {
+    serve();
+    const requesting = deferred<unknown>();
+    const posting = deferred<Response>();
+    const refreshing = deferred<unknown>();
+    let listed = 0;
+    discoveryHost({
+      upload: () => requesting.promise,
+      jobs: () => (++listed > 1 ? refreshing.promise : NO_JOBS),
+    });
+    s3Answer = () => posting.promise;
+    const page = admin();
+    const { rerender } = render(<App {...page} />);
+    await openDiscovery();
+    chooseFile();
+    start();
+    await waitFor(() => expect(screen.getByText(fr('discovery.phaseRequesting'))).toBeTruthy());
+    await act(async () => requesting.resolve(UPLOAD_OK));
+    await waitFor(() => expect(screen.getByText(fr('discovery.phaseUploading'))).toBeTruthy());
+    expect(screen.queryByText(fr('discovery.phaseRequesting'))).toBeNull();
+    // A switch with the phase on screen rewords it, with no remount.
+    rerender(<App {...page} locale="en" />);
+    expect(screen.getByText(english('discovery.phaseUploading'))).toBeTruthy();
+    expect(screen.queryByText(fr('discovery.phaseUploading'))).toBeNull();
+    rerender(<App {...page} />);
+    await act(async () => posting.resolve(new Response('', { status: 200 })));
+    await waitFor(() => expect(screen.getByText(fr('discovery.phaseStarted'))).toBeTruthy());
+    expect(screen.queryByText(fr('discovery.phaseUploading'))).toBeNull();
+    rerender(<App {...page} locale="en" />);
+    expect(screen.getByText(english('discovery.phaseStarted'))).toBeTruthy();
+    await act(async () => refreshing.resolve(NO_JOBS));
+    await waitFor(() => expect(screen.queryByText(english('discovery.phaseStarted'))).toBeNull());
+  });
+
+  it('shows no text of its own outside its catalog on the Rules Discovery tab, with a phase on screen', async () => {
+    marks.on = true;
+    serve();
+    discoveryHost({ upload: () => new Promise(() => undefined) });
+    const { container } = render(<App {...admin()} />);
+    // The Rules Discovery tab is the second; its label is marked.
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(2));
+    act(() => fireEvent.click(screen.getAllByRole('tab')[1]));
+    await waitFor(() => expect(createWrapper(document.body).findFileUpload()).toBeTruthy());
+    chooseFile();
+    act(() => fireEvent.click(screen.getAllByRole('button').find((b) => b.textContent?.includes(fr('discovery.start')))!));
+    await waitFor(() => expect(container.textContent).toContain(fr('discovery.phaseRequesting')));
+    expect(
+      textOutsideCatalog(container, {
+        // The file name the user chose, and the policy class and rule name the fake host sends.
+        allowed: ['policy-manual.pdf', 'one_rule', 'first'],
+        attributes: ['aria-label'],
+      }),
+    ).toEqual([]);
+  });
+
+  it('words the error of an upload with no discovery bucket, and rewords it on a switch', async () => {
+    discoveryBucket = null;
+    serve();
+    discoveryHost();
+    const page = admin();
+    const { rerender } = render(<App {...page} />);
+    await openDiscovery();
+    chooseFile();
+    start();
+    await waitFor(() => expect(screen.getByText(fr('discovery.noBucket'))).toBeTruthy());
+    rerender(<App {...page} locale="en" />);
+    expect(screen.getByText(english('discovery.noBucket'))).toBeTruthy();
+    expect(screen.queryByText(fr('discovery.noBucket'))).toBeNull();
+  });
+
+  it('words the error when the host refuses the upload for the user’s role, and rewords it on a switch', async () => {
+    serve();
+    discoveryHost({ upload: () => Promise.reject({ errors: [{ message: 'Unauthorized' }] }) });
+    const page = admin();
+    const { rerender } = render(<App {...page} />);
+    await openDiscovery();
+    chooseFile();
+    start();
+    await waitFor(() => expect(screen.getByText(fr('discovery.roleRequired'))).toBeTruthy());
+    rerender(<App {...page} locale="en" />);
+    expect(screen.getByText(english('discovery.roleRequired'))).toBeTruthy();
+    expect(screen.queryByText(fr('discovery.roleRequired'))).toBeNull();
+  });
+
+  it('words the error when the host asks for an upload method the page cannot do, and rewords it on a switch', async () => {
+    serve();
+    discoveryHost({
+      upload: () => ({ data: { uploadDiscoveryDocument: { presignedUrl: PRESIGNED, objectKey: 'k', usePostMethod: 'false' } } }),
+    });
+    const page = admin();
+    const { rerender } = render(<App {...page} />);
+    await openDiscovery();
+    chooseFile();
+    start();
+    await waitFor(() => expect(screen.getByText(fr('errors.unsupportedUpload'))).toBeTruthy());
+    rerender(<App {...page} locale="en" />);
+    expect(screen.getByText(english('errors.unsupportedUpload'))).toBeTruthy();
+    expect(screen.queryByText(fr('errors.unsupportedUpload'))).toBeNull();
+  });
+
+  it('words the error when S3 refuses the upload, its status inside it, and rewords it on a switch', async () => {
+    serve();
+    discoveryHost();
+    s3Answer = () => new Response('', { status: 403 });
+    const page = admin();
+    const { rerender } = render(<App {...page} />);
+    await openDiscovery();
+    chooseFile();
+    start();
+    await waitFor(() => expect(screen.getByText(fr('errors.s3UploadFailed', { status: 403 }))).toBeTruthy());
+    rerender(<App {...page} locale="en" />);
+    expect(screen.getByText(english('errors.s3UploadFailed', { status: 403 }))).toBeTruthy();
+    expect(screen.queryByText(fr('errors.s3UploadFailed', { status: 403 }))).toBeNull();
+  });
+
+  it('words the empty rules section with its field name in code, and rewords it on a switch', async () => {
+    serve();
+    discoveryHost({ policyClasses: [] });
+    const page = admin();
+    const { container, rerender } = render(<App {...page} />);
+    await openDiscovery();
+    const empty = () => [...container.querySelectorAll('code')].find((code) => code.textContent === 'policy_classes')?.parentElement;
+    await waitFor(() => expect(empty()).toBeTruthy());
+    expect(textOf(empty())).toBe(fr('discovery.rulesEmpty', { field: 'policy_classes' }));
+    rerender(<App {...page} locale="en" />);
+    expect(textOf(empty())).toBe(english('discovery.rulesEmpty', { field: 'policy_classes' }));
+  });
+
+  it('shows the read-only notice from the catalog, and rewords it on a switch', async () => {
+    serve();
+    const page = context({ uiAccessAllowed: false });
+    const { rerender } = render(<App {...page} />);
+    expect(screen.getByText(fr('page.readOnlyHeader'))).toBeTruthy();
+    expect(screen.getByText(fr('page.readOnlyBody'))).toBeTruthy();
+    rerender(<App {...page} locale="en" />);
+    expect(screen.getByText(english('page.readOnlyHeader'))).toBeTruthy();
+    expect(screen.getByText(english('page.readOnlyBody'))).toBeTruthy();
+    expect(screen.queryByText(fr('page.readOnlyHeader'))).toBeNull();
+  });
+
+  it('shows no text of its own outside its catalog in the read-only notice', async () => {
+    marks.on = true;
+    serve();
+    const { container } = render(<App {...context({ uiAccessAllowed: false })} />);
+    await waitFor(() => expect(container.textContent).toContain('⟦'));
+    expect(textOutsideCatalog(container, { allowed: CLAIMS.map((c) => c.documentId).concat('prior_authorization') })).toEqual([]);
+  });
+
+  it.each([1, 2])('words the delete question for %i selected claim(s) in each language', async (count) => {
+    serve();
+    const page = context();
+    const { rerender } = render(<App {...page} />);
+    await waitFor(() => expect(screen.getByText('claim-a.pdf')).toBeTruthy());
+    const table = createWrapper(document.body).findTable()!;
+    for (let row = 1; row <= count; row++) act(() => table.findRowSelectionArea(row)!.click());
+    act(() => fireEvent.click(screen.getAllByRole('button', { name: fr('table.delete') })[0]));
+    await waitFor(() => expect(modalText()).toContain(fr('delete.question', { count })));
+    rerender(<App {...page} locale="en" />);
+    expect(modalText()).toContain(english('delete.question', { count }));
+    expect(modalText()).not.toContain(fr('delete.question', { count }));
+  });
+
+  it('words the count of matches of the filter at 0, 1 and 2 in each language', async () => {
+    serve([claim('x-1.pdf'), claim('x-2.pdf'), claim('y-1.pdf')]);
+    const page = context();
+    const { rerender } = render(<App {...page} />);
+    await waitFor(() => expect(screen.getByText('x-1.pdf')).toBeTruthy());
+    const matches = () => textOf(createWrapper(document.body).findTextFilter()!.findResultsCount()!.getElement());
+    for (const [filter, count] of [
+      ['zzz', 0],
+      ['y-', 1],
+      ['x-', 2],
+    ] as const) {
+      act(() => createWrapper(document.body).findTextFilter()!.findInput().setInputValue(filter));
+      await waitFor(() => expect(matches()).toBe(fr('table.matches', { count })));
+      rerender(<App {...page} locale="en" />);
+      expect(matches()).toBe(english('table.matches', { count }));
+      rerender(<App {...page} />);
+    }
+  });
+
+  it('words the select-all checkbox’s label at 0, 1 and 2 selected claims in each language', async () => {
+    serve();
+    const page = context();
+    const { rerender } = render(<App {...page} />);
+    await waitFor(() => expect(screen.getByText('claim-a.pdf')).toBeTruthy());
+    const table = createWrapper(document.body).findTable()!;
+    const label = () => table.findSelectAllTrigger()!.find('input')!.getElement().getAttribute('aria-label');
+    for (const count of [0, 1, 2]) {
+      if (count > 0) act(() => table.findRowSelectionArea(count)!.click());
+      expect(label()).toBe(fr('table.selectedClaims', { count }));
+      rerender(<App {...page} locale="en" />);
+      expect(label()).toBe(english('table.selectedClaims', { count }));
+      rerender(<App {...page} />);
+    }
   });
 });
