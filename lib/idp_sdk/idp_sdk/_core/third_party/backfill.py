@@ -12,7 +12,9 @@ UI lockfiles of the release's tag and the source bundle's index, and writes
 ``<prefix>/<version>/``.
 
 The writes follow the source bundle's rules: only keys that do not exist yet, each
-with the ``public-read`` ACL; an existing key is refused, never replaced; nothing
+with the ``acl`` given (``public-read`` by default, as for a public release whose
+bucket takes object ACLs; ``None`` sets no ACL, for a bucket that grants read by
+policy or a release that is not public); an existing key is refused, never replaced; nothing
 outside the target's prefix, and nothing under ``images/``, is written. A dry run
 writes nothing and describes the plan. A published web UI bundle is not changed,
 so for a backfilled release the notice is beside the images only, and the UI's npm
@@ -87,6 +89,7 @@ def backfill_notice(
     bucket: str,
     log: Callable[[str], None] = print,
     repo_root: Path = Path("."),
+    acl: str | None = "public-read",
 ) -> str:
     """Write each target's notice; one sentence saying what was (or would be) written."""
     planned: list[tuple[str, bytes, str]] = []
@@ -111,12 +114,26 @@ def backfill_notice(
         planned.append(
             (inventory_key, notice.json().encode("utf-8"), "application/json")
         )
+    # The same existence check in a dry run as in a real one, so the plan and the
+    # run agree (a dry run with no client cannot look, and says so).
+    existing = (
+        [key for key, _, _ in planned if _exists(s3, bucket, key)]
+        if s3 is not None
+        else []
+    )
     if dry_run:
+        if existing:
+            return (
+                "Would write nothing: these notice keys already exist and are not "
+                "replaced: " + ", ".join(existing)
+            )
         return (
             f"Would write {len(planned)} new objects ({NOTICE_FILE} and {INVENTORY_FILE} "
-            f"for {len(report.targets)} targets) to s3://{bucket}, each public-read."
+            f"for {len(report.targets)} targets) to s3://{bucket}"
+            + (f", each {acl}" if acl else ", with no object ACL")
+            + ("" if s3 is not None else " (existing keys not checked: no client)")
+            + "."
         )
-    existing = [key for key, _, _ in planned if _exists(s3, bucket, key)]
     if existing:
         raise BackfillError(
             "these notice keys already exist and are not replaced: "
@@ -128,10 +145,10 @@ def backfill_notice(
             Key=key,
             Body=body,
             ContentType=content_type,
-            ACL="public-read",
+            **({"ACL": acl} if acl else {}),
         )
         log(f"wrote s3://{bucket}/{key}")
     return (
-        f"Wrote {len(planned)} new public-read objects ({NOTICE_FILE} and "
+        f"Wrote {len(planned)} new {acl + ' ' if acl else ''}objects ({NOTICE_FILE} and "
         f"{INVENTORY_FILE} for {len(report.targets)} targets) to s3://{bucket}."
     )

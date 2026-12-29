@@ -735,3 +735,14 @@ def test_an_extension_ui_with_no_module_graph_is_a_blocker(
         _objects(feature_bucket)[f"{BASE}/{VERSION}/third-party-inventory.json"]
     )
     assert [b for b in inventory["blockers"] if "bundled npm packages" in b["name"]]
+
+
+def test_the_size_gate_measures_the_bundle_without_its_notice(tmp_path):
+    from idp_feature_sdk.bundle import BundleValidationError, validate_bundle
+
+    banner = "/*!\n" + "x" * (1024 * 1024 + 10) + "*/\n"
+    bundle = tmp_path / "ui-bundle.js"
+    bundle.write_text(banner + "window.IdpFeatures.register('demo-feature', '1.2.3')")
+    with pytest.raises(BundleValidationError, match="suspiciously large"):
+        validate_bundle(bundle, "demo-feature", "1.2.3")
+    validate_bundle(bundle, "demo-feature", "1.2.3", notice_bytes=len(banner.encode()))

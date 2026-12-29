@@ -1378,6 +1378,10 @@ def test_a_backfill_writes_only_new_public_keys_and_a_dry_run_writes_none(
         assert any(g["Grantee"].get("URI", "").endswith("AllUsers") for g in grants)
         from idp_sdk._core.third_party.backfill import BackfillError
 
+        said = third_party.backfill_notice(
+            report, dry_run=True, s3=s3, bucket="notice-bucket", log=lambda _l: None
+        )
+        assert said.startswith("Would write nothing: these notice keys already exist")
         with pytest.raises(BackfillError, match="already exist"):
             third_party.backfill_notice(
                 report,
@@ -1573,3 +1577,50 @@ def test_the_command_line_writes_both_files(layout, tmp_path, ui, monkeypatch):
     )
     with pytest.raises(SystemExit):
         main(["--version", "1", "--out", str(out), "--ui-dir", str(ui_dir)])
+
+
+def test_a_backfill_can_write_with_no_object_acl(layout, tmp_path):
+    from types import SimpleNamespace
+
+    target = SimpleNamespace(
+        label="release",
+        prefix_and_version="artifacts/genai-idp/0.7.0",
+        layout=str(layout),
+        lockfiles=[],
+        bundle=SimpleNamespace(index=None),
+    )
+    report = SimpleNamespace(version="0.7.0", bucket="notice-bucket", targets=[target])
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="notice-bucket")
+        said = third_party.backfill_notice(
+            report,
+            dry_run=False,
+            s3=s3,
+            bucket="notice-bucket",
+            log=lambda _l: None,
+            acl=None,
+        )
+        assert said.startswith("Wrote 2 new objects")
+        grants = s3.get_object_acl(
+            Bucket="notice-bucket",
+            Key="artifacts/genai-idp/0.7.0/THIRD-PARTY-NOTICES.txt",
+        )["Grants"]
+        assert not any(g["Grantee"].get("URI", "").endswith("AllUsers") for g in grants)
+
+
+def test_an_rpm_header_naming_a_missing_directory_is_reported(tmp_path):
+    header = bytearray(rpm_header("broken", files=[("usr/bin/x", b"x", 0)]))
+    package = rpmdb.parse_header(bytes(header))
+    assert package["files"]
+    # Point the file's directory index past the only directory the header has.
+    index_count = struct.unpack(">I", header[:4])[0]
+    for position in range(8, 8 + 16 * index_count, 16):
+        tag, _kind, offset, _count = struct.unpack(
+            ">IIII", header[position : position + 16]
+        )
+        if tag == 1116:
+            data_start = 8 + 16 * index_count
+            header[data_start + offset : data_start + offset + 4] = struct.pack(">i", 5)
+    database = rpm_database([bytes(header)], tmp_path / "bad-index.sqlite")
+    assert "error" in rpmdb.read_sqlite_database(database)[0]

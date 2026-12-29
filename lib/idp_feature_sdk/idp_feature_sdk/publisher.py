@@ -540,8 +540,14 @@ class FeaturePublisher:
         original = bundle_info.path.read_text(encoding="utf-8")
         target = self.project_dir / ".aws-sam" / "third-party" / "ui-bundle.js"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(f"/*!\n{text}*/\n{original}", encoding="utf-8")
-        return validate_bundle(target, manifest.featureId, manifest.version)
+        banner = f"/*!\n{text}*/\n"
+        target.write_text(banner + original, encoding="utf-8")
+        return validate_bundle(
+            target,
+            manifest.featureId,
+            manifest.version,
+            notice_bytes=len(banner.encode("utf-8")),
+        )
 
     def _third_party_notice(
         self,

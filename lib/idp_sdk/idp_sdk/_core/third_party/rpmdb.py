@@ -177,7 +177,12 @@ def parse_header(blob: bytes) -> dict[str, Any]:
             )
     files = []
     for number, base in enumerate(basenames):
-        directory = dirnames[dirindexes[number]] if number < len(dirindexes) else ""
+        index = dirindexes[number] if number < len(dirindexes) else -1
+        if index >= len(dirnames):
+            raise RpmHeaderError(
+                f"file {base!r} names directory {index} of {len(dirnames)}"
+            )
+        directory = dirnames[index] if index >= 0 else ""
         files.append(
             [
                 (directory + base).lstrip("/"),
@@ -209,6 +214,6 @@ def read_sqlite_database(raw: bytes) -> list[dict[str, Any]]:
     for (blob,) in rows:
         try:
             packages.append(parse_header(bytes(blob)))
-        except (RpmHeaderError, struct.error, ValueError) as error:
+        except (RpmHeaderError, struct.error, ValueError, IndexError) as error:
             packages.append({"error": str(error)})
     return packages

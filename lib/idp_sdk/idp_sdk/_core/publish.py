@@ -5014,7 +5014,9 @@ STDERR:
                 if third_party_executor is not None:
                     third_party_executor.shutdown(wait=True)
             timing_breakdown["Third-party notice"] = time.time() - step_start
+            step_start = time.time()
             webui_zipfile = self.upload_ui_bundle(ui_bundle)
+            timing_breakdown["UI bundle (upload)"] = time.time() - step_start
 
             # Build + package the Feature Platform plumbing nested stack so the
             # `feature-platform/main-stack-extensions/.aws-sam/packaged.yaml`

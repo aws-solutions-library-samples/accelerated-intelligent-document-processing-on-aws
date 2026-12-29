@@ -67,8 +67,15 @@ def validate_bundle(
     bundle_path: Path,
     feature_id: str,
     expected_version: str,
+    *,
+    notice_bytes: int = 0,
 ) -> BundleInfo:
-    """Static sanity-check of the UMD bundle. Returns size + sha256 if OK."""
+    """Static sanity-check of the UMD bundle. Returns size + sha256 if OK.
+
+    ``notice_bytes`` is the length of a leading licence comment the publisher added
+    (the third-party notice); the size gate measures the bundle without it, because
+    it is there to catch a library that should have been external.
+    """
     if not bundle_path.is_file():
         raise BundleValidationError(f"UI bundle not found at {bundle_path}")
     size = bundle_path.stat().st_size
@@ -115,7 +122,7 @@ def validate_bundle(
         )
 
     # 5. Size gate.
-    if size > _SUSPICIOUS_SIZE_BYTES:
+    if size - notice_bytes > _SUSPICIOUS_SIZE_BYTES:
         raise BundleValidationError(
             f"UI bundle {bundle_path} is suspiciously large ({size:,} bytes). "
             f"Check your externals config: React/ReactDOM/Cloudscape/aws-amplify "
