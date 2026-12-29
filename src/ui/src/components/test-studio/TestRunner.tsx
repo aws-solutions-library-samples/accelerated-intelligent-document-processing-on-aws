@@ -367,6 +367,9 @@ const TestRunner = ({
     }
   }, [versions, selectedVersionName, getVersionOptions]);
 
+  // The default context the effect below last wrote, and the `intl` it wrote it with.
+  const writtenContextDefault = React.useRef<{ text: string; intl: typeof intl } | null>(null);
+
   // Set default context when test set, version, or numberOfFiles changes
   React.useEffect(() => {
     if (selectedTestSetId && selectedVersionName) {
@@ -378,7 +381,13 @@ const TestRunner = ({
       const totalFiles = testSetData?.fileCount || 0;
       const filesToProcess = numberOfFiles.trim() ? parseInt(numberOfFiles.trim(), 10) : totalFiles;
       // Written in the language of the form, like a context the user types; saved with the run as is.
-      setContext(intl.formatMessage(messages.contextDefault, { testSetName, versionName: versionName ?? '', files: filesToProcess }));
+      const text = intl.formatMessage(messages.contextDefault, { testSetName, versionName: versionName ?? '', files: filesToProcess });
+      const written = writtenContextDefault.current;
+      writtenContextDefault.current = { text, intl };
+      // After a language switch, the default is written again only while the field still holds the last one, so a
+      // context the user typed stays.
+      const switchedFrom = written !== null && written.intl !== intl ? written.text : undefined;
+      setContext((current) => (switchedFrom === undefined || current === switchedFrom ? text : current));
     }
   }, [selectedTestSetId, selectedVersionName, testSets, numberOfFiles, intl]);
 

@@ -4,7 +4,7 @@
 /**
  * The Classification errors panel's notes under a row's predicted classes, in French (Canada): the table does not
  * wrap its cells, and « les 5 premières des 11 sections prédites » is wider than the Predicted class column, so the
- * notes wrap in it rather than being cut (review round 3, S1). The English notes, which fit, read as before.
+ * notes wrap in it rather than being cut. The English notes, which fit, read as before.
  */
 import { render, screen } from '@testing-library/react';
 import React from 'react';

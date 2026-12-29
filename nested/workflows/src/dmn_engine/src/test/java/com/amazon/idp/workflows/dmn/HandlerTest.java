@@ -198,6 +198,60 @@ class HandlerTest {
     assertTrue(codes.contains(code), codes.toString());
   }
 
+  /** A one-decision model whose decision "x" answers {@code value}. */
+  static String constantModel(String name, String namespace, int value) {
+    return "<definitions xmlns=\"https://www.omg.org/spec/DMN/20230324/MODEL/\" id=\""
+        + name
+        + "\" name=\""
+        + name
+        + "\" namespace=\""
+        + namespace
+        + "\"><decision id=\"x\" name=\"x\"><variable id=\"xv\" name=\"x\" typeRef=\"number\"/>"
+        + "<literalExpression id=\"xe\"><text>"
+        + value
+        + "</text></literalExpression></decision></definitions>";
+  }
+
+  /**
+   * The Python decision step sends a model's definitions namespace and name, so the engine must
+   * pick the model they identify together, whatever order the models arrive in.
+   */
+  @ParameterizedTest
+  @CsvSource({
+    // Same namespace, different names: the name decides.
+    "urn:test:shared, urn:test:shared, second, urn:test:shared, 2",
+    "urn:test:shared, urn:test:shared, first, urn:test:shared, 1",
+    // Same name in different namespaces: the namespace decides.
+    "urn:test:one, urn:test:two, same, urn:test:two, 2",
+    "urn:test:one, urn:test:two, same, urn:test:one, 1",
+  })
+  void aModelIsPickedByItsNamespaceAndDefinitionsName(
+      String firstNamespace,
+      String secondNamespace,
+      String modelName,
+      String namespace,
+      int expected)
+      throws IOException {
+    boolean sameName = modelName.equals("same");
+    String first = constantModel(sameName ? "same" : "first", firstNamespace, 1);
+    String second = constantModel(sameName ? "same" : "second", secondNamespace, 2);
+    JsonNode response =
+        invoke(
+            Map.of(
+                "action", "evaluate",
+                "models",
+                    List.of(
+                        Map.of("name", "key-a", "xml", first),
+                        Map.of("name", "key-b", "xml", second)),
+                "namespace", namespace,
+                "modelName", modelName,
+                "context", Map.of()));
+    assertTrue(response.path("ok").asBoolean(), response.toString());
+    assertEquals(modelName, response.path("model").path("name").asText());
+    assertEquals(namespace, response.path("model").path("namespace").asText());
+    assertDecimal(String.valueOf(expected), decision(response, "x").path("result"));
+  }
+
   @Test
   void anImportOfAnotherModelInTheSameRevisionIsAccepted() {
     String base =
