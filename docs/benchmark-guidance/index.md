@@ -66,8 +66,12 @@ for the release and models it names, and the costs are the on-demand prices in
    and changes one setting, so the setting accounts for the difference. Each value of the
    setting is its own configuration
    ([Configuration Profiles and Revisions](../test-studio.md#configuration-profiles-and-revisions)).
-3. **Repeated runs.** We [run the test set](../test-studio.md#running-tests) three times for
-   each value, on one stack and one release. Each table states its runs and documents.
+3. **Repeated runs.** We [run the test set](../test-studio.md#running-tests) more than once
+   for each value, on one stack and one release. Each benchmark sets how many times in its
+   `runs` entry in
+   [benchmarks/matrices/guidance_ablations.yaml](../../benchmarks/matrices/guidance_ablations.yaml),
+   so the count differs between benchmarks. Each table states the runs and documents its
+   figures rest on.
 4. **Scoring.** Test Studio scores each document against its ground truth with the
    open-source [Stickler](https://github.com/awslabs/stickler) library, field by field, with
    each field's comparison method. See

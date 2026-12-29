@@ -471,3 +471,29 @@ describe('ExtensionTerraformModal when the release publishes no module', () => {
     expect(screen.queryByText(/is not yet available for Terraform deployments/)).not.toBeInTheDocument();
   });
 });
+
+describe('ExtensionTerraformModal when the server returns no configuration', () => {
+  it('shows the error it raised itself in French (Canada)', async () => {
+    expect(FR['featurePage.terraform.noConfiguration']).toBeTruthy();
+    routeApi({ getExtensionTerraformConfiguration: () => ({ data: { getExtensionTerraformConfiguration: null } }) });
+    renderWithIntl(
+      <ExtensionTerraformModal
+        featureId="docs-by-status"
+        featureDisplayName="Docs By Status"
+        action="install"
+        onDismiss={vi.fn()}
+        onSucceeded={vi.fn()}
+      />,
+      { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: FR },
+    );
+
+    expect(await screen.findByText(FR['featurePage.terraform.noConfiguration'])).toBeInTheDocument();
+    expect(screen.queryByText('No Terraform configuration returned from the server')).not.toBeInTheDocument();
+  });
+
+  it('shows it in English under en', async () => {
+    routeApi({ getExtensionTerraformConfiguration: () => ({ data: { getExtensionTerraformConfiguration: null } }) });
+    renderModal();
+    expect(await screen.findByText('No Terraform configuration returned from the server')).toBeInTheDocument();
+  });
+});

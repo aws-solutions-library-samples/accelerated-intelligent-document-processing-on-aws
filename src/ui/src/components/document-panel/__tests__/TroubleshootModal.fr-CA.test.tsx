@@ -58,4 +58,19 @@ describe('Troubleshoot after a switch from en to fr-CA', () => {
     expect(await screen.findByText('Le traitement de la tâche a échoué')).toBeInTheDocument();
     expect(screen.queryByText('Job processing failed')).toBeNull();
   });
+
+  it('rewords the error it raised itself when the deployment has no Error Analyzer agent', async () => {
+    vi.useRealTimers();
+    graphql.mockReset().mockResolvedValue({ data: { listAvailableAgents: [{ agent_id: 'Analytics-Agent' }] } });
+    const view = renderWithIntl(<TroubleshootModal visible onDismiss={vi.fn()} documentItem={DOC} />, { enabledLocales: ['en', 'fr-CA'] });
+
+    expect(await screen.findByText('Error-Analyzer-Agent agent is not available. Available agents: Analytics-Agent')).toBeInTheDocument();
+    setFixtureCatalog('fr-CA', {
+      'documents.troubleshoot.agentUnavailable': 'L’agent Error-Analyzer-Agent n’est pas disponible. Agents disponibles : {agents}',
+    });
+    view.setLocale('fr-CA');
+    expect(
+      await screen.findByText('L’agent Error-Analyzer-Agent n’est pas disponible. Agents disponibles : Analytics-Agent'),
+    ).toBeInTheDocument();
+  });
 });

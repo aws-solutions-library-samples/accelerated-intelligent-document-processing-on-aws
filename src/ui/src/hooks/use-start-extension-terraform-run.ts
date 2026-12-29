@@ -7,7 +7,7 @@ import { ConsoleLogger } from 'aws-amplify/utils';
 
 import { START_EXTENSION_TERRAFORM_RUN } from '../graphql/feature-platform';
 import type { ExtensionTerraformAction, ExtensionTerraformRun } from '../types/feature-platform';
-import { extractGraphQLErrorMessage } from './utils/graphql-error';
+import { extractGraphQLErrorMessage, raisedErrorMessages, UiError } from './utils/graphql-error';
 
 const logger = new ConsoleLogger('useStartExtensionTerraformRun');
 
@@ -67,7 +67,7 @@ export default function useStartExtensionTerraformRun(): UseStartExtensionTerraf
       })) as { data?: { startExtensionTerraformRun?: ExtensionTerraformRun | null } };
       const run = resp.data?.startExtensionTerraformRun;
       if (!run) {
-        throw new Error('No run returned from the server');
+        throw new UiError(raisedErrorMessages.noRun);
       }
       return run;
     } catch (e) {
@@ -76,7 +76,8 @@ export default function useStartExtensionTerraformRun(): UseStartExtensionTerraf
         throw new ExtensionTerraformRunConflictError(extractGraphQLErrorMessage(e));
       }
       logger.error(`startExtensionTerraformRun failed for ${featureId} (${action}):`, e);
-      const err = new Error(extractGraphQLErrorMessage(e));
+      // An error raised here is kept as it is, so the screen words it in the UI's language.
+      const err = e instanceof UiError ? e : new Error(extractGraphQLErrorMessage(e));
       setError(err);
       throw err;
     } finally {

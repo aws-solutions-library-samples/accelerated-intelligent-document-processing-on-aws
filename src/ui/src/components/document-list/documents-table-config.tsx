@@ -24,6 +24,7 @@ import { useFormatters } from '../../i18n/format';
 import { hitlStatusLabel, renderHitlStatus } from '../common/hitl-status-renderer';
 import { isInReviewQueue, isQueueManaged } from '../common/review-status';
 import { renderObjectStatus, statusLabel } from '../common/object-status-renderer';
+import { evaluationStatusLabel } from '../common/evaluation-status-label';
 import { MALWARE_REFUSED_STATUSES, MALWARE_SCANNING_STATUS } from '../common/malware-scan';
 import CircuitBreakerBadge from './CircuitBreakerBadge';
 import AddToTestSetButton from './AddToTestSetButton';
@@ -508,6 +509,9 @@ export const listTitleMessages = defineMessages<{ title: NoMessageValues; titleT
   },
 });
 
+/** The stored evaluation status as shown: its label with `intl`, the stored value (the English) without. */
+const shownEvaluationStatus = (status: string, intl?: IntlShape): string => (intl ? evaluationStatusLabel(status, intl) : status);
+
 /** The text in the UI's language; without `intl`, the English source text. */
 const labelOf = (message: TypedMessageDescriptor<NoMessageValues>, intl?: IntlShape): string =>
   intl ? intl.formatMessage(message) : String(message.defaultMessage);
@@ -613,6 +617,17 @@ const DateTimeCell = ({ value }: { value: string }): React.JSX.Element => {
   return <>{Number.isNaN(date.getTime()) ? value : formatDateTime(date)}</>;
 };
 
+/*
+ * Column widths and their headers. A header is Noto Sans Bold at the default 14 px font, and a sortable
+ * header cell takes 56 px beside its text: 20 px before it (the cell's and its content's padding) and 36 px
+ * after it (the sort icon's 28 px and the cell's 8 px). Measured on the screen review's fr-CA screenshot of
+ * this table, where a 150 px column showed « Alertes de c… » (93.5 px) and cut « Alertes de co… » (102.1 px).
+ * So a column must be at least its header's width + 56 px; the widths below give the longer header, French
+ * (Canada) or English, 4 px more. Each French width, in px: « Profil de config. » 109.5, « Alertes de
+ * confiance » 142.2, « Champs obligatoires manquants » 227.3, « Problèmes de traitement » 174.9, « Statut de
+ * la révision » 139.8, « Responsable de la révision » 184.2, « Révision terminée par » 154.0. The other
+ * headers fit at their width in both languages.
+ */
 /**
  * `canWorkReviewQueues` links a queued document's In Review status to its queue item,
  * the same destination as the document page's Review button. `linkConfiguration` links
@@ -664,7 +679,8 @@ export const COLUMN_DEFINITIONS_MAIN = (
         linkConfiguration,
       ),
     sortingField: 'configVersion',
-    width: 150,
+    // 170 rather than 150: 110 + 56 + 4 (see the widths above); 150 showed « Profil de co… ».
+    width: 170,
   },
   {
     id: 'initialEventTime',
@@ -690,8 +706,14 @@ export const COLUMN_DEFINITIONS_MAIN = (
   {
     id: 'evaluationStatus',
     header: labelOf(columnMessages.evaluationStatus, intl),
-    cell: (item) => item.evaluationStatus || labelOf(messages.notApplicable, intl),
+    cell: (item) => (item.evaluationStatus ? shownEvaluationStatus(item.evaluationStatus, intl) : labelOf(messages.notApplicable, intl)),
     sortingField: 'evaluationStatus',
+    // Sorted by the label shown; a document with no status sorts first, as it did by the stored value.
+    sortingComparator: compareByShownText(
+      (item: MappedDocument) => (item.evaluationStatus ? shownEvaluationStatus(item.evaluationStatus, intl) : ''),
+      intl?.locale ?? 'en',
+      (item: MappedDocument) => item.evaluationStatus ?? '',
+    ),
     width: 150,
   },
   {
@@ -699,7 +721,8 @@ export const COLUMN_DEFINITIONS_MAIN = (
     header: labelOf(columnMessages.confidenceAlertCount, intl),
     cell: (item) => item.confidenceAlertCount || 0,
     sortingField: 'confidenceAlertCount',
-    width: 150,
+    // 203 rather than 150: 143 + 56 + 4; 150 showed « Alertes de c… ».
+    width: 203,
   },
   {
     id: 'missingRequiredFieldCount',
@@ -709,7 +732,8 @@ export const COLUMN_DEFINITIONS_MAIN = (
     // dash, not a 0 the row cannot substantiate.
     cell: (item) => (item.missingRequiredFieldCount == null ? '-' : item.missingRequiredFieldCount),
     sortingField: 'missingRequiredFieldCount',
-    width: 180,
+    // 288 rather than 180: 228 + 56 + 4.
+    width: 288,
   },
   {
     id: 'processingIssueCount',
@@ -722,7 +746,8 @@ export const COLUMN_DEFINITIONS_MAIN = (
       return count === 0 ? <StatusIndicator type="success">0</StatusIndicator> : <StatusIndicator type="warning">{count}</StatusIndicator>;
     },
     sortingField: 'processingIssueCount',
-    width: 150,
+    // 235 rather than 150: 175 + 56 + 4.
+    width: 235,
   },
   {
     id: 'hitlStatus',
@@ -734,21 +759,24 @@ export const COLUMN_DEFINITIONS_MAIN = (
       intl?.locale ?? 'en',
       (item) => item.hitlStatus ?? '',
     ),
-    width: 150,
+    // 200 rather than 150: 140 + 56 + 4.
+    width: 200,
   },
   {
     id: 'hitlReviewOwner',
     header: labelOf(columnMessages.hitlReviewOwner, intl),
     cell: (item) => item.hitlReviewOwnerEmail || item.hitlReviewOwner || '-',
     sortingField: 'hitlReviewOwner',
-    width: 180,
+    // 245 rather than 180: 185 + 56 + 4.
+    width: 245,
   },
   {
     id: 'hitlReviewedBy',
     header: labelOf(columnMessages.hitlReviewedBy, intl),
     cell: (item) => item.hitlReviewedByEmail || item.hitlReviewedBy || '-',
     sortingField: 'hitlReviewedBy',
-    width: 180,
+    // 215 rather than 180: 155 + 56 + 4.
+    width: 215,
   },
 ];
 

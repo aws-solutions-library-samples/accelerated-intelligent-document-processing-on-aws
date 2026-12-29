@@ -332,6 +332,7 @@ const CUSTOM_MODELS_HREF = `#${CUSTOM_MODELS_PATH}`;
 // no href of its own and its text follows the UI's language, so the code below finds a
 // section by the link that leads it (see isSectionLedBy).
 const CONFIGURATION_HREF = `#${CONFIGURATION_PATH}`;
+const TAB_QUERY = '?tab=';
 const TEST_SETS_HREF = `#${TEST_STUDIO_PATH}?tab=sets`;
 const BLOG_URL = 'https://www.amazon.com/genai-idp-accelerator';
 
@@ -636,6 +637,12 @@ interface NavigationProps {
 const resolveActiveHref = (override: string | null | undefined, computed: string): string | undefined =>
   override === undefined ? computed : (override ?? undefined);
 
+/** Pieces of the CloudFormation console link: technical, never shown. */
+const CFN_REGION_QUERY = '?region=';
+const CFN_UPDATE_HASH = '#/stacks/update/template';
+const CFN_STACK_QUERY = '?stackId=';
+const CFN_TEMPLATE_QUERY = '&templateURL=';
+
 /**
  * Build the AWS CloudFormation "Update stack" deep-link for the current
  * deployment. The console pre-selects the stack and template URL so the
@@ -650,8 +657,8 @@ const buildCfnUpdateStackUrl = (region: string | undefined, stackName: string | 
   const encodedStack = encodeURIComponent(stackName);
   return (
     `https://${region}.console.aws.amazon.com/cloudformation/home` +
-    `?region=${region}#/stacks/update/template` +
-    `?stackId=${encodedStack}&templateURL=${encodedTemplate}`
+    `${CFN_REGION_QUERY}${region}${CFN_UPDATE_HASH}` +
+    `${CFN_STACK_QUERY}${encodedStack}${CFN_TEMPLATE_QUERY}${encodedTemplate}`
   );
 };
 
@@ -978,7 +985,7 @@ const FullNavigation = ({
   } else if (path.includes(TEST_STUDIO_PATH)) {
     const urlParams = new URLSearchParams(location.search);
     const tab = urlParams.get('tab');
-    activeHref = tab ? `#${TEST_STUDIO_PATH}?tab=${tab}` : `#${TEST_STUDIO_PATH}?tab=sets`;
+    activeHref = tab ? `#${TEST_STUDIO_PATH}${TAB_QUERY}${tab}` : TEST_SETS_HREF;
   } else if (path.includes(UPLOAD_DOCUMENT_PATH)) {
     activeHref = `#${UPLOAD_DOCUMENT_PATH}`;
   } else if (path.includes(DISCOVERY_PATH)) {

@@ -773,7 +773,7 @@ export const useProductionItemEditModel = (
           return true;
         },
         save: async (next) => {
-          const message = await saveDocumentGroupingOrThrow(objectKey, next, (err) =>
+          const message = await saveDocumentGroupingOrThrow(objectKey, next, intl, (err) =>
             describeApiError(err, messages.saveGroupingAction, intl),
           );
           await Promise.all([reload(), adapter.refreshDocument()]);
