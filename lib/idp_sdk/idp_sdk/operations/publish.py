@@ -226,20 +226,26 @@ def _release_location(
     return (match["bucket"], match["prefix"]) if match else None
 
 
-def _backfill_notice(report, dry_run: bool, s3, bucket: str, log) -> str:
+def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> str:
     """The third-party notice for a backfilled release, from the notice generator.
 
-    The notice is written by ``idp_sdk._core.third_party_notice`` when this checkout
-    has it, through ``backfill_notice(report, dry_run=, s3=, bucket=, log=)``, which
-    returns a sentence saying what it did.
+    ``idp_sdk._core.third_party.backfill_notice`` writes the release's notice and
+    inventory beside each bundle (only new keys, ``public-read``) and returns a
+    sentence saying what it did, or would do in a dry run.
     """
     try:
-        from idp_sdk._core import third_party_notice  # type: ignore[attr-defined]
+        from idp_sdk._core.third_party import backfill_notice  # type: ignore[import-not-found]
     except ImportError:
         return "not generated: this checkout has no third-party notice generator"
-    return third_party_notice.backfill_notice(
-        report, dry_run=dry_run, s3=s3, bucket=bucket, log=log
-    )
+    try:
+        return backfill_notice(
+            report, dry_run=dry_run, s3=s3, bucket=bucket, log=log or (lambda _m: None),
+            repo_root=str(repo_root),
+        )  # fmt: skip
+    except Exception as error:  # noqa: BLE001 - the generator's BackfillError
+        raise IDPStackError(
+            f"Backfilling the third-party notice failed: {error}"
+        ) from None
 
 
 def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
@@ -1025,8 +1031,10 @@ class PublishOperation:
         ``dry_run``, uploads only keys that do not exist yet under
         ``<prefix>/<version>/source/`` and each open-source extension's
         ``<artifactPrefix>/<version>/source/``, with the release's ``public-read``
-        ACL. It refuses to replace a key with other bytes and writes nothing outside
-        ``source/`` (and the notice's own keys). See ``idp_sdk/_core/source_bundle/backfill.py``.
+        ACL, then the third-party notice and inventory beside each bundle
+        (``idp_sdk._core.third_party``, when this checkout has it). It refuses to
+        replace a key with other bytes and writes nothing outside ``source/`` and the
+        notice's own two keys. See ``idp_sdk/_core/source_bundle/backfill.py``.
 
         Args:
             version: The published release, for example ``"0.7.0"``.
@@ -1075,7 +1083,7 @@ class PublishOperation:
             if "has no tag" in message or "lists no" in message:
                 raise IDPConfigurationError(message) from None
             raise IDPStackError(f"Backfill failed: {message}") from None
-        notice = _backfill_notice(report, dry_run, signed, bucket, log)
+        notice = _backfill_notice(report, dry_run, signed, bucket, log, root)
         return BackfillResult(
             version=version, bucket=bucket, dry_run=dry_run, failures=report.failures,
             notice=notice, summary=report.summary(),
