@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -36,6 +37,8 @@ from . import java, layers, licences, rpmdb
 
 #: The vendors whose signed rpm packages the notice may refer to their distribution.
 RPM_DISTRIBUTION_VENDORS = ("Amazon Linux",)
+#: The distributions (``os-release`` ``PRETTY_NAME``) whose packages are referred.
+REFERRED_DISTRIBUTIONS = ("Amazon Linux",)
 #: apt sources that make an image's Debian packages vendor-signed: only these hosts,
 #: each with the Debian archive keyring.
 DEBIAN_ARCHIVE_HOSTS = ("deb.debian.org", "security.debian.org")
@@ -78,6 +81,9 @@ class Component:
     notes: list[str] = field(default_factory=list)
     homepage: str = ""
     distribution: str = ""
+    #: The source package a distribution package was built from, and its version.
+    source_name: str = ""
+    source_version: str = ""
 
     @property
     def key(self) -> tuple[str, str, str, str]:
@@ -99,6 +105,20 @@ class DistributionCheck:
     signers: list[str] = field(default_factory=list)
     files_checked: int = 0
 
+    @property
+    def referable(self) -> bool:
+        """Whether the notice refers these packages to their distribution's source.
+
+        Only signed, unmodified Amazon Linux rpm packages are; a Debian image that
+        passes the same checks still has its packages listed in full, with their
+        source in the release's source bundle.
+        """
+        return (
+            self.passed
+            and self.manager == "rpm"
+            and self.distribution.startswith(REFERRED_DISTRIBUTIONS)
+        )
+
 
 @dataclass
 class ImageInventory:
@@ -108,6 +128,8 @@ class ImageInventory:
     images: list[str]
     #: Things the scan could not read, each listed in the notice.
     unread: list[str]
+    #: The project's own Python distributions found in the images (not listed).
+    first_party: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -496,6 +518,7 @@ def inventory(
     for layer in scans.values():
         collector.texts.update(layer["texts"])
     checks: dict[str, DistributionCheck] = {}
+    first_party_found: set[str] = set()
     jar_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
     for image, digests in sorted(image_layers.items()):
@@ -506,6 +529,12 @@ def inventory(
         unread_db: list[str] = []
         dists: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         dist_records: dict[str, list[str]] = {}
+        vendored: list[str] = []
+        elf_files: dict[str, dict[str, Any]] = {}
+        data_files: dict[str, int] = {}
+        dpkg_owned: set[str] = set()
+        dist_owned: set[str] = set()
+        known_paths: set[str] = set()
         for digest in digests:
             layer = scans[digest]
             view.apply(layer)
@@ -568,31 +597,22 @@ def inventory(
                 _add_executable(
                     collector, image, path, executable, archives, executables
                 )
-            for lib in layer["vendored_libs"]:
-                match = layers._VENDORED_LIB.search(lib)
-                if not match:
-                    continue
-                owner = match.group("dir")[: -len(".libs")]
-                collector.add(
-                    image,
-                    Component(
-                        "native-library",
-                        f"{_AUDITWHEEL_HASH.sub('', match.group('lib'))} (in the {owner} wheel)",
-                        "",
-                        "",
-                        evidence=f"/{lib}",
-                        notes=[
-                            f"bundled inside the {owner} wheel with no licence metadata of its "
-                            "own; the licence texts listed are the wheel's"
-                        ],
-                    ),
-                )
+            vendored.extend(layer["vendored_libs"])
+            for path, info in layer["elf_files"].items():
+                elf_files[path] = info
+            data_files.update(layer["data_files"])
+            dpkg_owned.update(layer["dpkg_files"])
+            for files in layer["dist_files"].values():
+                dist_owned.update(files)
+            known_paths.update(layer["executables"])
+            known_paths.update(layer["provider_archives"])
 
         attached: set[str] = set()
         wheel_texts: dict[str, set[str]] = {}
         for path, (dist, layer) in sorted(dists.items()):
             name = dist.get("name") or path.rsplit("/", 1)[-1]
-            if _canonical(name) in first_party:
+            if is_first_party(name, first_party):
+                first_party_found.add(name)
                 continue
             files = {
                 p: view.licence_files.get(p) or layer["licence_files"][p]
@@ -604,6 +624,7 @@ def inventory(
                     files[listed] = view.licence_files[listed]
             attached.update(files)
             wheel_texts.setdefault(_canonical(name), set()).update(files.values())
+            _add_wheel_licence_directories(collector, image, name, path, files)
             collector.add(
                 image,
                 Component(
@@ -616,15 +637,7 @@ def inventory(
                 ),
                 set(files.values()),
             )
-        # A library a wheel bundles is described by that wheel's own licence files
-        # (opencv-python's LICENSE-3RD-PARTY.txt, Pillow's LICENSE), so it carries them.
-        for component in collector.components.values():
-            if component.kind == "native-library" and image in component.images:
-                owner = re.search(r"\(in the (?P<owner>.+) wheel\)$", component.name)
-                if owner:
-                    component.texts.update(
-                        wheel_texts.get(_canonical(owner.group("owner")), set())
-                    )
+        _add_vendored_libraries(collector, image, vendored, wheel_texts)
         _add_runtimes(collector, image, view, attached)
         _add_licence_directories(collector, image, view, attached)
 
@@ -666,12 +679,14 @@ def inventory(
                     f"{epoch}{package.get('version', '')}-{package.get('release', '')}",
                     package.get("license", ""),
                     evidence=f"rpm database; source rpm {package.get('sourcerpm', '')}; vendor {package.get('vendor', '')}",
+                    source_name=_srpm(package.get("sourcerpm", ""))[0],
+                    source_version=_srpm(package.get("sourcerpm", ""))[1],
                     homepage=package.get("url", ""),
                     distribution=check.distribution if check else "",
                 ),
                 texts,
             )
-            if check and check.passed:
+            if check and check.referable:
                 component.referred_images.add(image)
         for package in deb_packages:
             name = package["name"].split(":", 1)[0]
@@ -697,7 +712,15 @@ def inventory(
                                 texts.add(common)
                 else:
                     declared_from = "text"
-                    declared = _named_from_text([text])
+                    declared = (
+                        _named_from_text([text])
+                        or common_licence_references(text)
+                        or licences.identify_all(text)
+                    )
+                    for referenced in common_licence_references(text).split(" AND "):
+                        common = _common_licence(view, referenced)
+                        if common:
+                            texts.add(common)
             component = collector.add(
                 image,
                 Component(
@@ -716,11 +739,29 @@ def inventory(
                     ),
                     homepage=package.get("homepage", ""),
                     distribution=check.distribution if check else "",
+                    source_name=_deb_source(package)[0],
+                    source_version=_deb_source(package)[1],
                 ),
                 texts,
             )
-            if check and check.passed:
+            if check and check.referable:
                 component.referred_images.add(image)
+        rpm_owned = {
+            path
+            for package in rpm_packages
+            for path, *_rest in package.get("files", [])
+        }
+        owned = {
+            merged_usr(path)
+            for path in rpm_owned
+            | dpkg_owned
+            | dist_owned
+            | known_paths
+            | set(vendored)
+        }
+        runtime_roots = _runtime_roots(view)
+        _add_unowned_binaries(collector, image, elf_files, owned, runtime_roots)
+        _add_data_files(collector, image, data_files, owned, runtime_roots, view)
         _add_loose_licence_files(collector, image, view, attached)
 
     for digest, layer in sorted(scans.items()):
@@ -739,6 +780,7 @@ def inventory(
         checks=checks,
         images=sorted(image_layers),
         unread=sorted(set(unread)),
+        first_party=sorted(first_party_found),
     )
     finalise_declared(result)
     return result
@@ -940,3 +982,347 @@ def finalise_declared(inventory_: ImageInventory) -> None:
             component.declared = _named_from_text(
                 inventory_.texts.get(d, "") for d in component.texts
             )
+
+
+#: A package name the project itself publishes from its checkout (``idp_common``,
+#: ``idp-sdk``, an extension's ``idp_mp_entitlement``).
+_FIRST_PARTY_NAME = re.compile(r"^idp[-_]")
+
+
+def is_first_party(name: str, first_party: set[str]) -> bool:
+    """Whether a Python distribution is the project's own code, not third-party."""
+    canonical = _canonical(name)
+    return canonical in first_party or bool(_FIRST_PARTY_NAME.match(canonical))
+
+
+def merged_usr(path: str) -> str:
+    """A path with ``/bin``, ``/sbin`` and ``/lib*`` written under ``/usr``.
+
+    On a merged-/usr system (Debian 12, Amazon Linux 2023) those are links into
+    ``/usr``, and a package manager may record either spelling of the same file.
+    """
+    return re.sub(r"^(bin|sbin|lib|lib64|libx32)/", r"usr/\1/", path)
+
+
+def common_licence_references(text: str) -> str:
+    """The licences a Debian copyright file names by ``/usr/share/common-licenses/``."""
+    names = sorted(
+        set(
+            re.findall(
+                r"/usr/share/common-licenses/([A-Za-z0-9.+_-]+[A-Za-z0-9+])", text
+            )
+        )
+    )
+    return " AND ".join(names)
+
+
+def _srpm(source_rpm: str) -> tuple[str, str]:
+    match = re.fullmatch(r"(.+)-([^-]+-[^-]+)\.src\.rpm", source_rpm or "")
+    return (match.group(1), match.group(2)) if match else ("", "")
+
+
+def _deb_source(package: dict[str, str]) -> tuple[str, str]:
+    """A Debian binary package's source package and its version (``Source: x (v)``)."""
+    source = (package.get("source") or "").strip()
+    match = re.fullmatch(r"(\S+)(?:\s+\((\S+)\))?", source)
+    if not source or not match:
+        return package["name"].split(":", 1)[0], package.get("version", "")
+    return match.group(1), match.group(2) or package.get("version", "")
+
+
+def _library_stem(file_name: str) -> str:
+    """``libbrotlicommon-3ecfe81c.so.1.1.0`` -> ``brotlicommon``."""
+    stem = _AUDITWHEEL_HASH.sub("", file_name)
+    stem = re.sub(r"\.so(?:\.[0-9.]+)?$", "", stem)
+    stem = re.sub(r"[-_.]?[0-9][0-9.]*$", "", stem)
+    return re.sub(r"^lib", "", stem).lower()
+
+
+_SECTION_BREAK = re.compile(r"\n-{4,}\n")
+
+
+def library_sections(text: str) -> list[tuple[set[str], str]]:
+    """A wheel licence file split into sections, each with the words that head it.
+
+    Wheels that vendor libraries list each one's licence in a section of their own,
+    after a line of dashes: Pillow heads each with the library's name (``AOM``), and
+    opencv-python with a sentence naming it (``libvpx is redistributed within ...``).
+    """
+    sections = []
+    for section in _SECTION_BREAK.split(text):
+        lines = [line.strip() for line in section.strip().splitlines() if line.strip()][
+            :3
+        ]
+        words = {
+            re.sub(r"^lib", "", word.lower())
+            for word in re.findall(r"[A-Za-z][A-Za-z0-9+_-]{2,}", " ".join(lines))
+        }
+        if words:
+            sections.append((words, section))
+    return sections
+
+
+def _section_for(stem: str, sections: list[tuple[set[str], str]]) -> str:
+    for words, section in sections:
+        for word in words:
+            if len(word) < 3:
+                continue
+            if stem == word or (len(word) >= 4 and stem.startswith(word)):
+                return section
+    for words, section in sections:
+        for word in words:
+            common = len(os.path.commonprefix([stem, word]))
+            if common >= 5 and common >= 0.7 * min(len(stem), len(word)):
+                return section
+    return ""
+
+
+def _add_vendored_libraries(
+    collector: "_Collector",
+    image: str,
+    vendored: list[str],
+    wheel_texts: dict[str, set[str]],
+) -> None:
+    """Each library a wheel bundles in ``<package>.libs/``, with its licence where the
+    wheel's own licence file has a section for it."""
+    for lib in sorted(set(vendored)):
+        match = layers._VENDORED_LIB.search(lib)
+        if not match:
+            continue
+        owner = match.group("dir")[: -len(".libs")]
+        texts = wheel_texts.get(_canonical(owner), set())
+        stem = _library_stem(match.group("lib"))
+        declared, notes = "", []
+        for digest in sorted(texts):
+            section = _section_for(
+                stem, library_sections(collector.texts.get(digest, ""))
+            )
+            if section:
+                declared = licences.identify_all(section) or ""
+                heading = " ".join(section.strip().splitlines()[0].split())[:60]
+                notes.append(
+                    f"bundled inside the {owner} wheel; its licence is the section "
+                    f"headed {heading!r} of that wheel's licence file"
+                    + (
+                        ""
+                        if declared
+                        else ", which names no licence this generator recognises"
+                    )
+                )
+                break
+        if not notes:
+            notes.append(
+                f"bundled inside the {owner} wheel, whose licence files have no section "
+                "naming it; the licence texts listed are the wheel's"
+            )
+        collector.add(
+            image,
+            Component(
+                "native-library",
+                f"{_AUDITWHEEL_HASH.sub('', match.group('lib'))} (in the {owner} wheel)",
+                "",
+                declared,
+                declared_from="text",
+                evidence=f"/{lib}",
+                notes=notes,
+            ),
+            texts,
+        )
+
+
+def _add_wheel_licence_directories(
+    collector: "_Collector", image: str, dist: str, dist_dir: str, files: dict[str, str]
+) -> None:
+    """A component for each file in a subdirectory of a wheel's licence directory.
+
+    pypdfium2 ships the licences of what its ``libpdfium.so`` is built from (FreeType,
+    zlib, libjpeg-turbo and others) as ``licenses/BUILD_LICENSES/<component>.txt``;
+    each such file is a component of its own, bundled in the wheel.
+    """
+    prefix = re.compile(
+        re.escape(dist_dir) + r"/(?:licenses|LICENSES|licences)/[^/]+/(?P<file>[^/]+)$"
+    )
+    for path, digest in sorted(files.items()):
+        match = prefix.match(path)
+        if not match:
+            continue
+        stem = re.sub(r"\.(?:txt|md|rst)$", "", match.group("file"), flags=re.I)
+        collector.add(
+            image,
+            Component(
+                "native-library",
+                f"{stem} (in the {dist} wheel)",
+                "",
+                licences.identify_all(collector.texts.get(digest, "")),
+                declared_from="text",
+                evidence=f"/{path}",
+                notes=[
+                    f"built into the {dist} wheel's binaries; listed by its licence file"
+                ],
+            ),
+            {digest},
+        )
+
+
+def _runtime_roots(view: ImageView) -> tuple[str, ...]:
+    """Paths that belong to a language runtime the notice lists as one component."""
+    roots = []
+    for path in view.identifying:
+        match = re.match(
+            r"^(?P<prefix>(?:.*/)?)include/(?P<py>python3\.\d+)/patchlevel\.h$", path
+        )
+        if match:
+            prefix, version = match.group("prefix"), match.group("py")
+            roots += [
+                f"{prefix}lib/{version}/",
+                f"{prefix}lib/lib{version}",
+                f"{prefix}lib/libpython3",
+                f"{prefix}bin/python3",
+                f"{prefix}include/{version}/",
+            ]
+        if path == "var/lang/release":
+            roots.append("var/lang/")
+    return tuple(roots)
+
+
+def _add_unowned_binaries(
+    collector: "_Collector",
+    image: str,
+    elf_files: dict[str, dict[str, Any]],
+    owned: set[str],
+    runtime_roots: tuple[str, ...],
+) -> None:
+    """Every library or executable no package, wheel, runtime or archive accounts for.
+
+    A Go program is named with the Go modules its build information lists. Its
+    modules under the program's own module host are the program's own code and
+    are counted with it rather than named, because that host can be one a reader
+    cannot reach; every other module is a component of its own.
+    """
+    for path, info in sorted(elf_files.items()):
+        if merged_usr(path) in owned or (
+            runtime_roots and path.startswith(runtime_roots)
+        ):
+            continue
+        go = info.get("go")
+        if go:
+            own_host = (go.get("path") or (go.get("main") or [""])[0]).split("/", 1)[0]
+            own = [
+                d for d in go["deps"] if own_host and d[0].split("/", 1)[0] == own_host
+            ]
+            notes = [
+                f"a Go program (built with {go.get('go') or 'an unknown Go version'}); its "
+                "build information lists the modules below"
+                + (
+                    f", and {len(own)} more of the program's own modules, under its own "
+                    "module host, which are not named"
+                    if own
+                    else ""
+                )
+            ]
+            if go.get("unsupported"):
+                notes = [
+                    "a Go program whose build information is in a format this generator does not read"
+                ]
+            collector.add(
+                image,
+                Component(
+                    "binary",
+                    f"Go program /{path}",
+                    "",
+                    "",
+                    evidence=f"/{path}",
+                    notes=notes,
+                ),
+            )
+            for module, version in go["deps"]:
+                if [module, version] in own:
+                    continue
+                collector.add(
+                    image,
+                    Component(
+                        "go-module",
+                        module,
+                        version,
+                        "",
+                        evidence=f"linked into /{path} (Go build information)",
+                        notes=[
+                            "a Go binary carries no licence text for the modules it links"
+                        ],
+                    ),
+                )
+            continue
+        collector.add(
+            image,
+            Component(
+                "binary",
+                f"unattributed binary /{path}",
+                "",
+                "",
+                evidence=f"/{path}: an ELF file no package, wheel, runtime or release archive accounts for",
+                notes=["not identified"],
+            ),
+        )
+
+
+def _add_data_files(
+    collector: "_Collector",
+    image: str,
+    data_files: dict[str, int],
+    owned: set[str],
+    runtime_roots: tuple[str, ...],
+    view: ImageView,
+) -> None:
+    """Documents, images, fonts, datasets and model files no package accounts for.
+
+    Grouped by directory. A licence file in the same directory, or in one of its two
+    parents, states their terms; a group with none is listed with no licence, which
+    makes it a blocker.
+    """
+    groups: dict[str, list[str]] = {}
+    for path in sorted(data_files):
+        if merged_usr(path) in owned or (
+            runtime_roots and path.startswith(runtime_roots)
+        ):
+            continue
+        if "/node_modules/" in f"/{path}" or path.startswith(
+            ("usr/share/", "licenses/")
+        ):
+            continue
+        groups.setdefault(path.rsplit("/", 1)[0] if "/" in path else "", []).append(
+            path
+        )
+    for directory, paths in sorted(groups.items()):
+        texts = {}
+        candidates = [directory]
+        parent = directory
+        for _level in range(2):
+            if "/" not in parent:
+                break
+            parent = parent.rsplit("/", 1)[0]
+            candidates.append(parent)
+        for candidate in candidates:
+            texts = {
+                p: d
+                for p, d in view.licence_files.items()
+                if p.rsplit("/", 1)[0] == candidate
+            }
+            if texts:
+                break
+        shown = ", ".join(p.rsplit("/", 1)[-1] for p in paths[:5])
+        collector.add(
+            image,
+            Component(
+                "data",
+                f"data files in /{directory}",
+                "",
+                "",
+                declared_from="text",
+                evidence=f"{len(paths)} files ({sum(data_files[p] for p in paths)} bytes): {shown}"
+                + (", ..." if len(paths) > 5 else ""),
+                notes=[]
+                if texts
+                else ["no licence or terms are stated for these files in the image"],
+            ),
+            set(texts.values()),
+        )

@@ -296,7 +296,25 @@ class FeaturePublisher:
         checkout = (
             self._precheck_terraform(manifest, image_request) if terraform else None
         )
-        bundle_info = self.build(manifest)
+        # The UI build records the bundle's module graph here when its bundler
+        # configuration includes the accelerator's module-graph plugin
+        # (src/ui/scripts/vite-plugin-module-graph.mjs); the notice is made from it.
+        import os
+
+        module_graph = (
+            self.project_dir / ".aws-sam" / "third-party" / "ui-module-graph.json"
+        )
+        module_graph.parent.mkdir(parents=True, exist_ok=True)
+        module_graph.unlink(missing_ok=True)
+        previous = os.environ.get("IDP_UI_MODULE_GRAPH")
+        os.environ["IDP_UI_MODULE_GRAPH"] = str(module_graph)
+        try:
+            bundle_info = self.build(manifest)
+        finally:
+            if previous is None:
+                os.environ.pop("IDP_UI_MODULE_GRAPH", None)
+            else:
+                os.environ["IDP_UI_MODULE_GRAPH"] = previous
 
         s3 = self._s3_client(region)
         # This account's default artifacts bucket is used only if this account
@@ -373,14 +391,25 @@ class FeaturePublisher:
         )
 
         # 0c. The third-party notice, before anything else is uploaded, so a strict
-        #     publish whose notice has a blocker uploads nothing more.
+        #     publish whose notice has a blocker uploads nothing more (the code zips
+        #     sam package uploaded are already there).
         notice = (
             self._third_party_notice(
-                manifest, images, bundle_info, s3, feature_bucket, version_prefix
+                manifest,
+                images,
+                bundle_info,
+                s3,
+                feature_bucket,
+                version_prefix,
+                module_graph if module_graph.is_file() else None,
             )
             if notice_on
             else None
         )
+        if notice is not None:
+            # The notice also goes inside ui-bundle.js, as a leading licence comment,
+            # in a copy: the built file is left as the UI build wrote it.
+            bundle_info = self._bundle_with_notice(manifest, bundle_info, notice)
 
         # 1. Upload per-version artifacts (template version-free at the base;
         #    ui-bundle/config-preset/manifest under <base>/<version>/), with the
@@ -500,6 +529,21 @@ class FeaturePublisher:
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
+    def _bundle_with_notice(
+        self, manifest: FeatureManifest, bundle_info: BundleInfo, notice: Any
+    ) -> BundleInfo:
+        """A copy of ``ui-bundle.js`` that opens with the notice as a ``/*! */`` comment.
+
+        A ``*/`` inside the notice would end the comment, so each is written as
+        ``* /``. The copy is validated as the original was, and is what is uploaded.
+        """
+        text = notice.text().replace("*/", "* /")
+        original = bundle_info.path.read_text(encoding="utf-8")
+        target = self.project_dir / ".aws-sam" / "third-party" / "ui-bundle.js"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"/*!\n{text}*/\n{original}", encoding="utf-8")
+        return validate_bundle(target, manifest.featureId, manifest.version)
+
     def _third_party_notice(
         self,
         manifest: FeatureManifest,
@@ -508,6 +552,7 @@ class FeaturePublisher:
         s3: Any,
         bucket: str,
         version_prefix: str,
+        module_graph: Optional[Path] = None,
     ) -> Any:
         """The extension's notice, from its images and its UI project's lockfile.
 
@@ -540,6 +585,9 @@ class FeaturePublisher:
                 bucket=bucket,
                 version_prefix=version_prefix,
                 log=lambda line: self.console.log(escape(line)),
+                ui_graph=str(module_graph) if module_graph else None,
+                project_dir=str(self.project_dir),
+                first_party_licence=manifest.license,
             )
         except Exception as exc:  # noqa: BLE001 - IDPValidationError
             raise RuntimeError(str(exc)) from None

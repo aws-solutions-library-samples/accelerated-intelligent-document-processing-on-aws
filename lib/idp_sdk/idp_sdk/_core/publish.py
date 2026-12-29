@@ -1216,7 +1216,9 @@ STDERR:
 
         Every blocker (a component whose licence, licence text or source is
         missing) is printed; with ``IDP_THIRD_PARTY_NOTICE_STRICT=1`` a blocker
-        fails the publish before anything is uploaded.
+        (or anything the notice could not read) fails the publish here: after the
+        image layout and the configuration library are uploaded, and before the
+        notice, the web UI bundle, the templates and the version pointer are.
         """
         publishing = third_party.publishing
         try:

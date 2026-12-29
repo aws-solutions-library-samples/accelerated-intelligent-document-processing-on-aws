@@ -85,7 +85,9 @@ def needs_source(found: list[str]) -> bool:
 
 @dataclass(frozen=True)
 class Election:
+    #: Component kinds, separated by ``|``.
     kind: str
+    #: The component's name, or ``re:<pattern>`` matched against the whole name.
     name: str
     elected: str
     #: A pattern the declared string must match for the election to apply.
@@ -110,6 +112,21 @@ ELECTIONS: tuple[Election, ...] = (
         "offered as MIT OR GPL-3.0-or-later; this project elects MIT",
     ),
     Election(
+        "native-library|python",
+        r"re:(?i)(?:lib)?freetype.*",
+        "FTL",
+        r"\bFTL\b|FREETYPE PROJECT",
+        "offered under the FreeType License (FTL) or GPL-2.0-or-later; this project "
+        "elects the FTL",
+    ),
+    Election(
+        "native-library|python",
+        r"re:(?i)(?:lib)?zstd.*",
+        "BSD-3-Clause",
+        r"\bBSD",
+        "offered under BSD-3-Clause or GPL-2.0-only; this project elects BSD-3-Clause",
+    ),
+    Election(
         "maven",
         "com.github.javaparser:javaparser-core",
         "Apache-2.0",
@@ -121,7 +138,12 @@ ELECTIONS: tuple[Election, ...] = (
 
 def election_for(kind: str, name: str) -> Election | None:
     for election in ELECTIONS:
-        if election.kind == kind and election.name == name:
+        if kind not in election.kind.split("|"):
+            continue
+        if election.name.startswith("re:"):
+            if re.fullmatch(election.name[3:], name):
+                return election
+        elif election.name == name:
             return election
     return None
 
@@ -151,6 +173,7 @@ TITLE_RULES: tuple[tuple[str, str], ...] = (
     (r"ECLIPSE PUBLIC LICENSE\s*-?\s*V(ERSION)?\s*2\.0", "EPL-2.0"),
     (r"APACHE LICENSE,?\s+VERSION 2\.0", "Apache-2.0"),
     (r"SIL OPEN FONT LICENSE", "OFL-1.1"),
+    (r"THE FREETYPE PROJECT LICENSE", "FTL"),
 )
 #: ``(pattern, name)`` matched against the first 4,000 characters when no title matched.
 WORDING_RULES: tuple[tuple[str, str], ...] = (
@@ -160,6 +183,28 @@ WORDING_RULES: tuple[tuple[str, str], ...] = (
     (r"PERMISSION TO USE, COPY, MODIFY, AND(/OR)? DISTRIBUTE", "ISC-style"),
     (r"APACHE LICENSE,? (?:VERSION )?2\.0", "Apache-2.0"),
 )
+
+
+def identify_all(text: str) -> str:
+    """Every licence a section of text names by title, for a library that offers several.
+
+    The names are joined with `` OR `` when the text offers a choice (``dual``,
+    ``at your option``, ``choose``) and with `` AND `` otherwise; a text that names
+    no title is named by :func:`identify_text`.
+    """
+    flat = re.sub(r"\s+", " ", text or "").upper()
+    found = []
+    for pattern, name in TITLE_RULES:
+        match = re.search(pattern, flat)
+        if match and name not in [n for _, n in found]:
+            found.append((match.start(), name))
+    names = [name for _, name in sorted(found)]
+    if len(names) <= 1:
+        return names[0] if names else identify_text(text)
+    joiner = (
+        " OR " if re.search(r"DUAL|AT YOUR OPTION|\bCHOOSE\b|EITHER", flat) else " AND "
+    )
+    return joiner.join(names)
 
 
 def identify_text(text: str) -> str:

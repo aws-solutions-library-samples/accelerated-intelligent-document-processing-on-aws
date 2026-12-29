@@ -1916,20 +1916,39 @@ and uploads it beside the extension's images and its `ui-bundle.js`:
 <extension base>/<version>/third-party-inventory.json
 ```
 
-The images are read from the layout the publish just built. The extension's UI is
-its own npm project with its own bundler configuration, so its npm packages are
-taken from the UI project's `package-lock.json` (the nearest directory above
-`ui.bundlePath` holding a `package.json`): every production dependency is listed,
-which can include a package the bundle does not hold but never misses one it does.
-A UI project with no lockfile is listed as a blocker. Since `ui-bundle.js` is a
-single file, the notice for it is the `THIRD-PARTY-NOTICES.txt` in the same
-directory. For each component whose licence asks for its source, the notice points
+The images are read from the layout the publish just built. The UI's npm packages
+are taken from the module graph the UI build records: add the accelerator's plugin to
+the extension's `vite.config.ts`, as the bundled extensions do,
+
+```ts
+import moduleGraph from '<accelerator checkout>/src/ui/scripts/vite-plugin-module-graph.mjs';
+// ...
+plugins: [react({ jsxRuntime: 'classic' }), moduleGraph()],
+```
+
+and the publish lists exactly the packages whose code is in `ui-bundle.js` (it sets
+`IDP_UI_MODULE_GRAPH` for the build; the plugin does nothing without it). A UI build
+that records no graph is listed from its `package-lock.json` instead, with the
+missing graph as a blocker. The notice is also written into the uploaded
+`ui-bundle.js`, as a leading `/*! ... */` comment, so the bundle carries it.
+
+The notice says the extension's own code is under the accelerator's MIT-0 licence
+unless `feature.yaml` says otherwise:
+
+```yaml
+license: the proprietary licence in this extension's LICENSE file
+```
+
+The extension's own Python packages (every `pyproject.toml` in the project, and any
+`idp-` or `idp_` package) are first-party and not listed. For each component whose licence asks for its source, the notice points
 at `<extension base>/<version>/source/index.json` when the extension publishes one,
 and otherwise lists the component as a blocker.
 
 `--third-party-notice off` (or `IDP_THIRD_PARTY_NOTICE=off`, the setting `idp-cli
 publish` reads too) leaves the notice out, and `IDP_THIRD_PARTY_NOTICE_STRICT=1`
-refuses a publish whose notice has a blocker before anything is uploaded.
+refuses a publish whose notice has a blocker (or anything it could not read) before
+the images, the template and the UI bundle are uploaded; the code zips `sam package`
+uploaded are already in the bucket.
 
 ### Out-of-tree extensions (a repository of their own)
 

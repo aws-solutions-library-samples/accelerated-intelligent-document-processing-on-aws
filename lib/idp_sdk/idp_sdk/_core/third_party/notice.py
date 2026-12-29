@@ -54,6 +54,9 @@ KIND_LABELS = {
     "runtime": "Language runtimes",
     "licence-directory": "Software documented under /licenses/ in an image",
     "other": "Other licence files found in the images",
+    "go-module": "Go modules linked into programs",
+    "data": "Data files (documents, images, fonts, datasets, models)",
+    "identified": "Components identified by the release's source bundle",
     "rpm": "rpm packages",
     "deb": "Debian packages",
 }
@@ -91,10 +94,9 @@ class Entry:
 
     @property
     def undetermined(self) -> bool:
-        return (
-            bool(set(self.families) & {licences.NOT_DECLARED, licences.UNRECOGNISED})
-            or "not identified" in self.component.notes
-        )
+        return bool(
+            set(self.families) & {licences.NOT_DECLARED, licences.UNRECOGNISED}
+        ) or ("not identified" in self.component.notes and not self.component.declared)
 
     @property
     def blockers(self) -> list[str]:
@@ -123,6 +125,7 @@ class Notice:
     referred: list[Component] = field(default_factory=list)
     all_images: list[str] = field(default_factory=list)
     product: str = PRODUCT
+    first_party_licence: str = "the MIT No Attribution licence (MIT-0), in the LICENSE file of the source repository"
     #: Whether a source bundle index was read, and its entries no component matched.
     source_index_read: bool = False
     unmatched_sources: list[SourceEntry] = field(default_factory=list)
@@ -157,8 +160,8 @@ class Notice:
         add("")
         add(
             _wrap(
-                "The project's own code is licensed under the MIT No Attribution licence "
-                "(the LICENSE file of the source repository) and is not listed."
+                f"The project's own code is licensed under {self.first_party_licence} "
+                "and is not listed."
                 + (
                     " Its own Python packages in the images are: "
                     + ", ".join(self.first_party)
@@ -329,8 +332,9 @@ class Notice:
 
     def _distribution(self, add) -> None:
         _heading(add, 3, "Operating system packages")
-        passed = [c for c in self.checks if c.passed]
+        passed = [c for c in self.checks if c.referable]
         failed = [c for c in self.checks if not c.passed]
+        listed = [c for c in self.checks if c.passed and not c.referable]
         if not self.checks:
             add("  No image in this release contains operating system packages.")
         by_distribution: dict[str, list[DistributionCheck]] = {}
@@ -338,6 +342,9 @@ class Notice:
             by_distribution.setdefault(check.distribution, []).append(check)
         for distribution, checks in sorted(by_distribution.items()):
             managers = sorted({c.manager for c in checks})
+            # A check's manager can be "rpm and dpkg"; test the joined text, never
+            # list membership.
+            joined = " and ".join(managers)
             signers = sorted({s for c in checks for s in c.signers})
             add(
                 _wrap(
@@ -345,7 +352,7 @@ class Notice:
                     f"({_image_list([c.image for c in checks], self.all_images)}) "
                     f"{'contains' if len(checks) == 1 else 'contain'} "
                     f"operating system packages from {distribution}, managed by "
-                    f"{' and '.join(managers)}.",
+                    f"{joined}.",
                     indent="  ",
                 )
             )
@@ -355,7 +362,7 @@ class Notice:
                 + (f" made with key ID {', '.join(signers)}" if signers else "")
                 + " (the key ID is read from the signature; this generator does not "
                 "verify the signature cryptographically)"
-                if "rpm" in " ".join(managers)
+                if "rpm" in joined
                 else "the image's apt sources accept only the Debian archive, signed with "
                 "the Debian archive keyring"
             )
@@ -371,24 +378,42 @@ class Notice:
                     "licence and copyright information is in the image under "
                     + (
                         "/usr/share/licenses and /usr/share/doc"
-                        if "rpm" in managers
+                        if "rpm" in joined
                         else "/usr/share/doc/<package>/copyright"
                     )
                     + ", and the corresponding source code is available "
                     f"from {distribution}'s own source packages ("
                     + (
                         "dnf download --source <package> for rpm packages"
-                        if "rpm" in managers
+                        if "rpm" in joined
                         else ""
                     )
-                    + ("; " if "rpm" in managers and "dpkg" in managers else "")
+                    + ("; " if "rpm" in joined and "dpkg" in joined else "")
                     + (
                         "apt-get source <package> for Debian packages"
-                        if "dpkg" in managers
+                        if "dpkg" in joined
                         else ""
                     )
                     + "). The machine-readable inventory published beside this file lists "
                     "every package with its version and declared licence.",
+                    indent="  ",
+                )
+            )
+            add("")
+        by_listed: dict[str, list[DistributionCheck]] = {}
+        for check in listed:
+            by_listed.setdefault(check.distribution, []).append(check)
+        for distribution, checks in sorted(by_listed.items()):
+            add(
+                _wrap(
+                    f"{distribution}: {_plural(len(checks), 'image')} "
+                    f"({_image_list([c.image for c in checks], self.all_images)}) "
+                    f"{'contains' if len(checks) == 1 else 'contain'} operating system "
+                    f"packages from {distribution}. They are unmodified distribution "
+                    "packages, checked as above, but only Amazon Linux packages are "
+                    "referred to their distribution here: these are listed in full in "
+                    "section 4, each with its source in the release's source bundle "
+                    "(section 2).",
                     indent="  ",
                 )
             )
@@ -677,6 +702,7 @@ def build(
     first_party: Iterable[str] = (),
     sources: list[SourceEntry] | None = None,
     product: str = PRODUCT,
+    first_party_licence: str | None = None,
 ) -> Notice:
     """The notice for these components (see the module docstring)."""
     all_images = sorted(set(images))
@@ -697,12 +723,46 @@ def build(
     text_ids: dict[str, str] = {}
     ordered_texts: list[tuple[str, str, str]] = []
     standard = _standard_texts(texts)
-    found_sources, unmatched = source_index.pointers(listed, list(sources or []))
+    found_sources, unmatched_first = source_index.pointers(listed, list(sources or []))
+    unmatched = unmatched_first
+    # An index entry no component matches is a component the bundle identified that
+    # this file would otherwise not name: listed, with the licence the index records.
+    extra = [
+        Component(
+            "identified",
+            entry.name,
+            entry.version,
+            entry.licence,
+            declared_from="source-index",
+            evidence="the release's source bundle index; found at "
+            + ", ".join(f"/{p}" for p in entry.found_at[:5]),
+            images=set(entry.images),
+            notes=[
+                "identified by the release's source bundle, not by package metadata"
+            ],
+        )
+        for entry in unmatched_first
+        if not entry.archives
+    ]
+    if extra:
+        listed = sorted(listed + extra, key=_sort_key)
+        found_sources, unmatched = source_index.pointers(listed, list(sources or []))
     for number, component in enumerate(listed, 1):
         matched = found_sources.get(id(component), [])
-        if not component.declared and matched and matched[0].licence:
-            component.declared = matched[0].licence
-            component.declared_from = "source-index"
+        if not component.declared:
+            # Only a value that names a licence: an index may hold a pointer instead
+            # ("see debian/copyright in the source package").
+            licensed = [
+                m
+                for m in matched
+                if m.licence
+                and not set(licences.families(m.licence))
+                & {licences.NOT_DECLARED, licences.UNRECOGNISED}
+            ]
+            if licensed:
+                component.declared = licensed[0].licence
+                component.declared_from = "source-index"
+        matched = [m for m in matched if m.archives]
         if not component.texts:
             for pattern, name in STANDARD_TEXT_LICENCES:
                 if standard.get(name) and re.search(
@@ -762,6 +822,7 @@ def build(
         source_index_read=sources is not None,
         unmatched_sources=unmatched,
         product=product,
+        **({"first_party_licence": first_party_licence} if first_party_licence else {}),
     )
 
 

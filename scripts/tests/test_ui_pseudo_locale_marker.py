@@ -53,11 +53,18 @@ UI_GITIGNORE = "src/ui/.gitignore"
 
 
 def _stub_build(command, cwd, env):
-    """The npm stub: the build step writes a minimal build directory."""
+    """The npm stub: the build step writes a minimal build directory, and the empty
+    module graph src/ui/scripts/vite-plugin-module-graph.mjs writes when the bundle
+    stage asks for one (IDP_UI_MODULE_GRAPH)."""
     if command[-1] == "build:checked":
         build = Path(cwd) / "build"
         build.mkdir(exist_ok=True)
         (build / "index.html").write_text("<html></html>\n", encoding="utf-8")
+        graph = env.get("IDP_UI_MODULE_GRAPH")
+        if graph:
+            Path(graph).write_text(
+                '{"schemaVersion": 1, "modules": {}, "assets": []}\n', encoding="utf-8"
+            )
     return 0
 
 

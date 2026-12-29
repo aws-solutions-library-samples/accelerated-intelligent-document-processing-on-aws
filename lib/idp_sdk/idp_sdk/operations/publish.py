@@ -905,13 +905,21 @@ class PublishOperation:
         bucket: str,
         version_prefix: str,
         log: Any = None,
+        ui_graph: Optional[str] = None,
+        project_dir: Optional[str] = None,
+        first_party_licence: Optional[str] = None,
     ) -> Any:
         """The third-party notice of an extension, from its built images and UI.
 
         ``images`` is what :meth:`extension_images` returned, after its build, or
         ``None`` for an extension with no image; its layout is read exactly as
         ``idp-cli publish`` reads the release's (``third_party.scan_built_images``).
-        The UI's npm packages come from ``ui_project``'s ``package-lock.json``.
+        The UI's npm packages come from ``ui_graph``, the module graph the UI build
+        recorded (``IDP_UI_MODULE_GRAPH``), so they are exactly what the bundle holds;
+        without one they come from ``ui_project``'s ``package-lock.json`` and the
+        missing graph is a blocker. ``project_dir``'s own Python packages are
+        first-party, and ``first_party_licence`` is what the notice says their
+        licence is (default: MIT-0).
         ``version_prefix`` (``<extension base>/<version>``) is where the extension's
         source bundle index would be. Every blocker is passed to ``log``; with
         ``IDP_THIRD_PARTY_NOTICE_STRICT=1`` one is refused. Upload the result with
@@ -928,14 +936,37 @@ class PublishOperation:
         try:
             found = (
                 third_party.scan_built_images(
-                    images.layout_dir, images.work_dir, repo_root=images.checkout
+                    images.layout_dir,
+                    images.work_dir,
+                    repo_root=images.checkout,
+                    project_roots=[Path(project_dir)] if project_dir else [],
                 )
                 if images is not None
                 else None
             )
-            components, texts = webui.lockfile_inventory(
-                Path(ui_project), bundle=ui_bundle
-            )
+            if ui_graph:
+                components, texts = webui.inventory(
+                    Path(ui_project), webui.read_graph(Path(ui_graph))
+                )
+            else:
+                components, texts = webui.lockfile_inventory(
+                    Path(ui_project), bundle=ui_bundle
+                )
+                components.append(
+                    third_party.Component(
+                        "npm",
+                        f"the bundled npm packages of {ui_bundle}",
+                        "",
+                        "",
+                        web_ui=True,
+                        evidence=(
+                            "the UI build recorded no module graph, so the packages "
+                            "above are its lockfile's production dependencies rather "
+                            "than what the bundle holds"
+                        ),
+                        notes=["not identified"],
+                    )
+                )
             notice = third_party.release_notice(
                 version=version,
                 images_found=found,
@@ -943,6 +974,8 @@ class PublishOperation:
                 web_ui_bundle=ui_bundle,
                 sources=publishing.read_source_index(s3_client, bucket, version_prefix),
                 product=product,
+                first_party_licence=first_party_licence
+                or third_party.DEFAULT_FIRST_PARTY_LICENCE,
             )
             publishing.refuse_blockers(notice, os.environ, say)
         except (publishing.NoticeError, webui.GraphError) as e:

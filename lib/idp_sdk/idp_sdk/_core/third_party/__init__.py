@@ -47,6 +47,7 @@ from .images import Component, KnownExecutable
 from .notice import INVENTORY_FILE, NOTICE_FILE, UI_NOTICE_FILE, Notice
 
 __all__ = [
+    "backfill_notice",
     "INVENTORY_FILE",
     "NOTICE_FILE",
     "UI_NOTICE_FILE",
@@ -187,9 +188,53 @@ class ImagesFound:
     first_party: list[str]
 
 
+#: What the notice says the project's own code is licensed under, unless a publish
+#: states another (an extension's ``license`` in ``feature.yaml``).
+DEFAULT_FIRST_PARTY_LICENCE = "the MIT No Attribution licence (MIT-0), in the LICENSE file of the source repository"
+_SKIPPED_TREES = {
+    "node_modules",
+    ".aws-sam",
+    ".venv",
+    ".git",
+    "build",
+    "dist",
+    ".platform-checkout",
+}
+
+
+def project_package_names(*roots: Path) -> list[str]:
+    """The names of the Python packages a checkout or project builds from its sources.
+
+    Every ``pyproject.toml`` under ``roots`` that declares ``[project] name``, so an
+    extension's own packages (``idpac``, say) are first-party wherever they are.
+    """
+    import tomllib
+
+    names = set()
+    for root in roots:
+        root = Path(root)
+        if not root.is_dir():
+            continue
+        for path in root.rglob("pyproject.toml"):
+            if _SKIPPED_TREES & set(path.relative_to(root).parts):
+                continue
+            try:
+                name = (
+                    tomllib.loads(path.read_text(encoding="utf-8"))
+                    .get("project", {})
+                    .get("name")
+                )
+            except (OSError, ValueError):
+                continue
+            if isinstance(name, str) and name:
+                names.add(name)
+    return sorted(names)
+
+
 def scan_images(
     layout_dir: Path,
     *,
+    first_party_names: Iterable[str] = (),
     repo_root: Path = Path("."),
     cache_dir: Path | None = None,
     maven_repositories: Iterable[Path] = (),
@@ -202,15 +247,9 @@ def scan_images(
     if not manifest.is_file():
         return None
     records = json.loads(manifest.read_text(encoding="utf-8")).get("images") or []
-    first_party = sorted(
-        {
-            re.split(r"[\[ =<>]", entry, maxsplit=1)[0]
-            for record in records
-            for entry in (record.get("lock") or {}).get("firstParty") or []
-        }
-    )
     found = images.inventory(
         Path(layout_dir),
+        first_party_python=first_party_names,
         cache_dir=cache_dir,
         maven_repositories=maven_repositories,
         reference_archives=reference_archives,
@@ -220,7 +259,7 @@ def scan_images(
         log=log,
     )
     return ImagesFound(
-        found, hashlib.sha256(manifest.read_bytes()).hexdigest(), first_party
+        found, hashlib.sha256(manifest.read_bytes()).hexdigest(), found.first_party
     )
 
 
@@ -229,6 +268,7 @@ def scan_built_images(
     work_dir: Path,
     *,
     repo_root: Path,
+    project_roots: Iterable[Path] = (),
     workers: int | None = None,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImagesFound | None:
@@ -244,6 +284,9 @@ def scan_built_images(
     cache = Path(work_dir) / "cache"
     return scan_images(
         Path(layout_dir),
+        first_party_names=project_package_names(
+            Path(repo_root) / "lib", *project_roots
+        ),
         repo_root=Path(repo_root),
         cache_dir=cache / "third-party",
         maven_repositories=[cache / "maven-repository"],
@@ -261,6 +304,7 @@ def release_notice(
     web_ui_bundle: str = "",
     sources: list[source_index.SourceEntry] | None = None,
     product: str = notice.PRODUCT,
+    first_party_licence: str = DEFAULT_FIRST_PARTY_LICENCE,
 ) -> Notice:
     """The release's notice, from the scanned images, the UI inventory and the
     source bundle's index (``None`` when the release has none)."""
@@ -285,4 +329,12 @@ def release_notice(
         first_party=images_found.first_party if images_found else [],
         sources=sources,
         product=product,
+        first_party_licence=first_party_licence,
     )
+
+
+def backfill_notice(*args: Any, **kwargs: Any) -> str:
+    """Write the notice into a release published without one; see :mod:`.backfill`."""
+    from .backfill import backfill_notice as run
+
+    return run(*args, **kwargs)

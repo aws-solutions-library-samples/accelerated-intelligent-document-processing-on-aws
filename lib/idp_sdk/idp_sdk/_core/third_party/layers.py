@@ -17,6 +17,11 @@ layout). :func:`scan_layer` reads it once, front to back, and keeps:
 * a few files by path that identify a runtime (``var/lang/release``, a CPython
   ``patchlevel.h``, ``os-release``, the apt sources) and the executables under
   the paths in :data:`NOTABLE_EXECUTABLE_DIRS`, by SHA-256;
+* every ELF file (library or executable) by path, with the Go modules a Go
+  executable was linked from (its build information block), and every data file
+  (documents, images, fonts, datasets, model weights) by path and size;
+* the dpkg file lists and each distribution's ``RECORD`` libraries and data, so
+  that a file a package owns is attributed to that package;
 * the SHA-256 and MD5 of every regular file outside the project's own trees
   (:data:`UNHASHED_ROOTS`), so that a distribution package's files can be checked
   against the digests its package manager recorded;
@@ -46,7 +51,7 @@ from typing import Any
 from . import java, rpmdb
 
 #: Bumped whenever the recorded shape changes, so every cached scan is redone.
-SCAN_VERSION = 1
+SCAN_VERSION = 2
 
 #: Basenames read as licence text wherever they appear.
 LICENCE_FILE = re.compile(
@@ -94,6 +99,24 @@ UNHASHED_ROOTS = (
     "usr/local/",
     "tmp/",
 )
+#: A wheel's PEP 639 licence directory: every file in it is licence text, whatever
+#: its name (pypdfium2's ``licenses/BUILD_LICENSES/freetype.txt``, for example).
+_DIST_LICENCE_DIR = re.compile(
+    r"\.(?:dist-info|egg-info)/(?:licenses|LICENSES|licences)/"
+)
+#: A shared library or an executable's ELF header.
+ELF_MAGIC = b"\x7fELF"
+#: Where a Go toolchain writes the module list it linked (``go version -m`` reads it).
+GO_BUILDINFO_MAGIC = b"\xff Go buildinf:"
+#: Files the notice lists as data (documents, images, fonts, datasets, models).
+DATA_FILE = re.compile(
+    r"\.(?:pdf|png|jpe?g|gif|tiff?|bmp|webp|svg|ico|ttf|otf|woff2?|eot|pfb|afm|"
+    r"csv|tsv|parquet|jsonl|ndjson|arrow|feather|xlsx?|docx?|pptx?|odt|"
+    r"gguf|safetensors|onnx|pt|pth|ckpt|h5|pb|tflite|npy|npz|pkl|joblib|msgpack)$",
+    re.IGNORECASE,
+)
+#: RECORD entries kept per distribution: its libraries and data files.
+_RECORDED = re.compile(r"\.so(?:\.[0-9.]+)?$|\.dylib$|\.pyd$")
 _DIST_DIR = re.compile(r"^(?P<dir>.*?[^/]+\.(?:dist-info|egg-info))/(?P<rest>.+)$")
 _VENDORED_LIB = re.compile(r"(?:^|/)(?P<dir>[^/]+\.libs)/(?P<lib>[^/]+\.so[^/]*)$")
 
@@ -145,6 +168,21 @@ def record_licence_paths(raw: bytes, dist_dir: str) -> list[str]:
         path = line.rsplit(",", 2)[0] if line.count(",") >= 2 else line
         base = path.rsplit("/", 1)[-1]
         if path and LICENCE_FILE.match(base) and not path.startswith("../"):
+            found.append(f"{root}/{path}" if root else path)
+    return found
+
+
+def record_paths(raw: bytes, dist_dir: str) -> list[str]:
+    """The libraries and data files a distribution's ``RECORD`` lists, as layer paths."""
+    root = dist_dir.rsplit("/", 1)[0] if "/" in dist_dir else ""
+    found = []
+    for line in _text(raw).splitlines():
+        path = line.rsplit(",", 2)[0] if line.count(",") >= 2 else line
+        if (
+            path
+            and not path.startswith("../")
+            and (_RECORDED.search(path) or DATA_FILE.search(path))
+        ):
             found.append(f"{root}/{path}" if root else path)
     return found
 
@@ -201,8 +239,59 @@ def wants_text(name: str) -> bool:
     return bool(
         LICENCE_FILE.match(base)
         or name.startswith(LICENCE_DIRS)
+        or _DIST_LICENCE_DIR.search(name)
         or (name.startswith("usr/share/doc/") and base == "copyright")
     )
+
+
+def _uvarint(data: bytes, position: int) -> tuple[int, int]:
+    value = shift = 0
+    while position < len(data):
+        byte = data[position]
+        position += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, position
+        shift += 7
+    raise ValueError("truncated varint")
+
+
+def go_buildinfo(raw: bytes) -> dict[str, Any] | None:
+    """The Go version and modules a Go binary was linked from, or ``None``.
+
+    Reads the build information block Go 1.18 and later write inline (flag bit 2):
+    the Go version string, then the module list ``go version -m`` prints, framed by
+    16-byte sentinels. ``{"go", "path", "main", "deps"}``; ``deps`` is a list of
+    ``[module path, version]``. An older binary, whose block holds pointers instead,
+    is reported with ``"unsupported": true`` so that it is still listed.
+    """
+    start = raw.find(GO_BUILDINFO_MAGIC)
+    if start < 0 or len(raw) < start + 32:
+        return None
+    flags = raw[start + 15]
+    if not flags & 0x2:
+        return {"go": "", "path": "", "main": [], "deps": [], "unsupported": True}
+    try:
+        length, position = _uvarint(raw, start + 32)
+        version = raw[position : position + length].decode("utf-8", "replace")
+        length, position = _uvarint(raw, position + length)
+        modinfo = raw[position : position + length]
+    except ValueError:
+        return {"go": "", "path": "", "main": [], "deps": [], "unsupported": True}
+    if len(modinfo) >= 33 and modinfo[-17:-16] == b"\n":
+        modinfo = modinfo[16:-16]
+    info: dict[str, Any] = {"go": version, "path": "", "main": [], "deps": []}
+    for line in modinfo.decode("utf-8", "replace").splitlines():
+        fields = line.split("\t")
+        if fields[0] == "path" and len(fields) > 1:
+            info["path"] = fields[1]
+        elif fields[0] == "mod" and len(fields) > 2:
+            info["main"] = [fields[1], fields[2]]
+        elif fields[0] == "dep" and len(fields) > 2:
+            info["deps"].append([fields[1], fields[2]])
+        elif fields[0] == "=>" and len(fields) > 2 and info["deps"]:
+            info["deps"][-1] = [fields[1], fields[2]]
+    return info
 
 
 def empty_scan() -> dict[str, Any]:
@@ -210,6 +299,10 @@ def empty_scan() -> dict[str, Any]:
         "scanVersion": SCAN_VERSION,
         "dists": [],
         "dist_records": {},
+        "dist_files": {},
+        "elf_files": {},
+        "data_files": {},
+        "dpkg_files": [],
         "rpmdbs": [],
         "rpmdb_unread": [],
         "dpkg": None,
@@ -255,6 +348,8 @@ def scan_layer(path: Path) -> dict[str, Any]:
                 kind = "metadata"
             elif dist and dist.group("rest") == "RECORD":
                 kind = "record"
+            elif name.startswith(DPKG_INFO) and name.endswith(".list"):
+                kind = "dpkg-list"
             elif name in RPMDB_SQLITE:
                 kind = "rpmdb"
             elif name in RPMDB_OTHER:
@@ -274,10 +369,28 @@ def scan_layer(path: Path) -> dict[str, Any]:
             if kind is None and wants_text(name):
                 kind = "text"
             hashed = not name.startswith(UNHASHED_ROOTS)
-            if kind is None and not hashed:
-                continue
+            if DATA_FILE.search(name) and not wants_text(name):
+                record["data_files"][name] = member.size
             handle = tar.extractfile(member)
-            raw = handle.read() if handle else b""
+            if handle is None:
+                continue
+            if kind is None and not hashed:
+                head = handle.read(4)
+                if head != ELF_MAGIC:
+                    continue
+                # A library or an executable: kept by path, with the Go modules an
+                # executable was linked from.
+                go = None
+                if member.mode & 0o111:
+                    go = go_buildinfo(head + handle.read())
+                record["elf_files"][name] = {"size": member.size, "go": go}
+                continue
+            raw = handle.read()
+            if raw[:4] == ELF_MAGIC:
+                record["elf_files"][name] = {
+                    "size": member.size,
+                    "go": go_buildinfo(raw) if member.mode & 0o111 else None,
+                }
             if hashed:
                 record["hashes"][name] = [
                     hashlib.sha256(raw).hexdigest(),
@@ -288,8 +401,12 @@ def scan_layer(path: Path) -> dict[str, Any]:
                 metadata["path"] = dist.group("dir") if dist else ""
                 record["dists"].append(metadata)
             elif kind == "record":
-                record["dist_records"][dist.group("dir") if dist else ""] = (
-                    record_licence_paths(raw, dist.group("dir") if dist else "")
+                directory = dist.group("dir") if dist else ""
+                record["dist_records"][directory] = record_licence_paths(raw, directory)
+                record["dist_files"][directory] = record_paths(raw, directory)
+            elif kind == "dpkg-list":
+                record["dpkg_files"].extend(
+                    normalise(line) for line in _text(raw).splitlines() if line.strip()
                 )
             elif kind == "rpmdb":
                 try:

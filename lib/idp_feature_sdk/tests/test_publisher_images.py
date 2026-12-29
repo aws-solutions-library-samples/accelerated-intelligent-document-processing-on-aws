@@ -662,3 +662,76 @@ def test_a_strict_extension_publish_with_a_blocker_uploads_nothing(
     assert not [
         k for k in _objects(feature_bucket) if k.startswith(f"{BASE}/{VERSION}/")
     ]
+
+
+def test_an_extension_ui_is_listed_from_its_module_graph_and_carries_the_notice(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    monkeypatch.setattr(FeaturePublisher, "image_engine", _RealLayerEngine())
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT", raising=False)
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    _lockfile(project)
+    manifest = project / "feature.yaml"
+    manifest.write_text(
+        manifest.read_text()
+        + "\nlicense: the proprietary licence in this extension's LICENSE file\n"
+    )
+    real_build = FeaturePublisher.build
+
+    def build(self, manifest=None):
+        # What the module-graph plugin writes during the UI build.
+        tiny = self.project_dir / "feature-ui" / "node_modules" / "tiny" / "index.js"
+        Path(os.environ["IDP_UI_MODULE_GRAPH"]).write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "modules": {
+                        str(tiny): {"chunks": ["ui-bundle.js"], "renderedLength": 5}
+                    },
+                    "assets": [],
+                    "copiedPackages": [],
+                }
+            )
+        )
+        return real_build(self, manifest)
+
+    monkeypatch.setattr(FeaturePublisher, "build", build)
+    (project / "feature-ui" / "node_modules" / "tiny" / "package.json").write_text(
+        '{"name": "tiny", "version": "2.0.0", "license": "ISC"}'
+    )
+
+    FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
+
+    objects = _objects(feature_bucket)
+    text = objects[f"{BASE}/{VERSION}/THIRD-PARTY-NOTICES.txt"].decode()
+    inventory = json.loads(objects[f"{BASE}/{VERSION}/third-party-inventory.json"])
+    npm = {c["name"] for c in inventory["components"] if c["kind"] == "npm"}
+    assert npm == {"tiny"}  # from the graph: the lockfile's other entries are not named
+    assert not [b for b in inventory["blockers"] if "bundled npm packages" in b["name"]]
+    assert "proprietary licence in this extension's LICENSE file" in " ".join(
+        text.split()
+    )
+    bundle = objects[f"{BASE}/{VERSION}/ui-bundle.js"].decode()
+    assert bundle.startswith("/*!\nTHIRD-PARTY SOFTWARE NOTICES")
+    comment, _, code = bundle.partition("*/\n")
+    assert "*/" not in comment and "IdpFeatures" in code
+    latest = json.loads(objects[f"{BASE}/latest.json"])
+    assert hashlib.sha256(
+        objects[f"{BASE}/{VERSION}/ui-bundle.js"]
+    ).hexdigest() in json.dumps(latest)
+
+
+def test_an_extension_ui_with_no_module_graph_is_a_blocker(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    monkeypatch.setattr(FeaturePublisher, "image_engine", _RealLayerEngine())
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT", raising=False)
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    _lockfile(project)
+    FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
+    inventory = json.loads(
+        _objects(feature_bucket)[f"{BASE}/{VERSION}/third-party-inventory.json"]
+    )
+    assert [b for b in inventory["blockers"] if "bundled npm packages" in b["name"]]

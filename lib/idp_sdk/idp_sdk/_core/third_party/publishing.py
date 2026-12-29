@@ -10,8 +10,8 @@ This module is the part they share, so that the two cannot differ:
 * :func:`notice_enabled`: on by default; ``--third-party-notice off`` or
   ``IDP_THIRD_PARTY_NOTICE=off`` turns it off for either publisher.
 * :func:`refuse_blockers`: with ``IDP_THIRD_PARTY_NOTICE_STRICT=1``, a notice with a
-  blocker, or with anything it could not read, stops the publish before anything
-  is uploaded.
+  blocker, or with anything it could not read, stops the publish before the notice
+  is uploaded (what each publisher has uploaded by then is in its own docstring).
 * :func:`read_source_index`: the source bundle's ``source/index.json`` under the same
   prefix, or ``None`` when there is none.
 * :func:`upload`: both files, each only when its bytes changed, with a local copy.
@@ -63,10 +63,11 @@ def refuse_blockers(
         log(f"Third-party notice: not read: {item}")
     if not blockers and not notice.unread:
         return
-    log(
-        f"Third-party notice: {len(blockers)} blockers (a licence, licence text or "
-        "source is missing; section 5 of the notice):"
-    )
+    if blockers:
+        log(
+            f"Third-party notice: {len(blockers)} blockers (a licence, licence text or "
+            "source is missing; section 5 of the notice):"
+        )
     for entry in blockers:
         log(
             f"  - [{entry.id}] {entry.component.name} {entry.component.version}: "
@@ -76,7 +77,7 @@ def refuse_blockers(
         raise NoticeError(
             f"{STRICT_VARIABLE} is set and the third-party notice has "
             f"{len(blockers)} blockers and {len(notice.unread)} items it could not "
-            "read; nothing was uploaded"
+            "read; the notice was not uploaded"
         )
 
 

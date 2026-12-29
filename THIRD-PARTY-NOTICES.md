@@ -32,19 +32,24 @@ the 0.7.1 notice in us-east-1 is
 The web UI bundle carries the same notice at `/third-party-notices.txt`: a deployed
 web UI serves it beside `index.html`.
 
-The source code of the components whose licences ask for it is published with the
-release under `<prefix>/<version>/source/`, and `source/index.json` there lists each
-archive with its SHA-256 and the upstream it came from. The notice names the archive
-for each such component, taken from that index.
+For the components whose licences ask for their source, the notice names the
+archive in the release's source bundle, read from `<prefix>/<version>/source/index.json`,
+which lists each archive with its SHA-256 and the upstream it came from. The notice
+only reads that index; a release that publishes none has every such component listed
+as a blocker, and the notice says that no index was found.
 
-Operating system packages are described by distribution. When an image's packages
-are all unmodified packages from their distribution, with the package manager and
+Amazon Linux packages are described by distribution. When an image's packages are
+all unmodified, vendor-signed Amazon Linux packages, with the package manager and
 each package's licence and copyright files kept in the image, the notice refers to
-the distribution for them (their source is the distribution's own source packages)
-instead of listing each one; the JSON inventory still lists every package. The
-publisher checks those conditions for every image each time it generates the
-notice, and lists an image's packages one by one, with the reason, when the check
-does not pass.
+Amazon Linux for them (their source is its source rpms) instead of listing each one;
+the JSON inventory still lists every package. The publisher checks those conditions
+for every image each time it generates the notice. Every other operating system
+package, Debian's included, is listed in full with its source in the bundle.
+
+Beyond package metadata, the notice lists the Go modules a Go program was built
+from, the libraries a wheel bundles (with the licence of the section of the wheel's
+licence file that names each one), every library or executable no package accounts
+for, and every data file outside a package.
 
 A component whose licence is not declared or not recognised, that carries no
 licence text, or whose source the bundle does not hold, is listed as a blocker in

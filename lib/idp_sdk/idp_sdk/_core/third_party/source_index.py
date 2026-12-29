@@ -4,7 +4,8 @@
 
 A release publishes the source of the components whose licences ask for it under
 ``<prefix>/<version>/source/``, with ``source/index.json`` naming which archive is
-for which component (``idp_sdk/_core/source_bundle.py`` writes both). The notice
+for which component, when the release publishes a source bundle (a separate step
+of the publish; this module only reads its index). The notice
 does not list those archives by hand: for each component it finds the index entry
 that is for it, and prints that entry's key. The index format this reads:
 
@@ -14,13 +15,16 @@ that is for it, and prints that entry's key. The index format this reads:
      "components": [{"kind": "python-distribution", "component": "certifi",
                      "version": "2026.11.20", "licence": "MPL-2.0",
                      "images": ["..."], "foundAt": ["<path in the image>", "..."],
-                     "source": {"key": "source/<upstream>/<file>", "sha256": "<hex>",
-                                "upstreamUrl": "https://..."}}]}
+                     "source": [{"key": "source/<upstream>/<file>", "sha256": "<hex>",
+                                 "upstreamUrl": "https://..."}]}]}
 
-An entry matches a component by kind, name and version (a Python distribution by
-its normalised name, a Java library by ``group:artifact``, the Java runtime by its
-version), or by a path the entry lists in ``foundAt`` that is where the notice found
-the component. A component that has a source obligation and no entry is reported
+``source`` is a list of archives (one object is read as a list of one). An entry
+matches a component by kind, name and version: a Python distribution by its
+normalised name, an npm package by name, a Java library by ``group:artifact``, the
+Java runtime by its version, a Debian package by its source package and that
+source's version, an Amazon Linux package by its source rpm; or by a path the entry
+lists in ``foundAt`` that is where the notice found the component (a library a wheel
+bundles, a file copied outside the package manager, a provider archive). A component that has a source obligation and no entry is reported
 as such, and an entry no component matches is still printed, so neither side can
 hide the other's gaps.
 """
@@ -45,15 +49,30 @@ class SourceIndexError(ValueError):
 
 
 @dataclass(frozen=True)
+class SourceArchive:
+    key: str
+    sha256: str
+    upstream_url: str
+
+
+@dataclass(frozen=True)
 class SourceEntry:
     kind: str
     name: str
     version: str
     licence: str
-    key: str
-    sha256: str
-    upstream_url: str
+    archives: tuple[SourceArchive, ...]
     found_at: tuple[str, ...]
+    images: tuple[str, ...] = ()
+
+    @property
+    def key(self) -> str:
+        return self.archives[0].key if self.archives else ""
+
+    @property
+    def module(self) -> str:
+        """The name without a version written into it (``path v1.2.3`` -> ``path``)."""
+        return self.name.split(" ", 1)[0]
 
 
 def index_key(prefix_and_version: str) -> str:
@@ -70,8 +89,18 @@ def parse(raw: bytes | str) -> list[SourceEntry]:
         raise SourceIndexError(f"the source index is not of schema {INDEX_SCHEMA}")
     entries = []
     for item in document.get("components") or []:
-        source = item.get("source") or {}
-        if not isinstance(source, dict) or not source.get("key"):
+        source = item.get("source")
+        listed = source if isinstance(source, list) else [source] if source else []
+        archives = tuple(
+            SourceArchive(
+                str(a["key"]),
+                str(a.get("sha256") or ""),
+                str(a.get("upstreamUrl") or ""),
+            )
+            for a in listed
+            if isinstance(a, dict) and a.get("key")
+        )
+        if not archives or len(archives) != len(listed):  # an entry under "components"
             raise SourceIndexError(f"a source index entry names no archive: {item!r}")
         entries.append(
             SourceEntry(
@@ -79,12 +108,32 @@ def parse(raw: bytes | str) -> list[SourceEntry]:
                 name=str(item.get("component") or ""),
                 version=str(item.get("version") or ""),
                 licence=str(item.get("licence") or ""),
-                key=str(source["key"]),
-                sha256=str(source.get("sha256") or ""),
-                upstream_url=str(source.get("upstreamUrl") or ""),
+                archives=archives,
                 found_at=tuple(
                     str(path).lstrip("/") for path in item.get("foundAt") or []
                 ),
+                images=tuple(str(i) for i in item.get("images") or []),
+            )
+        )
+    # Components the bundle identified whose licences ask for no source: no archive,
+    # but a licence, for a component that declares none itself.
+    for item in document.get("noSourceRequired") or []:
+        name = str(item.get("component") or "")
+        version = str(item.get("version") or "")
+        if not version and " " in name:
+            name, version = name.split(" ", 1)
+        entries.append(
+            SourceEntry(
+                kind=str(item.get("kind") or "identified"),
+                name=name,
+                version=version,
+                licence=str(item.get("licence") or ""),
+                archives=(),
+                found_at=tuple(
+                    str(path).lstrip("/").split("!", 1)[0]
+                    for path in item.get("foundAt") or []
+                ),
+                images=tuple(str(i) for i in item.get("images") or []),
             )
         )
     return entries
@@ -104,15 +153,40 @@ def _paths(component: Component) -> set[str]:
 
 
 def matches(entry: SourceEntry, component: Component) -> bool:
+    if component.kind == "deb" and entry.kind == "debian-source-package":
+        return entry.name == component.source_name and (
+            not entry.version or entry.version == component.source_version
+        )
+    if component.kind == "rpm" and entry.kind == "amazon-linux-srpm":
+        return entry.name == component.source_name and (
+            not entry.version or entry.version == component.source_version
+        )
+    if component.kind == "go-module":
+        return entry.module == component.name and (
+            not entry.version
+            or not component.version
+            or entry.version == component.version
+        )
+    if component.name.startswith("Go program"):
+        return False  # its modules are matched one by one
+    if bool(_paths(component) & set(entry.found_at)):
+        return True
     if entry.version and component.version and entry.version != component.version:
         return False
     if component.kind == "python" and entry.kind == "python-distribution":
         return _canonical(entry.name) == _canonical(component.name)
-    if component.kind == "maven" and entry.kind.endswith("java-library"):
+    if component.kind == "npm" and entry.kind == "npm-package":
+        return entry.name == component.name
+    if component.kind == "maven" and entry.kind in (
+        "maven-artifact",
+        "embedded-java-library",
+    ):
         return entry.name == component.name
     if component.kind == "runtime" and entry.kind == "java-runtime":
         return component.name.startswith("Java runtime")
-    return bool(_paths(component) & set(entry.found_at))
+    if component.kind == "runtime" and component.name == "CPython":
+        return entry.module == "CPython"
+    return False
 
 
 def pointers(
@@ -126,19 +200,24 @@ def pointers(
             if matches(entry, component):
                 found.setdefault(id(component), []).append(entry)
                 used.add(number)
+    # A file several index entries name (a Go program's modules, a provider binary's)
+    # is attributed only by name; an entry for such a file that no component matched
+    # is still listed below rather than attached to the file.
     return found, [e for n, e in enumerate(entries) if n not in used]
 
 
 def describe(entry: SourceEntry) -> str:
-    sha = f", SHA-256 {entry.sha256}" if entry.sha256 else ""
-    return f"{entry.key}{sha}"
+    return "; ".join(
+        a.key + (f" (SHA-256 {a.sha256})" if a.sha256 else "") for a in entry.archives
+    )
 
 
 def as_json(entry: SourceEntry) -> dict[str, Any]:
     return {
-        "key": entry.key,
-        "sha256": entry.sha256,
-        "upstreamUrl": entry.upstream_url,
+        "archives": [
+            {"key": a.key, "sha256": a.sha256, "upstreamUrl": a.upstream_url}
+            for a in entry.archives
+        ],
         "indexComponent": entry.name,
         "indexKind": entry.kind,
     }

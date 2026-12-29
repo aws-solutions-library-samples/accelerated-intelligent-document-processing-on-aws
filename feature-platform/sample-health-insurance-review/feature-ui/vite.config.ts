@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+// Records what reaches the bundle when IDP_UI_MODULE_GRAPH names a file, for the
+// extension's third-party notice (idp-feature-cli publish); inert otherwise.
+import moduleGraph from '../../../src/ui/scripts/vite-plugin-module-graph.mjs';
 
 /**
  * IDP Feature UI — Vite config.
@@ -85,7 +88,7 @@ export default defineConfig({
   // import from `react/jsx-runtime`. The automatic runtime inlines
   // react-jsx-runtime.production.min.js into the bundle (containing
   // `ReactCurrentDispatcher`), which the publisher's safety check rejects.
-  plugins: [react({ jsxRuntime: 'classic' })],
+  plugins: [react({ jsxRuntime: 'classic' }), moduleGraph()],
   define: {
     // Vite's `define:` performs verbatim text substitution of these
     // identifiers in TypeScript source. JSON.stringify(...) gives us the

@@ -481,7 +481,14 @@ The images are read as data, layer by layer, while the stacks build: Python
 distributions from their metadata, operating system packages from the rpm and dpkg
 databases, Java libraries from the jars (a library shaded into a jar without its own
 Maven metadata is identified by matching its classes against the Maven repository the
-build used), and binaries and runtimes from the files that identify them. The web UI
+build used), and binaries and runtimes from the files that identify them. A library a
+wheel bundles takes its licence from the section of the wheel's licence file that
+names it, and each file in a wheel's `licenses/` subdirectories (what pypdfium2's
+`libpdfium.so` is built from, for example) is a component of its own. A Go program is
+listed with the modules its build information names. Every other library or
+executable no package, wheel, runtime or release archive accounts for is listed by
+path, as is every data file (documents, images, fonts, datasets, model files) outside
+a package, with the terms a licence file beside it states. The web UI
 build records which npm packages reached the bundle. Once the notice exists the
 publish adds it to the web UI bundle as `/third-party-notices.txt` and uploads that
 bundle. Nothing is written into any image. A public publish (`public`) makes both
@@ -490,19 +497,26 @@ are.
 
 For each component whose licence asks for its source, the notice names the archive in
 the release's source bundle (`<prefix>/<version>/source/`), read from the bundle's
-`source/index.json`, which the publish uploads before the notice is generated.
-Operating system packages are checked image by image: when every package carries a
+`source/index.json`, when the release publishes a source bundle there. This code only
+reads that index; without one, every component whose licence asks for its source is a
+blocker, and section 2 of the notice says that no index was found.
+Operating system packages are checked image by image: every package must carry a
 vendor signature in its header (rpm; its presence and key ID are read, the signature
-is not verified cryptographically) or comes from an apt configuration that accepts
-only the Debian archive, no file differs from its package, the licence and copyright
-files are present and the package manager is in the image, the notice refers to the
-distribution for those packages and their source; otherwise it lists them with the
-reason.
+is not verified cryptographically) or come from an apt configuration that accepts
+only the Debian archive, no file may differ from its package, the licence and
+copyright files must be present, and the package manager must be in the image. Only
+Amazon Linux packages that pass are referred to their distribution and its source
+rpms; Debian packages are listed in full, each with its source in the source bundle,
+and an image that fails has its packages listed with the reason. A component the
+source bundle's index identifies and the notice would not otherwise name is listed
+with the licence the index records.
 
 A component whose licence is not declared or not recognised, that carries no licence
 text, or whose source the bundle does not hold is a blocker: the notice lists it in
 its own section and the publish prints it. Set `IDP_THIRD_PARTY_NOTICE_STRICT=1` to
-make a blocker fail the publish before anything is uploaded. `IDP_THIRD_PARTY_NOTICE=off`
+make a blocker, or anything the notice could not read, fail the publish at that step:
+the image layout and the configuration library are already uploaded by then, and the
+notice, the web UI bundle, the templates and the version pointer are not. `IDP_THIRD_PARTY_NOTICE=off`
 leaves the notice out of a publish (`python3 publish.py` also takes
 `--third-party-notice off`; `idp-cli publish` reads the variable).
 `idp-feature-cli publish` writes the same notice for an extension, beside its images
