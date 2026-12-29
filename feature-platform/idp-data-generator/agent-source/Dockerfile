@@ -110,6 +110,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /usr/local /usr/local
 
+# A missing OS library fails only when the package that loads it is imported, so
+# import those packages and render a page with each PDF backend here, in the
+# stage that is published: an incomplete list fails the publish rather than the
+# first generation job. Fontconfig's per-user cache from the render is removed.
+RUN cd /tmp && python -c "import io, cv2, augraphy, numba, weasyprint; \
+import seed_data.stages.document, idp_common.synthesis.engine; \
+from xhtml2pdf import pisa; \
+assert weasyprint.HTML(string='<p>x</p>').write_pdf().startswith(b'%PDF-'); \
+assert not pisa.CreatePDF('<p>x</p>', dest=io.BytesIO()).err" \
+    && rm -rf /root/.cache
+
 # AgentCore runtime entrypoint (the /invocations + /ping HTTP server).
 COPY runtime/*.py /app/
 

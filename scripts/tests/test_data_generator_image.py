@@ -70,11 +70,7 @@ def _stage_run_words(instructions):
 
 def _run_words():
     """Every shell word of every RUN instruction."""
-    words = []
-    for keyword, rest in _instructions():
-        if keyword == "RUN":
-            words.extend(shlex.split(rest))
-    return words
+    return _stage_run_words(_instructions())
 
 
 def _normalise(word):
@@ -276,16 +272,16 @@ def test_the_base_image_is_a_build_argument_the_descriptor_pins():
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", base["digest"]), base
 
 
-# Debian packages of the compiler toolchain. The builder stage may install them to
+# Debian packages of a compiler toolchain. The builder stage may install them to
 # compile a wheel; the published stage must not, because they are not needed at
 # run time and are GPL software the image would otherwise redistribute.
 TOOLCHAIN_PACKAGES = re.compile(
-    r"^(build-essential|gcc|g\+\+|cpp|binutils|make)(-[\w.+]+)*$"
+    r"^(build-essential|gcc|g\+\+|cpp|binutils|make|clang|gfortran|libc6-dev)(-[\w.+]+)*$"
 )
 # The exact pins the image was last built and checked with. Moving one means
 # building the image again, checking it as the README describes, and updating
 # this table and the README together.
-EXPECTED_PINS = {
+VERIFIED_RELEASES = {
     "seed-data": "0.0.7",
     "xhtml2pdf": "0.2.28",
     "strands-agents-tools": "0.8.12",
@@ -335,7 +331,7 @@ def test_the_pinned_packages_are_installed_in_the_stage_the_published_one_copies
     stages = _stages()
     _name, final = stages[-1]
     assert not [w for w in _stage_run_words(final) if "==" in w], "pip in final stage"
-    for package in EXPECTED_PINS:
+    for package in VERIFIED_RELEASES:
         holders = [
             name
             for name, instructions in stages[:-1]
@@ -348,7 +344,7 @@ def test_the_pinned_packages_are_installed_in_the_stage_the_published_one_copies
         assert holders[0] in _stages_the_published_one_copies_from(), holders
 
 
-@pytest.mark.parametrize("package", sorted(EXPECTED_PINS))
+@pytest.mark.parametrize("package", sorted(VERIFIED_RELEASES))
 def test_the_pins_have_not_moved(package):
     _, version = _pin(package)
-    assert version == EXPECTED_PINS[package], (package, version)
+    assert version == VERIFIED_RELEASES[package], (package, version)
