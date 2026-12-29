@@ -11901,7 +11901,8 @@ Resources:
         # an earlier release gave them to the current one, and the earlier object
         # is deleted with every version (delete_every_version), so the moved rows do
         # not stay behind as a noncurrent version that a later deletion of the
-        # document cannot reach. Only the folders whose writes carry an earlier name.
+        # document cannot reach. Only the folders whose writes carry an earlier name
+        # (each legacy_key in save_reporting_data.py; the grant test reads them).
         - Statement:
             - Effect: Allow
               Action:
@@ -11915,6 +11916,8 @@ Resources:
                     - "document_reviews/*"
                     - "document_sections/*"
                     - "metering/*"
+                    - "rule_validation_details/*"
+                    - "rule_validation_summary/*"
             - Effect: Allow
               Action:
                 - s3:DeleteObjectVersion
@@ -11927,6 +11930,12 @@ Resources:
                   - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
                 - !Sub
                   - "arn:${AWS::Partition}:s3:::${Bucket}/metering/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/rule_validation_details/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/rule_validation_summary/*"
                   - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
         - Statement:
             - Effect: Allow

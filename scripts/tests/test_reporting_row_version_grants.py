@@ -15,7 +15,8 @@ The grants are limited to the folders that hold per-document rows
 (``REPORTING_ROW_FOLDERS``), so the Athena query-result folders and anything an
 extension writes elsewhere in the bucket are out of reach. These tests read that
 tuple from the module source and hold the Delete Tests resolver's grant equal to it,
-and the writer's grant to the folders whose writes carry an earlier release's name.
+and the writer's grant equal to the folders of every ``legacy_key`` it passes, read
+from ``save_reporting_data.py``.
 The partition-projection check at the end holds every Glue table in the templates to
 an open-ended date range.
 """
@@ -37,10 +38,9 @@ DOCUMENT_OBJECTS = (
     REPO_ROOT / "lib/idp_common_pkg/idp_common/reporting/document_objects.py"
 )
 
-#: The folders under which the writer deletes an object stored under an earlier
-#: release's name (``legacy_key`` in ``save_reporting_data.py``: sections,
-#: metering, reviews).
-WRITER_FOLDERS = {"document_reviews/", "document_sections/", "metering/"}
+SAVE_REPORTING_DATA = (
+    REPO_ROOT / "lib/idp_common_pkg/idp_common/reporting/save_reporting_data.py"
+)
 
 
 class _CfnLoader(_YamlLoaderBase):
@@ -79,6 +79,57 @@ def _row_folders() -> Set[str]:
                 if isinstance(e, ast.Constant) and isinstance(e.value, str)
             }
     raise AssertionError("REPORTING_ROW_FOLDERS is not a tuple in document_objects.py")
+
+
+def _leading_text(value: ast.expr, names: Dict[str, ast.expr]) -> str:
+    """The literal text a string or f-string starts with, following one name."""
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return value.value
+    if isinstance(value, ast.JoinedStr) and value.values:
+        first = value.values[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            return first.value
+        if (
+            isinstance(first, ast.FormattedValue)
+            and isinstance(first.value, ast.Name)
+            and first.value.id in names
+        ):
+            return _leading_text(names[first.value.id], {})
+    return ""
+
+
+def _writer_folders() -> Set[str]:
+    """The folders of every ``legacy_key`` the writer passes, from its source.
+
+    Each is an object the writer deletes, with every version, after writing the
+    same rows under the current name, so its role needs the versioned grants
+    there. A ``legacy_key`` whose folder cannot be read from the source fails,
+    so a new site is not missed.
+    """
+    tree = ast.parse(SAVE_REPORTING_DATA.read_text())
+    names: Dict[str, ast.expr] = {}
+    values: List[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    if target.id == "legacy_key":
+                        values.append(node.value)
+                    else:
+                        names[target.id] = node.value
+        elif isinstance(node, ast.keyword) and node.arg == "legacy_key":
+            values.append(node.value)
+    folders: Set[str] = set()
+    for value in values:
+        if isinstance(value, ast.Constant) and value.value is None:
+            continue
+        if isinstance(value, ast.Name) and value.id == "legacy_key":
+            continue
+        text = _leading_text(value, names)
+        assert "/" in text, f"no folder in legacy_key at line {value.lineno}"
+        folders.add(text.split("/", 1)[0] + "/")
+    assert folders, "no legacy_key site found in save_reporting_data.py"
+    return folders
 
 
 def _statements(function: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -145,9 +196,9 @@ def test_the_row_folders_exclude_the_query_result_folders():
 def test_the_writer_may_delete_every_version_of_an_earlier_name():
     function = _resources(TEMPLATE)["SaveReportingDataFunctionV2"]
     delete_folders, list_folders = _version_grants(function)
-    assert delete_folders == WRITER_FOLDERS
-    assert list_folders == WRITER_FOLDERS
-    assert WRITER_FOLDERS <= _row_folders()
+    assert delete_folders == _writer_folders()
+    assert list_folders == _writer_folders()
+    assert _writer_folders() <= _row_folders()
 
 
 def test_no_reporting_table_has_a_fixed_end_date():

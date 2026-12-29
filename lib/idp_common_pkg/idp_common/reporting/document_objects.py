@@ -43,7 +43,9 @@ a version id only writes a delete marker and leaves the rows recoverable as a
 noncurrent version until the bucket's lifecycle rule expires it. Each deleted
 key under one of :data:`REPORTING_ROW_FOLDERS` therefore has every version and
 delete marker listed (``ListObjectVersions`` scoped to that key) and deleted by
-version id (:func:`delete_every_version`).
+version id (:func:`delete_every_version`). Those folders are a fixed list,
+unlike the table folders above, because the IAM grants that allow a versioned
+delete have to name them.
 """
 
 from __future__ import annotations
@@ -368,7 +370,7 @@ def delete_every_version(
         )
     # List everything before deleting anything: a listing page's marker must
     # not name a version this module has already deleted.
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(versioned)))) as pool:
         listings = list(
             pool.map(lambda key: _versions_of(s3_client, bucket, key), versioned)
         )
