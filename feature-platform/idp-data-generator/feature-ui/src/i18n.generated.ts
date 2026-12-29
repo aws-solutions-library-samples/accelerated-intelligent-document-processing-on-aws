@@ -8,7 +8,7 @@
  * target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en.
+ * available to extensions). Locales: en, fr-CA.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -207,5 +207,27 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.idpDataGenerator.page.testStudioLink': [{ type: 0, value: 'Go to Test Studio → Test Sets' }],
     'extensions.idpDataGenerator.page.seedDocsLink': [{ type: 0, value: 'SEED generator documentation' }],
     'extensions.idpDataGenerator.page.opensInNewTab': [{ type: 0, value: 'Opens in a new tab' }],
+  },
+  'fr-CA': {
+    'extensions.idpDataGenerator.page.description': [
+      { type: 0, value: 'Générer des jeux de tests synthétiques étiquetés · v' },
+      { type: 1, value: 'version' },
+    ],
+    'extensions.idpDataGenerator.page.howTo': [
+      { type: 0, value: 'Lancez une génération à partir de ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: 'Studio de test → Jeux de tests → Générer un jeu de tests' }] },
+      { type: 0, value: '. Le jeu de tests obtenu apparaît dans la liste Jeux de tests lorsque le travail en arrière-plan est terminé.' },
+    ],
+    'extensions.idpDataGenerator.page.intro': [
+      {
+        type: 0,
+        value:
+          'Cette extension ajoute à l’accélérateur la génération de jeux de tests synthétiques. Générez des documents étiquetés (PDF + JSON de vérité terrain) à partir d’une description en langage courant ou d’un profil de configuration existant.',
+      },
+    ],
+    'extensions.idpDataGenerator.page.opensInNewTab': [{ type: 0, value: 'S’ouvre dans un nouvel onglet' }],
+    'extensions.idpDataGenerator.page.seedDocsLink': [{ type: 0, value: 'Documentation du générateur SEED' }],
+    'extensions.idpDataGenerator.page.testStudioLink': [{ type: 0, value: 'Aller à Studio de test → Jeux de tests' }],
+    'extensions.idpDataGenerator.page.title': [{ type: 0, value: 'Générateur de jeux de tests' }],
   },
 };

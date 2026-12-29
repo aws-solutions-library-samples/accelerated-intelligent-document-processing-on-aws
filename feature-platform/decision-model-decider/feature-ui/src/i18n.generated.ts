@@ -8,7 +8,7 @@
  * target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en.
+ * available to extensions). Locales: en, fr-CA.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -217,5 +217,37 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 8, value: 'link', children: [{ type: 0, value: 'Read the extension guide' }] },
       { type: 0, value: ' for the model, its licence, cost, and the settings this stack takes.' },
     ],
+  },
+  'fr-CA': {
+    'extensions.decisionModelDecider.page.configurationProfile': [{ type: 0, value: 'Profil de configuration' }],
+    'extensions.decisionModelDecider.page.description': [
+      { type: 0, value: 'v' },
+      { type: 1, value: 'version' },
+      { type: 0, value: ' — un modèle de décision qu’appelle votre pipeline' },
+    ],
+    'extensions.decisionModelDecider.page.endpoint': [{ type: 0, value: 'Point de terminaison' }],
+    'extensions.decisionModelDecider.page.endpointValue': [{ type: 0, value: 'La sortie DeciderEndpoint de la pile de l’extension' }],
+    'extensions.decisionModelDecider.page.guideLink': [
+      { type: 8, value: 'link', children: [{ type: 0, value: 'Consultez le guide de l’extension' }] },
+      { type: 0, value: ' pour connaître le modèle, sa licence, son coût et les paramètres que prend cette pile.' },
+    ],
+    'extensions.decisionModelDecider.page.hostStack': [{ type: 0, value: 'Pile hôte' }],
+    'extensions.decisionModelDecider.page.intro': [
+      {
+        type: 0,
+        value:
+          'Cette extension a intégré le Strands Decider dans une fonction Lambda de ce compte, à partir de validations figées du code source et du modèle. La classification des sections et la confiance de l’extraction peuvent l’appeler à la place d’un LLM : il renvoie une probabilité pour chaque classe plutôt qu’un texte généré.',
+      },
+    ],
+    'extensions.decisionModelDecider.page.profileNote': [
+      { type: 0, value: 'Le profil de configuration installé, nommé ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'profile' }] },
+      {
+        type: 0,
+        value:
+          ', règle la classification des sections sur le modèle de décision selon la stratégie séparer puis classifier, avec cette fonction comme point de terminaison. Son installation n’a pas modifié la configuration active : examinez-le dans la page Configuration et activez-le, ou copiez ses paramètres de classification des sections dans le profil que vous utilisez.',
+      },
+    ],
+    'extensions.decisionModelDecider.page.title': [{ type: 0, value: 'Modèle de décision : Strands Decider' }],
   },
 };

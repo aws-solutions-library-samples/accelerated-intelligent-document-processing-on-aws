@@ -8,7 +8,7 @@
  * target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en.
+ * available to extensions). Locales: en, fr-CA.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -239,5 +239,59 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.docsByStatus.status.failed': [{ type: 0, value: 'FAILED' }],
     'extensions.docsByStatus.status.cancelled': [{ type: 0, value: 'CANCELLED' }],
     'extensions.docsByStatus.status.hitlPending': [{ type: 0, value: 'HITL_PENDING' }],
+  },
+  'fr-CA': {
+    'extensions.docsByStatus.chart.ariaLabel': [{ type: 0, value: 'Répartition des documents par statut' }],
+    'extensions.docsByStatus.chart.count': [{ type: 0, value: 'Nombre' }],
+    'extensions.docsByStatus.chart.empty': [{ type: 0, value: 'Aucun document' }],
+    'extensions.docsByStatus.chart.segment': [
+      { type: 1, value: 'count' },
+      { type: 0, value: ' (' },
+      { type: 1, value: 'percent' },
+      { type: 0, value: ' %)' },
+    ],
+    'extensions.docsByStatus.chart.share': [{ type: 0, value: 'Proportion' }],
+    'extensions.docsByStatus.chart.sharePercent': [
+      { type: 1, value: 'percent' },
+      { type: 0, value: ' %' },
+    ],
+    'extensions.docsByStatus.page.description': [
+      { type: 0, value: 'Exemple d’extension · v' },
+      { type: 1, value: 'version' },
+      { type: 0, value: ' — décomptes en direct tirés de la table de suivi de l’IDP' },
+    ],
+    'extensions.docsByStatus.page.noEndpoint': [{ type: 0, value: 'Aucun point de terminaison d’API de l’extension n’est configuré.' }],
+    'extensions.docsByStatus.page.refresh': [{ type: 0, value: 'Actualiser' }],
+    'extensions.docsByStatus.page.title': [{ type: 0, value: 'Exemple : statut des documents' }],
+    'extensions.docsByStatus.status.cancelled': [{ type: 0, value: 'ANNULÉ' }],
+    'extensions.docsByStatus.status.classifying': [{ type: 0, value: 'CLASSIFICATION' }],
+    'extensions.docsByStatus.status.completed': [{ type: 0, value: 'TERMINÉ' }],
+    'extensions.docsByStatus.status.extracting': [{ type: 0, value: 'EXTRACTION' }],
+    'extensions.docsByStatus.status.failed': [{ type: 0, value: 'A ÉCHOUÉ' }],
+    'extensions.docsByStatus.status.hitlPending': [{ type: 0, value: 'RÉVISION HUMAINE EN ATTENTE' }],
+    'extensions.docsByStatus.status.new': [{ type: 0, value: 'NOUVEAU' }],
+    'extensions.docsByStatus.status.ocr': [{ type: 0, value: 'OCR' }],
+    'extensions.docsByStatus.status.postprocessing': [{ type: 0, value: 'POST-TRAITEMENT' }],
+    'extensions.docsByStatus.status.queued': [{ type: 0, value: 'EN FILE' }],
+    'extensions.docsByStatus.status.running': [{ type: 0, value: 'EXÉCUTION' }],
+    'extensions.docsByStatus.summary.asOf': [{ type: 0, value: 'En date du' }],
+    'extensions.docsByStatus.summary.total': [{ type: 0, value: 'Total' }],
+    'extensions.docsByStatus.summary.window': [{ type: 0, value: 'Période' }],
+    'extensions.docsByStatus.window.allTime': [{ type: 0, value: 'Depuis toujours' }],
+    'extensions.docsByStatus.window.days': [
+      { type: 1, value: 'count' },
+      { type: 0, value: ' j' },
+    ],
+    'extensions.docsByStatus.window.hours': [
+      { type: 1, value: 'count' },
+      { type: 0, value: ' h' },
+    ],
+    'extensions.docsByStatus.window.last24Hours': [{ type: 0, value: 'Dernières 24 heures' }],
+    'extensions.docsByStatus.window.last28Days': [{ type: 0, value: '28 derniers jours' }],
+    'extensions.docsByStatus.window.last7Days': [{ type: 0, value: '7 derniers jours' }],
+    'extensions.docsByStatus.window.weeks': [
+      { type: 1, value: 'count' },
+      { type: 0, value: ' sem.' },
+    ],
   },
 };

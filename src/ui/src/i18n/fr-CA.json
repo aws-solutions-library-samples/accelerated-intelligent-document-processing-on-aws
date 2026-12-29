@@ -19135,6 +19135,194 @@
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
   },
+  "extensions.decisionModelDecider.page.configurationProfile": {
+    "message": "Profil de configuration",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "extensions.decisionModelDecider.page.description": {
+    "message": "v{version} — un modèle de décision qu’appelle votre pipeline",
+    "sourceHash": "216f2b9f0544f540"
+  },
+  "extensions.decisionModelDecider.page.endpoint": {
+    "message": "Point de terminaison",
+    "sourceHash": "3df9726c68ba76d6"
+  },
+  "extensions.decisionModelDecider.page.endpointValue": {
+    "message": "La sortie DeciderEndpoint de la pile de l’extension",
+    "sourceHash": "4d0b3134fe9c3983"
+  },
+  "extensions.decisionModelDecider.page.guideLink": {
+    "message": "<link>Consultez le guide de l’extension</link> pour connaître le modèle, sa licence, son coût et les paramètres que prend cette pile.",
+    "sourceHash": "a33ff2198cbc19a0"
+  },
+  "extensions.decisionModelDecider.page.hostStack": {
+    "message": "Pile hôte",
+    "sourceHash": "81e72a138f0fd722"
+  },
+  "extensions.decisionModelDecider.page.intro": {
+    "message": "Cette extension a intégré le Strands Decider dans une fonction Lambda de ce compte, à partir de validations figées du code source et du modèle. La classification des sections et la confiance de l’extraction peuvent l’appeler à la place d’un LLM : il renvoie une probabilité pour chaque classe plutôt qu’un texte généré.",
+    "sourceHash": "a39cb7779bb168df"
+  },
+  "extensions.decisionModelDecider.page.profileNote": {
+    "message": "Le profil de configuration installé, nommé <code>{profile}</code>, règle la classification des sections sur le modèle de décision selon la stratégie séparer puis classifier, avec cette fonction comme point de terminaison. Son installation n’a pas modifié la configuration active : examinez-le dans la page Configuration et activez-le, ou copiez ses paramètres de classification des sections dans le profil que vous utilisez.",
+    "sourceHash": "194577d141222530"
+  },
+  "extensions.decisionModelDecider.page.title": {
+    "message": "Modèle de décision : Strands Decider",
+    "sourceHash": "1086c265e076e048"
+  },
+  "extensions.docsByStatus.chart.ariaLabel": {
+    "message": "Répartition des documents par statut",
+    "sourceHash": "74a28ced491a6da8"
+  },
+  "extensions.docsByStatus.chart.count": {
+    "message": "Nombre",
+    "sourceHash": "37bac4952becf21a"
+  },
+  "extensions.docsByStatus.chart.empty": {
+    "message": "Aucun document",
+    "sourceHash": "d36a9d93a116f0f1"
+  },
+  "extensions.docsByStatus.chart.segment": {
+    "message": "{count} ({percent} %)",
+    "sourceHash": "f0c046256df44849"
+  },
+  "extensions.docsByStatus.chart.share": {
+    "message": "Proportion",
+    "sourceHash": "29887a5ff9846ccc"
+  },
+  "extensions.docsByStatus.chart.sharePercent": {
+    "message": "{percent} %",
+    "sourceHash": "02a35530e04af183"
+  },
+  "extensions.docsByStatus.page.description": {
+    "message": "Exemple d’extension · v{version} — décomptes en direct tirés de la table de suivi de l’IDP",
+    "sourceHash": "f22de3cf26f366c8"
+  },
+  "extensions.docsByStatus.page.noEndpoint": {
+    "message": "Aucun point de terminaison d’API de l’extension n’est configuré.",
+    "sourceHash": "2994efdcff553192"
+  },
+  "extensions.docsByStatus.page.refresh": {
+    "message": "Actualiser",
+    "sourceHash": "0e91610117029a62"
+  },
+  "extensions.docsByStatus.page.title": {
+    "message": "Exemple : statut des documents",
+    "sourceHash": "e2849fbd64b27513"
+  },
+  "extensions.docsByStatus.status.cancelled": {
+    "message": "ANNULÉ",
+    "sourceHash": "8ab6812a66e4ac55"
+  },
+  "extensions.docsByStatus.status.classifying": {
+    "message": "CLASSIFICATION",
+    "sourceHash": "9303ac1e30fdc33c"
+  },
+  "extensions.docsByStatus.status.completed": {
+    "message": "TERMINÉ",
+    "sourceHash": "c48179f5246e3cc7"
+  },
+  "extensions.docsByStatus.status.extracting": {
+    "message": "EXTRACTION",
+    "sourceHash": "0257f41d29779b37"
+  },
+  "extensions.docsByStatus.status.failed": {
+    "message": "A ÉCHOUÉ",
+    "sourceHash": "02bd349299173f7f"
+  },
+  "extensions.docsByStatus.status.hitlPending": {
+    "message": "RÉVISION HUMAINE EN ATTENTE",
+    "sourceHash": "4965b04820efc546"
+  },
+  "extensions.docsByStatus.status.new": {
+    "message": "NOUVEAU",
+    "sourceHash": "a253ff09c5a8678e"
+  },
+  "extensions.docsByStatus.status.ocr": {
+    "message": "OCR",
+    "sourceHash": "5e5bea5354e3f22e"
+  },
+  "extensions.docsByStatus.status.postprocessing": {
+    "message": "POST-TRAITEMENT",
+    "sourceHash": "ca56eb5bfce54f61"
+  },
+  "extensions.docsByStatus.status.queued": {
+    "message": "EN FILE",
+    "sourceHash": "53e52ae5119bbf48"
+  },
+  "extensions.docsByStatus.status.running": {
+    "message": "EXÉCUTION",
+    "sourceHash": "d80ffc8dc0795348"
+  },
+  "extensions.docsByStatus.summary.asOf": {
+    "message": "En date du",
+    "sourceHash": "43157504da6a73f8"
+  },
+  "extensions.docsByStatus.summary.total": {
+    "message": "Total",
+    "sourceHash": "c9b3c38247f744e1"
+  },
+  "extensions.docsByStatus.summary.window": {
+    "message": "Période",
+    "sourceHash": "19734a1b58cabc22"
+  },
+  "extensions.docsByStatus.window.allTime": {
+    "message": "Depuis toujours",
+    "sourceHash": "9755c8d7d44a6258"
+  },
+  "extensions.docsByStatus.window.days": {
+    "message": "{count} j",
+    "sourceHash": "a41248a59b7cb787"
+  },
+  "extensions.docsByStatus.window.hours": {
+    "message": "{count} h",
+    "sourceHash": "5828ef1c1e95e0ba"
+  },
+  "extensions.docsByStatus.window.last24Hours": {
+    "message": "Dernières 24 heures",
+    "sourceHash": "5c37cf8f018b4ac5"
+  },
+  "extensions.docsByStatus.window.last28Days": {
+    "message": "28 derniers jours",
+    "sourceHash": "6f08e236da571e50"
+  },
+  "extensions.docsByStatus.window.last7Days": {
+    "message": "7 derniers jours",
+    "sourceHash": "0603deca4fcb660f"
+  },
+  "extensions.docsByStatus.window.weeks": {
+    "message": "{count} sem.",
+    "sourceHash": "2d652a93c47a5050"
+  },
+  "extensions.idpDataGenerator.page.description": {
+    "message": "Générer des jeux de tests synthétiques étiquetés · v{version}",
+    "sourceHash": "79e5481a24445f14"
+  },
+  "extensions.idpDataGenerator.page.howTo": {
+    "message": "Lancez une génération à partir de <b>Studio de test → Jeux de tests → Générer un jeu de tests</b>. Le jeu de tests obtenu apparaît dans la liste Jeux de tests lorsque le travail en arrière-plan est terminé.",
+    "sourceHash": "200fcd27221f0424"
+  },
+  "extensions.idpDataGenerator.page.intro": {
+    "message": "Cette extension ajoute à l’accélérateur la génération de jeux de tests synthétiques. Générez des documents étiquetés (PDF + JSON de vérité terrain) à partir d’une description en langage courant ou d’un profil de configuration existant.",
+    "sourceHash": "aab44eb5673643bd"
+  },
+  "extensions.idpDataGenerator.page.opensInNewTab": {
+    "message": "S’ouvre dans un nouvel onglet",
+    "sourceHash": "369d2f944cfd922a"
+  },
+  "extensions.idpDataGenerator.page.seedDocsLink": {
+    "message": "Documentation du générateur SEED",
+    "sourceHash": "036811297c692e49"
+  },
+  "extensions.idpDataGenerator.page.testStudioLink": {
+    "message": "Aller à Studio de test → Jeux de tests",
+    "sourceHash": "7cfd78c2e7257d04"
+  },
+  "extensions.idpDataGenerator.page.title": {
+    "message": "Générateur de jeux de tests",
+    "sourceHash": "376acf15d3ea19af"
+  },
   "featurePage.bundle.loadFailed": {
     "message": "Impossible de charger le paquet de code de la fonctionnalité depuis {url}",
     "sourceHash": "d79d1429edec18d1"
