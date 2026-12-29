@@ -169,7 +169,13 @@ in `template.yaml`).
 returns the keys under a prefix whose latest entry is a delete marker: objects deleted
 without a version id, whose earlier versions are still recoverable. `stop` is asked
 after each listing page, and a true answer ends the listing with the keys found so far,
-which is how the metering migration keeps the listing inside its time budget. The metering
+which is how the metering migration keeps the listing inside its time budget.
+
+Pass these functions a client from `reporting_s3_client(region=None, *, workers=8)`,
+which retries adaptively and holds two connections per worker: `delete_every_version`
+lists each key's versions, so many workers sharing a default client meet S3's
+request-rate limit. `scripts/migrate_metering_hour_partition.py` builds one with its
+`--concurrency` and uses it for both the move and the sweep. The metering
 migration passes its result to `delete_every_version` to remove the copies an
 earlier release's migration left behind.
 

@@ -108,8 +108,14 @@ _DELETE_BATCH = 1000
 DEFAULT_WORKERS = 8
 
 
-def reporting_s3_client(region: Optional[str] = None) -> Any:
-    """An S3 client with the adaptive retry mode this module's listings need."""
+def reporting_s3_client(
+    region: Optional[str] = None, *, workers: int = DEFAULT_WORKERS
+) -> Any:
+    """An S3 client with the adaptive retry mode this module's listings need.
+
+    ``workers`` is the number of threads that will share it; the connection
+    pool holds two per worker, so none waits for a connection.
+    """
     import boto3
     from botocore.config import Config
 
@@ -118,7 +124,7 @@ def reporting_s3_client(region: Optional[str] = None) -> Any:
         region_name=region,
         config=Config(
             retries={"max_attempts": 10, "mode": "adaptive"},
-            max_pool_connections=DEFAULT_WORKERS * 2,
+            max_pool_connections=max(1, workers) * 2,
         ),
     )
 

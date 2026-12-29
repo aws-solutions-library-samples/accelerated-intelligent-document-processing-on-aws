@@ -80,6 +80,7 @@ sys.path.insert(
 from idp_common.reporting.document_objects import (  # noqa: E402
     delete_every_version,
     keys_deleted_with_versions_left,
+    reporting_s3_client,
 )
 
 # pyarrow imported at module scope so a missing dep fails the OPERATOR
@@ -241,6 +242,7 @@ def migrate(
     bucket: str,
     dry_run: bool,
     concurrency: int = 50,
+    s3=None,
 ) -> tuple[int, int, int, int]:
     """Move every un-hour-partitioned metering parquet under ``bucket`` to
     its ``date=X/hour=HH/`` target — in parallel (copy-then-delete).
@@ -248,9 +250,13 @@ def migrate(
     Returns (moved, skipped, errors, unreadable). Files whose hour
     cannot be inferred are LEFT IN PLACE and reported as unreadable —
     operator must fix the underlying issue and re-run. See
-    ``_process_one`` for rationale.
+    ``_process_one`` for rationale. ``s3`` defaults to a client sized for
+    ``concurrency`` workers with adaptive retries (``reporting_s3_client``):
+    each worker now lists the versions of the file it moves, and a default
+    client meets S3's request-rate limit at this concurrency.
     """
-    s3 = boto3.client("s3")
+    if s3 is None:
+        s3 = reporting_s3_client(workers=concurrency)
     keys = list(iter_metering_parquet_keys(s3, bucket))
     moved = skipped = errors = unreadable = 0
     with ThreadPoolExecutor(max_workers=concurrency) as ex:
@@ -323,10 +329,14 @@ def main() -> int:
     if args.profile:
         boto3.setup_default_session(profile_name=args.profile)
 
+    # One client for both phases, sized for the workers and with adaptive
+    # retries, from the default session --profile selected above.
+    s3 = reporting_s3_client(workers=args.concurrency)
     moved, skipped, errors, unreadable = migrate(
         bucket=args.bucket,
         dry_run=args.dry_run,
         concurrency=args.concurrency,
+        s3=s3,
     )
     swept = 0
     sweep_problem = ""
@@ -335,9 +345,7 @@ def main() -> int:
         # fail a migration that completed: those versions expire with the
         # bucket's retention.
         try:
-            swept = sweep_leftovers(
-                boto3.client("s3"), args.bucket, args.dry_run, args.concurrency
-            )
+            swept = sweep_leftovers(s3, args.bucket, args.dry_run, args.concurrency)
         except Exception as e:
             sweep_problem = str(e)
     print(
@@ -348,9 +356,10 @@ def main() -> int:
     if sweep_problem:
         print(
             f"\nWARNING: the earlier versions of moved files were not deleted: "
-            f"{sweep_problem}. They expire with the bucket's retention; grant "
-            f"s3:ListBucketVersions and s3:DeleteObjectVersion and re-run to "
-            f"delete them now.",
+            f"{sweep_problem}. Re-run to delete them; if S3 refused access, "
+            f"grant s3:ListBucketVersions and s3:DeleteObjectVersion first. "
+            f"Otherwise they expire with the bucket's noncurrent-version "
+            f"retention, if it has one.",
             file=sys.stderr,
         )
     if unreadable:

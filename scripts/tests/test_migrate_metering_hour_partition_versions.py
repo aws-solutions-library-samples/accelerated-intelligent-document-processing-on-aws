@@ -118,3 +118,43 @@ def test_a_sweep_that_cannot_delete_keeps_the_summary_and_exit_code(
     captured = capsys.readouterr()
     assert "Summary: moved=3" in captured.out
     assert "were not deleted" in captured.err
+
+
+def test_both_phases_share_one_client_sized_for_the_workers(monkeypatch):
+    """A default client has standard retries and ten connections for 50 workers."""
+    script = _load()
+    built = []
+    clients = []
+
+    def fake_client(**kwargs):
+        built.append(kwargs)
+        return object()
+
+    def fake_migrate(**kwargs):
+        clients.append(kwargs["s3"])
+        return (0, 0, 0, 0)
+
+    def fake_sweep(s3, bucket, dry_run, concurrency):
+        clients.append(s3)
+        return 0
+
+    monkeypatch.setattr(script, "reporting_s3_client", fake_client)
+    monkeypatch.setattr(script, "migrate", fake_migrate)
+    monkeypatch.setattr(script, "sweep_leftovers", fake_sweep)
+    monkeypatch.setattr(
+        "sys.argv", ["migrate", "--bucket", BUCKET, "--concurrency", "40"]
+    )
+
+    assert script.main() == 0
+    assert built == [{"workers": 40}]
+    assert len(clients) == 2 and clients[0] is clients[1]
+
+
+def test_the_shared_client_retries_adaptively_with_a_connection_per_worker():
+    from idp_common.reporting.document_objects import reporting_s3_client
+
+    with patch.dict(os.environ, {"AWS_DEFAULT_REGION": "us-east-1"}):
+        client = reporting_s3_client(workers=50)
+    config = client.meta.config
+    assert config.retries["mode"] == "adaptive"
+    assert config.max_pool_connections >= 50
