@@ -1601,6 +1601,13 @@ because the arm64 Lambda base images exist on ECR Public only.
 `DMN Engine Build and Tests` no longer pulls an image at all: it uses Amazon
 Corretto 21 from `actions/setup-java` and the runner's Maven. GitLab's runners run
 in AWS, where ECR Public transfers are not metered, so it has no counterpart.
+`Image Build Smoke` also keeps the ECR Public images in the Actions cache, as
+the storage of a local registry the build uses as its `IDP_REGISTRY_MIRRORS`
+mirror, so a run that restores an entry pulls none of them from ECR Public. An
+entry saved by a pull request is readable by that pull request only; a
+`workflow_dispatch` run of `Developer Tests` on `develop` saves one every pull
+request to `develop` can restore, and is needed again after each change to
+`images/base-images.lock.json`.
 
 Four further contexts must **not** be required, because none of them reports on
 every pull request and a required check that does not report sits pending forever
