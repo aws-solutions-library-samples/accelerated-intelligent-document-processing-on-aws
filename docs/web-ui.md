@@ -1361,8 +1361,14 @@ once more.
   Amazon Bedrock Data Automation project`), and the progress messages of a Test Set Generator job
   (such as `55% Generating 5 synthetic document(s)`). In the extensions bundled with the solution, the
   text their own backends and the host send is theirs too: an error with no code the page can
-  translate (such as why a ConfBench test set ingest failed), and a name the page does not know, such
-  as a dataset tier or a rule result a newer backend adds, which shows as sent;
+  translate (such as why a ConfBench test set ingest failed) and, when a backend sends no message,
+  the HTTP status line the Sample: Document Status, PII Anonymization and health insurance review
+  pages show (such as `500 Internal Server Error`); the health insurance review sample's **Full
+  markdown summary**, which is the rule validation's own markdown, and the status of its Rules
+  Discovery jobs; and a name or sentence the page does not know, which shows as sent: a dataset tier,
+  its summary or a variant's note on the ConfBench page, or a claim status or rule result a newer
+  backend adds. Likewise the browser's own message when a page cannot reach its backend at all (such
+  as `Failed to fetch`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types, for the review queues, such as the **Default** queue, and for
   the sample documents on the **Upload Documents** page, and the names and descriptions of the
@@ -1390,7 +1396,10 @@ once more.
   the chosen language where the entry translates them; the extensions bundled with the solution
   have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
   English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
-  whose names are kept as their AWS Marketplace listings give them.
+  whose names are kept as their AWS Marketplace listings give them. On the PII Anonymization
+  pages, the mode names stay English, as the extension's guide names them: **Redact copy and
+  stop**, **Redact copy and continue** and **Tokenize and restore**, and in the Redaction Report
+  **Redact & stop** and **Redact & continue**.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;
