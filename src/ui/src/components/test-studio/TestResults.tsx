@@ -967,12 +967,12 @@ interface FieldMetricsSectionProps {
   confidenceMetrics: unknown;
 }
 
-// The per-field metrics table. It is a component of its own, rather than a callback
-// rendered inline, because it holds state: hooks called inside a conditional render
-// callback run on some renders and not others, which React refuses.
 /** The width of the information icon a header carries after its text (MetricInfo's button and its gap). */
 const INFO_ICON_PX = 24;
 
+// The per-field metrics table. It is a component of its own, rather than a callback
+// rendered inline, because it holds state: hooks called inside a conditional render
+// callback run on some renders and not others, which React refuses.
 const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSectionProps): React.JSX.Element => {
   const { formatFixed, formatPercent, locale } = useFormatters();
   const intl = useIntl();
