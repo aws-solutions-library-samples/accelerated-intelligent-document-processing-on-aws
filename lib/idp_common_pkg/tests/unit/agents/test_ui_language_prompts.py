@@ -9,6 +9,7 @@ translated UI language, must leave the prompt exactly as it was.
 """
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -135,10 +136,24 @@ def test_english_sub_agents_are_built_as_before(monkeypatch, kwargs):
     assert all("ui_locale" not in sub for sub in created)
 
 
+# The analytics prompt embeds the current time to the minute, so two builds that
+# straddle a minute boundary differ. Every build here reads this one instant.
+_FIXED_NOW = datetime(2026, 4, 9, 15, 14, 59, tzinfo=timezone.utc)
+
+
+class _FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return _FIXED_NOW if tz is None else _FIXED_NOW.astimezone(tz)
+
+
 def _analytics_prompt(**kwargs) -> str:
     from idp_common.agents.analytics.agent import create_analytics_agent
 
-    with patch("idp_common.agents.analytics.agent.strands.Agent") as agent:
+    with (
+        patch("idp_common.agents.analytics.agent.datetime", _FrozenDatetime),
+        patch("idp_common.agents.analytics.agent.strands.Agent") as agent,
+    ):
         create_analytics_agent(
             {
                 "aws_region": "us-east-1",
@@ -182,6 +197,12 @@ def test_analytics_prompt_is_unchanged_for_english_and_unknown_values(kwargs):
     english = _analytics_prompt()
     assert _analytics_prompt(**kwargs) == english
     assert "# Language" not in english
+
+
+def test_analytics_prompt_reads_the_pinned_clock():
+    # If the agent stops reading the clock through its module's ``datetime``, the
+    # pin above no longer applies and the comparisons here become flaky again.
+    assert "3:14 PM (UTC) on April 9, 2026" in _analytics_prompt()
 
 
 @pytest.mark.parametrize("locale", ["fr-CA", "ko"])
