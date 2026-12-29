@@ -104,8 +104,9 @@ const renderWizard = async (props: { generatorAvailable?: boolean } = {}): Promi
     FR_CA,
   );
   // Cloudscape's French built-ins load after the first render, apart from the catalog: until they
-  // arrive the step navigation reads "Steps", so wait for its French label before any check.
-  await waitFor(() => expect(document.querySelector('nav[aria-label="Étapes"]')).not.toBeNull());
+  // arrive the step navigation reads "Steps", so wait for its French label before any check. In a
+  // loaded run (two workers, every file) they can take longer than waitFor's default second.
+  await waitFor(() => expect(document.querySelector('nav[aria-label="Étapes"]')).not.toBeNull(), { timeout: 5000 });
 };
 
 const wizard = () => createWrapper(document.body).findWizard()!;
