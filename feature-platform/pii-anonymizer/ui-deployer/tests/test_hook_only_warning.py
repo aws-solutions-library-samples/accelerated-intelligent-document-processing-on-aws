@@ -25,12 +25,19 @@ SRC = Path(__file__).resolve().parents[2] / "feature-ui" / "src"
 MODULE = SRC / "hookOnly.ts"
 IN_CI = bool(os.getenv("CI") or os.getenv("GITLAB_CI") or os.getenv("GITHUB_ACTIONS"))
 
+# The helper returns the warning's message descriptor (the view words it). `out` holds the English
+# of each result, formatted by the page's own English formatter (i18n.generated.ts, which plain node
+# imports: erasable TypeScript only); `ids` holds the ids of the returned messages.
 HARNESS = """
 import * as m from %s;
+import { createText } from %s;
+const text = createText('en');
 let input = '';
 process.stdin.on('data', (d) => (input += d)).on('end', () => {
-  const out = JSON.parse(input).map(([name, args]) => m[name](...args));
-  process.stdout.write(JSON.stringify({ out, url: m.HOOK_ONLY_DOCS_URL }));
+  const raw = JSON.parse(input).map(([name, args]) => m[name](...args));
+  const out = raw.map((v) => (v ? text.t(v.message, v.values) : v));
+  const ids = raw.map((v) => (v ? v.message.id : v));
+  process.stdout.write(JSON.stringify({ out, ids, url: m.HOOK_ONLY_DOCS_URL }));
 });
 """
 
@@ -48,7 +55,13 @@ def _run(calls: list[tuple[str, list]]) -> dict:
             pytest.fail(f"{reason}. CI must run them, so give this job node.")
         pytest.skip(reason)
     done = subprocess.run(
-        ["node", "--input-type=module", "-e", HARNESS % json.dumps(str(MODULE))],
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            HARNESS
+            % tuple(json.dumps(str(SRC / n)) for n in ("hookOnly.ts", "i18n.generated.ts")),
+        ],
         input=json.dumps(calls),
         capture_output=True,
         text=True,
@@ -66,6 +79,7 @@ def _warning(base: dict | None, choices: dict) -> str | None:
 
 @pytest.mark.unit
 def test_a_hook_only_base_is_warned_about_in_the_redaction_modes() -> None:
+    assert _run([("hookOnlyBaseWarning", [HOOK_ONLY, REDACT])])["ids"] == ["extensions.piiAnonymizer.hookOnly.redact"]
     warning = _warning(HOOK_ONLY, REDACT)
     assert warning and "hook-only" in warning
     assert "calls Amazon Bedrock directly" in warning
@@ -94,6 +108,7 @@ def test_tokenize_mode_with_the_llm_method_is_warned_about() -> None:
     """The wizard writes `llm_model_id` for the llm method (#2882), and the
     tokenizer then calls Bedrock directly with it; its hooks stop the run on an
     error, so a denied call fails every document."""
+    assert _run([("hookOnlyBaseWarning", [HOOK_ONLY, TOKENIZE_LLM])])["ids"] == ["extensions.piiAnonymizer.hookOnly.tokenize"]
     warning = _warning(HOOK_ONLY, TOKENIZE_LLM)
     assert warning and "hook-only" in warning
     assert "LLM detection method calls Amazon Bedrock directly" in warning

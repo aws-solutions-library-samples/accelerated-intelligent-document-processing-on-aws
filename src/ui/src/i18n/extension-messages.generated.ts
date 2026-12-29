@@ -608,6 +608,840 @@ export const idpDataGeneratorAppMessages = defineMessages({
   },
 });
 
+/** feature-platform/pii-anonymizer/feature-ui/src/App.tsx */
+export const piiAnonymizerAppMessages = defineMessages({
+  appName: {
+    id: 'extensions.piiAnonymizer.app.name',
+    defaultMessage: 'PII Anonymization',
+    description:
+      "Title of the PII Anonymization extension's page, and the extension's name. Keep the name PII Anonymization as written in every language: the web UI's documentation names the extension in English.",
+  },
+  appDescription: {
+    id: 'extensions.piiAnonymizer.app.description',
+    defaultMessage: 'v{version} — redact PII from documents before the classification/extraction models see them',
+    description:
+      "Line under the title of the PII Anonymization extension's page. {version} is the installed version of the extension, such as 0.3.14. PII means personally identifiable information.",
+  },
+  experimentalHeader: {
+    id: 'extensions.piiAnonymizer.app.experimentalHeader',
+    defaultMessage: 'Experimental feature',
+    description: "Heading of the warning box at the top of the PII Anonymization extension's page.",
+  },
+  experimentalBody: {
+    id: 'extensions.piiAnonymizer.app.experimentalBody',
+    defaultMessage:
+      "PII Anonymization is <b>experimental and unproven</b>. Try it, but validate the redacted output yourself and do not rely on it as a sole PII control. We want your feedback — what works, what's missing, and the use cases you need — via GitHub issues at <b>github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws</b>.",
+    description:
+      "Text of the warning box at the top of the PII Anonymization extension's page. The two <b> tags make their text bold. Keep the name PII Anonymization and the GitHub address github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws as written; GitHub is a product name. PII means personally identifiable information.",
+  },
+  readOnlyHeader: {
+    id: 'extensions.piiAnonymizer.app.readOnlyHeader',
+    defaultMessage: 'Read-only',
+    description: "Heading of the notice shown on the PII Anonymization extension's page when its subscription is not active.",
+  },
+  readOnlyBody: {
+    id: 'extensions.piiAnonymizer.app.readOnlyBody',
+    defaultMessage: "This feature's subscription is not active. Views are shown but data is not loaded.",
+    description:
+      "Text of the notice shown on the PII Anonymization extension's page when its subscription is not active. A feature is an extension.",
+  },
+  tabPairing: {
+    id: 'extensions.piiAnonymizer.app.tabPairing',
+    defaultMessage: 'Config Pairing',
+    description:
+      "Name of the first tab of the PII Anonymization extension's page. The tab holds a form that creates configuration profiles that redact PII; a pairing is a matched pair of profiles.",
+  },
+  tabReport: {
+    id: 'extensions.piiAnonymizer.app.tabReport',
+    defaultMessage: 'Redaction Report',
+    description: "Name of the second tab of the PII Anonymization extension's page. The tab lists the documents whose PII was redacted.",
+  },
+});
+
+/** feature-platform/pii-anonymizer/feature-ui/src/ConfigPairingView.tsx */
+export const piiAnonymizerConfigPairingViewMessages = defineMessages({
+  pairingInactiveHeader: {
+    id: 'extensions.piiAnonymizer.pairing.inactiveHeader',
+    defaultMessage: 'Subscription not active',
+    description:
+      "Heading of the notice shown in the Config Pairing tab of the PII Anonymization extension's page when the subscription is not active.",
+  },
+  pairingInactiveBody: {
+    id: 'extensions.piiAnonymizer.pairing.inactiveBody',
+    defaultMessage: 'Activate the subscription to configure PII redaction.',
+    description: 'Text of the notice shown in the Config Pairing tab when the extension subscription is not active.',
+  },
+  pairingDescription: {
+    id: 'extensions.piiAnonymizer.pairing.description',
+    defaultMessage:
+      'Create a matched pair of configuration profiles that redact PII before processing, cloned from one of your existing profiles.',
+    description: 'Line under the title of the Config Pairing tab. A configuration profile is a named set of settings of the web UI.',
+  },
+  pairingRefreshAriaLabel: {
+    id: 'extensions.piiAnonymizer.pairing.refreshAriaLabel',
+    defaultMessage: 'Refresh configuration profiles',
+    description:
+      'Accessibility label (not shown) of the icon button next to the title of the Config Pairing tab that reloads the list of configuration profiles.',
+  },
+  pairingTitle: {
+    id: 'extensions.piiAnonymizer.pairing.title',
+    defaultMessage: 'Config Pairing',
+    description: 'Title of the Config Pairing tab, above its form.',
+  },
+  pairingErrorHeader: {
+    id: 'extensions.piiAnonymizer.pairing.errorHeader',
+    defaultMessage: 'Could not complete',
+    description: 'Heading of the red error box of the Config Pairing tab; the error text is under it.',
+  },
+  pairingTokenizerArnMissing: {
+    id: 'extensions.piiAnonymizer.pairing.tokenizerArnMissing',
+    defaultMessage: 'The feature API did not report the tokenizer ARN. Update the extension to a version with tokenize-and-restore mode.',
+    description:
+      "Error in the Config Pairing tab when the extension's own API did not give the tokenizer's ARN (an AWS resource identifier). Tokenize and restore is the name of a mode of the form; use the same wording as the mode's label. A feature API is the extension's own API.",
+  },
+  pairingHookArnMissing: {
+    id: 'extensions.piiAnonymizer.pairing.hookArnMissing',
+    defaultMessage:
+      'The feature API did not report the hook function ARN. Reload the page; if it persists, check the feature stack deployed cleanly.',
+    description:
+      "Error in the Config Pairing tab when the extension's own API did not give the ARN (an AWS resource identifier) of the extension's hook function. A feature API is the extension's own API; a feature stack is the extension's deployment.",
+  },
+  baseLabel: {
+    id: 'extensions.piiAnonymizer.pairing.baseLabel',
+    defaultMessage: 'Base configuration profile',
+    description:
+      'Label of the drop-down in the Config Pairing form that picks the existing configuration profile the new profiles are copied from.',
+  },
+  baseDescription: {
+    id: 'extensions.piiAnonymizer.pairing.baseDescription',
+    defaultMessage: 'Your existing working config. The pair is cloned from this so your extraction settings are preserved.',
+    description: 'Help text under the label of the base configuration profile drop-down. Config is short for configuration.',
+  },
+  basePlaceholder: {
+    id: 'extensions.piiAnonymizer.pairing.basePlaceholder',
+    defaultMessage: 'Choose a configuration profile to protect',
+    description: 'Placeholder of the base configuration profile drop-down, shown before a profile is picked.',
+  },
+  baseEmpty: {
+    id: 'extensions.piiAnonymizer.pairing.baseEmpty',
+    defaultMessage: 'No eligible configuration profiles found',
+    description: 'Text shown in the base configuration profile drop-down when no profile can be picked.',
+  },
+  baseActive: {
+    id: 'extensions.piiAnonymizer.pairing.baseActive',
+    defaultMessage: '{name} (active)',
+    description:
+      'Option of the base configuration profile drop-down for the profile that is currently active. {name} is the name of the profile, such as default; keep it as it is.',
+  },
+  hookOnlyHeader: {
+    id: 'extensions.piiAnonymizer.pairing.hookOnlyHeader',
+    defaultMessage: 'Hook-only base profile',
+    description:
+      'Heading of the warning box in the Config Pairing form shown when the chosen base profile is hook-only (every model call goes through a LambdaHook).',
+  },
+  hookOnlyLink: {
+    id: 'extensions.piiAnonymizer.pairing.hookOnlyLink',
+    defaultMessage: 'What a hook-only profile does not cover',
+    description: 'Text of the link at the end of the hook-only warning that opens the documentation about hook-only profiles in a new tab.',
+  },
+  modeLabel: {
+    id: 'extensions.piiAnonymizer.pairing.modeLabel',
+    defaultMessage: 'Mode',
+    description: 'Label of the drop-down in the Config Pairing form that picks how PII is protected.',
+  },
+  modeStopLabel: {
+    id: 'extensions.piiAnonymizer.mode.stopLabel',
+    defaultMessage: 'Redact copy and stop',
+    description:
+      'Option of the Mode drop-down: write a de-identified copy of the document and stop processing the original. The option is named in the hook-only warning (the message with the same wording in quotes); keep the two the same.',
+  },
+  modeStopDescription: {
+    id: 'extensions.piiAnonymizer.mode.stopDescription',
+    defaultMessage:
+      'Write the de-identified copy, then DELETE the original entirely so only the redacted version remains — the processing pipeline sees no PII (the detection pass itself does see the original).',
+    description:
+      'Description under the option Redact copy and stop of the Mode drop-down. PII means personally identifiable information. DELETE is in capital letters for emphasis.',
+  },
+  modeContinueLabel: {
+    id: 'extensions.piiAnonymizer.mode.continueLabel',
+    defaultMessage: 'Redact copy and continue',
+    description:
+      'Option of the Mode drop-down: write a de-identified copy of the document and also keep processing the original. The option is named in the hook-only warning (the message with the same wording in quotes); keep the two the same.',
+  },
+  modeContinueDescription: {
+    id: 'extensions.piiAnonymizer.mode.continueDescription',
+    defaultMessage:
+      'Write the de-identified copy AND keep processing the original as a separate document. Scope each to different users via allowedConfigVersions RBAC.',
+    description:
+      'Description under the option Redact copy and continue of the Mode drop-down. AND is in capital letters for emphasis. Keep allowedConfigVersions as written (a setting name); RBAC means role-based access control.',
+  },
+  modeTokenizeLabel: {
+    id: 'extensions.piiAnonymizer.mode.tokenizeLabel',
+    defaultMessage: 'Tokenize and restore',
+    description:
+      'Option of the Mode drop-down: replace PII with tokens during processing and restore the real values in the results. Also named in the notice that says a profile needs a model.',
+  },
+  modeTokenizeDescription: {
+    id: 'extensions.piiAnonymizer.mode.tokenizeDescription',
+    defaultMessage:
+      'Replace PII in the OCR output with tokens (Comprehend and regex; no LLM unless selected), process only the tokens, and write restored extraction results. One profile, Pipeline mode with Textract OCR. Reviewers in the PiiRevealer group can show real values.',
+    description:
+      'Description under the option Tokenize and restore of the Mode drop-down. Keep Comprehend, Textract and PiiRevealer (a user group name) as written. Pipeline mode is a mode of the web UI; use the name the web UI shows for it. OCR means optical character recognition; LLM means large language model.',
+  },
+  methodsLabel: {
+    id: 'extensions.piiAnonymizer.pairing.methodsLabel',
+    defaultMessage: 'Detection methods',
+    description: 'Label of the multi-select in the Config Pairing form (tokenize mode) that picks how PII is found.',
+  },
+  methodsDescription: {
+    id: 'extensions.piiAnonymizer.pairing.methodsDescription',
+    defaultMessage: 'Results of the selected methods are merged. Leave LLM off when no PII may reach a model.',
+    description: 'Help text under the Detection methods multi-select. LLM means large language model, and names an option of the list.',
+  },
+  methodsError: {
+    id: 'extensions.piiAnonymizer.pairing.methodsError',
+    defaultMessage: 'Select at least one method.',
+    description: 'Error under the Detection methods multi-select when no method is selected.',
+  },
+  methodComprehend: {
+    id: 'extensions.piiAnonymizer.method.comprehend',
+    defaultMessage: 'Amazon Comprehend',
+    description: 'Option of the Detection methods multi-select. Amazon Comprehend is an AWS service name; keep it as written.',
+  },
+  methodRegex: {
+    id: 'extensions.piiAnonymizer.method.regex',
+    defaultMessage: 'Regex patterns (built-in and custom)',
+    description:
+      'Option of the Detection methods multi-select: find PII with regular expressions. The option is named Regex patterns in the help text of the custom patterns field.',
+  },
+  methodLlm: {
+    id: 'extensions.piiAnonymizer.method.llm',
+    defaultMessage: 'LLM (text only; sends page text to the model)',
+    description: 'Option of the Detection methods multi-select: find PII with a large language model (LLM).',
+  },
+  llmModelLabel: {
+    id: 'extensions.piiAnonymizer.pairing.llmModelLabel',
+    defaultMessage: 'LLM detection model',
+    description: 'Label of the drop-down in the Config Pairing form (tokenize mode) that picks the model the LLM detection method uses.',
+  },
+  llmModelDescription: {
+    id: 'extensions.piiAnonymizer.pairing.llmModelDescription',
+    defaultMessage: "The model the LLM method sends each page's text to. Claude Haiku is the default.",
+    description: 'Help text under the LLM detection model drop-down. Claude Haiku is a model name; keep it as written.',
+  },
+  imageModeLabel: {
+    id: 'extensions.piiAnonymizer.pairing.imageModeLabel',
+    defaultMessage: 'Page images models receive',
+    description: 'Label of the drop-down in the Config Pairing form (tokenize mode) that picks what page images the processing models get.',
+  },
+  imageModeTextOnly: {
+    id: 'extensions.piiAnonymizer.imageMode.textOnly',
+    defaultMessage: 'Text only (no page pixels reach any model; reviewers see the page with tokens drawn in)',
+    description: 'Option of the Page images models receive drop-down.',
+  },
+  imageModeMasked: {
+    id: 'extensions.piiAnonymizer.imageMode.masked',
+    defaultMessage:
+      'Tokenized images to models too (tokens drawn over PII, signatures and figures blacked out; anything missed is visible)',
+    description: 'Option of the Page images models receive drop-down.',
+  },
+  customPatternsLabel: {
+    id: 'extensions.piiAnonymizer.pairing.customPatternsLabel',
+    defaultMessage: 'Custom regex patterns (optional)',
+    description:
+      'Label of the text area in the Config Pairing form (tokenize mode) where regular expression patterns can be typed as JSON.',
+  },
+  customPatternsDescription: {
+    id: 'extensions.piiAnonymizer.pairing.customPatternsDescription',
+    defaultMessage:
+      'JSON list, for example [\'{\'"name": "member_id", "pattern": "MB-\\\\d\'{\'6\'}\'", "entityType": "MEMBER_ID"\'}\']. A group named value limits the token to that group. Checked again, with timing probes, when a document is processed. Used only when Regex patterns is selected.',
+    description:
+      'Help text under the Custom regex patterns text area. The JSON example, with its keys name, pattern and entityType and the value member_id, MB-, MEMBER_ID and the regular expression, is code: keep it as written, and the word value in "A group named value" is a group name in the pattern. Regex patterns is the label of an option of the Detection methods list; use the same wording.',
+  },
+  detectionModelLabel: {
+    id: 'extensions.piiAnonymizer.pairing.detectionModelLabel',
+    defaultMessage: 'PII detection model',
+    description: 'Label of the drop-down in the Config Pairing form (redaction modes) that picks the model that finds PII.',
+  },
+  detectionModelDescription: {
+    id: 'extensions.piiAnonymizer.pairing.detectionModelDescription',
+    defaultMessage: 'Runs a detection pass per page before processing. Claude Haiku is the default (large output budget for dense forms).',
+    description: 'Help text under the PII detection model drop-down. Claude Haiku is a model name; keep it as written.',
+  },
+  modelHaiku: {
+    id: 'extensions.piiAnonymizer.model.haiku',
+    defaultMessage: 'Claude Haiku 4.5 (recommended — large output, strong recall)',
+    description: 'Option of the detection model drop-downs. Keep the model name Claude Haiku 4.5 as written.',
+  },
+  modelSonnet: {
+    id: 'extensions.piiAnonymizer.model.sonnet',
+    defaultMessage: 'Claude Sonnet 5 (best quality, highest cost)',
+    description: 'Option of the detection model drop-downs. Keep the model name Claude Sonnet 5 as written.',
+  },
+  modelNova: {
+    id: 'extensions.piiAnonymizer.model.nova',
+    defaultMessage: 'Amazon Nova Lite (cheapest — may truncate on dense docs)',
+    description: 'Option of the detection model drop-downs. Keep the model name Amazon Nova Lite as written.',
+  },
+  redactionLabel: {
+    id: 'extensions.piiAnonymizer.pairing.redactionLabel',
+    defaultMessage: 'Redaction style',
+    description: 'Label of the drop-down in the Config Pairing form (redaction modes) that picks how PII is replaced.',
+  },
+  redactionSynthetic: {
+    id: 'extensions.piiAnonymizer.redaction.synthetic',
+    defaultMessage: 'Synthetic (structure-preserving fake values — keeps extraction accuracy)',
+    description: 'Option of the Redaction style drop-down: replace PII with fake values of the same shape.',
+  },
+  redactionBlackout: {
+    id: 'extensions.piiAnonymizer.redaction.blackout',
+    defaultMessage: 'Blackout (solid boxes / [REDACTED])',
+    description:
+      'Option of the Redaction style drop-down: cover PII with solid boxes or the text [REDACTED]. Keep [REDACTED] as written: it is the text the redacted documents contain.',
+  },
+  storeMappingLabel: {
+    id: 'extensions.piiAnonymizer.pairing.storeMappingLabel',
+    defaultMessage: 'Store PII mapping (sensitive)',
+    description:
+      'Label of the check box field in the Config Pairing form (redaction modes) that decides whether the real-to-fake value map is saved.',
+  },
+  storeMappingDescription: {
+    id: 'extensions.piiAnonymizer.pairing.storeMappingDescription',
+    defaultMessage:
+      "When synthetic redaction is used, save the original→fake value map so it can be viewed in the Redaction Report. The mapping IS real PII (a re-identification key); it is encrypted and shown only to users with access to the original's configuration profile. Off by default.",
+    description:
+      'Help text under the Store PII mapping label. Redaction Report is the name of the other tab of the page; use the wording of that tab. IS is in capital letters for emphasis.',
+  },
+  storeMappingCheckbox: {
+    id: 'extensions.piiAnonymizer.pairing.storeMappingCheckbox',
+    defaultMessage: 'Store original→synthetic mapping for this pair',
+    description: 'Text of the check box of the Store PII mapping field.',
+  },
+  willCreateTokenize: {
+    id: 'extensions.piiAnonymizer.pairing.willCreateTokenize',
+    defaultMessage: 'Will create <b>{name}</b>, non-active. Documents uploaded under it are tokenized after OCR and processed as tokens.',
+    description:
+      'Note under the form in tokenize mode, before saving. {name} is the name of the configuration profile that will be created, such as my-base__pii_tokens; keep it as it is. The <b> tag makes the name bold. OCR means optical character recognition.',
+  },
+  willCreatePair: {
+    id: 'extensions.piiAnonymizer.pairing.willCreatePair',
+    defaultMessage:
+      'Will create <b>{initiating}</b> (initiating, with redaction) and <b>{companion}</b> (companion, processes the redacted copy). Both start non-active.',
+    description:
+      'Note under the form in the redaction modes, before saving. {initiating} and {companion} are names of the two configuration profiles that will be created, such as my-base__pii_stop and my-base__pii_target; keep them as they are. The <b> tags make the names bold.',
+  },
+  saveTokenizeProfile: {
+    id: 'extensions.piiAnonymizer.pairing.saveTokenizeProfile',
+    defaultMessage: 'Save tokenize profile',
+    description: 'Button of the Config Pairing form in tokenize mode that saves the new configuration profile.',
+  },
+  saveConfigPair: {
+    id: 'extensions.piiAnonymizer.pairing.saveConfigPair',
+    defaultMessage: 'Save config pair',
+    description: 'Button of the Config Pairing form in the redaction modes that saves the pair of new configuration profiles.',
+  },
+  resultPairHeader: {
+    id: 'extensions.piiAnonymizer.result.pairHeader',
+    defaultMessage: 'Config pair created (non-active)',
+    description:
+      'Heading of the green box shown after the pair of profiles was saved. Non-active means the profiles are saved but not in use.',
+  },
+  resultTokenizeHeader: {
+    id: 'extensions.piiAnonymizer.result.tokenizeHeader',
+    defaultMessage: 'Tokenize profile created (non-active)',
+    description:
+      'Heading of the green box shown after the tokenize profile was saved. Non-active means the profile is saved but not in use.',
+  },
+  resultInitiating: {
+    id: 'extensions.piiAnonymizer.result.initiating',
+    defaultMessage: 'Initiating: <b>{name}</b>',
+    description:
+      'Line of the green result box naming the initiating profile of a pair, the one that redacts before processing. {name} is the profile name, such as my-base__pii_stop; keep it as it is. The <b> tag makes the name bold.',
+  },
+  resultProfile: {
+    id: 'extensions.piiAnonymizer.result.profile',
+    defaultMessage: 'Profile: <b>{name}</b>',
+    description:
+      'Line of the green result box naming the saved tokenize profile. {name} is the profile name, such as my-base__pii_tokens; keep it as it is. The <b> tag makes the name bold.',
+  },
+  resultCompanion: {
+    id: 'extensions.piiAnonymizer.result.companion',
+    defaultMessage: 'Companion: <b>{name}</b>',
+    description:
+      'Line of the green result box naming the companion profile of a pair, the one that processes the redacted copy. {name} is the profile name, such as my-base__pii_target; keep it as it is. The <b> tag makes the name bold.',
+  },
+  resultWarningsHeader: {
+    id: 'extensions.piiAnonymizer.result.warningsHeader',
+    defaultMessage: 'Saved, with warnings',
+    description: 'Heading of the yellow box inside the green result box that lists what to know about the saved profile.',
+  },
+  resultTokenizeNext: {
+    id: 'extensions.piiAnonymizer.result.tokenizeNext',
+    defaultMessage:
+      "Activate the profile to start tokenizing. Restored extraction results are written to the extension's restricted bucket; reviewers in the PiiRevealer group can show real values in the section editor.",
+    description:
+      'Next-step text in the green result box after saving a tokenize profile. Keep PiiRevealer (a user group name) as written. The section editor is a screen of the web UI; use the name the web UI shows for it.',
+  },
+  resultPairNext: {
+    id: 'extensions.piiAnonymizer.result.pairNext',
+    defaultMessage:
+      'Activate the initiating profile to start redacting. Documents uploaded under it are redacted first; the redacted copy is processed under the companion profile. A document that upload metadata, a prefix mapping or an attribute mapping routes to another profile is not redacted.',
+    description: 'Next-step text in the green result box after saving a pair of profiles.',
+  },
+  activate: {
+    id: 'extensions.piiAnonymizer.result.activate',
+    defaultMessage: 'Activate {name}',
+    description:
+      'Button of the green result box that makes the saved profile the active one. {name} is the profile name, such as my-base__pii_stop; keep it as it is.',
+  },
+});
+
+/** feature-platform/pii-anonymizer/feature-ui/src/RedactionReportView.tsx */
+export const piiAnonymizerRedactionReportViewMessages = defineMessages({
+  reportInactiveHeader: {
+    id: 'extensions.piiAnonymizer.report.inactiveHeader',
+    defaultMessage: 'Subscription not active',
+    description: 'Heading of the notice shown in the Redaction Report tab when the extension subscription is not active.',
+  },
+  reportInactiveBody: {
+    id: 'extensions.piiAnonymizer.report.inactiveBody',
+    defaultMessage: 'Activate the subscription to view redaction activity.',
+    description: 'Text of the notice shown in the Redaction Report tab when the extension subscription is not active.',
+  },
+  reportTitle: {
+    id: 'extensions.piiAnonymizer.report.title',
+    defaultMessage: 'Redaction Report',
+    description: 'Title of the Redaction Report tab, above the table of redacted documents.',
+  },
+  reportDescription: {
+    id: 'extensions.piiAnonymizer.report.description',
+    defaultMessage: 'Metadata-only audit of redacted documents — no PII is stored or shown. {count} PII items redacted in view.',
+    description:
+      'Line under the title of the Redaction Report tab. {count} is how many PII items were redacted in the documents of the table, already written with the digit grouping of the UI language, such as 1,042. PII means personally identifiable information.',
+  },
+  reportWindowAriaLabel: {
+    id: 'extensions.piiAnonymizer.report.windowAriaLabel',
+    defaultMessage: 'Time window filter',
+    description: 'Accessibility label (not shown) of the drop-down of the Redaction Report that picks how far back documents are listed.',
+  },
+  reportRefreshAriaLabel: {
+    id: 'extensions.piiAnonymizer.report.refreshAriaLabel',
+    defaultMessage: 'Refresh redaction report',
+    description: 'Accessibility label (not shown) of the icon button of the Redaction Report that reloads the table.',
+  },
+  reportErrorHeader: {
+    id: 'extensions.piiAnonymizer.report.errorHeader',
+    defaultMessage: 'Could not load report',
+    description: 'Heading of the red error box of the Redaction Report tab; the error text is under it.',
+  },
+  reportEmpty: {
+    id: 'extensions.piiAnonymizer.report.empty',
+    defaultMessage: 'No documents redacted yet.',
+    description: 'Text of the empty Redaction Report table.',
+  },
+  reportFilterAriaLabel: {
+    id: 'extensions.piiAnonymizer.report.filterAriaLabel',
+    defaultMessage: 'Filter redacted documents',
+    description: 'Accessibility label (not shown) of the text filter above the Redaction Report table.',
+  },
+  reportFilterPlaceholder: {
+    id: 'extensions.piiAnonymizer.report.filterPlaceholder',
+    defaultMessage: 'Find documents',
+    description: 'Placeholder of the text filter above the Redaction Report table.',
+  },
+  reportCountText: {
+    id: 'extensions.piiAnonymizer.report.countText',
+    defaultMessage: '{count, plural, one {# match} other {# matches}}',
+    description:
+      'Count shown next to the text filter of the Redaction Report table. {count} is how many table rows match the filter, such as 0, 1 or 12.',
+  },
+  prefsTitle: {
+    id: 'extensions.piiAnonymizer.report.prefsTitle',
+    defaultMessage: 'Preferences',
+    description: 'Title of the preferences dialog of the Redaction Report table.',
+  },
+  prefsConfirm: {
+    id: 'extensions.piiAnonymizer.report.prefsConfirm',
+    defaultMessage: 'Confirm',
+    description: 'Button of the preferences dialog of the Redaction Report table that saves the choices.',
+  },
+  prefsCancel: {
+    id: 'extensions.piiAnonymizer.report.prefsCancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the preferences dialog of the Redaction Report table that closes it without saving.',
+  },
+  prefsPageSize: {
+    id: 'extensions.piiAnonymizer.report.prefsPageSize',
+    defaultMessage: 'Page size',
+    description: 'Heading of the page size choices in the preferences dialog of the Redaction Report table.',
+  },
+  prefsPageSizeOption: {
+    id: 'extensions.piiAnonymizer.report.prefsPageSizeOption',
+    defaultMessage: '{count, plural, one {# document} other {# documents}}',
+    description:
+      'Page size choice in the preferences dialog of the Redaction Report table. {count} is the number of rows per page: 10, 25 or 50.',
+  },
+  prefsWrapLabel: {
+    id: 'extensions.piiAnonymizer.report.prefsWrapLabel',
+    defaultMessage: 'Wrap lines',
+    description:
+      'Label of the check box in the preferences dialog of the Redaction Report table that wraps long values onto several lines.',
+  },
+  prefsWrapDescription: {
+    id: 'extensions.piiAnonymizer.report.prefsWrapDescription',
+    defaultMessage: 'Wrap long values (e.g. document keys) onto multiple lines',
+    description: 'Help text of the Wrap lines check box. A document key is the storage path of a document.',
+  },
+  prefsColumnsTitle: {
+    id: 'extensions.piiAnonymizer.report.prefsColumnsTitle',
+    defaultMessage: 'Select visible columns',
+    description: 'Heading of the column choices in the preferences dialog of the Redaction Report table.',
+  },
+  prefsColumnsGroup: {
+    id: 'extensions.piiAnonymizer.report.prefsColumnsGroup',
+    defaultMessage: 'Report columns',
+    description: 'Name of the group of columns in the column choices of the preferences dialog of the Redaction Report table.',
+  },
+  windowTwoHours: {
+    id: 'extensions.piiAnonymizer.window.twoHours',
+    defaultMessage: '2 hrs',
+    description: 'Option of the time window drop-down of the Redaction Report: documents of the last 2 hours. hrs is short for hours.',
+  },
+  windowFourHours: {
+    id: 'extensions.piiAnonymizer.window.fourHours',
+    defaultMessage: '4 hrs',
+    description: 'Option of the time window drop-down of the Redaction Report: documents of the last 4 hours. hrs is short for hours.',
+  },
+  windowEightHours: {
+    id: 'extensions.piiAnonymizer.window.eightHours',
+    defaultMessage: '8 hrs',
+    description: 'Option of the time window drop-down of the Redaction Report: documents of the last 8 hours. hrs is short for hours.',
+  },
+  windowOneDay: {
+    id: 'extensions.piiAnonymizer.window.oneDay',
+    defaultMessage: '1 day',
+    description: 'Option of the time window drop-down of the Redaction Report: documents of the last day.',
+  },
+  windowTwoDays: {
+    id: 'extensions.piiAnonymizer.window.twoDays',
+    defaultMessage: '2 days',
+    description: 'Option of the time window drop-down of the Redaction Report: documents of the last 2 days.',
+  },
+  windowOneWeek: {
+    id: 'extensions.piiAnonymizer.window.oneWeek',
+    defaultMessage: '1 week',
+    description: 'Option of the time window drop-down of the Redaction Report: documents of the last week.',
+  },
+  windowTwoWeeks: {
+    id: 'extensions.piiAnonymizer.window.twoWeeks',
+    defaultMessage: '2 weeks',
+    description: 'Option of the time window drop-down of the Redaction Report: documents of the last 2 weeks.',
+  },
+  windowThirtyDays: {
+    id: 'extensions.piiAnonymizer.window.thirtyDays',
+    defaultMessage: '30 days',
+    description: 'Option of the time window drop-down of the Redaction Report: documents of the last 30 days.',
+  },
+  columnDocument: {
+    id: 'extensions.piiAnonymizer.column.document',
+    defaultMessage: 'Document',
+    description:
+      'Column header of the Redaction Report table: the document name. Also an option of the column choices of the preferences dialog.',
+  },
+  columnMapping: {
+    id: 'extensions.piiAnonymizer.column.mapping',
+    defaultMessage: 'PII mapping',
+    description:
+      'Column header of the Redaction Report table: the real-to-fake value map of the document. Also an option of the column choices of the preferences dialog. PII means personally identifiable information.',
+  },
+  columnPiiCount: {
+    id: 'extensions.piiAnonymizer.column.piiCount',
+    defaultMessage: 'PII redacted',
+    description:
+      'Column header of the Redaction Report table: how many PII items were redacted in the document. Also an option of the column choices of the preferences dialog.',
+  },
+  columnMode: {
+    id: 'extensions.piiAnonymizer.column.mode',
+    defaultMessage: 'Mode',
+    description:
+      'Column header of the Redaction Report table: the redaction mode used. Also an option of the column choices of the preferences dialog.',
+  },
+  columnAttributes: {
+    id: 'extensions.piiAnonymizer.column.attributes',
+    defaultMessage: 'Attributes',
+    description:
+      'Column header of the Redaction Report table: whether the document attributes reached the redacted copy. Also an option of the column choices of the preferences dialog.',
+  },
+  columnWhen: {
+    id: 'extensions.piiAnonymizer.column.when',
+    defaultMessage: 'When',
+    description:
+      'Column header of the Redaction Report table: the date and time of the redaction. Also an option of the column choices of the preferences dialog.',
+  },
+  columnProcessedAs: {
+    id: 'extensions.piiAnonymizer.column.processedAs',
+    defaultMessage: 'Processed as',
+    description:
+      'Column header of the Redaction Report table: the name of the configuration profile that processed the redacted copy. Also an option of the column choices of the preferences dialog.',
+  },
+  columnRedactedCopy: {
+    id: 'extensions.piiAnonymizer.column.redactedCopy',
+    defaultMessage: 'Redacted copy',
+    description:
+      'Column header of the Redaction Report table: the storage path of the redacted copy. Also an option of the column choices of the preferences dialog.',
+  },
+  modeRedactStop: {
+    id: 'extensions.piiAnonymizer.cell.redactStop',
+    defaultMessage: 'Redact & stop',
+    description:
+      'Cell of the Mode column of the Redaction Report table: the document was redacted in the mode Redact copy and stop. A short form of that mode name.',
+  },
+  modeRedactContinue: {
+    id: 'extensions.piiAnonymizer.cell.redactContinue',
+    defaultMessage: 'Redact & continue',
+    description:
+      'Cell of the Mode column of the Redaction Report table: the document was redacted in the mode Redact copy and continue. A short form of that mode name.',
+  },
+  attributesCarried: {
+    id: 'extensions.piiAnonymizer.cell.carried',
+    defaultMessage: 'Carried',
+    description: 'Cell of the Attributes column of the Redaction Report table: the original document attributes reached the redacted copy.',
+  },
+  attributesCarriedTrimmed: {
+    id: 'extensions.piiAnonymizer.cell.carriedTrimmed',
+    defaultMessage: 'Carried, trimmed',
+    description:
+      'Cell of the Attributes column of the Redaction Report table: the attributes reached the redacted copy, but extra spaces in a value were collapsed.',
+  },
+  attributesDropped: {
+    id: 'extensions.piiAnonymizer.cell.dropped',
+    defaultMessage: 'Dropped',
+    description: 'Cell of the Attributes column of the Redaction Report table: the attributes did not reach the redacted copy.',
+  },
+  viewMapping: {
+    id: 'extensions.piiAnonymizer.cell.viewMapping',
+    defaultMessage: 'View mapping',
+    description: 'Link in the PII mapping column of the Redaction Report table that opens the real-to-fake value map of the document.',
+  },
+  mappingNotStored: {
+    id: 'extensions.piiAnonymizer.cell.notStored',
+    defaultMessage: 'not stored',
+    description: 'Cell of the PII mapping column of the Redaction Report table: no value map was saved for the document.',
+  },
+  mappingTitle: {
+    id: 'extensions.piiAnonymizer.mapping.title',
+    defaultMessage: 'PII mapping (sensitive)',
+    description: 'Title of the dialog that shows the real-to-fake value map of a document. PII means personally identifiable information.',
+  },
+  mappingClose: {
+    id: 'extensions.piiAnonymizer.mapping.close',
+    defaultMessage: 'Close',
+    description: 'Button that closes the PII mapping dialog.',
+  },
+  mappingWarning: {
+    id: 'extensions.piiAnonymizer.mapping.warning',
+    defaultMessage:
+      'This is the original→synthetic mapping — it contains the real PII. You can see it because you have access to the configuration profile that processed the original document.',
+    description: 'Warning at the top of the PII mapping dialog. PII means personally identifiable information.',
+  },
+  mappingEmpty: {
+    id: 'extensions.piiAnonymizer.mapping.empty',
+    defaultMessage: 'No mapping entries.',
+    description: 'Text of the empty table of the PII mapping dialog.',
+  },
+  mappingColumnOriginal: {
+    id: 'extensions.piiAnonymizer.mapping.columnOriginal',
+    defaultMessage: 'Original',
+    description: 'Column header of the table of the PII mapping dialog: the real value found in the document.',
+  },
+  mappingColumnSynthetic: {
+    id: 'extensions.piiAnonymizer.mapping.columnSynthetic',
+    defaultMessage: 'Synthetic replacement',
+    description: 'Column header of the table of the PII mapping dialog: the fake value that replaced the real one.',
+  },
+});
+
+/** feature-platform/pii-anonymizer/feature-ui/src/api.ts */
+export const piiAnonymizerApiMessages = defineMessages({
+  noEndpoint: {
+    id: 'extensions.piiAnonymizer.api.noEndpoint',
+    defaultMessage: 'No feature API endpoint configured.',
+    description:
+      "Error when the extension has no web address for its own API, so the Redaction Report cannot load. A feature API is the extension's own API.",
+  },
+});
+
+/** feature-platform/pii-anonymizer/feature-ui/src/hookOnly.ts */
+export const piiAnonymizerHookOnlyMessages = defineMessages({
+  hookOnlyTokenize: {
+    id: 'extensions.piiAnonymizer.hookOnly.tokenize',
+    defaultMessage:
+      "This base profile is hook-only. The tokenizer's LLM detection method calls Amazon Bedrock directly with the model chosen here, not through the profile's LambdaHook, and the saved profile still reports itself as hook-only. Where IAM denies Bedrock to the extension, detection fails, and because the tokenizer's hooks stop the run on an error, every document processed under the profile then fails.",
+    description:
+      'Warning in the Config Pairing form (tokenize mode) when the chosen base profile is hook-only and the LLM detection method is selected. Keep Amazon Bedrock, IAM and LambdaHook as written. LLM means large language model.',
+  },
+  hookOnlyRedact: {
+    id: 'extensions.piiAnonymizer.hookOnly.redact',
+    defaultMessage:
+      'This base profile is hook-only. The anonymizer\'s detection pass calls Amazon Bedrock directly with the PII detection model chosen here, not through the profile\'s LambdaHook, and the saved profile still reports itself as hook-only. Where IAM denies Bedrock to the extension, detection fails: under "Redact copy and stop" every document processed under the profile then fails, and under "Redact copy and continue" the original is processed with no redacted copy written.',
+    description:
+      'Warning in the Config Pairing form (redaction modes) when the chosen base profile is hook-only. Keep Amazon Bedrock, IAM and LambdaHook as written. The two quoted names are the labels of the options Redact copy and stop and Redact copy and continue of the Mode drop-down: write them exactly as those labels. PII means personally identifiable information.',
+  },
+});
+
+/** feature-platform/pii-anonymizer/feature-ui/src/hostGraphql.ts */
+export const piiAnonymizerHostGraphqlMessages = defineMessages({
+  hostClientMissing: {
+    id: 'extensions.piiAnonymizer.host.clientMissing',
+    defaultMessage:
+      'Host API client not available (window.IdpFeatureHost.generateClient). The host UI may be older than the version that exposes it.',
+    description:
+      'Error when the web UI does not offer the calls the page needs. Keep window.IdpFeatureHost.generateClient as written (code). The host UI is the web UI the extension runs in.',
+  },
+  hostEmptyResponse: {
+    id: 'extensions.piiAnonymizer.host.emptyResponse',
+    defaultMessage: 'Empty GraphQL response',
+    description: 'Error when a call to the web UI returned nothing. GraphQL is a technology name; keep it as written.',
+  },
+  hostListFailed: {
+    id: 'extensions.piiAnonymizer.host.listFailed',
+    defaultMessage: 'Could not list configuration profiles',
+    description: 'Error when the list of configuration profiles could not be read and the web UI gave no reason.',
+  },
+  hostValueNotJson: {
+    id: 'extensions.piiAnonymizer.host.valueNotJson',
+    defaultMessage: '{versionName}: {part} is not valid JSON',
+    description:
+      'Error when part of a configuration profile could not be read. {versionName} is the profile name, such as my-base. {part} is Default or Custom, the two parts of a profile; keep both as written.',
+  },
+  hostValueNotObject: {
+    id: 'extensions.piiAnonymizer.host.valueNotObject',
+    defaultMessage: '{versionName}: {part} is not a configuration object',
+    description:
+      'Error when part of a configuration profile is not a configuration. {versionName} is the profile name, such as my-base. {part} is Default or Custom, the two parts of a profile; keep both as written.',
+  },
+  hostReadFailed: {
+    id: 'extensions.piiAnonymizer.host.readFailed',
+    defaultMessage: 'Could not read {versionName}',
+    description:
+      'Error when a configuration profile could not be read and the web UI gave no reason. {versionName} is the profile name, such as my-base; keep it as it is.',
+  },
+  hostReadEmpty: {
+    id: 'extensions.piiAnonymizer.host.readEmpty',
+    defaultMessage: 'Could not read {versionName}: the host returned an empty configuration',
+    description:
+      'Error when a configuration profile came back empty. {versionName} is the profile name, such as my-base; keep it as it is. The host is the web UI.',
+  },
+  hostSaveFailed: {
+    id: 'extensions.piiAnonymizer.host.saveFailed',
+    defaultMessage: 'Could not save {versionName}',
+    description:
+      'Error when a configuration profile could not be saved and the web UI gave no reason. {versionName} is the profile name, such as my-base__pii_stop; keep it as it is.',
+  },
+  hostActivateFailed: {
+    id: 'extensions.piiAnonymizer.host.activateFailed',
+    defaultMessage: 'Could not activate {versionName}',
+    description:
+      'Error when a configuration profile could not be made active and the web UI gave no reason. {versionName} is the profile name; keep it as it is.',
+  },
+});
+
+/** feature-platform/pii-anonymizer/feature-ui/src/tokenizeConfig.ts */
+export const piiAnonymizerTokenizeConfigMessages = defineMessages({
+  patternsNotList: {
+    id: 'extensions.piiAnonymizer.pattern.notList',
+    defaultMessage: 'Custom patterns must be a JSON list.',
+    description: 'Error under the Custom regex patterns text area when its text is not a JSON list.',
+  },
+  patternNeedsName: {
+    id: 'extensions.piiAnonymizer.pattern.needsName',
+    defaultMessage: 'Pattern {label} needs a name.',
+    description:
+      'Error under the Custom regex patterns text area. {label} identifies the pattern: its name in straight quotes, such as "member_id", or its position, such as #2. Keep it as it is.',
+  },
+  patternNoText: {
+    id: 'extensions.piiAnonymizer.pattern.noText',
+    defaultMessage: 'Pattern {label} has no pattern text.',
+    description:
+      'Error under the Custom regex patterns text area. {label} identifies the pattern: its name in straight quotes, such as "member_id", or its position, such as #2. Keep it as it is.',
+  },
+  patternTooLong: {
+    id: 'extensions.piiAnonymizer.pattern.tooLong',
+    defaultMessage: 'Pattern {label} is longer than 500 characters.',
+    description:
+      'Error under the Custom regex patterns text area. {label} identifies the pattern: its name in straight quotes, such as "member_id", or its position, such as #2. Keep it as it is.',
+  },
+  patternEntityType: {
+    id: 'extensions.piiAnonymizer.pattern.entityType',
+    defaultMessage: 'Pattern {label}: entityType must be upper-case letters, digits and underscores.',
+    description:
+      'Error under the Custom regex patterns text area. {label} identifies the pattern: its name in straight quotes, such as "member_id", or its position, such as #2. Keep it as it is. Keep entityType as written: it is a key of the JSON list.',
+  },
+  patternNested: {
+    id: 'extensions.piiAnonymizer.pattern.nested',
+    defaultMessage: 'Pattern {label} nests a quantifier inside a quantified group, which can backtrack catastrophically.',
+    description:
+      'Error under the Custom regex patterns text area. {label} identifies the pattern: its name in straight quotes, such as "member_id", or its position, such as #2. Keep it as it is. Quantifier and backtrack are regular expression terms.',
+  },
+  patternEmpty: {
+    id: 'extensions.piiAnonymizer.pattern.empty',
+    defaultMessage: 'Pattern {label} matches the empty string.',
+    description:
+      'Error under the Custom regex patterns text area. {label} identifies the pattern: its name in straight quotes, such as "member_id", or its position, such as #2. Keep it as it is.',
+  },
+  patternNoCompile: {
+    id: 'extensions.piiAnonymizer.pattern.noCompile',
+    defaultMessage:
+      "Pattern {label} does not compile in the browser ({reason}). The tokenizer's engine may still accept it; it checks the pattern again when a document is processed.",
+    description:
+      'Warning under the Custom regex patterns text area. {label} identifies the pattern: its name in straight quotes, such as "member_id", or its position, such as #2. {reason} is the browser\'s own error text for the pattern, in English; keep it as it is.',
+  },
+  tokenizeLlmNeedsModel: {
+    id: 'extensions.piiAnonymizer.tokenize.llmNeedsModel',
+    defaultMessage: 'The LLM detection method needs a model.',
+    description:
+      'Error of the Config Pairing form (tokenize mode) when the LLM detection method is selected and no model is chosen. LLM means large language model.',
+  },
+  tokenizeBlueprintMode: {
+    id: 'extensions.piiAnonymizer.tokenize.blueprintMode',
+    defaultMessage: 'The base runs in Blueprint mode; this profile runs in Pipeline mode.',
+    description:
+      'Warning in the green result box after a tokenize profile was saved. Blueprint mode and Pipeline mode are modes of the web UI; use the names the web UI shows for them.',
+  },
+  tokenizeOcrBackend: {
+    id: 'extensions.piiAnonymizer.tokenize.ocrBackend',
+    defaultMessage: 'The base uses the {backend} OCR backend; this profile uses Textract.',
+    description:
+      'Warning in the green result box after a tokenize profile was saved. {backend} is the name of an OCR engine setting, such as bda; keep it as it is. Keep Textract as written (an AWS service name). OCR means optical character recognition.',
+  },
+  tokenizeOtherHooks: {
+    id: 'extensions.piiAnonymizer.tokenize.otherHooks',
+    defaultMessage:
+      'The base has {count, plural, one {# other post-OCR hook} other {# other post-OCR hooks}}. They are kept and run after the tokenizer, so they see tokens only.',
+    description:
+      'Warning in the green result box after a tokenize profile was saved. {count} is how many other hooks run after OCR, at least 1. A hook is a function that runs at a step of document processing.',
+  },
+  tokenizeTextOnlyImages: {
+    id: 'extensions.piiAnonymizer.tokenize.textOnlyImages',
+    defaultMessage:
+      "Page images are placeholders in text-only mode, so classification is set to send text only. Remove '{'DOCUMENT_IMAGE'}' from the extraction and confidence prompts too, or they send the placeholder image.",
+    description:
+      'Warning in the green result box after a tokenize profile was saved in text-only image mode. Keep {DOCUMENT_IMAGE} as written, including the braces: it is a placeholder name inside prompts.',
+  },
+  tokenizePostprocessingReplaced: {
+    id: 'extensions.piiAnonymizer.tokenize.postprocessingReplaced',
+    defaultMessage: "The base's postprocessing hook ({hook}) is replaced by the tokenizer.",
+    description:
+      "Warning in the green result box after a tokenize profile was saved. {hook} is the name or the ARN of the base profile's postprocessing hook; keep it as it is. A hook is a function that runs at a step of document processing.",
+  },
+  tokenizePreprocessingReplaced: {
+    id: 'extensions.piiAnonymizer.tokenize.preprocessingReplaced',
+    defaultMessage: "The base's preprocessing hook ({hook}) is replaced by the tokenizer.",
+    description:
+      "Warning in the green result box after a tokenize profile was saved. {hook} is the name or the ARN of the base profile's preprocessing hook; keep it as it is. A hook is a function that runs at a step of document processing.",
+  },
+});
+
 /** feature-platform/sample-feature/feature-ui/src/App.tsx */
 export const docsByStatusAppMessages = defineMessages({
   title: {

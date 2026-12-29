@@ -36,6 +36,7 @@ import * as sampleHealthInsuranceReview from '@feature-platform/sample-health-in
 import * as confbenchTestset from '@feature-platform/confbench-testset/feature-ui/src/i18n.generated';
 import * as decisionModelDecider from '@feature-platform/decision-model-decider/feature-ui/src/i18n.generated';
 import * as idpDataGenerator from '@feature-platform/idp-data-generator/feature-ui/src/i18n.generated';
+import * as piiAnonymizer from '@feature-platform/pii-anonymizer/feature-ui/src/i18n.generated';
 
 type TextModule = typeof docsByStatus;
 
@@ -43,6 +44,7 @@ const MODULES: Record<string, TextModule> = {
   'confbench-testset': confbenchTestset,
   'decision-model-decider': decisionModelDecider,
   'idp-data-generator': idpDataGenerator,
+  'pii-anonymizer': piiAnonymizer,
   'sample-feature': docsByStatus,
   'sample-health-insurance-review': sampleHealthInsuranceReview,
 };
