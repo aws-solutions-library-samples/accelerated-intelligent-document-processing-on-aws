@@ -26,6 +26,13 @@ The build:
   failed if any reaches the output. Every ``VITE_*`` variable of the publisher's own
   environment is removed first, so a developer's ``.env``-style exports cannot reach
   the release either way.
+* the third-party inventory: the build records its module graph
+  (``IDP_UI_MODULE_GRAPH``, ``src/ui/scripts/vite-plugin-module-graph.mjs``), and
+  ``idp_sdk._core.third_party`` turns it into the list of npm packages in the
+  bundle, kept beside the cached zip (``third-party-ui-inventory.json``); a cached
+  bundle without it is rebuilt. The release's notice is made from it and the
+  images, and the publisher adds that notice to the bundle as
+  ``/third-party-notices.txt`` with :func:`with_file`.
 
 Nothing here talks to AWS; the publisher uploads the zip. Every external program is
 run through a ``runner`` callable, so the stage is tested offline with a stub.
@@ -43,6 +50,8 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import third_party
 
 #: The bundle's own file list, at the root of the zip.
 BUNDLE_MANIFEST = "webui-manifest.json"
@@ -272,8 +281,13 @@ def build_ui(
     lint: bool,
     env: Mapping[str, str],
     runner: Runner = default_runner,
+    module_graph: Path | None = None,
 ) -> Path:
-    """Build ``ui_dir`` and return its ``build`` directory."""
+    """Build ``ui_dir`` and return its ``build`` directory.
+
+    With ``module_graph``, the build writes its module graph there, and a build
+    that did not is refused.
+    """
     if not (ui_dir / "package.json").is_file():
         raise BundleError(f"{ui_dir} has no package.json")
     npm = shutil.which("npm", path=env.get("PATH")) or "npm"
@@ -283,6 +297,9 @@ def build_ui(
         steps.append(("UI typecheck", [npm, "run", "typecheck"]))
     steps.append(("UI build", [npm, "run", "build:checked"]))
     clean = build_environment(env)
+    if module_graph is not None:
+        clean[third_party.webui.GRAPH_VARIABLE] = str(Path(module_graph).resolve())
+        Path(module_graph).unlink(missing_ok=True)
     build_dir = ui_dir / "build"
     if build_dir.exists():
         shutil.rmtree(build_dir)
@@ -292,7 +309,63 @@ def build_ui(
             raise BundleError(f"{name} failed (exit code {code})")
     if not (build_dir / "index.html").is_file():
         raise BundleError(f"the UI build left no {build_dir / 'index.html'}")
+    if module_graph is not None and not Path(module_graph).is_file():
+        raise BundleError(
+            f"the UI build wrote no module graph to {module_graph}; the bundle's "
+            "third-party notice is made from it"
+        )
     return build_dir
+
+
+#: The module graph's name in a bundle's cache slot.
+MODULE_GRAPH_FILE = "module-graph.json"
+
+
+def record_third_party_inventory(ui_dir: Path, graph: Path, slot: Path) -> None:
+    """Keep the npm packages the module graph shows in the bundle, in ``slot``."""
+    try:
+        inventory = third_party.web_ui_inventory(ui_dir, graph)
+    except third_party.webui.GraphError as error:
+        raise BundleError(str(error)) from None
+    inventory.save(slot / third_party.UI_INVENTORY_FILE)
+
+
+def with_file(bundle: Bundle, name: str, data: bytes, out_dir: Path) -> Bundle:
+    """``bundle`` with one more file, as a new bundle in ``out_dir``.
+
+    The bundle's files are copied out of its zip, ``name`` is added, and the
+    result is zipped by :func:`write_bundle`, so it has its own manifest and its
+    own content-derived name. The publisher adds the release's third-party notice
+    this way, after the notice exists; ``bundle`` itself is left as it is.
+    """
+    if name in RESERVED_NAMES or name.startswith(RESERVED_PREFIXES):
+        raise BundleError(f"{name} is a name the deployment writes or owns")
+    staging = Path(out_dir) / f".{bundle.bundle_id}-staging"
+    if staging.exists():
+        shutil.rmtree(staging)
+    with zipfile.ZipFile(bundle.path) as archive:
+        for entry in archive.infolist():
+            if entry.filename == BUNDLE_MANIFEST or entry.filename.endswith("/"):
+                continue
+            target = staging / entry.filename
+            if not target.resolve().is_relative_to(staging.resolve()):
+                raise BundleError(
+                    f"{bundle.path} holds an entry outside the bundle: {entry.filename}"
+                )
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.read(entry))
+    (staging / name).write_bytes(data)
+    try:
+        return write_bundle(staging, Path(out_dir))
+    finally:
+        shutil.rmtree(staging)
+
+
+def ui_inventory(bundle: Bundle) -> "third_party.UiInventory":
+    """The third-party inventory of a bundle :func:`build_bundle` made."""
+    return third_party.UiInventory.load(
+        bundle.path.parent / third_party.UI_INVENTORY_FILE
+    )
 
 
 def build_bundle(
@@ -309,16 +382,20 @@ def build_bundle(
     The bundle of a source checksum is kept in
     ``cache_dir/<checksum[:16]>-<lint|nolint>/``, so an unchanged ``src/ui`` publishes
     the same zip without running npm, and a bundle built without the lint is not
-    reused by a publish that asks for it. ``built`` says whether npm ran.
+    reused by a publish that asks for it. ``built`` says whether npm ran. The slot
+    also holds the build's module graph and the UI's third-party inventory.
     """
     slot = cache_dir / f"{source_checksum[:16]}-{'lint' if lint else 'nolint'}"
     cached = sorted(slot.glob("webui-*.zip")) if slot.is_dir() else []
-    if len(cached) == 1:
+    if len(cached) == 1 and (slot / third_party.UI_INVENTORY_FILE).is_file():
         try:
             return read_bundle(cached[0]), False
         except (OSError, KeyError, ValueError, zipfile.BadZipFile):
             pass
     if cache_dir.is_dir():
         shutil.rmtree(cache_dir)
-    build_dir = build_ui(ui_dir, lint=lint, env=env, runner=runner)
+    slot.mkdir(parents=True)
+    graph = slot / MODULE_GRAPH_FILE
+    build_dir = build_ui(ui_dir, lint=lint, env=env, runner=runner, module_graph=graph)
+    record_third_party_inventory(ui_dir, graph, slot)
     return write_bundle(build_dir, slot), True

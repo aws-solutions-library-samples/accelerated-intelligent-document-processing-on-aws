@@ -1,0 +1,942 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The third-party components of every image in an OCI layout.
+
+:func:`inventory` reads the layout's ``images.json``, scans each distinct layer
+once (:mod:`.layers`, cached by digest), and produces one :class:`Component` per
+distinct component, with the keys of the images that hold it. Every layer of an
+image counts, lower ones included: a file a later layer deletes is still in the
+published blob.
+
+Operating system packages get one more step. For each image the rpm and dpkg
+packages are checked against the image's own file view (the layers stacked, with
+whiteouts applied) by :func:`distribution_check`: every rpm package's header must
+carry a vendor signature (its presence and key ID are read; the signature is not
+verified cryptographically here), or, for dpkg, the image's apt configuration must
+accept only the Debian archive signed with the Debian archive keyring; every file the package manager recorded a digest
+for must still have that digest, its licence and copyright files must be present,
+and the package manager itself must be in the image. An image that passes has its
+OS packages described by a reference to the distribution in the notice rather
+than listed one by one; an image that fails has them listed in full, with the
+reasons. The check is computed from the artifact every time; nothing is assumed
+about an image because of its base.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import json
+import re
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from . import java, layers, licences, rpmdb
+
+#: The vendors whose signed rpm packages the notice may refer to their distribution.
+RPM_DISTRIBUTION_VENDORS = ("Amazon Linux",)
+#: apt sources that make an image's Debian packages vendor-signed: only these hosts,
+#: each with the Debian archive keyring.
+DEBIAN_ARCHIVE_HOSTS = ("deb.debian.org", "security.debian.org")
+DEBIAN_KEYRING = "/usr/share/keyrings/debian-archive-keyring.gpg"
+#: Paths whose licence files belong to a package manager's records or a runtime
+#: and are attached there, not listed on their own.
+_OWNED_LICENCE_ROOTS = (
+    "usr/share/doc/",
+    "usr/share/licenses/",
+    "usr/share/common-licenses/",
+    "var/lang/",
+    "licenses/",
+)
+_SITE_PACKAGES = re.compile(r"(?:^|/)(?:site|dist)-packages/")
+#: The content hash auditwheel adds to a vendored library's name, once per repair.
+_AUDITWHEEL_HASH = re.compile(r"(?:-[0-9a-f]{8})+(?=\.so)")
+_ARCHIVE_NAME = re.compile(r"^(?P<product>[A-Za-z0-9.-]+)_(?P<version>[0-9][^_]*)_")
+_PROVIDER = re.compile(
+    r"terraform-provider-(?P<name>[a-z0-9-]+)_(?P<version>[0-9][^_]*)_"
+)
+
+
+@dataclass
+class Component:
+    """One distinct third-party component and where it is."""
+
+    kind: str
+    name: str
+    version: str
+    declared: str
+    #: ``metadata`` when ``declared`` is the component's own metadata, ``text``
+    #: when it was named from the licence text the component ships.
+    declared_from: str = "metadata"
+    texts: set[str] = field(default_factory=set)
+    images: set[str] = field(default_factory=set)
+    #: Images whose OS packages pass :func:`distribution_check`.
+    referred_images: set[str] = field(default_factory=set)
+    web_ui: bool = False
+    evidence: str = ""
+    notes: list[str] = field(default_factory=list)
+    homepage: str = ""
+    distribution: str = ""
+
+    @property
+    def key(self) -> tuple[str, str, str, str]:
+        return (self.kind, self.name.lower(), self.version, self.declared)
+
+    @property
+    def listed_images(self) -> set[str]:
+        return self.images - self.referred_images
+
+
+@dataclass
+class DistributionCheck:
+    image: str
+    distribution: str
+    manager: str
+    packages: int
+    passed: bool
+    reasons: list[str]
+    signers: list[str] = field(default_factory=list)
+    files_checked: int = 0
+
+
+@dataclass
+class ImageInventory:
+    components: list[Component]
+    texts: dict[str, str]
+    checks: dict[str, DistributionCheck]
+    images: list[str]
+    #: Things the scan could not read, each listed in the notice.
+    unread: list[str]
+
+
+@dataclass
+class ImageView:
+    """An image's layers stacked: what a container started from it would see."""
+
+    hashes: dict[str, list[str]] = field(default_factory=dict)
+    symlinks: dict[str, str] = field(default_factory=dict)
+    licence_files: dict[str, str] = field(default_factory=dict)
+    identifying: dict[str, str] = field(default_factory=dict)
+
+    def apply(self, scan: dict[str, Any]) -> None:
+        for whiteout in scan["whiteouts"]:
+            directory, _, base = whiteout.rpartition("/")
+            if base == ".wh..wh..opq":
+                self._remove_prefix(directory + "/")
+            else:
+                target = (directory + "/" if directory else "") + base[len(".wh.") :]
+                self._remove(target)
+                self._remove_prefix(target + "/")
+        self.hashes.update(scan["hashes"])
+        self.symlinks.update(scan["symlinks"])
+        self.licence_files.update(scan["licence_files"])
+        self.identifying.update(scan["identifying"])
+
+    def _remove(self, path: str) -> None:
+        for table in (self.hashes, self.symlinks, self.licence_files, self.identifying):
+            table.pop(path, None)
+
+    def _remove_prefix(self, prefix: str) -> None:
+        for table in (self.hashes, self.symlinks, self.licence_files, self.identifying):
+            for key in [k for k in table if k.startswith(prefix)]:
+                del table[key]
+
+    def exists(self, path: str) -> bool:
+        return (
+            path in self.hashes or path in self.symlinks or path in self.licence_files
+        )
+
+    def resolve_dir(self, directory: str) -> str:
+        """``directory`` with symbolic links at its own path followed (Debian links
+        one package's documentation directory to another's)."""
+        for _hop in range(8):
+            target = self.symlinks.get(directory)
+            if not target:
+                break
+            if target.startswith("/"):
+                directory = target.lstrip("/")
+            else:
+                parent = directory.rsplit("/", 1)[0]
+                directory = f"{parent}/{target}" if parent else target
+        return directory
+
+
+def os_release(view: ImageView) -> str:
+    text = view.identifying.get("etc/os-release") or view.identifying.get(
+        "usr/lib/os-release", ""
+    )
+    for line in text.splitlines():
+        if line.startswith("PRETTY_NAME="):
+            return line.split("=", 1)[1].strip().strip('"')
+    return ""
+
+
+def _apt_sources_signed(view: ImageView) -> tuple[bool, str]:
+    sources = {
+        path: text
+        for path, text in view.identifying.items()
+        if path.startswith("etc/apt/sources.list")
+    }
+    if not sources:
+        return (
+            False,
+            "the image has no apt sources, so the packages' origin cannot be read",
+        )
+    hosts: set[str] = set()
+    keyrings: set[str] = set()
+    for path, text in sources.items():
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith(("URIs:", "deb ", "deb-src ")):
+                hosts.update(re.findall(r"https?://([^/\s]+)", line))
+            if line.startswith("Signed-By:"):
+                keyrings.add(line.split(":", 1)[1].strip())
+            bracket = re.search(r"signed-by=([^\]\s]+)", line)
+            if bracket:
+                keyrings.add(bracket.group(1))
+    foreign = sorted(h for h in hosts if h not in DEBIAN_ARCHIVE_HOSTS)
+    if not hosts:
+        return False, "the apt sources name no repository"
+    if foreign:
+        return (
+            False,
+            f"the apt sources name repositories other than Debian's: {', '.join(foreign)}",
+        )
+    if keyrings != {DEBIAN_KEYRING}:
+        return False, (
+            "the apt sources do not restrict every repository to the Debian archive "
+            f"keyring ({', '.join(sorted(keyrings)) or 'no Signed-By'})"
+        )
+    return True, ""
+
+
+def distribution_check(
+    image: str,
+    view: ImageView,
+    rpm_packages: list[dict[str, Any]],
+    deb_packages: list[dict[str, str]],
+    md5sums: dict[str, dict[str, str]],
+    unread_databases: list[str],
+) -> DistributionCheck | None:
+    """Whether ``image``'s OS packages may be referred to their distribution.
+
+    ``None`` when the image holds no OS package. See the module docstring for the
+    conditions; every failed one is a reason in the result.
+    """
+    if not rpm_packages and not deb_packages and not unread_databases:
+        return None
+    reasons: list[str] = []
+    signers: set[str] = set()
+    checked = 0
+    distribution = os_release(view) or "an unnamed distribution"
+    if unread_databases:
+        reasons.append(
+            f"a package database could not be read: {', '.join(unread_databases)}"
+        )
+    manager = ""
+    if rpm_packages:
+        manager = "rpm"
+        if not view.exists("usr/bin/rpm") or not any(
+            view.exists(f"usr/bin/{tool}")
+            for tool in ("dnf", "microdnf", "yum", "dnf5")
+        ):
+            reasons.append("the rpm package manager is not in the image")
+        unsigned, foreign, modified, licence_missing = [], [], [], []
+        for package in rpm_packages:
+            name = package.get("name", "?")
+            if "error" in package:
+                reasons.append(f"an rpm header could not be read ({package['error']})")
+                continue
+            if name == "gpg-pubkey":
+                continue
+            if not package.get("signed"):
+                unsigned.append(name)
+            elif package.get("signer"):
+                signers.add(package["signer"])
+            if not str(package.get("vendor", "")).startswith(RPM_DISTRIBUTION_VENDORS):
+                foreign.append(f"{name} ({package.get('vendor') or 'no vendor'})")
+            algorithm = package.get("digest_algorithm")
+            column = {"sha256": 0, "md5": 1}.get(algorithm or "")
+            for path, digest, flags, verify in package.get("files", []):
+                if flags & rpmdb.FILE_LICENSE and not view.exists(path):
+                    licence_missing.append(f"{name}: /{path}")
+                # As rpm -V: a configuration file may be edited, a ghost is never
+                # installed, and a file whose verify flags leave out the digest (a
+                # cache the package regenerates) is not compared.
+                if not digest or flags & (rpmdb.FILE_CONFIG | rpmdb.FILE_GHOST):
+                    continue
+                if not verify & rpmdb.VERIFY_DIGEST:
+                    continue
+                current = view.hashes.get(path)
+                if current is None or column is None:
+                    continue
+                checked += 1
+                if current[column] != digest:
+                    modified.append(f"{name}: /{path}")
+        if unsigned:
+            reasons.append(
+                f"{len(unsigned)} rpm packages carry no vendor signature: {', '.join(sorted(unsigned)[:10])}"
+            )
+        if foreign:
+            reasons.append(
+                f"{len(foreign)} rpm packages are not from {' or '.join(RPM_DISTRIBUTION_VENDORS)}: {', '.join(sorted(foreign)[:10])}"
+            )
+        if modified:
+            reasons.append(
+                f"{len(modified)} files differ from their rpm package: {', '.join(sorted(modified)[:10])}"
+            )
+        if licence_missing:
+            reasons.append(
+                f"{len(licence_missing)} rpm licence files are missing: {', '.join(sorted(licence_missing)[:10])}"
+            )
+    if deb_packages:
+        manager = "dpkg" if not manager else manager + " and dpkg"
+        if not view.exists("usr/bin/dpkg") or not view.exists("usr/bin/apt-get"):
+            reasons.append(
+                "the dpkg and apt package managers are not both in the image"
+            )
+        signed, why = _apt_sources_signed(view)
+        if not signed:
+            reasons.append(why)
+        modified, missing_copyright = [], []
+        for package in deb_packages:
+            name = package["name"].split(":", 1)[0]
+            directory = view.resolve_dir(f"usr/share/doc/{name}")
+            if not view.exists(f"{directory}/copyright"):
+                missing_copyright.append(name)
+            for path, digest in md5sums.get(name, {}).items():
+                current = view.hashes.get(path)
+                if current is None:
+                    continue
+                checked += 1
+                if current[1] != digest:
+                    modified.append(f"{name}: /{path}")
+        if modified:
+            reasons.append(
+                f"{len(modified)} files differ from their Debian package: {', '.join(sorted(modified)[:10])}"
+            )
+        if missing_copyright:
+            reasons.append(
+                f"{len(missing_copyright)} Debian packages have no /usr/share/doc/<package>/copyright: "
+                f"{', '.join(sorted(missing_copyright)[:10])}"
+            )
+    return DistributionCheck(
+        image=image,
+        distribution=distribution,
+        manager=manager,
+        packages=len(rpm_packages) + len(deb_packages),
+        passed=not reasons,
+        reasons=reasons,
+        signers=sorted(signers),
+        files_checked=checked,
+    )
+
+
+def dist_declared(dist: dict[str, Any]) -> str:
+    """A Python distribution's licence fields, verbatim, joined."""
+    parts = []
+    if dist.get("license_expression"):
+        parts.append(f"License-Expression: {dist['license_expression']}")
+    if dist.get("license"):
+        text = dist["license"]
+        if dist.get("license_multiline"):
+            text += " [first line of a multi-line License field]"
+        parts.append(f"License: {text}")
+    if dist.get("classifiers"):
+        parts.append(
+            "Classifier: "
+            + "; ".join(c.replace("License :: ", "") for c in dist["classifiers"])
+        )
+    return " | ".join(parts)
+
+
+def _canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+@dataclass
+class ReferenceArchive:
+    """A vendor release archive whose members an image may carry unpacked."""
+
+    product: str
+    version: str
+    path: Path
+    members: dict[str, str]  # sha256 -> member name
+    licence_texts: dict[str, str]
+
+
+def read_reference_archives(paths: Iterable[Path]) -> list[ReferenceArchive]:
+    import hashlib
+
+    archives = []
+    for path in sorted(Path(p) for p in paths):
+        match = _ARCHIVE_NAME.match(path.name)
+        if not match or not path.is_file():
+            continue
+        try:
+            with zipfile.ZipFile(path) as archive:
+                members, texts = {}, {}
+                for info in archive.infolist():
+                    if info.is_dir():
+                        continue
+                    data = archive.read(info)
+                    members[hashlib.sha256(data).hexdigest()] = info.filename
+                    if layers.LICENCE_FILE.match(info.filename.rsplit("/", 1)[-1]):
+                        texts[info.filename] = data.decode("utf-8", "replace")
+        except (OSError, zipfile.BadZipFile):
+            continue
+        archives.append(
+            ReferenceArchive(
+                match.group("product"), match.group("version"), path, members, texts
+            )
+        )
+    return archives
+
+
+@dataclass
+class KnownExecutable:
+    """An executable the image build copies in from a pinned upstream image."""
+
+    path: str
+    name: str
+    version: str
+    homepage: str
+    note: str
+
+
+class _Collector:
+    def __init__(self) -> None:
+        self.components: dict[tuple[str, str, str, str], Component] = {}
+        self.texts: dict[str, str] = {}
+
+    def add(
+        self,
+        image: str,
+        component: Component,
+        texts: dict[str, str] | Iterable[str] = (),
+    ) -> Component:
+        existing = self.components.get(component.key)
+        if existing is None:
+            self.components[component.key] = existing = component
+        existing.images.add(image)
+        if isinstance(texts, dict):
+            for text in texts.values():
+                digest = layers.text_digest(text)
+                self.texts[digest] = text
+                existing.texts.add(digest)
+        else:
+            existing.texts.update(texts)
+        for note in component.notes:
+            if note not in existing.notes:
+                existing.notes.append(note)
+        return existing
+
+
+def _named_from_text(texts: Iterable[str]) -> str:
+    named = [licences.identify_text(t) for t in texts]
+    named = sorted({n for n in named if n})
+    return " AND ".join(named)
+
+
+def inventory(
+    layout_dir: Path,
+    *,
+    cache_dir: Path | None = None,
+    maven_repositories: Iterable[Path] = (),
+    reference_archives: Iterable[Path] = (),
+    known_executables: Iterable[KnownExecutable] = (),
+    first_party_python: Iterable[str] = (),
+    first_party_maven_groups: Iterable[str] = (),
+    workers: int = 4,
+    log: Callable[[str], None] = lambda _message: None,
+) -> ImageInventory:
+    """The components of every image in ``layout_dir`` (see the module docstring)."""
+    layout_dir = Path(layout_dir)
+    data = json.loads((layout_dir / "images.json").read_text(encoding="utf-8"))
+    records = data.get("images") or []
+    blob_dir = layout_dir / "blobs" / "sha256"
+    first_party = {_canonical(n) for n in first_party_python}
+    for record in records:
+        for entry in (record.get("lock") or {}).get("firstParty") or []:
+            first_party.add(_canonical(re.split(r"[\[ =<>]", entry, maxsplit=1)[0]))
+    image_layers: dict[str, list[str]] = {}
+    for record in records:
+        listed = record.get("layers")
+        if not listed:
+            manifest = json.loads(
+                (blob_dir / record["digest"].split(":", 1)[1]).read_bytes()
+            )
+            listed = manifest.get("layers", [])
+        image_layers[record["key"]] = [layer["digest"] for layer in listed]
+    unique = sorted({d for digests in image_layers.values() for d in digests})
+    scans: dict[str, dict[str, Any]] = {}
+    unread: list[str] = []
+
+    def scan(digest: str) -> tuple[str, dict[str, Any]]:
+        return digest, layers.scan_layer_cached(
+            blob_dir / digest.split(":", 1)[1], cache_dir
+        )
+
+    # Largest first, so the longest scans do not start last.
+    ordered = sorted(
+        unique, key=lambda d: -(blob_dir / d.split(":", 1)[1]).stat().st_size
+    )
+    with concurrent.futures.ThreadPoolExecutor(max(1, workers)) as pool:
+        for count, (digest, result) in enumerate(pool.map(scan, ordered), 1):
+            scans[digest] = result
+            log(f"  scanned layer {count}/{len(ordered)} {digest[:19]}")
+
+    repositories = java.MavenRepositories(maven_repositories)
+    archives = read_reference_archives(reference_archives)
+    executables = {known.path: known for known in known_executables}
+    collector = _Collector()
+    for layer in scans.values():
+        collector.texts.update(layer["texts"])
+    checks: dict[str, DistributionCheck] = {}
+    jar_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+    for image, digests in sorted(image_layers.items()):
+        view = ImageView()
+        rpm_by_name: dict[tuple[str, str], dict[str, Any]] = {}
+        deb_status: list[dict[str, str]] | None = None
+        md5sums: dict[str, dict[str, str]] = {}
+        unread_db: list[str] = []
+        dists: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+        dist_records: dict[str, list[str]] = {}
+        for digest in digests:
+            layer = scans[digest]
+            view.apply(layer)
+            for database in layer["rpmdbs"]:
+                for package in database["packages"]:
+                    rpm_by_name[(package.get("name", "?"), package.get("arch", ""))] = (
+                        package
+                    )
+            unread_db.extend(layer["rpmdb_unread"])
+            if layer["dpkg"] is not None:
+                deb_status = layer["dpkg"]
+            md5sums.update(layer["md5sums"])
+            for dist in layer["dists"]:
+                dists[dist["path"]] = (dist, layer)
+            dist_records.update(layer["dist_records"])
+            for jar in layer["jars"]:
+                if jar["path"].startswith("var/lang/"):
+                    continue  # the Java runtime's own modules, listed with the runtime
+                cache_key = (digest, jar["path"])
+                if cache_key not in jar_cache:
+                    jar_cache[cache_key] = java.components(
+                        jar, repositories, first_party_maven_groups
+                    )
+                for found in jar_cache[cache_key]:
+                    declared = "; ".join(found["licenses"])
+                    declared_from = "metadata"
+                    if not declared and found["licence_texts"]:
+                        declared = _named_from_text(found["licence_texts"].values())
+                        declared_from = "text" if declared else "metadata"
+                    collector.add(
+                        image,
+                        Component(
+                            "maven" if ":" in found["name"] else "java",
+                            found["name"],
+                            found["version"],
+                            declared,
+                            declared_from=declared_from,
+                            evidence=f"/{jar['path']}: {found['how']}",
+                        ),
+                        found["licence_texts"],
+                    )
+            for path, archive in layer["provider_archives"].items():
+                match = _PROVIDER.search(path)
+                texts = {m: layer["texts"][d] for m, d in archive["licences"].items()}
+                collector.add(
+                    image,
+                    Component(
+                        "binary",
+                        f"terraform-provider-{match.group('name')}"
+                        if match
+                        else path.rsplit("/", 1)[-1],
+                        match.group("version") if match else "",
+                        _named_from_text(texts.values()),
+                        declared_from="text",
+                        evidence=f"/{path} (release archive; licence from the archive's own files)",
+                    ),
+                    texts,
+                )
+            for path, executable in layer["executables"].items():
+                _add_executable(
+                    collector, image, path, executable, archives, executables
+                )
+            for lib in layer["vendored_libs"]:
+                match = layers._VENDORED_LIB.search(lib)
+                if not match:
+                    continue
+                owner = match.group("dir")[: -len(".libs")]
+                collector.add(
+                    image,
+                    Component(
+                        "native-library",
+                        f"{_AUDITWHEEL_HASH.sub('', match.group('lib'))} (in the {owner} wheel)",
+                        "",
+                        "",
+                        evidence=f"/{lib}",
+                        notes=[
+                            f"bundled inside the {owner} wheel with no licence metadata of its "
+                            "own; the licence texts listed are the wheel's"
+                        ],
+                    ),
+                )
+
+        attached: set[str] = set()
+        wheel_texts: dict[str, set[str]] = {}
+        for path, (dist, layer) in sorted(dists.items()):
+            name = dist.get("name") or path.rsplit("/", 1)[-1]
+            if _canonical(name) in first_party:
+                continue
+            files = {
+                p: view.licence_files.get(p) or layer["licence_files"][p]
+                for p in layer["licence_files"]
+                if p.startswith(path + "/")
+            }
+            for listed in dist_records.get(path, []):
+                if listed in view.licence_files:
+                    files[listed] = view.licence_files[listed]
+            attached.update(files)
+            wheel_texts.setdefault(_canonical(name), set()).update(files.values())
+            collector.add(
+                image,
+                Component(
+                    "python",
+                    name,
+                    dist.get("version", ""),
+                    dist_declared(dist),
+                    evidence=f"/{path}",
+                    homepage=dist.get("home_page", ""),
+                ),
+                set(files.values()),
+            )
+        # A library a wheel bundles is described by that wheel's own licence files
+        # (opencv-python's LICENSE-3RD-PARTY.txt, Pillow's LICENSE), so it carries them.
+        for component in collector.components.values():
+            if component.kind == "native-library" and image in component.images:
+                owner = re.search(r"\(in the (?P<owner>.+) wheel\)$", component.name)
+                if owner:
+                    component.texts.update(
+                        wheel_texts.get(_canonical(owner.group("owner")), set())
+                    )
+        _add_runtimes(collector, image, view, attached)
+        _add_licence_directories(collector, image, view, attached)
+
+        rpm_packages = [rpm_by_name[k] for k in sorted(rpm_by_name)]
+        deb_packages = deb_status or []
+        check = distribution_check(
+            image, view, rpm_packages, deb_packages, md5sums, unread_db
+        )
+        if check is not None:
+            checks[image] = check
+        if unread_db:
+            unread.extend(f"{image}: {path}" for path in unread_db)
+        for package in rpm_packages:
+            if package.get("name") == "gpg-pubkey":
+                continue
+            if "error" in package:
+                collector.add(
+                    image,
+                    Component(
+                        "rpm", "unreadable rpm header", "", "", notes=[package["error"]]
+                    ),
+                )
+                continue
+            texts = set()
+            for path, _digest, flags, _verify in package.get("files", []):
+                if flags & rpmdb.FILE_LICENSE and path in view.licence_files:
+                    texts.add(view.licence_files[path])
+                    attached.add(path)
+            for path, digest in view.licence_files.items():
+                if path.startswith(f"usr/share/licenses/{package['name']}/"):
+                    texts.add(digest)
+                    attached.add(path)
+            epoch = f"{package['epoch']}:" if package.get("epoch") else ""
+            component = collector.add(
+                image,
+                Component(
+                    "rpm",
+                    package["name"],
+                    f"{epoch}{package.get('version', '')}-{package.get('release', '')}",
+                    package.get("license", ""),
+                    evidence=f"rpm database; source rpm {package.get('sourcerpm', '')}; vendor {package.get('vendor', '')}",
+                    homepage=package.get("url", ""),
+                    distribution=check.distribution if check else "",
+                ),
+                texts,
+            )
+            if check and check.passed:
+                component.referred_images.add(image)
+        for package in deb_packages:
+            name = package["name"].split(":", 1)[0]
+            directory = view.resolve_dir(f"usr/share/doc/{name}")
+            copyright_digest = view.licence_files.get(f"{directory}/copyright")
+            texts = set()
+            declared, declared_from = "", "metadata"
+            if copyright_digest:
+                texts.add(copyright_digest)
+                attached.add(f"{directory}/copyright")
+                text = collector.texts.get(copyright_digest, "")
+                short = sorted(
+                    {m.strip() for m in re.findall(r"^License:\s*(\S.*)$", text, re.M)}
+                )
+                if short:
+                    declared = "; ".join(short)
+                    for licence in short:
+                        for token in re.split(
+                            r"\s+(?:or|and|with)\s+|[,()]", licence, flags=re.I
+                        ):
+                            common = _common_licence(view, token.strip())
+                            if common:
+                                texts.add(common)
+                else:
+                    declared_from = "text"
+                    declared = _named_from_text([text])
+            component = collector.add(
+                image,
+                Component(
+                    "deb",
+                    name,
+                    package["version"],
+                    declared,
+                    declared_from=declared_from,
+                    evidence=(
+                        f"dpkg status; source package {package.get('source') or name}; "
+                        + (
+                            f"/{directory}/copyright"
+                            if copyright_digest
+                            else "no copyright file in the image"
+                        )
+                    ),
+                    homepage=package.get("homepage", ""),
+                    distribution=check.distribution if check else "",
+                ),
+                texts,
+            )
+            if check and check.passed:
+                component.referred_images.add(image)
+        _add_loose_licence_files(collector, image, view, attached)
+
+    for digest, layer in sorted(scans.items()):
+        if layer.get("unreadable"):
+            unread.append(
+                f"layer {digest} could not be read as a tar stream ({layer['unreadable']})"
+            )
+        for path, size in layer["large_licence_files"].items():
+            unread.append(
+                f"/{path} is a licence file of {size} bytes, too large to reproduce"
+            )
+    used = {d for c in collector.components.values() for d in c.texts}
+    result = ImageInventory(
+        components=sorted(collector.components.values(), key=lambda c: c.key),
+        texts={d: collector.texts[d] for d in used if d in collector.texts},
+        checks=checks,
+        images=sorted(image_layers),
+        unread=sorted(set(unread)),
+    )
+    finalise_declared(result)
+    return result
+
+
+def _common_licence(view: ImageView, token: str) -> str:
+    """The digest of ``usr/share/common-licenses/<token>`` (Debian), if present."""
+    if not token:
+        return ""
+    base = token.rstrip("+")
+    for candidate in (
+        base,
+        base.replace(".0", ""),
+        re.sub(r"-or-later$|-only$", "", base),
+    ):
+        digest = view.licence_files.get(f"usr/share/common-licenses/{candidate}")
+        if digest:
+            return digest
+    return ""
+
+
+def _add_executable(
+    collector: _Collector,
+    image: str,
+    path: str,
+    executable: dict[str, Any],
+    archives: list[ReferenceArchive],
+    known: dict[str, KnownExecutable],
+) -> None:
+    for archive in archives:
+        member = archive.members.get(executable["sha256"])
+        if member:
+            collector.add(
+                image,
+                Component(
+                    "binary",
+                    archive.product,
+                    archive.version,
+                    _named_from_text(archive.licence_texts.values()),
+                    declared_from="text",
+                    evidence=(
+                        f"/{path} is byte-identical to {member} in the vendor release "
+                        f"archive {archive.path.name}; licence from that archive, which the "
+                        "image does not carry"
+                    ),
+                ),
+                archive.licence_texts,
+            )
+            return
+    entry = known.get(path)
+    if entry:
+        collector.add(
+            image,
+            Component(
+                "binary",
+                entry.name,
+                entry.version,
+                "",
+                evidence=f"/{path}; {entry.note}",
+                homepage=entry.homepage,
+                notes=["the image carries no licence file for it"],
+            ),
+        )
+        return
+    collector.add(
+        image,
+        Component(
+            "binary",
+            f"unidentified executable /{path}",
+            "",
+            "",
+            evidence=f"sha256 {executable['sha256']}",
+            notes=["not identified"],
+        ),
+    )
+
+
+def _add_runtimes(
+    collector: _Collector, image: str, view: ImageView, attached: set[str]
+) -> None:
+    for path, text in sorted(view.identifying.items()):
+        match = re.match(
+            r"^(?P<prefix>(?:.*/)?)include/(?P<py>python3\.\d+)/patchlevel\.h$", path
+        )
+        if match:
+            version = re.search(r'#define\s+PY_VERSION\s+"([^"]+)"', text)
+            licence_path = f"{match.group('prefix')}lib/{match.group('py')}/LICENSE.txt"
+            digest = view.licence_files.get(licence_path)
+            if digest:
+                attached.add(licence_path)
+            collector.add(
+                image,
+                Component(
+                    "runtime",
+                    "CPython",
+                    version.group(1) if version else "",
+                    "",
+                    declared_from="text",
+                    evidence=f"/{path}"
+                    + (f"; licence /{licence_path}" if digest else ""),
+                ),
+                {digest} if digest else set(),
+            )
+        if path == "var/lang/release":
+            fields = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', text, re.M))
+            legal = {
+                p: d
+                for p, d in view.licence_files.items()
+                if p.startswith("var/lang/legal/")
+            }
+            attached.update(legal)
+            own = view.licence_files.get("var/lang/legal/java.base/LICENSE")
+            named = licences.identify_text(collector.texts.get(own, "")) if own else ""
+            collector.add(
+                image,
+                Component(
+                    "runtime",
+                    "Java runtime"
+                    + (
+                        f" ({fields['IMPLEMENTOR']})"
+                        if fields.get("IMPLEMENTOR")
+                        else ""
+                    ),
+                    fields.get("JAVA_RUNTIME_VERSION")
+                    or fields.get("JAVA_VERSION", ""),
+                    named,
+                    declared_from="text",
+                    evidence=(
+                        "/var/lang/release; licence /var/lang/legal/java.base/LICENSE, with "
+                        "the notices of the code it includes under /var/lang/legal/"
+                    ),
+                ),
+                set(legal.values()),
+            )
+
+
+def _add_licence_directories(
+    collector: _Collector, image: str, view: ImageView, attached: set[str]
+) -> None:
+    """Each ``/licenses/<name>/`` directory the image build adds is one component."""
+    groups: dict[str, dict[str, str]] = {}
+    for path, digest in view.licence_files.items():
+        parts = path.split("/")
+        if parts[0] == "licenses" and len(parts) >= 3:
+            groups.setdefault(parts[1], {})[path] = digest
+    for name, files in sorted(groups.items()):
+        attached.update(files)
+        collector.add(
+            image,
+            Component(
+                "licence-directory",
+                name,
+                "",
+                "",
+                declared_from="text",
+                evidence=f"/licenses/{name}/ in the image",
+            ),
+            set(files.values()),
+        )
+
+
+def _add_loose_licence_files(
+    collector: _Collector, image: str, view: ImageView, attached: set[str]
+) -> None:
+    """Licence files no package accounts for, one component per directory."""
+    groups: dict[str, dict[str, str]] = {}
+    for path, digest in view.licence_files.items():
+        if path in attached or path.startswith(_OWNED_LICENCE_ROOTS):
+            continue
+        if (
+            _SITE_PACKAGES.search(path)
+            or "/node_modules/" in f"/{path}"
+            or ".dist-info/" in path
+        ):
+            continue
+        groups.setdefault(path.rsplit("/", 1)[0] if "/" in path else "", {})[path] = (
+            digest
+        )
+    for directory, files in sorted(groups.items()):
+        collector.add(
+            image,
+            Component(
+                "other",
+                f"licence files in /{directory}" if directory else "licence files in /",
+                "",
+                "",
+                declared_from="text",
+                evidence=", ".join(f"/{p}" for p in sorted(files)),
+                notes=["licence files found in the image outside any package metadata"],
+            ),
+            set(files.values()),
+        )
+
+
+def finalise_declared(inventory_: ImageInventory) -> None:
+    """Name the licence of each component declared only by its text."""
+    for component in inventory_.components:
+        if not component.declared and component.declared_from == "text":
+            component.declared = _named_from_text(
+                inventory_.texts.get(d, "") for d in component.texts
+            )

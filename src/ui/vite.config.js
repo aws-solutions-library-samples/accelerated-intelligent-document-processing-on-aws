@@ -7,6 +7,7 @@ import svgr from 'vite-plugin-svgr';
 import { resolve } from 'path';
 import i18nCatalogs from './scripts/i18n/vite-plugin-catalogs.mjs';
 import monacoAssets from './scripts/vite-plugin-monaco-assets.mjs';
+import moduleGraph from './scripts/vite-plugin-module-graph.mjs';
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -33,6 +34,10 @@ export default defineConfig(({ mode }) => ({
     // it there in development, so the editor loads from this origin
     // (src/monaco-loader-config.ts).
     monacoAssets(),
+    // Record what reached the bundle when IDP_UI_MODULE_GRAPH names a file; the
+    // publisher builds the bundle's third-party notice from it. monaco-editor is listed
+    // because monacoAssets copies it into the output whole, outside the module graph.
+    moduleGraph({ copiedPackages: ['monaco-editor'] }),
   ],
 
   // Ensure all .js and .jsx files are treated as JSX

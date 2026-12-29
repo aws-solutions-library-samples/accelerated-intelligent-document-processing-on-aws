@@ -876,6 +876,99 @@ class PublishOperation:
         images.apply_settings()
         return images
 
+    def third_party_notice_enabled(self, flag: Optional[str] = None) -> bool:
+        """Whether a publish generates its third-party notice.
+
+        ``flag`` is ``--third-party-notice`` (``"on"`` or ``"off"``); without it,
+        ``IDP_THIRD_PARTY_NOTICE`` decides, and the default is on. ``idp-cli
+        publish`` and ``idp-feature-cli publish`` read the same setting.
+
+        Raises:
+            IDPValidationError: the flag or the variable is neither on nor off.
+        """
+        from idp_sdk._core.third_party import publishing
+
+        try:
+            return publishing.notice_enabled(flag, os.environ)
+        except publishing.NoticeError as e:
+            raise IDPValidationError(str(e)) from None
+
+    def extension_third_party_notice(
+        self,
+        *,
+        images: Any,
+        ui_project: str,
+        ui_bundle: str,
+        version: str,
+        product: str,
+        s3_client: Any,
+        bucket: str,
+        version_prefix: str,
+        log: Any = None,
+    ) -> Any:
+        """The third-party notice of an extension, from its built images and UI.
+
+        ``images`` is what :meth:`extension_images` returned, after its build, or
+        ``None`` for an extension with no image; its layout is read exactly as
+        ``idp-cli publish`` reads the release's (``third_party.scan_built_images``).
+        The UI's npm packages come from ``ui_project``'s ``package-lock.json``.
+        ``version_prefix`` (``<extension base>/<version>``) is where the extension's
+        source bundle index would be. Every blocker is passed to ``log``; with
+        ``IDP_THIRD_PARTY_NOTICE_STRICT=1`` one is refused. Upload the result with
+        :meth:`upload_third_party_notice`.
+
+        Raises:
+            IDPValidationError: the notice has a blocker under strict mode, or the
+                source index or the UI project cannot be read.
+        """
+        from idp_sdk._core import third_party
+        from idp_sdk._core.third_party import publishing, webui
+
+        say = log or print
+        try:
+            found = (
+                third_party.scan_built_images(
+                    images.layout_dir, images.work_dir, repo_root=images.checkout
+                )
+                if images is not None
+                else None
+            )
+            components, texts = webui.lockfile_inventory(
+                Path(ui_project), bundle=ui_bundle
+            )
+            notice = third_party.release_notice(
+                version=version,
+                images_found=found,
+                ui=third_party.UiInventory(components, texts),
+                web_ui_bundle=ui_bundle,
+                sources=publishing.read_source_index(s3_client, bucket, version_prefix),
+                product=product,
+            )
+            publishing.refuse_blockers(notice, os.environ, say)
+        except (publishing.NoticeError, webui.GraphError) as e:
+            raise IDPValidationError(str(e)) from None
+        return notice
+
+    def upload_third_party_notice(
+        self,
+        notice: Any,
+        *,
+        s3_client: Any,
+        bucket: str,
+        version_prefix: str,
+        out_dir: str,
+    ) -> List[str]:
+        """Upload ``THIRD-PARTY-NOTICES.txt`` and ``third-party-inventory.json``.
+
+        To ``<version_prefix>/``, each only when its bytes changed, with a local
+        copy in ``out_dir``; returns the names uploaded.
+        """
+        from idp_sdk._core.third_party import publishing
+
+        return publishing.upload(
+            s3_client, bucket, version_prefix, notice, Path(out_dir)
+        )
+
     def refuse_unresolved_tokens(self, text: str, where: str) -> None:
         """Refuse a template that still holds a publish token.
 

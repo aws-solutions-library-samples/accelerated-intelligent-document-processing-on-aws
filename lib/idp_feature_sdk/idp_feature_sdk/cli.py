@@ -303,6 +303,16 @@ def build(project_dir: Path) -> None:
     "is built or uploaded. See 'Terraform hosts' in "
     "docs/feature-platform-developer-guide.md.",
 )
+@click.option(
+    "--third-party-notice",
+    "third_party_notice",
+    type=click.Choice(["on", "off"]),
+    default=None,
+    help="Generate the extension's third-party notice (THIRD-PARTY-NOTICES.txt and "
+    "third-party-inventory.json) from its images and UI and upload it to "
+    "<extension base>/<version>/. Default: IDP_THIRD_PARTY_NOTICE, then on; the "
+    "same setting as idp-cli publish.",
+)
 @image_build_options
 def publish(
     project_dir: Path,
@@ -313,6 +323,7 @@ def publish(
     register_with_simulator: Optional[str],
     simulator_product_code: Optional[str],
     publish_terraform: bool,
+    third_party_notice: Optional[str],
     image_request: dict,
 ) -> None:
     """Validate → build → upload → update latest.json. Prints a Launch Stack URL on success.
@@ -336,6 +347,7 @@ def publish(
             simulator_product_code=simulator_product_code,
             image_request=image_request,
             terraform=publish_terraform,
+            third_party_notice=third_party_notice,
         )
     except (ManifestError, RuntimeError, ValueError) as exc:
         console.print(f"[red]✗ {exc}[/red]")

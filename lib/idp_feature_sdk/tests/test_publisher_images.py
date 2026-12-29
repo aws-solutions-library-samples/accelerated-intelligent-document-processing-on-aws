@@ -13,7 +13,9 @@ what the publisher does with it:
 * `IDP_SKIP_DOCKERFILE_IMAGES` refuses an extension that uses such an image before
   anything is built or uploaded;
 * the mirror settings reach the UI build's environment even with no image;
-* without `idp_sdk`, publish says how to install it.
+* without `idp_sdk`, publish says how to install it;
+* the extension's third-party notice is generated from its built images and UI
+  project and uploaded beside its images, unless it is turned off.
 
 The checkout is a throwaway copy of the files the image build reads from one, the
 engine is replaced by one that writes a small, valid OCI layout, and `sam` is not
@@ -553,3 +555,110 @@ def test_an_out_of_tree_extension_is_published_with_the_checkout_it_names(
     template = objects[f"{BASE}/template.yaml"].decode()
     assert f"${{ImageRepository.RepositoryUri}}@{api['digest']}" in template
     assert str(checkout_root) not in template and str(tmp_path) not in template
+
+
+class _RealLayerEngine(_FakeEngine):
+    """The fake engine, with each image's layer a real tar stream holding a package."""
+
+    def __call__(self, specs, options):
+        import gzip
+        import io
+        import tarfile
+
+        report = super().__call__(specs, options)
+        blobs = Path(options.store_dir) / "blobs" / "sha256"
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as tar:
+            for name, data in {
+                "var/task/leftpad-1.0.dist-info/METADATA": (
+                    b"Metadata-Version: 2.4\nName: leftpad\nVersion: 1.0\n"
+                    b"License-Expression: MIT\n"
+                ),
+                "var/task/leftpad-1.0.dist-info/licenses/LICENSE": b"MIT License\nCopyright leftpad\n",
+            }.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        layer = gzip.compress(raw.getvalue(), mtime=0)
+        digest = hashlib.sha256(layer).hexdigest()
+        (blobs / digest).write_bytes(layer)
+        images_json = Path(options.store_dir) / "images.json"
+        document = json.loads(images_json.read_text())
+        for record in document["images"]:
+            record["layers"] = [{"digest": f"sha256:{digest}", "size": len(layer)}]
+        images_json.write_text(json.dumps(document))
+        return report
+
+
+def _lockfile(project: Path) -> None:
+    ui = project / "feature-ui"
+    (ui / "package.json").write_text('{"name": "demo-ui", "version": "1.0.0"}')
+    (ui / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "": {"name": "demo-ui"},
+                    "node_modules/tiny": {"version": "2.0.0", "license": "ISC"},
+                    "node_modules/devtool": {
+                        "version": "9.0.0",
+                        "license": "MIT",
+                        "dev": True,
+                    },
+                },
+            }
+        )
+    )
+    (ui / "node_modules" / "tiny").mkdir(parents=True)
+    (ui / "node_modules" / "tiny" / "LICENSE").write_text(
+        "ISC License\nCopyright tiny\n"
+    )
+
+
+def test_an_extension_publish_produces_its_third_party_notice(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    monkeypatch.setattr(FeaturePublisher, "image_engine", _RealLayerEngine())
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT", raising=False)
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    _lockfile(project)
+
+    FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
+
+    objects = _objects(feature_bucket)
+    text = objects[f"{BASE}/{VERSION}/THIRD-PARTY-NOTICES.txt"].decode()
+    inventory = json.loads(objects[f"{BASE}/{VERSION}/third-party-inventory.json"])
+    assert text.startswith("THIRD-PARTY SOFTWARE NOTICES")
+    assert "Demo Feature (demo-feature), an extension of the GenAI" in text
+    names = {(c["kind"], c["name"]) for c in inventory["components"]}
+    assert ("python", "leftpad") in names  # from the extension's built image
+    assert ("npm", "tiny") in names  # from its UI project's lockfile
+    assert ("npm", "devtool") not in names  # a development dependency is not shipped
+    assert "Copyright leftpad" in text and "Copyright tiny" in text
+    assert inventory["generatedFrom"]["images"]["count"] == 1
+
+
+def test_an_extension_publish_with_the_notice_off_uploads_none(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    monkeypatch.setenv("IDP_THIRD_PARTY_NOTICE", "off")
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
+    assert not [k for k in _objects(feature_bucket) if "third-party" in k.lower()]
+
+
+def test_a_strict_extension_publish_with_a_blocker_uploads_nothing(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    monkeypatch.setenv("IDP_THIRD_PARTY_NOTICE_STRICT", "1")
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    # The demo UI has no lockfile, so its npm packages are a blocker.
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    with pytest.raises(RuntimeError, match="blockers"):
+        FeaturePublisher(project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )
+    assert not [
+        k for k in _objects(feature_bucket) if k.startswith(f"{BASE}/{VERSION}/")
+    ]

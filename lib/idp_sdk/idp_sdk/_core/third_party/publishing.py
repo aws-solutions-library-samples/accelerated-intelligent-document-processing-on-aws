@@ -1,0 +1,152 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""What both publishers do with a notice: decide, refuse, read the index, upload.
+
+``idp-cli publish`` (``idp_sdk/_core/publish.py``) and ``idp-feature-cli publish``
+(``idp_feature_sdk/publisher.py``) both generate a notice for what they publish and
+upload it beside the images, under ``<release or extension prefix>/<version>/``.
+This module is the part they share, so that the two cannot differ:
+
+* :func:`notice_enabled`: on by default; ``--third-party-notice off`` or
+  ``IDP_THIRD_PARTY_NOTICE=off`` turns it off for either publisher.
+* :func:`refuse_blockers`: with ``IDP_THIRD_PARTY_NOTICE_STRICT=1``, a notice with a
+  blocker, or with anything it could not read, stops the publish before anything
+  is uploaded.
+* :func:`read_source_index`: the source bundle's ``source/index.json`` under the same
+  prefix, or ``None`` when there is none.
+* :func:`upload`: both files, each only when its bytes changed, with a local copy.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from botocore.exceptions import ClientError
+
+from . import source_index
+from .notice import INVENTORY_FILE, NOTICE_FILE, Notice
+
+#: ``on`` (the default) or ``off``; what ``--third-party-notice`` sets.
+NOTICE_VARIABLE = "IDP_THIRD_PARTY_NOTICE"
+#: Set to 1 (or true/yes) to fail a publish whose notice has a blocker.
+STRICT_VARIABLE = "IDP_THIRD_PARTY_NOTICE_STRICT"
+MODES = ("on", "off")
+_AFFIRMATIVE = ("1", "true", "yes", "y", "on")
+
+
+class NoticeError(ValueError):
+    """The notice cannot be published; the message says why."""
+
+
+def notice_enabled(flag: str | None, environ: Mapping[str, str]) -> bool:
+    """Whether to publish the notice: the flag, else the variable, else on."""
+    value = (flag or environ.get(NOTICE_VARIABLE) or "on").strip().lower()
+    if value not in MODES:
+        raise NoticeError(
+            f"--third-party-notice / {NOTICE_VARIABLE} must be on or off, not {value!r}"
+        )
+    return value == "on"
+
+
+def strict(environ: Mapping[str, str]) -> bool:
+    return (environ.get(STRICT_VARIABLE) or "").strip().lower() in _AFFIRMATIVE
+
+
+def refuse_blockers(
+    notice: Notice, environ: Mapping[str, str], log: Callable[[str], None]
+) -> None:
+    """Report every blocker; with strict mode, refuse the publish when there is one."""
+    blockers = notice.blockers
+    for item in notice.unread:
+        log(f"Third-party notice: not read: {item}")
+    if not blockers and not notice.unread:
+        return
+    log(
+        f"Third-party notice: {len(blockers)} blockers (a licence, licence text or "
+        "source is missing; section 5 of the notice):"
+    )
+    for entry in blockers:
+        log(
+            f"  - [{entry.id}] {entry.component.name} {entry.component.version}: "
+            f"{'; '.join(entry.blockers)}"
+        )
+    if strict(environ):
+        raise NoticeError(
+            f"{STRICT_VARIABLE} is set and the third-party notice has "
+            f"{len(blockers)} blockers and {len(notice.unread)} items it could not "
+            "read; nothing was uploaded"
+        )
+
+
+def _missing(error: ClientError) -> bool:
+    return error.response.get("Error", {}).get("Code") in (
+        "404",
+        "NoSuchKey",
+        "NotFound",
+    )
+
+
+def read_source_index(
+    s3: Any, bucket: str, prefix_and_version: str
+) -> list[source_index.SourceEntry] | None:
+    """The entries of ``<prefix_and_version>/source/index.json``, or ``None``."""
+    key = source_index.index_key(prefix_and_version)
+    try:
+        body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+    except ClientError as error:
+        if _missing(error):
+            return None
+        raise
+    try:
+        return source_index.parse(body)
+    except source_index.SourceIndexError as error:
+        raise NoticeError(f"s3://{bucket}/{key}: {error}") from None
+
+
+def notice_keys(prefix_and_version: str) -> tuple[str, str]:
+    base = prefix_and_version.strip("/")
+    return f"{base}/{NOTICE_FILE}", f"{base}/{INVENTORY_FILE}"
+
+
+def upload(
+    s3: Any,
+    bucket: str,
+    prefix_and_version: str,
+    notice: Notice,
+    out_dir: Path,
+) -> list[str]:
+    """Write both files to ``out_dir`` and upload the ones whose bytes changed.
+
+    Each object carries its SHA-256 as ``sha256`` metadata, which is how an
+    unchanged file is recognised without being read. Returns the names uploaded.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bodies = (
+        (NOTICE_FILE, notice.text().encode("utf-8"), "text/plain; charset=utf-8"),
+        (INVENTORY_FILE, notice.json().encode("utf-8"), "application/json"),
+    )
+    uploaded = []
+    for (name, data, content_type), key in zip(bodies, notice_keys(prefix_and_version)):
+        (out_dir / name).write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        try:
+            head = s3.head_object(Bucket=bucket, Key=key)
+            current = (head.get("Metadata") or {}).get("sha256")
+        except ClientError as error:
+            if not _missing(error):
+                raise
+            current = None
+        if current == digest:
+            continue
+        s3.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+            Metadata={"sha256": digest},
+        )
+        uploaded.append(name)
+    return uploaded

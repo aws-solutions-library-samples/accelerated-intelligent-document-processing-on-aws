@@ -540,6 +540,8 @@ def test_publish_prints_every_url_the_operator_needs(
                 "extension_root": None,
             },
             "terraform": False,
+            # No --third-party-notice: IDP_THIRD_PARTY_NOTICE decides, default on.
+            "third_party_notice": None,
         }
     ]
 

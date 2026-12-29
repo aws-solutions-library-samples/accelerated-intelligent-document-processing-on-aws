@@ -240,6 +240,7 @@ class FeaturePublisher:
         simulator_product_code: Optional[str] = None,
         image_request: Any = None,
         terraform: bool = False,
+        third_party_notice: Optional[str] = None,
     ) -> PublishResult:
         """Validate → build → upload → update latest.json.
 
@@ -254,7 +255,15 @@ class FeaturePublisher:
         image build's flags as the CLI passes them,
         ``{"mirror_flags": {...}, "remote_arm64_builder": ...}``, or ``None`` for
         their environment defaults.
+
+        The extension's third-party notice (``THIRD-PARTY-NOTICES.txt`` and
+        ``third-party-inventory.json``) is generated from its built images and its
+        UI project and uploaded to ``<extension base>/<version>/``, beside its
+        images and its ``ui-bundle.js``, with the main publish's implementation
+        (``idp_sdk._core.third_party``). ``third_party_notice`` is ``"on"`` or
+        ``"off"``; ``None`` reads ``IDP_THIRD_PARTY_NOTICE``, which defaults to on.
         """
+        notice_on = _publish_operations().third_party_notice_enabled(third_party_notice)
         manifest = self.validate()
         # VERSION-FREE extension base; the template lives at the base and the
         # versioned artifacts under a <version>/ subkey. This matches the
@@ -363,6 +372,16 @@ class FeaturePublisher:
             region=region,
         )
 
+        # 0c. The third-party notice, before anything else is uploaded, so a strict
+        #     publish whose notice has a blocker uploads nothing more.
+        notice = (
+            self._third_party_notice(
+                manifest, images, bundle_info, s3, feature_bucket, version_prefix
+            )
+            if notice_on
+            else None
+        )
+
         # 1. Upload per-version artifacts (template version-free at the base;
         #    ui-bundle/config-preset/manifest under <base>/<version>/), with the
         #    image layout before the template that names it.
@@ -378,6 +397,23 @@ class FeaturePublisher:
             images=images,
             terraform_checkout=checkout,
         )
+        if notice is not None:
+            uploaded = _publish_operations().upload_third_party_notice(
+                notice,
+                s3_client=s3,
+                bucket=feature_bucket,
+                version_prefix=version_prefix,
+                out_dir=str(self.project_dir / ".aws-sam" / "third-party"),
+            )
+            self.console.log(
+                f"[green]✓[/green] Third-party notice: {len(notice.entries)} components, "
+                f"{len(notice.blockers)} blockers; "
+                + (
+                    escape(", ".join(uploaded)) + " uploaded"
+                    if uploaded
+                    else "unchanged"
+                )
+            )
         published_module = None
         if checkout is not None:
             from idp_sdk import IDPClient
@@ -464,6 +500,51 @@ class FeaturePublisher:
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
+    def _third_party_notice(
+        self,
+        manifest: FeatureManifest,
+        images: Any,
+        bundle_info: BundleInfo,
+        s3: Any,
+        bucket: str,
+        version_prefix: str,
+    ) -> Any:
+        """The extension's notice, from its images and its UI project's lockfile.
+
+        Through ``IDPClient().publish.extension_third_party_notice``, which reads the
+        images as the main publish reads its own; the UI's npm packages come from
+        the UI project (the nearest directory above the bundle holding a
+        ``package.json``) and its ``package-lock.json``, because an extension's
+        bundler configuration is its own. Blockers are printed, and refused under
+        ``IDP_THIRD_PARTY_NOTICE_STRICT=1``.
+        """
+        bundle_path = (self.project_dir / manifest.ui.bundlePath).resolve()
+        ui_project = next(
+            (
+                parent
+                for parent in bundle_path.parents
+                if (parent / "package.json").is_file()
+                and parent.is_relative_to(self.project_dir.resolve())
+            ),
+            self.project_dir,
+        )
+        try:
+            notice = _publish_operations().extension_third_party_notice(
+                images=images,
+                ui_project=str(ui_project),
+                ui_bundle=f"{manifest.featureId}'s ui-bundle.js (SHA-256 {bundle_info.sha256})",
+                version=manifest.version,
+                product=f"{manifest.displayName} ({manifest.featureId}), an extension "
+                "of the GenAI Intelligent Document Processing Accelerator",
+                s3_client=s3,
+                bucket=bucket,
+                version_prefix=version_prefix,
+                log=lambda line: self.console.log(escape(line)),
+            )
+        except Exception as exc:  # noqa: BLE001 - IDPValidationError
+            raise RuntimeError(str(exc)) from None
+        return notice
+
     @property
     def _terraform_work(self) -> Path:
         # Under .aws-sam, which every checkout ignores at any depth.

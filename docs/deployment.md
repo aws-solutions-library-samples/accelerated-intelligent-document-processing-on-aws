@@ -467,6 +467,52 @@ A publish for another Region reuses every image from the local build cache, beca
 
 The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack has its own image repository and its own `ImageBootstrap`, the same code as the main stack's in copy mode, which copies only the images of that extension's template from the release's layout before any of its functions is created; the extension template names the release's image list and the artifacts bucket, which the publish writes into it. Installing, updating and uninstalling an extension therefore needs nothing from the main stack's repository. A publish that leaves an extension's images out (`IDP_SKIP_DOCKERFILE_IMAGES=1`) leaves that extension out of the catalog; the host answers a launch or update link for it with "not in this deployment's extension catalog".
 
+### Third-party notices
+
+Every publish also writes the release's third-party notice, generated from the
+artifacts it is about to upload, and uploads it beside the image layout:
+
+```
+<prefix>/<version>/THIRD-PARTY-NOTICES.txt     every third-party component, its licence as declared, where it is, every licence, copyright and notice text, the licence elections, and where each component's source is
+<prefix>/<version>/third-party-inventory.json  the same inventory, machine-readable
+```
+
+The images are read as data, layer by layer, while the stacks build: Python
+distributions from their metadata, operating system packages from the rpm and dpkg
+databases, Java libraries from the jars (a library shaded into a jar without its own
+Maven metadata is identified by matching its classes against the Maven repository the
+build used), and binaries and runtimes from the files that identify them. The web UI
+build records which npm packages reached the bundle. Once the notice exists the
+publish adds it to the web UI bundle as `/third-party-notices.txt` and uploads that
+bundle. Nothing is written into any image. A public publish (`public`) makes both
+files anonymously readable with the rest of the release prefix and checks that they
+are.
+
+For each component whose licence asks for its source, the notice names the archive in
+the release's source bundle (`<prefix>/<version>/source/`), read from the bundle's
+`source/index.json`, which the publish uploads before the notice is generated.
+Operating system packages are checked image by image: when every package carries a
+vendor signature in its header (rpm; its presence and key ID are read, the signature
+is not verified cryptographically) or comes from an apt configuration that accepts
+only the Debian archive, no file differs from its package, the licence and copyright
+files are present and the package manager is in the image, the notice refers to the
+distribution for those packages and their source; otherwise it lists them with the
+reason.
+
+A component whose licence is not declared or not recognised, that carries no licence
+text, or whose source the bundle does not hold is a blocker: the notice lists it in
+its own section and the publish prints it. Set `IDP_THIRD_PARTY_NOTICE_STRICT=1` to
+make a blocker fail the publish before anything is uploaded. `IDP_THIRD_PARTY_NOTICE=off`
+leaves the notice out of a publish (`python3 publish.py` also takes
+`--third-party-notice off`; `idp-cli publish` reads the variable).
+`idp-feature-cli publish` writes the same notice for an extension, beside its images
+([The extension's third-party notice](feature-platform-developer-guide.md#the-extensions-third-party-notice)).
+
+Layer scans are cached under `.aws-sam/images/work/cache/third-party/` by layer
+digest, so a re-publish reads only new layers, and each file is uploaded only when its
+bytes change. [THIRD-PARTY-NOTICES.md](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/THIRD-PARTY-NOTICES.md)
+says where a release's notice is published and how to regenerate it locally.
+
 ### How the stack gets its images
 
 At deployment, `ImageBootstrap` (a custom resource, the first thing the stack creates after its preflight check) copies the images of the root stack and its nested stacks from the artifacts bucket into the stack's own ECR repository, `ImageRepository`, byte for byte through ECR's layer-upload API, skipping blobs the repository already has. Every function then pulls its image from that repository by digest, so CloudFormation and Lambda refuse any image that is not the released one. On a stack update it copies only what changed and deletes images that belong to neither the new release nor the previous one, so a rollback still finds its images. The copier needs read access to `<prefix>/*/images/*` of the artifacts bucket, which the template grants its role.

@@ -221,6 +221,11 @@ class _Runner:
             return 2
         if step == "run build:checked":
             _build_dir(Path(cwd))
+            graph = env.get("IDP_UI_MODULE_GRAPH")
+            if graph:  # what src/ui/scripts/vite-plugin-module-graph.mjs writes
+                Path(graph).write_text(
+                    json.dumps({"schemaVersion": 1, "modules": {}, "assets": []})
+                )
         return 0
 
 

@@ -1,0 +1,366 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""Read one image layer as data and record the third-party software it carries.
+
+A layer is a gzip-compressed tar stream (``blobs/sha256/<hex>`` of the OCI
+layout). :func:`scan_layer` reads it once, front to back, and keeps:
+
+* every Python distribution's ``METADATA`` (``*.dist-info``) or ``PKG-INFO``
+  (``*.egg-info``), and the licence files its ``RECORD`` lists;
+* rpm databases (``rpmdb.sqlite``), parsed by :mod:`.rpmdb`, and the paths of any
+  rpm database in a format this reader does not parse, so that it can be listed
+  as unread rather than skipped;
+* the dpkg status file and each package's ``md5sums``;
+* every jar (:mod:`.java` reads it) and every zip under
+  ``opt/idp-terraform/providers/`` (a packed provider archive);
+* licence and copyright files anywhere, their text content-addressed;
+* a few files by path that identify a runtime (``var/lang/release``, a CPython
+  ``patchlevel.h``, ``os-release``, the apt sources) and the executables under
+  the paths in :data:`NOTABLE_EXECUTABLE_DIRS`, by SHA-256;
+* the SHA-256 and MD5 of every regular file outside the project's own trees
+  (:data:`UNHASHED_ROOTS`), so that a distribution package's files can be checked
+  against the digests its package manager recorded;
+* symbolic links and whiteouts, which the image's file view needs.
+
+Nothing in the layer is executed or imported. The result is plain JSON and is
+cached by layer digest (:func:`scan_layer_cached`): a layer is immutable by name,
+so a cached scan never goes stale; :data:`SCAN_VERSION` is part of the cache path
+so that a change to what is recorded rescans every layer.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import tarfile
+import zipfile
+import zlib
+from email.parser import HeaderParser
+from pathlib import Path
+from typing import Any
+
+from . import java, rpmdb
+
+#: Bumped whenever the recorded shape changes, so every cached scan is redone.
+SCAN_VERSION = 1
+
+#: Basenames read as licence text wherever they appear.
+LICENCE_FILE = re.compile(
+    r"^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT|PATENTS|UNLICENSE|"
+    r"THIRD[-_ ]?PARTY|ThirdPartyNotices|ADDITIONAL_LICENSE_INFO|ASSEMBLY_EXCEPTION)",
+    re.IGNORECASE,
+)
+#: Directories whose every file is licence text.
+LICENCE_DIRS = (
+    "usr/share/common-licenses/",
+    "usr/share/licenses/",
+    "licenses/",
+    "var/lang/legal/",
+)
+#: A licence file larger than this is recorded by size and path, not text.
+MAX_TEXT_BYTES = 1_000_000
+
+RPMDB_SQLITE = ("var/lib/rpm/rpmdb.sqlite", "usr/lib/sysimage/rpm/rpmdb.sqlite")
+#: rpm database formats this reader does not parse; recorded so that they are
+#: reported as unread.
+RPMDB_OTHER = (
+    "var/lib/rpm/Packages",
+    "var/lib/rpm/Packages.db",
+    "usr/lib/sysimage/rpm/Packages",
+    "usr/lib/sysimage/rpm/Packages.db",
+)
+DPKG_STATUS = "var/lib/dpkg/status"
+DPKG_INFO = "var/lib/dpkg/info/"
+#: Small text files kept by path because they identify a runtime or a distribution.
+IDENTIFYING_FILES = re.compile(
+    r"^(etc/os-release|usr/lib/os-release|etc/system-release|etc/debian_version|"
+    r"var/lang/release|etc/apt/sources\.list|etc/apt/sources\.list\.d/[^/]+|"
+    r"(?:.*/)?include/python3\.\d+/patchlevel\.h)$"
+)
+#: Executables recorded by SHA-256 so that they can be matched to a release archive.
+NOTABLE_EXECUTABLE_DIRS = ("opt/idp-terraform/bin/", "opt/extensions/")
+PROVIDER_ARCHIVES = "opt/idp-terraform/providers/"
+#: Trees holding the project's code and the language runtimes; their files are not
+#: hashed (no distribution package owns them).
+UNHASHED_ROOTS = (
+    "var/task/",
+    "var/lang/",
+    "var/runtime/",
+    "opt/",
+    "usr/local/",
+    "tmp/",
+)
+_DIST_DIR = re.compile(r"^(?P<dir>.*?[^/]+\.(?:dist-info|egg-info))/(?P<rest>.+)$")
+_VENDORED_LIB = re.compile(r"(?:^|/)(?P<dir>[^/]+\.libs)/(?P<lib>[^/]+\.so[^/]*)$")
+
+
+def normalise(name: str) -> str:
+    while name.startswith("./"):
+        name = name[2:]
+    return name.lstrip("/")
+
+
+def _text(raw: bytes) -> str:
+    return raw.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def text_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def parse_metadata(raw: bytes) -> dict[str, Any]:
+    """The licence-relevant fields of a ``METADATA`` or ``PKG-INFO`` file."""
+    message = HeaderParser().parsestr(_text(raw))
+    licence = (message.get("License") or "").strip()
+    lines = licence.splitlines()
+    return {
+        "name": message.get("Name") or "",
+        "version": message.get("Version") or "",
+        "license_expression": (message.get("License-Expression") or "").strip(),
+        "license": lines[0][:300] if lines else "",
+        "license_multiline": len(lines) > 1,
+        "classifiers": [
+            value
+            for value in message.get_all("Classifier") or []
+            if value.startswith("License ::")
+        ],
+        "home_page": message.get("Home-page") or "",
+    }
+
+
+def record_licence_paths(raw: bytes, dist_dir: str) -> list[str]:
+    """The licence files a distribution's ``RECORD`` lists, as paths in the layer.
+
+    ``RECORD`` paths are relative to the directory holding the ``.dist-info``, so a
+    licence file the package carries inside its own tree (a vendored library's
+    ``LICENSE``) is attributed to that distribution rather than left loose.
+    """
+    root = dist_dir.rsplit("/", 1)[0] if "/" in dist_dir else ""
+    found = []
+    for line in _text(raw).splitlines():
+        path = line.rsplit(",", 2)[0] if line.count(",") >= 2 else line
+        base = path.rsplit("/", 1)[-1]
+        if path and LICENCE_FILE.match(base) and not path.startswith("../"):
+            found.append(f"{root}/{path}" if root else path)
+    return found
+
+
+def parse_dpkg_status(raw: bytes) -> list[dict[str, str]]:
+    """The installed packages of a dpkg status file."""
+    packages = []
+    for paragraph in _text(raw).split("\n\n"):
+        fields: dict[str, str] = {}
+        for line in paragraph.splitlines():
+            if line and not line[0].isspace() and ":" in line:
+                key, value = line.split(":", 1)
+                fields[key.strip()] = value.strip()
+        status = fields.get("Status", "")
+        if fields.get("Package") and status.endswith(" installed"):
+            packages.append(
+                {
+                    "name": fields["Package"],
+                    "version": fields.get("Version", ""),
+                    "source": fields.get("Source", ""),
+                    "arch": fields.get("Architecture", ""),
+                    "maintainer": fields.get("Maintainer", ""),
+                    "homepage": fields.get("Homepage", ""),
+                }
+            )
+    return packages
+
+
+def parse_md5sums(raw: bytes) -> dict[str, str]:
+    sums = {}
+    for line in _text(raw).splitlines():
+        digest, _, path = line.partition("  ")
+        if digest and path:
+            sums[normalise(path)] = digest.strip()
+    return sums
+
+
+def _zip_licences(raw: bytes) -> dict[str, str]:
+    """``{member: text}`` of the licence files in a zip given as bytes."""
+    found: dict[str, str] = {}
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        return found
+    for info in archive.infolist():
+        base = info.filename.rsplit("/", 1)[-1]
+        if LICENCE_FILE.match(base) and info.file_size <= MAX_TEXT_BYTES:
+            found[info.filename] = _text(archive.read(info))
+    return found
+
+
+def wants_text(name: str) -> bool:
+    base = name.rsplit("/", 1)[-1]
+    return bool(
+        LICENCE_FILE.match(base)
+        or name.startswith(LICENCE_DIRS)
+        or (name.startswith("usr/share/doc/") and base == "copyright")
+    )
+
+
+def empty_scan() -> dict[str, Any]:
+    return {
+        "scanVersion": SCAN_VERSION,
+        "dists": [],
+        "dist_records": {},
+        "rpmdbs": [],
+        "rpmdb_unread": [],
+        "dpkg": None,
+        "md5sums": {},
+        "jars": [],
+        "provider_archives": {},
+        "licence_files": {},
+        "large_licence_files": {},
+        "texts": {},
+        "identifying": {},
+        "executables": {},
+        "vendored_libs": [],
+        "hashes": {},
+        "symlinks": {},
+        "whiteouts": [],
+    }
+
+
+def scan_layer(path: Path) -> dict[str, Any]:
+    """The scan of one layer blob (see the module docstring)."""
+    record = empty_scan()
+    with (
+        gzip.open(path, "rb") as stream,
+        tarfile.open(fileobj=stream, mode="r|") as tar,
+    ):
+        for member in tar:
+            name = normalise(member.name)
+            base = name.rsplit("/", 1)[-1]
+            if base.startswith(".wh."):
+                record["whiteouts"].append(name)
+                continue
+            if member.issym() or member.islnk():
+                record["symlinks"][name] = member.linkname
+                continue
+            if not member.isfile():
+                continue
+            vendored = _VENDORED_LIB.search(name)
+            if vendored:
+                record["vendored_libs"].append(name)
+            dist = _DIST_DIR.match(name)
+            kind = None
+            if dist and dist.group("rest") in ("METADATA", "PKG-INFO"):
+                kind = "metadata"
+            elif dist and dist.group("rest") == "RECORD":
+                kind = "record"
+            elif name in RPMDB_SQLITE:
+                kind = "rpmdb"
+            elif name in RPMDB_OTHER:
+                record["rpmdb_unread"].append(name)
+            elif name == DPKG_STATUS:
+                kind = "dpkg"
+            elif name.startswith(DPKG_INFO) and name.endswith(".md5sums"):
+                kind = "md5sums"
+            elif name.endswith(".jar"):
+                kind = "jar"
+            elif name.startswith(PROVIDER_ARCHIVES) and name.endswith(".zip"):
+                kind = "provider"
+            elif IDENTIFYING_FILES.match(name):
+                kind = "identifying"
+            elif name.startswith(NOTABLE_EXECUTABLE_DIRS):
+                kind = "executable"
+            if kind is None and wants_text(name):
+                kind = "text"
+            hashed = not name.startswith(UNHASHED_ROOTS)
+            if kind is None and not hashed:
+                continue
+            handle = tar.extractfile(member)
+            raw = handle.read() if handle else b""
+            if hashed:
+                record["hashes"][name] = [
+                    hashlib.sha256(raw).hexdigest(),
+                    hashlib.md5(raw, usedforsecurity=False).hexdigest(),
+                ]
+            if kind == "metadata":
+                metadata = parse_metadata(raw)
+                metadata["path"] = dist.group("dir") if dist else ""
+                record["dists"].append(metadata)
+            elif kind == "record":
+                record["dist_records"][dist.group("dir") if dist else ""] = (
+                    record_licence_paths(raw, dist.group("dir") if dist else "")
+                )
+            elif kind == "rpmdb":
+                try:
+                    packages = rpmdb.read_sqlite_database(raw)
+                except Exception as error:  # noqa: BLE001 - any unreadable database is reported
+                    record["rpmdb_unread"].append(f"{name} ({error})")
+                else:
+                    record["rpmdbs"].append({"path": name, "packages": packages})
+            elif kind == "dpkg":
+                record["dpkg"] = parse_dpkg_status(raw)
+            elif kind == "md5sums":
+                package = base[: -len(".md5sums")].split(":", 1)[0]
+                record["md5sums"][package] = parse_md5sums(raw)
+            elif kind == "jar":
+                record["jars"].append(java.scan_jar(raw, name))
+            elif kind == "provider":
+                record["provider_archives"][name] = {
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "licences": {
+                        member_name: _keep(record, text)
+                        for member_name, text in _zip_licences(raw).items()
+                    },
+                }
+            elif kind == "identifying":
+                record["identifying"][name] = _text(raw[:20000])
+            elif kind == "executable":
+                record["executables"][name] = {
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "size": len(raw),
+                }
+            if kind == "text":
+                if len(raw) > MAX_TEXT_BYTES:
+                    record["large_licence_files"][name] = len(raw)
+                else:
+                    record["licence_files"][name] = _keep(record, _text(raw))
+    return record
+
+
+def _keep(record: dict[str, Any], text: str) -> str:
+    digest = text_digest(text)
+    record["texts"][digest] = text
+    return digest
+
+
+def _scan_or_report(blob: Path) -> dict[str, Any]:
+    """:func:`scan_layer`, or an empty scan naming why the layer could not be read."""
+    try:
+        return scan_layer(blob)
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as error:
+        record = empty_scan()
+        record["unreadable"] = f"{type(error).__name__}: {error}"
+        return record
+
+
+def scan_layer_cached(blob: Path, cache_dir: Path | None) -> dict[str, Any]:
+    """:func:`scan_layer`, read from ``cache_dir/v<SCAN_VERSION>/<hex>.json`` when there."""
+    if cache_dir is None:
+        return _scan_or_report(blob)
+    target = Path(cache_dir) / f"v{SCAN_VERSION}" / f"{Path(blob).name}.json"
+    if target.is_file():
+        try:
+            cached = json.loads(target.read_text(encoding="utf-8"))
+            if cached.get("scanVersion") == SCAN_VERSION:
+                return cached
+        except (OSError, ValueError):
+            pass
+    record = _scan_or_report(blob)
+    if record.get("unreadable"):
+        return record  # not cached: a later run may read it
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_suffix(f".{os.getpid()}.partial")
+    partial.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+    partial.replace(target)
+    return record

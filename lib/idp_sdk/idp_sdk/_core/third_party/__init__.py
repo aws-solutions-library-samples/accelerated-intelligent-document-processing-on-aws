@@ -1,0 +1,288 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""Third-party notices for the published release artifacts, generated from them.
+
+The publisher calls this package after the images and the web UI bundle are
+built, and uploads the result beside the image layout:
+
+``<prefix>/<version>/THIRD-PARTY-NOTICES.txt``
+    Every third-party component the release redistributes, its version, its
+    licence as declared, the images (or the web UI bundle) that contain it, the
+    full text of every distinct licence, copyright and notice file the
+    components carry, the project's licence elections, and, for each component
+    whose licence asks for its source, the archive in the release's source bundle
+    (``<prefix>/<version>/source/``, read through its ``source/index.json``).
+``<prefix>/<version>/third-party-inventory.json``
+    The same inventory, machine-readable, including the operating system
+    packages the text refers to their distribution.
+
+The web UI bundle carries the same notice at ``/third-party-notices.txt``: the
+bundle stage records which npm packages reached the bundle (from the module graph
+the UI build writes), and once the notice exists the publisher adds it to the
+bundle (``webui_bundle.with_file``).
+
+The modules: :mod:`.layers` reads one image layer, :mod:`.rpmdb` an rpm database,
+:mod:`.java` the jars, :mod:`.images` stacks the layers into per-image
+inventories, :mod:`.webui` reads the UI module graph, :mod:`.licences` classifies
+licences, :mod:`.source_index` reads the source bundle's index, and
+:mod:`.notice` renders both files. Nothing in an image is executed
+or imported, and no image's contents are changed: the notice is written beside
+the images, never into them.
+
+``python -m idp_sdk._core.third_party --help`` regenerates the files from a local
+layout and UI build.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from . import images, licences, notice, publishing, source_index, webui
+from .images import Component, KnownExecutable
+from .notice import INVENTORY_FILE, NOTICE_FILE, UI_NOTICE_FILE, Notice
+
+__all__ = [
+    "INVENTORY_FILE",
+    "NOTICE_FILE",
+    "UI_NOTICE_FILE",
+    "Component",
+    "KnownExecutable",
+    "Notice",
+    "UiInventory",
+    "known_executables",
+    "release_notice",
+    "scan_built_images",
+    "scan_images",
+    "web_ui_inventory",
+    "licences",
+    "source_index",
+    "publishing",
+]
+
+#: Where the UI build's module graph, and the UI inventory read from it, are kept
+#: beside a cached bundle (``webui_bundle``).
+UI_INVENTORY_FILE = "third-party-ui-inventory.json"
+UI_INVENTORY_SCHEMA = 1
+
+
+class UiInventory:
+    """The npm components of a web UI bundle and their licence texts."""
+
+    def __init__(self, components: list[Component], texts: dict[str, str]):
+        self.components = components
+        self.texts = texts
+
+    def save(self, path: Path) -> None:
+        document = {
+            "schemaVersion": UI_INVENTORY_SCHEMA,
+            "components": [
+                {
+                    "name": c.name,
+                    "version": c.version,
+                    "declared": c.declared,
+                    "texts": sorted(c.texts),
+                    "evidence": c.evidence,
+                    "homepage": c.homepage,
+                }
+                for c in self.components
+            ],
+            "texts": dict(sorted(self.texts.items())),
+        }
+        Path(path).write_text(
+            json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
+    @classmethod
+    def load(cls, path: Path) -> "UiInventory":
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+        if document.get("schemaVersion") != UI_INVENTORY_SCHEMA:
+            raise ValueError(
+                f"{path} is not a UI inventory of schema {UI_INVENTORY_SCHEMA}"
+            )
+        components = [
+            Component(
+                "npm",
+                item["name"],
+                item["version"],
+                item["declared"],
+                texts=set(item["texts"]),
+                evidence=item["evidence"],
+                homepage=item.get("homepage", ""),
+                web_ui=True,
+            )
+            for item in document["components"]
+        ]
+        return cls(components, dict(document["texts"]))
+
+
+def web_ui_inventory(ui_dir: Path, graph_path: Path) -> UiInventory:
+    """The npm components of the bundle whose module graph is at ``graph_path``."""
+    components, texts = webui.inventory(
+        Path(ui_dir), webui.read_graph(Path(graph_path))
+    )
+    return UiInventory(components, texts)
+
+
+def known_executables(repo_root: Path) -> list[KnownExecutable]:
+    """Executables the image recipes copy in from a pinned upstream image.
+
+    Read from ``images/base-images.lock.json``: the Lambda Web Adapter extension
+    the ``python-lwa`` recipe copies to ``/opt/extensions/lambda-adapter``.
+    """
+    path = Path(repo_root) / "images" / "base-images.lock.json"
+    try:
+        pinned = json.loads(path.read_text(encoding="utf-8")).get("images", {})
+    except (OSError, ValueError):
+        return []
+    adapter = pinned.get("lambda-adapter")
+    if not isinstance(adapter, dict) or not adapter.get("ref"):
+        return []
+    ref = str(adapter["ref"])
+    version = ref.rsplit(":", 1)[-1] if ":" in ref.rsplit("/", 1)[-1] else ""
+    return [
+        KnownExecutable(
+            path="opt/extensions/lambda-adapter",
+            name="aws-lambda-web-adapter",
+            version=version,
+            homepage="https://github.com/awslabs/aws-lambda-web-adapter",
+            note=f"copied from {ref}@{adapter.get('digest', '')}, pinned in images/base-images.lock.json",
+        )
+    ]
+
+
+def first_party_maven_groups(
+    repo_root: Path, records: Iterable[dict[str, Any]]
+) -> list[str]:
+    """The group IDs of the project's own Maven modules (the ``java`` recipe's sources)."""
+    groups = set()
+    for record in records:
+        if record.get("recipe") != "java" or not record.get("source"):
+            continue
+        pom = Path(repo_root) / str(record["source"]) / "pom.xml"
+        if not pom.is_file():
+            continue
+        text = re.sub(
+            r"<parent>.*?</parent>",
+            "",
+            pom.read_text(encoding="utf-8", errors="replace"),
+            flags=re.S,
+        )
+        match = re.search(r"<groupId>\s*([^<]+?)\s*</groupId>", text)
+        if match:
+            groups.add(match.group(1))
+    return sorted(groups)
+
+
+@dataclass
+class ImagesFound:
+    """What :func:`scan_images` read from an image layout."""
+
+    inventory: images.ImageInventory
+    manifest_sha256: str
+    first_party: list[str]
+
+
+def scan_images(
+    layout_dir: Path,
+    *,
+    repo_root: Path = Path("."),
+    cache_dir: Path | None = None,
+    maven_repositories: Iterable[Path] = (),
+    reference_archives: Iterable[Path] = (),
+    workers: int = 4,
+    log: Callable[[str], None] = lambda _message: None,
+) -> ImagesFound | None:
+    """The components of every image in ``layout_dir``; ``None`` without a layout."""
+    manifest = Path(layout_dir) / "images.json"
+    if not manifest.is_file():
+        return None
+    records = json.loads(manifest.read_text(encoding="utf-8")).get("images") or []
+    first_party = sorted(
+        {
+            re.split(r"[\[ =<>]", entry, maxsplit=1)[0]
+            for record in records
+            for entry in (record.get("lock") or {}).get("firstParty") or []
+        }
+    )
+    found = images.inventory(
+        Path(layout_dir),
+        cache_dir=cache_dir,
+        maven_repositories=maven_repositories,
+        reference_archives=reference_archives,
+        known_executables=known_executables(repo_root),
+        first_party_maven_groups=first_party_maven_groups(repo_root, records),
+        workers=workers,
+        log=log,
+    )
+    return ImagesFound(
+        found, hashlib.sha256(manifest.read_bytes()).hexdigest(), first_party
+    )
+
+
+def scan_built_images(
+    layout_dir: Path,
+    work_dir: Path,
+    *,
+    repo_root: Path,
+    workers: int | None = None,
+    log: Callable[[str], None] = lambda _message: None,
+) -> ImagesFound | None:
+    """:func:`scan_images` for a layout the image engine built with ``work_dir``.
+
+    The engine's cache under ``work_dir`` holds what the build used: the Maven
+    repository its jar builds resolved into and the verified Terraform release
+    archives. The layer scans are cached beside them. Both publishers call this, so
+    the main release and an extension read their images the same way.
+    """
+    import os
+
+    cache = Path(work_dir) / "cache"
+    return scan_images(
+        Path(layout_dir),
+        repo_root=Path(repo_root),
+        cache_dir=cache / "third-party",
+        maven_repositories=[cache / "maven-repository"],
+        reference_archives=sorted((cache / "terraform" / "archives").glob("*/*.zip")),
+        workers=workers or min(8, os.cpu_count() or 4),
+        log=log,
+    )
+
+
+def release_notice(
+    *,
+    version: str,
+    images_found: ImagesFound | None,
+    ui: UiInventory | None,
+    web_ui_bundle: str = "",
+    sources: list[source_index.SourceEntry] | None = None,
+    product: str = notice.PRODUCT,
+) -> Notice:
+    """The release's notice, from the scanned images, the UI inventory and the
+    source bundle's index (``None`` when the release has none)."""
+    components: list[Component] = []
+    texts: dict[str, str] = {}
+    if images_found is not None:
+        components.extend(images_found.inventory.components)
+        texts.update(images_found.inventory.texts)
+    if ui is not None:
+        components.extend(ui.components)
+        texts.update(ui.texts)
+    found = images_found.inventory if images_found else None
+    return notice.build(
+        version=version,
+        components=components,
+        texts=texts,
+        checks=list(found.checks.values()) if found else [],
+        images=found.images if found else [],
+        images_sha256=images_found.manifest_sha256 if images_found else "",
+        web_ui_bundle=web_ui_bundle,
+        unread=found.unread if found else [],
+        first_party=images_found.first_party if images_found else [],
+        sources=sources,
+        product=product,
+    )

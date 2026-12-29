@@ -1905,6 +1905,32 @@ refuses it before building or uploading anything. `publish-pack`,
 `deploy --from-code` and `deploy-pack --from-code` take the same flags. All four
 need the checkout's `idp_sdk`.
 
+### The extension's third-party notice
+
+`idp-feature-cli publish` writes the extension's third-party notice with the same
+code as `idp-cli publish` (see [Third-party notices](deployment.md#third-party-notices))
+and uploads it beside the extension's images and its `ui-bundle.js`:
+
+```
+<extension base>/<version>/THIRD-PARTY-NOTICES.txt
+<extension base>/<version>/third-party-inventory.json
+```
+
+The images are read from the layout the publish just built. The extension's UI is
+its own npm project with its own bundler configuration, so its npm packages are
+taken from the UI project's `package-lock.json` (the nearest directory above
+`ui.bundlePath` holding a `package.json`): every production dependency is listed,
+which can include a package the bundle does not hold but never misses one it does.
+A UI project with no lockfile is listed as a blocker. Since `ui-bundle.js` is a
+single file, the notice for it is the `THIRD-PARTY-NOTICES.txt` in the same
+directory. For each component whose licence asks for its source, the notice points
+at `<extension base>/<version>/source/index.json` when the extension publishes one,
+and otherwise lists the component as a blocker.
+
+`--third-party-notice off` (or `IDP_THIRD_PARTY_NOTICE=off`, the setting `idp-cli
+publish` reads too) leaves the notice out, and `IDP_THIRD_PARTY_NOTICE_STRICT=1`
+refuses a publish whose notice has a blocker before anything is uploaded.
+
 ### Out-of-tree extensions (a repository of their own)
 
 An extension does not have to live in the accelerator's repository. A closed-source

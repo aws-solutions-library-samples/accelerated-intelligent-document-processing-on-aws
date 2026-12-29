@@ -158,6 +158,8 @@ class _Harness:
         )
         monkeypatch.setattr(pub, "smart_rebuild_detection", self._smart_rebuild)
         monkeypatch.setattr(pub, "start_ui_bundle_parallel", self._start_ui)
+        monkeypatch.setattr(pub, "start_third_party_scan", self._start_scan)
+        monkeypatch.setattr(pub, "publish_third_party_notices", self._notice)
         monkeypatch.setattr(
             pub, "clear_component_cache", self._recorder("clear_component_cache")
         )
@@ -199,6 +201,15 @@ class _Harness:
     def _start_ui(self):
         self._record("start_ui_bundle_parallel")
         return self.ui_future, self.ui_executor
+
+    def _start_scan(self):
+        self._record("start_third_party_scan")
+        return _DoneFuture(), _NoopExecutor()
+
+    def _notice(self, scan_future, ui_bundle):
+        # The UI bundle comes back carrying the notice; it is what gets uploaded.
+        self._record("publish_third_party_notices", ui_bundle)
+        return None, ui_bundle
 
     def _build_category(self, components, category, max_workers):
         self._record("build_components_with_smart_detection", (category, max_workers))
@@ -254,10 +265,12 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
         "setup_artifacts_bucket",
         "start_ui_bundle_parallel",
         "build_container_images",
+        "start_third_party_scan",
         "publish_image_layout",
         "smart_rebuild_detection",
         "clear_component_cache",
         "upload_config_library",
+        "publish_third_party_notices",
         "upload_ui_bundle",
         "build_and_upload_sample_features",
         "write_catalog_file",
