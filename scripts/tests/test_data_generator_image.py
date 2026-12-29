@@ -46,13 +46,31 @@ def _instructions():
     return out
 
 
-def _run_words():
-    """Every shell word of every RUN instruction."""
-    words = []
+def _stages():
+    """The instructions of each build stage: ``(name or None, [(keyword, rest)])``."""
+    stages = []
     for keyword, rest in _instructions():
+        if keyword == "FROM":
+            words = rest.split()
+            name = words[2] if len(words) == 3 and words[1].upper() == "AS" else None
+            stages.append((name, []))
+        elif stages:
+            stages[-1][1].append((keyword, rest))
+    assert stages, "no FROM instruction"
+    return stages
+
+
+def _stage_run_words(instructions):
+    words = []
+    for keyword, rest in instructions:
         if keyword == "RUN":
             words.extend(shlex.split(rest))
     return words
+
+
+def _run_words():
+    """Every shell word of every RUN instruction."""
+    return _stage_run_words(_instructions())
 
 
 def _normalise(word):
@@ -223,12 +241,16 @@ def test_the_image_is_built_by_the_dockerfile_recipe_from_this_directory():
 def test_every_copy_source_is_in_a_context_the_recipe_sends():
     """A COPY of a path the context does not hold fails the build at publish time."""
     contexts = json.loads(DESCRIPTOR.read_text(encoding="utf-8")).get("contexts", {})
+    stage_names = {name for name, _ in _stages() if name}
+    assert not stage_names & set(contexts), "a stage name shadows a named context"
     for keyword, rest in _instructions():
         if keyword != "COPY":
             continue
         words = shlex.split(rest)
         named = [w.split("=", 1)[1] for w in words if w.startswith("--from=")]
         sources = [w for w in words if not w.startswith("--")][:-1]
+        if named and named[0] in stage_names:
+            continue
         if named:
             assert named[0] in contexts, (rest, sorted(contexts))
             assert (ROOT / contexts[named[0]]).is_dir(), contexts[named[0]]
@@ -242,5 +264,87 @@ def test_the_base_image_is_a_build_argument_the_descriptor_pins():
     """Nothing pulls a moving tag: FROM takes the argument the build sets by digest."""
     base = json.loads(DESCRIPTOR.read_text(encoding="utf-8"))["baseImage"]
     froms = [rest for keyword, rest in _instructions() if keyword == "FROM"]
-    assert froms == ["${" + base["arg"] + "}"], froms
+    pinned = "${" + base["arg"] + "}"
+    assert froms and all(
+        re.fullmatch(rf"{re.escape(pinned)}( AS \w+)?", f) for f in froms
+    )
+    assert froms[-1] == pinned, froms
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", base["digest"]), base
+
+
+# Debian packages of a compiler toolchain. The builder stage may install them to
+# compile a wheel; the published stage must not, because they are not needed at
+# run time and are GPL software the image would otherwise redistribute.
+TOOLCHAIN_PACKAGES = re.compile(
+    r"^(build-essential|gcc|g\+\+|cpp|binutils|make|clang|gfortran|libc6-dev)(-[\w.+]+)*$"
+)
+# The exact pins the image was last built and checked with. Moving one means
+# building the image again, checking it as the README describes, and updating
+# this table and the README together.
+VERIFIED_RELEASES = {
+    "seed-data": "0.0.7",
+    "xhtml2pdf": "0.2.28",
+    "strands-agents-tools": "0.8.12",
+    "strands-agents": "1.71.0",
+}
+
+
+def test_the_published_stage_installs_no_compiler_toolchain():
+    _name, final = _stages()[-1]
+    words = [w.split("=")[0] for w in _stage_run_words(final)]
+    found = [w for w in words if TOOLCHAIN_PACKAGES.match(w)]
+    assert not found, found
+
+
+def test_the_image_is_built_in_a_named_builder_stage_and_a_published_stage():
+    """The multi-stage build is what keeps the toolchain out, so it stays one."""
+    stages = _stages()
+    assert len(stages) >= 2, "the image must be built in stages"
+    for name, _body in stages[:-1]:
+        assert name, "every stage but the published one is named"
+
+
+def _stages_the_published_one_copies_from():
+    """Stage names the published stage copies from, each copy checked to be /usr/local."""
+    stage_names = {name for name, _ in _stages() if name}
+    _name, final = _stages()[-1]
+    copied = []
+    for keyword, rest in final:
+        if keyword != "COPY":
+            continue
+        words = shlex.split(rest)
+        named = [w.split("=", 1)[1] for w in words if w.startswith("--from=")]
+        if named and named[0] in stage_names:
+            paths = [w for w in words if not w.startswith("--")]
+            assert paths == ["/usr/local", "/usr/local"], rest
+            copied.append(named[0])
+    return copied
+
+
+def test_the_published_stage_copies_only_installed_packages_from_a_stage():
+    """Copying the builder's whole tree, or /usr, would bring the toolchain back."""
+    copied = _stages_the_published_one_copies_from()
+    assert copied, "the published stage copies nothing from the builder"
+
+
+def test_the_pinned_packages_are_installed_in_the_stage_the_published_one_copies():
+    stages = _stages()
+    _name, final = stages[-1]
+    assert not [w for w in _stage_run_words(final) if "==" in w], "pip in final stage"
+    for package in VERIFIED_RELEASES:
+        holders = [
+            name
+            for name, instructions in stages[:-1]
+            if any(
+                re.match(rf"^{re.escape(package)}(\[[^\]]*\])?==", _normalise(w))
+                for w in _stage_run_words(instructions)
+            )
+        ]
+        assert len(holders) == 1, (package, holders)
+        assert holders[0] in _stages_the_published_one_copies_from(), holders
+
+
+@pytest.mark.parametrize("package", sorted(VERIFIED_RELEASES))
+def test_the_pins_have_not_moved(package):
+    _, version = _pin(package)
+    assert version == VERIFIED_RELEASES[package], (package, version)
