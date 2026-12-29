@@ -64,7 +64,7 @@ describe('NoConfigProfilesInScopeAlert under fr-CA', () => {
     expect(textOutsideCatalog(container, { allowed: FIXTURE_DATA })).toEqual([]);
   });
 
-  it('is worded in English without an IntlProvider, as Capacity Planning renders it in its tests', () => {
+  it('is worded in English without an IntlProvider', () => {
     render(<NoConfigProfilesInScopeAlert />);
     expect(screen.getByText('No configuration profiles in your scope')).toBeInTheDocument();
     expect(

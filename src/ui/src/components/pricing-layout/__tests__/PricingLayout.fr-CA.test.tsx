@@ -4,7 +4,7 @@
 /**
  * The Pricing page and its help panel under `fr-CA` with a marked catalog: every text the page,
  * its service sections, each dialog and the alerts show comes from the catalog, and a unit code
- * is shown through its label. The same renders under `en` read the English the page showed before.
+ * is shown through its label. The same renders under `en` read the English messages.
  */
 
 import React from 'react';

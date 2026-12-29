@@ -4,7 +4,7 @@
 /**
  * The Model Limits page under `fr-CA` with a marked catalog: every text the page, each dialog,
  * the model-ID tester and the error alerts show comes from the catalog. The same renders under
- * `en` read the English the page showed before its text became messages.
+ * `en` read the English messages.
  */
 
 import React from 'react';

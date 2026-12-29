@@ -1,8 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * The CSV files keep English headers, and numbers written as the page wrote them before it showed
- * other languages: grouped with commas (en-US), whatever language the page or the browser is in.
+ * The CSV files keep English headers, and numbers in en-US format, grouped with commas, whatever
+ * language the page or the browser is in.
  */
 import { describe, expect, it, vi } from 'vitest';
 import {

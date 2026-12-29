@@ -26,9 +26,9 @@ const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 /**
  * Shown in place of a configuration when the caller's scope holds no existing profile.
  *
- * Capacity Planning renders it too, and that screen's tests mount no `IntlProvider` until the
- * screen itself is converted, so without one the alert is worded in English, as the profile
- * hooks are (`use-configuration-versions.ts`). The app always mounts the provider.
+ * Capacity Planning renders it too. Without an `IntlProvider` (a test that mounts none) the
+ * alert is worded in English, as the profile hooks are (`use-configuration-versions.ts`); the
+ * app always mounts the provider.
  */
 const NoConfigProfilesInScopeAlert = (): React.JSX.Element => {
   const intl = useContext(IntlContext) ?? englishIntl;

@@ -161,7 +161,7 @@ describe('the fine-tuning job page under fr-CA', () => {
     respond({ ...JOB, baseModelId });
     page();
     await screen.findByText(/⟦Job Details⟧/);
-    // A product name, the same in every language, but catalog text: it was a string in an ALL-CAPS constant.
+    // A product name, the same in every language, but catalog text.
     expect(await screen.findByText(name)).toBeInTheDocument();
   });
 
@@ -407,7 +407,7 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
       query.includes('GetConfigVersions') ? { data: { getConfigVersions: { success: false, error: { message: sent } } } } : undefined,
     );
     await open();
-    // Shown as sent before, the server's generic error read in English inside the French dialog.
+    // The server's generic error is worded from the catalog; the request ID is kept as sent.
     expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-3')).toBeInTheDocument();
   });
 
