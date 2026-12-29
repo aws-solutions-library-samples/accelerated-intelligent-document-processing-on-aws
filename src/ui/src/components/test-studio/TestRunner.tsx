@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import type { IconProps } from '@cloudscape-design/components';
 import { Container, Header, SpaceBetween, Button, FormField, Select, Alert, Textarea, Input } from '@cloudscape-design/components';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { createIntl, defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { startTestRun, getTestSets, getTestSetVersions } from '../../graphql/generated';
@@ -20,6 +20,8 @@ type GqlResult = { data: Record<string, any> };
 
 const client = generateClient();
 const logger = new ConsoleLogger('TestRunner');
+// Words the default context that is saved with a run, which stays English.
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const messages = defineMessages<{
   title: NoMessageValues;
@@ -258,7 +260,7 @@ const messages = defineMessages<{
     id: 'testStudio.runner.context.default',
     defaultMessage: 'Test set: {testSetName} using version ({versionName}) with {files, plural, one {# file} other {# files}}',
     description:
-      'Text the Run Test Set form puts in its Context field once a test set and a configuration profile are chosen; the user may edit it, and it is saved with the run. {testSetName} is the test set name, followed by its file pattern in parentheses when it has one; {versionName} is the name of the configuration profile, which the English still calls a version; {files} is how many documents the run processes.',
+      'Text the Run Test Set form puts in its Context field once a test set and a configuration profile are chosen; the user may edit it. Left as it is, it is saved with the run in English, so this translation is only what the field shows. {testSetName} is the test set name, followed by its file pattern in parentheses when it has one; {versionName} is the name of the configuration profile, which the English still calls a version; {files} is how many documents the run processes.',
   },
 });
 
@@ -341,7 +343,10 @@ const TestRunner = ({
     versionOptionsForSet.find((o) => o.value === (selectedTestSetVersion === null ? CURRENT_LABELS : String(selectedTestSetVersion))) ??
     versionOptionsForSet[0];
   const [numberOfFiles, setNumberOfFiles] = useState('');
-  const [context, setContext] = useState('');
+  // What the user typed into Context, or null while the field holds the default. The default is
+  // shown in the UI language but saved in English, like the rest of the stored run data, so it is
+  // worded where it is used rather than kept in state; a typed context is kept as typed.
+  const [typedContext, setTypedContext] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -367,29 +372,31 @@ const TestRunner = ({
     }
   }, [versions, selectedVersionName, getVersionOptions]);
 
-  // The default context the effect below last wrote, and the `intl` it wrote it with.
-  const writtenContextDefault = React.useRef<{ text: string; intl: typeof intl } | null>(null);
+  // The default context's values, once a test set and a profile are chosen.
+  const contextDefaultValues = React.useMemo(() => {
+    if (!selectedTestSetId || !selectedVersionName) return null;
+    const testSetData = testSets.find((ts) => ts.id === selectedTestSetId);
+    // The name (and pattern) without the option's file count. Read from the set rather than
+    // the option label, which is translated.
+    const testSetName = testSetData ? `${testSetData.name}${testSetData.filePattern ? ` (${testSetData.filePattern})` : ''}` : '';
+    const totalFiles = testSetData?.fileCount || 0;
+    const files = numberOfFiles.trim() ? parseInt(numberOfFiles.trim(), 10) : totalFiles;
+    // The profile's name, not its label, which adds "(Active)".
+    return { testSetName, versionName: selectedVersionName, files };
+  }, [selectedTestSetId, selectedVersionName, testSets, numberOfFiles]);
 
-  // Set default context when test set, version, or numberOfFiles changes
+  // Choosing another test set, profile or file count puts the default back in the field, as
+  // before; a language switch does not, so it never discards what the user typed.
   React.useEffect(() => {
-    if (selectedTestSetId && selectedVersionName) {
-      const testSetData = testSets.find((ts) => ts.id === selectedTestSetId);
-      // The name (and pattern) without the option's file count. Read from the set rather than
-      // the option label, which is translated.
-      const testSetName = testSetData ? `${testSetData.name}${testSetData.filePattern ? ` (${testSetData.filePattern})` : ''}` : '';
-      const versionName = selectedVersionName; // Use value instead of label to avoid "(Active)"
-      const totalFiles = testSetData?.fileCount || 0;
-      const filesToProcess = numberOfFiles.trim() ? parseInt(numberOfFiles.trim(), 10) : totalFiles;
-      // Written in the language of the form, like a context the user types; saved with the run as is.
-      const text = intl.formatMessage(messages.contextDefault, { testSetName, versionName: versionName ?? '', files: filesToProcess });
-      const written = writtenContextDefault.current;
-      writtenContextDefault.current = { text, intl };
-      // After a language switch, the default is written again only while the field still holds the last one, so a
-      // context the user typed stays.
-      const switchedFrom = written !== null && written.intl !== intl ? written.text : undefined;
-      setContext((current) => (switchedFrom === undefined || current === switchedFrom ? text : current));
-    }
-  }, [selectedTestSetId, selectedVersionName, testSets, numberOfFiles, intl]);
+    if (contextDefaultValues) setTypedContext(null);
+  }, [contextDefaultValues]);
+
+  // Shown in the field, in the UI language.
+  const context = typedContext ?? (contextDefaultValues ? intl.formatMessage(messages.contextDefault, contextDefaultValues) : '');
+  // Saved with the run and shown to every user of the list, whatever their language: the default
+  // in English, a typed context as typed.
+  const storedContext =
+    typedContext ?? (contextDefaultValues ? englishIntl.formatMessage(messages.contextDefault, contextDefaultValues) : '');
 
   const loadTestSets = async () => {
     try {
@@ -439,7 +446,7 @@ const TestRunner = ({
     try {
       const input = {
         testSetId: selectedTestSetId ?? '',
-        ...(context && { context }),
+        ...(storedContext && { context: storedContext }),
         ...(numberOfFiles.trim() && { numberOfFiles: parseInt(numberOfFiles.trim(), 10) }),
         ...(selectedVersionName && { configVersion: selectedVersionName }),
         ...(selectedRevision !== null && { configRevision: selectedRevision }),
@@ -464,7 +471,7 @@ const TestRunner = ({
       onTestStart(
         result.data.startTestRun.testRunId,
         result.data.startTestRun.testSetName,
-        context,
+        storedContext,
         result.data.startTestRun.filesCount,
         selectedVersionName ?? undefined,
       );
@@ -678,7 +685,7 @@ const TestRunner = ({
         >
           <Textarea
             value={context}
-            onChange={({ detail }) => setContext(detail.value)}
+            onChange={({ detail }) => setTypedContext(detail.value)}
             placeholder={intl.formatMessage(messages.contextPlaceholder)}
             rows={2}
             invalid={!!context && context.length > 500}
