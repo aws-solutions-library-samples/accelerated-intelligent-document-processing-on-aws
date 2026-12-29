@@ -11,6 +11,7 @@ This test fails if a descriptor stops requiring them, or if a required path stop
 naming where the pinned build puts the file.
 """
 
+import dataclasses
 import json
 import re
 import subprocess
@@ -58,9 +59,126 @@ def test_the_decider_requires_every_file_it_adds():
     licence, so the image holds them only because addFiles puts them there."""
     document = _load(DECIDER)
     added = [entry["to"] for entry in document["addFiles"]]
-    assert document["requiredFiles"] == added
+    assert document["requiredFiles"][: len(added)] == added
     assert "/licenses/strands-decider/LICENSE" in added
     assert "/licenses/strands-decider/THIRD_PARTY_NOTICES.md" in added
+
+
+# --------------------------------------------------------------------------- #
+# The decider's model files are built from the upstream weights, not copied, so
+# the image states how: /licenses/MODIFICATIONS.md, written by the recipe from
+# the pins it builds with.
+# --------------------------------------------------------------------------- #
+
+NOTICE = "/licenses/MODIFICATIONS.md"
+DECIDER_DIR = PurePosixPath(DECIDER).parent.as_posix()
+#: What the recipe reads from the upstream Dockerfile, which is not in this
+#: repository: a stand-in with a distinct value for each, so the rendered notice
+#: shows which ones the template names.
+STAND_IN_DOCKERFILE_PINS = {
+    "LLAMA_CPP_REV": "llama" + "0" * 35,
+    "DECODER_PRECISION": "q8_0-stand-in",
+    "VISION_PRECISION": "f16-stand-in",
+}
+STAND_IN_PIP_PINS = {"torch": "9.9.1", "transformers": "9.9.2"}
+STAND_IN_DATES = ("2026-01-02", "2026-03-04")
+
+
+def _stand_in_dockerfile() -> str:
+    lines = ["ARG BASE=public.ecr.aws/lambda/python:3.12", "FROM ${BASE} AS llama"]
+    lines += [f"ARG {name}={value}" for name, value in STAND_IN_DOCKERFILE_PINS.items()]
+    lines.append(
+        "RUN pip install "
+        + " ".join(f"{name}=={value}" for name, value in STAND_IN_PIP_PINS.items())
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _hub_answers(document: dict):
+    dates = dict(
+        zip(
+            [entry["revision"] for entry in document["huggingFaceModels"]],
+            STAND_IN_DATES,
+            strict=False,
+        )
+    )
+
+    def fetch(url: str) -> dict:
+        revision = url.rsplit("/", 1)[1]
+        return {"sha": revision, "lastModified": f"{dates[revision]}T10:00:00.000Z"}
+
+    return fetch
+
+
+def _render(tmp_path) -> str:
+    from idp_sdk._core.images import dockerfile_build
+
+    descriptor = dockerfile_build.read_descriptor(REPO_ROOT, DECIDER_DIR)
+    context = tmp_path / "context"
+    dockerfile = context / descriptor.dockerfile
+    dockerfile.parent.mkdir(parents=True)
+    dockerfile.write_text(_stand_in_dockerfile())
+    # Only the notice is staged: the other entries are files of the upstream
+    # source or URLs fetched at publish time, which this offline test has neither.
+    template_only = dataclasses.replace(
+        descriptor,
+        add_files=tuple(e for e in descriptor.add_files if e[0] == NOTICE),
+    )
+    staged = dockerfile_build.stage_added_files(
+        template_only,
+        context,
+        tmp_path / "cache",
+        hub_fetch=_hub_answers(_load(DECIDER)),
+        environ={},
+    )
+    assert staged is not None
+    return (staged[0] / NOTICE.lstrip("/")).read_text(encoding="utf-8")
+
+
+def test_the_decider_writes_a_modification_notice_from_a_template():
+    document = _load(DECIDER)
+    (entry,) = [e for e in document["addFiles"] if e["to"] == NOTICE]
+    assert set(entry) == {"to", "template"}
+    assert (REPO_ROOT / DECIDER_DIR / entry["template"]).is_file()
+    assert NOTICE in document["requiredFiles"]
+
+
+def test_the_notice_names_every_pinned_model_input(tmp_path):
+    """Every pin the build reads appears in the file the recipe writes: the source
+    commit, each Hub model and revision, each build argument, and the llama.cpp
+    commit, precisions and package versions the Dockerfile pins."""
+    document = _load(DECIDER)
+    notice = _render(tmp_path)
+
+    pins = [
+        document["context"]["git"]["repository"],
+        document["context"]["git"]["revision"],
+        *document["buildArgs"].values(),
+        *STAND_IN_DOCKERFILE_PINS.values(),
+        *STAND_IN_PIP_PINS.values(),
+    ]
+    for entry in document["huggingFaceModels"]:
+        pins += [entry["model"], entry["revision"]]
+    missing = [pin for pin in pins if pin not in notice]
+    assert not missing, missing
+    assert "{{" not in notice and "}}" not in notice
+    # Dated by the latest pinned Hub commit, never by the clock.
+    assert f"Date: {max(STAND_IN_DATES)}." in notice
+    assert notice == _render(tmp_path / "again")
+
+
+def test_the_notice_maps_every_model_file_to_its_licence(tmp_path):
+    """Each file under /opt/model has a section naming its licence, and the files
+    described are the ones the build requires the image to hold."""
+    document = _load(DECIDER)
+    notice = _render(tmp_path)
+    sections = re.split(r"^### ", notice, flags=re.MULTILINE)[1:]
+    described = {s.splitlines()[0].strip(): s for s in sections}
+    required = {p for p in document["requiredFiles"] if p.startswith("/opt/model/")}
+    assert set(described) == required
+    assert "/opt/model/assets/tokenizer.json" in required
+    for path, section in described.items():
+        assert re.search(r"^Licence: \S", section, re.MULTILINE), path
 
 
 def test_the_generators_paths_follow_the_versions_its_dockerfile_pins():

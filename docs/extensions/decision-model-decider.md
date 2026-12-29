@@ -86,8 +86,23 @@ strands-decider `LICENSE` and `THIRD_PARTY_NOTICES.md`, the model's `LICENSE.md`
 (Apache-2.0), the Qwen3.5-2B-Base `LICENSE` (Apache-2.0), and llama.cpp's `LICENSE`
 (MIT). The upstream Dockerfile does not keep them, so `image/image.json` adds them
 (`addFiles`), each downloaded file pinned by its SHA-256. The vision tower comes
-from the base model as the upstream build script downloads it, at the base model's
-current revision, because the model does not record one.
+from the base model as the upstream build script downloads it, at the same pinned
+revision as the text decoder, `b1485b2fa6dfa1287294f269f5fb618e03d52d7c`: the
+script reads that revision from the `provenance.json` of the pinned model commit,
+and `image/image.json` pins it too, so the publish checks with the Hub that it is a
+commit.
+
+The files under `/opt/model` are built from the upstream weights rather than
+copied, so the image also carries `/licenses/MODIFICATIONS.md`. It names each file
+under `/opt/model` (`decider.gguf`, `vision.gguf` and the three files in
+`assets/`), the upstream repository and revision each was derived from, its
+licence, and what the build did to it: the adapter merged into the base model's
+text decoder, the conversions to GGUF, the quantization to Q8_0, and the llama.cpp
+commit and PyTorch and Transformers versions that did them. The publish writes it
+from the template `image/MODIFICATIONS.md.in`, filling in the pins it builds with,
+and dates it by the latest commit date of the pinned Hub revisions, so every build
+from the same pins writes the same file. The publish refuses an image that lacks
+the notice or any of the five model files it describes.
 
 ## Use it
 
@@ -124,14 +139,14 @@ named `GENAIIDP-*`, alias included.
 | Upstream source | `strands-labs/strands-decider` at commit `79bf6e7184c166990eec79034667cc0bfd445e12`, the latest commit to its `deploy/lambda` recipe when this extension was written, which added images on Lambda | `context.git` |
 | Model | `StrandsAgents/strands-decider-2B-qwen3.5-v1-2610` on the Hugging Face Hub | `buildArgs.MODEL` |
 | Model revision | Hub commit `4d27d8d7edcfd6616806c8684e20e2673684e283`. The model has no dated tags on the Hub, so it is pinned by commit | `buildArgs.MODEL_REVISION`, `huggingFaceModels` |
-| Base model | `Qwen/Qwen3.5-2B-Base` at the revision the pinned model commit records in its `provenance.json` (`b1485b2fa6dfa1287294f269f5fb618e03d52d7c`) | follows the model revision |
+| Base model | `Qwen/Qwen3.5-2B-Base` at the revision the pinned model commit records in its `provenance.json` (`b1485b2fa6dfa1287294f269f5fb618e03d52d7c`), used for both the text decoder and the vision tower | `huggingFaceModels`, set to that recorded revision |
 | Vision tower | included, so requests may carry page images | `buildArgs.VISION` |
 
 These are publish inputs: a stack cannot change them, and the four stack
 parameters that used to choose them (`DeciderSourceRevision`, `ModelId`,
 `ModelRevision`, `EnableVision`) are accepted for one release and ignored.
 
-Both revisions must be a full 40-character commit SHA, and the publish checks
+Each revision must be a full 40-character commit SHA, and the publish checks
 each one before it builds:
 
 - It fetches the source repository's branches and tags and fails unless one of
@@ -157,7 +172,9 @@ account. At the pinned model commit:
   License 2.0**, according to its Hub licence tag and its `LICENSE.md`.
 - Its base model, `Qwen/Qwen3.5-2B-Base`, is released under the **Apache License
   2.0**, according to its Hub licence tag. The image holds the base model's weights
-  with the adapter folded in, and its vision tower.
+  with the adapter folded in, and its vision tower. `/licenses/MODIFICATIONS.md`
+  in the image states how each of those files was derived from the upstream
+  releases (see [How the image is built](#how-the-image-is-built)).
 - The model's `LICENSE.md` also describes its training data: public datasets under
   a range of licences, some of them ShareAlike and some with custom or unstated
   terms, listed source by source in the model repository's `training/sources.md`.
