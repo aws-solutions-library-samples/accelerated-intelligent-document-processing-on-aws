@@ -425,7 +425,10 @@ describe('Policy Discovery warnings on the Discovery job page', () => {
     await waitFor(
       () =>
         expect(
-          textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'max_amount', '$5.47, 10/31/2024', MORE], attributes: ['aria-label'] }),
+          textOutsideCatalog(container, {
+            allowed: [...FIXTURE_DATA, 'max_amount', '$5.47, 10/31/2024', MORE],
+            attributes: ['aria-label'],
+          }),
         ).toEqual([]),
       CLOUDSCAPE_FRENCH_WAIT,
     );
