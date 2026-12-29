@@ -304,12 +304,12 @@ def test_the_image_is_built_in_a_named_builder_stage_and_a_published_stage():
     """The multi-stage build is what keeps the toolchain out, so it stays one."""
     stages = _stages()
     assert len(stages) >= 2, "the image must be built in stages"
-    for name, _instructions in stages[:-1]:
+    for name, _body in stages[:-1]:
         assert name, "every stage but the published one is named"
 
 
-def test_the_published_stage_copies_only_installed_packages_from_a_stage():
-    """Copying the builder's whole tree, or /usr, would bring the toolchain back."""
+def _stages_the_published_one_copies_from():
+    """Stage names the published stage copies from, each copy checked to be /usr/local."""
     stage_names = {name for name, _ in _stages() if name}
     _name, final = _stages()[-1]
     copied = []
@@ -322,6 +322,12 @@ def test_the_published_stage_copies_only_installed_packages_from_a_stage():
             paths = [w for w in words if not w.startswith("--")]
             assert paths == ["/usr/local", "/usr/local"], rest
             copied.append(named[0])
+    return copied
+
+
+def test_the_published_stage_copies_only_installed_packages_from_a_stage():
+    """Copying the builder's whole tree, or /usr, would bring the toolchain back."""
+    copied = _stages_the_published_one_copies_from()
     assert copied, "the published stage copies nothing from the builder"
 
 
@@ -339,6 +345,7 @@ def test_the_pinned_packages_are_installed_in_the_stage_the_published_one_copies
             )
         ]
         assert len(holders) == 1, (package, holders)
+        assert holders[0] in _stages_the_published_one_copies_from(), holders
 
 
 @pytest.mark.parametrize("package", sorted(EXPECTED_PINS))

@@ -74,8 +74,11 @@ RUN cd /app && pip install -r /tmp/runtime-requirements.txt
 # load, and the builder's /usr/local (Python, every installed package and their
 # console scripts). The list was taken from the built packages, not guessed:
 # ldd of every ELF file under site-packages, and the libraries weasyprint opens
-# with ffi.dlopen (weasyprint/text/ffi.py), which ldd cannot see.
-#   - weasyprint 70: libgobject-2.0 (libglib2.0-0), libpango-1.0, libharfbuzz,
+# with ffi.dlopen (weasyprint/text/ffi.py), which ldd cannot see. The versions
+# named below are the ones the build resolved; it does not pin them, so
+# re-derive the list from the built packages whenever the image is rebuilt
+# for a release.
+#   - weasyprint 70.0: libgobject-2.0 (libglib2.0-0), libpango-1.0, libharfbuzz,
 #     libfontconfig and libpangoft2-1.0. It no longer uses cairo or GDK-Pixbuf,
 #     and nothing else installed loads them.
 #   - opencv-python (augraphy requires the non-headless wheel, and cv2 is
