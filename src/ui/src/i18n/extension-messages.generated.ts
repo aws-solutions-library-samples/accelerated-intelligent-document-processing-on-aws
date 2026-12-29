@@ -1901,7 +1901,7 @@ export const sampleHealthInsuranceReviewRulesDiscoveryViewMessages = defineMessa
     defaultMessage:
       'Upload a payer policy document of your own. The host runs Rules Discovery and writes the extracted validation rules into config version "{configVersion}".',
     description:
-      'Line under the title of the upload section of the Rules Discovery tab. {configVersion} is the name of a configuration version, such as sample-health-insurance-review: keep it as it is. The host is the web UI and the system behind it. A payer is the company that pays health insurance claims. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.',
+      'Line under the title of the upload section of the Rules Discovery tab. {configVersion} is the name of a configuration version, such as my-claims-profile: keep it as it is. The host is the web UI and the system behind it. A payer is the company that pays health insurance claims. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.',
   },
   discoveryTitle: {
     id: 'extensions.sampleHealthInsuranceReview.discovery.title',
@@ -2005,7 +2005,7 @@ export const sampleHealthInsuranceReviewRulesDiscoveryViewMessages = defineMessa
     id: 'extensions.sampleHealthInsuranceReview.discovery.rulesDescription',
     defaultMessage: 'Validation rules currently defined in config version "{configVersion}".',
     description:
-      'Line under the title of the Discovered rules section. {configVersion} is the name of a configuration version, such as sample-health-insurance-review: keep it as it is.',
+      'Line under the title of the Discovered rules section. {configVersion} is the name of a configuration version, such as my-claims-profile: keep it as it is.',
   },
   rulesEmpty: {
     id: 'extensions.sampleHealthInsuranceReview.discovery.rulesEmpty',
@@ -2115,19 +2115,19 @@ export const sampleHealthInsuranceReviewHostGraphqlMessages = defineMessages({
     id: 'extensions.sampleHealthInsuranceReview.errors.notJson',
     defaultMessage: '{label} is not valid JSON',
     description:
-      'Error on the Rules Discovery tab when a part of a configuration version cannot be read. {label} names the configuration version and the part, such as sample-health-insurance-review: Custom: keep it as it is. JSON is a data format: keep JSON.',
+      'Error on the Rules Discovery tab when a part of a configuration version cannot be read. {label} names the configuration version and the part, such as my-claims-profile: Custom: keep it as it is. JSON is a data format: keep JSON.',
   },
   notObject: {
     id: 'extensions.sampleHealthInsuranceReview.errors.notObject',
     defaultMessage: '{label} is not a configuration object',
     description:
-      'Error on the Rules Discovery tab when a part of a configuration version is not a set of settings. {label} names the configuration version and the part, such as sample-health-insurance-review: Custom: keep it as it is.',
+      'Error on the Rules Discovery tab when a part of a configuration version is not a set of settings. {label} names the configuration version and the part, such as my-claims-profile: Custom: keep it as it is.',
   },
   couldNotRead: {
     id: 'extensions.sampleHealthInsuranceReview.errors.couldNotRead',
     defaultMessage: 'Could not read {versionName}',
     description:
-      'Error on the Rules Discovery tab when the host could not return a configuration version. {versionName} is the name of the configuration version, such as sample-health-insurance-review: keep it as it is.',
+      'Error on the Rules Discovery tab when the host could not return a configuration version. {versionName} is the name of the configuration version, such as my-claims-profile: keep it as it is.',
   },
 });
 

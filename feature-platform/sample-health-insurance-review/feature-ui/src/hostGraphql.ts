@@ -29,17 +29,17 @@ const messages = defineMessages<{
   notJson: {
     id: 'extensions.sampleHealthInsuranceReview.errors.notJson',
     defaultMessage: '{label} is not valid JSON',
-    description: 'Error on the Rules Discovery tab when a part of a configuration version cannot be read. {label} names the configuration version and the part, such as sample-health-insurance-review: Custom: keep it as it is. JSON is a data format: keep JSON.',
+    description: 'Error on the Rules Discovery tab when a part of a configuration version cannot be read. {label} names the configuration version and the part, such as my-claims-profile: Custom: keep it as it is. JSON is a data format: keep JSON.',
   },
   notObject: {
     id: 'extensions.sampleHealthInsuranceReview.errors.notObject',
     defaultMessage: '{label} is not a configuration object',
-    description: 'Error on the Rules Discovery tab when a part of a configuration version is not a set of settings. {label} names the configuration version and the part, such as sample-health-insurance-review: Custom: keep it as it is.',
+    description: 'Error on the Rules Discovery tab when a part of a configuration version is not a set of settings. {label} names the configuration version and the part, such as my-claims-profile: Custom: keep it as it is.',
   },
   couldNotRead: {
     id: 'extensions.sampleHealthInsuranceReview.errors.couldNotRead',
     defaultMessage: 'Could not read {versionName}',
-    description: 'Error on the Rules Discovery tab when the host could not return a configuration version. {versionName} is the name of the configuration version, such as sample-health-insurance-review: keep it as it is.',
+    description: 'Error on the Rules Discovery tab when the host could not return a configuration version. {versionName} is the name of the configuration version, such as my-claims-profile: keep it as it is.',
   },
 });
 

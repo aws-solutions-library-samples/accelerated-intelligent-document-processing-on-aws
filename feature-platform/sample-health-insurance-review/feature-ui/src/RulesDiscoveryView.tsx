@@ -64,7 +64,7 @@ const messages = defineMessages<{
   discoveryIntro: {
     id: 'extensions.sampleHealthInsuranceReview.discovery.intro',
     defaultMessage: 'Upload a payer policy document of your own. The host runs Rules Discovery and writes the extracted validation rules into config version "{configVersion}".',
-    description: 'Line under the title of the upload section of the Rules Discovery tab. {configVersion} is the name of a configuration version, such as sample-health-insurance-review: keep it as it is. The host is the web UI and the system behind it. A payer is the company that pays health insurance claims. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.',
+    description: 'Line under the title of the upload section of the Rules Discovery tab. {configVersion} is the name of a configuration version, such as my-claims-profile: keep it as it is. The host is the web UI and the system behind it. A payer is the company that pays health insurance claims. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.',
   },
   discoveryTitle: {
     id: 'extensions.sampleHealthInsuranceReview.discovery.title',
@@ -159,7 +159,7 @@ const messages = defineMessages<{
   rulesDescription: {
     id: 'extensions.sampleHealthInsuranceReview.discovery.rulesDescription',
     defaultMessage: 'Validation rules currently defined in config version "{configVersion}".',
-    description: 'Line under the title of the Discovered rules section. {configVersion} is the name of a configuration version, such as sample-health-insurance-review: keep it as it is.',
+    description: 'Line under the title of the Discovered rules section. {configVersion} is the name of a configuration version, such as my-claims-profile: keep it as it is.',
   },
   rulesEmpty: {
     id: 'extensions.sampleHealthInsuranceReview.discovery.rulesEmpty',
