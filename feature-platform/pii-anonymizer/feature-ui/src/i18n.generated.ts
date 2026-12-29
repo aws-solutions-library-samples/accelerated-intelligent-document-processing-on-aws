@@ -589,18 +589,28 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 0, value: ' OCR backend; this profile uses Textract.' },
     ],
     'extensions.piiAnonymizer.tokenize.otherHooks': [
-      { type: 0, value: 'The base has ' },
       {
         type: 6,
         value: 'count',
         options: {
-          one: { value: [{ type: 7 }, { type: 0, value: ' other post-OCR hook' }] },
-          other: { value: [{ type: 7 }, { type: 0, value: ' other post-OCR hooks' }] },
+          one: {
+            value: [
+              { type: 0, value: 'The base has ' },
+              { type: 7 },
+              { type: 0, value: ' other post-OCR hook. It is kept and runs after the tokenizer, so it sees tokens only.' },
+            ],
+          },
+          other: {
+            value: [
+              { type: 0, value: 'The base has ' },
+              { type: 7 },
+              { type: 0, value: ' other post-OCR hooks. They are kept and run after the tokenizer, so they see tokens only.' },
+            ],
+          },
         },
         offset: 0,
         pluralType: 'cardinal',
       },
-      { type: 0, value: '. They are kept and run after the tokenizer, so they see tokens only.' },
     ],
     'extensions.piiAnonymizer.tokenize.textOnlyImages': [
       {
@@ -1027,18 +1037,36 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 0, value: '; ce profil utilise Textract.' },
     ],
     'extensions.piiAnonymizer.tokenize.otherHooks': [
-      { type: 0, value: 'Le profil de base comporte ' },
       {
         type: 6,
         value: 'count',
         options: {
-          one: { value: [{ type: 7 }, { type: 0, value: ' autre point d’ancrage après l’OCR' }] },
-          other: { value: [{ type: 7 }, { type: 0, value: ' autres points d’ancrage après l’OCR' }] },
+          one: {
+            value: [
+              { type: 0, value: 'Le profil de base a ' },
+              { type: 7 },
+              {
+                type: 0,
+                value:
+                  ' autre point d’ancrage après l’OCR. Il est conservé et s’exécute après le remplacement par des jetons, de sorte qu’il ne voit que des jetons.',
+              },
+            ],
+          },
+          other: {
+            value: [
+              { type: 0, value: 'Le profil de base a ' },
+              { type: 7 },
+              {
+                type: 0,
+                value:
+                  ' autres points d’ancrage après l’OCR. Ils sont conservés et s’exécutent après le remplacement par des jetons, de sorte qu’ils ne voient que des jetons.',
+              },
+            ],
+          },
         },
         offset: 0,
         pluralType: 'cardinal',
       },
-      { type: 0, value: '. Ils sont conservés et s’exécutent après le remplacement par des jetons; ils ne voient donc que des jetons.' },
     ],
     'extensions.piiAnonymizer.tokenize.postprocessingReplaced': [
       { type: 0, value: 'Le point d’ancrage de post-traitement du profil de base (' },

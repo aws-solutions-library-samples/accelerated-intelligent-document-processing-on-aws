@@ -104,7 +104,7 @@ const messages = defineMessages<{
   tokenizeOtherHooks: {
     id: 'extensions.piiAnonymizer.tokenize.otherHooks',
     defaultMessage:
-      'The base has {count, plural, one {# other post-OCR hook} other {# other post-OCR hooks}}. They are kept and run after the tokenizer, so they see tokens only.',
+      '{count, plural, one {The base has # other post-OCR hook. It is kept and runs after the tokenizer, so it sees tokens only.} other {The base has # other post-OCR hooks. They are kept and run after the tokenizer, so they see tokens only.}}',
     description:
       'Warning in the green result box after a tokenize profile was saved. {count} is how many other hooks run after OCR, at least 1. A hook is a function that runs at a step of document processing.',
   },

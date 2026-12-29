@@ -20172,8 +20172,8 @@
     "sourceHash": "527c16d206e562ec"
   },
   "extensions.piiAnonymizer.tokenize.otherHooks": {
-    "message": "Le profil de base comporte {count, plural, one {# autre point d’ancrage après l’OCR} other {# autres points d’ancrage après l’OCR}}. Ils sont conservés et s’exécutent après le remplacement par des jetons; ils ne voient donc que des jetons.",
-    "sourceHash": "2e85ab533c16ebd1"
+    "message": "{count, plural, one {Le profil de base a # autre point d’ancrage après l’OCR. Il est conservé et s’exécute après le remplacement par des jetons, de sorte qu’il ne voit que des jetons.} other {Le profil de base a # autres points d’ancrage après l’OCR. Ils sont conservés et s’exécutent après le remplacement par des jetons, de sorte qu’ils ne voient que des jetons.}}",
+    "sourceHash": "4d4524752d69985f"
   },
   "extensions.piiAnonymizer.tokenize.postprocessingReplaced": {
     "message": "Le point d’ancrage de post-traitement du profil de base ({hook}) est remplacé par l’outil de remplacement par des jetons.",
