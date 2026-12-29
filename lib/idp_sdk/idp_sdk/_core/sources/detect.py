@@ -193,8 +193,12 @@ def _licence_files(items) -> dict:
     return carried
 
 
-def check_image(spec: Spec, image: ImageFindings) -> list:
-    """Problems with one image's findings; [] if none."""
+def check_image(spec: Spec, image: ImageFindings, notices: bool = True) -> list:
+    """Problems with one image's findings; [] if none.
+
+    ``notices=False`` leaves out the files the image build adds (``SOURCES.txt``
+    and the licence files), for a release published before the build added them.
+    """
     problems: list = []
     carried = _licence_files(image.findings)
     held: set = set()
@@ -232,7 +236,7 @@ def check_image(spec: Spec, image: ImageFindings) -> list:
             f"/{finding.path}), and {hint}: add its source to third-party-sources.json "
             "(python -m idp_sdk._core.sources pin --help)"
         )
-    if image.group is None:
+    if image.group is None or not notices:
         return problems
     expected = hashlib.sha256(render_notice(spec, image.group).encode()).hexdigest()
     found = carried.get(NOTICE_PATH)
@@ -277,11 +281,11 @@ def held_packages(spec: Spec, images) -> list:
     return [p for p in spec.packages if p.key in keys]
 
 
-def check_images(spec: Spec, images: list) -> list:
+def check_images(spec: Spec, images: list, notices: bool = True) -> list:
     """Problems with a layout's images: each image's, then the groups' completeness."""
     problems: list = []
     for image in images:
-        problems += check_image(spec, image)
+        problems += check_image(spec, image, notices)
     held = {p.key for p in held_packages(spec, images)}
     for group in sorted({i.group for i in images if i.group is not None}):
         count = sum(1 for i in images if i.group == group)

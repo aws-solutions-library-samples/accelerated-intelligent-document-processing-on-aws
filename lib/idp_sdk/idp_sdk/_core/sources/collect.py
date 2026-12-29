@@ -226,6 +226,11 @@ def manifest(spec: Spec, idp_version: str, packages: Iterable[Package]) -> dict:
     }
 
 
+def manifest_body(document: dict) -> bytes:
+    """The bytes of SOURCES-MANIFEST.json for ``document``."""
+    return (json.dumps(document, indent=1) + "\n").encode()
+
+
 def _remote(s3, bucket: str, key: str) -> dict | None:
     """The object's metadata and size, or None when there is no object."""
     try:
@@ -317,7 +322,7 @@ def publish_sources(
         result.files_uploaded += 1
         result.bytes_uploaded += package.size
     document = manifest(spec, idp_version, chosen)
-    body = (json.dumps(document, indent=1) + "\n").encode()
+    body = manifest_body(document)
     digest = hashlib.sha256(body).hexdigest()
     if not _present(s3, bucket, key, digest):
         s3.put_object(

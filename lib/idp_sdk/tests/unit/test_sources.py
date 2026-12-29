@@ -926,3 +926,15 @@ def test_the_sdk_operation_wraps_the_step(project, tmp_path, monkeypatch):
             cache_dir=str(tmp_path / "cache"),
             version="1.0.0",
         )
+
+
+def test_a_release_published_before_the_notices_is_checked_without_them(
+    project, tmp_path
+):
+    layout = write_layout(
+        tmp_path / "oci", [("fn-a", PYTHON_BASE, [python_base_layer()])]
+    )
+    spec = spec_module.load_spec(project)
+    images = detect.layout_images(layout, spec, release.base_names(project))
+    assert detect.check_images(spec, images, notices=False) == []
+    assert "does not carry" in detect.check_images(spec, images)[0]

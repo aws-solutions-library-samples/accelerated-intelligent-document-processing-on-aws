@@ -1197,7 +1197,9 @@ STDERR:
         layout = Path(IMAGE_LAYOUT_DIR)
         if not (layout.is_dir() and image_publish.read_records(layout)):
             return None
-        self.console.print("[cyan]Checking and publishing third-party sources...[/cyan]")
+        self.console.print(
+            "[cyan]Checking and publishing third-party sources...[/cyan]"
+        )
         try:
             result = third_party_sources.release.publish_release_sources(
                 self.s3_client,
@@ -1213,7 +1215,9 @@ STDERR:
             raise Exception(f"Third-party sources: {e}") from None
         self.sources_upload = result
         if result is not None:
-            self.console.print(f"[green]✅ Third-party sources: {result.summary()}[/green]")
+            self.console.print(
+                f"[green]✅ Third-party sources: {result.summary()}[/green]"
+            )
         return result
 
     def push_images_to_ecr(self, layout):
