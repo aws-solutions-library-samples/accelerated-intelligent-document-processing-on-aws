@@ -40,9 +40,9 @@ translations:
   fr-CA:
     displayName: "Jeu de tests - ConfBench"
     description: |
-      Déployez sur demande dans le Studio de test le jeu de données de référence
+      Déployez à la demande dans le Studio de test le jeu de données de référence
       amazon/ConfBench : 75 factures FCC vérifiées, chacune avec jusqu’à 21
-      variantes de dégradation par bruit Augraphy (1 346 documents, 32,71 Go au
+      variantes de bruit Augraphy (1 346 documents, 32,71 Go au
       total). Choisissez un palier de taille ou des variantes de bruit précises,
       pour n’importer que le sous-ensemble dont votre évaluation a besoin. Pour la
       recherche sur l’étalonnage de la confiance, les essais de robustesse de l’OCR
