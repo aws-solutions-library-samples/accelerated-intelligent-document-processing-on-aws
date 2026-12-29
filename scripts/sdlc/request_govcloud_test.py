@@ -54,8 +54,9 @@ import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 #: A final release version. ``0.7.1`` matches; ``0.7.2.dev1`` and ``0.7.2rc1`` do not.
 FINAL_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -216,11 +217,54 @@ def choose_webhook(env: Mapping[str, str]) -> tuple[str, str]:
     return "", ""
 
 
+# The webhook checks and the no-redirect post follow `edge_sweep_slack`'s
+# (`usable_webhook`, `post_slack`), which in turn follow `ai_ux_test_stories`'.
+# They are restated rather than imported because that module needs PyYAML and
+# the repository's test modules, and this job runs on the bare Python image with
+# nothing installed.
+
+
+class _RedirectRefused(HTTPRedirectHandler):
+    """A redirect answers the post as the error it is, and is never followed, so a
+    redirect cannot move the request off the host the variable names."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+_OPENER = build_opener(_RedirectRefused)
+_WEBHOOK_CHARS = 2048
+
+
+def usable_webhook(url: str) -> bool:
+    """Whether ``url`` is an https URL with a host and no user, password or fragment."""
+    if (
+        not url
+        or len(url) > _WEBHOOK_CHARS
+        or not url.isascii()
+        or not url.isprintable()
+        or " " in url
+    ):
+        return False
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and bool(parts.hostname)
+        and parts.username is None
+        and parts.password is None
+        and not parts.fragment
+        and port != 0
+    )
+
+
 def post(url: str, payload: Mapping[str, str]) -> bool:
     """POST ``payload`` as JSON. Prints only an outcome, never the URL."""
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname:
-        print("The webhook is not an https URL; not posting")
+    if not usable_webhook(url):
+        print("The webhook is not a usable https URL; not posting")
         return False
     request = Request(
         url,
@@ -229,12 +273,20 @@ def post(url: str, payload: Mapping[str, str]) -> bool:
         method="POST",
     )
     try:
-        with urlopen(request, timeout=TIMEOUT_SECONDS):  # nosec B310 - https checked above
-            return True
+        with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
+            status = response.status
+    except HTTPError as error:
+        error.close()
+        print(f"GovCloud test request was not posted: Slack answered {error.code}")
+        return False
     except (OSError, ValueError) as error:
         # The class name only: the text of a URL error can quote the URL.
         print(f"GovCloud test request was not posted ({type(error).__name__})")
         return False
+    if 200 <= status < 300:
+        return True
+    print(f"GovCloud test request was not posted: Slack answered {status}")
+    return False
 
 
 def main(

@@ -26,6 +26,7 @@ if str(SCRIPTS / "sdlc") not in sys.path:
 
 import request_govcloud_test as rgt  # noqa: E402
 from gitlab_rules import predicate  # noqa: E402
+from test_ci_gate_parity import SHARED_GATES  # noqa: E402
 
 REQUEST_HOOK = "https://hooks.example.invalid/request/SECRET-REQUEST-TOKEN"
 RESULT_HOOK = "https://hooks.example.invalid/result/SECRET-RESULT-TOKEN"
@@ -44,20 +45,27 @@ def _version(tmp_path: Path, text: str) -> Path:
     return path
 
 
-def _run(tmp_path, env, version="0.7.1", argv=()):
-    """Run main() with urlopen mocked; return (exit code, posted payloads, urls)."""
+def _run(tmp_path, env, version="0.7.1", argv=(), status=200):
+    """Run main() with the opener mocked; return (exit code, posted payloads, urls)."""
     posted: list[dict] = []
     urls: list[str] = []
 
-    def fake_urlopen(request, timeout):
+    def fake_open(request, timeout):
         assert timeout == 15
         urls.append(request.full_url)
         posted.append(json.loads(request.data.decode()))
-        return mock.MagicMock()
+        return _answer(status)
 
-    with mock.patch.object(rgt, "urlopen", side_effect=fake_urlopen):
+    with mock.patch.object(rgt, "_OPENER") as opener:
+        opener.open.side_effect = fake_open
         code = rgt.main(list(argv), env=env, version_file=_version(tmp_path, version))
     return code, posted, urls
+
+
+def _answer(status: int) -> mock.MagicMock:
+    response = mock.MagicMock()
+    response.__enter__.return_value.status = status
+    return response
 
 
 @pytest.mark.unit
@@ -155,10 +163,10 @@ def test_a_dev_or_rc_version_stays_quiet(tmp_path, capsys, version):
 
 @pytest.mark.unit
 def test_a_missing_version_file_stays_quiet(tmp_path):
-    with mock.patch.object(rgt, "urlopen") as urlopen:
+    with mock.patch.object(rgt, "_OPENER") as opener:
         code = rgt.main([], env=dict(BASE_ENV), version_file=tmp_path / "absent")
     assert code == 0
-    urlopen.assert_not_called()
+    opener.open.assert_not_called()
 
 
 @pytest.mark.unit
@@ -294,7 +302,8 @@ def test_every_payload_value_is_a_string(tmp_path, hook):
     [OSError("boom " + REQUEST_HOOK), ValueError("unknown url type: " + REQUEST_HOOK)],
 )
 def test_a_failed_post_exits_zero_and_never_prints_the_webhook(tmp_path, capsys, error):
-    with mock.patch.object(rgt, "urlopen", side_effect=error):
+    with mock.patch.object(rgt, "_OPENER") as opener:
+        opener.open.side_effect = error
         code = rgt.main(
             [], env=dict(BASE_ENV), version_file=_version(tmp_path, "1.2.3")
         )
@@ -322,6 +331,69 @@ def test_a_non_https_webhook_is_refused_without_posting(tmp_path, capsys):
     assert code == 0
     assert posted == []
     assert "hooks.example.invalid" not in capsys.readouterr().out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:pass@hooks.example.invalid/x",
+        "https://hooks.example.invalid/x#fragment",
+        "https:///no-host",
+        "https://hooks.example.invalid/a b",
+        "https://hooks.example.invalid:99999/x",
+    ],
+)
+def test_an_unusable_webhook_is_refused_without_posting(tmp_path, capsys, url):
+    env = {**BASE_ENV, "GOVCLOUD_REQUEST_WEBHOOK_URL": url}
+    code, posted, _ = _run(tmp_path, env, "1.2.3")
+    assert code == 0
+    assert posted == []
+    assert "hooks.example.invalid" not in capsys.readouterr().out
+
+
+@pytest.mark.unit
+def test_a_non_2xx_answer_is_reported_and_exits_zero(tmp_path, capsys):
+    code, posted, _ = _run(tmp_path, dict(BASE_ENV), "1.2.3", status=302)
+    assert code == 0
+    assert len(posted) == 1
+    out = capsys.readouterr().out
+    assert "Slack answered 302" in out
+    assert "posted through" not in out
+    assert "SECRET-REQUEST-TOKEN" not in out
+
+
+@pytest.mark.unit
+def test_an_http_error_is_reported_by_code_and_exits_zero(tmp_path, capsys):
+    import io
+    from urllib.error import HTTPError
+
+    error = HTTPError(REQUEST_HOOK, 404, "gone " + REQUEST_HOOK, None, io.BytesIO(b"x"))  # type: ignore[arg-type]
+    with mock.patch.object(rgt, "_OPENER") as opener:
+        opener.open.side_effect = error
+        code = rgt.main(
+            [], env=dict(BASE_ENV), version_file=_version(tmp_path, "1.2.3")
+        )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Slack answered 404" in out
+    assert "SECRET-REQUEST-TOKEN" not in out
+
+
+@pytest.mark.unit
+def test_a_redirect_is_never_followed():
+    """The real opener refuses a redirect, so the post cannot leave the named host."""
+    import urllib.request
+
+    handler = rgt._RedirectRefused()
+    request = urllib.request.Request(REQUEST_HOOK, data=b"{}", method="POST")
+    assert (
+        handler.redirect_request(
+            request, None, 302, "Found", {}, "https://elsewhere.invalid/"
+        )
+        is None
+    )
+    assert any(isinstance(h, rgt._RedirectRefused) for h in rgt._OPENER.handlers)
 
 
 @pytest.mark.unit
@@ -541,6 +613,6 @@ def test_the_request_job_is_advisory_early_and_off_the_govcloud_runner():
     assert "environment" not in job and "tags" not in job
     assert "AWS_CREDS_TARGET_ROLE" not in job.get("variables", {})
     assert job["script"] == ["python3 scripts/sdlc/request_govcloud_test.py"]
-    # Not a gate: the parity test's SHARED_GATES never names it.
-    parity = (SCRIPTS / "tests" / "test_ci_gate_parity.py").read_text()
-    assert "govcloud_test_request" not in parity
+    # Not a gate: it runs none of the gates the parity test keeps in both CIs.
+    script = "\n".join(job["script"])
+    assert not [gate for gate in SHARED_GATES if gate in script]

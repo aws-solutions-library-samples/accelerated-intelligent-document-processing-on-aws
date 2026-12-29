@@ -57,6 +57,7 @@ from typing import Any
 
 import pytest
 import yaml
+from gitlab_rules import predicate as _predicate
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO_ROOT / "scripts"
@@ -73,8 +74,6 @@ SETUP_JOB = "ai_ux_test"
 HARNESS = "$UX_HARNESS_DIR"
 ENTRY_WORD = "$UX_HARNESS_DIR/$UX_ENTRY"
 SAMPLE_IID = "812"
-
-from gitlab_rules import predicate as _predicate  # noqa: E402
 
 
 @pytest.fixture(scope="module")
