@@ -519,7 +519,8 @@ Debian) and its source packages in one entry; an image that fails has its packag
 listed one by one, with the reason in `third-party-inventory.json`. The entries of
 Amazon Corretto, readline, gdbm and libxcrypt say that the release publishes their
 complete source, as `/usr/share/doc/idp/SOURCES.txt` in the image describes and
-`sources/SOURCES-MANIFEST.json` beside the images lists.
+`sources/SOURCES-MANIFEST.json` beside the images lists, when the image's
+`SOURCES.txt` names the component; an image without one gets no such sentence.
 
 A component whose licence is not declared or not recognised, or that carries no
 licence text, is a blocker: it is listed, and the publish prints it. In strict mode

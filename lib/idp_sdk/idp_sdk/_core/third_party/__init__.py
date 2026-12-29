@@ -17,10 +17,11 @@ extension's ``ui-bundle.js``
     The release's whole inventory beside its images, in the same format, and
     machine-readable.
 
-The entries for the components whose source each release publishes (the Java
+The entries for the components whose source a release publishes (the Java
 runtime, and the readline, gdbm and libxcrypt libraries in AWS's Python runtime)
 point to ``/usr/share/doc/idp/SOURCES.txt`` in the image and to
-``sources/SOURCES-MANIFEST.json`` beside the images, as LMA's do.
+``sources/SOURCES-MANIFEST.json`` beside the images, as LMA's do, and only when
+that image's ``SOURCES.txt`` (which the image build writes) names the component.
 
 The modules: :mod:`.layers` reads one image layer, :mod:`.rpmdb` an rpm database,
 :mod:`.java` the jars, :mod:`.images` stacks the layers into per-image
@@ -234,7 +235,7 @@ def project_package_names(*roots: Path) -> list[str]:
 def scan_images(
     layout_dir: Path,
     *,
-    first_party_names: Iterable[str] = (),
+    first_party_names: Iterable[str] | None = None,
     repo_root: Path = Path("."),
     cache_dir: Path | None = None,
     maven_repositories: Iterable[Path] = (),
@@ -242,7 +243,14 @@ def scan_images(
     workers: int = 4,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImagesFound | None:
-    """The components of every image in ``layout_dir``; ``None`` without a layout."""
+    """The components of every image in ``layout_dir``; ``None`` without a layout.
+
+    ``first_party_names`` defaults to the Python packages ``repo_root/lib``
+    declares (:func:`project_package_names`), so every caller treats the project's
+    own packages the same way.
+    """
+    if first_party_names is None:
+        first_party_names = project_package_names(Path(repo_root) / "lib")
     manifest = Path(layout_dir) / "images.json"
     if not manifest.is_file():
         return None
@@ -373,6 +381,7 @@ def release_notice(
         product=product,
         first_party_licence=first_party_licence,
         package_managers=found.package_managers if found else [],
+        sources_lists=found.sources_lists if found else {},
     )
 
 

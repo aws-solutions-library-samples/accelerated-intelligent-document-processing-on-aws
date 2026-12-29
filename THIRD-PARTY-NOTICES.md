@@ -45,14 +45,17 @@ accepts only the Debian archive (Debian), no file differs from its package, each
 package's licence and copyright files are in the image, and the package manager is
 in the image. An image that fails has its packages listed one by one.
 
-The release publishes the complete source of four components with its images, in
-`<prefix>/<version>/sources/`: Amazon Corretto, the Java runtime of the workflow
-decision engine, and readline, gdbm and libxcrypt, the Amazon Linux libraries AWS's
-Python runtime carries in `/var/lang/lib`. `sources/SOURCES-MANIFEST.json` lists
-every file there with its version, licence, images and SHA-256, and each image
-describes the ones it holds in `/usr/share/doc/idp/SOURCES.txt`. Their entries in the
-attribution files say so. No other source is published or needed: every other
-operating system package's source is its distribution's source package.
+Four components are ones whose complete source a release publishes with its
+images, in `<prefix>/<version>/sources/`: Amazon Corretto, the Java runtime of the
+workflow decision engine, and readline, gdbm and libxcrypt, the Amazon Linux
+libraries AWS's Python runtime carries in `/var/lang/lib`. There,
+`sources/SOURCES-MANIFEST.json` lists every file with its version, licence, images
+and SHA-256, and each image the image build gives one describes the components it
+holds in `/usr/share/doc/idp/SOURCES.txt`. An entry in the attribution files says
+that a component's source is published only when its image's `SOURCES.txt` names it,
+so the files never claim a source that the image does not describe. No other source
+is published or needed: every other operating system package's source is its
+distribution's source package.
 
 Beyond package metadata, the files list the Go modules a Go program was built from,
 the libraries a wheel bundles (with the licence of the section of the wheel's licence

@@ -1781,6 +1781,29 @@ def test_a_library_the_runtime_copies_takes_the_licence_files_the_image_build_ad
     )
     assert f"as {notice.IMAGE_SOURCES_PATH} in the image describes" in flat(gdbm)
     assert notice.SOURCES_MANIFEST in gdbm and GPL3_TEXT.strip() in gdbm
+    # Nothing is claimed for an image whose SOURCES.txt does not name the component,
+    # or that has none.
+    bare = Layout(tmp_path / "bare")
+    bare.image(
+        "lambda",
+        bare.blob(
+            _tar_layer(
+                {
+                    "var/lang/lib/libgdbm.so.6": _noted_library("gdbm"),
+                    "usr/share/doc/idp/gdbm/COPYING": GPL3_TEXT.encode(),
+                }
+            )
+        ),
+    )
+    unlisted = third_party.release_notice(
+        version="9.9.9",
+        images_found=third_party.scan_images(
+            bare.write(), cache_dir=tmp_path / "cache", workers=1
+        ),
+        ui=None,
+    ).text()
+    assert "published with each release" not in unlisted
+    assert "\nLicense: GPL-3.0" in entry(unlisted, "gdbm")
     bzip2 = next(e for e in built.entries if e.component.name == "bzip2")
     assert bzip2.blockers and "published with each release" not in entry(text, "bzip2")
     assert not [e for e in built.entries if "SOURCES.txt" in e.component.evidence]

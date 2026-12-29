@@ -52,9 +52,11 @@ SEPARATOR = "-" * 16
 NO_COPYRIGHT = "No copyright statement was found for this project."
 NO_TEXT = "No licence text was found in the artifact."
 
-#: Components whose complete source each release publishes in ``sources/``: the Java
-#: runtime (Amazon Corretto) and the Amazon Linux libraries AWS's Python runtime
-#: carries outside the package manager under a copyleft licence.
+#: Components whose complete source a release publishes in ``sources/`` (with the
+#: Java runtime, Amazon Corretto): the Amazon Linux libraries AWS's Python runtime
+#: carries outside the package manager under a copyleft licence. An entry says so
+#: only when the image's ``SOURCES.txt``, which the image build writes, names it
+#: (:meth:`Notice.source_published`).
 PUBLISHED_SOURCES = {
     ("copied-package", "readline"),
     ("copied-package", "gdbm"),
@@ -187,6 +189,27 @@ class Notice:
     image_key: str = ""
     #: What an image may not hold, whatever the mode: ``[(image, what)]``.
     package_managers: list[tuple[str, str]] = field(default_factory=list)
+    #: Each image's ``/usr/share/doc/idp/SOURCES.txt``: what the image says the
+    #: release publishes the source of. Nothing is claimed for an image without one.
+    sources_lists: dict[str, str] = field(default_factory=dict)
+
+    def source_published(self, component: Component) -> bool:
+        """Whether an image holding ``component`` names it in its ``SOURCES.txt``.
+
+        Only for the components whose source the release is meant to publish; the
+        sentence saying so is printed only when the image build wrote the list
+        that backs it.
+        """
+        java = component.kind == "runtime" and component.name.startswith("Java runtime")
+        if not java and (component.kind, component.name) not in PUBLISHED_SOURCES:
+            return False
+        needle = re.compile(
+            r"\bCorretto\b" if java else rf"\b{re.escape(component.name)}\b", re.I
+        )
+        return any(
+            needle.search(self.sources_lists.get(image, ""))
+            for image in component.images
+        )
 
     @property
     def blockers(self) -> list[Entry]:
@@ -306,9 +329,7 @@ class Notice:
                 f"The election of {entry.election['elected']} was not applied: the declared "
                 f"licence {component.declared!r} no longer offers it."
             )
-        if (component.kind, component.name) in PUBLISHED_SOURCES or (
-            component.kind == "runtime" and component.name.startswith("Java runtime")
-        ):
+        if self.source_published(component):
             lines.append(
                 f"Its complete source is published with each release, as {IMAGE_SOURCES_PATH} "
                 f"in the image describes ({SOURCES_MANIFEST} beside the release's images "
@@ -489,6 +510,7 @@ def build(
     first_party_licence: str | None = None,
     image_key: str = "",
     package_managers: Iterable[tuple[str, str]] = (),
+    sources_lists: dict[str, str] | None = None,
 ) -> Notice:
     """The notice for these components (see the module docstring)."""
     all_images = sorted(set(images))
@@ -554,6 +576,7 @@ def build(
         product=product,
         image_key=image_key,
         package_managers=sorted(set(package_managers)),
+        sources_lists=dict(sources_lists or {}),
         **({"first_party_licence": first_party_licence} if first_party_licence else {}),
     )
 

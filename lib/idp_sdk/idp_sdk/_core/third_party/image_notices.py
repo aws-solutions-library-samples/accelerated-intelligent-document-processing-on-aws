@@ -8,9 +8,9 @@ image it appends one layer holding the notice of that image's components (the
 same rendering as the release's notice, restricted to that image), at the place
 Live Meeting Assistant's images carry theirs (``/usr/share/doc/lma/``), so a copy
 of the image in a customer's own registry carries its notice with it. The image
-build writes the rest of ``/usr/share/doc/idp/`` (``SOURCES.txt`` and the licence
-files of the libraries AWS's Python runtime carries without one); this layer adds
-only the notice.
+build may write the rest of ``/usr/share/doc/idp/`` (``SOURCES.txt`` and the
+licence files of the libraries AWS's Python runtime carries without one), which the
+scan reads; this layer adds only the notice.
 
 The layer is deterministic: one directory and one file, owned by root, with fixed
 modes and timestamps, gzip-compressed with no name and no time in its header. So
@@ -86,6 +86,7 @@ def image_notice(
     checks = [inventory.checks[image]] if image in inventory.checks else []
     return build(
         package_managers=[p for p in inventory.package_managers if p[0] == image],
+        sources_lists={k: v for k, v in inventory.sources_lists.items() if k == image},
         version=version,
         components=components,
         texts=texts,

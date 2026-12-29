@@ -128,6 +128,13 @@ class ImageInventory:
     first_party: list[str] = field(default_factory=list)
     #: ``(image, what)`` for every JavaScript package manager an image holds.
     package_managers: list[tuple[str, str]] = field(default_factory=list)
+    #: The text of each image's ``/usr/share/doc/idp/SOURCES.txt``, which the image
+    #: build writes to say which of its components' source the release publishes.
+    sources_lists: dict[str, str] = field(default_factory=dict)
+
+
+#: Where an image says which of its components' source the release publishes.
+SOURCES_LIST = "usr/share/doc/idp/SOURCES.txt"
 
 
 @dataclass
@@ -518,6 +525,7 @@ def inventory(
     checks: dict[str, DistributionCheck] = {}
     first_party_found: set[str] = set()
     package_managers: set[tuple[str, str]] = set()
+    sources_lists: dict[str, str] = {}
     jar_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
     for image, digests in sorted(image_layers.items()):
@@ -608,6 +616,9 @@ def inventory(
             known_paths.update(layer["executables"])
             known_paths.update(layer["provider_archives"])
 
+        listed_sources = view.licence_files.get(SOURCES_LIST)
+        if listed_sources in collector.texts:
+            sources_lists[image] = collector.texts[listed_sources]
         attached: set[str] = set()
         wheel_texts: dict[str, set[str]] = {}
         for path, (dist, layer) in sorted(dists.items()):
@@ -794,6 +805,7 @@ def inventory(
         unread=sorted(set(unread)),
         first_party=sorted(first_party_found),
         package_managers=sorted(package_managers),
+        sources_lists=sources_lists,
     )
     finalise_declared(result)
     return result

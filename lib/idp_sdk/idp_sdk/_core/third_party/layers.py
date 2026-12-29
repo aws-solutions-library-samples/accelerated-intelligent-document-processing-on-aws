@@ -427,6 +427,8 @@ def scan_layer(path: Path) -> dict[str, Any]:
                 kind = "executable"
             if kind is None and wants_text(name):
                 kind = "text"
+            # A package.json is read only for the package it names; it is metadata,
+            # not a packaged file whose digest the distribution check compares.
             if base == "package.json" and member.size <= MAX_PACKAGE_JSON:
                 handle = tar.extractfile(member)
                 try:
