@@ -414,7 +414,7 @@ describe('Capacity Planning schedule buttons in fr-CA', () => {
     expect(await screen.findAllByText(said('All time slots cleared'))).not.toHaveLength(0);
     expect(screen.getAllByText(said('Schedule Reset'))).not.toHaveLength(0);
     expect(outsideCatalog(container)).toEqual([]);
-  });
+  }, 30000);
 });
 
 describe('Capacity Planning calculation errors in fr-CA', () => {

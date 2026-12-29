@@ -33,7 +33,7 @@ const messages = defineMessages<{
   description: {
     id: 'extensions.sampleHealthInsuranceReview.page.description',
     defaultMessage: 'Sample use-case add-on · v{version} — health insurance claims review on the IDP rule-validation pipeline',
-    description: "Line under the title of the sample health insurance review extension's page. {version} is the installed version of the extension, such as 0.2.15. A use-case add-on is an extension. IDP is the name of the product (Intelligent Document Processing): keep IDP. The rule-validation pipeline is the part of the product that checks documents against rules.",
+    description: "Line under the title of the sample health insurance review extension's page. {version} is the installed version of the extension, such as 0.2.16. A use-case add-on is an extension. IDP is the name of the product (Intelligent Document Processing): keep IDP. The rule-validation pipeline is the part of the product that checks documents against rules.",
   },
   readOnlyHeader: {
     id: 'extensions.sampleHealthInsuranceReview.page.readOnlyHeader',

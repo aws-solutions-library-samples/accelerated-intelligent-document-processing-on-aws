@@ -93,7 +93,7 @@ export const confbenchTestsetAppMessages = defineMessages({
     id: 'extensions.confbenchTestset.tiers.lightSummary',
     defaultMessage: 'Clean plus the three lightest degradation pipelines. Enough to see whether noise moves your numbers at all.',
     description:
-      "Sentence under the size choice with id 'light' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['light'], line 178). RealKIE-FCC-Verified is the name of a dataset; keep it as written.",
+      "Sentence under the size choice with id 'light' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['light'], line 178).",
   },
   tierRepresentativeLabel: {
     id: 'extensions.confbenchTestset.tiers.representativeLabel',
@@ -105,7 +105,7 @@ export const confbenchTestsetAppMessages = defineMessages({
     id: 'extensions.confbenchTestset.tiers.representativeSummary',
     defaultMessage: 'One pipeline sampled from each severity band, clean through heavy. The recommended default for calibration work.',
     description:
-      "Sentence under the size choice with id 'representative' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['representative'], line 185). RealKIE-FCC-Verified is the name of a dataset; keep it as written.",
+      "Sentence under the size choice with id 'representative' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['representative'], line 185).",
   },
   tierFullLabel: {
     id: 'extensions.confbenchTestset.tiers.fullLabel',
@@ -117,7 +117,7 @@ export const confbenchTestsetAppMessages = defineMessages({
     id: 'extensions.confbenchTestset.tiers.fullSummary',
     defaultMessage: 'All 21 noise variants — the complete published benchmark.',
     description:
-      "Sentence under the size choice with id 'full' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['full'], line 200). RealKIE-FCC-Verified is the name of a dataset; keep it as written.",
+      "Sentence under the size choice with id 'full' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['full'], line 200).",
   },
   customLabel: {
     id: 'extensions.confbenchTestset.tiers.customLabel',
@@ -1632,7 +1632,7 @@ export const sampleHealthInsuranceReviewAppMessages = defineMessages({
     id: 'extensions.sampleHealthInsuranceReview.page.description',
     defaultMessage: 'Sample use-case add-on · v{version} — health insurance claims review on the IDP rule-validation pipeline',
     description:
-      "Line under the title of the sample health insurance review extension's page. {version} is the installed version of the extension, such as 0.2.15. A use-case add-on is an extension. IDP is the name of the product (Intelligent Document Processing): keep IDP. The rule-validation pipeline is the part of the product that checks documents against rules.",
+      "Line under the title of the sample health insurance review extension's page. {version} is the installed version of the extension, such as 0.2.16. A use-case add-on is an extension. IDP is the name of the product (Intelligent Document Processing): keep IDP. The rule-validation pipeline is the part of the product that checks documents against rules.",
   },
   readOnlyHeader: {
     id: 'extensions.sampleHealthInsuranceReview.page.readOnlyHeader',

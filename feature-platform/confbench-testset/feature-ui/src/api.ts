@@ -176,7 +176,7 @@ export const deleteDataset = (
 // Formatting helpers
 // ---------------------------------------------------------------------------
 
-/** Bytes as GB/MB with one decimal — the unit an admin reasons about here. */
+/** Bytes in GB (two decimals), MB (one), KB (none) or B, in the UI's language — the units an admin reasons about here. */
 export function formatBytes(text: Text, bytes: number): string {
   if (bytes >= 1e9) return text.t(messages.unitGb, { size: text.fixed(bytes / 1e9, 2) });
   if (bytes >= 1e6) return text.t(messages.unitMb, { size: text.fixed(bytes / 1e6, 1) });

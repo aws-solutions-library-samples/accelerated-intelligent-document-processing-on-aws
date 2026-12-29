@@ -185,7 +185,7 @@ const messages = defineMessages<{
   tierLightSummary: {
     id: 'extensions.confbenchTestset.tiers.lightSummary',
     defaultMessage: 'Clean plus the three lightest degradation pipelines. Enough to see whether noise moves your numbers at all.',
-    description: "Sentence under the size choice with id 'light' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['light'], line 178). RealKIE-FCC-Verified is the name of a dataset; keep it as written.",
+    description: "Sentence under the size choice with id 'light' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['light'], line 178).",
   },
   tierRepresentativeLabel: {
     id: 'extensions.confbenchTestset.tiers.representativeLabel',
@@ -195,7 +195,7 @@ const messages = defineMessages<{
   tierRepresentativeSummary: {
     id: 'extensions.confbenchTestset.tiers.representativeSummary',
     defaultMessage: 'One pipeline sampled from each severity band, clean through heavy. The recommended default for calibration work.',
-    description: "Sentence under the size choice with id 'representative' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['representative'], line 185). RealKIE-FCC-Verified is the name of a dataset; keep it as written.",
+    description: "Sentence under the size choice with id 'representative' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['representative'], line 185).",
   },
   tierFullLabel: {
     id: 'extensions.confbenchTestset.tiers.fullLabel',
@@ -205,7 +205,7 @@ const messages = defineMessages<{
   tierFullSummary: {
     id: 'extensions.confbenchTestset.tiers.fullSummary',
     defaultMessage: 'All 21 noise variants — the complete published benchmark.',
-    description: "Sentence under the size choice with id 'full' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['full'], line 200). RealKIE-FCC-Verified is the name of a dataset; keep it as written.",
+    description: "Sentence under the size choice with id 'full' on the Test Set - ConfBench extension's page. Same text as the backend's summary for this choice (feature-api/variants.py, TIERS['full'], line 200).",
   },
   customLabel: {
     id: 'extensions.confbenchTestset.tiers.customLabel',
