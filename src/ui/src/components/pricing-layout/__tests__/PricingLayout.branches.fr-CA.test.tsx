@@ -88,7 +88,6 @@ const DATA = [
   'Informations',
   'Réussi',
   "Ignorer l'alerte",
-  'Effacer',
 ];
 
 afterEach(() => {
