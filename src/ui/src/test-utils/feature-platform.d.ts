@@ -51,10 +51,30 @@ declare module '@feature-platform/*/feature-ui/src/messages' {
   export const messages: Record<string, { id: string; defaultMessage: string; description: string }>;
 }
 
-/** Each bundled extension's page, rendered with a FeatureContext the test builds. */
-declare module '@feature-platform/*/feature-ui/src/App' {
+/*
+ * Each bundled extension's page, a component of the FeatureContext the host passes (the
+ * extension's own copy of the type is a subset of the host's).
+ */
+declare module '@feature-platform/sample-feature/feature-ui/src/App' {
   import type { ComponentType } from 'react';
+  import type { FeatureContext } from '@/types/feature-platform';
 
-  const App: ComponentType<Record<string, unknown>>;
+  const App: ComponentType<FeatureContext>;
+  export default App;
+}
+
+declare module '@feature-platform/decision-model-decider/feature-ui/src/App' {
+  import type { ComponentType } from 'react';
+  import type { FeatureContext } from '@/types/feature-platform';
+
+  const App: ComponentType<FeatureContext>;
+  export default App;
+}
+
+declare module '@feature-platform/idp-data-generator/feature-ui/src/App' {
+  import type { ComponentType } from 'react';
+  import type { FeatureContext } from '@/types/feature-platform';
+
+  const App: ComponentType<FeatureContext>;
   export default App;
 }
