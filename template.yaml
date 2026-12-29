@@ -1358,13 +1358,10 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
     Description: >-
-      Terraform deployments only (ignored by CloudFormation). Set to 'true' to
-      create the extension Terraform runner: an ECS Fargate task that the web
-      UI's Admins can start to install, update or uninstall an extension's
-      published Terraform module in this account, with its state in a bucket
-      this deployment creates. With 'false' (default) the web UI shows the
-      Terraform configuration and commands for your own pipeline instead.
-      Needs EnableFeaturePlatform=true.
+      Retired in 0.7.1: no extension Terraform runner is created; the web UI
+      shows the Terraform commands to run. Terraform only. Where it was 'true'
+      the runner's state bucket stays, for idp-feature-cli deploy --terraform
+      --terraform-state runner; leave it as it was. Kept for one release.
 
   EnableWorkflows:
     Type: String

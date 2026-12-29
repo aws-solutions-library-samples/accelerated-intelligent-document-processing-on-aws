@@ -2502,10 +2502,9 @@ operations:
     enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
     args: { featureId: "__nope__", action: "install" }
     note: >-
-      Admin only: it starts an ECS task that creates, changes or deletes an
-      extension's resources in this account with the runner's role. The caller
-      names only the extension and the action; the module comes from the catalog
-      and is checked against its sha256.
+      Admin only. The extension Terraform runner it started was removed in 0.7.1;
+      after the Admin check every call is refused with that reason, so it changes
+      nothing. Kept for one release with its authorization unchanged.
   getExtensionTerraformRun:
     groups: [Admin]
     kind: read
@@ -2513,8 +2512,9 @@ operations:
     enforced_in: feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py
     args: { featureId: "__nope__" }
     note: >-
-      Admin only: a run's status and its Terraform log, which names the
-      extension's resources and the host values it read.
+      Admin only. The extension Terraform runner whose runs it read was removed
+      in 0.7.1; after the Admin check every call is refused with that reason.
+      Kept for one release with its authorization unchanged.
   # ==========================================================================
   # Workflows (optional; EnableWorkflows=true) — docs/workflows-api.md
   # ==========================================================================

@@ -513,8 +513,8 @@ flowchart LR
 | `checkFeatureEntitlement(featureId): FeatureEntitlement` | Cognito user | `NONE` / `ACTIVE` / `EXPIRED`, with `expiresAt` + `source`. Returns `ACTIVE`/`auto` in auto-subscribe mode. |
 | `getFeatureLaunchUrl(featureId): FeatureLaunchUrl` | Cognito user (Admin for launching) | Pre-signed CFN quick-create URL; on a Terraform host, `deploymentTool: terraform` and no URL |
 | `getExtensionTerraformConfiguration(featureId, action): ExtensionTerraformConfiguration` | Admin group | Terraform host only: the root configuration and commands that install, update or uninstall the extension from your own pipeline |
-| `startExtensionTerraformRun(featureId, action): ExtensionTerraformRun` | Admin group | Terraform host with the runner on: start the extension Terraform runner (409 while a run for the extension is in progress) |
-| `getExtensionTerraformRun(featureId, runId, logToken): ExtensionTerraformRun` | Admin group | A runner run's status and the next page of its log |
+| `startExtensionTerraformRun(featureId, action): ExtensionTerraformRun` | Admin group | Retired with the extension Terraform runner in 0.7.1: always fails with "The extension Terraform runner was removed in 0.7.1; run the commands shown on the extension's page." |
+| `getExtensionTerraformRun(featureId, runId, logToken): ExtensionTerraformRun` | Admin group | Retired the same way, with the same message |
 | `subscribeFeature(featureId): FeatureEntitlement` | Admin group | Calls the marketplace/simulator admin API (errors in auto-subscribe mode) |
 | `unsubscribeFeature(featureId): FeatureEntitlement` | Admin group | Calls the marketplace/simulator admin API |
 | `registerFeature(input): InstalledFeature` | IAM (feature stack CR) | Feature stack registers itself on create |
@@ -1014,14 +1014,13 @@ The rules, including how `deploy-pack` moves a republished wrapper's defaults, a
 ### Installing, updating and uninstalling from the Extensions page
 
 Install and Update open one dialog on either kind of host, offering every way the
-host has to do the action. Nothing in the dialog changes the account until you
-confirm a run, or run the console's or the command's action yourself.
+host has to do the action. Nothing in the dialog changes the account: you run the
+console's action, the configuration or the command yourself.
 
 | | Host deployed with CloudFormation | Host deployed with Terraform |
 |---|---|---|
-| Run in this account, from the web UI, with no AWS console access | not offered | **Run in this account**, when `EnableExtensionTerraformRunner=true` |
-| Open in the console, or get the configuration | **In the CloudFormation console**: the pre-filled stack, which runs with your own console permissions | **Terraform configuration**: the root configuration for your own pipeline |
-| A command for a terminal | **From a terminal**: `idp-feature-cli deploy` | the `idp-feature-cli deploy --terraform` command, in the Terraform configuration tab |
+| Open in the console, or get the configuration | **In the CloudFormation console**: the pre-filled stack, which runs with your own console permissions | the generated Terraform root configuration and the `terraform` commands that apply it, for your own pipeline or terminal |
+| A command for a terminal | **From a terminal**: `idp-feature-cli deploy` | the `idp-feature-cli deploy --terraform` command, shown below the configuration |
 
 Every value of the command is filled in by the host (the template URL, the host's
 name, the Region, the stack name or the Terraform directory and state location), so
@@ -1037,190 +1036,151 @@ deleting its stack in the CloudFormation console; the page offers no uninstall t
 A host deployed with Terraform (see [Terraform Deployment](terraform.md)) publishes
 `/idp/<StackName>/HostDeploymentTool = terraform` beside its
 `/idp/<StackName>/ContractVersion`, and its extension pages never open the
-CloudFormation console. Install, Update and Uninstall open a dialog with two tabs.
-Each extension's module is published beside its template: `idp-cli publish
---terraform` publishes one for every bundled extension, and `idp-feature-cli publish
---terraform` for an extension published on its own.
+CloudFormation console. Each extension's module is published beside its template:
+`idp-cli publish --terraform` publishes one for every bundled extension, and
+`idp-feature-cli publish --terraform` for an extension published on its own.
 
-- **Terraform configuration**, always. It shows the root configuration that installs,
-  updates or uninstalls the extension from your own pipeline: `main.tf`, whose module
-  block points at the extension's published module zip with
-  `?checksum=sha256:<hex>` (so `terraform init` refuses a zip whose SHA-256 differs
-  from the one published beside it in its `.sha256`), `terraform.tfvars` with the
-  host's values (the host's name, the extension's artifacts bucket, its name
-  `<StackName>-feature-<id>`), a `backend.tf`, the commands, and the
-  `idp-feature-cli deploy --terraform` command that does the same. With the runner
-  on, `backend.tf` is the runner's own state location (its bucket, the key
-  `extensions/<StackName>-feature-<id>/terraform.tfstate`, the host's KMS key and
-  S3-native locking, `use_lockfile`, Terraform or OpenTofu 1.10 or later), `main.tf`
-  tags every resource `idp:extension-runner=<StackName>` as the runner does, and the
-  command passes `--terraform-state runner`; see
-  [One state per extension](#one-state-per-extension). With the runner off, the host
-  keeps no state location, so `backend.tf` is a commented S3 backend you can fill in
-  with a bucket of your own, and the command keeps the state in its default
-  directory, `./idp-feature-terraform/<StackName>-feature-<id>`.
-  You copy or download the files; nothing is applied in the account. These are the
-  files `idp-feature-cli deploy --terraform` writes, apart from the module source,
-  which the CLI downloads and checks itself
+An extension is installed, updated and uninstalled there by running Terraform
+yourself, from your own pipeline or a terminal. On the extension's page an Admin
+chooses **Install**, **Update** or **Uninstall**, and the dialog shows, for that
+action:
+
+- the generated Terraform root configuration: `main.tf`, whose module block points
+  at the extension's published module zip with `?checksum=sha256:<hex>` (so
+  `terraform init` refuses a zip whose SHA-256 differs from the one published beside
+  it in its `.sha256`), `terraform.tfvars` with the host's values (the host's name,
+  the extension's artifacts bucket, its name `<StackName>-feature-<id>`), and
+  `backend.tf`;
+- the commands to run in the directory that holds those files: `terraform init`,
+  `terraform plan -out=extension.tfplan` and `terraform apply extension.tfplan`, or,
+  for an uninstall, the state commands that keep the resources the extension's
+  template retains, then `terraform destroy`;
+- the equivalent `idp-feature-cli deploy --terraform` command, with every value
+  filled in, which writes the same files and runs Terraform for you. These are the
+  files that command writes, apart from the module source, which the CLI downloads
+  and checks itself
   ([Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform)).
-- **Run in this account**, when the host was deployed with
-  `EnableExtensionTerraformRunner=true` (default `false`). An Admin confirms the
-  action and an ECS Fargate task, the extension Terraform runner, runs `terraform
-  init`, `plan` and `apply` (or `destroy`) of the same module in the account, while
-  the dialog shows its status and log. Only one run per extension at a time; the
-  dialog follows a run already in progress. The runner refuses a plan that deletes or
-  replaces a resource holding data. It refuses to install the Strands Decider and the
-  Test Set Generator, whose templates name a resource outside the
-  `<StackName>-feature-*` names it may create (the decider function the host's
-  decision-model routing reads, and a log group under Lambda's own prefix); apply
-  their Terraform configuration from your pipeline. It manages an extension whose
-  state is in its own state location, which is where it, the Terraform configuration
-  and `idp-feature-cli deploy --terraform --terraform-state runner` all keep it. An
-  extension installed with CloudFormation is updated and uninstalled through its
-  stack. One installed from the command line with its state elsewhere is refused,
-  and the refusal names the `idp-feature-cli` command, filled in, that does the
-  action from the directory it was installed from and moves its state to the
-  runner's, after which the runner manages it too. A state location holding no
-  resources, such as one an earlier uninstall emptied, counts as no state there, and
-  one that cannot be read as a Terraform state is a refusal. An uninstall, by the
-  runner or by the command, removes the state, its lock file and the recorded module,
-  so a later install starts from nothing. An install or update whose apply fails is planned and applied once
-  more after 30 seconds before the run is recorded as failed, because IAM can refuse
-  to pass a role the apply created a few seconds earlier, and Terraform does not
-  retry that refusal. A run that fails part way leaves its state, so starting the same
-  action again (the dialog offers it) continues from where it stopped; an install
-  started again after an uninstall failed part way re-applies the extension, which
-  can then be uninstalled.
+
+You copy or download the files; the host applies nothing in the account. The
+product no longer bundles a Terraform binary, so the identity that runs the
+commands needs Terraform or OpenTofu installed, and the permissions to create the
+extension's resources (see
+[Permissions to install an extension](#permissions-to-install-an-extension)).
+
+Where the state is kept depends on the host:
+
+- **A host that keeps no state location**, which is every Terraform host deployed
+  with `EnableExtensionTerraformRunner=false` (the default). `backend.tf` is a
+  commented S3 backend that you can fill in with a bucket of your own; as generated,
+  Terraform keeps the state in `terraform.tfstate` in the directory you apply from.
+  The command keeps it in its default directory,
+  `./idp-feature-terraform/<StackName>-feature-<id>`. For an update or an
+  uninstall, use the same backend, or the same directory, that the install used.
+- **A host that keeps the runner's state**, deployed with
+  `EnableExtensionTerraformRunner=true`. `backend.tf` names the runner's state
+  bucket and the key `extensions/<StackName>-feature-<id>/terraform.tfstate`, with
+  the host's KMS key and S3-native locking (`use_lockfile`), `main.tf` tags every
+  resource `idp:extension-runner=<StackName>`, and the command passes
+  `--terraform-state runner`. See [One state per extension](#one-state-per-extension).
+
+An extension installed with CloudFormation is updated and uninstalled through its
+stack instead.
+
+**The extension Terraform runner was removed in 0.7.1.** It was an ECS Fargate task
+that an Admin started from the extension's page ("Run in this account") on a host
+deployed with `EnableExtensionTerraformRunner=true`, to install, update or uninstall
+the extension in the account. Its cluster, task definition, roles, log group and
+image are gone, the dialog no longer offers a run, and the two API operations that
+started and read a run, `startExtensionTerraformRun` and `getExtensionTerraformRun`,
+stay for Admins but always fail with "The extension Terraform runner was removed in
+0.7.1; run the commands shown on the extension's page."
+`getExtensionTerraformConfiguration` keeps its shape: its `runnerEnabled` is always
+`false` and its `activeRun` always null, and `getFeatureLaunchUrl`'s
+`terraformRunnerEnabled` is always `false`. The `EnableExtensionTerraformRunner`
+parameter stays for this release so that parameter files keep working; it creates no
+runner. On a host where it was `true`, leave it as it was, because it keeps what the
+runner left (below). A later release removes the parameter. The upgrade itself is
+described in [Migrating from 0.7.0 to 0.7.1](migration-v070-to-v071.md).
 
 **An extension whose release has no Terraform module.** A Terraform host publishes its
 values in Parameter Store only, so an extension release that reads the host's
 CloudFormation exports (its catalog entry does not list `ssm` in `hostValueSources`)
 publishes no Terraform module and cannot be installed there. Its page says it is
 **not yet available for Terraform deployments** and offers no install or update;
-the configuration and the runner refuse it with the same message, before reading
-anything. A module pointer S3 reports as missing is reported the same way, as a
-release that publishes no Terraform module, and so is the `AccessDenied` a seller's
-bucket answers for a missing object, because it is read unsigned and cannot be listed.
-An `AccessDenied` from the host's own artifacts bucket is reported as it is, since there
+the configuration refuses it with the same message, before reading anything. A
+module pointer S3 reports as missing is reported the same way, as a release that
+publishes no Terraform module, and so is the `AccessDenied` a seller's bucket answers
+for a missing object, because it is read unsigned and cannot be listed. An
+`AccessDenied` from the host's own artifacts bucket is reported as it is, since there
 it means the deployment's role cannot read the object.
-
-#### One state per extension
-
-The runner, the generated configuration and `idp-feature-cli deploy --terraform
---terraform-state runner` keep an extension's state in one place: the runner's state
-bucket, which the host publishes as `/idp/<StackName>/ExtensionTerraformStateBucketName`
-when the runner is on. So an extension installed any of the three ways can be updated
-or uninstalled with either of the others. The command records the module it applied
-beside the state, as the runner does, so the runner's next update guards what that
-release protects and its uninstall destroys with it. See
-[Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform) for
-what the command does with a state already in its directory.
-
-All three also apply the same values, so none of them plans a change to what another
-applied. The runner puts a permissions boundary on every role an extension creates:
-the host's `PermissionsBoundaryArn`, or, without one, the boundary policy the host
-creates for the runner. The host publishes that boundary as
-`/idp/<StackName>/ExtensionTerraformPermissionsBoundaryArn` beside the state bucket.
-The generated configuration and its command carry it (the command as
-`--permissions-boundary-arn`), and `--terraform-state runner` reads it from the host,
-so the command applies it with or without the option. The tag the runner's role
-requires, `idp:extension-runner=<StackName>`, is on every resource from the first
-apply, an extension's HTTP API included.
 
 What a caller chooses is the extension and the action. The module is the one the
 host's catalog names, read only from where the release published its extensions (or
 a marketplace extension's seller bucket in the host's Region), and checked against
-its pointer and its `.sha256` both by the API and again by the task. That check
-proves the zip is the one published there, intact; it is not a pin against the
-publisher, because the pointer, the `.sha256` and the zip come from the same bucket,
-so whoever can write that bucket (the release's publisher, or a marketplace seller)
-decides what a run applies. The values the module is given are the host's.
+its pointer and its `.sha256` by the API, and again by `terraform init` through the
+module source's checksum. That check proves the zip is the one published there,
+intact; it is not a pin against the publisher, because the pointer, the `.sha256` and
+the zip come from the same bucket, so whoever can write that bucket (the release's
+publisher, or a marketplace seller) decides what the configuration installs. The
+values the module is given are the host's.
 
-**The runner's resources**, created only on a Terraform host with the runner on: an
-ECS cluster and task definition (arm64, 1 vCPU, 4 GB), whose image is built when the
-release is published, with Terraform 1.17.1 and the `hashicorp/aws`, `hashicorp/random` and
-`hashicorp/time` providers pinned and checksum-verified, so a run downloads nothing
-from a registry; an S3 bucket for the state, one object per extension, encrypted with
-the host's key, versioned and retained when the host is deleted; a DynamoDB table of
-runs; a log group; and two roles. With `DeployInVPC=true` the task runs in the host's
-subnets (the egress subnets when the host has them, since a run calls IAM) with the
-host's Lambda security group; otherwise it runs in the account's default VPC with a
-public IP. No CodeBuild project is created.
+#### One state per extension
 
-**The runner's network requirement.** The task pulls its image from ECR and calls
-IAM, S3, Lambda and the other services an extension module uses, so it needs a path
-to the public AWS endpoints: either a public IP behind an internet gateway, or a NAT
-gateway. IAM has no VPC endpoint in most Regions, so VPC endpoints alone are not
-enough. On a host with `DeployInVPC=true` that path is the host's subnets' route to a
-NAT gateway, which you provide. On a host not in a VPC it is the default VPC's
-internet gateway, which VPC Block Public Access blocks in its `block-ingress` and
-`block-bidirectional` modes. Before it starts a task there, the runner reads that
-setting and its exclusions. It runs the task only in default subnets an exclusion
-covers that lets the task's traffic through (all of them when the exclusion is on
-the default VPC): under `block-ingress` that is an `allow-bidirectional` exclusion,
-because `allow-egress` applies only under `block-bidirectional`, where either mode
-works. When no subnet is covered it refuses the run and names the remedies: an
-exclusion of the right mode for the default VPC or one of its default subnets
-(left out when an organization policy forbids exclusions), a redeploy with
-`DeployInVPC=true` in subnets with a NAT gateway, or applying the generated
-Terraform configuration from your own pipeline. It does not read route tables, so a
-default VPC routed through a NAT gateway is refused as well; deploy such a host with
-`DeployInVPC=true` naming those subnets. When the setting cannot be read, the run
-starts unchecked.
+A host deployed with `EnableExtensionTerraformRunner=true` keeps, unchanged across
+the upgrade to 0.7.1, everything the runner left:
 
-**What the runner's role may do.** It creates, changes and deletes the resources of
-this host's extension modules. Every resource a run creates carries the tag
-`idp:extension-runner=<StackName>` (the provider's `default_tags` in the run's root
-configuration), and the writes that IAM can condition on a tag need it, on the
-request when the resource is created and on the resource afterwards: IAM roles and
-managed policies (including `iam:PassRole`), Lambda functions, Step Functions state
-machines and ECR repositories; a role is passed to a service only when it carries
-the tag. The resources the task role writes directly are named
-`<StackName>-feature-*`, apart from the bucket and HTTP API patterns below, and the
-host's own state machines and other resources are not named that way. A resource
-that carries CloudFormation's `aws:cloudformation:stack-id` tag cannot be written,
-tagged or passed at all, which covers the functions, tables, queues and state
-machines of an extension installed with CloudFormation. IAM roles are the
-exception: CloudFormation does not tag the roles it creates, so a CloudFormation
-extension's role named `<StackName>-feature-*` is protected only by its missing
-runner tag, and a run's module could tag it and then change its trust or pass it.
-The same holds for every resource of an extension installed with `idp-feature-cli
-deploy --terraform`, which matches the same names and carries no CloudFormation
-tag. What bounds this is which module a run applies (only the one this host's
-catalog names, checked against its published sha256), the same trust an install of
-that extension through CloudFormation places in its publisher; install each
-extension one way only. The rest is scoped by name only: log groups (including
-Step Functions' `/aws/vendedlogs/states/<StackName>-feature-*`), DynamoDB tables,
-SQS queues, SNS topics, CloudWatch alarms and Lambda event source mappings to
-`<StackName>-feature-*`; S3 bucket configuration to `*-feature-*` and
-`*-cfnbridge-*`, because the module lower-cases and truncates bucket names, with
-object deletes only in `*-cfnbridge-*` buckets (which Terraform empties before it
-deletes one) and no object reads or writes; API Gateway HTTP APIs to `/apis/*`,
-because their ARN carries an id. The bucket and HTTP API patterns are not limited to
-this host: they reach the extension buckets of other IDP deployments in the account,
-any bucket whose name contains `-feature-`, and every HTTP API in the Region (the
-host's own API is a REST API, which the role cannot reach).
+- the runner's state bucket (versioned, `DeletionPolicy: Retain`) and its bucket
+  policy. Each extension's state is the object
+  `extensions/<StackName>-feature-<id>/terraform.tfstate`, with the
+  `installed-module.zip` record of the module last applied beside it, and an S3
+  `.tflock` lock file while a command holds the lock;
+- `ExtensionRoleBoundaryPolicy`, the permissions boundary of every role the runner
+  created, when the host has no `PermissionsBoundaryArn` of its own;
+- the Parameter Store values `/idp/<StackName>/ExtensionTerraformStateBucketName` and
+  `/idp/<StackName>/ExtensionTerraformPermissionsBoundaryArn`, which
+  `idp-feature-cli deploy --terraform --terraform-state runner` reads;
+- the `idp:extension-runner=<StackName>` tag. The generated configuration (as the
+  provider's `default_tags`) and `--terraform-state runner` keep putting it on every
+  resource, so a plan does not remove it from what the runner created.
 
-Creating a role, and putting, attaching or detaching its policies, is allowed only
-for a role that carries the extension role boundary: the host's
-`PermissionsBoundaryArn` when it has one, or else `ExtensionRoleBoundaryPolicy`,
-which this stack creates. That boundary is the effective reach of the code a run
-installs, since a run can create a function, give it a role under the boundary and
-invoke it. It allows the services extension functions call, including data access
-(`s3:*`, `dynamodb:*`, `sqs:*`, `sns:*`) to any resource, so to the host's document
-buckets and tables, which extensions read and write. It does not allow changing a
-bucket, table, queue, topic or log group that is not the extension's own (their
-policies, encryption, lifecycle, retention or existence), KMS beyond encrypting,
-decrypting, describing and granting a key to an AWS service, Cognito, or EventBridge
-beyond sending events. It allows Lambda only on the extension's own tagged functions
-and the host's `<StackName>-fp-*` install hooks, never a function tagged
-`idp:api-resolver`, starting only tagged state machines, passing only tagged
-extension roles, and no IAM permission write. An extension that calls a service outside that list fails until
-the list grows; a host boundary replaces it. The task role denies removing a
-boundary and assuming any role. It may attach only AWS managed service-role policies
-and the extension's own managed policies, read the host's values under
-`/idp/<StackName>/`, and use the host's key. Only the Admin group can start a run,
-through the API; the task role is assumable only by ECS tasks in the account.
+The runner's runs table is kept too, though nothing reads or writes it any more,
+because deleting a table is a stateful deletion that `idp-cli deploy --terraform`
+refuses, which would block the upgrade. A later release removes it.
+
+On such a host the generated configuration and `idp-feature-cli deploy --terraform
+--terraform-state runner` keep an extension's state in that one place, so an
+extension the runner installed, and one installed with the configuration or the
+command since, is updated and uninstalled in the state it was installed with. Both
+apply the same values, so neither plans a change to what the other applied: the
+permissions boundary the runner put on every role (the host's
+`PermissionsBoundaryArn`, or else `ExtensionRoleBoundaryPolicy`), which the
+configuration and its command carry (the command as `--permissions-boundary-arn`)
+and `--terraform-state runner` reads from the host, and the tag above.
+
+Manage the extensions the runner installed with the
+`idp-feature-cli deploy --terraform --terraform-state runner` command the dialog
+shows, in preference to the plain `terraform` commands. The command also updates the
+`installed-module.zip` record, which its next update reads to guard what the
+installed release protects and its uninstall reads to destroy with; `terraform
+apply` does not update that record. An uninstall by the command removes the state,
+its lock file and the record, so a later install starts from nothing. See
+[Terraform hosts](feature-platform-developer-guide.md#terraform-hosts---terraform)
+for what the command does with a state already in its directory.
+
+The identity that runs the commands against the runner's state needs:
+
+- S3 read and write on `extensions/<StackName>-feature-<id>/terraform.tfstate`, its
+  `terraform.tfstate.tflock` lock file and `installed-module.zip` in the state
+  bucket, and `s3:ListBucket` on the `extensions/` prefix;
+- `kms:Decrypt` and `kms:GenerateDataKey` on the host's key, when the host has a
+  customer managed key (`CustomerManagedEncryptionKeyArn`);
+- Terraform or OpenTofu 1.10 or later, for S3-native locking (`use_lockfile`);
+- for the CLI, `ssm:GetParameter` on the two Parameter Store values above.
+
+If a command reports that the state is locked and no other apply is running, release
+the lock with `terraform force-unlock <lock id>` from the directory configured with
+that backend, or delete the
+`extensions/<StackName>-feature-<id>/terraform.tfstate.tflock` object.
 
 ### Permissions to install an extension
 
@@ -1249,8 +1209,7 @@ twice, as two principals, both on
   `logs:CreateLogDelivery`, `logs:GetLogDelivery`, `logs:UpdateLogDelivery`,
   `logs:DeleteLogDelivery`, `logs:ListLogDeliveries`, `logs:PutResourcePolicy`,
   `logs:DescribeResourcePolicies` and `logs:DescribeLogGroups`, none of which takes
-  a resource ARN. The example service role holds `logs:*`, and the host's extension
-  Terraform runner holds them.
+  a resource ARN. The example service role holds `logs:*`.
 
 The example service role in `iam-roles/cloudformation-management/` holds `ssm:*`,
 and the `PassRolePolicy` its stack creates for deploying identities grants the
@@ -1398,9 +1357,9 @@ reports no extensions). Three things to know before turning it off:
   anything you need first.
 - **The `InstalledFeatures` table is retained, not deleted, and the platform does
   not reuse it.** It carries `DeletionPolicy: Retain`, as does the extension
-  Terraform runner's state bucket (`ExtensionTerraformStateBucket`) when the runner
-  is enabled, so turning the platform off leaves both in the account, encrypted with
-  the stack's key. Turning the platform back on creates a new, empty table, so
+  Terraform runner's state bucket (`ExtensionTerraformStateBucket`) on a Terraform
+  host deployed with `EnableExtensionTerraformRunner=true`, so turning the platform
+  off leaves both in the account, encrypted with the stack's key. Turning the platform back on creates a new, empty table, so
   extensions have to be re-installed. Delete the old table and bucket yourself once
   you no longer need them.
 
@@ -1411,9 +1370,10 @@ idp-cli delete
 ```
 
 Two feature-platform resources are retained when the stack is deleted: the
-`InstalledFeaturesTable` DynamoDB table and, when the extension Terraform runner is
-enabled, its `ExtensionTerraformStateBucket`, which keeps the runner's state so that
-deleting the host does not orphan the extensions it installed. Both carry
+`InstalledFeaturesTable` DynamoDB table and, on a Terraform host deployed with
+`EnableExtensionTerraformRunner=true`, the `ExtensionTerraformStateBucket`, which keeps
+the extensions' state (see [One state per extension](#one-state-per-extension)) so
+that deleting the host does not orphan the extensions installed in it. Both carry
 `DeletionPolicy: Retain` and are encrypted with the stack's retained KMS key.
 `idp-cli delete --force-delete-all` removes them; without it they stay, and `delete`
 names them among what still uses the key before it suggests scheduling the key's

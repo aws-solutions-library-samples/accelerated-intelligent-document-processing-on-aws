@@ -642,29 +642,35 @@ The driver (`scripts/sdlc/terraform_no_cloudformation_test.py`) assumes
 then allow it to assume itself) with a session policy that denies `cloudformation:*`,
 proves the role alone may call CloudFormation and the deny refuses `ListStacks` and the
 Cloud Control `ListResources` while ordinary reads still work, and runs `idp-cli deploy
---terraform --terraform-no-label` under it, with the feature platform and the extension
-Terraform runner on. Under the same deny it then installs the sample extension
-(`docs-by-status`) with `idp-feature-cli deploy --terraform`, re-plans, updates (its
-`LogLevel`) and uninstalls it, and installs and uninstalls it again through the runner,
-started from the web UI's API as an Admin the driver creates. It covers the deploy, the
-re-plan, one document's processing and that extension's lifecycle, not the agents or
-the other features. A role-chained session lasts one hour, so the apply has to finish in
-that hour. It needs `cloudtrail:LookupEvents` for the caller, a deploy role that can
-create the runner's ECS cluster and task definition and the extension's resources, and
-a network the runner's task can leave: either a default VPC in the Region whose
-internet gateway traffic VPC Block Public Access does not block (check with
-`aws ec2 describe-vpc-block-public-access-options`; `block-ingress` or
-`block-bidirectional` breaks that path), or `--parameters` (`PARAMETERS=` on the make target) with `DeployInVPC=true` and
-the ids of a VPC whose private subnets have a NAT gateway, which is how CI runs it. It
-creates no IAM role of its own.
+--terraform --terraform-no-label` under it, with the feature platform on and
+`EnableExtensionTerraformRunner=true`, which since the extension Terraform runner was
+removed in 0.7.1 keeps only the runner's state location (its state bucket, boundary
+policy and Parameter Store values). Under the same deny it then installs the sample
+extension (`docs-by-status`) with `idp-feature-cli deploy --terraform` and a local
+state, re-plans, updates (its `LogLevel`) and uninstalls it. Through the web UI's API,
+as an Admin the driver creates, it then checks that `startExtensionTerraformRun` and
+`getExtensionTerraformRun` are refused with the retired-runner message and that the
+host's state holds none of the runner's ECS resources, roles or log group and still
+holds its state bucket. Last it installs and destroys the extension again with
+`idp-feature-cli deploy --terraform --terraform-state runner`, checking the state object
+in that bucket after each. It covers the deploy, the re-plan, one document's processing
+and that extension's lifecycle, not the agents or the other features. A role-chained
+session lasts one hour, so the apply has to finish in that hour. It needs
+`cloudtrail:LookupEvents` for the caller and a deploy role that can create the
+extension's resources; CI passes `--parameters` (`PARAMETERS=` on the make target) with
+`DeployInVPC=true` and the ids of its test VPC, and a run without them deploys outside a
+VPC. It creates no IAM role of its own.
 
 **Pass:** exit 0 and `result.json` status `PASS`: the deploy applied, the re-plan under
 the deny is empty, no CloudFormation stack is named after the deployment,
 `lending_package.pdf` reached a SUCCEEDED execution, every extension phase passed (both
-runner runs SUCCEEDED), and CloudTrail holds no CloudFormation or Cloud Control event by
-any denied session or by a role named after the deployment, refused or not, with the
-runner's roles shown to be covered. Record the `CloudTrail:`, `Extension:`, `Runner`
-and `Runner roles in CloudTrail:` lines from `summary.txt`.
+runner operations `refused as retired`, and the runner-state install and destroy
+passed), and CloudTrail holds no CloudFormation or Cloud Control event by any denied
+session or by a role named after the deployment, refused or not, with the extension's
+roles shown to be named after the deployment. Record the `CloudTrail:`, `Extension:`,
+`Retired runner:`, `Runner state:` and `Extension roles named after the deployment:`
+lines from `summary.txt` (`runnerRetired`, `runnerState` and `roleCoverage` in
+`result.json`).
 
 **Run it a second time with the headless module.** Every release publishes
 `idp-terraform-headless-<VERSION>.zip` beside the standard module (its pointer is
