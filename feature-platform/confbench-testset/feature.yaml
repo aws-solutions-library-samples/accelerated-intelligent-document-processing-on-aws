@@ -44,7 +44,7 @@ translations:
       amazon/ConfBench : 75 factures FCC vérifiées, chacune avec jusqu’à 21
       variantes de bruit Augraphy (1 346 documents, 32,71 Go au
       total). Choisissez un palier de taille ou des variantes de bruit précises,
-      pour n’importer que le sous-ensemble dont votre évaluation a besoin. Pour la
+      pour n’ingérer que le sous-ensemble dont votre évaluation a besoin. Pour la
       recherche sur l’étalonnage de la confiance, les essais de robustesse de l’OCR
       et l’extraction d’informations clés dans des conditions réalistes de
       dégradation des documents.
