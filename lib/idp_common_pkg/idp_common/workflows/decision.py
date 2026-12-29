@@ -213,42 +213,20 @@ def evaluate_decision_step(
     with no definitions name refers, naming the key.
     """
     engine = engine or KieEngine()
-    namespace, engine_name = "", model_name
-    if model_name and isinstance(models.get(model_name), str):
-        from .dmn_guard import model_identity
+    from .dmn_guard import ModelNotIdentified, engine_identity
 
-        identity = model_identity(models[model_name])
-        # An unreadable model goes to the engine under its key, which refuses it.
-        if identity is not None:
-            namespace, engine_name = identity
-            # Both refused here, before any engine request: the reason says so.
-            if not engine_name.strip():
-                return _refused(
-                    model_ref,
-                    inputs,
-                    "NO_MODEL_NAME",
-                    f"the model {model_name!r} has no definitions name",
-                    [],
-                    reason="the model cannot be identified: NO_MODEL_NAME",
-                )
-            # Every other key with the same identity, so the message names them all.
-            others = sorted(
-                key
-                for key, xml in models.items()
-                if key != model_name
-                and isinstance(xml, str)
-                and model_identity(xml) == identity
-            )
-            if others:
-                return _refused(
-                    model_ref,
-                    inputs,
-                    "DUPLICATE_MODEL_NAME",
-                    f"the model {model_name!r} has the same namespace and "
-                    f"definitions name as {', '.join(repr(o) for o in others)}",
-                    [],
-                    reason="the model cannot be identified: DUPLICATE_MODEL_NAME",
-                )
+    try:
+        namespace, engine_name = engine_identity(models, model_name)
+    except ModelNotIdentified as error:
+        # Refused here, before any engine request: the reason says so.
+        return _refused(
+            model_ref,
+            inputs,
+            error.code,
+            str(error),
+            [],
+            reason=f"the model cannot be identified: {error.code}",
+        )
     try:
         evaluation = engine.evaluate_model(
             models,

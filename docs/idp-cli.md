@@ -4117,7 +4117,8 @@ idp-cli clean-test-run-reporting --stack-name my-stack --apply
 ```
 
 **Behavior:**
-- Runs with your own AWS credentials, which need `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject` on the reporting bucket and `dynamodb:GetItem` on the tracking table
+- Runs with your own AWS credentials, which need `s3:ListBucket`, `s3:ListBucketVersions`, `s3:GetObject`, `s3:DeleteObject` and `s3:DeleteObjectVersion` on the reporting bucket and `dynamodb:GetItem` on the tracking table
+- The reporting bucket is versioned, so each object is deleted with every version and delete marker it has, and its rows cannot be restored from a noncurrent version. Without `s3:ListBucketVersions` or `s3:DeleteObjectVersion` the command fails rather than leaving the rows recoverable
 - Rows of a run that still exists, and of any document outside a run's folder, are never selected
 - A folder is recognised as a run's by its name shape alone, so an upload folder of your own named like `<name>-YYYYMMDD-HHMMSS` is treated as a deleted run; the report lists every folder it treats as one, so check it before using `--apply`
 - Every object is deleted only after its owner metadata, or for an object written by an earlier release its rows, confirm the document it belongs to
