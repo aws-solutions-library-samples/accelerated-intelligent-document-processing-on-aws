@@ -846,7 +846,9 @@ const ConfigPairingView: React.FC<{
                     />
                   </FormField>
                 )}
-                <FormField label={text.t(messages.imageModeLabel)}>
+                {/* Stretched: the chosen option's label is a sentence (« Texte seulement (aucun pixel de
+                    page ne parvient à un modèle; … ») of 755 px, wider than a form field's 681. */}
+                <FormField label={text.t(messages.imageModeLabel)} stretch>
                   <Select
                     selectedOption={imageModeOptions.find((o) => o.value === imageModeValue) ?? imageModeOptions[0]}
                     onChange={({ detail }) => setImageModeValue(detail.selectedOption.value ?? IMAGE_MODE_OPTIONS[0].value)}

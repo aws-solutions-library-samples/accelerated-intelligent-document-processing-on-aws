@@ -386,7 +386,10 @@ function buildColumns(text: Text, onViewMapping: (docId: string) => void) {
       header: text.t(messages.columnPiiCount),
       cell: (r: RedactionRow) => text.number(r.piiCount ?? 0),
       sortingField: 'piiCount',
-      minWidth: 110,
+      // Wide enough for « Renseignements » on one line beside the sort arrow: at 160 the header
+      // « Renseignements personnels caviardés » broke inside that word. The When and Processed as
+      // columns give back the room, so the table still fits a 1,600 px window with the navigation open.
+      minWidth: 190,
     },
     {
       id: 'mode',
@@ -427,13 +430,13 @@ function buildColumns(text: Text, onViewMapping: (docId: string) => void) {
       header: text.t(messages.columnWhen),
       cell: (r: RedactionRow) => r.createdAt,
       sortingField: 'createdAt',
-      minWidth: 170,
+      minWidth: 160,
     },
     {
       id: 'companionConfigVersion',
       header: text.t(messages.columnProcessedAs),
       cell: (r: RedactionRow) => r.companionConfigVersion || '—',
-      minWidth: 140,
+      minWidth: 130,
     },
     {
       id: 'redactedKey',

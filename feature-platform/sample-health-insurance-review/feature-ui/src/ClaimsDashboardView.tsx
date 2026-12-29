@@ -264,6 +264,9 @@ const COLUMN_LABELS = {
 
 const PAGE_SIZES = [10, 25, 50];
 
+// A header that wraps when its column is narrower than its text; table headers do not wrap on their own.
+const WRAPPING_HEADER: React.CSSProperties = { whiteSpace: 'normal' };
+
 const DEFAULT_PREFERENCES: CollectionPreferencesProps.Preferences = {
   pageSize: 25,
   wrapLines: false,
@@ -416,12 +419,14 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled,
           );
         },
         sortingField: 'status',
-        width: 220,
+        // « Documentation insuffisante » with its icon is 220 px; 250 leaves it 229.
+        width: 250,
         minWidth: 140,
       },
       {
         id: 'counts',
-        header: text.t(common.columnCounts),
+        // « Réussies / Échouées / Introuvables » is 241 px: it wraps in the 150 px a 190 px column leaves.
+        header: <span style={WRAPPING_HEADER}>{text.t(common.columnCounts)}</span>,
         cell: (c: ClaimRow) =>
           text.t(common.countsValue, {
             pass: text.number(c.passCount),
@@ -433,11 +438,13 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled,
       },
       {
         id: 'totalRules',
-        header: text.t(common.columnTotalRules),
+        header: <span style={WRAPPING_HEADER}>{text.t(common.columnTotalRules)}</span>,
         cell: (c: ClaimRow) =>
           c.totalRules === undefined || c.totalRules === null ? '—' : text.number(c.totalRules),
         sortingField: 'totalRules',
-        width: 120,
+        // « Total des règles » (109 px) wraps onto two lines in the 84 px a 140 px column leaves
+        // beside its sort arrow; « Total rules » (74 px) fits on one.
+        width: 140,
         minWidth: 90,
       },
       {
@@ -453,7 +460,8 @@ const ClaimsDashboardView: React.FC<ClaimsDashboardViewProps> = ({ api, enabled,
         cell: (c: ClaimRow) =>
           c.updatedAt ? text.date(c.updatedAt) : '—',
         sortingField: 'updatedAt',
-        width: 200,
+        // A French date and time (« 2026-12-29 02 h 15 min 00 s ») is 202 px; 230 leaves it 209.
+        width: 230,
         minWidth: 140,
       },
     ],
