@@ -1119,3 +1119,54 @@ def test_crates_are_read_from_embedded_registry_paths_in_linear_time():
         {"name": "hyper-util", "version": "0.1.10"},
         {"name": "lambda_runtime", "version": "0.13.0"},
     ]
+
+
+def test_the_sdk_reports_what_the_publisher_uploaded(
+    monkeypatch, tmp_path, aws_credentials
+):
+    from idp_sdk import IDPClient
+
+    class Uploading:
+        def __init__(self, verbose=False):
+            self.headless = self.govcloud = None
+
+        def run(self, args):
+            self.source_bundle_upload = sb.BundleUploadResult(
+                prefix="p/0.7.1/source", index_key="p/0.7.1/source/index.json",
+                components=2, counts={"npm-package": 2}, files_total=2,
+                files_uploaded=1, bytes_total=10, bytes_uploaded=5, index_uploaded=True,
+            )  # fmt: skip
+
+    monkeypatch.setattr("idp_sdk._core.publish.IDPPublisher", Uploading)
+    (tmp_path / ".aws-sam").mkdir()
+    (tmp_path / ".aws-sam" / "idp-main.yaml").write_text("Resources: {}\n")
+    (tmp_path / "VERSION").write_text("0.7.1\n")
+    result = IDPClient(region="us-west-2").publish.build(
+        source_dir=str(tmp_path), bucket="b"
+    )
+
+    assert result.source_bundle is not None
+    assert (result.source_bundle.index_key, result.source_bundle.counts) == (
+        "p/0.7.1/source/index.json",
+        {"npm-package": 2},
+    )
+    assert (
+        result.source_bundle.bytes_uploaded,
+        result.source_bundle.index_uploaded,
+    ) == (5, True)
+
+
+def test_the_sdk_operation_names_what_it_could_not_find(
+    tmp_path, monkeypatch, aws_credentials
+):
+    from idp_sdk import IDPClient
+    from idp_sdk.exceptions import IDPStackError
+
+    def refuse(*_a, **_k):
+        raise sb.SourceBundleError("certifi 1.0 (python-distribution): no sdist")
+
+    monkeypatch.setattr(sb, "publish_for_layout", refuse)
+    with pytest.raises(IDPStackError, match="source bundle failed: certifi 1.0"):
+        IDPClient(region="us-west-2").publish.source_bundle(
+            None, "b", "extensions/x/1.0.0", cache_dir=str(tmp_path / "cache")
+        )
