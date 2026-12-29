@@ -142,6 +142,8 @@ _FIXED_NOW = datetime(2026, 4, 9, 15, 14, 59, tzinfo=timezone.utc)
 
 
 class _FrozenDatetime(datetime):
+    """`datetime` whose `now` always returns `_FIXED_NOW`, in the zone asked."""
+
     @classmethod
     def now(cls, tz=None):
         return _FIXED_NOW if tz is None else _FIXED_NOW.astimezone(tz)
