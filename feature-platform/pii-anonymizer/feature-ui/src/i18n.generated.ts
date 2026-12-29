@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en.
+ * available to extensions). Locales: en, fr-CA.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -619,5 +619,451 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 1, value: 'hook' },
       { type: 0, value: ') is replaced by the tokenizer.' },
     ],
+  },
+  'fr-CA': {
+    'extensions.piiAnonymizer.api.noEndpoint': [{ type: 0, value: 'Aucun point de terminaison d’API de fonctionnalité n’est configuré.' }],
+    'extensions.piiAnonymizer.app.description': [
+      { type: 0, value: 'v' },
+      { type: 1, value: 'version' },
+      {
+        type: 0,
+        value:
+          ' — caviardez les renseignements personnels des documents avant que les modèles de classification et d’extraction les voient',
+      },
+    ],
+    'extensions.piiAnonymizer.app.experimentalBody': [
+      { type: 0, value: 'PII Anonymization est ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: 'expérimental et non éprouvé' }] },
+      {
+        type: 0,
+        value:
+          '. Essayez-le, mais validez vous-même le résultat caviardé et ne vous y fiez pas comme seul contrôle des renseignements personnels. Nous voulons connaître votre avis — ce qui fonctionne, ce qui manque et les cas d’utilisation dont vous avez besoin — dans GitHub Issues, à ',
+      },
+      {
+        type: 8,
+        value: 'b',
+        children: [{ type: 0, value: 'github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws' }],
+      },
+      { type: 0, value: '.' },
+    ],
+    'extensions.piiAnonymizer.app.experimentalHeader': [{ type: 0, value: 'Fonctionnalité expérimentale' }],
+    'extensions.piiAnonymizer.app.name': [{ type: 0, value: 'PII Anonymization' }],
+    'extensions.piiAnonymizer.app.readOnlyBody': [
+      {
+        type: 0,
+        value: 'L’abonnement de cette extension n’est pas actif. Les vues sont affichées, mais les données ne sont pas chargées.',
+      },
+    ],
+    'extensions.piiAnonymizer.app.readOnlyHeader': [{ type: 0, value: 'Lecture seule' }],
+    'extensions.piiAnonymizer.app.tabPairing': [{ type: 0, value: 'Jumelage de profils' }],
+    'extensions.piiAnonymizer.app.tabReport': [{ type: 0, value: 'Rapport de caviardage' }],
+    'extensions.piiAnonymizer.cell.carried': [{ type: 0, value: 'Transmis' }],
+    'extensions.piiAnonymizer.cell.carriedTrimmed': [{ type: 0, value: 'Transmis, espaces réduits' }],
+    'extensions.piiAnonymizer.cell.dropped': [{ type: 0, value: 'Non transmis' }],
+    'extensions.piiAnonymizer.cell.notStored': [{ type: 0, value: 'non enregistrée' }],
+    'extensions.piiAnonymizer.cell.redactContinue': [{ type: 0, value: 'Redact & continue' }],
+    'extensions.piiAnonymizer.cell.redactStop': [{ type: 0, value: 'Redact & stop' }],
+    'extensions.piiAnonymizer.cell.viewMapping': [{ type: 0, value: 'Voir la table de correspondance' }],
+    'extensions.piiAnonymizer.column.attributes': [{ type: 0, value: 'Attributs' }],
+    'extensions.piiAnonymizer.column.document': [{ type: 0, value: 'Document' }],
+    'extensions.piiAnonymizer.column.mapping': [{ type: 0, value: 'Table de correspondance des renseignements personnels' }],
+    'extensions.piiAnonymizer.column.mode': [{ type: 0, value: 'Mode' }],
+    'extensions.piiAnonymizer.column.piiCount': [{ type: 0, value: 'Renseignements personnels caviardés' }],
+    'extensions.piiAnonymizer.column.processedAs': [{ type: 0, value: 'Traité sous le profil' }],
+    'extensions.piiAnonymizer.column.redactedCopy': [{ type: 0, value: 'Copie caviardée' }],
+    'extensions.piiAnonymizer.column.when': [{ type: 0, value: 'Date' }],
+    'extensions.piiAnonymizer.hookOnly.redact': [
+      {
+        type: 0,
+        value:
+          'Ce profil de base est un profil réservé au LambdaHook. La passe de détection de l’anonymiseur appelle Amazon Bedrock directement avec le modèle de détection des renseignements personnels choisi ici, et non par le LambdaHook du profil, et le profil enregistré se déclare toujours comme réservé au LambdaHook. Si IAM refuse l’accès à Bedrock à l’extension, la détection échoue : avec « Redact copy and stop », chaque document traité sous ce profil échoue alors, et avec « Redact copy and continue », l’original est traité sans qu’aucune copie caviardée soit écrite.',
+      },
+    ],
+    'extensions.piiAnonymizer.hookOnly.tokenize': [
+      {
+        type: 0,
+        value:
+          'Ce profil de base est un profil réservé au LambdaHook. La méthode de détection par LLM de l’outil de remplacement par des jetons appelle Amazon Bedrock directement avec le modèle choisi ici, et non par le LambdaHook du profil, et le profil enregistré se déclare toujours réservé au LambdaHook. Si IAM refuse l’accès à Bedrock à l’extension, la détection échoue et, comme les points d’ancrage de l’outil de remplacement par des jetons arrêtent le traitement en cas d’erreur, chaque document traité avec ce profil échoue alors.',
+      },
+    ],
+    'extensions.piiAnonymizer.host.activateFailed': [
+      { type: 0, value: 'Impossible d’activer ' },
+      { type: 1, value: 'versionName' },
+    ],
+    'extensions.piiAnonymizer.host.clientMissing': [
+      {
+        type: 0,
+        value:
+          'Client de l’API de l’hôte non disponible (window.IdpFeatureHost.generateClient). L’interface Web hôte est peut-être antérieure à la version qui l’expose.',
+      },
+    ],
+    'extensions.piiAnonymizer.host.emptyResponse': [{ type: 0, value: 'Réponse GraphQL vide' }],
+    'extensions.piiAnonymizer.host.listFailed': [{ type: 0, value: 'Impossible d’obtenir la liste des profils de configuration' }],
+    'extensions.piiAnonymizer.host.readEmpty': [
+      { type: 0, value: 'Impossible de lire ' },
+      { type: 1, value: 'versionName' },
+      { type: 0, value: ' : l’hôte a renvoyé une configuration vide' },
+    ],
+    'extensions.piiAnonymizer.host.readFailed': [
+      { type: 0, value: 'Impossible de lire ' },
+      { type: 1, value: 'versionName' },
+    ],
+    'extensions.piiAnonymizer.host.saveFailed': [
+      { type: 0, value: 'Impossible d’enregistrer ' },
+      { type: 1, value: 'versionName' },
+    ],
+    'extensions.piiAnonymizer.host.valueNotJson': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: ' : ' },
+      { type: 1, value: 'part' },
+      { type: 0, value: ' n’est pas un JSON valide' },
+    ],
+    'extensions.piiAnonymizer.host.valueNotObject': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: ' : ' },
+      { type: 1, value: 'part' },
+      { type: 0, value: ' n’est pas un objet de configuration' },
+    ],
+    'extensions.piiAnonymizer.imageMode.masked': [
+      {
+        type: 0,
+        value:
+          'Images avec jetons transmises aussi aux modèles (jetons dessinés sur les renseignements personnels, masquage noir des signatures et des figures; tout élément manqué reste visible)',
+      },
+    ],
+    'extensions.piiAnonymizer.imageMode.textOnly': [
+      {
+        type: 0,
+        value: 'Texte seulement (aucun pixel de page ne parvient à un modèle; les réviseurs voient la page avec les jetons dessinés)',
+      },
+    ],
+    'extensions.piiAnonymizer.mapping.close': [{ type: 0, value: 'Fermer' }],
+    'extensions.piiAnonymizer.mapping.columnOriginal': [{ type: 0, value: 'Original' }],
+    'extensions.piiAnonymizer.mapping.columnSynthetic': [{ type: 0, value: 'Remplacement synthétique' }],
+    'extensions.piiAnonymizer.mapping.empty': [{ type: 0, value: 'Aucune entrée dans la table de correspondance.' }],
+    'extensions.piiAnonymizer.mapping.title': [{ type: 0, value: 'Table de correspondance des renseignements personnels (sensible)' }],
+    'extensions.piiAnonymizer.mapping.warning': [
+      {
+        type: 0,
+        value:
+          'Voici la table de correspondance original→synthétique — elle contient les vrais renseignements personnels. Vous pouvez la voir parce que vous avez accès au profil de configuration qui a traité le document original.',
+      },
+    ],
+    'extensions.piiAnonymizer.method.comprehend': [{ type: 0, value: 'Amazon Comprehend' }],
+    'extensions.piiAnonymizer.method.llm': [{ type: 0, value: 'LLM (texte seulement; envoie le texte de la page au modèle)' }],
+    'extensions.piiAnonymizer.method.regex': [{ type: 0, value: 'Motifs d’expression régulière (intégrés et personnalisés)' }],
+    'extensions.piiAnonymizer.mode.continueDescription': [
+      {
+        type: 0,
+        value:
+          'Écrit la copie dépersonnalisée ET poursuit le traitement de l’original comme document distinct. Définissez le périmètre de chacun pour des utilisateurs différents au moyen du RBAC allowedConfigVersions.',
+      },
+    ],
+    'extensions.piiAnonymizer.mode.continueLabel': [{ type: 0, value: 'Redact copy and continue' }],
+    'extensions.piiAnonymizer.mode.stopDescription': [
+      {
+        type: 0,
+        value:
+          'Écrit la copie dépersonnalisée, puis SUPPRIME entièrement l’original pour que seule la version caviardée subsiste — le pipeline de traitement ne voit aucun renseignement personnel (la passe de détection, elle, voit l’original).',
+      },
+    ],
+    'extensions.piiAnonymizer.mode.stopLabel': [{ type: 0, value: 'Redact copy and stop' }],
+    'extensions.piiAnonymizer.mode.tokenizeDescription': [
+      {
+        type: 0,
+        value:
+          'Remplace les renseignements personnels de la sortie OCR par des jetons (Comprehend et expressions régulières; aucun LLM sauf s’il est sélectionné), ne traite que les jetons et écrit des résultats d’extraction restaurés. Un seul profil, en mode Pipeline avec l’OCR Textract. Les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles.',
+      },
+    ],
+    'extensions.piiAnonymizer.mode.tokenizeLabel': [{ type: 0, value: 'Tokenize and restore' }],
+    'extensions.piiAnonymizer.model.haiku': [{ type: 0, value: 'Claude Haiku 4.5 (recommandé — sortie volumineuse, rappel élevé)' }],
+    'extensions.piiAnonymizer.model.nova': [{ type: 0, value: 'Amazon Nova Lite (le moins coûteux — peut tronquer les documents denses)' }],
+    'extensions.piiAnonymizer.model.sonnet': [{ type: 0, value: 'Claude Sonnet 5 (meilleure qualité, coût le plus élevé)' }],
+    'extensions.piiAnonymizer.pairing.baseActive': [
+      { type: 1, value: 'name' },
+      { type: 0, value: ' (actif)' },
+    ],
+    'extensions.piiAnonymizer.pairing.baseDescription': [
+      { type: 0, value: 'Votre profil de configuration actuel. La paire en est clonée afin de conserver vos paramètres d’extraction.' },
+    ],
+    'extensions.piiAnonymizer.pairing.baseEmpty': [{ type: 0, value: 'Aucun profil de configuration admissible trouvé' }],
+    'extensions.piiAnonymizer.pairing.baseLabel': [{ type: 0, value: 'Profil de configuration de base' }],
+    'extensions.piiAnonymizer.pairing.basePlaceholder': [{ type: 0, value: 'Choisissez un profil de configuration à protéger' }],
+    'extensions.piiAnonymizer.pairing.customPatternsDescription': [
+      { type: 0, value: 'Liste JSON, par exemple ' },
+      { type: 1, value: 'example' },
+      {
+        type: 0,
+        value:
+          '. Un groupe nommé value limite le jeton à ce groupe. Vérifiée de nouveau, avec des sondes de temps d’exécution, lors du traitement d’un document. Utilisée uniquement lorsque « Motifs d’expression régulière » est sélectionné.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.customPatternsLabel': [
+      { type: 0, value: 'Motifs d’expression régulière personnalisés (facultatif)' },
+    ],
+    'extensions.piiAnonymizer.pairing.description': [
+      {
+        type: 0,
+        value:
+          'Créez une paire appariée de profils de configuration qui caviardent les renseignements personnels avant le traitement, clonés à partir de l’un de vos profils existants.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.detectionModelDescription': [
+      {
+        type: 0,
+        value:
+          'Effectue une passe de détection par page avant le traitement. Claude Haiku est le modèle par défaut (budget de sortie élevé pour les formulaires denses).',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.detectionModelLabel': [{ type: 0, value: 'Modèle de détection des renseignements personnels' }],
+    'extensions.piiAnonymizer.pairing.errorHeader': [{ type: 0, value: 'Impossible de terminer l’opération' }],
+    'extensions.piiAnonymizer.pairing.hookArnMissing': [
+      {
+        type: 0,
+        value:
+          'L’API de la fonctionnalité n’a pas fourni l’ARN de la fonction du point d’ancrage. Actualisez la page; si le problème persiste, vérifiez que la pile de la fonctionnalité s’est déployée correctement.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.hookOnlyHeader': [{ type: 0, value: 'Profil de base réservé au LambdaHook' }],
+    'extensions.piiAnonymizer.pairing.hookOnlyLink': [{ type: 0, value: 'Ce qu’un profil réservé au LambdaHook ne couvre pas' }],
+    'extensions.piiAnonymizer.pairing.imageModeLabel': [{ type: 0, value: 'Images de page reçues par les modèles' }],
+    'extensions.piiAnonymizer.pairing.inactiveBody': [
+      { type: 0, value: 'Activez l’abonnement pour configurer le caviardage des renseignements personnels.' },
+    ],
+    'extensions.piiAnonymizer.pairing.inactiveHeader': [{ type: 0, value: 'Abonnement non actif' }],
+    'extensions.piiAnonymizer.pairing.llmModelDescription': [
+      { type: 0, value: 'Le modèle auquel la méthode LLM envoie le texte de chaque page. Claude Haiku est le modèle par défaut.' },
+    ],
+    'extensions.piiAnonymizer.pairing.llmModelLabel': [{ type: 0, value: 'Modèle de détection LLM' }],
+    'extensions.piiAnonymizer.pairing.methodsDescription': [
+      {
+        type: 0,
+        value:
+          'Les résultats des méthodes sélectionnées sont fusionnés. Laissez LLM désactivé si aucun renseignement personnel ne doit être transmis à un modèle.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.methodsError': [{ type: 0, value: 'Sélectionnez au moins une méthode.' }],
+    'extensions.piiAnonymizer.pairing.methodsLabel': [{ type: 0, value: 'Méthodes de détection' }],
+    'extensions.piiAnonymizer.pairing.modeLabel': [{ type: 0, value: 'Mode' }],
+    'extensions.piiAnonymizer.pairing.redactionLabel': [{ type: 0, value: 'Style de caviardage' }],
+    'extensions.piiAnonymizer.pairing.refreshAriaLabel': [{ type: 0, value: 'Actualiser les profils de configuration' }],
+    'extensions.piiAnonymizer.pairing.saveConfigPair': [{ type: 0, value: 'Enregistrer la paire de profils' }],
+    'extensions.piiAnonymizer.pairing.saveTokenizeProfile': [{ type: 0, value: 'Enregistrer le profil de remplacement par des jetons' }],
+    'extensions.piiAnonymizer.pairing.storeMappingCheckbox': [
+      { type: 0, value: 'Stocker la table de correspondance original→synthétique pour cette paire' },
+    ],
+    'extensions.piiAnonymizer.pairing.storeMappingDescription': [
+      {
+        type: 0,
+        value:
+          'Lorsque le caviardage synthétique est utilisé, enregistre la table de correspondance valeur originale→fictive afin qu’elle puisse être consultée dans le Rapport de caviardage. Cette table EST constituée de renseignements personnels réels (une clé de réidentification); elle est chiffrée et n’est affichée qu’aux utilisateurs qui ont accès au profil de configuration de l’original. Désactivé par défaut.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.storeMappingLabel': [
+      { type: 0, value: 'Stocker la table de correspondance des renseignements personnels (sensible)' },
+    ],
+    'extensions.piiAnonymizer.pairing.title': [{ type: 0, value: 'Jumelage de profils' }],
+    'extensions.piiAnonymizer.pairing.tokenizerArnMissing': [
+      {
+        type: 0,
+        value:
+          'L’API de la fonctionnalité n’a pas fourni l’ARN du service de remplacement par des jetons. Mettez à jour l’extension vers une version qui offre le mode « Tokenize and restore ».',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.willCreatePair': [
+      { type: 0, value: 'Créera ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'initiating' }] },
+      { type: 0, value: ' (profil initiateur, avec caviardage) et ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'companion' }] },
+      { type: 0, value: ' (profil compagnon, qui traite la copie caviardée). Les deux sont créés non actifs.' },
+    ],
+    'extensions.piiAnonymizer.pairing.willCreateTokenize': [
+      { type: 0, value: 'Créera ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+      {
+        type: 0,
+        value:
+          ', non actif. Les renseignements personnels des documents téléversés sous ce profil sont remplacés par des jetons après l’OCR, et les documents sont traités sous forme de jetons.',
+      },
+    ],
+    'extensions.piiAnonymizer.pattern.empty': [
+      { type: 0, value: 'Le motif ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: ' correspond à la chaîne vide.' },
+    ],
+    'extensions.piiAnonymizer.pattern.entityType': [
+      { type: 0, value: 'Motif ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: ' : entityType doit contenir uniquement des lettres majuscules, des chiffres et des traits de soulignement.' },
+    ],
+    'extensions.piiAnonymizer.pattern.needsName': [
+      { type: 0, value: 'Le motif ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: ' doit avoir un nom.' },
+    ],
+    'extensions.piiAnonymizer.pattern.nested': [
+      { type: 0, value: 'Le motif ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: ' imbrique un quantificateur dans un groupe quantifié, ce qui peut causer un retour arrière catastrophique.' },
+    ],
+    'extensions.piiAnonymizer.pattern.noCompile': [
+      { type: 0, value: 'Le motif ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: ' ne se compile pas dans le navigateur (' },
+      { type: 1, value: 'reason' },
+      {
+        type: 0,
+        value:
+          '). Le moteur de remplacement par des jetons peut tout de même l’accepter; il vérifie de nouveau le motif lors du traitement d’un document.',
+      },
+    ],
+    'extensions.piiAnonymizer.pattern.noText': [
+      { type: 0, value: 'Le motif ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: ' ne contient aucun texte de motif.' },
+    ],
+    'extensions.piiAnonymizer.pattern.notList': [{ type: 0, value: 'Les motifs personnalisés doivent être une liste JSON.' }],
+    'extensions.piiAnonymizer.pattern.tooLong': [
+      { type: 0, value: 'Le motif ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: ' dépasse 500 caractères.' },
+    ],
+    'extensions.piiAnonymizer.redaction.blackout': [{ type: 0, value: 'Masquage noir (cases pleines / [REDACTED])' }],
+    'extensions.piiAnonymizer.redaction.synthetic': [
+      { type: 0, value: 'Synthétique (fausses valeurs qui préservent la structure — conserve l’exactitude de l’extraction)' },
+    ],
+    'extensions.piiAnonymizer.report.countText': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' correspondance' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' correspondances' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.piiAnonymizer.report.description': [
+      {
+        type: 0,
+        value:
+          'Audit des documents caviardés limité aux métadonnées — aucun renseignement personnel n’est stocké ni affiché. Éléments de renseignements personnels caviardés dans cette vue : ',
+      },
+      { type: 1, value: 'count' },
+      { type: 0, value: '.' },
+    ],
+    'extensions.piiAnonymizer.report.empty': [{ type: 0, value: 'Aucun document caviardé pour l’instant.' }],
+    'extensions.piiAnonymizer.report.errorHeader': [{ type: 0, value: 'Impossible de charger le rapport' }],
+    'extensions.piiAnonymizer.report.filterAriaLabel': [{ type: 0, value: 'Filtrer les documents caviardés' }],
+    'extensions.piiAnonymizer.report.filterPlaceholder': [{ type: 0, value: 'Rechercher des documents' }],
+    'extensions.piiAnonymizer.report.inactiveBody': [{ type: 0, value: 'Activez l’abonnement pour consulter l’activité de caviardage.' }],
+    'extensions.piiAnonymizer.report.inactiveHeader': [{ type: 0, value: 'Abonnement inactif' }],
+    'extensions.piiAnonymizer.report.prefsCancel': [{ type: 0, value: 'Annuler' }],
+    'extensions.piiAnonymizer.report.prefsColumnsGroup': [{ type: 0, value: 'Colonnes du rapport' }],
+    'extensions.piiAnonymizer.report.prefsColumnsTitle': [{ type: 0, value: 'Sélectionner les colonnes visibles' }],
+    'extensions.piiAnonymizer.report.prefsConfirm': [{ type: 0, value: 'Confirmer' }],
+    'extensions.piiAnonymizer.report.prefsPageSize': [{ type: 0, value: 'Taille de page' }],
+    'extensions.piiAnonymizer.report.prefsPageSizeOption': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' document' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' documents' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.piiAnonymizer.report.prefsTitle': [{ type: 0, value: 'Préférences' }],
+    'extensions.piiAnonymizer.report.prefsWrapDescription': [
+      { type: 0, value: 'Afficher les valeurs longues (p. ex. les clés de document) sur plusieurs lignes' },
+    ],
+    'extensions.piiAnonymizer.report.prefsWrapLabel': [{ type: 0, value: 'Retour à la ligne' }],
+    'extensions.piiAnonymizer.report.refreshAriaLabel': [{ type: 0, value: 'Actualiser le rapport de caviardage' }],
+    'extensions.piiAnonymizer.report.title': [{ type: 0, value: 'Rapport de caviardage' }],
+    'extensions.piiAnonymizer.report.windowAriaLabel': [{ type: 0, value: 'Filtre de période' }],
+    'extensions.piiAnonymizer.result.activate': [
+      { type: 0, value: 'Activer ' },
+      { type: 1, value: 'name' },
+    ],
+    'extensions.piiAnonymizer.result.companion': [
+      { type: 0, value: 'Profil compagnon : ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+    ],
+    'extensions.piiAnonymizer.result.initiating': [
+      { type: 0, value: 'Profil initiateur : ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+    ],
+    'extensions.piiAnonymizer.result.pairHeader': [{ type: 0, value: 'Paire de profils de configuration créée (non active)' }],
+    'extensions.piiAnonymizer.result.pairNext': [
+      {
+        type: 0,
+        value:
+          'Activez le profil initiateur pour commencer le caviardage. Les documents téléversés sous ce profil sont d’abord caviardés; la copie caviardée est traitée sous le profil compagnon. Un document que les métadonnées de téléversement, un mappage des préfixes ou un mappage d’attribut acheminent vers un autre profil n’est pas caviardé.',
+      },
+    ],
+    'extensions.piiAnonymizer.result.profile': [
+      { type: 0, value: 'Profil : ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+    ],
+    'extensions.piiAnonymizer.result.tokenizeHeader': [{ type: 0, value: 'Profil de remplacement par des jetons créé (non actif)' }],
+    'extensions.piiAnonymizer.result.tokenizeNext': [
+      {
+        type: 0,
+        value:
+          'Activez le profil pour commencer le remplacement par des jetons. Les résultats d’extraction restaurés sont écrits dans le compartiment à accès restreint de l’extension; les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles dans l’éditeur de sections.',
+      },
+    ],
+    'extensions.piiAnonymizer.result.warningsHeader': [{ type: 0, value: 'Enregistré, avec des avertissements' }],
+    'extensions.piiAnonymizer.tokenize.blueprintMode': [
+      { type: 0, value: 'Le profil de base s’exécute en mode Plans; ce profil s’exécute en mode Pipeline.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.llmNeedsModel': [{ type: 0, value: 'La méthode de détection LLM nécessite un modèle.' }],
+    'extensions.piiAnonymizer.tokenize.ocrBackend': [
+      { type: 0, value: 'Le profil de base utilise le moteur OCR ' },
+      { type: 1, value: 'backend' },
+      { type: 0, value: '; ce profil utilise Textract.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.otherHooks': [
+      { type: 0, value: 'Le profil de base comporte ' },
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' autre point d’ancrage après l’OCR' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' autres points d’ancrage après l’OCR' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: '. Ils sont conservés et s’exécutent après le remplacement par des jetons; ils ne voient donc que des jetons.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.postprocessingReplaced': [
+      { type: 0, value: 'Le point d’ancrage de post-traitement du profil de base (' },
+      { type: 1, value: 'hook' },
+      { type: 0, value: ') est remplacé par l’outil de remplacement par des jetons.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.preprocessingReplaced': [
+      { type: 0, value: 'Le point d’ancrage de prétraitement du profil de base (' },
+      { type: 1, value: 'hook' },
+      { type: 0, value: ') est remplacé par l’outil de remplacement par des jetons.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.textOnlyImages': [
+      {
+        type: 0,
+        value:
+          'En mode texte seulement, les images des pages sont des images de remplacement; la classification est donc configurée pour n’envoyer que le texte. Retirez aussi {DOCUMENT_IMAGE} des invites d’extraction et de confiance, sinon elles enverront l’image de remplacement.',
+      },
+    ],
+    'extensions.piiAnonymizer.window.eightHours': [{ type: 0, value: '8 h' }],
+    'extensions.piiAnonymizer.window.fourHours': [{ type: 0, value: '4 h' }],
+    'extensions.piiAnonymizer.window.oneDay': [{ type: 0, value: '1 jour' }],
+    'extensions.piiAnonymizer.window.oneWeek': [{ type: 0, value: '1 semaine' }],
+    'extensions.piiAnonymizer.window.thirtyDays': [{ type: 0, value: '30 jours' }],
+    'extensions.piiAnonymizer.window.twoDays': [{ type: 0, value: '2 jours' }],
+    'extensions.piiAnonymizer.window.twoHours': [{ type: 0, value: '2 h' }],
+    'extensions.piiAnonymizer.window.twoWeeks': [{ type: 0, value: '2 semaines' }],
   },
 };

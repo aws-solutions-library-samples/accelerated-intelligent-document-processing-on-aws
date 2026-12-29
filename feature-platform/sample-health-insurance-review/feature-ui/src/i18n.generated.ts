@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en.
+ * available to extensions). Locales: en, fr-CA.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -471,5 +471,278 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.sampleHealthInsuranceReview.recommendation.pass': [{ type: 0, value: 'Pass' }],
     'extensions.sampleHealthInsuranceReview.recommendation.fail': [{ type: 0, value: 'Fail' }],
     'extensions.sampleHealthInsuranceReview.recommendation.notFound': [{ type: 0, value: 'Information Not Found' }],
+  },
+  'fr-CA': {
+    'extensions.sampleHealthInsuranceReview.cancel': [{ type: 0, value: 'Annuler' }],
+    'extensions.sampleHealthInsuranceReview.delete.failed': [
+      { type: 0, value: 'Échec de la suppression : ' },
+      { type: 1, value: 'failures' },
+    ],
+    'extensions.sampleHealthInsuranceReview.delete.header': [{ type: 0, value: 'Supprimer des réclamations' }],
+    'extensions.sampleHealthInsuranceReview.delete.note': [
+      {
+        type: 0,
+        value:
+          'Cette action supprime uniquement l’enregistrement de la réclamation de ce tableau de bord : le document et les résultats de la validation des règles qui s’y rapportent restent intacts, et le retraitement du document recrée la réclamation. Nécessite le rôle d’administrateur ou d’auteur.',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.delete.question': [
+      { type: 0, value: 'Supprimer ' },
+      {
+        type: 8,
+        value: 'b',
+        children: [
+          {
+            type: 6,
+            value: 'count',
+            options: {
+              one: { value: [{ type: 7 }, { type: 0, value: ' réclamation' }] },
+              other: { value: [{ type: 7 }, { type: 0, value: ' réclamations' }] },
+            },
+            offset: 0,
+            pluralType: 'cardinal',
+          },
+        ],
+      },
+      { type: 0, value: ' du tableau de bord?' },
+    ],
+    'extensions.sampleHealthInsuranceReview.detail.back': [{ type: 0, value: 'Retour aux réclamations' }],
+    'extensions.sampleHealthInsuranceReview.detail.claimStatus': [{ type: 0, value: 'Statut de la réclamation' }],
+    'extensions.sampleHealthInsuranceReview.detail.fullSummary': [{ type: 0, value: 'Résumé complet en Markdown' }],
+    'extensions.sampleHealthInsuranceReview.detail.noRuleResults': [{ type: 0, value: 'Aucun résultat de règle' }],
+    'extensions.sampleHealthInsuranceReview.detail.pages': [{ type: 0, value: 'Pages justificatives' }],
+    'extensions.sampleHealthInsuranceReview.detail.policySection': [
+      { type: 1, value: 'policyType' },
+      { type: 0, value: ' (' },
+      { type: 1, value: 'passCount' },
+      { type: 0, value: '/' },
+      { type: 1, value: 'totalRules' },
+      { type: 0, value: ' réussies)' },
+    ],
+    'extensions.sampleHealthInsuranceReview.detail.reasoning': [{ type: 0, value: 'Raisonnement' }],
+    'extensions.sampleHealthInsuranceReview.detail.recommendation': [{ type: 0, value: 'Recommandation' }],
+    'extensions.sampleHealthInsuranceReview.detail.rule': [{ type: 0, value: 'Règle' }],
+    'extensions.sampleHealthInsuranceReview.discovery.dropzone': [{ type: 0, value: 'Déposez un PDF de politique ici' }],
+    'extensions.sampleHealthInsuranceReview.discovery.errorIcon': [{ type: 0, value: 'Erreur' }],
+    'extensions.sampleHealthInsuranceReview.discovery.intro': [
+      {
+        type: 0,
+        value:
+          'Téléversez votre propre document de politique d’un payeur. L’hôte exécute la découverte des règles et écrit les règles de validation extraites dans le profil de configuration « ',
+      },
+      { type: 1, value: 'configVersion' },
+      { type: 0, value: ' ».' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.jobsEmpty': [{ type: 0, value: 'Aucun travail de découverte pour l’instant' }],
+    'extensions.sampleHealthInsuranceReview.discovery.jobsTitle': [{ type: 0, value: 'Travaux de découverte des règles' }],
+    'extensions.sampleHealthInsuranceReview.discovery.noBucket': [
+      { type: 0, value: 'Aucun compartiment de découverte n’est fourni par l’hôte.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.phaseRequesting': [{ type: 0, value: 'Demande de téléversement…' }],
+    'extensions.sampleHealthInsuranceReview.discovery.phaseStarted': [{ type: 0, value: 'Travail de découverte lancé. Actualisation…' }],
+    'extensions.sampleHealthInsuranceReview.discovery.phaseUploading': [{ type: 0, value: 'Téléversement du document vers S3…' }],
+    'extensions.sampleHealthInsuranceReview.discovery.policyRules': [
+      { type: 1, value: 'policyType' },
+      { type: 0, value: ' (' },
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' règle' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' règles' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ')' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.removeFile': [
+      { type: 0, value: 'Supprimer le fichier ' },
+      { type: 1, value: 'position' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.roleRequired': [
+      {
+        type: 0,
+        value:
+          'La découverte des règles exige le rôle d’administrateur ou d’auteur. Demandez à un administrateur de lancer la découverte, ou passez à un compte d’administrateur ou d’auteur.',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesDescription': [
+      { type: 0, value: 'Règles de validation actuellement définies dans le profil de configuration « ' },
+      { type: 1, value: 'configVersion' },
+      { type: 0, value: ' ».' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesEmpty': [
+      {
+        type: 0,
+        value:
+          'Aucune classe de politique dans ce profil de configuration pour l’instant. Lancez la découverte ci-dessus, ou activez un profil de configuration qui définit déjà ',
+      },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'field' }] },
+      { type: 0, value: '.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesReload': [{ type: 0, value: 'Actualiser' }],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesTitle': [{ type: 0, value: 'Règles découvertes' }],
+    'extensions.sampleHealthInsuranceReview.discovery.showFewer': [{ type: 0, value: 'Afficher moins' }],
+    'extensions.sampleHealthInsuranceReview.discovery.showMore': [{ type: 0, value: 'Afficher plus' }],
+    'extensions.sampleHealthInsuranceReview.discovery.start': [{ type: 0, value: 'Lancer la découverte des règles' }],
+    'extensions.sampleHealthInsuranceReview.discovery.title': [
+      { type: 0, value: 'Découvrir des règles à partir d’un document de politique' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.uploadButton': [{ type: 0, value: 'Choisir le PDF de politique' }],
+    'extensions.sampleHealthInsuranceReview.discovery.uploadConstraint': [
+      { type: 0, value: 'Un seul document de politique PDF, comme le manuel des politiques de codage d’un payeur.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.couldNotRead': [
+      { type: 0, value: 'Impossible de lire le profil de configuration ' },
+      { type: 1, value: 'versionName' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.emptyResponse': [{ type: 0, value: 'Réponse GraphQL vide' }],
+    'extensions.sampleHealthInsuranceReview.errors.noEndpoint': [
+      { type: 0, value: 'Aucun point de terminaison d’API de la fonctionnalité n’est configuré.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.noHostClient': [
+      {
+        type: 0,
+        value:
+          'Le client d’API de l’hôte n’est pas disponible (window.IdpFeatureHost.generateClient). L’interface Web de l’hôte est peut-être antérieure à la version qui l’expose.',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.notJson': [
+      { type: 1, value: 'label' },
+      { type: 0, value: ' n’est pas du JSON valide' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.notObject': [
+      { type: 1, value: 'label' },
+      { type: 0, value: ' n’est pas un objet de configuration' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.s3UploadFailed': [
+      { type: 0, value: 'Échec du téléversement vers S3 : HTTP ' },
+      { type: 1, value: 'status' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.unsupportedUpload': [
+      { type: 0, value: 'L’hôte a renvoyé une méthode de téléversement non prise en charge (POST attendu).' },
+    ],
+    'extensions.sampleHealthInsuranceReview.page.description': [
+      { type: 0, value: 'Module complémentaire d’exemple de cas d’utilisation · v' },
+      { type: 1, value: 'version' },
+      { type: 0, value: ' — révision des réclamations d’assurance maladie sur le pipeline de validation des règles d’IDP' },
+    ],
+    'extensions.sampleHealthInsuranceReview.page.readOnlyBody': [
+      {
+        type: 0,
+        value: 'L’abonnement de cette fonctionnalité n’est pas actif. Les vues sont affichées, mais les données ne sont pas chargées.',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.page.readOnlyHeader': [{ type: 0, value: 'Lecture seule' }],
+    'extensions.sampleHealthInsuranceReview.page.title': [{ type: 0, value: 'Exemple : révision d’assurance maladie' }],
+    'extensions.sampleHealthInsuranceReview.prefs.claimProperties': [{ type: 0, value: 'Propriétés de la réclamation' }],
+    'extensions.sampleHealthInsuranceReview.prefs.confirm': [{ type: 0, value: 'Confirmer' }],
+    'extensions.sampleHealthInsuranceReview.prefs.pageSize': [{ type: 0, value: 'Taille de page' }],
+    'extensions.sampleHealthInsuranceReview.prefs.pageSizeOption': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' réclamation' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' réclamations' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.prefs.title': [{ type: 0, value: 'Préférences' }],
+    'extensions.sampleHealthInsuranceReview.prefs.visibleColumns': [{ type: 0, value: 'Sélectionner les colonnes visibles' }],
+    'extensions.sampleHealthInsuranceReview.prefs.wrapLines': [{ type: 0, value: 'Retour à la ligne' }],
+    'extensions.sampleHealthInsuranceReview.prefs.wrapLinesDescription': [
+      { type: 0, value: 'Afficher le texte long des cellules sur plusieurs lignes' },
+    ],
+    'extensions.sampleHealthInsuranceReview.recommendation.fail': [{ type: 0, value: 'Non conforme' }],
+    'extensions.sampleHealthInsuranceReview.recommendation.notFound': [{ type: 0, value: 'Information introuvable' }],
+    'extensions.sampleHealthInsuranceReview.recommendation.pass': [{ type: 0, value: 'Conforme' }],
+    'extensions.sampleHealthInsuranceReview.status.all': [{ type: 0, value: 'Tous les statuts' }],
+    'extensions.sampleHealthInsuranceReview.status.cleanClaim': [{ type: 0, value: 'Réclamation conforme' }],
+    'extensions.sampleHealthInsuranceReview.status.insufficientDocumentation': [{ type: 0, value: 'Documentation insuffisante' }],
+    'extensions.sampleHealthInsuranceReview.status.reviewRequired': [{ type: 0, value: 'Révision requise' }],
+    'extensions.sampleHealthInsuranceReview.table.clearFilter': [{ type: 0, value: 'Effacer le filtre' }],
+    'extensions.sampleHealthInsuranceReview.table.counter': [
+      { type: 0, value: '(' },
+      { type: 1, value: 'total' },
+      { type: 0, value: ')' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.counterSelected': [
+      { type: 0, value: '(' },
+      { type: 1, value: 'selected' },
+      { type: 0, value: '/' },
+      { type: 1, value: 'total' },
+      { type: 0, value: ')' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.counts': [{ type: 0, value: 'Réussies / Échouées / Introuvables' }],
+    'extensions.sampleHealthInsuranceReview.table.countsValue': [
+      { type: 1, value: 'pass' },
+      { type: 0, value: ' / ' },
+      { type: 1, value: 'fail' },
+      { type: 0, value: ' / ' },
+      { type: 1, value: 'notFound' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.delete': [{ type: 0, value: 'Supprimer' }],
+    'extensions.sampleHealthInsuranceReview.table.document': [{ type: 0, value: 'Document' }],
+    'extensions.sampleHealthInsuranceReview.table.emptyBody': [
+      { type: 0, value: 'Activez le profil de configuration ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'profile' }] },
+      {
+        type: 0,
+        value:
+          ', puis téléversez votre propre dossier d’autorisation préalable dans le compartiment d’entrée. Donnez au fichier un nom auquel correspondent les classes de politique du profil, par exemple ',
+      },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'fileName' }] },
+      { type: 0, value: '. Une fois la validation des règles exécutée, le hook postRuleValidation enregistre la réclamation ici.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.emptyTitle': [{ type: 0, value: 'Aucune réclamation traitée pour l’instant' }],
+    'extensions.sampleHealthInsuranceReview.table.filterAriaLabel': [{ type: 0, value: 'Filtrer les réclamations' }],
+    'extensions.sampleHealthInsuranceReview.table.filterPlaceholder': [{ type: 0, value: 'Rechercher des réclamations' }],
+    'extensions.sampleHealthInsuranceReview.table.header': [{ type: 0, value: 'Réclamations traitées' }],
+    'extensions.sampleHealthInsuranceReview.table.loading': [{ type: 0, value: 'Chargement des réclamations…' }],
+    'extensions.sampleHealthInsuranceReview.table.matches': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' correspondance' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' correspondances' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.noMatches': [{ type: 0, value: 'Aucune correspondance' }],
+    'extensions.sampleHealthInsuranceReview.table.policyTypes': [{ type: 0, value: 'Types de politique' }],
+    'extensions.sampleHealthInsuranceReview.table.refresh': [{ type: 0, value: 'Actualiser' }],
+    'extensions.sampleHealthInsuranceReview.table.selectClaim': [
+      { type: 0, value: 'Sélectionner ' },
+      { type: 1, value: 'documentId' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.selectedClaims': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' réclamation sélectionnée' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' réclamations sélectionnées' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.selectionGroupLabel': [{ type: 0, value: 'Sélection des réclamations' }],
+    'extensions.sampleHealthInsuranceReview.table.status': [{ type: 0, value: 'Statut' }],
+    'extensions.sampleHealthInsuranceReview.table.totalRules': [{ type: 0, value: 'Total des règles' }],
+    'extensions.sampleHealthInsuranceReview.table.updated': [{ type: 0, value: 'Mis à jour' }],
+    'extensions.sampleHealthInsuranceReview.tabs.claims': [{ type: 0, value: 'Tableau de bord des réclamations' }],
+    'extensions.sampleHealthInsuranceReview.tabs.discovery': [{ type: 0, value: 'Découverte des règles' }],
+    'extensions.sampleHealthInsuranceReview.window.allTime': [{ type: 0, value: 'Toutes les dates' }],
+    'extensions.sampleHealthInsuranceReview.window.last24Hours': [{ type: 0, value: '24 dernières heures' }],
+    'extensions.sampleHealthInsuranceReview.window.last28Days': [{ type: 0, value: '28 derniers jours' }],
+    'extensions.sampleHealthInsuranceReview.window.last7Days': [{ type: 0, value: '7 derniers jours' }],
   },
 };

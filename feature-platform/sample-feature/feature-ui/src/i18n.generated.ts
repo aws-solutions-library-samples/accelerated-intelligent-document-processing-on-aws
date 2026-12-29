@@ -311,7 +311,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 1, value: 'count' },
       { type: 0, value: ' h' },
     ],
-    'extensions.docsByStatus.window.last24Hours': [{ type: 0, value: 'Dernières 24 heures' }],
+    'extensions.docsByStatus.window.last24Hours': [{ type: 0, value: '24 dernières heures' }],
     'extensions.docsByStatus.window.last28Days': [{ type: 0, value: '28 derniers jours' }],
     'extensions.docsByStatus.window.last7Days': [{ type: 0, value: '7 derniers jours' }],
     'extensions.docsByStatus.window.weeks': [

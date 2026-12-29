@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en.
+ * available to extensions). Locales: en, fr-CA.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -569,5 +569,391 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 1, value: 'size' },
       { type: 0, value: ' B' },
     ],
+  },
+  'fr-CA': {
+    'extensions.confbenchTestset.deleteDialog.body': [
+      { type: 0, value: 'Supprimer définitivement ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'testSetId' }] },
+      {
+        type: 0,
+        value:
+          ' (chaque document ingéré et sa référence de vérité terrain) du compartiment des jeux de tests, et le retirer du Studio de test.',
+      },
+    ],
+    'extensions.confbenchTestset.deleteDialog.delete': [{ type: 0, value: 'Supprimer' }],
+    'extensions.confbenchTestset.deleteDialog.warning': [
+      {
+        type: 0,
+        value:
+          'Les résultats de test qui font déjà référence à ce jeu de tests ne sont pas supprimés, mais ses documents ne pourront plus être consultés. Vous pourrez l’ingérer de nouveau plus tard.',
+      },
+    ],
+    'extensions.confbenchTestset.deployDialog.cancel': [{ type: 0, value: 'Annuler' }],
+    'extensions.confbenchTestset.deployDialog.header': [{ type: 0, value: 'Déployer le jeu de tests ConfBench' }],
+    'extensions.confbenchTestset.deployDialog.noiseVariants': [{ type: 0, value: 'Variantes de bruit' }],
+    'extensions.confbenchTestset.deployDialog.startIngest': [{ type: 0, value: 'Lancer l’ingestion' }],
+    'extensions.confbenchTestset.deployDialog.warning': [
+      { type: 0, value: 'Cette opération télécharge ' },
+      { type: 1, value: 'size' },
+      {
+        type: 0,
+        value:
+          ' depuis HuggingFace dans votre compartiment des jeux de tests. Les sélections volumineuses peuvent prendre un certain temps — le jeu de données complet représente ',
+      },
+      { type: 1, value: 'fullSize' },
+      { type: 0, value: ' et prend généralement une heure ou plus. Le travail se poursuit en arrière-plan si vous quittez la page.' },
+    ],
+    'extensions.confbenchTestset.jobs.colActions': [{ type: 0, value: 'Actions' }],
+    'extensions.confbenchTestset.jobs.colIssues': [{ type: 0, value: 'Ignorés / en échec' }],
+    'extensions.confbenchTestset.jobs.colProgress': [{ type: 0, value: 'Progression' }],
+    'extensions.confbenchTestset.jobs.colStarted': [{ type: 0, value: 'Début' }],
+    'extensions.confbenchTestset.jobs.colStatus': [{ type: 0, value: 'Statut' }],
+    'extensions.confbenchTestset.jobs.customVariants': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' variante' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' variantes' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.deleteTestSet': [{ type: 0, value: 'Supprimer le jeu de tests' }],
+    'extensions.confbenchTestset.jobs.description': [
+      {
+        type: 0,
+        value:
+          'L’ingestion s’exécute en arrière-plan. La progression est mise à jour toutes les 10 secondes pendant qu’un travail est actif.',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.docsInBucket': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' document dans le compartiment' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' documents dans le compartiment' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.empty': [
+      { type: 0, value: 'Aucun travail d’ingestion pour l’instant. Choisissez une taille ci-dessus et sélectionnez ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: 'Déployer le jeu de tests' }] },
+      { type: 0, value: '.' },
+    ],
+    'extensions.confbenchTestset.jobs.failed': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' en échec' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' en échec' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.header': [{ type: 0, value: 'Travaux d’ingestion' }],
+    'extensions.confbenchTestset.jobs.progressInfo': [
+      { type: 2, value: 'done', style: null },
+      { type: 0, value: ' sur ' },
+      {
+        type: 6,
+        value: 'planned',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' document' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' documents' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.skipped': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' ignoré' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' ignorés' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.status.completed': [{ type: 0, value: 'Terminé' }],
+    'extensions.confbenchTestset.jobs.status.failed': [{ type: 0, value: 'Échec' }],
+    'extensions.confbenchTestset.jobs.status.running': [{ type: 0, value: 'En cours' }],
+    'extensions.confbenchTestset.jobs.status.starting': [{ type: 0, value: 'DÉMARRAGE' }],
+    'extensions.confbenchTestset.page.chooseSize': [{ type: 0, value: 'Choisissez une taille de jeu de données' }],
+    'extensions.confbenchTestset.page.description': [
+      { type: 0, value: 'Déployez le jeu de données de référence ' },
+      { type: 8, value: 'link', children: [{ type: 0, value: 'amazon/ConfBench' }] },
+      {
+        type: 0,
+        value: ' dans le Studio de test. 75 factures FCC vérifiées, chacune dégradée par jusqu’à 21 pipelines de bruit Augraphy — ',
+      },
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' document' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' documents' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ', ' },
+      { type: 1, value: 'size' },
+      { type: 0, value: ' au total. Choisissez la quantité à ingérer; rien n’est téléchargé avant que vous ne lanciez un travail.' },
+    ],
+    'extensions.confbenchTestset.page.errorHeader': [{ type: 0, value: 'Une erreur s’est produite' }],
+    'extensions.confbenchTestset.page.loading': [{ type: 0, value: 'Chargement du catalogue des variantes ConfBench…' }],
+    'extensions.confbenchTestset.page.noEndpoint': [
+      { type: 0, value: 'Aucun point de terminaison d’API de fonctionnalité n’est configuré pour cette extension.' },
+    ],
+    'extensions.confbenchTestset.page.noticeDeleted': [
+      { type: 0, value: 'Jeu de tests « ' },
+      { type: 1, value: 'testSetId' },
+      { type: 0, value: ' » supprimé (' },
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' objet supprimé' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' objets supprimés' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ').' },
+    ],
+    'extensions.confbenchTestset.page.noticeStarted': [
+      { type: 0, value: 'Ingestion de ' },
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' document' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' documents' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ' dans le jeu de tests « ' },
+      { type: 1, value: 'testSetId' },
+      { type: 0, value: ' » lancée. Elle s’exécute en arrière-plan — vous pouvez quitter cette page.' },
+    ],
+    'extensions.confbenchTestset.page.requestFailed': [
+      { type: 0, value: 'La requête a échoué avec le statut ' },
+      { type: 1, value: 'status' },
+    ],
+    'extensions.confbenchTestset.run.body': [
+      { type: 0, value: 'Une fois un travail terminé, ouvrez ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: 'Studio de test' }] },
+      { type: 0, value: ' et sélectionnez le jeu de tests (par exemple ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'example' }] },
+      { type: 0, value: '). Le ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: 'Profil de configuration' }] },
+      { type: 0, value: ' ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'profile' }] },
+      {
+        type: 0,
+        value:
+          ', soit le schéma d’extraction de factures que cette extension a installé, est présélectionné, car chaque jeu de tests ConfBench enregistre cette configuration sur lui-même.',
+      },
+    ],
+    'extensions.confbenchTestset.run.description': [
+      { type: 0, value: 'Comment effectuer une évaluation sur un jeu de tests ConfBench ingéré.' },
+    ],
+    'extensions.confbenchTestset.run.header': [{ type: 0, value: 'Exécution d’un test' }],
+    'extensions.confbenchTestset.run.note': [
+      { type: 0, value: 'Ce schéma est identique à ' },
+      { type: 8, value: 'code', children: [{ type: 0, value: 'realkie-fcc-verified' }] },
+      {
+        type: 0,
+        value:
+          ', ce qui rend l’exactitude sur les variantes dégradées directement comparable à celle de la référence propre. Vous pouvez bien sûr choisir un autre profil pour comparer des configurations sur les mêmes documents : activez le vôtre et sélectionnez-le ici.',
+      },
+    ],
+    'extensions.confbenchTestset.summary.alreadyBody': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' objet se trouve déjà' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' objets se trouvent déjà' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      {
+        type: 0,
+        value:
+          ' dans ce jeu de tests. Relancer une ingestion télécharge de nouveau et écrase les mêmes documents; supprimez d’abord le jeu de tests si vous voulez repartir à zéro.',
+      },
+    ],
+    'extensions.confbenchTestset.summary.alreadyHeader': [
+      { type: 0, value: '« ' },
+      { type: 1, value: 'testSetId' },
+      { type: 0, value: ' » contient déjà des données' },
+    ],
+    'extensions.confbenchTestset.summary.deploy': [{ type: 0, value: 'Déployer le jeu de tests' }],
+    'extensions.confbenchTestset.summary.documents': [{ type: 0, value: 'Documents' }],
+    'extensions.confbenchTestset.summary.downloadSize': [{ type: 0, value: 'Taille du téléchargement' }],
+    'extensions.confbenchTestset.summary.estStorage': [{ type: 0, value: 'Stockage S3 estimé' }],
+    'extensions.confbenchTestset.summary.perMonth': [
+      { type: 1, value: 'amount' },
+      { type: 0, value: '/mois' },
+    ],
+    'extensions.confbenchTestset.summary.refresh': [{ type: 0, value: 'Actualiser' }],
+    'extensions.confbenchTestset.summary.storageEstimate': [
+      { type: 0, value: 'L’estimation du stockage repose sur le prix courant de S3 Standard (' },
+      { type: 1, value: 'price' },
+      {
+        type: 0,
+        value:
+          ' US$/Go-mois, us-east-1) et exclut les frais de requêtes et de transfert de données. Votre coût réel dépend de la région et de la politique de conservation du compartiment des jeux de tests.',
+      },
+    ],
+    'extensions.confbenchTestset.summary.testSet': [{ type: 0, value: 'Jeu de tests' }],
+    'extensions.confbenchTestset.summary.usdAmount': [
+      { type: 1, value: 'amount' },
+      { type: 0, value: ' US$' },
+    ],
+    'extensions.confbenchTestset.summary.usdLessThanCent': [{ type: 0, value: '< 0,01 US$' }],
+    'extensions.confbenchTestset.tiers.cleanLabel': [{ type: 0, value: 'Référence propre' }],
+    'extensions.confbenchTestset.tiers.cleanSummary': [
+      { type: 0, value: 'Les 75 factures sources, sans aucune dégradation. Équivaut à RealKIE-FCC-Verified; utile comme groupe témoin.' },
+    ],
+    'extensions.confbenchTestset.tiers.customDescription': [
+      {
+        type: 0,
+        value:
+          'Choisissez individuellement les pipelines de bruit — utile pour cibler un type de dégradation précis. Les tailles par variante sont indiquées ci-dessous.',
+      },
+    ],
+    'extensions.confbenchTestset.tiers.customLabel': [{ type: 0, value: 'Choisir les variantes' }],
+    'extensions.confbenchTestset.tiers.fullLabel': [{ type: 0, value: 'Jeu de données complet' }],
+    'extensions.confbenchTestset.tiers.fullSummary': [
+      { type: 0, value: 'Les 21 variantes de bruit — le jeu de données de référence publié au complet.' },
+    ],
+    'extensions.confbenchTestset.tiers.lightLabel': [{ type: 0, value: 'Bruit léger' }],
+    'extensions.confbenchTestset.tiers.lightSummary': [
+      {
+        type: 0,
+        value: 'La version propre et les trois pipelines de dégradation les plus légers. De quoi voir si le bruit change vos résultats.',
+      },
+    ],
+    'extensions.confbenchTestset.tiers.representativeLabel': [{ type: 0, value: 'Échantillon représentatif' }],
+    'extensions.confbenchTestset.tiers.representativeSummary': [
+      {
+        type: 0,
+        value:
+          'Un pipeline échantillonné dans chaque bande de gravité, de propre à forte. Le choix par défaut recommandé pour le travail d’étalonnage.',
+      },
+    ],
+    'extensions.confbenchTestset.tiers.tileDescription': [
+      {
+        type: 6,
+        value: 'files',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' document' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' documents' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ' (' },
+      {
+        type: 6,
+        value: 'variants',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' variante' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' variantes' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: '). ' },
+      { type: 1, value: 'summary' },
+    ],
+    'extensions.confbenchTestset.tiers.tileLabel': [
+      { type: 1, value: 'label' },
+      { type: 0, value: ' — ' },
+      { type: 1, value: 'size' },
+    ],
+    'extensions.confbenchTestset.units.b': [
+      { type: 1, value: 'size' },
+      { type: 0, value: ' o' },
+    ],
+    'extensions.confbenchTestset.units.gb': [
+      { type: 1, value: 'size' },
+      { type: 0, value: ' Go' },
+    ],
+    'extensions.confbenchTestset.units.kb': [
+      { type: 1, value: 'size' },
+      { type: 0, value: ' ko' },
+    ],
+    'extensions.confbenchTestset.units.mb': [
+      { type: 1, value: 'size' },
+      { type: 0, value: ' Mo' },
+    ],
+    'extensions.confbenchTestset.variants.clear': [{ type: 0, value: 'Effacer' }],
+    'extensions.confbenchTestset.variants.header': [
+      { type: 0, value: 'Variantes de bruit (' },
+      { type: 1, value: 'selected' },
+      { type: 0, value: ' sur ' },
+      { type: 1, value: 'total' },
+      { type: 0, value: ' sélectionnées)' },
+    ],
+    'extensions.confbenchTestset.variants.headerDescription': [
+      {
+        type: 0,
+        value: 'Triées de la plus petite à la plus grande. Les tailles sont exactes, mesurées à partir du jeu de données publié.',
+      },
+    ],
+    'extensions.confbenchTestset.variants.note.archetype2': [{ type: 0, value: 'Pipeline d’archétype (partiel : 20 documents sur 75)' }],
+    'extensions.confbenchTestset.variants.note.archetype9': [{ type: 0, value: 'Pipeline d’archétype (partiel : 28 documents sur 75)' }],
+    'extensions.confbenchTestset.variants.note.archetypeDefault': [{ type: 0, value: 'Pipeline de dégradation d’archétype nommé' }],
+    'extensions.confbenchTestset.variants.note.custom15': [{ type: 0, value: 'Pipeline personnalisé (partiel : 74 documents sur 75)' }],
+    'extensions.confbenchTestset.variants.note.custom22': [{ type: 0, value: 'Pipeline personnalisé (partiel : 29 documents sur 75)' }],
+    'extensions.confbenchTestset.variants.note.custom23': [{ type: 0, value: 'Pipeline personnalisé (partiel : 24 documents sur 75)' }],
+    'extensions.confbenchTestset.variants.note.customDefault': [{ type: 0, value: 'Configuration de bruit personnalisée' }],
+    'extensions.confbenchTestset.variants.note.default': [
+      { type: 0, value: 'Pipeline Augraphy par défaut (partiel : 46 documents sur 75)' },
+    ],
+    'extensions.confbenchTestset.variants.note.original': [{ type: 0, value: 'Document source propre — aucune augmentation' }],
+    'extensions.confbenchTestset.variants.note.otherDefault': [{ type: 0, value: 'Variante augmentée de bruit' }],
+    'extensions.confbenchTestset.variants.row': [
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+      { type: 0, value: ' — ' },
+      { type: 1, value: 'size' },
+      { type: 0, value: ', ' },
+      {
+        type: 6,
+        value: 'files',
+        options: {
+          one: { value: [{ type: 7 }, { type: 0, value: ' document' }] },
+          other: { value: [{ type: 7 }, { type: 0, value: ' documents' }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ' ' },
+      {
+        type: 8,
+        value: 'hint',
+        children: [
+          { type: 0, value: '(' },
+          { type: 1, value: 'note' },
+          { type: 0, value: ')' },
+        ],
+      },
+    ],
+    'extensions.confbenchTestset.variants.selectAll': [{ type: 0, value: 'Tout sélectionner' }],
   },
 };
