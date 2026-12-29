@@ -1396,8 +1396,13 @@ reports no extensions). Three things to know before turning it off:
   DynamoDB tables and buckets are part of the extension stack, so a `delete-stack`
   takes any configuration and history the extension stored with it. Export
   anything you need first.
-- **The `InstalledFeatures` table is deleted with the platform.** Turning the
-  platform back on gives you an empty one; extensions have to be re-installed.
+- **The `InstalledFeatures` table is retained, not deleted, and the platform does
+  not reuse it.** It carries `DeletionPolicy: Retain`, as does the extension
+  Terraform runner's state bucket (`ExtensionTerraformStateBucket`) when the runner
+  is enabled, so turning the platform off leaves both in the account, encrypted with
+  the stack's key. Turning the platform back on creates a new, empty table, so
+  extensions have to be re-installed. Delete the old table and bucket yourself once
+  you no longer need them.
 
 ### Tear-down
 
@@ -1405,9 +1410,15 @@ reports no extensions). Three things to know before turning it off:
 idp-cli delete
 ```
 
-All feature-platform resources carry `DeletionPolicy: Delete`, including the
-DDB table and the auto-created feature bucket, so the stack tears down
-cleanly. Any feature stacks the admin launched separately must be deleted by
+Two feature-platform resources are retained when the stack is deleted: the
+`InstalledFeaturesTable` DynamoDB table and, when the extension Terraform runner is
+enabled, its `ExtensionTerraformStateBucket`, which keeps the runner's state so that
+deleting the host does not orphan the extensions it installed. Both carry
+`DeletionPolicy: Retain` and are encrypted with the stack's retained KMS key.
+`idp-cli delete --force-delete-all` removes them; without it they stay, and `delete`
+names them among what still uses the key before it suggests scheduling the key's
+deletion. See [The retained KMS key](idp-cli.md#the-retained-kms-key). The platform's
+other resources are deleted with the stack. Any feature stacks the admin launched separately must be deleted by
 the admin (they live in the same account but are outside the main stack's
 dependency graph). Delete them first: an extension installed with
 `HostValueSource=ssm` holds no import of the main stack's exports, so nothing
