@@ -234,7 +234,9 @@ def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> 
     sentence saying what it did, or would do in a dry run.
     """
     try:
-        from idp_sdk._core.third_party import backfill_notice  # type: ignore[import-not-found]
+        from idp_sdk._core.third_party import (
+            backfill_notice,  # type: ignore[import-not-found]
+        )
     except ImportError:
         return "not generated: this checkout has no third-party notice generator"
     try:
