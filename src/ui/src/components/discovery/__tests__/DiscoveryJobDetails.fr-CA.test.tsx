@@ -108,9 +108,14 @@ const renderJob = (options: Record<string, unknown> = FR_CA) =>
   );
 
 // The LocaleProvider loads Cloudscape's French on its own, after the catalog: under a loaded run the breadcrumb's path
-// button can still read "Show path" when the page's text is in. Each check of the labels waits for it.
+// button can still read "Show path" when the page's text is in, for longer than waitFor's default second (two
+// workers, every file). Each check of the labels waits up to 5 s for it, as PR 2's test set page does.
+const CLOUDSCAPE_FRENCH_WAIT = { timeout: 5000 };
 const check = (root: Element) =>
-  waitFor(() => expect(textOutsideCatalog(root, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]));
+  waitFor(
+    () => expect(textOutsideCatalog(root, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]),
+    CLOUDSCAPE_FRENCH_WAIT,
+  );
 
 describe('DiscoveryJobDetails under fr-CA', () => {
   it('shows only catalog text for a completed single-document job with its suggestion and warnings', async () => {
@@ -417,10 +422,12 @@ describe('Policy Discovery warnings on the Discovery job page', () => {
     const { container } = renderJob();
     await screen.findByText('Extracted 3 fields');
     // Cloudscape's French comes after the catalog: wait for the breadcrumb's path button, as `check` does.
-    await waitFor(() =>
-      expect(
-        textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'max_amount', '$5.47, 10/31/2024', MORE], attributes: ['aria-label'] }),
-      ).toEqual([]),
+    await waitFor(
+      () =>
+        expect(
+          textOutsideCatalog(container, { allowed: [...FIXTURE_DATA, 'max_amount', '$5.47, 10/31/2024', MORE], attributes: ['aria-label'] }),
+        ).toEqual([]),
+      CLOUDSCAPE_FRENCH_WAIT,
     );
     expect(container.textContent).toContain("⟦Rule '⟧max_amount⟦' may hold values from one document: ⟧$5.47, 10/31/2024");
     expect(container.textContent).toContain('⟦' + SAMPLE + '⟧');
