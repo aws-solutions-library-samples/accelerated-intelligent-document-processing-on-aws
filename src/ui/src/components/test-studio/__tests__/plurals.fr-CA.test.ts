@@ -3,7 +3,7 @@
 
 /**
  * Every plural message the Test Studio screens added for French (Canada), formatted from the real
- * catalog at 0, 1 and 2, and each count review-pr2.md B1 made a plural so its French agrees. French puts 0 and 1 in `one`, so each case also pins how 0 reads: as a
+ * catalog at 0, 1 and 2, and each count made a plural so its French agrees. French puts 0 and 1 in `one`, so each case also pins how 0 reads: as a
  * count, not as « ce document ». The other arguments hold sample values; the run statuses are the
  * catalog's, as the Abort dialog passes them.
  */

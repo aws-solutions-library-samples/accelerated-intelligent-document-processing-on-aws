@@ -7,8 +7,8 @@
  * classes, test sets, suggestions, a generator's own reason), the amounts and numbers
  * `Intl` formats and Cloudscape's own French built-ins.
  *
- * The form needs the `idp-data-generator` (Test Set Generator) extension, which the review
- * stack does not have, so these tests are the only check of it on screen. They open each
+ * The form needs the `idp-data-generator` (Test Set Generator) extension, which these tests
+ * mock. They open each
  * mode (description, configuration), each destination (new, existing), the estimate and
  * its absence, the suggestions, every field error, the drop-downs' empty and loading
  * states, the test-set load warning and the submit failure (which follows a switch back

@@ -5,7 +5,7 @@
  * The results page's field metrics table, whose headers do not wrap, in English and then in French (Canada) after a
  * language switch: Accuracy, with its information icon, Observations and 95% margin are as wide as their headers on
  * one line in the language shown (« Exactitude » with its icon did not fit 150 px, and « Observations » and « Marge à
- * 95 % » did not fit theirs; review round 3, S2). The French catalog arrives after the switch, as in the browser, so
+ * 95 % » did not fit theirs). The French catalog arrives after the switch, as in the browser, so
  * the widths must follow the language shown; the widths are the ones the table holds (`style.width`).
  */
 

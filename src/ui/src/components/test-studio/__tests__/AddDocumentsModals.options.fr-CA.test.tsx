@@ -4,7 +4,7 @@
 /**
  * The Add documents dialog's Source Bucket and Modified after lists under French (Canada), with
  * the real catalog: their options come from testSetOptions.ts's messages (they were English in
- * every language until PR 2), the picked option is shown in French, and the values the API takes
+ * every language before this change, #2267), the picked option is shown in French, and the values the API takes
  * stay as they are.
  */
 

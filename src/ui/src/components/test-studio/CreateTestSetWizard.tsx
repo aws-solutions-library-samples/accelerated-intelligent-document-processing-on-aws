@@ -701,7 +701,7 @@ interface CreateTestSetWizardProps {
  * the line under baseline/ (`messages.zipStructureBaselineNote`, the one part to
  * translate, on a line of its own so a long translation never follows a name). The names are what the zip extractor reads, so they stay as they are.
  * Users see these texts and the two placeholders below, so none has an ALL-CAPS name, which the string-debt gate
- * would skip: the gate counts them (ruling 40d).
+ * would skip: the gate counts them.
  */
 const zipTreeUntilNote =
   ['my-test-set.zip', '├── input/', '│   ├── document1.pdf', '│   └── document2.pdf', '└── baseline/'].join('\n') + '\n    ';

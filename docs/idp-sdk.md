@@ -3468,7 +3468,7 @@ print(result["message"])
 
 ### testing.delete_deleted_runs_reporting_rows()
 
-Delete the reporting rows that Test Studio runs deleted by an earlier release left in the reporting database. Deleting a run now deletes its rows; this removes those of runs that no longer exist, and no other run's or document's. The operation behind `idp-cli clean-test-run-reporting`. Runs with your own AWS credentials.
+Delete the reporting rows that Test Studio runs deleted by an earlier release left in the reporting database. Deleting a run now deletes its rows; this removes those of runs that no longer exist, and no other run's or document's. The operation behind `idp-cli clean-test-run-reporting`. Runs with your own AWS credentials, which need the permissions that command lists, `s3:ListBucketVersions` and `s3:DeleteObjectVersion` among them: each object is deleted with every version and delete marker it has, because the reporting bucket is versioned.
 
 **Parameters:**
 - `stack_name` (str, optional): Stack name override

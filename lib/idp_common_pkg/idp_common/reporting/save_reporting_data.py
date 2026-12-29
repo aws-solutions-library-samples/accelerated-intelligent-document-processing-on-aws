@@ -22,6 +22,7 @@ from botocore.exceptions import ClientError
 from idp_common.config.models import IDPConfig
 from idp_common.metrics import emit_document_cost_metrics
 from idp_common.models import Document
+from idp_common.reporting.document_objects import delete_every_version
 from idp_common.reporting.object_names import (
     OWNER_METADATA_KEY,
     alternate_section_table_name,
@@ -51,6 +52,12 @@ from idp_common.utils import parse_s3_uri
 
 # Configure logging
 logger = logging.getLogger(__name__)
+
+#: The ``date`` partition range of every ``document_sections_*`` table. Athena
+#: resolves ``NOW`` when it plans a query, so the range has no fixed end, as
+#: for the metering and evaluation tables in ``template.yaml``. A table an
+#: earlier release created with a fixed end is updated on its next write.
+SECTION_PROJECTION_DATE_RANGE = "2024-01-01,NOW+1YEARS"
 
 # S3 user metadata naming the document whose rows an object holds, as a
 # SHA-256 hex digest of the document id (metadata values must be ASCII).
@@ -292,8 +299,11 @@ class SaveReportingData:
         if legacy_key and legacy_key != s3_key:
             try:
                 if self._stored_document_digest(legacy_key) == digest:
-                    self.s3_client.delete_object(
-                        Bucket=self.reporting_bucket, Key=legacy_key
+                    # Every version, so the moved rows are not left behind as a
+                    # noncurrent version a later deletion of the document,
+                    # which looks only at current names, cannot reach.
+                    delete_every_version(
+                        self.s3_client, self.reporting_bucket, [legacy_key]
                     )
                     logger.info(
                         f"Removed s3://{self.reporting_bucket}/{legacy_key}, the "
@@ -729,7 +739,9 @@ class SaveReportingData:
                 "projection.enabled": "true",
                 "projection.date.type": "date",
                 "projection.date.format": "yyyy-MM-dd",
-                "projection.date.range": "2024-01-01,2030-12-31",
+                # Open-ended, as the metering tables are: a fixed end date
+                # hides every row dated after it.
+                "projection.date.range": SECTION_PROJECTION_DATE_RANGE,
                 "projection.date.interval": "1",
                 "projection.date.interval.unit": "DAYS",
                 "storage.location.template": f"s3://{self.reporting_bucket}/{location_path}/date=${{date}}/",
@@ -832,8 +844,26 @@ class SaveReportingData:
             # Check if location has changed
             location_changed = existing_location != new_location
 
+            # A partition-projection setting this code manages differs from the
+            # stored one, such as the fixed date range earlier releases wrote.
+            # Only those keys are compared, so a parameter a crawler records
+            # cannot make every write update the table.
+            stored_parameters = existing_table.get("Table", {}).get("Parameters") or {}
+            projection_changed = any(
+                stored_parameters.get(key) != value
+                for key, value in table_input["Parameters"].items()
+                if key.startswith("projection.")
+            )
+            if projection_changed:
+                logger.info(f"Updating Glue table {table_name} partition projection")
+
             # If there are new columns or location has changed, update the table
-            if columns_changed or location_changed or description_changed:
+            if (
+                columns_changed
+                or location_changed
+                or description_changed
+                or projection_changed
+            ):
                 if columns_changed:
                     logger.info(f"Updating Glue table {table_name} with new columns")
                 if description_changed:
