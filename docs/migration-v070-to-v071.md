@@ -409,8 +409,19 @@ have no other custom prices, **Restore default (All)** does it in one step. See
 ## Reporting database
 
 ⚠️ **Who:** deployments with a class whose name contains `/ \ : * ? " < > |` or `~`,
-and anyone who reads the reporting bucket's Parquet files by name rather than through
-Athena.
+anyone who reads the reporting bucket's Parquet files by name rather than through
+Athena, and deployments whose roles carry a permissions boundary or are under a
+service control policy.
+
+**Metering files the hour-partition migration moved.** The metering migration now
+deletes each file it moves with every version, and on this update it runs once more
+to delete the earlier versions that a migration in an earlier release left under the
+old `metering/date=X/` names. Its role needs `s3:ListBucketVersions` and
+`s3:DeleteObjectVersion` for both. If a permissions boundary or service control policy
+denies them, the two steps behave differently: on a stack that still has metering
+files in the old layout, moving them fails and the stack update rolls back; the
+sweep of earlier versions only reports that it could not delete them, the update
+completes, and those versions expire with the bucket's retention.
 
 **What changes:** every document and every class keeps reporting data of its own. A
 document key with characters other than letters, digits, `.` and `-` gets a new file
@@ -423,11 +434,7 @@ collide (`bank-statement` and `bank_statement`) get a table each. A data set the
 reporting step did not save is now logged and counted in the `ReportingDataNotSaved`
 metric. Deleting a Test Studio run deletes its rows from the reporting database,
 with every earlier version of each object, so they cannot be restored from the
-versioned bucket. The update also deletes the earlier versions of the metering files
-the hour-partition migration moved in an earlier release, which stayed recoverable
-under their old names; a permissions boundary on the stack's roles must allow
-`s3:ListBucketVersions` and `s3:DeleteObjectVersion` for that, and if it does not, the
-update still completes and those versions expire with the bucket's retention. The evaluation, review and section tables recognise dates with no
+versioned bucket. The evaluation, review and section tables recognise dates with no
 fixed end, where they stopped at 2030-12-31; a section table created earlier is
 updated the next time a document of its class is saved.
 

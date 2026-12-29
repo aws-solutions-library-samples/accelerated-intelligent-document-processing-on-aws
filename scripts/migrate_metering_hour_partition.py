@@ -329,15 +329,30 @@ def main() -> int:
         concurrency=args.concurrency,
     )
     swept = 0
+    sweep_problem = ""
     if not errors and not unreadable:
-        swept = sweep_leftovers(
-            boto3.client("s3"), args.bucket, args.dry_run, args.concurrency
-        )
+        # As in the custom resource, a sweep that cannot list or delete does not
+        # fail a migration that completed: those versions expire with the
+        # bucket's retention.
+        try:
+            swept = sweep_leftovers(
+                boto3.client("s3"), args.bucket, args.dry_run, args.concurrency
+            )
+        except Exception as e:
+            sweep_problem = str(e)
     print(
         f"\nSummary: moved={moved} skipped={skipped} errors={errors} "
         f"unreadable={unreadable} earlier-versions-deleted={swept}"
         + (" (dry run: not deleted)" if args.dry_run else "")
     )
+    if sweep_problem:
+        print(
+            f"\nWARNING: the earlier versions of moved files were not deleted: "
+            f"{sweep_problem}. They expire with the bucket's retention; grant "
+            f"s3:ListBucketVersions and s3:DeleteObjectVersion and re-run to "
+            f"delete them now.",
+            file=sys.stderr,
+        )
     if unreadable:
         print(
             f"\nERROR: {unreadable} files could not have their hour inferred "

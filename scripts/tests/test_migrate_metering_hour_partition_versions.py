@@ -100,3 +100,21 @@ def test_the_versions_an_earlier_run_left_are_deleted_and_a_dry_run_counts_them(
     assert _entries(s3, OLD) == []
     assert len(_entries(s3, NEW)) == 1
     assert len(_entries(s3, deleted_new)) == 2
+
+
+def test_a_sweep_that_cannot_delete_keeps_the_summary_and_exit_code(
+    s3, monkeypatch, capsys
+):
+    script = _load()
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("1 reporting objects could not be deleted")
+
+    monkeypatch.setattr(script, "migrate", lambda **kwargs: (3, 0, 0, 0))
+    monkeypatch.setattr(script, "sweep_leftovers", refuse)
+    monkeypatch.setattr("sys.argv", ["migrate", "--bucket", BUCKET])
+
+    assert script.main() == 0
+    captured = capsys.readouterr()
+    assert "Summary: moved=3" in captured.out
+    assert "were not deleted" in captured.err
