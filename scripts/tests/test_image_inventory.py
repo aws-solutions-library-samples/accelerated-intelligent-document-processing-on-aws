@@ -790,7 +790,7 @@ _TASK = """\
   Task:
     Type: AWS::ECS::TaskDefinition
     Metadata:
-      IdpImage: {source: src/lambda/other, recipe: python-terraform}
+      IdpImage: {source: src/lambda/other, recipe: python}
     Properties:
       ContainerDefinitions:
         - Name: sidecar
@@ -810,7 +810,7 @@ def test_a_task_definition_container_is_an_image_user(tmp_path: Path) -> None:
     (runner,) = [i for i in inventory.images if i.key == "runner"]
     assert (runner.scope, runner.recipe, runner.source, runner.users) == (
         "root",
-        "python-terraform",
+        "python",
         "src/lambda/other",
         (f"{image_inventory.ROOT_TEMPLATE}#Task",),
     )
@@ -826,7 +826,7 @@ def test_a_task_definition_with_no_built_image_is_not_read(tmp_path: Path) -> No
     """No Metadata.IdpImage and no token: a task definition the build does not
     touch, whatever its Image says."""
     text = _SYNTHETIC + _TASK.replace(
-        "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: python-terraform}\n",
+        "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: python}\n",
         "",
     ).replace('!Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>"', "busybox:1")
     _write(tmp_path, image_inventory.ROOT_TEMPLATE, text)
@@ -854,13 +854,13 @@ _TASK_RUNNER_IMAGE = 'Image: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:runner>"'
             r"ContainerDefinitions\[1\]\.Image must be exactly",
         ),
         (
-            "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: python-terraform}\n",
+            "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: python}\n",
             "",
             "no Metadata.IdpImage",
         ),
         (
-            "IdpImage: {source: src/lambda/other, recipe: python-terraform}",
-            "IdpImage: {source: no/such/dir, recipe: python-terraform}",
+            "IdpImage: {source: src/lambda/other, recipe: python}",
+            "IdpImage: {source: no/such/dir, recipe: python}",
             "does not exist",
         ),
         (

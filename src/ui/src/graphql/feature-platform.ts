@@ -95,7 +95,6 @@ export const GET_FEATURE_LAUNCH_URL = /* GraphQL */ `
       stackName
       parameters
       deploymentTool
-      terraformRunnerEnabled
       terraformUnavailable
       cliCommand
     }
@@ -108,7 +107,6 @@ export const GET_EXTENSION_TERRAFORM_CONFIGURATION = /* GraphQL */ `
       featureId
       action
       deploymentTool
-      runnerEnabled
       version
       stackName
       moduleUrl
@@ -120,55 +118,6 @@ export const GET_EXTENSION_TERRAFORM_CONFIGURATION = /* GraphQL */ `
       commands
       backendNote
       cliCommand
-      activeRun {
-        featureId
-        runId
-        action
-        status
-        version
-        startedAt
-        finishedAt
-        startedBy
-        message
-        logLines
-        nextLogToken
-      }
-    }
-  }
-`;
-
-export const START_EXTENSION_TERRAFORM_RUN = /* GraphQL */ `
-  mutation StartExtensionTerraformRun($featureId: String!, $action: String!) {
-    startExtensionTerraformRun(featureId: $featureId, action: $action) {
-      featureId
-      runId
-      action
-      status
-      version
-      startedAt
-      finishedAt
-      startedBy
-      message
-      logLines
-      nextLogToken
-    }
-  }
-`;
-
-export const GET_EXTENSION_TERRAFORM_RUN = /* GraphQL */ `
-  query GetExtensionTerraformRun($featureId: String!, $runId: String, $logToken: String) {
-    getExtensionTerraformRun(featureId: $featureId, runId: $runId, logToken: $logToken) {
-      featureId
-      runId
-      action
-      status
-      version
-      startedAt
-      finishedAt
-      startedBy
-      message
-      logLines
-      nextLogToken
     }
   }
 `;
