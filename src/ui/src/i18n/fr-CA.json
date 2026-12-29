@@ -1691,6 +1691,18 @@
     "message": "Sélectionnez une plage de dates personnalisée",
     "sourceHash": "65bd9ef45147d875"
   },
+  "common.discoveryZipUpload.noUploadUrl": {
+    "message": "Impossible d’obtenir une URL de téléversement",
+    "sourceHash": "252d344e90941d91"
+  },
+  "common.discoveryZipUpload.uploadHttpError": {
+    "message": "Échec du téléversement : HTTP {status} {statusText}",
+    "sourceHash": "8f374595f5c19b52"
+  },
+  "common.discoveryZipUpload.uploadHttpStatus": {
+    "message": "Échec du téléversement : HTTP {status}",
+    "sourceHash": "d06a1196165f735d"
+  },
   "common.documentGrouping.notSaved": {
     "message": "Le regroupement de pages n’a pas pu être enregistré.",
     "sourceHash": "eb4506530fa09c1a"
@@ -1848,7 +1860,7 @@
     "sourceHash": "19766ed6ccb2f4a3"
   },
   "common.pageGrouping.chooseClass": {
-    "message": "Choisissez une classe de document",
+    "message": "Choisissez une classe",
     "sourceHash": "aeb7bdd1c5563777"
   },
   "common.pageGrouping.clearSelection": {
@@ -1878,6 +1890,42 @@
   "common.pageGrouping.drag": {
     "message": "Page {id}, glissez-la pour la réordonner ou la déplacer vers une autre section",
     "sourceHash": "a46b329c05202e95"
+  },
+  "common.pageGrouping.dragCancel": {
+    "message": "Le déplacement de la page {id} a été annulé. Rien n’a été déplacé.",
+    "sourceHash": "95552f15f56863fb"
+  },
+  "common.pageGrouping.dragEndBefore": {
+    "message": "Page {id} déposée avant la page {before} dans la section {section}. {others, plural, =0 {} one {# autre page sélectionnée a été déplacée avec elle.} other {# autres pages sélectionnées ont été déplacées avec elle.}}",
+    "sourceHash": "345be279dab479d8"
+  },
+  "common.pageGrouping.dragEndInOrder": {
+    "message": "Page {id} déposée dans la section {section}, dans l’ordre du document. {others, plural, =0 {} one {# autre page sélectionnée a été déplacée avec elle.} other {# autres pages sélectionnées ont été déplacées avec elle.}}",
+    "sourceHash": "7d50b08aefb29732"
+  },
+  "common.pageGrouping.dragEndNothing": {
+    "message": "Page {id} déposée hors de toute section. Rien n’a été déplacé.",
+    "sourceHash": "748eded98883a3b0"
+  },
+  "common.pageGrouping.dragInstructions": {
+    "message": "Pour saisir une page, appuyez sur la barre d’espacement ou sur Entrée. Pendant que vous la tenez, appuyez sur les touches fléchées pour la placer sur une autre page ou section, puis appuyez sur la barre d’espacement ou sur Entrée pour la déposer, ou sur Échap pour annuler. Le menu de chaque page permet aussi de la déplacer.",
+    "sourceHash": "71ae4743f6817d9d"
+  },
+  "common.pageGrouping.dragOverBefore": {
+    "message": "La page {id} est au-dessus de la page {before} dans la section {section}. La déposer ici la place avant la page {before}. {others, plural, =0 {} one {# autre page sélectionnée se déplace avec elle.} other {# autres pages sélectionnées se déplacent avec elle.}}",
+    "sourceHash": "a9254beb68e1a203"
+  },
+  "common.pageGrouping.dragOverInOrder": {
+    "message": "La page {id} est au-dessus de la section {section}. La déposer ici la place dans cette section, dans l’ordre du document. {others, plural, =0 {} one {# autre page sélectionnée se déplace avec elle.} other {# autres pages sélectionnées se déplacent avec elle.}}",
+    "sourceHash": "95cdcb7c05e6ebfa"
+  },
+  "common.pageGrouping.dragOverNothing": {
+    "message": "La page {id} n’est pas au-dessus d’un emplacement où elle peut être déposée.",
+    "sourceHash": "b6d376530bc17818"
+  },
+  "common.pageGrouping.dragStart": {
+    "message": "Page {id} saisie. {others, plural, =0 {} one {# autre page sélectionnée se déplace avec elle.} other {# autres pages sélectionnées se déplacent avec elle.}}",
+    "sourceHash": "a23e5ef8a63ae997"
   },
   "common.pageGrouping.dragWithSelection": {
     "message": "{others,plural,one{Page {id}, glisser pour la déplacer et # autre page sélectionnée} other{Page {id}, glisser pour la déplacer et # autres pages sélectionnées}}",
@@ -1930,6 +1978,10 @@
   "common.pageGrouping.pageLabel": {
     "message": "Page {id}",
     "sourceHash": "dfc63a33a0e1cbc6"
+  },
+  "common.pageGrouping.roleDescription": {
+    "message": "page déplaçable",
+    "sourceHash": "6753ce9019e755a5"
   },
   "common.pageGrouping.sectionHeader": {
     "message": "Section {id}",
@@ -3308,7 +3360,7 @@
     "sourceHash": "69ed4c868b6c4cba"
   },
   "configSchema.classification.combined.packet.schemaEnforcement.description": {
-    "message": "Comment la forme de chaque réponse de paquet est imposée. Aucune (`none`, par défaut) décrit le JSON `segments` dans l’invite et analyse la réponse, comme auparavant. Outil imposé (`tool`) envoie le schéma des segments sous forme d’un outil que le modèle doit appeler. Sorties structurées (`native`) l’envoie sous forme d’un schéma JSON de sorties structurées Bedrock, de sorte que la réponse y correspond toujours (modèles Claude seulement). Le schéma énumère les classes, la première et la dernière page de chaque segment, ainsi que la confiance demandée par l’appel, tous obligatoires. Lorsque le mode choisi ne peut pas s’appliquer (un point d’ancrage Lambda personnalisé, un modèle qui refuse un outil imposé ou ne prend pas en charge les sorties structurées, ou Bedrock qui refuse le schéma), l’appel s’exécute comme avec Aucune. Les pages que la réponse omet sont tout de même placées. Mesurez l’effet sur vos propres paquets avant de l’activer. [Application du schéma](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)",
+    "message": "Comment la forme de chaque réponse de paquet est imposée. Aucune (`none`, par défaut) décrit le JSON `segments` dans l’invite et analyse la réponse, comme auparavant. Outil forcé (`tool`) envoie le schéma des segments sous forme d’un outil que le modèle doit appeler. Sorties structurées (`native`) l’envoie sous forme d’un schéma JSON de sorties structurées Bedrock, de sorte que la réponse y correspond toujours (modèles Claude seulement). Le schéma énumère les classes, la première et la dernière page de chaque segment, ainsi que la confiance demandée par l’appel, tous obligatoires. Lorsque le mode choisi ne peut pas s’appliquer (un point d’ancrage Lambda personnalisé, un modèle qui refuse un outil forcé ou ne prend pas en charge les sorties structurées, ou Bedrock qui refuse le schéma), l’appel s’exécute comme avec Aucune. Les pages que la réponse omet sont tout de même placées. Mesurez l’effet sur vos propres paquets avant de l’activer. [Application du schéma](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)",
     "sourceHash": "4d3ded830168aecd"
   },
   "configSchema.classification.combined.packet.schemaEnforcement.enum.native": {
@@ -3320,7 +3372,7 @@
     "sourceHash": "4c17fddec31a9919"
   },
   "configSchema.classification.combined.packet.schemaEnforcement.enum.tool": {
-    "message": "Outil imposé",
+    "message": "Outil forcé",
     "sourceHash": "30abb579e99aa618"
   },
   "configSchema.classification.combined.packet.schemaEnforcement.title": {
@@ -4232,7 +4284,7 @@
     "sourceHash": "69ed4c868b6c4cba"
   },
   "configSchema.classification.splitThenClassify.splitting.llm.packet.schemaEnforcement.description": {
-    "message": "Comment la forme de chaque réponse de paquet est imposée. Aucune (`none`, par défaut) décrit le JSON `segments` dans l’invite et analyse la réponse, comme auparavant. Outil imposé (`tool`) envoie le schéma des segments sous forme d’un outil que le modèle doit appeler. Sorties structurées (`native`) l’envoie sous forme d’un schéma JSON de sorties structurées Bedrock, de sorte que la réponse y correspond toujours (modèles Claude seulement). Le schéma énumère uniquement la première et la dernière page de chaque segment, sans classe. Lorsque le mode choisi ne peut pas s’appliquer (un point d’ancrage Lambda personnalisé, un modèle qui refuse un outil imposé ou ne prend pas en charge les sorties structurées, ou Bedrock qui refuse le schéma), l’appel s’exécute comme avec Aucune. Les pages que la réponse omet sont tout de même placées. Mesurez l’effet sur vos propres paquets avant de l’activer. [Application du schéma](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)",
+    "message": "Comment la forme de chaque réponse de paquet est imposée. Aucune (`none`, par défaut) décrit le JSON `segments` dans l’invite et analyse la réponse, comme auparavant. Outil forcé (`tool`) envoie le schéma des segments sous forme d’un outil que le modèle doit appeler. Sorties structurées (`native`) l’envoie sous forme d’un schéma JSON de sorties structurées Bedrock, de sorte que la réponse y correspond toujours (modèles Claude seulement). Le schéma énumère uniquement la première et la dernière page de chaque segment, sans classe. Lorsque le mode choisi ne peut pas s’appliquer (un point d’ancrage Lambda personnalisé, un modèle qui refuse un outil forcé ou ne prend pas en charge les sorties structurées, ou Bedrock qui refuse le schéma), l’appel s’exécute comme avec Aucune. Les pages que la réponse omet sont tout de même placées. Mesurez l’effet sur vos propres paquets avant de l’activer. [Application du schéma](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#schema-enforcement-for-packet-calls)",
     "sourceHash": "b8f14734bf37421f"
   },
   "configSchema.classification.splitThenClassify.splitting.llm.packet.schemaEnforcement.enum.native": {
@@ -4244,7 +4296,7 @@
     "sourceHash": "4c17fddec31a9919"
   },
   "configSchema.classification.splitThenClassify.splitting.llm.packet.schemaEnforcement.enum.tool": {
-    "message": "Outil imposé",
+    "message": "Outil forcé",
     "sourceHash": "30abb579e99aa618"
   },
   "configSchema.classification.splitThenClassify.splitting.llm.packet.schemaEnforcement.title": {
@@ -6192,7 +6244,7 @@
     "sourceHash": "7b7ee93f707630e6"
   },
   "configSchema.postprocessing.enabled.description": {
-    "message": "Exécuter le point d’ancrage de post-traitement pour cette version de la configuration.",
+    "message": "Exécuter le point d’ancrage de post-traitement pour ce profil de configuration.",
     "sourceHash": "a99b910a9cbcf481"
   },
   "configSchema.postprocessing.enabled.label": {
@@ -6280,7 +6332,7 @@
     "sourceHash": "46d1ac6c34063b68"
   },
   "configSchema.preprocessing.enabled.description": {
-    "message": "Exécuter le point d’ancrage de prétraitement pour cette version de la configuration.",
+    "message": "Exécuter le point d’ancrage de prétraitement pour ce profil de configuration.",
     "sourceHash": "9064af099c0ad3be"
   },
   "configSchema.preprocessing.enabled.label": {
@@ -6776,7 +6828,7 @@
     "sourceHash": "99480d78b930c755"
   },
   "configuration.bdaSync.activateBody": {
-    "message": "L’activation de la version <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans de {service}, puis en fera le profil de configuration actif.",
+    "message": "L’activation du profil <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans de {service}, puis en fera le profil de configuration actif.",
     "sourceHash": "d7c26447133433d7"
   },
   "configuration.bdaSync.activateHeader": {
@@ -6784,7 +6836,7 @@
     "sourceHash": "11cf0748231cbf5b"
   },
   "configuration.bdaSync.activateNoProfile": {
-    "message": "Aucune version n’est sélectionnée. Sélectionnez une version à activer.",
+    "message": "Aucun profil n’est sélectionné. Sélectionnez un profil à activer.",
     "sourceHash": "af621dfc40168240"
   },
   "configuration.bdaSync.arnDescription": {
@@ -6844,7 +6896,7 @@
     "sourceHash": "d319f47773f33d20"
   },
   "configuration.bdaSync.noLinkedProject": {
-    "message": "Aucun projet de plans n’est lié à cette version.",
+    "message": "Aucun projet de plans n’est lié à ce profil.",
     "sourceHash": "7e75f1fe2a916a79"
   },
   "configuration.bdaSync.projectDescription": {
@@ -6856,7 +6908,7 @@
     "sourceHash": "144d038d3c860b01"
   },
   "configuration.bdaSync.syncBody": {
-    "message": "Vos classes de document IDP seront synchronisées comme plans de {service} pour la version <strong>{profile}</strong>.",
+    "message": "Vos classes de document IDP seront synchronisées comme plans de {service} pour le profil <strong>{profile}</strong>.",
     "sourceHash": "3d7ec21eb913f84f"
   },
   "configuration.bdaSync.syncHeader": {
@@ -6864,7 +6916,7 @@
     "sourceHash": "f948c293a851622a"
   },
   "configuration.blueprints.creatingBody": {
-    "message": "Création d’un projet {service} et synchronisation des plans... Cela peut prendre quelques instants. L’ARN du projet s’affichera une fois la création terminée.",
+    "message": "Création d’un projet {service} et synchronisation des plans… Cela peut prendre quelques instants. L’ARN du projet s’affichera une fois la création terminée.",
     "sourceHash": "98276c5d72852f73"
   },
   "configuration.blueprints.creatingHeader": {
@@ -6916,7 +6968,7 @@
     "sourceHash": "41b7d2112ca18e7d"
   },
   "configuration.blueprints.fromNoLinkedProject": {
-    "message": "Aucun projet de plans n’est actuellement lié à ce profil de configuration. Entrez l’ARN du projet {service} à partir duquel importer les plans. Le projet sera lié à cette version pour les synchronisations futures.",
+    "message": "Aucun projet de plans n’est actuellement lié à ce profil de configuration. Entrez l’ARN du projet {service} à partir duquel importer les plans. Le projet sera lié à ce profil pour les synchronisations futures.",
     "sourceHash": "a66c347d80062391"
   },
   "configuration.blueprints.fromReplaceDescription": {
@@ -6960,7 +7012,7 @@
     "sourceHash": "a3f7869ef6264349"
   },
   "configuration.blueprints.noProjectBody": {
-    "message": "Le mode Plans est activé, avec {service}, mais aucun projet de plans n’est lié à cette version. Utilisez <strong>Synchroniser les plans vers le projet</strong> pour créer ou lier un projet, ou <strong>Synchroniser les plans à partir du projet</strong> pour importer les plans d’un projet existant.",
+    "message": "Le mode Plans est activé, avec {service}, mais aucun projet de plans n’est lié à ce profil. Utilisez <strong>Synchroniser les plans vers le projet</strong> pour créer ou lier un projet, ou <strong>Synchroniser les plans à partir du projet</strong> pour importer les plans d’un projet existant.",
     "sourceHash": "6d025391ef2418bd"
   },
   "configuration.blueprints.noProjectHeader": {
@@ -7172,7 +7224,7 @@
     "sourceHash": "b72e86288cdf889e"
   },
   "configuration.comparison.header": {
-    "message": "Différences de configuration entre les versions : [{versions}]",
+    "message": "Différences de configuration entre les profils ou versions : [{versions}]",
     "sourceHash": "aef3f3dc719eee23"
   },
   "configuration.comparison.identical": {
@@ -7198,6 +7250,102 @@
   "configuration.comparison.notSet": {
     "message": "Non défini",
     "sourceHash": "4895f73177ab5d67"
+  },
+  "configuration.createProfile.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configuration.createProfile.copiedFrom": {
+    "message": "Copié de {name}",
+    "sourceHash": "3c803d847c47bd23"
+  },
+  "configuration.createProfile.create": {
+    "message": "Créer le profil",
+    "sourceHash": "61d30d997d13f63d"
+  },
+  "configuration.createProfile.createFailed": {
+    "message": "Échec de la création du profil de configuration.",
+    "sourceHash": "f82cb669ec0330f4"
+  },
+  "configuration.createProfile.descriptionDescription": {
+    "message": "Description facultative du nouveau profil de configuration",
+    "sourceHash": "baaf8053b9eaf164"
+  },
+  "configuration.createProfile.descriptionLabel": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "configuration.createProfile.descriptionPlaceholder": {
+    "message": "Description facultative",
+    "sourceHash": "c7b7b7f01360f6a5"
+  },
+  "configuration.createProfile.enterNameError": {
+    "message": "Veuillez saisir un nom pour le nouveau profil de configuration.",
+    "sourceHash": "0a8b7aa9ae385f24"
+  },
+  "configuration.createProfile.header": {
+    "message": "Créer un nouveau profil de configuration",
+    "sourceHash": "fec1e7cfd783a115"
+  },
+  "configuration.createProfile.info": {
+    "message": "Crée un nouveau profil de configuration modifiable qui hérite des paramètres et des classes de document du profil source sélectionné. Le profil source n’est pas modifié.",
+    "sourceHash": "468d2238d1305429"
+  },
+  "configuration.createProfile.nameCharactersError": {
+    "message": "Le nom du profil ne peut contenir que des lettres, des chiffres, des points, des traits d’union et des traits de soulignement.",
+    "sourceHash": "613fb0eaf98d816e"
+  },
+  "configuration.createProfile.nameConstraint": {
+    "message": "Lettres, chiffres, points, traits d’union, traits de soulignement. 50 caractères au maximum. Ne peut pas être « default ».",
+    "sourceHash": "cf829d2c8fd2cae3"
+  },
+  "configuration.createProfile.nameDescription": {
+    "message": "Un nom unique pour le nouveau profil de configuration",
+    "sourceHash": "cb1471a1e9bb1988"
+  },
+  "configuration.createProfile.nameExistsError": {
+    "message": "Un profil de configuration nommé « {name} » existe déjà. Veuillez choisir un autre nom.",
+    "sourceHash": "c66abbafaad1160c"
+  },
+  "configuration.createProfile.nameLabel": {
+    "message": "Nom du nouveau profil",
+    "sourceHash": "dba20004289e0b26"
+  },
+  "configuration.createProfile.nameLengthError": {
+    "message": "Le nom du profil ne peut pas dépasser 50 caractères.",
+    "sourceHash": "dbc93541e78b8288"
+  },
+  "configuration.createProfile.namePlaceholder": {
+    "message": "p. ex. my-custom-config",
+    "sourceHash": "cb59f252a2e5e307"
+  },
+  "configuration.createProfile.nameReservedError": {
+    "message": "Impossible d’utiliser « default » comme nom de profil : ce nom est réservé.",
+    "sourceHash": "2d29ccaa24a4b82e"
+  },
+  "configuration.createProfile.selectSourceError": {
+    "message": "Veuillez sélectionner un profil de configuration source à copier.",
+    "sourceHash": "ac6fa6cdf9168f3b"
+  },
+  "configuration.createProfile.sourceDescription": {
+    "message": "Le profil de configuration existant à utiliser comme base du nouveau profil",
+    "sourceHash": "52b4a5be8c5b22ac"
+  },
+  "configuration.createProfile.sourceEmpty": {
+    "message": "Aucun profil de configuration disponible",
+    "sourceHash": "1307985f5c1010a1"
+  },
+  "configuration.createProfile.sourceLabel": {
+    "message": "Copier à partir du profil",
+    "sourceHash": "2da43a1c10aa65c8"
+  },
+  "configuration.createProfile.sourcePlaceholder": {
+    "message": "Sélectionnez un profil source",
+    "sourceHash": "1f5a24c110aa576c"
+  },
+  "configuration.createProfile.unexpectedError": {
+    "message": "Une erreur inattendue s’est produite.",
+    "sourceHash": "7053d12aceb59a1f"
   },
   "configuration.layout.actions": {
     "message": "Actions",
@@ -7248,7 +7396,7 @@
     "sourceHash": "633cc3c87464f353"
   },
   "configuration.layout.descriptionPlaceholder": {
-    "message": "Entrez une description pour ce profil...",
+    "message": "Entrez une description pour ce profil…",
     "sourceHash": "af99ece69dd5bcef"
   },
   "configuration.layout.descriptionTooLong": {
@@ -7258,6 +7406,10 @@
   "configuration.layout.discardChanges": {
     "message": "Abandonner les modifications",
     "sourceHash": "f9bfa3dc7c8fcdea"
+  },
+  "configuration.layout.editorLoading": {
+    "message": "Chargement…",
+    "sourceHash": "47d2a515ef2f05b8"
   },
   "configuration.layout.errorHeader": {
     "message": "Erreur",
@@ -7287,6 +7439,10 @@
     "message": "Nom du fichier",
     "sourceHash": "3efed3de9d4b5170"
   },
+  "configuration.layout.fileNamePlaceholder": {
+    "message": "configuration",
+    "sourceHash": "b7d64a9221007dfd"
+  },
   "configuration.layout.formatJson": {
     "message": "Mettre en forme le JSON",
     "sourceHash": "5ac94805281790ee"
@@ -7300,7 +7456,7 @@
     "sourceHash": "08baf6d20f873910"
   },
   "configuration.layout.loading": {
-    "message": "Chargement de la configuration...",
+    "message": "Chargement de la configuration…",
     "sourceHash": "457bcd55bcceba8d"
   },
   "configuration.layout.menuExport": {
@@ -7432,7 +7588,7 @@
     "sourceHash": "942087cc2d41e013"
   },
   "configuration.layout.saveAsFailed": {
-    "message": "Impossible d’enregistrer comme version. Veuillez réessayer.",
+    "message": "Impossible d’enregistrer comme profil. Veuillez réessayer.",
     "sourceHash": "bff42b25d20e0847"
   },
   "configuration.layout.saveAsProfile": {
@@ -7508,15 +7664,15 @@
     "sourceHash": "56c57d3bb5e2cb39"
   },
   "configuration.layout.syncingHeader": {
-    "message": "Synchronisation de la configuration...",
+    "message": "Synchronisation de la configuration…",
     "sourceHash": "794afbae6aaa7f9c"
   },
   "configuration.layout.tooltipActive": {
-    "message": "Actif : la version utilisée pour traiter les documents nouvellement téléversés.",
+    "message": "Actif : le profil utilisé pour traiter les documents nouvellement téléversés.",
     "sourceHash": "99aefb032befd49f"
   },
   "configuration.layout.tooltipCustom": {
-    "message": "Personnalisé : une version créée par un utilisateur, que vous pouvez librement modifier, enregistrer et supprimer.",
+    "message": "Personnalisé : un profil créé par un utilisateur, que vous pouvez librement modifier, enregistrer et supprimer.",
     "sourceHash": "9b7ca1e635377bcd"
   },
   "configuration.layout.tooltipManaged": {
@@ -7540,7 +7696,7 @@
     "sourceHash": "729a0f2cdafb9edc"
   },
   "configuration.layout.unsavedManaged": {
-    "message": "Vous avez des modifications non enregistrées dans cette version gérée par la pile, qui ne peut pas être enregistrée directement. Utilisez <strong>Enregistrer comme profil</strong> pour les conserver dans une copie modifiable, ou <strong>Abandonner les modifications</strong> pour les annuler.",
+    "message": "Vous avez des modifications non enregistrées dans ce profil géré par la pile, qui ne peut pas être enregistré directement. Utilisez <strong>Enregistrer comme profil</strong> pour les conserver dans une copie modifiable, ou <strong>Abandonner les modifications</strong> pour les annuler.",
     "sourceHash": "d56575392dc24f27"
   },
   "configuration.layout.upgradeWarningBody": {
@@ -7554,6 +7710,38 @@
   "configuration.layout.validationErrorsHeader": {
     "message": "Erreurs de validation",
     "sourceHash": "b81f8fe779b2555c"
+  },
+  "configuration.library.getFileFailed": {
+    "message": "Impossible d’obtenir le fichier",
+    "sourceHash": "ccec68664e3c1534"
+  },
+  "configuration.library.listFailed": {
+    "message": "Impossible de charger la liste des configurations",
+    "sourceHash": "e496149d00bb3fa5"
+  },
+  "configuration.load.failed": {
+    "message": "Impossible de charger la configuration : {error}",
+    "sourceHash": "50078dafb206bbce"
+  },
+  "configuration.load.failedNoReason": {
+    "message": "Impossible de charger la configuration",
+    "sourceHash": "6410ad4261a5cfbf"
+  },
+  "configuration.load.invalidDefault": {
+    "message": "Structure de données de la configuration par défaut non valide",
+    "sourceHash": "1be65fe492319ad1"
+  },
+  "configuration.load.invalidSchema": {
+    "message": "Structure de données du schéma non valide {type}",
+    "sourceHash": "d8a008f46a5ba99b"
+  },
+  "configuration.noProfilesInScope.body": {
+    "message": "Votre compte ne peut utiliser que les profils de configuration de son périmètre, et aucun des profils de ce déploiement n’en fait partie. Demandez à un administrateur d’en ajouter un à votre périmètre.",
+    "sourceHash": "f35c65ab13c11dad"
+  },
+  "configuration.noProfilesInScope.header": {
+    "message": "Aucun profil de configuration dans votre périmètre",
+    "sourceHash": "ce1756ce76393af4"
   },
   "configuration.profileCreate.exactScopeReason": {
     "message": "Votre périmètre de configuration désigne des profils par leur nom exact; vous ne pouvez donc pas en créer un nouveau. Demandez à un administrateur de le créer, ou de vous accorder un motif de périmètre qui le couvre.",
@@ -7600,7 +7788,7 @@
     "sourceHash": "61d30d997d13f63d"
   },
   "configuration.profiles.createFailed": {
-    "message": "Impossible de créer la version à partir de l’importation",
+    "message": "Impossible de créer le profil à partir de l’importation",
     "sourceHash": "f7a941d8b2456a53"
   },
   "configuration.profiles.createHeader": {
@@ -7712,7 +7900,7 @@
     "sourceHash": "23ad09a57af04a6b"
   },
   "configuration.profiles.loadedBody": {
-    "message": "La configuration a été chargée et peut être enregistrée comme nouvelle version.",
+    "message": "La configuration a été chargée et peut être enregistrée comme nouveau profil.",
     "sourceHash": "cd61ac72c36a9715"
   },
   "configuration.profiles.loadedHeader": {
@@ -7760,7 +7948,7 @@
     "sourceHash": "d5b898262c7c784f"
   },
   "configuration.profiles.nameInvalid": {
-    "message": "Le nom de version ne peut contenir que des lettres, des chiffres, des points, des traits d’union et des traits de soulignement",
+    "message": "Le nom du profil ne peut contenir que des lettres, des chiffres, des points, des traits d’union et des traits de soulignement",
     "sourceHash": "ee7c6a584bf2cb35"
   },
   "configuration.profiles.nameLabel": {
@@ -7772,7 +7960,7 @@
     "sourceHash": "d3663280e101b56d"
   },
   "configuration.profiles.nameTooLong": {
-    "message": "Le nom de version ne peut pas dépasser 50 caractères",
+    "message": "Le nom du profil ne peut pas dépasser 50 caractères",
     "sourceHash": "2e6ff025d2ab99c5"
   },
   "configuration.profiles.patternNotConfigured": {
@@ -7936,7 +8124,7 @@
     "sourceHash": "a7464d25a9cfce9e"
   },
   "configuration.promptPreview.divergence.forcedTool": {
-    "message": "<strong>{setting}</strong> est activé; le schéma est donc aussi transmis comme outil obligatoire. Consultez l’onglet <strong>Schéma d’outil</strong>, qui est compté dans le total de jetons. Les noms de propriétés qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis exactement tels que vous les avez rédigés dans le résultat stocké; l’onglet montre donc vos noms, et non les noms assainis{count, plural, =0 {} one { (# dans cette classe)} other { (# dans cette classe)}}.",
+    "message": "Le paramètre <strong>{setting}</strong> est activé; le schéma est donc aussi transmis comme outil obligatoire. Consultez l’onglet <strong>Schéma d’outil</strong>, qui est compté dans le total de jetons. Les noms de propriétés qui ne correspondent pas à <code>{pattern}</code> sont réécrits dans une graphie compatible pour la requête, puis rétablis exactement tels que vous les avez rédigés dans le résultat stocké; l’onglet montre donc vos noms, et non les noms assainis{count, plural, =0 {} one { (# dans cette classe)} other { (# dans cette classe)}}.",
     "sourceHash": "041c620295bcdd45"
   },
   "configuration.promptPreview.divergence.header": {
@@ -7944,15 +8132,15 @@
     "sourceHash": "e8ddf768b888c2fd"
   },
   "configuration.promptPreview.divergence.probe": {
-    "message": "<strong>{setting}</strong> est activé; une propriété supplémentaire (<code>{property}</code>) est donc ajoutée au schéma envoyé pour chaque classe, pour demander au modèle combien d’instances les pages contiennent. Lorsque le mode Avancé divise une section en fragments par plages de pages, chaque fragment est interrogé sur ses propres pages et la section indique la plus grande réponse comme minimum. Elle est retirée du résultat et n’apparaît jamais dans vos données extraites.",
+    "message": "Le paramètre <strong>{setting}</strong> est activé; une propriété supplémentaire (<code>{property}</code>) est donc ajoutée au schéma envoyé pour chaque classe, pour demander au modèle combien d’instances les pages contiennent. Lorsque le mode Avancé divise une section en fragments par plages de pages, chaque fragment est interrogé sur ses propres pages et la section indique la plus grande réponse comme minimum. Cette propriété est retirée du résultat et n’apparaît jamais dans vos données extraites.",
     "sourceHash": "a690e6e5b7f91005"
   },
   "configuration.promptPreview.divergence.restatesSchema": {
-    "message": "<strong>{setting}</strong> est activé; l’invite système intégrée de l’agent se termine donc par le bloc <code>{label}</code>, que l’onglet <strong>Invite système</strong> ci-dessous affiche sous forme d’<strong>approximation</strong>. Le système dorsal répète un schéma JSON généré à partir d’un modèle Pydantic construit d’après cette classe, et non le schéma de la classe lui-même : chaque champ y reçoit un <code>title</code>, chaque champ facultatif devient un <code>anyOf</code> avec <code>{nullType}</code>, et les descriptions au niveau des objets sont supprimées. Le bloc réel est donc nettement PLUS GRAND que celui affiché (environ 1,7 à 2,9 fois sur les préréglages de prêt fournis); considérez cette valeur comme un plancher du coût de la répétition.",
+    "message": "Le paramètre <strong>{setting}</strong> est activé; l’invite système intégrée de l’agent se termine donc par le bloc <code>{label}</code>, que l’onglet <strong>Invite système</strong> ci-dessous affiche sous forme d’<strong>approximation</strong>. Le système dorsal répète un schéma JSON généré à partir d’un modèle Pydantic construit d’après cette classe, et non le schéma de la classe lui-même : chaque champ y reçoit un <code>title</code>, chaque champ facultatif devient un <code>anyOf</code> avec <code>{nullType}</code>, et les descriptions au niveau des objets sont supprimées. Le bloc réel est donc nettement PLUS GRAND que celui affiché (environ 1,7 à 2,9 fois sur les préréglages de prêt fournis); considérez cette valeur comme un plancher du coût de la répétition.",
     "sourceHash": "17e3f4051d566d8a"
   },
   "configuration.promptPreview.divergence.wrapped": {
-    "message": "<strong>{setting}</strong> est activé pour cette classe; le schéma réellement envoyé enveloppe donc les champs ci-dessous dans un tableau <code>instances[]</code>, avec une entrée par instance trouvée dans la section.",
+    "message": "Le paramètre <strong>{setting}</strong> est activé pour cette classe; le schéma réellement envoyé enveloppe donc les champs ci-dessous dans un tableau <code>instances[]</code>, avec une entrée par instance trouvée dans la section.",
     "sourceHash": "512883ae2bc08c86"
   },
   "configuration.promptPreview.extractionDowngraded": {
@@ -8014,6 +8202,22 @@
   "configuration.promptPreview.rawSystemNotSent": {
     "message": "Non envoyé en mode d’extraction Avancé : l’agent utilise sa propre invite système intégrée.",
     "sourceHash": "dfa33d6ef030ad4b"
+  },
+  "configuration.promptPreview.setting.forcedTool": {
+    "message": "Application du schéma : outil forcé",
+    "sourceHash": "8da28397a48b8948"
+  },
+  "configuration.promptPreview.setting.multiInstance": {
+    "message": "Sections multi-instance",
+    "sourceHash": "ae46dba050f6c244"
+  },
+  "configuration.promptPreview.setting.multiInstanceDetection": {
+    "message": "Détection des sections multi-instance",
+    "sourceHash": "ee3e88134eafed17"
+  },
+  "configuration.promptPreview.setting.restateSchema": {
+    "message": "Répéter le schéma du document dans l’invite système de l’agent",
+    "sourceHash": "94e46c427d066e67"
   },
   "configuration.promptPreview.stat.covers": {
     "message": "Comprend l’invite système et l’invite de tâche. Exclut le texte et les images des pages du document, les exemples d’apprentissage et la réponse du modèle.",
@@ -8383,6 +8587,46 @@
     "message": "Épinglée par une exécution de test — exemptée de la limite de versions, mais sa configuration enregistrée expire quand même après DataRetentionInDays.",
     "sourceHash": "9f867c32a013ad2b"
   },
+  "configuration.revisions.deleteFailed": {
+    "message": "Impossible de supprimer r{revision}",
+    "sourceHash": "efb0529ff705549c"
+  },
+  "configuration.revisions.loadFailed": {
+    "message": "Impossible de charger r{revision}",
+    "sourceHash": "9c2c71560fe51a75"
+  },
+  "configuration.revisions.loadHistoryFailed": {
+    "message": "Impossible de charger l’historique des versions",
+    "sourceHash": "32ed7ab671493f96"
+  },
+  "configuration.revisions.restoreFailed": {
+    "message": "Impossible de restaurer r{revision}",
+    "sourceHash": "0215628beec84e8c"
+  },
+  "configuration.revisions.updateFailed": {
+    "message": "Échec de la mise à jour de r{revision}",
+    "sourceHash": "bbf5d4af83ad6b5b"
+  },
+  "configuration.save.action": {
+    "message": "enregistrer la configuration",
+    "sourceHash": "b8766308b94fe64e"
+  },
+  "configuration.save.failed": {
+    "message": "Échec de la mise à jour de la configuration du profil {versionName} : {error}",
+    "sourceHash": "f2de1aab56498baa"
+  },
+  "configuration.save.failedNoReason": {
+    "message": "Échec de la mise à jour de la configuration",
+    "sourceHash": "195827c46b0d0611"
+  },
+  "configuration.save.savedWithWarnings": {
+    "message": "Configuration enregistrée. Remarque : {warnings}",
+    "sourceHash": "5c27effa210b9964"
+  },
+  "configuration.save.unknownGraphqlError": {
+    "message": "Erreur GraphQL inconnue",
+    "sourceHash": "be7713cf3c57f2b5"
+  },
   "configuration.toolsPanel.classificationBody": {
     "message": "Les paramètres de classification sont regroupés selon l’appel de modèle qui les utilise. <strong>Stratégie</strong> choisit <strong>Séparer et classifier ensemble (un seul appel)</strong> (un seul appel trouve les limites des sections et les classes) ou <strong>Séparer d’abord, puis classifier chaque section</strong> (un appel de séparation trouve les limites, puis la classification des sections classifie chaque section), et seuls les appels que fait cette stratégie sont affichés. Ces deux libellés sont enregistrés sous <code>strategy: combined</code> et <code>strategy: split_then_classify</code>, ce que montrent les vues JSON et YAML et ce qu’un fichier téléversé doit utiliser. Un profil enregistré avant la version 0.6.13 est converti à sa lecture; son modèle et ses paramètres sont copiés dans chaque appel, de sorte que chacun peut ensuite être modifié séparément.",
     "sourceHash": "f89e1a3337bbd5bd"
@@ -8444,7 +8688,7 @@
     "sourceHash": "66737ea16ecd5466"
   },
   "configuration.toolsPanel.savingAndActions": {
-    "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans une version modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
+    "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans un profil modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
     "sourceHash": "02ec09b99d60c5b7"
   },
   "configuration.toolsPanel.versionsBody": {
@@ -8452,8 +8696,20 @@
     "sourceHash": "cde4fe287713c170"
   },
   "configuration.toolsPanel.versionsHeading": {
-    "message": "Versions",
+    "message": "Profils",
     "sourceHash": "f89ea27036ac1d31"
+  },
+  "configuration.unrecordedChanges.bodyPublished": {
+    "message": "La configuration de <strong>{profileName}</strong> a été modifiée sans qu’une version soit enregistrée; les documents traités avec ce profil utilisent donc toujours <strong>sa version publiée</strong>. Apportez une modification quelconque et enregistrez le profil pour enregistrer une version qui correspond à ce qui est affiché ici; l’enregistrer sans modification ne suffit pas.",
+    "sourceHash": "46c6e5ae6845c1c2"
+  },
+  "configuration.unrecordedChanges.bodyRevision": {
+    "message": "La configuration de <strong>{profileName}</strong> a été modifiée sans qu’une version soit enregistrée; les documents traités avec ce profil utilisent donc toujours <strong>{revision}</strong>. Apportez une modification quelconque et enregistrez le profil pour enregistrer une version qui correspond à ce qui est affiché ici; l’enregistrer sans modification ne suffit pas.",
+    "sourceHash": "d76ea3bd5dbd2e2d"
+  },
+  "configuration.unrecordedChanges.header": {
+    "message": "Les nouveaux documents n’utilisent pas cette configuration",
+    "sourceHash": "d61ab3c8c343ed58"
   },
   "configuration.validation.atLeast": {
     "message": "Le champ « {field} » doit être d’au moins {minimum}",
@@ -8582,6 +8838,42 @@
   "configuration.validation.yamlConversionError": {
     "message": "# Erreur lors de la conversion en YAML",
     "sourceHash": "e54300dd566fe097"
+  },
+  "configuration.versions.deleteFailed": {
+    "message": "Échec de la suppression du profil de configuration",
+    "sourceHash": "e56e7eed24c2d494"
+  },
+  "configuration.versions.fetchFailed": {
+    "message": "Échec de la récupération des profils de configuration",
+    "sourceHash": "aa1e8c870f760ddb"
+  },
+  "configuration.versions.fetchOneFailed": {
+    "message": "Échec de la récupération du profil de configuration",
+    "sourceHash": "0c8178e39579c2d3"
+  },
+  "configuration.versions.nameActive": {
+    "message": "Impossible de créer le profil de configuration « {name} » : ce nom est déjà utilisé par le profil actif. Veuillez d’abord changer le profil actif ou utiliser un autre nom.",
+    "sourceHash": "4e9f23e9a5b21de3"
+  },
+  "configuration.versions.nameExists": {
+    "message": "Un profil de configuration nommé « {name} » existe déjà. Veuillez choisir un autre nom.",
+    "sourceHash": "c66abbafaad1160c"
+  },
+  "configuration.versions.nameReserved": {
+    "message": "Impossible de créer le profil de configuration « default » : ce nom est réservé. Veuillez utiliser un autre nom.",
+    "sourceHash": "24f3c63f49cd8462"
+  },
+  "configuration.versions.noDeleteResponse": {
+    "message": "Aucune réponse reçue de l’opération de suppression",
+    "sourceHash": "116cdf9d48545856"
+  },
+  "configuration.versions.noFetchResponse": {
+    "message": "Aucune réponse reçue de l’opération de récupération des profils de configuration",
+    "sourceHash": "eb23aa63158cecfa"
+  },
+  "configuration.versions.setActiveFailed": {
+    "message": "Échec de l’activation du profil de configuration",
+    "sourceHash": "219953126f5d7741"
   },
   "configuration.versionsTable.activate": {
     "message": "Activer",
@@ -8779,9 +9071,1077 @@
     "message": "Sélectionnez cette option pour renvoyer à la ligne le texte long des cellules du tableau",
     "sourceHash": "33ba7751d0297a41"
   },
+  "discovery.job.backToDiscovery": {
+    "message": "Retour à la découverte",
+    "sourceHash": "ac23f13d1a38322b"
+  },
+  "discovery.job.breadcrumbDiscovery": {
+    "message": "Découverte",
+    "sourceHash": "80fc402133201fbe"
+  },
+  "discovery.job.breadcrumbJobDetails": {
+    "message": "Détails du travail",
+    "sourceHash": "6cfe85387b7f4760"
+  },
+  "discovery.job.breadcrumbMultiDoc": {
+    "message": "Travail multidocument",
+    "sourceHash": "08c50e4a27964556"
+  },
+  "discovery.job.breadcrumbPolicy": {
+    "message": "Travail de découverte de politiques",
+    "sourceHash": "20fd923fedac6c48"
+  },
+  "discovery.job.breadcrumbSingleDoc": {
+    "message": "Travail à document unique",
+    "sourceHash": "ef75f6fb2330d93e"
+  },
+  "discovery.job.clusterDescription": {
+    "message": "Groupe {clusterId} — {count, plural, one {# document} other {# documents}}",
+    "sourceHash": "5f564cbb5f3fbfa2"
+  },
+  "discovery.job.clusterName": {
+    "message": "Groupe {clusterId}",
+    "sourceHash": "b8341ddd614fa8df"
+  },
+  "discovery.job.currentStatus": {
+    "message": "Statut actuel",
+    "sourceHash": "888d6c70f95bf921"
+  },
+  "discovery.job.discoveredClass": {
+    "message": "Classe découverte",
+    "sourceHash": "235405a411347d4f"
+  },
+  "discovery.job.discoveredClasses": {
+    "message": "Classes découvertes",
+    "sourceHash": "013201c9dda15892"
+  },
+  "discovery.job.durationMinutes": {
+    "message": "{minutes} min {seconds} s",
+    "sourceHash": "c4521614d0a2513f"
+  },
+  "discovery.job.durationSeconds": {
+    "message": "{seconds} s",
+    "sourceHash": "5307d20dc7c46cc7"
+  },
+  "discovery.job.errorHeader": {
+    "message": "Erreur",
+    "sourceHash": "54a0e8c17ebb21a1"
+  },
+  "discovery.job.hintAlreadyEnabled": {
+    "message": "Plusieurs enregistrements par section est déjà activé pour cette classe",
+    "sourceHash": "b63197b8186333b6"
+  },
+  "discovery.job.hintApplied": {
+    "message": "Activé pour la classe « {className} » dans le profil « {version} ». Les références d’évaluation existantes de cette classe doivent être migrées (scripts/migrate_multi_instance_baselines.py).",
+    "sourceHash": "4325409312b59680"
+  },
+  "discovery.job.hintBody": {
+    "message": "Si les sections de cette classe peuvent contenir plusieurs enregistrements, activez <strong>Enregistrements par section → Plusieurs</strong> pour la classe. Si chaque enregistrement doit plutôt former sa propre section, configurez le fractionnement en sections dans la classification. La découverte ne fait que le suggérer; elle n’a pas modifié la classe.",
+    "sourceHash": "05337a41b1027432"
+  },
+  "discovery.job.hintClassNotFound": {
+    "message": "La classe « {className} » est introuvable dans le profil « {version} »",
+    "sourceHash": "1078f5fe58b9e309"
+  },
+  "discovery.job.hintEnable": {
+    "message": "Activer plusieurs enregistrements par section",
+    "sourceHash": "6f435a5ebb364b07"
+  },
+  "discovery.job.hintHeader": {
+    "message": "{count, plural, one {Cet échantillon semble contenir # enregistrement « {className} »} other {Cet échantillon semble contenir # enregistrements « {className} »}}",
+    "sourceHash": "2f644ef5c92eb656"
+  },
+  "discovery.job.hintLoadVersionFailed": {
+    "message": "Impossible de charger le profil de configuration",
+    "sourceHash": "e5d7346458c76494"
+  },
+  "discovery.job.hintOpenInConfiguration": {
+    "message": "Ouvrez la classe dans Configuration pour modifier le paramètre.",
+    "sourceHash": "219286604ee31b65"
+  },
+  "discovery.job.hintUpdateFailed": {
+    "message": "Échec de la mise à jour",
+    "sourceHash": "e58282fd73fb8580"
+  },
+  "discovery.job.jobNotFound": {
+    "message": "Travail introuvable",
+    "sourceHash": "56930ecf54ac04b3"
+  },
+  "discovery.job.jobNotFoundNamed": {
+    "message": "Travail {jobId} introuvable",
+    "sourceHash": "808b226ca317fb9d"
+  },
+  "discovery.job.labelClustersFound": {
+    "message": "Groupes trouvés",
+    "sourceHash": "97b1ffd061dfa373"
+  },
+  "discovery.job.labelConfigProfile": {
+    "message": "Profil de configuration",
+    "sourceHash": "859267e4ed792732"
+  },
+  "discovery.job.labelCreated": {
+    "message": "Créé",
+    "sourceHash": "d70b9e24bca26b40"
+  },
+  "discovery.job.labelDocument": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "discovery.job.labelDuration": {
+    "message": "Durée",
+    "sourceHash": "4fc52a3c4c558b51"
+  },
+  "discovery.job.labelJobId": {
+    "message": "Identifiant du travail",
+    "sourceHash": "2a5f7c3247c05462"
+  },
+  "discovery.job.labelSource": {
+    "message": "Source",
+    "sourceHash": "0e570ca6fabe24f9"
+  },
+  "discovery.job.labelStatus": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "discovery.job.loadFailed": {
+    "message": "Échec du chargement du travail : {message}",
+    "sourceHash": "bdc80d6d21c5e15b"
+  },
+  "discovery.job.loading": {
+    "message": "Chargement des détails du travail…",
+    "sourceHash": "3b63df621df8677f"
+  },
+  "discovery.job.optimizationCompleted": {
+    "message": "Optimisation du plan terminée",
+    "sourceHash": "788d2aa28605b6ff"
+  },
+  "discovery.job.optimizationFailed": {
+    "message": "Échec de l’optimisation",
+    "sourceHash": "f85bf022ca5e76d4"
+  },
+  "discovery.job.optimizationResult": {
+    "message": "Résultat de l’optimisation",
+    "sourceHash": "9d4282adf12d262e"
+  },
+  "discovery.job.pageRangeBadge": {
+    "message": "p. {range}",
+    "sourceHash": "e6619d024e4234f4"
+  },
+  "discovery.job.pipelineProgress": {
+    "message": "Progression du pipeline",
+    "sourceHash": "1f684d36ca422739"
+  },
+  "discovery.job.qualityReview": {
+    "message": "Rapport de contrôle de la qualité",
+    "sourceHash": "cc5a4d3687277c1f"
+  },
+  "discovery.job.refresh": {
+    "message": "Actualiser",
+    "sourceHash": "0e91610117029a62"
+  },
+  "discovery.job.revisionDescription": {
+    "message": "Suggestion de la découverte : plusieurs enregistrements par section pour « {className} »",
+    "sourceHash": "6214634f9b0b753c"
+  },
+  "discovery.job.sourceDocuments": {
+    "message": "{count, plural, one {# document} other {# documents}}",
+    "sourceHash": "7c870eab9eb7312f"
+  },
+  "discovery.job.sourceDocumentsUnknown": {
+    "message": "— documents",
+    "sourceHash": "4a6d95babe641629"
+  },
+  "discovery.job.statusCompleted": {
+    "message": "Terminé",
+    "sourceHash": "22a970d2e5b1cc23"
+  },
+  "discovery.job.statusFailed": {
+    "message": "Échec",
+    "sourceHash": "031a8f0f659df890"
+  },
+  "discovery.job.statusInProgress": {
+    "message": "En cours",
+    "sourceHash": "b4cc4b07c300103a"
+  },
+  "discovery.job.statusOptimized": {
+    "message": "Optimisé",
+    "sourceHash": "a0348c11ea886849"
+  },
+  "discovery.job.statusPending": {
+    "message": "En attente",
+    "sourceHash": "331551b0de4157c9"
+  },
+  "discovery.job.statusQueued": {
+    "message": "En file d’attente",
+    "sourceHash": "661ff40a07e037bb"
+  },
+  "discovery.job.title": {
+    "message": "Détails du travail de découverte",
+    "sourceHash": "973993aee233dddd"
+  },
+  "discovery.job.viewInConfiguration": {
+    "message": "Afficher dans Configuration →",
+    "sourceHash": "28e6eeb45137c427"
+  },
+  "discovery.job.viewJsonSchema": {
+    "message": "Afficher le schéma JSON",
+    "sourceHash": "fc2dd325f2ed11d8"
+  },
+  "discovery.jobToolsPanel.detailApply": {
+    "message": "Appliquer les résultats de la découverte à votre configuration IDP",
+    "sourceHash": "d451bfaaa056e21b"
+  },
+  "discovery.jobToolsPanel.detailFields": {
+    "message": "Examiner les champs, les mises en page et les motifs structurels découverts",
+    "sourceHash": "b0413760c7c24df8"
+  },
+  "discovery.jobToolsPanel.detailSuggestions": {
+    "message": "Passer en revue les suggestions de configuration de classification et d’extraction générées",
+    "sourceHash": "d308c3f7ddfcf04e"
+  },
+  "discovery.jobToolsPanel.detailTypes": {
+    "message": "Afficher les types de document détectés et leurs caractéristiques",
+    "sourceHash": "8acf0140714d9139"
+  },
+  "discovery.jobToolsPanel.detailsHeading": {
+    "message": "Détails",
+    "sourceHash": "45989de49fb7f66d"
+  },
+  "discovery.jobToolsPanel.header": {
+    "message": "Détails du travail de découverte",
+    "sourceHash": "973993aee233dddd"
+  },
+  "discovery.jobToolsPanel.intro": {
+    "message": "Affichez les résultats détaillés d’une exécution de travail de découverte.",
+    "sourceHash": "19abc778241b430b"
+  },
+  "discovery.jobToolsPanel.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "discovery.jobToolsPanel.linkDiscovery": {
+    "message": "Découverte",
+    "sourceHash": "80fc402133201fbe"
+  },
+  "discovery.multiDoc.bucketDescription": {
+    "message": "Sélectionnez le compartiment qui contient vos documents",
+    "sourceHash": "8a742dded7507e49"
+  },
+  "discovery.multiDoc.bucketDiscovery": {
+    "message": "Compartiment de découverte",
+    "sourceHash": "ed94614a33ce20b6"
+  },
+  "discovery.multiDoc.bucketInput": {
+    "message": "Compartiment d’entrée",
+    "sourceHash": "2a75ee10c3090768"
+  },
+  "discovery.multiDoc.bucketLabel": {
+    "message": "Compartiment source",
+    "sourceHash": "934020dec34d6913"
+  },
+  "discovery.multiDoc.bucketPlaceholder": {
+    "message": "Sélectionnez un compartiment",
+    "sourceHash": "fc3a37abd47980c3"
+  },
+  "discovery.multiDoc.bucketTestSet": {
+    "message": "Compartiment des jeux de tests",
+    "sourceHash": "8b67962b4e229914"
+  },
+  "discovery.multiDoc.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "discovery.multiDoc.clustersFailed": {
+    "message": "{count, plural, one {# groupe en échec} other {# groupes en échec}}",
+    "sourceHash": "5e177f3309b79d0c"
+  },
+  "discovery.multiDoc.columnClusters": {
+    "message": "Groupes",
+    "sourceHash": "92d5e4c5cd37431e"
+  },
+  "discovery.multiDoc.columnConfigProfile": {
+    "message": "Profil de configuration",
+    "sourceHash": "859267e4ed792732"
+  },
+  "discovery.multiDoc.columnCreated": {
+    "message": "Créé",
+    "sourceHash": "d70b9e24bca26b40"
+  },
+  "discovery.multiDoc.columnCurrentStep": {
+    "message": "Étape en cours",
+    "sourceHash": "c316be195e583170"
+  },
+  "discovery.multiDoc.columnDocuments": {
+    "message": "Documents",
+    "sourceHash": "b4e929d8bcfe0418"
+  },
+  "discovery.multiDoc.columnDuration": {
+    "message": "Durée",
+    "sourceHash": "4fc52a3c4c558b51"
+  },
+  "discovery.multiDoc.columnJobId": {
+    "message": "Identifiant du travail",
+    "sourceHash": "2a5f7c3247c05462"
+  },
+  "discovery.multiDoc.columnResult": {
+    "message": "Résultat",
+    "sourceHash": "6e7d50e84f4731ef"
+  },
+  "discovery.multiDoc.columnSource": {
+    "message": "Source",
+    "sourceHash": "0e570ca6fabe24f9"
+  },
+  "discovery.multiDoc.columnStatus": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "discovery.multiDoc.confirm": {
+    "message": "Confirmer",
+    "sourceHash": "eebdd24a77d9ad32"
+  },
+  "discovery.multiDoc.createProfile": {
+    "message": "Créer un profil",
+    "sourceHash": "61d30d997d13f63d"
+  },
+  "discovery.multiDoc.createProfileInfo": {
+    "message": "Crée un nouveau profil de configuration qui hérite des paramètres et des classes de document du profil source sélectionné. Le schéma découvert sera ensuite enregistré dans ce nouveau profil.",
+    "sourceHash": "9ae161c6fc9ee763"
+  },
+  "discovery.multiDoc.defaultProfileReadOnly": {
+    "message": "Le profil de configuration <strong>default</strong> est en lecture seule et ne peut pas être écrasé par la découverte. Cliquez sur <strong>Créer un profil</strong> pour enregistrer le schéma découvert dans un nouveau profil de configuration (il sera initialisé à partir de <strong>default</strong>).",
+    "sourceHash": "de83617b84166c0c"
+  },
+  "discovery.multiDoc.defaultReadOnly": {
+    "message": "Le profil de configuration « default » est en lecture seule. Créez un nouveau profil pour enregistrer le schéma découvert.",
+    "sourceHash": "12e1cae14e45e894"
+  },
+  "discovery.multiDoc.deleteFailed": {
+    "message": "Échec de la suppression des travaux : {message}",
+    "sourceHash": "cfd812f971f0c118"
+  },
+  "discovery.multiDoc.deleteJobs": {
+    "message": "Supprimer les travaux de découverte sélectionnés",
+    "sourceHash": "bbc4c273b18dc422"
+  },
+  "discovery.multiDoc.discoveryCompleted": {
+    "message": "Découverte terminée",
+    "sourceHash": "a5f20448f3bceb8e"
+  },
+  "discovery.multiDoc.documentSourceLabel": {
+    "message": "Source du document",
+    "sourceHash": "52becf62b454e588"
+  },
+  "discovery.multiDoc.durationMinutes": {
+    "message": "{minutes} min {seconds} s",
+    "sourceHash": "c4521614d0a2513f"
+  },
+  "discovery.multiDoc.durationSeconds": {
+    "message": "{seconds} s",
+    "sourceHash": "5307d20dc7c46cc7"
+  },
+  "discovery.multiDoc.emptyFiltered": {
+    "message": "Aucun travail ne correspond au filtre actuel.",
+    "sourceHash": "ee617db42a94d8dc"
+  },
+  "discovery.multiDoc.emptyNoJobs": {
+    "message": "Lancez une découverte ci-dessus pour trouver automatiquement les classes de document de votre collection.",
+    "sourceHash": "bf998f6cda99978e"
+  },
+  "discovery.multiDoc.emptyTitle": {
+    "message": "Aucun travail de découverte multidocument trouvé",
+    "sourceHash": "d41cd4aaa2e1613e"
+  },
+  "discovery.multiDoc.filterPlaceholder": {
+    "message": "Trouver des travaux de découverte",
+    "sourceHash": "a986d41e5b27d822"
+  },
+  "discovery.multiDoc.importantNotice": {
+    "message": "Utilisez la fonctionnalité de découverte dans des environnements hors production pour découvrir des modèles de classe à partir de documents et d’images. La découverte crée un point de départ, et non une configuration finale de modèle de classe. Veillez à inspecter, à tester et à peaufiner la configuration de classe personnalisée générée avant de l’exporter en production.",
+    "sourceHash": "d20b773927f75436"
+  },
+  "discovery.multiDoc.importantNoticeHeader": {
+    "message": "Avis important",
+    "sourceHash": "03d3ba93c632c26d"
+  },
+  "discovery.multiDoc.intro": {
+    "message": "Téléversez une collection de documents à classe unique (PDF, PNG, JPG, TIFF) — chaque document ne doit contenir qu’un seul type de document (pas de paquets multisections). Le système utilisera l’IA pour identifier automatiquement les types de document en regroupant les documents similaires, puis générera un schéma JSON pour chaque classe découverte. Vous pouvez fournir les documents au moyen d’un chemin S3 ou téléverser un fichier zip.<strong> Au moins 2 documents par classe attendue sont requis</strong> — les groupes de moins de 2 documents sont filtrés comme du bruit.",
+    "sourceHash": "53601c75e844e9f8"
+  },
+  "discovery.multiDoc.jobProperties": {
+    "message": "Propriétés du travail",
+    "sourceHash": "b749163103ff90ea"
+  },
+  "discovery.multiDoc.jobsHeader": {
+    "message": "Travaux de découverte multidocument",
+    "sourceHash": "d247f3f7958b981e"
+  },
+  "discovery.multiDoc.loadJobsFailed": {
+    "message": "Échec du chargement des travaux de découverte",
+    "sourceHash": "4e679fa3db10ff60"
+  },
+  "discovery.multiDoc.loadingJobs": {
+    "message": "Chargement des travaux de découverte…",
+    "sourceHash": "dea000cc079966ec"
+  },
+  "discovery.multiDoc.moreClasses": {
+    "message": "+{count} de plus",
+    "sourceHash": "ecccea94c62457a7"
+  },
   "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
     "message": "Dans le compartiment de découverte, seuls vos propres téléversements peuvent être lus : utilisez un dossier sous {folder}.",
     "sourceHash": "fecd061b37210fe5"
+  },
+  "discovery.multiDoc.pageSizeOption": {
+    "message": "{count, plural, one {# travail} other {# travaux}}",
+    "sourceHash": "c2d195e95c90ab9a"
+  },
+  "discovery.multiDoc.pageSizeTitle": {
+    "message": "Taille de page",
+    "sourceHash": "bd69e66e00ef1b4c"
+  },
+  "discovery.multiDoc.preferencesTitle": {
+    "message": "Préférences",
+    "sourceHash": "66962f72a0888373"
+  },
+  "discovery.multiDoc.prefixDescription": {
+    "message": "Préfixe du dossier contenant les documents",
+    "sourceHash": "ec802b5891a0c9b0"
+  },
+  "discovery.multiDoc.prefixLabel": {
+    "message": "Préfixe S3",
+    "sourceHash": "db24cf057322c9d6"
+  },
+  "discovery.multiDoc.profileDescriptionAdmin": {
+    "message": "Les classes découvertes seront enregistrées dans ce profil de configuration; vous pouvez aussi en créer un nouveau",
+    "sourceHash": "215b42d3ab0ef07a"
+  },
+  "discovery.multiDoc.profileLabel": {
+    "message": "Profil de configuration",
+    "sourceHash": "cb61b6f147af8c47"
+  },
+  "discovery.multiDoc.profilePlaceholder": {
+    "message": "Sélectionnez un profil de configuration",
+    "sourceHash": "3e2463df5d2d594f"
+  },
+  "discovery.multiDoc.profilesLoading": {
+    "message": "Chargement des profils…",
+    "sourceHash": "12a7541833720199"
+  },
+  "discovery.multiDoc.refreshJobs": {
+    "message": "Actualiser les travaux de découverte",
+    "sourceHash": "05925eecec82a52c"
+  },
+  "discovery.multiDoc.replaceWarning": {
+    "message": "Le mode de remplacement supprime toutes les classes de document existantes du profil <strong>{profile}</strong> <strong>immédiatement, avant l’exécution de la découverte</strong>, puis enregistre le schéma nouvellement découvert. Si la découverte échoue, le profil se retrouve sans aucune classe. Cette action est irréversible — envisagez plutôt de créer un nouveau profil.",
+    "sourceHash": "0fd054e5866ab43f"
+  },
+  "discovery.multiDoc.saveModeAdd": {
+    "message": "Ajouter au schéma existant",
+    "sourceHash": "8438cf0dab32961b"
+  },
+  "discovery.multiDoc.saveModeAddDescription": {
+    "message": "Conserver les classes de document existantes et ajouter ou mettre à jour les classes découvertes (les classes portant le même nom sont écrasées).",
+    "sourceHash": "f5b881d5e38d2108"
+  },
+  "discovery.multiDoc.saveModeDescription": {
+    "message": "Choisissez si les classes découvertes sont ajoutées au schéma existant du profil ou le remplacent",
+    "sourceHash": "0d221c63735bc621"
+  },
+  "discovery.multiDoc.saveModeLabel": {
+    "message": "Mode d’enregistrement",
+    "sourceHash": "9d12b20230b92ad7"
+  },
+  "discovery.multiDoc.saveModeReplace": {
+    "message": "Remplacer le schéma existant",
+    "sourceHash": "be6e4b77dc5fad1f"
+  },
+  "discovery.multiDoc.saveModeReplaceDescription": {
+    "message": "Supprimer toutes les classes de document existantes du profil sélectionné, puis enregistrer uniquement les classes nouvellement découvertes.",
+    "sourceHash": "a90bb0cba629b3f6"
+  },
+  "discovery.multiDoc.selectBucketAndPrefix": {
+    "message": "Veuillez sélectionner un compartiment et indiquer un préfixe",
+    "sourceHash": "e0783cd5159c882b"
+  },
+  "discovery.multiDoc.selectProfile": {
+    "message": "Veuillez sélectionner un profil de configuration",
+    "sourceHash": "7f81818c90e31cf8"
+  },
+  "discovery.multiDoc.showErrorDetails": {
+    "message": "Afficher les détails de l’erreur",
+    "sourceHash": "0f426198083a75e2"
+  },
+  "discovery.multiDoc.sourceDocuments": {
+    "message": "{count, plural, one {# document} other {# documents}}",
+    "sourceHash": "7c870eab9eb7312f"
+  },
+  "discovery.multiDoc.sourceFallback": {
+    "message": "Découverte multidocument",
+    "sourceHash": "8ac238fceb7a3c59"
+  },
+  "discovery.multiDoc.sourceS3Path": {
+    "message": "Chemin S3",
+    "sourceHash": "181ca0d0a461ff55"
+  },
+  "discovery.multiDoc.sourceS3PathDescription": {
+    "message": "Indiquer des documents déjà présents dans S3",
+    "sourceHash": "734c1ee51189998b"
+  },
+  "discovery.multiDoc.sourceZip": {
+    "message": "Téléversement d’un fichier zip",
+    "sourceHash": "2ba9d72e9e638efb"
+  },
+  "discovery.multiDoc.sourceZipDescription": {
+    "message": "Téléverser un fichier zip de documents",
+    "sourceHash": "da54d53726fcdc98"
+  },
+  "discovery.multiDoc.startDescription": {
+    "message": "Découvrez automatiquement des classes de document à partir d’une collection de documents. Le pipeline calculera les plongements de vos documents, les répartira en groupes et les analysera pour générer des schémas JSON pour chaque type de document.",
+    "sourceHash": "a11e5781c5428c02"
+  },
+  "discovery.multiDoc.startDiscovery": {
+    "message": "🔍 Lancer la découverte",
+    "sourceHash": "ca8d76a63ded8b8e"
+  },
+  "discovery.multiDoc.startFailed": {
+    "message": "Échec du lancement de la découverte",
+    "sourceHash": "b5d01be3fc1fba63"
+  },
+  "discovery.multiDoc.startHeader": {
+    "message": "Lancer une découverte multidocument",
+    "sourceHash": "f15aa3a705a806cc"
+  },
+  "discovery.multiDoc.starting": {
+    "message": "Lancement…",
+    "sourceHash": "82b93630a921dddf"
+  },
+  "discovery.multiDoc.statusAnalyzing": {
+    "message": "ANALYSE",
+    "sourceHash": "fbf7798487f8a33d"
+  },
+  "discovery.multiDoc.statusClustering": {
+    "message": "REGROUPEMENT",
+    "sourceHash": "43e54c19407c6084"
+  },
+  "discovery.multiDoc.statusCompleted": {
+    "message": "Terminé",
+    "sourceHash": "22a970d2e5b1cc23"
+  },
+  "discovery.multiDoc.statusEmbedding": {
+    "message": "PLONGEMENT",
+    "sourceHash": "eb5804a09f802ee3"
+  },
+  "discovery.multiDoc.statusFailed": {
+    "message": "Échec",
+    "sourceHash": "031a8f0f659df890"
+  },
+  "discovery.multiDoc.statusPreparing": {
+    "message": "PRÉPARATION",
+    "sourceHash": "5c3dd9438e5aedb4"
+  },
+  "discovery.multiDoc.statusQueued": {
+    "message": "En file d’attente",
+    "sourceHash": "661ff40a07e037bb"
+  },
+  "discovery.multiDoc.unknownError": {
+    "message": "Erreur inconnue",
+    "sourceHash": "27c2ccd962c2b8dc"
+  },
+  "discovery.multiDoc.uploading": {
+    "message": "Téléversement…",
+    "sourceHash": "72cb29c90ccd8361"
+  },
+  "discovery.multiDoc.visibleColumnsTitle": {
+    "message": "Colonnes visibles",
+    "sourceHash": "1da58ee7c6822f0c"
+  },
+  "discovery.multiDoc.waitingInQueue": {
+    "message": "En file d’attente…",
+    "sourceHash": "670ce55de685a3fe"
+  },
+  "discovery.multiDoc.zipBadge": {
+    "message": "{name} ({size} Mo)",
+    "sourceHash": "ed0624a269c1c4ea"
+  },
+  "discovery.multiDoc.zipDescription": {
+    "message": "Téléversez un fichier .zip contenant des fichiers PDF, PNG, JPG, TIFF ou WebP (500 documents au maximum)",
+    "sourceHash": "abde589f9e291e28"
+  },
+  "discovery.multiDoc.zipLabel": {
+    "message": "Fichier zip de documents",
+    "sourceHash": "987e2237bd9af9f2"
+  },
+  "discovery.page.multipleDocumentsTab": {
+    "message": "Plusieurs documents",
+    "sourceHash": "db4cedaf633ad125"
+  },
+  "discovery.page.policyDiscoveryTab": {
+    "message": "Découverte de politiques",
+    "sourceHash": "091c3376bec48bfb"
+  },
+  "discovery.page.singleDocumentTab": {
+    "message": "Document unique",
+    "sourceHash": "b660e5b67d00b3e8"
+  },
+  "discovery.panel.advancedOptions": {
+    "message": "Options avancées",
+    "sourceHash": "9443ff69463ef46b"
+  },
+  "discovery.panel.autoDetectFailed": {
+    "message": "Échec de la détection automatique : {message}",
+    "sourceHash": "105e00f2f2981ffa"
+  },
+  "discovery.panel.bucketMissing": {
+    "message": "Compartiment de découverte non configuré",
+    "sourceHash": "509c84f15a7b7f55"
+  },
+  "discovery.panel.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "discovery.panel.columnConfigProfile": {
+    "message": "Profil de configuration",
+    "sourceHash": "859267e4ed792732"
+  },
+  "discovery.panel.columnCreated": {
+    "message": "Créé",
+    "sourceHash": "d70b9e24bca26b40"
+  },
+  "discovery.panel.columnDocument": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "discovery.panel.columnDuration": {
+    "message": "Durée",
+    "sourceHash": "4fc52a3c4c558b51"
+  },
+  "discovery.panel.columnJobId": {
+    "message": "Identifiant du travail",
+    "sourceHash": "2a5f7c3247c05462"
+  },
+  "discovery.panel.columnResult": {
+    "message": "Résultat",
+    "sourceHash": "6e7d50e84f4731ef"
+  },
+  "discovery.panel.columnStatus": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "discovery.panel.confirm": {
+    "message": "Confirmer",
+    "sourceHash": "eebdd24a77d9ad32"
+  },
+  "discovery.panel.createProfile": {
+    "message": "Créer un profil",
+    "sourceHash": "61d30d997d13f63d"
+  },
+  "discovery.panel.createProfileInfo": {
+    "message": "Crée un nouveau profil de configuration qui hérite des paramètres et des classes de document du profil source sélectionné. Le schéma découvert sera ensuite enregistré dans ce nouveau profil.",
+    "sourceHash": "9ae161c6fc9ee763"
+  },
+  "discovery.panel.creatingJob": {
+    "message": "Création du travail de découverte…",
+    "sourceHash": "9492358c633b6fef"
+  },
+  "discovery.panel.creatingJobs": {
+    "message": "{count, plural, one {Création de # travail de découverte…} other {Création de # travaux de découverte…}}",
+    "sourceHash": "b5d950fcddd83d3a"
+  },
+  "discovery.panel.defaultProfileReadOnly": {
+    "message": "Le profil de configuration <strong>default</strong> est en lecture seule et ne peut pas être écrasé par la découverte. Cliquez sur <strong>Créer un profil</strong> pour enregistrer le schéma découvert dans un nouveau profil de configuration (il sera initialisé à partir de <strong>default</strong>).",
+    "sourceHash": "de83617b84166c0c"
+  },
+  "discovery.panel.defaultReadOnly": {
+    "message": "Le profil de configuration « default » est en lecture seule. Créez un nouveau profil pour enregistrer le schéma découvert.",
+    "sourceHash": "12e1cae14e45e894"
+  },
+  "discovery.panel.deleteFailed": {
+    "message": "Échec de la suppression des travaux : {message}",
+    "sourceHash": "cfd812f971f0c118"
+  },
+  "discovery.panel.deleteJobs": {
+    "message": "Supprimer les travaux de découverte sélectionnés",
+    "sourceHash": "bbc4c273b18dc422"
+  },
+  "discovery.panel.discoveryCompleted": {
+    "message": "Découverte terminée",
+    "sourceHash": "a5f20448f3bceb8e"
+  },
+  "discovery.panel.discoveryModeLabel": {
+    "message": "Mode de découverte",
+    "sourceHash": "19fcca78f4225949"
+  },
+  "discovery.panel.documentFileDescription": {
+    "message": "Sélectionnez le document à analyser",
+    "sourceHash": "e507ad79c565773e"
+  },
+  "discovery.panel.documentFileLabel": {
+    "message": "Fichier du document",
+    "sourceHash": "4f763d0c2ffd0a30"
+  },
+  "discovery.panel.emptyFiltered": {
+    "message": "Aucun travail ne correspond au filtre actuel.",
+    "sourceHash": "ee617db42a94d8dc"
+  },
+  "discovery.panel.emptyNoJobs": {
+    "message": "Téléversez des documents ci-dessus pour lancer l’analyse de découverte.",
+    "sourceHash": "5956993c883e0f27"
+  },
+  "discovery.panel.emptyTitle": {
+    "message": "Aucun travail de découverte trouvé",
+    "sourceHash": "a4cf66b4df3a91ad"
+  },
+  "discovery.panel.filterPlaceholder": {
+    "message": "Trouver des travaux de découverte",
+    "sourceHash": "a986d41e5b27d822"
+  },
+  "discovery.panel.folderPrefixDescription": {
+    "message": "Préfixe de dossier S3 facultatif (p. ex. experiments/batch1)",
+    "sourceHash": "a4019418486b8b1b"
+  },
+  "discovery.panel.folderPrefixLabel": {
+    "message": "Préfixe de dossier",
+    "sourceHash": "2d63670e072f9b73"
+  },
+  "discovery.panel.folderPrefixPlaceholder": {
+    "message": "Laissez vide pour le dossier racine",
+    "sourceHash": "1f10780376fa80a6"
+  },
+  "discovery.panel.groundTruthDescription": {
+    "message": "Fichier JSON décrivant la structure de champs attendue pour guider la découverte",
+    "sourceHash": "2396725b00a9b869"
+  },
+  "discovery.panel.groundTruthEmpty": {
+    "message": "Le fichier de vérité terrain est vide. Veuillez sélectionner un fichier JSON valide.",
+    "sourceHash": "0f8ab3996b79b14a"
+  },
+  "discovery.panel.groundTruthInvalid": {
+    "message": "Format JSON non valide dans le fichier de vérité terrain : {message}",
+    "sourceHash": "121977299ee7fa53"
+  },
+  "discovery.panel.groundTruthLabel": {
+    "message": "Fichier de vérité terrain (facultatif)",
+    "sourceHash": "43c7039588d68271"
+  },
+  "discovery.panel.groundTruthNotJson": {
+    "message": "Le fichier de vérité terrain doit être un fichier JSON",
+    "sourceHash": "aa264c4cde62d4cd"
+  },
+  "discovery.panel.groundTruthReadFailed": {
+    "message": "Échec de la lecture du fichier de vérité terrain",
+    "sourceHash": "f3c339116813e7a5"
+  },
+  "discovery.panel.importantNotice": {
+    "message": "Utilisez la fonctionnalité de découverte dans des environnements hors production pour découvrir des modèles de classe à partir de documents et d’images. La découverte crée un point de départ, et non une configuration finale de modèle de classe. Veillez à inspecter, à tester et à peaufiner la configuration de classe personnalisée générée avant de l’exporter en production.",
+    "sourceHash": "d20b773927f75436"
+  },
+  "discovery.panel.importantNoticeHeader": {
+    "message": "Avis important",
+    "sourceHash": "03d3ba93c632c26d"
+  },
+  "discovery.panel.intro": {
+    "message": "Téléversez un document pour lancer une analyse de découverte. Le système utilisera l’IA pour analyser la structure du document et générer un schéma de classe de document. Vous pouvez aussi téléverser des données de vérité terrain (JSON) pour orienter la découverte.",
+    "sourceHash": "a6d7e490bba6f990"
+  },
+  "discovery.panel.jobProperties": {
+    "message": "Propriétés du travail",
+    "sourceHash": "b749163103ff90ea"
+  },
+  "discovery.panel.jobsHeader": {
+    "message": "Travaux de découverte",
+    "sourceHash": "7941e17286705024"
+  },
+  "discovery.panel.loadJobsFailed": {
+    "message": "Échec du chargement des travaux de découverte : {message}",
+    "sourceHash": "8dc647a80509c1a3"
+  },
+  "discovery.panel.loadingJobs": {
+    "message": "Chargement des travaux de découverte…",
+    "sourceHash": "dea000cc079966ec"
+  },
+  "discovery.panel.modeMulti": {
+    "message": "Paquet multisection",
+    "sourceHash": "afe7f17e822787dd"
+  },
+  "discovery.panel.modeMultiDescription": {
+    "message": "Définissez des plages de pages pour découvrir plusieurs classes à partir de différentes sections",
+    "sourceHash": "60d89a64c5ec2804"
+  },
+  "discovery.panel.modeSingle": {
+    "message": "Document à section unique",
+    "sourceHash": "8c764064a5038550"
+  },
+  "discovery.panel.modeSingleDescription": {
+    "message": "Découvrez une classe à partir de l’ensemble du document, avec vérité terrain facultative",
+    "sourceHash": "692ea2aa55a84acc"
+  },
+  "discovery.panel.optimizationCompleted": {
+    "message": "Optimisation du plan terminée",
+    "sourceHash": "788d2aa28605b6ff"
+  },
+  "discovery.panel.optimizingBlueprint": {
+    "message": "Optimisation du plan…",
+    "sourceHash": "3bee8f3ec5508fe0"
+  },
+  "discovery.panel.pageRangeBadge": {
+    "message": "p. {range}",
+    "sourceHash": "e6619d024e4234f4"
+  },
+  "discovery.panel.pageSizeOption": {
+    "message": "{count, plural, one {# travail} other {# travaux}}",
+    "sourceHash": "c2d195e95c90ab9a"
+  },
+  "discovery.panel.pageSizeTitle": {
+    "message": "Taille de page",
+    "sourceHash": "bd69e66e00ef1b4c"
+  },
+  "discovery.panel.preferencesTitle": {
+    "message": "Préférences",
+    "sourceHash": "66962f72a0888373"
+  },
+  "discovery.panel.profileDescriptionAdmin": {
+    "message": "Sélectionnez le profil de configuration dans lequel enregistrer le schéma de document découvert, ou créez-en un nouveau",
+    "sourceHash": "c2cf55183c7c507b"
+  },
+  "discovery.panel.profileLabel": {
+    "message": "Profil de configuration",
+    "sourceHash": "cb61b6f147af8c47"
+  },
+  "discovery.panel.profilePlaceholder": {
+    "message": "Sélectionnez un profil de configuration",
+    "sourceHash": "b4a0fa0d3b8073ee"
+  },
+  "discovery.panel.profilesLoading": {
+    "message": "Chargement des profils…",
+    "sourceHash": "12a7541833720199"
+  },
+  "discovery.panel.putNotSupported": {
+    "message": "Le serveur a renvoyé la méthode PUT, qui n’est pas prise en charge. Veuillez mettre à jour le code de votre système dorsal.",
+    "sourceHash": "d7b6605ad3c87ffc"
+  },
+  "discovery.panel.recordsInSample": {
+    "message": "{count, plural, one {# enregistrement dans l’échantillon} other {# enregistrements dans l’échantillon}}",
+    "sourceHash": "7e90782d8dd60053"
+  },
+  "discovery.panel.refreshJobs": {
+    "message": "Actualiser les travaux de découverte",
+    "sourceHash": "05925eecec82a52c"
+  },
+  "discovery.panel.refreshingJobs": {
+    "message": "Actualisation de la liste des travaux…",
+    "sourceHash": "e770988fe3fcc771"
+  },
+  "discovery.panel.replaceWarning": {
+    "message": "Le mode de remplacement supprime toutes les classes de document existantes du profil <strong>{profile}</strong> <strong>immédiatement, avant l’exécution de la découverte</strong>, puis enregistre le schéma nouvellement découvert. Si la découverte échoue, le profil se retrouve sans aucune classe. Cette action est irréversible — envisagez plutôt de créer un nouveau profil.",
+    "sourceHash": "0fd054e5866ab43f"
+  },
+  "discovery.panel.saveModeAdd": {
+    "message": "Ajouter au schéma existant",
+    "sourceHash": "8438cf0dab32961b"
+  },
+  "discovery.panel.saveModeAddDescription": {
+    "message": "Conserver les classes de document existantes et ajouter ou mettre à jour les classes découvertes (les classes portant le même nom sont écrasées).",
+    "sourceHash": "f5b881d5e38d2108"
+  },
+  "discovery.panel.saveModeDescription": {
+    "message": "Choisissez si les classes découvertes sont ajoutées au schéma existant du profil ou le remplacent",
+    "sourceHash": "0d221c63735bc621"
+  },
+  "discovery.panel.saveModeLabel": {
+    "message": "Mode d’enregistrement",
+    "sourceHash": "9d12b20230b92ad7"
+  },
+  "discovery.panel.saveModeReplace": {
+    "message": "Remplacer le schéma existant",
+    "sourceHash": "be6e4b77dc5fad1f"
+  },
+  "discovery.panel.saveModeReplaceDescription": {
+    "message": "Supprimer toutes les classes de document existantes du profil sélectionné, puis enregistrer uniquement les classes nouvellement découvertes.",
+    "sourceHash": "a90bb0cba629b3f6"
+  },
+  "discovery.panel.selectDocument": {
+    "message": "Veuillez sélectionner un fichier de document à téléverser",
+    "sourceHash": "504ea0872763e6b5"
+  },
+  "discovery.panel.selectedFile": {
+    "message": "Sélectionné : {name}",
+    "sourceHash": "1536efbfc8a0bf31"
+  },
+  "discovery.panel.selectedGroundTruth": {
+    "message": "Sélectionné : {name} (JSON valide)",
+    "sourceHash": "1a7d38e8c098f67e"
+  },
+  "discovery.panel.showErrorDetails": {
+    "message": "Afficher les détails de l’erreur",
+    "sourceHash": "0f426198083a75e2"
+  },
+  "discovery.panel.startDiscovery": {
+    "message": "Lancer la découverte",
+    "sourceHash": "6125986a7ab16b47"
+  },
+  "discovery.panel.startDiscoverySections": {
+    "message": "{count, plural, one {Lancer la découverte (# section)} other {Lancer la découverte (# sections)}}",
+    "sourceHash": "69de51fdb3dedac7"
+  },
+  "discovery.panel.statusCompleted": {
+    "message": "Terminé",
+    "sourceHash": "22a970d2e5b1cc23"
+  },
+  "discovery.panel.statusFailed": {
+    "message": "Échec",
+    "sourceHash": "031a8f0f659df890"
+  },
+  "discovery.panel.statusInProgress": {
+    "message": "En cours",
+    "sourceHash": "b4cc4b07c300103a"
+  },
+  "discovery.panel.statusOptimizationFailed": {
+    "message": "Échec de l’optimisation",
+    "sourceHash": "a46447b3cd0ecf6a"
+  },
+  "discovery.panel.statusOptimized": {
+    "message": "Optimisé",
+    "sourceHash": "a0348c11ea886849"
+  },
+  "discovery.panel.statusOptimizing": {
+    "message": "Optimisation en cours",
+    "sourceHash": "18cdfeaa093251fe"
+  },
+  "discovery.panel.statusPending": {
+    "message": "En attente",
+    "sourceHash": "331551b0de4157c9"
+  },
+  "discovery.panel.title": {
+    "message": "Découverte",
+    "sourceHash": "80fc402133201fbe"
+  },
+  "discovery.panel.unknownError": {
+    "message": "Erreur inconnue",
+    "sourceHash": "27c2ccd962c2b8dc"
+  },
+  "discovery.panel.uploadFailed": {
+    "message": "{type} : {file} Échec – {error}",
+    "sourceHash": "397cbae838cabdbf"
+  },
+  "discovery.panel.uploadHttpError": {
+    "message": "Erreur HTTP! Statut : {status}",
+    "sourceHash": "a472b9acb8b41502"
+  },
+  "discovery.panel.uploadProcessFailed": {
+    "message": "Échec du processus de téléversement : {message}",
+    "sourceHash": "9b027ff3a1f95b94"
+  },
+  "discovery.panel.uploadResults": {
+    "message": "Résultats du téléversement",
+    "sourceHash": "91f5d9639080f3ac"
+  },
+  "discovery.panel.uploadSucceeded": {
+    "message": "{type} : {file} Téléversement réussi",
+    "sourceHash": "615cbd26f3ca8910"
+  },
+  "discovery.panel.uploadTypeDocument": {
+    "message": "document",
+    "sourceHash": "43cc23fa52b87b4c"
+  },
+  "discovery.panel.uploadTypeGroundTruth": {
+    "message": "vérité terrain",
+    "sourceHash": "5721674bd38302f0"
+  },
+  "discovery.panel.uploadingDocument": {
+    "message": "Téléversement du document vers S3 ({size} Mo)…",
+    "sourceHash": "a2de8e2fa16f9530"
+  },
+  "discovery.panel.uploadingGroundTruth": {
+    "message": "Téléversement du fichier de vérité terrain…",
+    "sourceHash": "14c71450d6e27575"
+  },
+  "discovery.panel.validatingJson": {
+    "message": "Validation du format JSON…",
+    "sourceHash": "d9bb0bd6898887b4"
+  },
+  "discovery.panel.visibleColumnsTitle": {
+    "message": "Colonnes visibles",
+    "sourceHash": "1da58ee7c6822f0c"
+  },
+  "discovery.panel.waitingInQueue": {
+    "message": "En file d’attente…",
+    "sourceHash": "670ce55de685a3fe"
+  },
+  "discovery.pdfPageSelector.addRange": {
+    "message": "Ajouter une plage de pages",
+    "sourceHash": "26ee521cdda66452"
+  },
+  "discovery.pdfPageSelector.autoDetect": {
+    "message": "✨ Détecter automatiquement les sections",
+    "sourceHash": "2e11204991281b7b"
+  },
+  "discovery.pdfPageSelector.labelPlaceholder": {
+    "message": "Type de document (facultatif)",
+    "sourceHash": "e0ecad34ae0f8fcd"
+  },
+  "discovery.pdfPageSelector.loadFailed": {
+    "message": "Échec du chargement de l’aperçu PDF : {message}",
+    "sourceHash": "ca162bc469492a9e"
+  },
+  "discovery.pdfPageSelector.loading": {
+    "message": "Chargement des pages PDF…",
+    "sourceHash": "52e3ee92b6b826d5"
+  },
+  "discovery.pdfPageSelector.pageAlt": {
+    "message": "Page {number}",
+    "sourceHash": "b025d4ef1377871c"
+  },
+  "discovery.pdfPageSelector.pages": {
+    "message": "Pages",
+    "sourceHash": "9046da16aea909ba"
+  },
+  "discovery.pdfPageSelector.previewHeading": {
+    "message": "📄 Aperçu du document ({count, plural, one {# page} other {# pages}})",
+    "sourceHash": "4048c759d44db185"
+  },
+  "discovery.pdfPageSelector.previewHelp": {
+    "message": "Définissez des plages de pages ci-dessous pour découvrir plusieurs classes à partir de différentes sections de ce document. Chaque plage créera un travail de découverte distinct.",
+    "sourceHash": "b139bc34bcc95aff"
+  },
+  "discovery.pdfPageSelector.rangeLabel": {
+    "message": "Plage {number} :",
+    "sourceHash": "a1f2bce1fabc1e10"
+  },
+  "discovery.pdfPageSelector.rangeSize": {
+    "message": "({count, plural, one {# page} other {# pages}})",
+    "sourceHash": "966e9f815c22751a"
+  },
+  "discovery.pdfPageSelector.removeRange": {
+    "message": "Supprimer la plage {number}",
+    "sourceHash": "21484b7a49d2ef06"
+  },
+  "discovery.pdfPageSelector.to": {
+    "message": "à",
+    "sourceHash": "663ea1bfffe5038f"
+  },
+  "discovery.pipeline.analyzingClusters": {
+    "message": "Analyse des groupes",
+    "sourceHash": "a6e060183d6bd79d"
+  },
+  "discovery.pipeline.clusteringDocuments": {
+    "message": "Regroupement des documents",
+    "sourceHash": "f3ab8d74edc8a69d"
+  },
+  "discovery.pipeline.complete": {
+    "message": "Terminé",
+    "sourceHash": "143b270a32602d41"
+  },
+  "discovery.pipeline.generatingEmbeddings": {
+    "message": "Génération des plongements",
+    "sourceHash": "f891f763f08bab14"
+  },
+  "discovery.pipeline.listingDocuments": {
+    "message": "Inventaire des documents",
+    "sourceHash": "9d367c1f451a901b"
+  },
+  "discovery.pipeline.queued": {
+    "message": "En file d’attente",
+    "sourceHash": "661ff40a07e037bb"
   },
   "discovery.policyGroup.constraint": {
     "message": "Jusqu’à {maxLength} caractères : lettres, chiffres, espaces, traits de soulignement, traits d’union et points. Les règles sont ajoutées au groupe, jamais remplacées.",
@@ -8847,6 +10207,10 @@
     "message": "Choisissez au moins une règle à remplacer, ou choisissez « Ajouter au groupe ».",
     "sourceHash": "f5f37bd83ca62792"
   },
+  "discovery.policyGroupChange.profileUnreadable": {
+    "message": "le profil n’a pas pu être lu",
+    "sourceHash": "15b8b1512bca0578"
+  },
   "discovery.policyGroupChange.replace": {
     "message": "Remplacer les règles de ce groupe",
     "sourceHash": "ee25d1877cd38e00"
@@ -8875,9 +10239,85 @@
     "message": "Pour un avenant : les règles que vous choisissez sont supprimées et les règles de ce téléversement sont ajoutées. Une nouvelle règle portant le nom d’une règle remplacée prend sa place; les autres sont ajoutées en plus.",
     "sourceHash": "8d94c398a5a055a4"
   },
+  "discovery.replaceGuard.replaceOnActive": {
+    "message": "Le remplacement ne peut pas être utilisé sur le profil de configuration actif, car les documents en cours de traitement seraient classés par rapport à une liste de classes vide pendant la découverte. Choisissez « Ajouter au schéma existant », ou lancez la découverte dans un autre profil et activez-le ensuite.",
+    "sourceHash": "b0998969f2ab48d7"
+  },
+  "discovery.timeRange.allTime": {
+    "message": "Toute la période",
+    "sourceHash": "9755c8d7d44a6258"
+  },
+  "discovery.timeRange.last24Hours": {
+    "message": "Dernières 24 heures",
+    "sourceHash": "5c37cf8f018b4ac5"
+  },
+  "discovery.timeRange.last2Days": {
+    "message": "2 derniers jours",
+    "sourceHash": "d4d00b84864db1c4"
+  },
+  "discovery.timeRange.last7Days": {
+    "message": "7 derniers jours",
+    "sourceHash": "0603deca4fcb660f"
+  },
+  "discovery.timeRange.lastHour": {
+    "message": "Dernière heure",
+    "sourceHash": "a8dfe9d8018890cf"
+  },
+  "discovery.toolsPanel.featureDetect": {
+    "message": "Détecter automatiquement les types de document, les mises en page et les champs clés",
+    "sourceHash": "c0f5b9e436bcfe97"
+  },
+  "discovery.toolsPanel.featureGenerate": {
+    "message": "Générer des configurations initiales de classification et d’extraction",
+    "sourceHash": "33724039cda6acd4"
+  },
+  "discovery.toolsPanel.featureReview": {
+    "message": "Examiner les résultats de la découverte pour affiner les paramètres de traitement",
+    "sourceHash": "fd1c05ef25fd44f3"
+  },
+  "discovery.toolsPanel.featureTrack": {
+    "message": "Suivre l’historique des travaux de découverte et comparer les résultats d’une exécution à l’autre",
+    "sourceHash": "161c4e16ddc1eb91"
+  },
+  "discovery.toolsPanel.featureUpload": {
+    "message": "Téléverser des documents exemples et lancer l’analyse de découverte",
+    "sourceHash": "f486286bec72931e"
+  },
+  "discovery.toolsPanel.featuresHeading": {
+    "message": "Fonctionnalités",
+    "sourceHash": "5697d03daef4de9c"
+  },
+  "discovery.toolsPanel.header": {
+    "message": "Découverte",
+    "sourceHash": "80fc402133201fbe"
+  },
+  "discovery.toolsPanel.intro": {
+    "message": "Lancez des travaux de découverte de documents pour analyser la structure et le contenu des documents avant de configurer les pipelines de traitement. La découverte vous aide à comprendre vos documents et à générer automatiquement des configurations initiales.",
+    "sourceHash": "a258ea0304a9e3e5"
+  },
+  "discovery.toolsPanel.learnMore": {
+    "message": "En savoir plus",
+    "sourceHash": "1445799c033a2d17"
+  },
+  "discovery.toolsPanel.linkClassification": {
+    "message": "Classification",
+    "sourceHash": "72f049954fdd06c8"
+  },
+  "discovery.toolsPanel.linkDiscovery": {
+    "message": "Découverte",
+    "sourceHash": "80fc402133201fbe"
+  },
+  "discovery.toolsPanel.linkExtraction": {
+    "message": "Extraction",
+    "sourceHash": "3ded2af71d1e6250"
+  },
   "discovery.warnings.count": {
     "message": "{count, plural, one {# avertissement} other {# avertissements}}",
     "sourceHash": "e329ad5e49cb0c98"
+  },
+  "discovery.warnings.documentSpecificRule": {
+    "message": "La règle « {rule} » peut contenir des valeurs d’un seul document : {text}",
+    "sourceHash": "255643ce8941b012"
   },
   "discovery.warnings.rulesHeader": {
     "message": "Certaines règles peuvent contenir des valeurs d’un seul document",
@@ -8886,6 +10326,10 @@
   "discovery.warnings.sampleHeader": {
     "message": "Ce document ressemble à un document exemple",
     "sourceHash": "6dc97bc2bb8be0cc"
+  },
+  "discovery.warnings.sampleInput": {
+    "message": "Le document téléversé ressemble à un document exemple, et non à une politique. Les règles ont été déduites pour son type de document; examinez-les dans l’onglet Schéma de politique.",
+    "sourceHash": "e04e84ee2b635563"
   },
   "discovery.writableProfiles.noneWritable": {
     "message": "La découverte enregistre ce qu’elle trouve dans un profil de configuration. Le profil « default » et les profils gérés par la pile ne peuvent être modifiés que par un administrateur. Créez un profil si votre périmètre de configuration le permet, ou demandez à un administrateur d’en créer un pour vous.",
@@ -13424,7 +14868,7 @@
     "sourceHash": "29a9dfc22c07c3b6"
   },
   "documents.upload.autoImport.alreadyImported": {
-    "message": "Cet exemple est réglé pour le profil de configuration « {configId} », qui a été présélectionné ci-dessus. Vous pouvez choisir une version différente si vous préférez.",
+    "message": "Cet exemple est réglé pour le profil de configuration « {configId} », qui a été présélectionné ci-dessus. Vous pouvez choisir un autre profil si vous préférez.",
     "sourceHash": "cdafd2d3865b8908"
   },
   "documents.upload.autoImport.failed": {
@@ -13448,7 +14892,7 @@
     "sourceHash": "11d89e0f876c56ab"
   },
   "documents.upload.autoImport.unavailable": {
-    "message": "La configuration « {configId} » n’a pas pu être chargée depuis la bibliothèque de configurations. S’il s’agit d’un profil géré par la pile auquel votre accès ne s’étend pas, il n’y a rien à importer : décochez « Importer et utiliser également sa configuration » et choisissez une version de configuration que vous pouvez utiliser.",
+    "message": "La configuration « {configId} » n’a pas pu être chargée depuis la bibliothèque de configurations. S’il s’agit d’un profil géré par la pile auquel votre accès ne s’étend pas, il n’y a rien à importer : décochez « Importer et utiliser également sa configuration » et choisissez un profil de configuration que vous pouvez utiliser.",
     "sourceHash": "193d748e41d7447d"
   },
   "documents.upload.errorNoFiles": {
@@ -21867,6 +23311,42 @@
     "message": "Après la validation des règles de politique, la première règle d’acheminement activée dont toutes les conditions sont remplies détermine si un document est révisé et dans quelle file d’attente. Les règles d’acheminement sont évaluées dans l’ordre affiché.",
     "sourceHash": "7dcd0007991196a7"
   },
+  "routing.layout.dragCancel": {
+    "message": "Le déplacement de la règle d’acheminement {id} a été annulé. Elle reste à la position {position} sur {total}.",
+    "sourceHash": "e995d1389a10e91f"
+  },
+  "routing.layout.dragEndMoved": {
+    "message": "Règle d’acheminement {id} déposée. Elle est maintenant à la position {position} sur {total}.",
+    "sourceHash": "df3a4170b5185ac0"
+  },
+  "routing.layout.dragEndNothing": {
+    "message": "Règle d’acheminement {id} déposée hors de la liste. Elle reste à la position {position} sur {total}.",
+    "sourceHash": "0fa86150c273352b"
+  },
+  "routing.layout.dragEndUnmoved": {
+    "message": "Règle d’acheminement {id} déposée à son emplacement d’origine, à la position {position} sur {total}. Rien n’a été déplacé.",
+    "sourceHash": "4616fd2e4cfcdabe"
+  },
+  "routing.layout.dragInstructions": {
+    "message": "Pour saisir une règle d’acheminement, appuyez sur la barre d’espacement ou sur Entrée. Pendant que vous la tenez, appuyez sur les touches fléchées haut et bas pour la déplacer, puis appuyez sur la barre d’espacement ou sur Entrée pour la déposer, ou sur Échap pour annuler. Le menu de chaque règle offre aussi « Déplacer vers le haut » et « Déplacer vers le bas ».",
+    "sourceHash": "9e340c06af4d2710"
+  },
+  "routing.layout.dragOver": {
+    "message": "La règle d’acheminement {id} est au-dessus de la position {position} sur {total}. La déposer ici la déplace à cette position.",
+    "sourceHash": "efa1228a76c43bb3"
+  },
+  "routing.layout.dragOverNothing": {
+    "message": "La règle d’acheminement {id} n’est pas au-dessus d’un emplacement où elle peut être déposée.",
+    "sourceHash": "51ae1e8b6a464b64"
+  },
+  "routing.layout.dragOverSelf": {
+    "message": "La règle d’acheminement {id} est au-dessus de son propre emplacement, à la position {position} sur {total}. La déposer ici ne déplace rien.",
+    "sourceHash": "bc525c9f1ec0549e"
+  },
+  "routing.layout.dragStart": {
+    "message": "Règle d’acheminement {id} saisie, à la position {position} sur {total}.",
+    "sourceHash": "23def280f5b7da49"
+  },
   "routing.layout.duplicate": {
     "message": "Dupliquer",
     "sourceHash": "02cdaabfca805d6a"
@@ -22002,6 +23482,10 @@
   "routing.layout.restoreBuiltInNone": {
     "message": "La table contient toutes les règles d’acheminement intégrées.",
     "sourceHash": "3be92bc32842128c"
+  },
+  "routing.layout.roleDescription": {
+    "message": "règle d’acheminement déplaçable",
+    "sourceHash": "df537d8f7b93c25d"
   },
   "routing.layout.ruleLimit": {
     "message": "Un tableau compte au plus {max, number} règles d’acheminement.",
@@ -22507,6 +23991,482 @@
     "message": "Dans le fichier de configuration {file}, la valeur de {field} doit être {expected, select, boolean {true ou false} url {une URL http ou https absolue} other {du texte}}.",
     "sourceHash": "b4eaee8bd346f9dd"
   },
+  "schemaBuilder.badge.arrayOfClass": {
+    "message": "array[{className}]",
+    "sourceHash": "08308917e3ba3bb3"
+  },
+  "schemaBuilder.badge.arrayOfObject": {
+    "message": "array[object]",
+    "sourceHash": "b6591532a1099d61"
+  },
+  "schemaBuilder.badge.arrayOfType": {
+    "message": "array[{type}]",
+    "sourceHash": "42c19b23f6fa2f92"
+  },
+  "schemaBuilder.badge.documentType": {
+    "message": "Type de document",
+    "sourceHash": "b0668a86ebf1f2fd"
+  },
+  "schemaBuilder.badge.policyType": {
+    "message": "Type de politique",
+    "sourceHash": "4d8c1e0455aa718b"
+  },
+  "schemaBuilder.badge.typeAny": {
+    "message": "any",
+    "sourceHash": "d6a7cd2a7371b1a1"
+  },
+  "schemaBuilder.badge.typeArray": {
+    "message": "array",
+    "sourceHash": "dbe42cc09c16704a"
+  },
+  "schemaBuilder.builder.addAnother": {
+    "message": "Ajouter un autre",
+    "sourceHash": "d7246da527c1e839"
+  },
+  "schemaBuilder.builder.addAttribute": {
+    "message": "Ajouter un attribut",
+    "sourceHash": "8181c43d766cb422"
+  },
+  "schemaBuilder.builder.addClass": {
+    "message": "Ajouter une classe",
+    "sourceHash": "48d697cb358c0105"
+  },
+  "schemaBuilder.builder.addCustomClass": {
+    "message": "Ajouter une classe personnalisée",
+    "sourceHash": "29e02418ce057d2b"
+  },
+  "schemaBuilder.builder.addPolicyClass": {
+    "message": "Ajouter une classe de politique",
+    "sourceHash": "c69e07fd22b23f5b"
+  },
+  "schemaBuilder.builder.addRule": {
+    "message": "Ajouter une règle",
+    "sourceHash": "968c3cb8fb70b2d1"
+  },
+  "schemaBuilder.builder.arrayItemType": {
+    "message": "Type des éléments du tableau",
+    "sourceHash": "115bcac298e17577"
+  },
+  "schemaBuilder.builder.arrayItemTypeHelp": {
+    "message": "Quel type d’éléments ce tableau contiendra-t-il? Référencez une classe pour créer une liste d’objets complexes (p. ex. une liste de personnes)",
+    "sourceHash": "0a8d23377fcf7e99"
+  },
+  "schemaBuilder.builder.arrayItemTypeInfo": {
+    "message": "Exemple : si vous avez une classe « person », sélectionnez-la ici pour créer un tableau d’objets person",
+    "sourceHash": "6ce6a71a09a2bbed"
+  },
+  "schemaBuilder.builder.attributeDescriptionHelp": {
+    "message": "Décrivez le contenu de ce champ",
+    "sourceHash": "ba2edaa9dd9c9329"
+  },
+  "schemaBuilder.builder.attributeDescriptionPlaceholder": {
+    "message": "p. ex. le numéro de facture unique de ce document",
+    "sourceHash": "7b0453b69fb60d65"
+  },
+  "schemaBuilder.builder.attributeName": {
+    "message": "Nom de l’attribut",
+    "sourceHash": "6fc608a40990d6b0"
+  },
+  "schemaBuilder.builder.attributeNameHelp": {
+    "message": "Le nom du champ à extraire des documents",
+    "sourceHash": "414101856d397778"
+  },
+  "schemaBuilder.builder.attributePlaceholder": {
+    "message": "p. ex. invoiceNumber, customerName, total",
+    "sourceHash": "99ec1eb33975c4d0"
+  },
+  "schemaBuilder.builder.attributeType": {
+    "message": "Type d’attribut",
+    "sourceHash": "662e920072069280"
+  },
+  "schemaBuilder.builder.attributeTypeHelp": {
+    "message": "Le type de données que contient ce champ",
+    "sourceHash": "1b92b0b88dcdbaf8"
+  },
+  "schemaBuilder.builder.back": {
+    "message": "Retour",
+    "sourceHash": "76900f1bfd16c8d4"
+  },
+  "schemaBuilder.builder.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "schemaBuilder.builder.classDescriptionHelp": {
+    "message": "Décrivez ce que représente cette classe",
+    "sourceHash": "1f9c679b690dec16"
+  },
+  "schemaBuilder.builder.classDescriptionPlaceholder": {
+    "message": "p. ex. Document de facture avec lignes d’articles",
+    "sourceHash": "154fecb7ef2d7eda"
+  },
+  "schemaBuilder.builder.className": {
+    "message": "Nom de la classe",
+    "sourceHash": "6e3a1c5b1110aae0"
+  },
+  "schemaBuilder.builder.classNameDescriptionExtraction": {
+    "message": "Nom unique de cette classe d’extraction",
+    "sourceHash": "00546124af7ddb5c"
+  },
+  "schemaBuilder.builder.classNameDescriptionRule": {
+    "message": "Nom unique de cette classe de règles",
+    "sourceHash": "937925b136ee6713"
+  },
+  "schemaBuilder.builder.classNameInvalid": {
+    "message": "Le nom de la classe ne peut contenir que des lettres, des chiffres, des traits d’union et des traits de soulignement",
+    "sourceHash": "e83d19829a093bc9"
+  },
+  "schemaBuilder.builder.classPlaceholder": {
+    "message": "p. ex. Facture, Client, Adresse",
+    "sourceHash": "9dc32326d69f807a"
+  },
+  "schemaBuilder.builder.classesHeader": {
+    "message": "{kind, select, policy {Classes de politique ({count, plural, one {# type de politique} other {# types de politique}})} other {Classes ({count, plural, one {# type de document} other {# types de document}})}}",
+    "sourceHash": "e59728b3b7e0ce04"
+  },
+  "schemaBuilder.builder.clearSelection": {
+    "message": "Effacer la sélection",
+    "sourceHash": "cea4d2e010b8fd52"
+  },
+  "schemaBuilder.builder.customClass": {
+    "message": "Classe personnalisée",
+    "sourceHash": "a89a65fc697b6a75"
+  },
+  "schemaBuilder.builder.customClassBody": {
+    "message": "Définissez votre propre classe avec des champs et des attributs personnalisés",
+    "sourceHash": "16653fd3a6d6a619"
+  },
+  "schemaBuilder.builder.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "schemaBuilder.builder.deleteAttributes": {
+    "message": "{count, plural, one {Cette classe compte # attribut qui sera également supprimé.} other {Cette classe compte # attributs qui seront également supprimés.}}",
+    "sourceHash": "a879d9ffa6cdc597"
+  },
+  "schemaBuilder.builder.deleteClass": {
+    "message": "Supprimer {name}",
+    "sourceHash": "3cf8146e529f1e42"
+  },
+  "schemaBuilder.builder.deleteClassTitle": {
+    "message": "Supprimer la classe",
+    "sourceHash": "ec377a3a364291e7"
+  },
+  "schemaBuilder.builder.deleteConfirm": {
+    "message": "Voulez-vous vraiment supprimer la classe <strong>{name}</strong>? Cette action est irréversible.",
+    "sourceHash": "37ed4be02ad3d56c"
+  },
+  "schemaBuilder.builder.descriptionOptional": {
+    "message": "Description (facultative)",
+    "sourceHash": "c3524d9f7abeed88"
+  },
+  "schemaBuilder.builder.deselectAttribute": {
+    "message": "Désélectionner l’attribut",
+    "sourceHash": "b5004702d207cae7"
+  },
+  "schemaBuilder.builder.deselectClass": {
+    "message": "Désélectionner la classe",
+    "sourceHash": "884907d692d1d0e0"
+  },
+  "schemaBuilder.builder.documentTypes": {
+    "message": "Types de document",
+    "sourceHash": "e0fce0cb6514b50d"
+  },
+  "schemaBuilder.builder.editClass": {
+    "message": "Modifier {name}",
+    "sourceHash": "2313fe21ea84567f"
+  },
+  "schemaBuilder.builder.editClassTitle": {
+    "message": "Modifier la classe",
+    "sourceHash": "6a70d9791c3edaa7"
+  },
+  "schemaBuilder.builder.export": {
+    "message": "Exporter",
+    "sourceHash": "3664895579f0a7e6"
+  },
+  "schemaBuilder.builder.exportAll": {
+    "message": "Tout exporter",
+    "sourceHash": "514276888328818d"
+  },
+  "schemaBuilder.builder.exportOnlyDocTypes": {
+    "message": "Seuls les types de document peuvent être exportés comme schéma autonome. Sélectionnez un type de document (les classes partagées sont incluses par l’intermédiaire des types de document qui y font référence).",
+    "sourceHash": "eb7672accd6e6c88"
+  },
+  "schemaBuilder.builder.exportSelectType": {
+    "message": "{kind, select, policy {Sélectionnez un type de politique pour l’exporter seul.} other {Sélectionnez un type de document pour l’exporter seul.}}",
+    "sourceHash": "08d26e8ff58b5c8c"
+  },
+  "schemaBuilder.builder.exportSelected": {
+    "message": "Exporter « {name} »",
+    "sourceHash": "419c2138c44e059f"
+  },
+  "schemaBuilder.builder.exportSelectedNone": {
+    "message": "Exporter la sélection",
+    "sourceHash": "ac909944b8b33f4b"
+  },
+  "schemaBuilder.builder.headerDescription": {
+    "message": "Créez des schémas d’extraction conformes à JSON Schema Draft 2020-12 grâce à des fonctionnalités avancées",
+    "sourceHash": "d9224a2b57267b1d"
+  },
+  "schemaBuilder.builder.hidePreview": {
+    "message": "Masquer l’aperçu",
+    "sourceHash": "fae0908fffbf79d4"
+  },
+  "schemaBuilder.builder.howToCreate": {
+    "message": "Comment souhaitez-vous créer votre classe?",
+    "sourceHash": "4be692b0df9e4e15"
+  },
+  "schemaBuilder.builder.importStandardClass": {
+    "message": "Importer une classe standard",
+    "sourceHash": "62e1b896acbeb941"
+  },
+  "schemaBuilder.builder.inlineProperties": {
+    "message": "⚙️ Propriétés intégrées",
+    "sourceHash": "567d522e9303f9a6"
+  },
+  "schemaBuilder.builder.inlinePropertiesHelp": {
+    "message": "Définir les propriétés directement dans cet objet",
+    "sourceHash": "5033e979411e4b7c"
+  },
+  "schemaBuilder.builder.noSharedClasses": {
+    "message": "Aucune classe partagée. Les types de document peuvent référencer des classes partagées au moyen de $ref.",
+    "sourceHash": "a0a6afff71351178"
+  },
+  "schemaBuilder.builder.noTypesBody": {
+    "message": "{kind, select, policy {Aucune classe n’est marquée comme type de politique. Marquez au moins une classe comme type de politique pour générer des schémas de politique.} other {Aucune classe n’est marquée comme type de document. Marquez au moins une classe comme type de document pour générer des schémas de document.}}",
+    "sourceHash": "f91892b616778f88"
+  },
+  "schemaBuilder.builder.noTypesHeader": {
+    "message": "{kind, select, policy {Aucun type de règle} other {Aucun type de document}}",
+    "sourceHash": "0bf895d98c4478f6"
+  },
+  "schemaBuilder.builder.noTypesYet": {
+    "message": "{kind, select, policy {Aucun type de politique pour l’instant. Ajoutez une classe et marquez-la comme type de politique.} other {Aucun type de document pour l’instant. Ajoutez une classe et marquez-la comme type de document.}}",
+    "sourceHash": "0d608c11c1ca0dea"
+  },
+  "schemaBuilder.builder.objectType": {
+    "message": "Type d’objet",
+    "sourceHash": "149f598e7edb5433"
+  },
+  "schemaBuilder.builder.objectTypeHelp": {
+    "message": "Définissez la structure : référencez une classe existante ou créez des propriétés intégrées",
+    "sourceHash": "8fcd5756536c59d4"
+  },
+  "schemaBuilder.builder.policyClassName": {
+    "message": "Nom de la classe de politique",
+    "sourceHash": "72d70e1761fde33b"
+  },
+  "schemaBuilder.builder.policyClassPlaceholder": {
+    "message": "p. ex. ComplianceRules, SafetyChecks",
+    "sourceHash": "0e0d185860e70873"
+  },
+  "schemaBuilder.builder.referenceClass": {
+    "message": "Référencer la classe {name}",
+    "sourceHash": "3702dda91ad9585d"
+  },
+  "schemaBuilder.builder.referencePlaceholderArray": {
+    "message": "p. ex. sélectionnez « person » pour créer une liste de personnes",
+    "sourceHash": "de482029a1ea331e"
+  },
+  "schemaBuilder.builder.referencePlaceholderObject": {
+    "message": "Sélectionnez une classe ou définissez des propriétés intégrées",
+    "sourceHash": "5903863d8a055391"
+  },
+  "schemaBuilder.builder.ruleName": {
+    "message": "Nom de la règle",
+    "sourceHash": "9f5a23325b94fcad"
+  },
+  "schemaBuilder.builder.ruleNameHelp": {
+    "message": "Le nom de la règle",
+    "sourceHash": "fdfbb4f6867174ba"
+  },
+  "schemaBuilder.builder.rulePlaceholder": {
+    "message": "p. ex. checkCompliance, validateSafety",
+    "sourceHash": "5a09de13498f1728"
+  },
+  "schemaBuilder.builder.ruleType": {
+    "message": "Type de données de sortie de la règle",
+    "sourceHash": "a7596817f489338a"
+  },
+  "schemaBuilder.builder.ruleTypeHelp": {
+    "message": "Le type de données que cette règle valide",
+    "sourceHash": "66bdeb3ad68abab8"
+  },
+  "schemaBuilder.builder.saveChanges": {
+    "message": "Enregistrer les modifications",
+    "sourceHash": "35322b5bb5a218a1"
+  },
+  "schemaBuilder.builder.selectClassFirst": {
+    "message": "Veuillez d’abord sélectionner une classe",
+    "sourceHash": "b2a9e858bebdb45a"
+  },
+  "schemaBuilder.builder.sharedClassCount": {
+    "message": "{count, plural, one {# attribut} other {# attributs}}",
+    "sourceHash": "2be55dc50f54b4b9"
+  },
+  "schemaBuilder.builder.sharedClasses": {
+    "message": "Classes partagées",
+    "sourceHash": "0c2db89fabab0bcd"
+  },
+  "schemaBuilder.builder.showPreview": {
+    "message": "Afficher l’aperçu",
+    "sourceHash": "c8cffdd521f16f71"
+  },
+  "schemaBuilder.builder.simpleValues": {
+    "message": "📝 Valeurs simples (string)",
+    "sourceHash": "4d54616fbd708aa2"
+  },
+  "schemaBuilder.builder.simpleValuesHelp": {
+    "message": "Tableau de chaînes simples",
+    "sourceHash": "837d93d4334496dd"
+  },
+  "schemaBuilder.builder.standardClass": {
+    "message": "Classe standard",
+    "sourceHash": "27d96d7737bbcaca"
+  },
+  "schemaBuilder.builder.standardClassBody": {
+    "message": "Choisissez parmi des classes prédéfinies pour les types de document courants (facture, reçu, etc.)",
+    "sourceHash": "e7a713211eba8191"
+  },
+  "schemaBuilder.builder.title": {
+    "message": "Générateur de schéma",
+    "sourceHash": "69264d249ccf7359"
+  },
+  "schemaBuilder.builder.typeClassCount": {
+    "message": "{kind, select, policy {{count, plural, one {# règle} other {# règles}}} other {{count, plural, one {# attribut} other {# attributs}}}}",
+    "sourceHash": "3b4917714f338f75"
+  },
+  "schemaBuilder.builder.unknownClass": {
+    "message": "Classe inconnue",
+    "sourceHash": "ab865e1555321b10"
+  },
+  "schemaBuilder.builder.validationError": {
+    "message": "{path} : {message}",
+    "sourceHash": "c59315a4ae5f88a3"
+  },
+  "schemaBuilder.builder.validationErrorsHeader": {
+    "message": "Erreurs de validation du schéma",
+    "sourceHash": "11f7decbb9b80964"
+  },
+  "schemaBuilder.builder.wipeAll": {
+    "message": "Tout effacer",
+    "sourceHash": "94d35272297ec29e"
+  },
+  "schemaBuilder.builder.wipeBodyDocument": {
+    "message": "Toutes les classes de document et leurs attributs seront supprimés définitivement. Vous devrez les recréer ou utiliser la fonctionnalité de découverte pour régénérer votre schéma.",
+    "sourceHash": "f7dd3f2e1f8594a2"
+  },
+  "schemaBuilder.builder.wipeBodyPolicy": {
+    "message": "Toutes les classes de politique et leurs attributs seront supprimés définitivement.",
+    "sourceHash": "b21918c66b49536d"
+  },
+  "schemaBuilder.builder.wipeConfirm": {
+    "message": "{kind, select, policy {Voulez-vous vraiment supprimer {count, plural, =1 {<strong>la seule classe de politique</strong>} one {<strong>les # classes de politique</strong>} other {<strong>les # classes de politique</strong>}}? Cette action est irréversible.} other {Voulez-vous vraiment supprimer {count, plural, =1 {<strong>la seule classe de document</strong>} one {<strong>les # classes de document</strong>} other {<strong>les # classes de document</strong>}}? Cette action est irréversible.}}",
+    "sourceHash": "7311efd31b6ced95"
+  },
+  "schemaBuilder.builder.wipeTitle": {
+    "message": "{kind, select, policy {Effacer toutes les classes de règles} other {Effacer toutes les classes de document}}",
+    "sourceHash": "ece7bbee2f3a239e"
+  },
+  "schemaBuilder.canvas.addFirst": {
+    "message": "{kind, select, rule {Ajouter une première règle} other {Ajouter un premier attribut}}",
+    "sourceHash": "f33795d73f9a3e6e"
+  },
+  "schemaBuilder.canvas.badgeConst": {
+    "message": "const",
+    "sourceHash": "f75c659650787893"
+  },
+  "schemaBuilder.canvas.badgeDeprecated": {
+    "message": "obsolète",
+    "sourceHash": "f5e65825147c4ee3"
+  },
+  "schemaBuilder.canvas.badgeEnum": {
+    "message": "enum",
+    "sourceHash": "f3ebea48a05fad64"
+  },
+  "schemaBuilder.canvas.badgeIfThen": {
+    "message": "if/then",
+    "sourceHash": "16300aefe1750312"
+  },
+  "schemaBuilder.canvas.badgeReadOnly": {
+    "message": "lecture seule",
+    "sourceHash": "4fed3970dcc0d31d"
+  },
+  "schemaBuilder.canvas.badgeRequired": {
+    "message": "obligatoire",
+    "sourceHash": "d0a3630555bbec7f"
+  },
+  "schemaBuilder.canvas.badgeWriteOnly": {
+    "message": "écriture seule",
+    "sourceHash": "79722005db0c188c"
+  },
+  "schemaBuilder.canvas.collapseDetails": {
+    "message": "Réduire les détails",
+    "sourceHash": "0b6558564c272f6f"
+  },
+  "schemaBuilder.canvas.conditional": {
+    "message": "<strong>Conditionnel :</strong> {hasElse, select, true {if/then/else} other {if/then}}",
+    "sourceHash": "a909d4173312077f"
+  },
+  "schemaBuilder.canvas.dragCancel": {
+    "message": "{kind, select, rule {Déplacement annulé. La règle {name} reste à la position {position} sur {total}.} other {Déplacement annulé. L’attribut {name} reste à la position {position} sur {total}.}}",
+    "sourceHash": "156747b80c217ff3"
+  },
+  "schemaBuilder.canvas.dragEndMoved": {
+    "message": "{kind, select, rule {Règle {name} déposée. Elle est maintenant à la position {position} sur {total}.} other {Attribut {name} déposé. Il est maintenant à la position {position} sur {total}.}}",
+    "sourceHash": "1d676f3b29b58b81"
+  },
+  "schemaBuilder.canvas.dragEndNowhere": {
+    "message": "{kind, select, rule {Règle {name} déposée hors de la liste. Elle reste à la position {position} sur {total}.} other {Attribut {name} déposé hors de la liste. Il reste à la position {position} sur {total}.}}",
+    "sourceHash": "17a94d77e1bd7bd0"
+  },
+  "schemaBuilder.canvas.dragEndSame": {
+    "message": "{kind, select, rule {Règle {name} déposée à son emplacement d’origine. Elle reste à la position {position} sur {total}.} other {Attribut {name} déposé à son emplacement d’origine. Il reste à la position {position} sur {total}.}}",
+    "sourceHash": "d85c635a75cc2c4c"
+  },
+  "schemaBuilder.canvas.dragHandleLabel": {
+    "message": "{kind, select, rule {Réordonner la règle {name}. Appuyez sur Espace pour la saisir, sur les touches fléchées pour la déplacer et sur Espace pour la déposer.} other {Réordonner l’attribut {name}. Appuyez sur Espace pour le saisir, sur les touches fléchées pour le déplacer et sur Espace pour le déposer.}}",
+    "sourceHash": "2684dc26b68a849c"
+  },
+  "schemaBuilder.canvas.dragInstructions": {
+    "message": "{kind, select, rule {Pour saisir une règle, appuyez sur la barre d’espacement ou sur Entrée. Pendant le déplacement, utilisez les touches fléchées haut et bas pour déplacer la règle dans la liste. Appuyez de nouveau sur la barre d’espacement ou sur Entrée pour la déposer à sa nouvelle position, ou appuyez sur Échap pour annuler.} other {Pour saisir un attribut, appuyez sur la barre d’espacement ou sur Entrée. Pendant le déplacement, utilisez les touches fléchées haut et bas pour déplacer l’attribut dans la liste. Appuyez de nouveau sur la barre d’espacement ou sur Entrée pour le déposer à sa nouvelle position, ou appuyez sur Échap pour annuler.}}",
+    "sourceHash": "03298a78aab0334a"
+  },
+  "schemaBuilder.canvas.dragOver": {
+    "message": "{kind, select, rule {La règle {name} est au-dessus de la position {position} sur {total}.} other {L’attribut {name} est au-dessus de la position {position} sur {total}.}}",
+    "sourceHash": "eb44e0740745d372"
+  },
+  "schemaBuilder.canvas.dragOverNowhere": {
+    "message": "{kind, select, rule {La règle {name} n’est pas au-dessus d’un emplacement où elle peut être déposée.} other {L’attribut {name} n’est pas au-dessus d’un emplacement où il peut être déposé.}}",
+    "sourceHash": "0c8075a8ba7b5314"
+  },
+  "schemaBuilder.canvas.dragStart": {
+    "message": "{kind, select, rule {Règle {name} saisie, position {position} sur {total}.} other {Attribut {name} saisi, position {position} sur {total}.}}",
+    "sourceHash": "ae2b74930a7f450f"
+  },
+  "schemaBuilder.canvas.editDescription": {
+    "message": "{kind, select, rule {Cliquez sur une règle pour afficher et modifier ses propriétés. Utilisez la poignée de déplacement pour réordonner, ou cliquez sur la flèche de développement pour prévisualiser le contenu imbriqué.} other {Cliquez sur un attribut pour afficher et modifier ses propriétés. Utilisez la poignée de déplacement pour réordonner, ou cliquez sur la flèche de développement pour prévisualiser le contenu imbriqué.}}",
+    "sourceHash": "10d677539e72e816"
+  },
+  "schemaBuilder.canvas.expandDetails": {
+    "message": "Développer les détails",
+    "sourceHash": "957d5d59c928bdc4"
+  },
+  "schemaBuilder.canvas.heading": {
+    "message": "{kind, select, rule {Règles ({count, number})} other {Attributs ({count, number})}}",
+    "sourceHash": "9655ce1bd012dec9"
+  },
+  "schemaBuilder.canvas.noClassSelected": {
+    "message": "Aucune classe sélectionnée",
+    "sourceHash": "2695b63c91745dd7"
+  },
+  "schemaBuilder.canvas.noClassSelectedBody": {
+    "message": "{kind, select, rule {Sélectionnez ou créez une classe pour commencer à définir des règles} other {Sélectionnez ou créez une classe pour commencer à définir des attributs}}",
+    "sourceHash": "32d6134c7a22f773"
+  },
+  "schemaBuilder.canvas.noneDefined": {
+    "message": "{kind, select, rule {Aucune règle définie pour l’instant.} other {Aucun attribut défini pour l’instant.}}",
+    "sourceHash": "ecfff9c9a1e4941a"
+  },
   "schemaBuilder.canvas.readOnlyAttributes": {
     "message": "Cliquez sur un attribut pour en voir les propriétés, ou sur la flèche de développement pour afficher un aperçu du contenu imbriqué.",
     "sourceHash": "b4c27a480215f53d"
@@ -22514,6 +24474,706 @@
   "schemaBuilder.canvas.readOnlyRules": {
     "message": "Cliquez sur une règle pour en voir les propriétés, ou sur la flèche de développement pour afficher un aperçu du contenu imbriqué.",
     "sourceHash": "55ef864604a87b89"
+  },
+  "schemaBuilder.canvas.remove": {
+    "message": "Supprimer {name}",
+    "sourceHash": "e6a3c4a1250a6ad3"
+  },
+  "schemaBuilder.canvas.roleDescription": {
+    "message": "{kind, select, rule {règle déplaçable} other {attribut déplaçable}}",
+    "sourceHash": "429bb1ee4f601633"
+  },
+  "schemaBuilder.canvas.schemaCount": {
+    "message": "{count, plural, one {# schéma} other {# schémas}}",
+    "sourceHash": "284128610e119a50"
+  },
+  "schemaBuilder.constraints.array.advancedHeader": {
+    "message": "Avancé : correspondance de motif (Contains)",
+    "sourceHash": "4b6066b363d2f655"
+  },
+  "schemaBuilder.constraints.array.header": {
+    "message": "Contraintes du tableau",
+    "sourceHash": "18a5f4b52e4c2aeb"
+  },
+  "schemaBuilder.constraints.array.maxContainsDescription": {
+    "message": "Nombre maximal d’éléments pouvant correspondre au schéma contains. Laissez vide pour ne fixer aucune limite.",
+    "sourceHash": "be9e0affb141192c"
+  },
+  "schemaBuilder.constraints.array.maxContainsLabel": {
+    "message": "Nombre maximal de correspondances (contains)",
+    "sourceHash": "7fcf0c33c71bff18"
+  },
+  "schemaBuilder.constraints.array.maxContainsPlaceholder": {
+    "message": "p. ex. 5",
+    "sourceHash": "8841ee8b9b8f430c"
+  },
+  "schemaBuilder.constraints.array.maxItemsDescription": {
+    "message": "Nombre maximal d’éléments permis dans le tableau. Laissez vide pour ne fixer aucune limite.",
+    "sourceHash": "95dfab7f0c38d2d6"
+  },
+  "schemaBuilder.constraints.array.maxItemsLabel": {
+    "message": "Nombre maximal d’éléments",
+    "sourceHash": "7349dc107fabdb9b"
+  },
+  "schemaBuilder.constraints.array.maxItemsPlaceholder": {
+    "message": "p. ex. 10",
+    "sourceHash": "8ea59ee8060eaa7b"
+  },
+  "schemaBuilder.constraints.array.minContainsDescription": {
+    "message": "Nombre minimal d’éléments devant correspondre au schéma contains. Laissez vide pour au moins 1.",
+    "sourceHash": "a6461463af0dc58c"
+  },
+  "schemaBuilder.constraints.array.minContainsLabel": {
+    "message": "Nombre minimal de correspondances (contains)",
+    "sourceHash": "3828e3bc98b46e30"
+  },
+  "schemaBuilder.constraints.array.minContainsPlaceholder": {
+    "message": "p. ex. 2",
+    "sourceHash": "b7016c6c1d5c79c9"
+  },
+  "schemaBuilder.constraints.array.minItemsDescription": {
+    "message": "Nombre minimal d’éléments requis dans le tableau. Laissez vide pour n’imposer aucun minimum. En extraction avancée, ce minimum est strict et appliqué pendant le travail de l’agent, y compris par fragment lorsque la section est fragmentée (ce qui est le cas avec les valeurs par défaut fournies). Un minimum qu’un document (ou un fragment) ne peut atteindre fait donc échouer l’extraction et ne conserve aucune ligne. N’indiquez qu’un minimum pour lequel vous acceptez un échec; pour recevoir plutôt un avertissement, laissez ce champ vide et fiez-vous au paramètre d’extraction « Résultat d’une liste tronquée » (par défaut : Avertir), qui est évalué une seule fois sur la section fusionnée et conserve les lignes extraites.",
+    "sourceHash": "6b282c362605ccda"
+  },
+  "schemaBuilder.constraints.array.minItemsLabel": {
+    "message": "Nombre minimal d’éléments",
+    "sourceHash": "7d7a050b95b6973e"
+  },
+  "schemaBuilder.constraints.array.minItemsPlaceholder": {
+    "message": "vide = aucun minimum",
+    "sourceHash": "b0244ce805f3f86c"
+  },
+  "schemaBuilder.constraints.array.uniqueItems": {
+    "message": "Éléments uniques (tous les éléments du tableau doivent être uniques, aucun doublon permis)",
+    "sourceHash": "067060163f090f3f"
+  },
+  "schemaBuilder.constraints.contains.classOptionDescription": {
+    "message": "Référencer la classe {name}",
+    "sourceHash": "20a98f433faa9006"
+  },
+  "schemaBuilder.constraints.contains.conditionConst": {
+    "message": "Égal à (const)",
+    "sourceHash": "0a9b8e455c29ee5a"
+  },
+  "schemaBuilder.constraints.contains.conditionConstDescription": {
+    "message": "Correspondance exacte de la valeur",
+    "sourceHash": "e725f268be95be1f"
+  },
+  "schemaBuilder.constraints.contains.conditionEnum": {
+    "message": "L’une des valeurs (enum)",
+    "sourceHash": "589a6bda57eeb5e2"
+  },
+  "schemaBuilder.constraints.contains.conditionEnumDescription": {
+    "message": "Liste de valeurs séparées par des virgules",
+    "sourceHash": "f0c4ea32b674ca0a"
+  },
+  "schemaBuilder.constraints.contains.conditionHelp": {
+    "message": "Type de validation à appliquer",
+    "sourceHash": "7bc3f661fa087941"
+  },
+  "schemaBuilder.constraints.contains.conditionLabel": {
+    "message": "Condition",
+    "sourceHash": "39b36d38d6eb03c8"
+  },
+  "schemaBuilder.constraints.contains.conditionMaximum": {
+    "message": "Maximum",
+    "sourceHash": "66c9ab177708cbc6"
+  },
+  "schemaBuilder.constraints.contains.conditionMaximumDescription": {
+    "message": "Valeur maximale (pour les nombres)",
+    "sourceHash": "9de9dc5c5091a8d1"
+  },
+  "schemaBuilder.constraints.contains.conditionMinimum": {
+    "message": "Minimum",
+    "sourceHash": "735beee2e390c797"
+  },
+  "schemaBuilder.constraints.contains.conditionMinimumDescription": {
+    "message": "Valeur minimale (pour les nombres)",
+    "sourceHash": "cd3a94a9c7aae838"
+  },
+  "schemaBuilder.constraints.contains.conditionPattern": {
+    "message": "Motif (expression régulière)",
+    "sourceHash": "d25f055604a0ea81"
+  },
+  "schemaBuilder.constraints.contains.conditionPatternDescription": {
+    "message": "Correspondance avec une expression régulière",
+    "sourceHash": "4794e0fb1abe64cb"
+  },
+  "schemaBuilder.constraints.contains.customHelp": {
+    "message": "Schéma JSON auquel les éléments du tableau doivent correspondre. Les modifications s’appliquent dès qu’un JSON valide est saisi.",
+    "sourceHash": "1235b9527849c669"
+  },
+  "schemaBuilder.constraints.contains.customLabel": {
+    "message": "Schéma contains personnalisé",
+    "sourceHash": "8b530d3deec1c2f0"
+  },
+  "schemaBuilder.constraints.contains.modeClass": {
+    "message": "Correspondre à une classe existante",
+    "sourceHash": "7a9b35bca8093d65"
+  },
+  "schemaBuilder.constraints.contains.modeClassDescription": {
+    "message": "Le tableau doit contenir des éléments qui correspondent à une classe définie",
+    "sourceHash": "50ab90437a7afabd"
+  },
+  "schemaBuilder.constraints.contains.modeCustom": {
+    "message": "Schéma JSON personnalisé",
+    "sourceHash": "8ddeeff3ffd0f419"
+  },
+  "schemaBuilder.constraints.contains.modeCustomDescription": {
+    "message": "Avancé : définir un schéma de validation personnalisé",
+    "sourceHash": "9d28668ab7e2c0ea"
+  },
+  "schemaBuilder.constraints.contains.modeLabel": {
+    "message": "Mode de validation contains",
+    "sourceHash": "caa571b9c57f3354"
+  },
+  "schemaBuilder.constraints.contains.modeProperty": {
+    "message": "Correspondre à des valeurs de propriété",
+    "sourceHash": "6ecbf3ce210c87a5"
+  },
+  "schemaBuilder.constraints.contains.modePropertyDescription": {
+    "message": "Le tableau doit contenir des éléments ayant des valeurs de propriété précises",
+    "sourceHash": "67859d35c6436b8c"
+  },
+  "schemaBuilder.constraints.contains.previewHeader": {
+    "message": "Aperçu du schéma généré",
+    "sourceHash": "0b07c070d600c54f"
+  },
+  "schemaBuilder.constraints.contains.propertyNameHelp": {
+    "message": "Nom de la propriété à vérifier dans les éléments du tableau",
+    "sourceHash": "cad705af5766e35f"
+  },
+  "schemaBuilder.constraints.contains.propertyNameLabel": {
+    "message": "Nom de la propriété",
+    "sourceHash": "be29735806736cae"
+  },
+  "schemaBuilder.constraints.contains.propertyNamePlaceholder": {
+    "message": "p. ex. Statut, Type, Catégorie",
+    "sourceHash": "54998072395dca82"
+  },
+  "schemaBuilder.constraints.contains.selectClassEmpty": {
+    "message": "Aucune classe disponible",
+    "sourceHash": "ba10cc49e42f249a"
+  },
+  "schemaBuilder.constraints.contains.selectClassHelp": {
+    "message": "Choisissez une définition de classe à laquelle les éléments du tableau doivent correspondre",
+    "sourceHash": "c886ccc15bed07d7"
+  },
+  "schemaBuilder.constraints.contains.selectClassLabel": {
+    "message": "Sélectionner une classe",
+    "sourceHash": "272921b6e8bdbd8d"
+  },
+  "schemaBuilder.constraints.contains.selectClassPlaceholder": {
+    "message": "Sélectionnez une classe…",
+    "sourceHash": "fe6d865ba6b30b43"
+  },
+  "schemaBuilder.constraints.contains.valueHelpEnum": {
+    "message": "Liste des valeurs permises, séparées par des virgules",
+    "sourceHash": "3323aa4cf83f1772"
+  },
+  "schemaBuilder.constraints.contains.valueHelpOther": {
+    "message": "Valeur à laquelle comparer",
+    "sourceHash": "c4be4166bed9e3ae"
+  },
+  "schemaBuilder.constraints.contains.valueLabel": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "schemaBuilder.constraints.contains.valuePlaceholderEnum": {
+    "message": "p. ex. approuvé, en attente, rejeté",
+    "sourceHash": "36992216a8f12d87"
+  },
+  "schemaBuilder.constraints.contains.valuePlaceholderOther": {
+    "message": "p. ex. approuvé",
+    "sourceHash": "2f4d1aa74a62f788"
+  },
+  "schemaBuilder.constraints.examples.addDescription": {
+    "message": "Ajoutez des exemples d’apprentissage pour améliorer l’exactitude de la classification et de l’extraction",
+    "sourceHash": "ea86479b6a4bd6a6"
+  },
+  "schemaBuilder.constraints.examples.addExample": {
+    "message": "Ajouter un exemple",
+    "sourceHash": "17c67d356cb43580"
+  },
+  "schemaBuilder.constraints.examples.attributesPromptHelp": {
+    "message": "Utilisée par le service d’extraction pour extraire les valeurs des champs. Montrez le format de sortie et les valeurs attendus. Si ce champ est vide, cet exemple est ignoré pour l’extraction.",
+    "sourceHash": "87a53669eecab212"
+  },
+  "schemaBuilder.constraints.examples.attributesPromptLabel": {
+    "message": "Invite d’extraction (x-aws-idp-attributes-prompt)",
+    "sourceHash": "545223ac9d9cf3fe"
+  },
+  "schemaBuilder.constraints.examples.attributesPromptPlaceholder": {
+    "message": "Les attributs attendus sont :",
+    "sourceHash": "18bc2551c01a0ecc"
+  },
+  "schemaBuilder.constraints.examples.classPromptHelp": {
+    "message": "Utilisée par le service de classification pour déterminer le type de document. Décrivez ce qui fait correspondre cet exemple à cette classe. Si ce champ est vide, cet exemple est ignoré pour la classification.",
+    "sourceHash": "da6acdb46265627f"
+  },
+  "schemaBuilder.constraints.examples.classPromptLabel": {
+    "message": "Invite de classification (x-aws-idp-class-prompt)",
+    "sourceHash": "968f896e0476a839"
+  },
+  "schemaBuilder.constraints.examples.classPromptPlaceholder": {
+    "message": "Ceci est un exemple de la classe « Invoice ». Caractéristiques principales : comporte un numéro de facture, une date, des lignes d’articles et un montant total.",
+    "sourceHash": "9a1a34fa637e0de9"
+  },
+  "schemaBuilder.constraints.examples.classificationService": {
+    "message": "Service de classification",
+    "sourceHash": "8533f887cae0bcc0"
+  },
+  "schemaBuilder.constraints.examples.classificationUses": {
+    "message": "Utilise <code>x-aws-idp-class-prompt</code> et <code>x-aws-idp-image-path</code>",
+    "sourceHash": "43aacc34a9436243"
+  },
+  "schemaBuilder.constraints.examples.defaultName": {
+    "message": "Exemple {number}",
+    "sourceHash": "c3b050c79b5201c5"
+  },
+  "schemaBuilder.constraints.examples.extractionService": {
+    "message": "Service d’extraction",
+    "sourceHash": "83753dae4861605e"
+  },
+  "schemaBuilder.constraints.examples.extractionUses": {
+    "message": "Utilise <code>x-aws-idp-attributes-prompt</code> et <code>x-aws-idp-image-path</code>",
+    "sourceHash": "406b007783dac5a1"
+  },
+  "schemaBuilder.constraints.examples.header": {
+    "message": "Exemples d’apprentissage ({count})",
+    "sourceHash": "a984dc6110a8ed3e"
+  },
+  "schemaBuilder.constraints.examples.imagePathHelp": {
+    "message": "URI S3 dans le compartiment de configuration (s3://configuration-bucket/path), ou une clé ou un dossier de ce compartiment. Les dossiers sont pris en charge pour plusieurs images. Les images d’autres compartiments ne sont pas lues; si le chemin ne peut pas être lu, l’exemple est tout de même envoyé sous forme de texte.",
+    "sourceHash": "46d3b4673d673cbf"
+  },
+  "schemaBuilder.constraints.examples.imagePathLabel": {
+    "message": "Chemin de l’image (x-aws-idp-image-path)",
+    "sourceHash": "5b2722f239e0088b"
+  },
+  "schemaBuilder.constraints.examples.imagePathPlaceholder": {
+    "message": "s3://configuration-bucket/examples/invoice-1.png ou config_library/examples/",
+    "sourceHash": "f490c37a418aa789"
+  },
+  "schemaBuilder.constraints.examples.nameHelp": {
+    "message": "Identifiant unique de cet exemple",
+    "sourceHash": "7b938b583e6a5d31"
+  },
+  "schemaBuilder.constraints.examples.nameLabel": {
+    "message": "Nom de l’exemple",
+    "sourceHash": "f3d3f773eb28bcd4"
+  },
+  "schemaBuilder.constraints.examples.namePlaceholder": {
+    "message": "p. ex. Exemple de facture 1",
+    "sourceHash": "2341612303296047"
+  },
+  "schemaBuilder.constraints.examples.noneBody": {
+    "message": "Ajoutez des exemples pour fournir au modèle des entrées types et les sorties attendues. Les exemples aident à améliorer l’exactitude des tâches de classification et d’extraction.",
+    "sourceHash": "b02fcdd356fc991c"
+  },
+  "schemaBuilder.constraints.examples.noneHeader": {
+    "message": "Aucun exemple défini",
+    "sourceHash": "c665baead276dd81"
+  },
+  "schemaBuilder.constraints.examples.note": {
+    "message": "Chaque service n’envoie que les exemples dont l’invite qui lui est propre est renseignée, et seulement lorsque l’invite de tâche correspondante contient l’espace réservé <code>'{'FEW_SHOT_EXAMPLES'}'</code> (présent dans les invites fournies).",
+    "sourceHash": "05a1fd0e0798aefd"
+  },
+  "schemaBuilder.constraints.examples.removeExample": {
+    "message": "Supprimer l’exemple",
+    "sourceHash": "4261ac7ed57dd463"
+  },
+  "schemaBuilder.constraints.metadata.defaultHelp": {
+    "message": "Valeur de repli à utiliser si ce champ est introuvable ou ne peut pas être extrait du document.",
+    "sourceHash": "fe7af18185230ead"
+  },
+  "schemaBuilder.constraints.metadata.defaultLabel": {
+    "message": "Valeur par défaut",
+    "sourceHash": "647cc4253428b25f"
+  },
+  "schemaBuilder.constraints.metadata.defaultPlaceholder": {
+    "message": "p. ex. 0, S. O. ou une valeur JSON",
+    "sourceHash": "6e9b487d789f0642"
+  },
+  "schemaBuilder.constraints.metadata.descriptionHelp": {
+    "message": "Décrivez les informations à extraire et fournissez des instructions précises au grand modèle de langage (LLM). Soyez clair quant au format, aux unités et à tout traitement particulier nécessaire.",
+    "sourceHash": "bf99afba5c7ee40b"
+  },
+  "schemaBuilder.constraints.metadata.descriptionLabel": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "schemaBuilder.constraints.metadata.descriptionPlaceholder": {
+    "message": "p. ex. le montant total dû, taxes comprises, sous forme de nombre décimal",
+    "sourceHash": "5cc5081cc10afc10"
+  },
+  "schemaBuilder.constraints.metadata.examplesHelp": {
+    "message": "Fournissez des exemples de valeurs pour guider l’extraction. Cela aide le LLM à comprendre le format et le contenu attendus. Saisissez des valeurs séparées par des virgules ou un tableau JSON.",
+    "sourceHash": "0a71f5cbf007c182"
+  },
+  "schemaBuilder.constraints.metadata.examplesLabel": {
+    "message": "Exemples",
+    "sourceHash": "e68ee04dff59551b"
+  },
+  "schemaBuilder.constraints.metadata.examplesPlaceholder": {
+    "message": "p. ex. \"INV-2024-001\", \"PO-12345\" ou [\"John Doe\", \"Jane Smith\"]",
+    "sourceHash": "7914e444cdb53f0a"
+  },
+  "schemaBuilder.constraints.number.exclusiveMaximumDescription": {
+    "message": "Valeur maximale (exclusive : la valeur doit être inférieure à celle-ci)",
+    "sourceHash": "e1d4e6ea9e0d1a47"
+  },
+  "schemaBuilder.constraints.number.exclusiveMaximumLabel": {
+    "message": "Maximum exclusif",
+    "sourceHash": "d40f7808d61869e2"
+  },
+  "schemaBuilder.constraints.number.exclusiveMinimumDescription": {
+    "message": "Valeur minimale (exclusive : la valeur doit être supérieure à celle-ci)",
+    "sourceHash": "663f2f364b4a59a1"
+  },
+  "schemaBuilder.constraints.number.exclusiveMinimumLabel": {
+    "message": "Minimum exclusif",
+    "sourceHash": "6ebefe1388cc09ff"
+  },
+  "schemaBuilder.constraints.number.header": {
+    "message": "Contraintes numériques",
+    "sourceHash": "34776649a82de7bd"
+  },
+  "schemaBuilder.constraints.number.maximumDescription": {
+    "message": "Valeur maximale (incluse)",
+    "sourceHash": "a29fe50b09ff924d"
+  },
+  "schemaBuilder.constraints.number.maximumLabel": {
+    "message": "Maximum",
+    "sourceHash": "66c9ab177708cbc6"
+  },
+  "schemaBuilder.constraints.number.minimumDescription": {
+    "message": "Valeur minimale (incluse)",
+    "sourceHash": "c03e830d47e16729"
+  },
+  "schemaBuilder.constraints.number.minimumLabel": {
+    "message": "Minimum",
+    "sourceHash": "735beee2e390c797"
+  },
+  "schemaBuilder.constraints.number.multipleOfDescription": {
+    "message": "La valeur doit être un multiple de ce nombre",
+    "sourceHash": "bffc7affa5d9aea0"
+  },
+  "schemaBuilder.constraints.number.multipleOfLabel": {
+    "message": "Multiple de",
+    "sourceHash": "38c2f6c83a1fa864"
+  },
+  "schemaBuilder.constraints.number.multipleOfPlaceholder": {
+    "message": "p. ex. 0,01 pour une devise, 5 pour des intervalles",
+    "sourceHash": "7e68529d8c2a0229"
+  },
+  "schemaBuilder.constraints.object.disallowAdditional": {
+    "message": "Interdire les propriétés supplémentaires",
+    "sourceHash": "04eed0fcf9abab04"
+  },
+  "schemaBuilder.constraints.object.header": {
+    "message": "Contraintes d’objet",
+    "sourceHash": "617bf07b5022383e"
+  },
+  "schemaBuilder.constraints.object.maxPropertiesDescription": {
+    "message": "Nombre maximal de propriétés",
+    "sourceHash": "fca79ec609c4c292"
+  },
+  "schemaBuilder.constraints.object.maxPropertiesLabel": {
+    "message": "Nombre maximal de propriétés",
+    "sourceHash": "da2beb52fc4ce521"
+  },
+  "schemaBuilder.constraints.object.minPropertiesDescription": {
+    "message": "Nombre minimal de propriétés",
+    "sourceHash": "16949aa40fe3cd80"
+  },
+  "schemaBuilder.constraints.object.minPropertiesLabel": {
+    "message": "Nombre minimal de propriétés",
+    "sourceHash": "6d03b61583fc6da3"
+  },
+  "schemaBuilder.constraints.pageTypes.addDescription": {
+    "message": "Déclarez les sous-types de page que cette classe peut comprendre. L’expression régulière de chaque entrée est comparée au texte OCR de chaque page pour détecter les pages soumises. Les propriétés peuvent déclarer des « Types de page sources » qui font référence aux noms définis ici.",
+    "sourceHash": "97dd8184f0a836ec"
+  },
+  "schemaBuilder.constraints.pageTypes.addPageType": {
+    "message": "Ajouter un type de page",
+    "sourceHash": "be602194c1be6747"
+  },
+  "schemaBuilder.constraints.pageTypes.defaultName": {
+    "message": "Type de page {number}",
+    "sourceHash": "10626f07e5a8c965"
+  },
+  "schemaBuilder.constraints.pageTypes.descriptionHelp": {
+    "message": "Note lisible qui décrit ce sous-type de page.",
+    "sourceHash": "d68eb58d24fc26d7"
+  },
+  "schemaBuilder.constraints.pageTypes.descriptionLabel": {
+    "message": "Description (facultative)",
+    "sourceHash": "c3524d9f7abeed88"
+  },
+  "schemaBuilder.constraints.pageTypes.descriptionPlaceholder": {
+    "message": "p. ex. première page avec le titulaire du compte et le sommaire",
+    "sourceHash": "44c9047ebd4f64ed"
+  },
+  "schemaBuilder.constraints.pageTypes.header": {
+    "message": "Types de page ({count})",
+    "sourceHash": "1ba516e962c38b1e"
+  },
+  "schemaBuilder.constraints.pageTypes.nameHelp": {
+    "message": "Identifiant référencé par le champ Types de page sources des propriétés. Doit être unique dans cette classe.",
+    "sourceHash": "3af15539c080b04a"
+  },
+  "schemaBuilder.constraints.pageTypes.nameLabel": {
+    "message": "Nom",
+    "sourceHash": "dcd1d5223f73b3a9"
+  },
+  "schemaBuilder.constraints.pageTypes.namePlaceholder": {
+    "message": "p. ex. AccountSummary, TransactionsWorksheet",
+    "sourceHash": "57820a92ded92b03"
+  },
+  "schemaBuilder.constraints.pageTypes.noneBody": {
+    "message": "Ajoutez des types de page lorsque cette classe peut être soumise avec des sous-sections facultatives (p. ex. un supplément « International Transfers » qui peut être omis). Une fois les types de page définis, les propriétés provenant de types de page absents sont marquées MISSING dans la sortie de l’extraction au lieu de rester vides sans avertissement.",
+    "sourceHash": "e0d168215ade3049"
+  },
+  "schemaBuilder.constraints.pageTypes.noneHeader": {
+    "message": "Aucun type de page défini",
+    "sourceHash": "ab61c62695e05271"
+  },
+  "schemaBuilder.constraints.pageTypes.regexHelp": {
+    "message": "Expression régulière comparée au texte OCR de chaque page. La première correspondance l’emporte. Utilisez au besoin des indicateurs d’insensibilité à la casse comme (?i).",
+    "sourceHash": "2bde8c845bc7d2d7"
+  },
+  "schemaBuilder.constraints.pageTypes.regexLabel": {
+    "message": "Expression régulière du contenu de la page",
+    "sourceHash": "bdaf6e6fa89c73d5"
+  },
+  "schemaBuilder.constraints.pageTypes.regexPlaceholder": {
+    "message": "p. ex. (?i)account summary",
+    "sourceHash": "3639e53ba1541912"
+  },
+  "schemaBuilder.constraints.pageTypes.removePageType": {
+    "message": "Supprimer le type de page",
+    "sourceHash": "27dc9c282f1918cc"
+  },
+  "schemaBuilder.constraints.string.formatConstraint": {
+    "message": "Sélectionnez un format pour imposer une validation aux valeurs extraites",
+    "sourceHash": "79bf4b1e640e5ba9"
+  },
+  "schemaBuilder.constraints.string.formatDescription": {
+    "message": "Validation de format intégrée de JSON Schema. Les valeurs doivent correspondre exactement au format indiqué.",
+    "sourceHash": "d40a12f65403a5cd"
+  },
+  "schemaBuilder.constraints.string.formatLabel": {
+    "message": "Format (JSON Schema)",
+    "sourceHash": "42744fac87cd3bc3"
+  },
+  "schemaBuilder.constraints.string.header": {
+    "message": "Contraintes de chaîne (JSON Schema)",
+    "sourceHash": "783620355e9b7e8f"
+  },
+  "schemaBuilder.constraints.string.maxLengthDescription": {
+    "message": "Nombre maximal de caractères autorisés",
+    "sourceHash": "db552452b0773b34"
+  },
+  "schemaBuilder.constraints.string.maxLengthLabel": {
+    "message": "Longueur maximale",
+    "sourceHash": "305fd6adb2295a93"
+  },
+  "schemaBuilder.constraints.string.maxLengthPlaceholder": {
+    "message": "p. ex. 100",
+    "sourceHash": "a8273f89c17df8d7"
+  },
+  "schemaBuilder.constraints.string.minLengthDescription": {
+    "message": "Nombre minimal de caractères requis",
+    "sourceHash": "e289e031d0baa2b9"
+  },
+  "schemaBuilder.constraints.string.minLengthLabel": {
+    "message": "Longueur minimale",
+    "sourceHash": "295d0be8f867efde"
+  },
+  "schemaBuilder.constraints.string.minLengthPlaceholder": {
+    "message": "p. ex. 3",
+    "sourceHash": "3b4ed27ace4ec532"
+  },
+  "schemaBuilder.constraints.string.patternDescription": {
+    "message": "Motif d’expression régulière servant à valider le format de la chaîne extraite",
+    "sourceHash": "7fa3a1a2a4b33774"
+  },
+  "schemaBuilder.constraints.string.patternLabel": {
+    "message": "Motif (expression régulière)",
+    "sourceHash": "d25f055604a0ea81"
+  },
+  "schemaBuilder.constraints.string.patternPlaceholder": {
+    "message": "p. ex. ^\\d'{'3'}'-\\d'{'2'}'-\\d'{'4'}'$ pour un SSN",
+    "sourceHash": "8a5dea84dcc74890"
+  },
+  "schemaBuilder.constraints.value.clearAll": {
+    "message": "Effacer toutes les valeurs enum",
+    "sourceHash": "2de76a06259e3323"
+  },
+  "schemaBuilder.constraints.value.constConstraint": {
+    "message": "Exemple : {example}",
+    "sourceHash": "9c7df45966c98ad7"
+  },
+  "schemaBuilder.constraints.value.constDescriptionArray": {
+    "message": "Chaque élément du tableau doit avoir exactement cette valeur (const de JSON Schema).",
+    "sourceHash": "7e442328286fc327"
+  },
+  "schemaBuilder.constraints.value.constDescriptionField": {
+    "message": "Le champ doit avoir exactement cette valeur (const de JSON Schema).",
+    "sourceHash": "35c2a05dd1cbc7ef"
+  },
+  "schemaBuilder.constraints.value.constLabel": {
+    "message": "Const (valeur constante unique)",
+    "sourceHash": "43376a53b6b188ff"
+  },
+  "schemaBuilder.constraints.value.constPlaceholderBoolean": {
+    "message": "p. ex. true",
+    "sourceHash": "4f8fecb91ac48ce0"
+  },
+  "schemaBuilder.constraints.value.constPlaceholderDefault": {
+    "message": "p. ex. actif",
+    "sourceHash": "f45825aafa9fb50b"
+  },
+  "schemaBuilder.constraints.value.constPlaceholderNumber": {
+    "message": "p. ex. 42",
+    "sourceHash": "355a0ceefd7666bf"
+  },
+  "schemaBuilder.constraints.value.enumConstraint": {
+    "message": "Exemple : {example} – Les valeurs sont séparées par des virgules",
+    "sourceHash": "273cfad8f01699a9"
+  },
+  "schemaBuilder.constraints.value.enumDescriptionArray": {
+    "message": "Valeurs permises pour chaque élément du tableau (enum de JSON Schema). Liste séparée par des virgules.",
+    "sourceHash": "7207d1f82efa34e4"
+  },
+  "schemaBuilder.constraints.value.enumDescriptionField": {
+    "message": "Valeurs permises pour ce champ (enum de JSON Schema). Liste séparée par des virgules.",
+    "sourceHash": "e0b653906c2da737"
+  },
+  "schemaBuilder.constraints.value.enumLabel": {
+    "message": "Enum (valeurs permises)",
+    "sourceHash": "e55a8d63b394cba2"
+  },
+  "schemaBuilder.constraints.value.enumPlaceholderBoolean": {
+    "message": "p. ex. true, false",
+    "sourceHash": "4cd197f090d11a2a"
+  },
+  "schemaBuilder.constraints.value.enumPlaceholderDefault": {
+    "message": "p. ex. actif, en attente, terminé",
+    "sourceHash": "5804ab241bcfd6ec"
+  },
+  "schemaBuilder.constraints.value.enumPlaceholderNumber": {
+    "message": "p. ex. 1, 2, 3",
+    "sourceHash": "bbe932ce018e592f"
+  },
+  "schemaBuilder.constraints.value.header": {
+    "message": "Contraintes de valeur (JSON Schema)",
+    "sourceHash": "ae5ce4043436c042"
+  },
+  "schemaBuilder.constraints.value.removeValue": {
+    "message": "Supprimer {value}",
+    "sourceHash": "4bd5a2cd289728e6"
+  },
+  "schemaBuilder.diagram.ariaLabel": {
+    "message": "Diagramme entité-relation du schéma",
+    "sourceHash": "187c81fce90efe36"
+  },
+  "schemaBuilder.diagram.arrayOfClass": {
+    "message": "array[{className}]",
+    "sourceHash": "08308917e3ba3bb3"
+  },
+  "schemaBuilder.diagram.arrayOfItem": {
+    "message": "array[élément]",
+    "sourceHash": "54a946a7084a1a86"
+  },
+  "schemaBuilder.diagram.arrayOfType": {
+    "message": "array[{type}]",
+    "sourceHash": "42c19b23f6fa2f92"
+  },
+  "schemaBuilder.diagram.documentType": {
+    "message": "Type de document",
+    "sourceHash": "5b81f70d59bd7a36"
+  },
+  "schemaBuilder.diagram.empty": {
+    "message": "Ajoutez des classes et des attributs pour afficher le diagramme entité-relation.",
+    "sourceHash": "9d895c28c68df82f"
+  },
+  "schemaBuilder.diagram.legend": {
+    "message": "Types de document et classes auxquelles ils font référence au moyen de <code>$ref</code>. Flèche pleine = objet unique, flèche pointillée = tableau/liste. Cliquez sur une classe pour l’ouvrir.",
+    "sourceHash": "058eeae06696d350"
+  },
+  "schemaBuilder.diagram.moreAttributes": {
+    "message": "… +{count, number} de plus",
+    "sourceHash": "f91b49ff8b108c0b"
+  },
+  "schemaBuilder.diagram.noRelationships": {
+    "message": "Aucune relation entre les classes pour l’instant. Faites référence à une classe partagée depuis un attribut (objet ou tableau) pour voir les liens ici.",
+    "sourceHash": "6a184a6f84df47af"
+  },
+  "schemaBuilder.diagram.sharedClass": {
+    "message": "Classe partagée",
+    "sourceHash": "d4ee2f6f96eaef59"
+  },
+  "schemaBuilder.diagram.unreferenced": {
+    "message": "Classes partagées non référencées : {names}",
+    "sourceHash": "4875327d72175c01"
+  },
+  "schemaBuilder.inspector.arrayItemClass": {
+    "message": "Classe : {name}",
+    "sourceHash": "a6a07949af473610"
+  },
+  "schemaBuilder.inspector.arrayItemSimple": {
+    "message": "Simple ({type})",
+    "sourceHash": "752818511bfb44d3"
+  },
+  "schemaBuilder.inspector.arrayItemTypeHelp": {
+    "message": "Définissez ce que doit être chaque élément du tableau",
+    "sourceHash": "58be36819dc69815"
+  },
+  "schemaBuilder.inspector.arrayItemTypeLabel": {
+    "message": "Type des éléments du tableau",
+    "sourceHash": "115bcac298e17577"
+  },
+  "schemaBuilder.inspector.assessmentHeader": {
+    "message": "Configuration de l’évaluation de la confiance",
+    "sourceHash": "cf6a28c003d59f5c"
+  },
+  "schemaBuilder.inspector.attributeNameLabel": {
+    "message": "Nom de l’attribut",
+    "sourceHash": "6fc608a40990d6b0"
+  },
+  "schemaBuilder.inspector.baselineHeader": {
+    "message": "Configuration de l’évaluation (exactitude par rapport à la référence)",
+    "sourceHash": "ee0044349badd144"
+  },
+  "schemaBuilder.inspector.classDescriptionHelp": {
+    "message": "Décrivez l’objectif de cette classe",
+    "sourceHash": "d799e97c5e8296e6"
+  },
+  "schemaBuilder.inspector.classDescriptionLabel": {
+    "message": "Description de la classe",
+    "sourceHash": "bc005b3b8183c102"
+  },
+  "schemaBuilder.inspector.classDescriptionPlaceholder": {
+    "message": "Décrivez ce que représente cette classe",
+    "sourceHash": "1f9c679b690dec16"
+  },
+  "schemaBuilder.inspector.classInspector": {
+    "message": "Inspecteur de classe : {name}",
+    "sourceHash": "ce09927a2c93a978"
+  },
+  "schemaBuilder.inspector.confidenceHelp": {
+    "message": "Score de confiance minimal pour la qualité de l’extraction; déclenche une alerte en deçà de ce seuil (0-1)",
+    "sourceHash": "942e53aa96a6240e"
+  },
+  "schemaBuilder.inspector.confidenceLabel": {
+    "message": "Seuil de confiance",
+    "sourceHash": "b04294ee2908be33"
+  },
+  "schemaBuilder.inspector.confidencePlaceholder": {
+    "message": "p. ex. 0.9",
+    "sourceHash": "eabf23571f9d8679"
   },
   "schemaBuilder.inspector.decisionModelDescription.help": {
     "message": "Utilisée à la place de la description de la classe lorsqu’un modèle de décision nomme les sections. Décrivez l’apparence de la première page, en une courte phrase qui distingue cette classe des autres.",
@@ -22527,13 +25187,553 @@
     "message": "p. ex. une lettre officielle dactylographiée avec une formule d’appel et une signature",
     "sourceHash": "6562cc421c357c77"
   },
+  "schemaBuilder.inspector.defaultValue": {
+    "message": "Par défaut : {value}",
+    "sourceHash": "39bd0a113971c80c"
+  },
+  "schemaBuilder.inspector.descriptionLabel": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "schemaBuilder.inspector.documentExportNote": {
+    "message": "Cette classe sera exportée comme schéma JSON autonome. Le schéma de chaque type de document n’inclura que les $defs des classes auxquelles il fait réellement référence, ce qui garde les schémas minimaux et ciblés.",
+    "sourceHash": "5204dfe4e30d19eb"
+  },
+  "schemaBuilder.inspector.documentNameRegexHelpDocument": {
+    "message": "Motif à comparer avec l’identifiant ou le nom du document. En cas de correspondance, toutes les pages sont immédiatement classées dans ce type (configurations à classe unique seulement). Utilisez des motifs insensibles à la casse comme (?i).*(invoice|bill).*",
+    "sourceHash": "29a93e5970c84aac"
+  },
+  "schemaBuilder.inspector.documentNameRegexHelpPolicy": {
+    "message": "Motif à comparer avec l’identifiant ou le nom du document. En cas de correspondance, toutes les pages sont immédiatement classées dans ce type de politique (configurations à classe unique seulement). Utilisez des motifs insensibles à la casse comme (?i).*(bank[_ -]?statement).*",
+    "sourceHash": "55c78f11319b1a43"
+  },
+  "schemaBuilder.inspector.documentNameRegexLabel": {
+    "message": "Expression régulière du nom du document",
+    "sourceHash": "c04842f224860a0b"
+  },
+  "schemaBuilder.inspector.documentNameRegexPlaceholderDocument": {
+    "message": "p. ex. (?i).*(invoice|bill).*",
+    "sourceHash": "e440ddef0408ef6d"
+  },
+  "schemaBuilder.inspector.documentNameRegexPlaceholderPolicy": {
+    "message": "p. ex. (?i).*(bank[_ -]?statement).*",
+    "sourceHash": "5360b934daf6aa08"
+  },
+  "schemaBuilder.inspector.documentTypeDescription": {
+    "message": "Les types de document deviennent des schémas de premier niveau. Les classes partagées sont des définitions réutilisables.",
+    "sourceHash": "0820f2fffcddd38d"
+  },
+  "schemaBuilder.inspector.documentTypeLabel": {
+    "message": "Type de document",
+    "sourceHash": "b0668a86ebf1f2fd"
+  },
+  "schemaBuilder.inspector.escalationModelHelp": {
+    "message": "Lorsque « Validation du schéma » est activée avec « Action en cas d’échec » réglée à « escalate », les champs en échec de cette classe sont extraits de nouveau avec ce modèle plus puissant. Remplace le paramètre global extraction.agentic.validation.escalation_model. Sélectionnez la valeur vide pour utiliser la valeur globale par défaut.",
+    "sourceHash": "8ca0c8388977a36d"
+  },
+  "schemaBuilder.inspector.escalationModelLabel": {
+    "message": "Remplacement du modèle d’escalade (facultatif)",
+    "sourceHash": "434c8bcf34920d69"
+  },
+  "schemaBuilder.inspector.escalationModelPlaceholder": {
+    "message": "Sélectionnez un modèle d’escalade de remplacement",
+    "sourceHash": "b73cb9e3c048cd97"
+  },
+  "schemaBuilder.inspector.evaluationConfigHeader": {
+    "message": "Configuration de l’évaluation",
+    "sourceHash": "e1502a297329da7c"
+  },
+  "schemaBuilder.inspector.evaluationMethodHelp": {
+    "message": "Algorithme de comparaison servant à évaluer l’exactitude par rapport à la référence d’évaluation",
+    "sourceHash": "c00f50b9efc167fd"
+  },
+  "schemaBuilder.inspector.evaluationMethodLabel": {
+    "message": "Méthode d’évaluation",
+    "sourceHash": "cd6e0baba4656d8b"
+  },
+  "schemaBuilder.inspector.evaluationMethodPlaceholder": {
+    "message": "Sélectionnez une méthode d’évaluation",
+    "sourceHash": "10e030ff066c6815"
+  },
+  "schemaBuilder.inspector.evaluationThresholdHelp": {
+    "message": "Score de similarité minimal pour considérer qu’il y a correspondance avec la référence d’évaluation (0-1)",
+    "sourceHash": "c06af52624943ddc"
+  },
+  "schemaBuilder.inspector.evaluationThresholdLabel": {
+    "message": "Seuil d’évaluation",
+    "sourceHash": "2899cd7c049994e7"
+  },
+  "schemaBuilder.inspector.evaluationWeightHelp": {
+    "message": "Importance du champ selon sa criticité pour l’entreprise (1.0=normal, 2.0=critique, 0.5=facultatif)",
+    "sourceHash": "84bb591dcb8f22b4"
+  },
+  "schemaBuilder.inspector.evaluationWeightLabel": {
+    "message": "Poids d’évaluation",
+    "sourceHash": "c309d7cfaea28986"
+  },
+  "schemaBuilder.inspector.excludeCheckbox": {
+    "message": "Ignorer le traitement en aval pour cette classe",
+    "sourceHash": "6528ac55ded8d2e9"
+  },
   "schemaBuilder.inspector.excludeDescription": {
     "message": "Lorsque cette case est cochée, les sections classées dans cette classe sont IGNORÉES par les étapes en aval (extraction, évaluation de la confiance, synthèse, validation des règles de politique, évaluation). Utilisez cette option pour les pages statiques standard (instructions, mentions légales, pages couvertures) qui ne contiennent aucune donnée extractible.",
     "sourceHash": "c6532dceed50c644"
   },
+  "schemaBuilder.inspector.excludeLabel": {
+    "message": "Exclure du traitement (facultatif)",
+    "sourceHash": "2d868e0e47d7dc4d"
+  },
+  "schemaBuilder.inspector.exclusionReasonHelp": {
+    "message": "Courte catégorie affichée dans le panneau Sections de l’interface sous forme de badge « Ignoré : '<'motif> » et dans le rapport d’évaluation en Markdown. Valeurs courantes : « instructions », « legal », « cover-page », « boilerplate ». Utilisé seulement si « Exclure du traitement » est coché.",
+    "sourceHash": "817f2708d38ae3c2"
+  },
+  "schemaBuilder.inspector.exclusionReasonLabel": {
+    "message": "Motif d’exclusion (facultatif)",
+    "sourceHash": "b374cfaf69409130"
+  },
+  "schemaBuilder.inspector.exclusionReasonPlaceholder": {
+    "message": "p. ex. instructions",
+    "sourceHash": "60a190020820fe73"
+  },
+  "schemaBuilder.inspector.extractionModelHelp": {
+    "message": "Remplacez le modèle d’extraction global pour cette classe. S’il est défini, ce modèle est utilisé au lieu du paramètre global extraction.model. Sélectionnez la valeur vide pour utiliser le modèle par défaut.",
+    "sourceHash": "dfc4641bb22ad29e"
+  },
+  "schemaBuilder.inspector.extractionModelLabel": {
+    "message": "Remplacement du modèle d’extraction (facultatif)",
+    "sourceHash": "99237b98b344d2b1"
+  },
+  "schemaBuilder.inspector.extractionModelPlaceholder": {
+    "message": "Sélectionnez un modèle de remplacement",
+    "sourceHash": "61a499595fbf0b47"
+  },
+  "schemaBuilder.inspector.goToClass": {
+    "message": "Aller à la classe {name}",
+    "sourceHash": "6a0915f75e4c1f86"
+  },
+  "schemaBuilder.inspector.hungarianNote": {
+    "message": "Stickler utilise l’algorithme hongrois pour trouver l’appariement optimal entre les éléments de liste attendus et réels. Le seuil de correspondance que vous définissez s’applique à la comparaison de chaque élément.",
+    "sourceHash": "6291ea62c041d01c"
+  },
+  "schemaBuilder.inspector.hungarianTitle": {
+    "message": "Appariement hongrois",
+    "sourceHash": "56cb390642b9e48d"
+  },
+  "schemaBuilder.inspector.isDocumentType": {
+    "message": "Il s’agit d’un type de document",
+    "sourceHash": "e977bc0bb1d43d89"
+  },
+  "schemaBuilder.inspector.isPolicyType": {
+    "message": "Il s’agit d’un type de politique",
+    "sourceHash": "8e83b245ac60c7b7"
+  },
+  "schemaBuilder.inspector.matchThresholdHelp": {
+    "message": "Score minimal pour apparier les éléments du tableau (0-1). Stickler utilise l’algorithme hongrois pour trouver l’appariement optimal des éléments.",
+    "sourceHash": "14432da21c3788e5"
+  },
+  "schemaBuilder.inspector.matchThresholdLabel": {
+    "message": "Seuil d’appariement",
+    "sourceHash": "fd706e4ebf0bbdc9"
+  },
+  "schemaBuilder.inspector.missingPageHeader": {
+    "message": "Traitement des pages manquantes",
+    "sourceHash": "7a5614c82a650267"
+  },
+  "schemaBuilder.inspector.noSelectionBody": {
+    "message": "Sélectionnez une classe ou un attribut dans le canevas pour modifier ses propriétés",
+    "sourceHash": "0b84d02718524347"
+  },
+  "schemaBuilder.inspector.noSelectionHeader": {
+    "message": "Aucune sélection",
+    "sourceHash": "08590b8678cf6f5f"
+  },
+  "schemaBuilder.inspector.overallMatchHelp": {
+    "message": "Score pondéré minimal pour la correspondance de l’évaluation par rapport à la référence au niveau du document (0-1)",
+    "sourceHash": "59a71ce15738ecfa"
+  },
+  "schemaBuilder.inspector.overallMatchLabel": {
+    "message": "Seuil de correspondance global",
+    "sourceHash": "8f056823679c059b"
+  },
+  "schemaBuilder.inspector.pageContentRegexHelpDocument": {
+    "message": "Motif à faire correspondre au contenu textuel de la page. En cas de correspondance lors de la classification au niveau de la page, la page est classée dans ce type. Utilisez des motifs insensibles à la casse comme (?i)(invoice\\s+number|amount\\s+due)",
+    "sourceHash": "d6eefb05050a17b0"
+  },
+  "schemaBuilder.inspector.pageContentRegexHelpPolicy": {
+    "message": "Motif à faire correspondre au contenu textuel de la page. En cas de correspondance, le document est classé dans cette politique. Utilisez des motifs insensibles à la casse comme (?i)(statement\\s+period|account\\s+summary)",
+    "sourceHash": "a181c6d811e4eb33"
+  },
+  "schemaBuilder.inspector.pageContentRegexLabel": {
+    "message": "Expression régulière du contenu de la page",
+    "sourceHash": "bdaf6e6fa89c73d5"
+  },
+  "schemaBuilder.inspector.pageContentRegexPlaceholderDocument": {
+    "message": "p. ex. (?i)(invoice\\s+number|bill\\s+to)",
+    "sourceHash": "c049bd7702964517"
+  },
+  "schemaBuilder.inspector.pageContentRegexPlaceholderPolicy": {
+    "message": "p. ex. (?i)(statement\\s+period)",
+    "sourceHash": "6764b6c4f9e7128a"
+  },
+  "schemaBuilder.inspector.policyClassDescriptionLabel": {
+    "message": "Description de la classe de politique",
+    "sourceHash": "0844663c2e2d0d8d"
+  },
+  "schemaBuilder.inspector.policyClassProperties": {
+    "message": "Propriétés de la classe de politique",
+    "sourceHash": "7b2a1a676ee29606"
+  },
+  "schemaBuilder.inspector.policyExportNote": {
+    "message": "Cette classe sera exportée sous forme de schéma JSON autonome. Chaque schéma de type de politique n’inclura que les $defs des classes qu’il référence réellement, ce qui garde les schémas minimaux et ciblés.",
+    "sourceHash": "3be9c3245fc1e48c"
+  },
+  "schemaBuilder.inspector.policyTypeDescription": {
+    "message": "Les types de politique deviennent des schémas de premier niveau. Décochez cette case pour les classes qui ne sont pas des types de politique.",
+    "sourceHash": "b260197db9455d47"
+  },
+  "schemaBuilder.inspector.policyTypeLabel": {
+    "message": "Type de politique",
+    "sourceHash": "4d8c1e0455aa718b"
+  },
+  "schemaBuilder.inspector.promptPlaceholder": {
+    "message": "Utiliser la valeur globale par défaut",
+    "sourceHash": "a83c91e463b30df3"
+  },
+  "schemaBuilder.inspector.propertyInspector": {
+    "message": "Inspecteur de propriété : {name}",
+    "sourceHash": "e602b58f3997a13b"
+  },
+  "schemaBuilder.inspector.refClassHelp": {
+    "message": "Créez un lien vers une définition de classe réutilisable plutôt que de définir les propriétés directement",
+    "sourceHash": "7e2d2b5fe7481b26"
+  },
+  "schemaBuilder.inspector.refClassLabel": {
+    "message": "Référencer une classe existante (facultatif)",
+    "sourceHash": "cb98d17f724be062"
+  },
+  "schemaBuilder.inspector.refClassNone": {
+    "message": "Aucune (propriétés définies directement)",
+    "sourceHash": "6a305396e6d8a77b"
+  },
+  "schemaBuilder.inspector.refClassPlaceholder": {
+    "message": "Sélectionnez une classe à référencer",
+    "sourceHash": "6504d957935f073b"
+  },
+  "schemaBuilder.inspector.requiredField": {
+    "message": "Champ obligatoire",
+    "sourceHash": "67a874ca8902004d"
+  },
+  "schemaBuilder.inspector.ruleDescriptionHelp": {
+    "message": "Décrivez les informations que cette règle valide et fournissez des instructions précises.",
+    "sourceHash": "7f91e44f6640e0cc"
+  },
+  "schemaBuilder.inspector.ruleDescriptionPlaceholder": {
+    "message": "p. ex. Valide que le formulaire de consentement du patient est dûment signé",
+    "sourceHash": "3cf0a20eaf96634b"
+  },
+  "schemaBuilder.inspector.ruleIdHelp": {
+    "message": "Identifiant unique de cette règle (p. ex. coverage_income_ratio)",
+    "sourceHash": "77dc06cb1ba22c46"
+  },
+  "schemaBuilder.inspector.ruleIdLabel": {
+    "message": "Identifiant de la règle",
+    "sourceHash": "dfaaa170c07d7241"
+  },
+  "schemaBuilder.inspector.ruleIdPlaceholder": {
+    "message": "p. ex. coverage_income_ratio",
+    "sourceHash": "ea206d64420c472c"
+  },
+  "schemaBuilder.inspector.ruleNameLabel": {
+    "message": "Nom de la règle",
+    "sourceHash": "9f5a23325b94fcad"
+  },
+  "schemaBuilder.inspector.ruleProperties": {
+    "message": "Propriétés de la règle",
+    "sourceHash": "76e50bfd590a6306"
+  },
+  "schemaBuilder.inspector.ruleTypeHelp": {
+    "message": "Type de données que produit cette règle",
+    "sourceHash": "debe7a926f380bcc"
+  },
+  "schemaBuilder.inspector.ruleTypeLabel": {
+    "message": "Type de données de sortie de la règle",
+    "sourceHash": "a7596817f489338a"
+  },
+  "schemaBuilder.inspector.sharedClassNote": {
+    "message": "Cette classe peut être référencée par des types de document et d’autres classes. Elle n’apparaîtra que dans la section $defs des schémas qui la référencent.",
+    "sourceHash": "5ed63cf7138519b7"
+  },
+  "schemaBuilder.inspector.sharedClassTitle": {
+    "message": "Classe partagée",
+    "sourceHash": "9c3c5de4676b3140"
+  },
+  "schemaBuilder.inspector.sourcePageTypesEmpty": {
+    "message": "Aucun type de page déclaré dans la classe parente",
+    "sourceHash": "42c5259a634092b6"
+  },
+  "schemaBuilder.inspector.sourcePageTypesHelp": {
+    "message": "Sous-types de page d’où provient cette propriété. Si aucun des types de page sélectionnés n’est présent dans une section, la propriété est traitée comme MISSING selon le paramètre extraction.missing_field_handling (au lieu d’être silencieusement vide/BLANK).",
+    "sourceHash": "806215c4ae201812"
+  },
+  "schemaBuilder.inspector.sourcePageTypesLabel": {
+    "message": "Types de page sources (facultatifs)",
+    "sourceHash": "12e04f0325d4bc33"
+  },
+  "schemaBuilder.inspector.sourcePageTypesPlaceholder": {
+    "message": "Sélectionnez des types de page",
+    "sourceHash": "6401916c18aaedb4"
+  },
+  "schemaBuilder.inspector.systemPromptHelp": {
+    "message": "Remplacez l’invite système d’extraction globale pour cette classe. Si elle est définie, cette invite est utilisée au lieu du paramètre global extraction.system_prompt. Laissez vide pour utiliser la valeur par défaut.",
+    "sourceHash": "b2d90535ced3bc80"
+  },
+  "schemaBuilder.inspector.systemPromptLabel": {
+    "message": "Remplacement de l’invite système d’extraction (facultatif)",
+    "sourceHash": "e38c74eca85c3e81"
+  },
+  "schemaBuilder.inspector.taskPromptHelp": {
+    "message": "Remplacez l’invite de tâche d’extraction globale pour cette classe. Laissez vide pour utiliser la valeur par défaut. Prend en charge les mêmes espaces réservés que l’invite de tâche globale : '{'DOCUMENT_CLASS'}', '{'ATTRIBUTE_NAMES_AND_DESCRIPTIONS'}', '{'FEW_SHOT_EXAMPLES'}', '{'DOCUMENT_TEXT'}', '{'DOCUMENT_IMAGE'}' et <'<'CACHEPOINT>>.",
+    "sourceHash": "20f3fff3e81151dd"
+  },
+  "schemaBuilder.inspector.taskPromptLabel": {
+    "message": "Remplacement de l’invite de tâche d’extraction (facultatif)",
+    "sourceHash": "dab5a20d1e85e978"
+  },
+  "schemaBuilder.inspector.typeHelp": {
+    "message": "Type JSON Schema de cet attribut",
+    "sourceHash": "dd4bfba4abbd800e"
+  },
+  "schemaBuilder.inspector.typeLabel": {
+    "message": "Type",
+    "sourceHash": "baaddf70fb5d432b"
+  },
   "schemaBuilder.inspector.unresolvedRef": {
     "message": "Cet attribut renvoie à {refs}, qui {count, plural, one {n’est pas résolu} other {ne sont pas résolus}} ici : aucune définition de cette classe et aucune classe de la configuration ne porte ce nom, ou la référence ne pointe pas vers les définitions de cette classe (#/$defs/…). L’éditeur et l’extraction ne peuvent pas savoir ce qu’il contient.",
     "sourceHash": "2894ee37671b34fd"
+  },
+  "schemaBuilder.inspector.usedInHelp": {
+    "message": "{count, plural, one {Cette classe est référencée par # attribut} other {Cette classe est référencée par # attributs}}",
+    "sourceHash": "c54d8215bd217485"
+  },
+  "schemaBuilder.inspector.usedInLabel": {
+    "message": "Utilisée dans",
+    "sourceHash": "c88b643ab7bef6a7"
+  },
+  "schemaBuilder.inspector.validationEngineHelp": {
+    "message": "Choisissez le moteur de validation de cette règle",
+    "sourceHash": "c00537be1dfd1543"
+  },
+  "schemaBuilder.inspector.validationEngineLabel": {
+    "message": "Moteur de validation",
+    "sourceHash": "ee512d82645c4a6c"
+  },
+  "schemaBuilder.instanceArray.validation.bothSet": {
+    "message": "Une classe ne peut pas définir à la fois Sections multi-instance et Tableau d’instances : ces options s’excluent mutuellement. Utilisez Sections multi-instance lorsque la classe décrit UN SEUL enregistrement; utilisez Tableau d’instances lorsqu’elle liste déjà des enregistrements.",
+    "sourceHash": "5a47a15c934ab9d5"
+  },
+  "schemaBuilder.instanceArray.validation.instancesShadowed": {
+    "message": "Sections multi-instance enveloppe cette classe dans une propriété de premier niveau « instances », qui masquerait la propriété existante portant ce nom. Renommez d’abord cette propriété.",
+    "sourceHash": "e932f127b3eebca3"
+  },
+  "schemaBuilder.instanceArray.validation.itemsNotObjects": {
+    "message": "Tableau d’instances désigne « {designated} », dont les éléments sont de type « {type} » : chaque élément doit être un objet représentant un document.",
+    "sourceHash": "b5fec8bc752c9bd5"
+  },
+  "schemaBuilder.instanceArray.validation.noneAvailable": {
+    "message": "aucune",
+    "sourceHash": "140bedbf9c3f6d56"
+  },
+  "schemaBuilder.instanceArray.validation.notAName": {
+    "message": "Tableau d’instances doit être le nom d’une propriété de premier niveau de type tableau d’objets.",
+    "sourceHash": "0d3ba9410c6ab069"
+  },
+  "schemaBuilder.instanceArray.validation.notAProperty": {
+    "message": "Tableau d’instances désigne « {designated} », qui n’est pas une propriété de cette classe. Propriétés disponibles : {available}.",
+    "sourceHash": "5ff83121779aa839"
+  },
+  "schemaBuilder.instanceArray.validation.notAnArray": {
+    "message": "Tableau d’instances désigne « {designated} », dont le type est « {type} » : il doit s’agir d’un tableau, car chaque élément correspond à un document.",
+    "sourceHash": "0e52942ad1f318be"
+  },
+  "schemaBuilder.instanceArray.validation.typeUnset": {
+    "message": "non défini",
+    "sourceHash": "6cbf83e080936a8f"
+  },
+  "schemaBuilder.multiInstance.collides": {
+    "message": "Cette classe déclare déjà une propriété <strong>instances</strong> de premier niveau, que l’enveloppe masquerait. Renommez-la d’abord — sinon la configuration sera refusée à l’enregistrement.",
+    "sourceHash": "854ac6f80d7a585b"
+  },
+  "schemaBuilder.multiInstance.description": {
+    "message": "Combien d’enregistrements distincts de cette classe peuvent se retrouver dans une même section? Les sections sont découpées par CLASSE : plusieurs enregistrements de la MÊME classe peuvent donc s’y retrouver ensemble — et un schéma à enregistrement unique ne renvoie alors que le premier.",
+    "sourceHash": "7bcd5c9b6855a9b0"
+  },
+  "schemaBuilder.multiInstance.designateAvailable": {
+    "message": "Votre schéma contient déjà un tableau d’enregistrements. Désignez-le, et la section indiquera combien elle en a trouvé. Aucun changement à la sortie de l’extraction.",
+    "sourceHash": "90282100a6161901"
+  },
+  "schemaBuilder.multiInstance.designateLabel": {
+    "message": "Plusieurs — cette classe les liste déjà",
+    "sourceHash": "ec4847953d5a57aa"
+  },
+  "schemaBuilder.multiInstance.designateUnavailable": {
+    "message": "Non disponible : cette classe n’a aucune propriété de type tableau d’objets à désigner.",
+    "sourceHash": "d5942cfd19d8b9e3"
+  },
+  "schemaBuilder.multiInstance.label": {
+    "message": "Enregistrements par section",
+    "sourceHash": "1ae79194973eca0e"
+  },
+  "schemaBuilder.multiInstance.notArrayOfObjects": {
+    "message": "{name} (pas un tableau d’objets)",
+    "sourceHash": "7b545c7888043a13"
+  },
+  "schemaBuilder.multiInstance.oneDescription": {
+    "message": "Le choix habituel. Rien ne change.",
+    "sourceHash": "60dc770cfc99a8ff"
+  },
+  "schemaBuilder.multiInstance.oneLabel": {
+    "message": "Un enregistrement",
+    "sourceHash": "ee9de9156e3cf88a"
+  },
+  "schemaBuilder.multiInstance.recordArrayDescription": {
+    "message": "La propriété de premier niveau de type tableau d’objets qui contient une entrée par enregistrement.",
+    "sourceHash": "e0d025d6d142feba"
+  },
+  "schemaBuilder.multiInstance.recordArrayLabel": {
+    "message": "Tableau d’enregistrements",
+    "sourceHash": "c15a41b3ed849765"
+  },
+  "schemaBuilder.multiInstance.recordArrayPlaceholder": {
+    "message": "Sélectionnez le tableau d’enregistrements",
+    "sourceHash": "1bb34247b2005cb6"
+  },
+  "schemaBuilder.multiInstance.recordArrayRequired": {
+    "message": "Sélectionnez le tableau qui contient les enregistrements — d’ici là, cette classe est enregistrée comme « Un enregistrement ».",
+    "sourceHash": "0199404558c5cde6"
+  },
+  "schemaBuilder.multiInstance.resultingShape": {
+    "message": "Forme obtenue",
+    "sourceHash": "9acfba3e5b81bfc5"
+  },
+  "schemaBuilder.multiInstance.shape": {
+    "message": "instances[ ] → {className} → '{' {fields} '}'",
+    "sourceHash": "b3e7180202885afa"
+  },
+  "schemaBuilder.multiInstance.shapeDocument": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "schemaBuilder.multiInstance.shapeFields": {
+    "message": "vos champs",
+    "sourceHash": "a64acc1f9bd241c2"
+  },
+  "schemaBuilder.multiInstance.single": {
+    "message": "Chaque entrée est un enregistrement complet avec tous les champs de cette classe. Les références d’évaluation de cette classe doivent être migrées vers la même forme, sinon son exactitude sera d’environ 0.",
+    "sourceHash": "048e41991630303f"
+  },
+  "schemaBuilder.multiInstance.synthesizeDescription": {
+    "message": "Votre schéma décrit un seul enregistrement; l’extraction en renvoie une liste. Modifie la forme de la sortie — les références d’évaluation doivent être migrées.",
+    "sourceHash": "71844804a7fcab9e"
+  },
+  "schemaBuilder.multiInstance.synthesizeLabel": {
+    "message": "Plusieurs — envelopper ma classe à enregistrement unique",
+    "sourceHash": "0b78ffa295ff2fd8"
+  },
+  "schemaBuilder.multiInstance.wrapper": {
+    "message": "Le niveau supérieur de cette classe ne contient que le tableau <strong>{arrayName}</strong> : elle ressemble donc déjà à un paquet d’enregistrements — vous obtiendriez <strong>instances[i].{arrayName}[j]</strong>, soit un niveau de trop. Choisissez plutôt l’option <strong>cette classe les liste déjà</strong>.",
+    "sourceHash": "c045351f28e6135b"
+  },
+  "schemaBuilder.preview.advancedHeader": {
+    "message": "Fonctionnalités avancées",
+    "sourceHash": "7a7b7c823fca2c92"
+  },
+  "schemaBuilder.preview.diagramTab": {
+    "message": "Diagramme",
+    "sourceHash": "913c5e96ccce08c1"
+  },
+  "schemaBuilder.preview.draftNote": {
+    "message": "Représentation JSON Schema (draft 2020-12)",
+    "sourceHash": "7fdad48e1fbd6105"
+  },
+  "schemaBuilder.preview.editorLoading": {
+    "message": "Chargement…",
+    "sourceHash": "47d2a515ef2f05b8"
+  },
+  "schemaBuilder.preview.includesDefs": {
+    "message": "{count, plural, one {Ce schéma comprend # classe référencée dans $defs} other {Ce schéma comprend # classes référencées dans $defs}}",
+    "sourceHash": "55a2ffe6be801274"
+  },
+  "schemaBuilder.preview.jsonSchemaTab": {
+    "message": "JSON Schema",
+    "sourceHash": "13a8f29ba149c2a2"
+  },
+  "schemaBuilder.preview.optionalAttributes": {
+    "message": "Attributs facultatifs : <strong>{count, number}</strong>",
+    "sourceHash": "be439729eeb2967f"
+  },
+  "schemaBuilder.preview.overviewHeader": {
+    "message": "Aperçu des attributs",
+    "sourceHash": "3d98e7b209c746e8"
+  },
+  "schemaBuilder.preview.requiredAttributes": {
+    "message": "Attributs obligatoires : <strong>{count, number}</strong>",
+    "sourceHash": "8eb8e9a0f0e8d5de"
+  },
+  "schemaBuilder.preview.schemaForType": {
+    "message": "JSON Schema du type de document : {name}",
+    "sourceHash": "f2c744465e07a69c"
+  },
+  "schemaBuilder.preview.schemaTabLabel": {
+    "message": "Schéma {number, number}",
+    "sourceHash": "a87f3c0b2a7c52e9"
+  },
+  "schemaBuilder.preview.statsNote": {
+    "message": "Statistiques de complexité du schéma et d’utilisation des fonctionnalités (classe sélectionnée : {name})",
+    "sourceHash": "3be25154f55ef236"
+  },
+  "schemaBuilder.preview.statsTab": {
+    "message": "Statistiques",
+    "sourceHash": "a656107e99c71dea"
+  },
+  "schemaBuilder.preview.totalAttributes": {
+    "message": "Nombre total d’attributs : <strong>{count, number}</strong>",
+    "sourceHash": "0168b7050c416ec9"
+  },
+  "schemaBuilder.preview.typeArray": {
+    "message": "Tableau : <strong>{count, number}</strong>",
+    "sourceHash": "a2b65927dd7ef0db"
+  },
+  "schemaBuilder.preview.typeBoolean": {
+    "message": "Booléen : <strong>{count, number}</strong>",
+    "sourceHash": "9ddf15958ca08556"
+  },
+  "schemaBuilder.preview.typeHeader": {
+    "message": "Répartition des types",
+    "sourceHash": "ba2a437ead22f337"
+  },
+  "schemaBuilder.preview.typeNumber": {
+    "message": "Nombre/entier : <strong>{count, number}</strong>",
+    "sourceHash": "b211320c9c8a0d2c"
+  },
+  "schemaBuilder.preview.typeObject": {
+    "message": "Objet : <strong>{count, number}</strong>",
+    "sourceHash": "1f1546243754471e"
+  },
+  "schemaBuilder.preview.typeString": {
+    "message": "Chaîne : <strong>{count, number}</strong>",
+    "sourceHash": "84396e0521e303d2"
+  },
+  "schemaBuilder.preview.withComposition": {
+    "message": "Attributs avec composition (oneOf/anyOf/allOf) : <strong>{count, number}</strong>",
+    "sourceHash": "c837ce045c74f267"
+  },
+  "schemaBuilder.preview.withConditionals": {
+    "message": "Attributs avec conditions (if/then/else) : <strong>{count, number}</strong>",
+    "sourceHash": "9feb61fe0b0f55d9"
+  },
+  "schemaBuilder.preview.withConstraints": {
+    "message": "Attributs avec contraintes : <strong>{count, number}</strong>",
+    "sourceHash": "3d264fc6098252ae"
   },
   "schemaBuilder.ref.validation.dangling": {
     "message": "La classe {className} renvoie à {ref} à l’emplacement {location}, mais aucune définition de cette classe et aucune classe de la configuration ne porte ce nom; la configuration ne peut donc pas être enregistrée. Faites-le pointer vers une classe qui existe, ou retirez la référence.",
@@ -22579,13 +25779,489 @@
     "message": "La clé de ligne de « {field} » nomme {fields}, que ses lignes ne contiennent pas. Champs disponibles : {available}.",
     "sourceHash": "b9f19fdae68c7555"
   },
+  "schemaBuilder.ruleJson.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "schemaBuilder.ruleJson.configured": {
+    "message": "RuleJSON configuré",
+    "sourceHash": "7b7cbaaff67d71a7"
+  },
+  "schemaBuilder.ruleJson.descriptionRequired": {
+    "message": "La description de la règle est obligatoire. Ajoutez d’abord une description.",
+    "sourceHash": "d90476e7122c7ece"
+  },
+  "schemaBuilder.ruleJson.edit": {
+    "message": "Modifier",
+    "sourceHash": "464c4ffd019e1e96"
+  },
+  "schemaBuilder.ruleJson.fieldDescription": {
+    "message": "Contraintes SMT-LIB générées à partir de la description de la règle. Obligatoires pour la validation Z3.",
+    "sourceHash": "4e0c945d9891f91c"
+  },
+  "schemaBuilder.ruleJson.fieldLabel": {
+    "message": "RuleJSON (Z3 symbolique)",
+    "sourceHash": "a7295bd948e1c946"
+  },
+  "schemaBuilder.ruleJson.generate": {
+    "message": "Générer le RuleJSON",
+    "sourceHash": "9e6b6534186089cd"
+  },
   "schemaBuilder.ruleJson.generateAction": {
     "message": "générer le RuleJSON",
     "sourceHash": "eec4493271f1ff77"
   },
+  "schemaBuilder.ruleJson.generateFailed": {
+    "message": "Échec de la génération du RuleJSON",
+    "sourceHash": "b33dd8f7eb3fcb95"
+  },
+  "schemaBuilder.ruleJson.generateTooltip": {
+    "message": "Traduit la description de la règle en langage naturel en contraintes SMT-LIB formelles que le solveur Z3 utilise pour une validation déterministe",
+    "sourceHash": "cbab4480b8253b3b"
+  },
+  "schemaBuilder.ruleJson.invalidJson": {
+    "message": "JSON non valide. Veuillez corriger les erreurs de syntaxe avant d’enregistrer.",
+    "sourceHash": "6d0623dca0cbfcad"
+  },
   "schemaBuilder.ruleJson.notConfigured": {
     "message": "Aucun RuleJSON n’est configuré pour cette règle.",
     "sourceHash": "0dbea273459577c8"
+  },
+  "schemaBuilder.ruleJson.regenerate": {
+    "message": "Régénérer",
+    "sourceHash": "1651031bf58d8eea"
+  },
+  "schemaBuilder.ruleJson.remove": {
+    "message": "Supprimer",
+    "sourceHash": "c3812fc4acb861d5"
+  },
+  "schemaBuilder.ruleJson.save": {
+    "message": "Enregistrer",
+    "sourceHash": "1509f561f2416598"
+  },
+  "schemaBuilder.ruleJson.translating": {
+    "message": "Traduction de la règle en contraintes SMT-LIB…",
+    "sourceHash": "67a57669c27e440c"
+  },
+  "schemaBuilder.standardClasses.attributeCount": {
+    "message": "{count, plural, one {# attribut} other {# attributs}}",
+    "sourceHash": "2be55dc50f54b4b9"
+  },
+  "schemaBuilder.standardClasses.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "schemaBuilder.standardClasses.columnAttribute": {
+    "message": "Attribut",
+    "sourceHash": "1d289028b79437ae"
+  },
+  "schemaBuilder.standardClasses.columnDescription": {
+    "message": "Description",
+    "sourceHash": "526e0087cc3f254d"
+  },
+  "schemaBuilder.standardClasses.columnType": {
+    "message": "Type",
+    "sourceHash": "baaddf70fb5d432b"
+  },
+  "schemaBuilder.standardClasses.duplicate": {
+    "message": "Doublon",
+    "sourceHash": "02cdaabfca805d6a"
+  },
+  "schemaBuilder.standardClasses.duplicateWarning": {
+    "message": "Une classe portant ce nom existe déjà. L’importation ajoutera un doublon.",
+    "sourceHash": "8cb0cae938e6dc44"
+  },
+  "schemaBuilder.standardClasses.hasLists": {
+    "message": "listes",
+    "sourceHash": "4c14c4a453f98de4"
+  },
+  "schemaBuilder.standardClasses.hasNested": {
+    "message": "imbriqués",
+    "sourceHash": "233562de1a0288b1"
+  },
+  "schemaBuilder.standardClasses.importSelected": {
+    "message": "Importer la sélection ({count, number})",
+    "sourceHash": "2976179c3e8c6cc0"
+  },
+  "schemaBuilder.standardClasses.noMatch": {
+    "message": "Aucune classe standard ne correspond à votre recherche.",
+    "sourceHash": "1187a2d06145456b"
+  },
+  "schemaBuilder.standardClasses.note": {
+    "message": "Les classes standard utilisent des schémas optimisés par AWS provenant des plans standard de BDA. Vous pouvez personnaliser les attributs après l’importation.",
+    "sourceHash": "d714ea1be0e61a5b"
+  },
+  "schemaBuilder.standardClasses.previewAttributes": {
+    "message": "Aperçu des attributs",
+    "sourceHash": "6f8ea32f602adf27"
+  },
+  "schemaBuilder.standardClasses.search": {
+    "message": "Rechercher des classes standard…",
+    "sourceHash": "55b1381f480d3f12"
+  },
+  "schemaBuilder.standardClasses.typeObjectRef": {
+    "message": "objet ($ref)",
+    "sourceHash": "42f85acdafe554bb"
+  },
+  "schemaBuilder.standardClasses.warningLabel": {
+    "message": "Avertissement",
+    "sourceHash": "e981ddae45d8f4ca"
+  },
+  "schemaBuilder.validation.attributeNoType": {
+    "message": "L’attribut doit avoir un type, un $ref ou un mot-clé de composition",
+    "sourceHash": "f87670885d6f4f41"
+  },
+  "schemaBuilder.validation.attributeNotObject": {
+    "message": "L’attribut doit être un objet",
+    "sourceHash": "145c8c5bf18e8dee"
+  },
+  "schemaBuilder.validation.circularReference": {
+    "message": "Référence circulaire détectée : {chain}",
+    "sourceHash": "395bafd32d049c00"
+  },
+  "schemaBuilder.validation.constAndEnum": {
+    "message": "Impossible d’avoir à la fois const et enum",
+    "sourceHash": "039066d69763fd9c"
+  },
+  "schemaBuilder.validation.maximumAndExclusive": {
+    "message": "Impossible d’avoir à la fois maximum et exclusiveMaximum",
+    "sourceHash": "3e2077ba6e35e4bb"
+  },
+  "schemaBuilder.validation.minContainsAboveMax": {
+    "message": "minContains ne peut pas être supérieur à maxContains",
+    "sourceHash": "ff922627edc72a25"
+  },
+  "schemaBuilder.validation.minItemsAboveMax": {
+    "message": "minItems ne peut pas être supérieur à maxItems",
+    "sourceHash": "3c3ea364bf5cfacc"
+  },
+  "schemaBuilder.validation.minLengthAboveMax": {
+    "message": "minLength ne peut pas être supérieur à maxLength",
+    "sourceHash": "8b5d51fb3bb7990d"
+  },
+  "schemaBuilder.validation.minPropertiesAboveMax": {
+    "message": "minProperties ne peut pas être supérieur à maxProperties",
+    "sourceHash": "1935dfd61a5e8cf7"
+  },
+  "schemaBuilder.validation.minimumAboveMaximum": {
+    "message": "minimum ne peut pas être supérieur à maximum",
+    "sourceHash": "e09792dd117676a1"
+  },
+  "schemaBuilder.validation.minimumAndExclusive": {
+    "message": "Impossible d’avoir à la fois minimum et exclusiveMinimum",
+    "sourceHash": "6ff8e92a9b393745"
+  },
+  "schemaBuilder.validation.missingRequired": {
+    "message": "doit avoir la propriété requise « {property} »",
+    "sourceHash": "cd36521b4978a2f4"
+  },
+  "schemaBuilder.validation.mustBeObject": {
+    "message": "doit être un objet",
+    "sourceHash": "fd300d6e91755d22"
+  },
+  "schemaBuilder.validation.mustBeString": {
+    "message": "doit être une chaîne",
+    "sourceHash": "e183137276b567c1"
+  },
+  "schemaBuilder.validation.readOnlyAndWriteOnly": {
+    "message": "Impossible d’être à la fois readOnly et writeOnly",
+    "sourceHash": "b1357822a0df59d8"
+  },
+  "schemaBuilder.validation.undefinedClass": {
+    "message": "Référence à une classe non définie : {className}",
+    "sourceHash": "5979d129b9cf08b5"
+  },
+  "schemaBuilder.validation.unknownError": {
+    "message": "Erreur de validation inconnue",
+    "sourceHash": "ec4ed30cb03161b4"
+  },
+  "schemaConstants.decisionQuestionType.choice": {
+    "message": "Choix",
+    "sourceHash": "efa0389ac6fce142"
+  },
+  "schemaConstants.decisionQuestionType.noul": {
+    "message": "Oui / non",
+    "sourceHash": "4fd68e1d9814fb1b"
+  },
+  "schemaConstants.decisionQuestionType.score": {
+    "message": "Score",
+    "sourceHash": "38e5a46cbc5ad328"
+  },
+  "schemaConstants.decisionQuestionTypeDescription.choice": {
+    "message": "Choisit une option parmi 2 à 255 options nommées, chacune accompagnée d’une description.",
+    "sourceHash": "acaf4ad8cbff6def"
+  },
+  "schemaConstants.decisionQuestionTypeDescription.noul": {
+    "message": "Renvoie la probabilité que l’énoncé soit vrai. Critères facultatifs pour vrai et pour faux.",
+    "sourceHash": "64594993489e2426"
+  },
+  "schemaConstants.decisionQuestionTypeDescription.score": {
+    "message": "Évalue selon 2 à 10 niveaux ordonnés, du plus bas au plus élevé.",
+    "sourceHash": "454ae288bdc08b86"
+  },
+  "schemaConstants.evaluationMethod.date": {
+    "message": "Date",
+    "sourceHash": "99c40ab405926cb5"
+  },
+  "schemaConstants.evaluationMethod.exact": {
+    "message": "Exacte",
+    "sourceHash": "b5aee780c3bf589d"
+  },
+  "schemaConstants.evaluationMethod.fuzzy": {
+    "message": "Approximative",
+    "sourceHash": "49a3ae7f70d454fa"
+  },
+  "schemaConstants.evaluationMethod.hungarian": {
+    "message": "Hongroise",
+    "sourceHash": "58801e6907f0ab9d"
+  },
+  "schemaConstants.evaluationMethod.levenshtein": {
+    "message": "Levenshtein",
+    "sourceHash": "77d0d7cb81fc5e69"
+  },
+  "schemaConstants.evaluationMethod.llm": {
+    "message": "LLM",
+    "sourceHash": "674900a77b798af1"
+  },
+  "schemaConstants.evaluationMethod.numericExact": {
+    "message": "Numérique exacte",
+    "sourceHash": "d49704bcc7177ef9"
+  },
+  "schemaConstants.evaluationMethod.semantic": {
+    "message": "Sémantique",
+    "sourceHash": "9c11c99c771fe69a"
+  },
+  "schemaConstants.evaluationMethodDescription.date": {
+    "message": "Correspondance de dates indépendante du format (p. ex. 01/05/2024 = 2024-01-05)",
+    "sourceHash": "e880e78182c75e57"
+  },
+  "schemaConstants.evaluationMethodDescription.exact": {
+    "message": "Correspondance caractère par caractère après normalisation",
+    "sourceHash": "862c8a0a6472183d"
+  },
+  "schemaConstants.evaluationMethodDescription.fuzzy": {
+    "message": "Tolère de légères variations de mise en forme",
+    "sourceHash": "57e6b49eadc4eba7"
+  },
+  "schemaConstants.evaluationMethodDescription.hungarian": {
+    "message": "Appariement optimal pour les tableaux d’objets (List[Object] seulement)",
+    "sourceHash": "f7d5956128c9e517"
+  },
+  "schemaConstants.evaluationMethodDescription.levenshtein": {
+    "message": "Correspondance fondée sur la distance entre chaînes",
+    "sourceHash": "fd80e7f36d8e45d7"
+  },
+  "schemaConstants.evaluationMethodDescription.llm": {
+    "message": "Équivalence fonctionnelle évaluée par l’IA",
+    "sourceHash": "3f3f1b2b4436b115"
+  },
+  "schemaConstants.evaluationMethodDescription.numericExact": {
+    "message": "Comparaison numérique (devise et format normalisés)",
+    "sourceHash": "7546887c9f5e78c8"
+  },
+  "schemaConstants.evaluationMethodDescription.semantic": {
+    "message": "Comparaison du sens fondée sur les plongements",
+    "sourceHash": "6ceac46509ee079c"
+  },
+  "schemaConstants.format.date": {
+    "message": "Date (p. ex. 2024-12-25)",
+    "sourceHash": "1ceeab5c8b6eb486"
+  },
+  "schemaConstants.format.dateTime": {
+    "message": "Date et heure (p. ex. 2024-12-25T14:30:00Z)",
+    "sourceHash": "69b27b209b505dcc"
+  },
+  "schemaConstants.format.duration": {
+    "message": "Durée (p. ex. P3Y6M4D)",
+    "sourceHash": "8136b87f9476294c"
+  },
+  "schemaConstants.format.email": {
+    "message": "Courriel (p. ex. user@example.com)",
+    "sourceHash": "145447091b91dcc5"
+  },
+  "schemaConstants.format.hostname": {
+    "message": "Nom d’hôte (p. ex. example.com)",
+    "sourceHash": "3f150c7b734adf51"
+  },
+  "schemaConstants.format.idnEmail": {
+    "message": "Courriel IDN (p. ex. user@example.com)",
+    "sourceHash": "188cf403bd765ff9"
+  },
+  "schemaConstants.format.idnHostname": {
+    "message": "Nom d’hôte IDN (p. ex. example.com)",
+    "sourceHash": "9fdce1cc2579a24d"
+  },
+  "schemaConstants.format.ipv4": {
+    "message": "IPv4 (p. ex. 192.168.1.1)",
+    "sourceHash": "978cd85300ed8915"
+  },
+  "schemaConstants.format.ipv6": {
+    "message": "IPv6 (p. ex. 2001:db8::1)",
+    "sourceHash": "b38f0fcda7cdc3ba"
+  },
+  "schemaConstants.format.iri": {
+    "message": "IRI (p. ex. https://example.com/path)",
+    "sourceHash": "d6411c820476f542"
+  },
+  "schemaConstants.format.iriReference": {
+    "message": "Référence d’IRI",
+    "sourceHash": "2e1d220a7c240b8b"
+  },
+  "schemaConstants.format.jsonPointer": {
+    "message": "Pointeur JSON (p. ex. /foo/bar)",
+    "sourceHash": "e03222fc99ff7942"
+  },
+  "schemaConstants.format.none": {
+    "message": "Aucun",
+    "sourceHash": "dc937b59892604f5"
+  },
+  "schemaConstants.format.regex": {
+    "message": "Expression régulière (p. ex. ^[a-z]+$)",
+    "sourceHash": "6445c141e7d29c29"
+  },
+  "schemaConstants.format.relativeJsonPointer": {
+    "message": "Pointeur JSON relatif (p. ex. 1/foo)",
+    "sourceHash": "d098adec74ff25de"
+  },
+  "schemaConstants.format.time": {
+    "message": "Heure (p. ex. 14:30:00)",
+    "sourceHash": "2db2331f17f6481b"
+  },
+  "schemaConstants.format.uri": {
+    "message": "URI (p. ex. https://example.com/path)",
+    "sourceHash": "39bd6bf065132711"
+  },
+  "schemaConstants.format.uriReference": {
+    "message": "Référence d’URI (p. ex. /path/to/resource)",
+    "sourceHash": "00c0815f884d935b"
+  },
+  "schemaConstants.format.uriTemplate": {
+    "message": "Gabarit d’URI (p. ex. /users/'{'id'}')",
+    "sourceHash": "736e0910f1d30f42"
+  },
+  "schemaConstants.format.uuid": {
+    "message": "UUID (p. ex. 550e8400-e29b-41d4-a716-446655440000)",
+    "sourceHash": "f33a20c507420c95"
+  },
+  "schemaConstants.formatDescription.date": {
+    "message": "Date ISO 8601 : YYYY-MM-DD",
+    "sourceHash": "172c97358c8f9d00"
+  },
+  "schemaConstants.formatDescription.dateTime": {
+    "message": "Date et heure ISO 8601",
+    "sourceHash": "ad6e3e2ced232cb8"
+  },
+  "schemaConstants.formatDescription.duration": {
+    "message": "Durée ISO 8601",
+    "sourceHash": "cc6ac9c8b7386ad6"
+  },
+  "schemaConstants.formatDescription.email": {
+    "message": "Adresse courriel RFC 5321",
+    "sourceHash": "8be0083bac39313e"
+  },
+  "schemaConstants.formatDescription.hostname": {
+    "message": "Nom d’hôte RFC 1123",
+    "sourceHash": "11721d754445a70f"
+  },
+  "schemaConstants.formatDescription.idnEmail": {
+    "message": "Adresse courriel internationalisée",
+    "sourceHash": "5539e710487fe222"
+  },
+  "schemaConstants.formatDescription.idnHostname": {
+    "message": "Nom d’hôte internationalisé",
+    "sourceHash": "9d064a78f473685f"
+  },
+  "schemaConstants.formatDescription.ipv4": {
+    "message": "Adresse IPv4",
+    "sourceHash": "fa2e69b5c7c11924"
+  },
+  "schemaConstants.formatDescription.ipv6": {
+    "message": "Adresse IPv6",
+    "sourceHash": "e253c6218a4eab81"
+  },
+  "schemaConstants.formatDescription.iri": {
+    "message": "URI internationalisé",
+    "sourceHash": "1c11e7feea711a1d"
+  },
+  "schemaConstants.formatDescription.iriReference": {
+    "message": "IRI ou référence relative",
+    "sourceHash": "9e0511fdd91339d5"
+  },
+  "schemaConstants.formatDescription.jsonPointer": {
+    "message": "Pointeur JSON RFC 6901",
+    "sourceHash": "124318421a68bd81"
+  },
+  "schemaConstants.formatDescription.none": {
+    "message": "Aucune validation de format",
+    "sourceHash": "6f2c2779766e4883"
+  },
+  "schemaConstants.formatDescription.regex": {
+    "message": "Expression régulière ECMA-262",
+    "sourceHash": "218040ebdefc9921"
+  },
+  "schemaConstants.formatDescription.relativeJsonPointer": {
+    "message": "Pointeur JSON relatif",
+    "sourceHash": "0c4fcf43b9855ffc"
+  },
+  "schemaConstants.formatDescription.time": {
+    "message": "Heure ISO 8601 : HH:MM:SS",
+    "sourceHash": "496d4d9846514af3"
+  },
+  "schemaConstants.formatDescription.uri": {
+    "message": "URI RFC 3986",
+    "sourceHash": "9d6cae2841b0ab24"
+  },
+  "schemaConstants.formatDescription.uriReference": {
+    "message": "URI ou référence relative",
+    "sourceHash": "e339ce2b0a602b8e"
+  },
+  "schemaConstants.formatDescription.uriTemplate": {
+    "message": "Gabarit d’URI RFC 6570",
+    "sourceHash": "7afa4a7c9b456dd7"
+  },
+  "schemaConstants.formatDescription.uuid": {
+    "message": "UUID RFC 4122",
+    "sourceHash": "de0632db3253d3eb"
+  },
+  "schemaConstants.modelOverride.useGlobalDefault": {
+    "message": "(Utiliser la valeur globale par défaut)",
+    "sourceHash": "5a6ac4334e250461"
+  },
+  "schemaConstants.type.array": {
+    "message": "Tableau",
+    "sourceHash": "f0cf39d0be3efbb6"
+  },
+  "schemaConstants.type.boolean": {
+    "message": "Booléen",
+    "sourceHash": "a066ff921096d0f9"
+  },
+  "schemaConstants.type.integer": {
+    "message": "Entier",
+    "sourceHash": "2876814bd73accf5"
+  },
+  "schemaConstants.type.null": {
+    "message": "Null",
+    "sourceHash": "fa1d2db62d4d952e"
+  },
+  "schemaConstants.type.number": {
+    "message": "Nombre",
+    "sourceHash": "bd82cf16699be29e"
+  },
+  "schemaConstants.type.object": {
+    "message": "Objet",
+    "sourceHash": "62a6da8735c18e2d"
+  },
+  "schemaConstants.type.string": {
+    "message": "Chaîne",
+    "sourceHash": "b2ef230e7f4f315a"
+  },
+  "schemaConstants.validationEngine.llm": {
+    "message": "Sémantique (LLM)",
+    "sourceHash": "dc22f968a78f0755"
+  },
+  "schemaConstants.validationEngine.z3": {
+    "message": "Symbolique (Z3)",
+    "sourceHash": "15401781f5a9350b"
   },
   "tenantSelection.gate.applying": {
     "message": "Application de votre locataire…",
@@ -27952,7 +31628,7 @@
     "sourceHash": "0bcecf6650e5fa35"
   },
   "userManagement.emptyScope.off": {
-    "message": "Laissez vide pour un accès sans restriction à toutes les versions.",
+    "message": "Laissez vide pour un accès sans restriction à tous les profils.",
     "sourceHash": "deafa7ef1baae145"
   },
   "userManagement.emptyScope.strict": {
@@ -28140,7 +31816,7 @@
     "sourceHash": "ff8059dc6752afdd"
   },
   "userManagement.table.allVersions": {
-    "message": "Toutes les versions",
+    "message": "Tous les profils",
     "sourceHash": "6473ccf96fd69ec9"
   },
   "userManagement.table.configScopeColumn": {

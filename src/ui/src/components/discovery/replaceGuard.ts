@@ -6,8 +6,17 @@
 // the run would be classified against an empty list. The panels apply the same rule
 // before submitting, so the user is told before anything is uploaded.
 
-export const REPLACE_ON_ACTIVE_MESSAGE =
-  "Replace can't be used on the active configuration profile, because documents being processed would be classified against an empty class list while discovery runs. Choose Add to existing schema, or discover into another profile and activate it afterwards.";
+import { defineMessages, type NoMessageValues } from 'react-intl';
+
+export const replaceGuardMessages = defineMessages<{ replaceOnActive: NoMessageValues }>({
+  replaceOnActive: {
+    id: 'discovery.replaceGuard.replaceOnActive',
+    defaultMessage:
+      "Replace can't be used on the active configuration profile, because documents being processed would be classified against an empty class list while discovery runs. Choose Add to existing schema, or discover into another profile and activate it afterwards.",
+    description:
+      'Error shown on the Discovery upload forms (single document, policy and multiple documents) when Replace existing schema is chosen with the active configuration profile. "Add to existing schema" names the other save mode of the same form.',
+  },
+});
 
 interface VersionLike {
   versionName: string;

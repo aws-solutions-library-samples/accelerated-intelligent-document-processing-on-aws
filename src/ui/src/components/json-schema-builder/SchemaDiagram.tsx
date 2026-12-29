@@ -3,6 +3,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Box, Alert, SpaceBetween, Badge } from '@cloudscape-design/components';
+import { FormattedMessage, defineMessages, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { X_AWS_IDP_DOCUMENT_TYPE } from '../../constants/schemaConstants';
 import {
   colorBackgroundContainerContent,
@@ -12,6 +13,86 @@ import {
   colorTextBodyDefault,
   colorTextBodySecondary,
 } from '@cloudscape-design/design-tokens';
+
+const messages = defineMessages<{
+  arrayOfClass: { readonly className: string };
+  arrayOfType: { readonly type: string };
+  arrayOfItem: NoMessageValues;
+  moreAttributes: { readonly count: number };
+  empty: NoMessageValues;
+  legend: { readonly code: MessageTag };
+  noRelationships: NoMessageValues;
+  ariaLabel: NoMessageValues;
+  documentType: NoMessageValues;
+  sharedClass: NoMessageValues;
+  unreferenced: { readonly names: string };
+}>({
+  arrayOfClass: {
+    id: 'schemaBuilder.diagram.arrayOfClass',
+    defaultMessage: 'array[{className}]',
+    description:
+      'Type shown at the right of an attribute row of a class box in the schema diagram, for a list of another class. {className} is the class name, shown as stored.',
+  },
+  arrayOfType: {
+    id: 'schemaBuilder.diagram.arrayOfType',
+    defaultMessage: 'array[{type}]',
+    description:
+      'Type shown at the right of an attribute row of a class box in the schema diagram, for a list of a simple type. {type} is the JSON Schema type of the items, shown as stored (such as string).',
+  },
+  arrayOfItem: {
+    id: 'schemaBuilder.diagram.arrayOfItem',
+    defaultMessage: 'array[item]',
+    description:
+      'Type shown at the right of an attribute row of a class box in the schema diagram, for a list whose item type is not declared. The word in brackets stands for the unknown item type.',
+  },
+  moreAttributes: {
+    id: 'schemaBuilder.diagram.moreAttributes',
+    defaultMessage: '… +{count, number} more',
+    description:
+      'Last row of a class box in the schema diagram when the class has more attributes than the box shows. {count} is how many are not shown. The row is cut when it is too long for the box.',
+  },
+  empty: {
+    id: 'schemaBuilder.diagram.empty',
+    defaultMessage: 'Add classes and attributes to see the entity-relationship diagram.',
+    description: 'Shown in the Diagram tab of the schema builder preview when there is no class yet.',
+  },
+  legend: {
+    id: 'schemaBuilder.diagram.legend',
+    defaultMessage:
+      'Document types and the classes they reference via <code>$ref</code>. Solid arrow = single object, dashed arrow = array/list. Click a class to open it.',
+    description:
+      'Explanation above the schema diagram. $ref is the JSON Schema keyword for a reference, shown in code type; it stays as it is.',
+  },
+  noRelationships: {
+    id: 'schemaBuilder.diagram.noRelationships',
+    defaultMessage:
+      'No relationships between classes yet. Reference a shared class from an attribute (object or array) to see connections here.',
+    description: 'Notice above the schema diagram when no class refers to another class.',
+  },
+  ariaLabel: {
+    id: 'schemaBuilder.diagram.ariaLabel',
+    defaultMessage: 'Schema entity-relationship diagram',
+    description: 'Screen reader label of the schema diagram, a picture of the classes and the references between them.',
+  },
+  documentType: {
+    id: 'schemaBuilder.diagram.documentType',
+    defaultMessage: 'Document type',
+    description: 'Legend badge under the schema diagram for the classes that are document types (blue header).',
+  },
+  sharedClass: {
+    id: 'schemaBuilder.diagram.sharedClass',
+    defaultMessage: 'Shared class',
+    description: 'Legend badge under the schema diagram for the shared classes that document types refer to (grey header).',
+  },
+  unreferenced: {
+    id: 'schemaBuilder.diagram.unreferenced',
+    defaultMessage: 'Unreferenced shared classes: {names}',
+    description:
+      'Legend line under the schema diagram naming the shared classes that no class refers to. {names} is their names, shown as stored, separated by commas.',
+  },
+});
+
+const code = (chunks: React.ReactNode[]): React.JSX.Element => <code>{chunks}</code>;
 
 // A dependency-free entity-relationship diagram of the schema: each class is a
 // node listing its attributes; $ref / items.$ref relationships are drawn as
@@ -68,6 +149,7 @@ const PADDING = 24;
 const MAX_ATTR_ROWS = 12; // cap visible attribute rows per node to keep it readable
 
 const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }: SchemaDiagramProps): React.JSX.Element => {
+  const intl = useIntl();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const { nodes, edges, width, height, unreferenced } = useMemo(() => {
@@ -151,13 +233,17 @@ const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }
           const objRef = refToName(attr.$ref);
           const arrRef = refToName(attr.items?.$ref);
           if (objRef) badge = objRef;
-          else if (arrRef) badge = `array[${arrRef}]`;
-          else if (attr.type === 'array') badge = `array[${attr.items?.type || 'item'}]`;
+          else if (arrRef) badge = intl.formatMessage(messages.arrayOfClass, { className: arrRef });
+          else if (attr.type === 'array') {
+            badge = attr.items?.type
+              ? intl.formatMessage(messages.arrayOfType, { type: attr.items.type })
+              : intl.formatMessage(messages.arrayOfItem);
+          }
           return { name, badge };
         });
         const hiddenCount = Object.keys(props).length - entries.length;
         if (hiddenCount > 0) {
-          attrRows.push({ name: `… +${hiddenCount} more`, badge: '' });
+          attrRows.push({ name: intl.formatMessage(messages.moreAttributes, { count: hiddenCount }), badge: '' });
         }
         const h = HEADER_HEIGHT + Math.max(1, attrRows.length) * ROW_HEIGHT + 8;
         const x = PADDING + col * (NODE_WIDTH + COL_HGAP);
@@ -181,12 +267,12 @@ const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }
       height: Math.max(maxColHeight + PADDING, 200),
       unreferenced: unreferencedNames,
     };
-  }, [classes]);
+  }, [classes, intl]);
 
   if (classes.length === 0) {
     return (
       <Box textAlign="center" padding="xxl">
-        <Alert type="info">Add classes and attributes to see the entity-relationship diagram.</Alert>
+        <Alert type="info">{intl.formatMessage(messages.empty)}</Alert>
       </Box>
     );
   }
@@ -196,18 +282,13 @@ const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }
   return (
     <SpaceBetween size="s">
       <Box color="text-body-secondary" fontSize="body-s">
-        Document types and the classes they reference via <code>$ref</code>. Solid arrow = single object, dashed arrow = array/list. Click a
-        class to open it.
+        <FormattedMessage {...messages.legend} values={{ code }} />
       </Box>
-      {!hasEdges && (
-        <Alert type="info">
-          No relationships between classes yet. Reference a shared class from an attribute (object or array) to see connections here.
-        </Alert>
-      )}
+      {!hasEdges && <Alert type="info">{intl.formatMessage(messages.noRelationships)}</Alert>}
       <div
         style={{ overflow: 'auto', maxHeight: 'calc(100vh - 360px)', border: `1px solid ${colorBorderDividerSecondary}`, borderRadius: 8 }}
       >
-        <svg width={width} height={height} role="img" aria-label="Schema entity-relationship diagram" style={{ display: 'block' }}>
+        <svg width={width} height={height} role="img" aria-label={intl.formatMessage(messages.ariaLabel)} style={{ display: 'block' }}>
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: colorTextBodySecondary }} />
@@ -291,9 +372,9 @@ const SchemaDiagram = ({ classes, selectedClassId = null, onSelectClass = null }
       </div>
       <Box fontSize="body-s" color="text-body-secondary">
         <SpaceBetween direction="horizontal" size="xs">
-          <Badge color="blue">Document type</Badge>
-          <Badge color="grey">Shared class</Badge>
-          {unreferenced.length > 0 && <span>Unreferenced shared classes: {unreferenced.join(', ')}</span>}
+          <Badge color="blue">{intl.formatMessage(messages.documentType)}</Badge>
+          <Badge color="grey">{intl.formatMessage(messages.sharedClass)}</Badge>
+          {unreferenced.length > 0 && <span>{intl.formatMessage(messages.unreferenced, { names: unreferenced.join(', ') })}</span>}
         </SpaceBetween>
       </Box>
     </SpaceBetween>

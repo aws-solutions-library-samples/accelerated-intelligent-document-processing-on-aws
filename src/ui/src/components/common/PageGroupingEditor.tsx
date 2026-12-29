@@ -79,6 +79,7 @@ import {
 import { createPortal } from 'react-dom';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 import {
+  Announcements,
   DndContext,
   DragEndEvent,
   DragOverlay,
@@ -86,6 +87,7 @@ import {
   KeyboardSensor,
   PointerSensor,
   closestCenter,
+  ScreenReaderInstructions,
   useDraggable,
   useDroppable,
   useSensor,
@@ -124,6 +126,7 @@ const messages = defineMessages<{
   movePage: { readonly id: number };
   movePageWithSelection: { readonly id: number; readonly others: number };
   drag: { readonly id: number };
+  roleDescription: NoMessageValues;
   dragWithSelection: { readonly id: number; readonly others: number };
   selectPage: { readonly id: number };
   viewFullPage: NoMessageValues;
@@ -174,6 +177,12 @@ const messages = defineMessages<{
     defaultMessage: 'Page {id}, drag to reorder it or move it to another section',
     description:
       "Label, for screen readers, of a page's thumbnail on the Edit Page Grouping board, which is dragged to move the page. {id} is the page's number.",
+  },
+  roleDescription: {
+    id: 'common.pageGrouping.roleDescription',
+    defaultMessage: 'draggable page',
+    description:
+      "What a screen reader calls a page's thumbnail on the Edit Page Grouping board, the handle a page is dragged by (its role description), said with the page's label. Lowercase, like a role name.",
   },
   dragWithSelection: {
     id: 'common.pageGrouping.dragWithSelection',
@@ -323,6 +332,145 @@ const messages = defineMessages<{
       "Shown beside a spinner in a page's full-size view, opened from the Edit Page Grouping board, while the page's image is not ready.",
   },
 });
+
+/**
+ * What a screen reader says while a page is dragged by keyboard (dnd-kit's `accessibility`
+ * option). One whole sentence each, so every word can agree. `{id}` is the page's number,
+ * `{section}` a section's number and `{before}` the number of the page it would land before.
+ * `{others}` is how many other selected pages move with the dragged one (0 when the dragged
+ * page is not part of a selection).
+ */
+const dragMessages = defineMessages<{
+  instructions: NoMessageValues;
+  start: { readonly id: number; readonly others: number };
+  overBefore: { readonly id: number; readonly before: number; readonly section: string; readonly others: number };
+  overInOrder: { readonly id: number; readonly section: string; readonly others: number };
+  overNothing: { readonly id: number };
+  endBefore: { readonly id: number; readonly before: number; readonly section: string; readonly others: number };
+  endInOrder: { readonly id: number; readonly section: string; readonly others: number };
+  endNothing: { readonly id: number };
+  cancel: { readonly id: number };
+}>({
+  instructions: {
+    id: 'common.pageGrouping.dragInstructions',
+    defaultMessage:
+      "To pick up a page, press the space bar or Enter. While you hold it, press the arrow keys to move it over another page or section, then press the space bar or Enter to drop it, or Escape to cancel. Each page's menu also moves it.",
+    description:
+      "Hidden instructions a screen reader reads on a page's thumbnail on the Edit Page Grouping board, where pages are dragged between sections. The menu is the one opened by the page's Move page button.",
+  },
+  start: {
+    id: 'common.pageGrouping.dragStart',
+    defaultMessage:
+      'Picked up page {id}. {others, plural, =0 {} one {# other selected page moves with it.} other {# other selected pages move with it.}}',
+    description:
+      "Announced by a screen reader when a page is picked up on the Edit Page Grouping board. {id} is the page's number; {others} is how many other selected pages move with it, 0 when none.",
+  },
+  overBefore: {
+    id: 'common.pageGrouping.dragOverBefore',
+    defaultMessage:
+      'Page {id} is over page {before} in section {section}. Dropping it here puts it before page {before}. {others, plural, =0 {} one {# other selected page moves with it.} other {# other selected pages move with it.}}',
+    description:
+      "Announced by a screen reader while a dragged page is over another page on the Edit Page Grouping board. {id} is the dragged page's number; {before} is the number of the page it is over; {section} is the number of that page's section; {others} is how many other selected pages move with it, 0 when none.",
+  },
+  overInOrder: {
+    id: 'common.pageGrouping.dragOverInOrder',
+    defaultMessage:
+      'Page {id} is over section {section}. Dropping it here puts it in that section in document order. {others, plural, =0 {} one {# other selected page moves with it.} other {# other selected pages move with it.}}',
+    description:
+      "Announced by a screen reader while a dragged page is over a section's column, or over itself or a page that moves with it, on the Edit Page Grouping board. {id} is the dragged page's number; {section} is the section's number; {others} is how many other selected pages move with it, 0 when none. Document order is the order of the pages in the document.",
+  },
+  overNothing: {
+    id: 'common.pageGrouping.dragOverNothing',
+    defaultMessage: 'Page {id} is not over a place where it can be dropped.',
+    description:
+      "Announced by a screen reader while a dragged page is not over any page or section on the Edit Page Grouping board. {id} is the dragged page's number.",
+  },
+  endBefore: {
+    id: 'common.pageGrouping.dragEndBefore',
+    defaultMessage:
+      'Dropped page {id} before page {before} in section {section}. {others, plural, =0 {} one {# other selected page moved with it.} other {# other selected pages moved with it.}}',
+    description:
+      "Announced by a screen reader when a page is dropped on another page on the Edit Page Grouping board. {id} is the dropped page's number; {before} is the number of the page it was dropped before; {section} is the number of that page's section; {others} is how many other selected pages moved with it, 0 when none.",
+  },
+  endInOrder: {
+    id: 'common.pageGrouping.dragEndInOrder',
+    defaultMessage:
+      'Dropped page {id} in section {section}, in document order. {others, plural, =0 {} one {# other selected page moved with it.} other {# other selected pages moved with it.}}',
+    description:
+      "Announced by a screen reader when a page is dropped on a section's column, or on itself or a page that moves with it, on the Edit Page Grouping board. {id} is the dropped page's number; {section} is the section's number; {others} is how many other selected pages moved with it, 0 when none. Document order is the order of the pages in the document.",
+  },
+  endNothing: {
+    id: 'common.pageGrouping.dragEndNothing',
+    defaultMessage: 'Dropped page {id} outside any section. Nothing moved.',
+    description:
+      "Announced by a screen reader when a page is dropped where it cannot land on the Edit Page Grouping board. {id} is the dropped page's number.",
+  },
+  cancel: {
+    id: 'common.pageGrouping.dragCancel',
+    defaultMessage: 'Moving page {id} was cancelled. Nothing moved.',
+    description:
+      "Announced by a screen reader when dragging a page is cancelled with Escape on the Edit Page Grouping board. {id} is the page's number.",
+  },
+});
+
+/**
+ * The board's screen-reader text for dnd-kit (`DndContext`'s `accessibility`): the instructions and
+ * the announcements, worded with `intl`. dnd-kit reads the page and the place from the data each
+ * draggable and droppable carries, never from their ids, so the sentences name pages and sections
+ * as the board does. `selectedPageIds` is the selection, which moves with a page that is part of it.
+ */
+export const pageBoardDragAccessibility = (
+  intl: Pick<IntlShape, 'formatMessage'>,
+  selectedPageIds: ReadonlySet<number>,
+): { announcements: Announcements; screenReaderInstructions: ScreenReaderInstructions } => {
+  type Carrier = { data: { current?: unknown } };
+  const pageOf = (active: Carrier): number | undefined => (active.data.current as { pageId?: number } | undefined)?.pageId;
+  const placeOf = (over: Carrier | null): { sectionId: string; beforePageId?: number } | null => {
+    const target = over?.data.current as { sectionId?: string; beforePageId?: number } | undefined;
+    return target?.sectionId ? { sectionId: target.sectionId, beforePageId: target.beforePageId } : null;
+  };
+  // What the drop carries: the whole selection when the dragged page is part of it.
+  const othersOf = (pageId: number): number => (selectedPageIds.has(pageId) ? selectedPageIds.size - 1 : 0);
+  // A drop before the page itself, or before a page that moves with it, has no anchor in
+  // `insertPageIds`: it lands in document order, like a drop on the section's column.
+  const anchorOf = (pageId: number, beforePageId?: number): number | undefined => {
+    const moving = selectedPageIds.has(pageId) ? selectedPageIds : new Set([pageId]);
+    return beforePageId !== undefined && !moving.has(beforePageId) ? beforePageId : undefined;
+  };
+  const describe = (kind: 'over' | 'end', pageId: number, over: Carrier | null): string => {
+    const place = placeOf(over);
+    const others = othersOf(pageId);
+    if (!place) return intl.formatMessage(kind === 'over' ? dragMessages.overNothing : dragMessages.endNothing, { id: pageId });
+    const before = anchorOf(pageId, place.beforePageId);
+    if (before === undefined) {
+      const message = kind === 'over' ? dragMessages.overInOrder : dragMessages.endInOrder;
+      return intl.formatMessage(message, { id: pageId, section: place.sectionId, others }).trim();
+    }
+    const message = kind === 'over' ? dragMessages.overBefore : dragMessages.endBefore;
+    return intl.formatMessage(message, { id: pageId, before, section: place.sectionId, others }).trim();
+  };
+  return {
+    screenReaderInstructions: { draggable: intl.formatMessage(dragMessages.instructions) },
+    announcements: {
+      onDragStart: ({ active }) => {
+        const id = pageOf(active);
+        return id === undefined ? undefined : intl.formatMessage(dragMessages.start, { id, others: othersOf(id) }).trim();
+      },
+      onDragOver: ({ active, over }) => {
+        const id = pageOf(active);
+        return id === undefined ? undefined : describe('over', id, over);
+      },
+      onDragEnd: ({ active, over }) => {
+        const id = pageOf(active);
+        return id === undefined ? undefined : describe('end', id, over);
+      },
+      onDragCancel: ({ active }) => {
+        const id = pageOf(active);
+        return id === undefined ? undefined : intl.formatMessage(dragMessages.cancel, { id });
+      },
+    },
+  };
+};
 
 /** The problems `validateGrouping` reports, worded one whole message per code by `groupingIssueText`. */
 const issueMessages = defineMessages<{
@@ -505,6 +653,8 @@ const PageCard = ({
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `page-${page.id}`,
     data: { pageId: page.id, fromSectionId: sectionId },
+    // dnd-kit's own role description is the English 'draggable'.
+    attributes: { roleDescription: intl.formatMessage(messages.roleDescription) },
   });
   // Also a drop target, which is what gives a drop an insert *position* rather than only a
   // destination section — within a column and across columns alike.
@@ -882,6 +1032,8 @@ const PageGroupingEditor = ({
   const handleDragStart = ({ active }: DragStartEvent) =>
     setActivePageId((active.data.current as { pageId?: number } | undefined)?.pageId ?? null);
 
+  const dragAccessibility = useMemo(() => pageBoardDragAccessibility(intl, selectedPageIds), [intl, selectedPageIds]);
+
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     setActivePageId(null);
     if (!over) return;
@@ -952,6 +1104,7 @@ const PageGroupingEditor = ({
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onDragCancel={() => setActivePageId(null)}
+        accessibility={dragAccessibility}
       >
         {/* Horizontal, so the page being moved and its destination are both on screen.
             Scrolls sideways only once there are more sections than fit. */}

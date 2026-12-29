@@ -1315,14 +1315,14 @@ once more.
 
 **What stays English.** These are not translated:
 
-- the text that is not yet in the UI's message catalog on the admin and configuration
-  screens, which are only partly translated. The configuration editor's
+- the text that is not yet in the UI's message catalog on the admin screens, which are only partly
+  translated. The configuration editor's
   settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
-- in Korean, the text of the Test Studio screens that is not yet in the Korean catalog: those
-  screens are translated in French (Canada) and only partly in Korean;
-- on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
-  for dragging a page;
+- in Korean, the text that is not yet in the Korean catalog on the Test Studio screens, the
+  schema editors, the Discovery page and the configuration screens, and the instructions and
+  announcements a screen reader reads on the **Edit Page Grouping** board: these are translated in
+  French (Canada) and only partly in Korean;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
@@ -1331,6 +1331,9 @@ once more.
   written to you, that issues are public and that a long text was cut, are followed by their
   French on the next line (see [Feedback & Issue Reporting](#feedback--issue-reporting));
 - the prompt a suggested chat prompt sends (its label is translated);
+- in **Preview prompts**, the text the solution adds around a configured prompt, such as the
+  forced tool's description, the class list's markup and the `Expected Schema:` label, so that the
+  preview and its token count match what the model receives;
 - in Agent Chat's tool-activity block, the working text of the Code Intelligence agent and of
   external MCP agents, which send their queries to services outside the deployment; the reply
   itself, and the working text of the Analytics and Error Analyzer agents, are in the chosen
@@ -1341,18 +1344,30 @@ once more.
   unless the question asks for another language. With any other agent selected as well, the
   answer is written in the chosen language;
 - CSV column headers, generated report headings and exported files' names, and in the files Test
-  Studio and the document list export, the row names and the words in the cells, such as `N/A`,
-  `Total` and `(deleted)`, so that tools reading the exports keep working;
+  Studio, the document list and the configuration comparison export, the row names and the words
+  in the cells, such as `N/A`, `Total`, `(deleted)` and `Not set`, so that tools reading the
+  exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
   the warning's first sentence is translated, and the list of runs and reasons after it is the
   backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
-  not one of the common cases the UI words itself, such as a stray character, a cut-off file, an
-  unquoted property name or a misplaced string;
+  not one of the common cases the UI words itself (such as a stray character, a cut-off file,
+  an unquoted property name or a misplaced string), the YAML reader's own message for a YAML
+  text that does not parse in a profile's **YAML View**, and the PDF reader's own reason when
+  the page previews of a PDF chosen on the **Discovery** page cannot be drawn (such as
+  `Invalid PDF structure.`). The other text the backend writes is the backend's too: the status
+  and progress messages of Discovery jobs (such as `Discovery complete. Added document class
+  'Invoice'`), the last of a Policy Discovery job's warnings when it only counts the further
+  rules (`…and 3 more rules may hold values from one document.`), the warnings it adds after
+  **Note:** when a profile is saved (such as a model not offered in the stack's Region), and the
+  result of a blueprint sync (such as `Successfully synchronized 3 document classes to the
+  Amazon Bedrock Data Automation project`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types, for the review queues, such as the **Default** queue, and for
-  the sample documents on the **Upload** page;
+  the sample documents on the **Upload** page, and the names and descriptions of the standard
+  classes and their attributes in **Import Standard Class** (an imported class keeps them as
+  written);
 - the database schema the **Document Analytics** page shows when an agent read it, which mirrors
   the schema the Analytics agent is given;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
