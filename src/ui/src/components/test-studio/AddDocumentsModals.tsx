@@ -28,7 +28,7 @@ import {
 import { generateClient } from '../../api/client-shim';
 import { addDocumentsToTestSet, addDocumentsToTestSetFromUpload, listBucketFiles } from '../../graphql/generated';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { BUCKET_OPTIONS, TIME_FILTER_OPTIONS } from './testSetOptions';
+import { bucketOptions, inUiLanguage, timeFilterOptions } from './testSetOptions';
 import { customCutoffIsInvalid, modifiedAfterMessages, resolveModifiedAfter } from './modifiedAfter';
 import AddProcessedDocumentsModal from './AddProcessedDocumentsModal';
 import { createLatestResponseGuard } from './latestResponseOnly';
@@ -320,8 +320,11 @@ const messages = defineMessages<{
 /** Where the translated optional note goes in the drawing below. */
 const OPTIONAL_NOTE_MARKER = '<optional-note>';
 
-/** The drawing of the zip layout: file and folder names, which stay as they are. The marker is the only prose slot. */
-const REQUIRED_STRUCTURE = `documents.zip
+/**
+ * The drawing of the zip layout: file and folder names, which stay as they are. The marker is the only prose slot.
+ * Users see it, so it has no ALL-CAPS name, which the string-debt gate would skip: the gate counts it.
+ */
+const requiredStructure = `documents.zip
 └── documents/
     ├── input/
     │   ├── document1.pdf
@@ -337,7 +340,7 @@ const REQUIRED_STRUCTURE = `documents.zip
                 └── 1/
                     └── result.json`;
 
-const buildRequiredStructure = (optionalNote: string): string => REQUIRED_STRUCTURE.replace(OPTIONAL_NOTE_MARKER, () => optionalNote);
+const buildRequiredStructure = (optionalNote: string): string => requiredStructure.replace(OPTIONAL_NOTE_MARKER, () => optionalNote);
 
 export type AddDocumentsMode = 'pattern' | 'upload' | 'documents';
 
@@ -373,9 +376,11 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
   const { formatFixed } = useFormatters();
   const intl = useIntl();
   const fileTokenFormatters = useFileTokenFormatters();
+  const bucketChoices = bucketOptions(intl);
+  const timeFilterChoices = timeFilterOptions(intl);
   const [filePattern, setFilePattern] = useState('');
-  const [selectedBucket, setSelectedBucket] = useState<SelectProps.Option>(BUCKET_OPTIONS[0]);
-  const [selectedTimeFilter, setSelectedTimeFilter] = useState<SelectProps.Option>(TIME_FILTER_OPTIONS[0]);
+  const [selectedBucket, setSelectedBucket] = useState<SelectProps.Option>(bucketChoices[0]);
+  const [selectedTimeFilter, setSelectedTimeFilter] = useState<SelectProps.Option>(timeFilterChoices[0]);
   const [customDate, setCustomDate] = useState('');
   const [customTime, setCustomTime] = useState('00:00:00');
   const [matchingFiles, setMatchingFiles] = useState<string[]>([]);
@@ -401,8 +406,8 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
     checkGuard.current.claim();
     if (!mode) return;
     setFilePattern(mode === 'pattern' ? (testSet?.filePattern ?? '') : '');
-    setSelectedBucket(BUCKET_OPTIONS[0]);
-    setSelectedTimeFilter(TIME_FILTER_OPTIONS[0]);
+    setSelectedBucket(bucketChoices[0]);
+    setSelectedTimeFilter(timeFilterChoices[0]);
     setCustomDate('');
     setCustomTime('00:00:00');
     setMatchingFiles([]);
@@ -583,12 +588,12 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
             description={intl.formatMessage(messages.sourceBucketDescription)}
           >
             <Select
-              selectedOption={selectedBucket}
+              selectedOption={inUiLanguage(bucketChoices, selectedBucket)}
               onChange={({ detail }) => {
                 setSelectedBucket(detail.selectedOption);
                 clearCheck();
               }}
-              options={BUCKET_OPTIONS}
+              options={bucketChoices}
             />
           </FormField>
 
@@ -623,12 +628,12 @@ const AddDocumentsModals = ({ testSet, mode, onDismiss, onSubmitted }: AddDocume
             >
               <SpaceBetween size="xs">
                 <Select
-                  selectedOption={selectedTimeFilter}
+                  selectedOption={inUiLanguage(timeFilterChoices, selectedTimeFilter)}
                   onChange={({ detail }) => {
                     setSelectedTimeFilter(detail.selectedOption);
                     clearCheck();
                   }}
-                  options={TIME_FILTER_OPTIONS}
+                  options={timeFilterChoices}
                 />
                 {selectedTimeFilter.value === 'custom' && (
                   <SpaceBetween size="xs" direction="horizontal">

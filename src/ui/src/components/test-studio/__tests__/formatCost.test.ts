@@ -7,9 +7,22 @@
  * English cases pass `'en'`, and one block checks the French rendering.
  */
 
+import type { MessageFormatElement } from '@formatjs/icu-messageformat-parser';
+import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
+import { markedCatalog } from '../../../test-utils/markedCatalog';
 import { asFiniteNumber, costCellLabels, formatCostUsd, formatUnitCostUsd } from '../formatCost';
+
+// English is inline (`defaultMessage`); the marked catalog stands in for the French one, so a
+// word taken from the catalog reads ⟦like this⟧.
+const en = createIntl({ locale: 'en', defaultLocale: 'en' });
+// markedCatalog() holds parsed messages only.
+const frMarked = createIntl({
+  locale: 'fr-CA',
+  defaultLocale: 'en',
+  messages: markedCatalog() as Record<string, MessageFormatElement[]>,
+});
 
 describe('formatUnitCostUsd', () => {
   it('renders a price of exactly $2.40 without floating point noise', () => {
@@ -48,25 +61,25 @@ describe('formatUnitCostUsd', () => {
 
 describe('formatCostUsd', () => {
   it('uses fixed places so the money column aligns', () => {
-    expect(formatCostUsd(2.4, 'en')).toBe('US$2.4000');
-    expect(formatCostUsd(0.0123, 'en')).toBe('US$0.0123');
-    expect(formatCostUsd(0, 'en')).toBe('US$0.0000');
+    expect(formatCostUsd(2.4, 'en', en)).toBe('US$2.4000');
+    expect(formatCostUsd(0.0123, 'en', en)).toBe('US$0.0123');
+    expect(formatCostUsd(0, 'en', en)).toBe('US$0.0000');
   });
 
   it('extends precision rather than rounding a sub-cent cost away to US$0.0000', () => {
-    expect(formatCostUsd(2.4e-7, 'en')).toBe('US$0.00000024');
-    expect(formatCostUsd(6e-8, 'en')).toBe('US$0.00000006');
-    expect(formatCostUsd(2.4e-7, 'en')).not.toBe('US$0.0000');
+    expect(formatCostUsd(2.4e-7, 'en', en)).toBe('US$0.00000024');
+    expect(formatCostUsd(6e-8, 'en', en)).toBe('US$0.00000006');
+    expect(formatCostUsd(2.4e-7, 'en', en)).not.toBe('US$0.0000');
   });
 
   it('does not emit scientific notation at any magnitude', () => {
     for (const exponent of [0, -2, -5, -8, -11]) {
-      expect(formatCostUsd(9.87 * 10 ** exponent, 'en')).not.toMatch(/e/);
+      expect(formatCostUsd(9.87 * 10 ** exponent, 'en', en)).not.toMatch(/e/);
     }
   });
 
   it('reports a non-numeric value as N/A', () => {
-    expect(formatCostUsd(Number.NaN, 'en')).toBe('N/A');
+    expect(formatCostUsd(Number.NaN, 'en', en)).toBe('N/A');
   });
 });
 
@@ -78,11 +91,23 @@ describe('under fr-CA', () => {
   });
 
   it('keeps the money column at four places', () => {
-    expect(formatCostUsd(0.5, 'fr-CA')).toMatch(/^0,5000\sUS\$$/);
+    expect(formatCostUsd(0.5, 'fr-CA', frMarked)).toMatch(/^0,5000\sUS\$$/);
   });
 
   it('groups thousands the French way', () => {
-    expect(formatCostUsd(1234.5, 'fr-CA')).toMatch(/^1\s234,50{3}\sUS\$$/);
+    expect(formatCostUsd(1234.5, 'fr-CA', frMarked)).toMatch(/^1\s234,50{3}\sUS\$$/);
+  });
+
+  it('takes the words a cell shows instead of an amount from the catalog', () => {
+    expect(costCellLabels(null, 0, 'fr-CA', frMarked)).toEqual({ unitCost: '⟦Not priced⟧', estimatedCost: '⟦Not priced⟧' });
+    expect(costCellLabels(2.4e-7, 0, 'fr-CA', frMarked).estimatedCost).toBe('⟦N/A⟧');
+    expect(formatCostUsd(Number.NaN, 'fr-CA', frMarked)).toBe('⟦N/A⟧');
+    expect(formatUnitCostUsd(Number.NaN, 'fr-CA', frMarked)).toBe('⟦N/A⟧');
+  });
+
+  it('keeps the English N/A for a caller that passes no intl', () => {
+    // The document panel's metering table passes only finite prices and no intl.
+    expect(formatUnitCostUsd(Number.NaN, 'fr-CA')).toBe('N/A');
   });
 });
 
@@ -115,21 +140,21 @@ describe('costCellLabels', () => {
     // before the null test — matches here and renders '—'. An unpriced service
     // then reads as a free count, which is the misreading GitHub issue #926 set
     // out to eliminate, and the run total silently understates.
-    expect(costCellLabels(null, 0, 'en')).toEqual({ unitCost: 'Not priced', estimatedCost: 'Not priced' });
+    expect(costCellLabels(null, 0, 'en', en)).toEqual({ unitCost: 'Not priced', estimatedCost: 'Not priced' });
     // NULL unit cost with a non-zero cost should not exist, but if the two ever
     // disagree the unpriced label still wins: it is the honest one.
-    expect(costCellLabels(null, 1.25, 'en')).toEqual({ unitCost: 'Not priced', estimatedCost: 'Not priced' });
+    expect(costCellLabels(null, 1.25, 'en', en)).toEqual({ unitCost: 'Not priced', estimatedCost: 'Not priced' });
   });
 
   it('labels a metered-but-not-chargeable row with an em dash, not US$0.0000', () => {
     // `totalTokens` and `requests` are counts that every Bedrock row meters and
     // no pricing row charges. The entry exists, so this is a real 0 rather than
     // a pricing gap, and it must not read as 'Not priced' either.
-    expect(costCellLabels(0, 0, 'en')).toEqual({ unitCost: '—', estimatedCost: '—' });
+    expect(costCellLabels(0, 0, 'en', en)).toEqual({ unitCost: '—', estimatedCost: '—' });
   });
 
   it('formats a real charge as money in both columns', () => {
-    expect(costCellLabels(2.4e-7, 0.0123, 'en')).toEqual({ unitCost: 'US$0.00000024', estimatedCost: 'US$0.0123' });
+    expect(costCellLabels(2.4e-7, 0.0123, 'en', en)).toEqual({ unitCost: 'US$0.00000024', estimatedCost: 'US$0.0123' });
   });
 
   it('keeps a priced row priced even when its measured cost rounds to nothing', () => {
@@ -137,6 +162,6 @@ describe('costCellLabels', () => {
     // must still show the rate rather than collapsing to '—', so the reader can
     // tell "we know this costs $0.00000024 and used none of it" from "we do not
     // know what this costs".
-    expect(costCellLabels(2.4e-7, 0, 'en')).toEqual({ unitCost: 'US$0.00000024', estimatedCost: 'N/A' });
+    expect(costCellLabels(2.4e-7, 0, 'en', en)).toEqual({ unitCost: 'US$0.00000024', estimatedCost: 'N/A' });
   });
 });

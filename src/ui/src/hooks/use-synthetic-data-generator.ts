@@ -3,7 +3,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import { fetchSharedAuthSession } from '../api/auth-session';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { defineMessages, type NoMessageValues } from 'react-intl';
 import useInstalledFeatures from './use-installed-features';
+import { UiError } from './utils/graphql-error';
 
 const logger = new ConsoleLogger('useSyntheticDataGenerator');
 
@@ -71,10 +73,49 @@ export interface JobStatus {
   configVersion?: string;
 }
 
+const messages = defineMessages<{
+  notInstalled: NoMessageValues;
+  requestFailed: { readonly status: number };
+  noJobId: NoMessageValues;
+  noIdToken: NoMessageValues;
+}>({
+  notInstalled: {
+    id: 'testStudio.syntheticGenerator.notInstalled',
+    defaultMessage: 'The Test Set Generator extension is not installed',
+    description:
+      'Error shown under "Generation failed" on the Generate synthetic documents form when the Test Set Generator extension is not installed. Test Set Generator is the name of the extension.',
+  },
+  requestFailed: {
+    id: 'testStudio.syntheticGenerator.requestFailed',
+    defaultMessage: 'Generation request failed ({status})',
+    description:
+      'Error shown under "Generation failed" on the Generate synthetic documents form when the Test Set Generator refused the request without saying why. {status} is the HTTP status code, for example 500.',
+  },
+  noJobId: {
+    id: 'testStudio.syntheticGenerator.noJobId',
+    defaultMessage: 'Generation request did not return a job id',
+    description:
+      'Error shown under "Generation failed" on the Generate synthetic documents form when the Test Set Generator accepted the request but sent back no job id.',
+  },
+  noIdToken: {
+    id: 'testStudio.syntheticGenerator.noIdToken',
+    defaultMessage: 'No Cognito idToken available',
+    description:
+      'Error shown under "Generation failed" on the Generate synthetic documents form when the browser holds no sign-in token to send the request with, as when the session has ended; signing in again fixes it. Cognito is the Amazon sign-in service, and idToken its identity token.',
+  },
+});
+
+/*
+ * When a request fails for a reason of the UI's own (no extension, no sign-in token, a status
+ * with no reason, no job id), `generateFromPrompt` and `generateFromConfig` reject with a
+ * `UiError`, which the form words with `getErrorMessage(err, intl)` in the language it shows. A
+ * reason the generator sent is thrown as a plain `Error` holding that text, shown as it came.
+ */
+
 async function _authToken(): Promise<string> {
   const session = await fetchSharedAuthSession();
   const jwt = session.tokens?.idToken?.toString();
-  if (!jwt) throw new Error('No Cognito idToken available');
+  if (!jwt) throw new UiError(messages.noIdToken);
   return jwt;
 }
 
@@ -96,7 +137,7 @@ const useSyntheticDataGenerator = () => {
   const _post = useCallback(
     async (path: string, body: Record<string, unknown>): Promise<string> => {
       if (!endpoint) {
-        throw new Error('The Test Set Generator extension is not installed');
+        throw new UiError(messages.notInstalled);
       }
       setSubmitting(true);
       try {
@@ -108,10 +149,11 @@ const useSyntheticDataGenerator = () => {
         });
         const data = (await resp.json().catch(() => ({}))) as GenerateResponse;
         if (!resp.ok || data.error) {
-          throw new Error(data.error || `Generation request failed (${resp.status})`);
+          // The generator's own reason is shown as it came; without one, the status is worded at render.
+          throw data.error ? new Error(data.error) : new UiError(messages.requestFailed, { status: resp.status });
         }
         if (!data.jobId) {
-          throw new Error('Generation request did not return a job id');
+          throw new UiError(messages.noJobId);
         }
         return data.jobId;
       } catch (err) {

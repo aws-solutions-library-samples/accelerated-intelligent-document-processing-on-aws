@@ -68,6 +68,14 @@ describe('abortSuccessMessages', () => {
     expect(warning).not.toContain('Aborted 1 test run(s)');
   });
 
+  it('words a coded server detail in French (Canada) and shows it as sent in English', () => {
+    const coded = { ...INCOMPLETE, errors: ['INVALID_STATE: run-2 is not running'] };
+    expect(abortSuccessMessages(coded, english).warning).toContain('INVALID_STATE: run-2 is not running');
+    const { warning } = abortSuccessMessages(coded, french);
+    expect(warning).toContain('État non valide\u00a0: run-2 is not running');
+    expect(warning).not.toContain('INVALID_STATE');
+  });
+
   it('is what the Test Studio list shows after an abort', () => {
     const source = readFileSync(resolve(__dirname, '../TestResultsList.tsx'), 'utf8');
     const handler = source.slice(source.indexOf('const confirmAbort'), source.indexOf('return abortResult;'));

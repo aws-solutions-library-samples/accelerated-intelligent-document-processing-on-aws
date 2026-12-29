@@ -27,7 +27,11 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { REVIEWED_HIDDEN_HINT, estimateDecimals, formatPct, queueEmptyText } from '../annotation-edit-flags';
+import { createIntl } from 'react-intl';
+
+import { annotationEditMessages, estimateDecimals, formatPct, queueEmptyText } from '../annotation-edit-flags';
+
+const english = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const HERE = join(__dirname, '..');
 const SOURCE = readFileSync(join(HERE, 'AnnotationWorkspace.tsx'), 'utf-8');
@@ -46,7 +50,9 @@ describe('reaching a document that has already been reviewed', () => {
     // The regression is positional: this control existed, but only as the `action` of
     // the "Queue complete" alert. Rendering it in the rail is what makes it reachable
     // at the moment it is needed.
-    const rail = SOURCE.slice(SOURCE.indexOf('filteringPlaceholder="Find a document"'));
+    const at = SOURCE.indexOf('filteringPlaceholder={intl.formatMessage(messages.findDocument)}');
+    expect(at).toBeGreaterThan(-1);
+    const rail = SOURCE.slice(at);
     expect(rail).toContain('{showReviewedControl}');
     expect(reveal).toMatch(/<Button iconName="status-positive" onClick=\{revealReviewed\}/);
   });
@@ -68,25 +74,28 @@ describe('reaching a document that has already been reviewed', () => {
     // unless asked), so it has to say so rather than appear instant. The
     // top-of-page spinner cannot cover that: it is gated on there being no queue
     // yet, and by this point there is one.
-    expect(reveal).toContain('Loading reviewed documents');
+    expect(reveal).toContain('<FormattedMessage {...messages.loadingReviewed} />');
+    expect(SOURCE).toContain("defaultMessage: 'Loading reviewed documents…'");
     expect(SOURCE).toContain('action={showReviewedControl}');
   });
 
   it('does not claim there is nothing to review when a filter is what emptied the list', () => {
     // "No documents to review." is false in that state: the documents are there, the
     // text just does not match one of them.
-    expect(queueEmptyText('inv')).toBe('No document matches "inv".');
-    expect(queueEmptyText('')).toBe('No documents to review.');
+    expect(queueEmptyText(english, 'inv')).toBe('No document matches "inv".');
+    expect(queueEmptyText(english, '')).toBe('No documents to review.');
   });
 
   it('says why a search can come up empty, since the likeliest reason is hidden by default', () => {
     // The whole sentence, not just "Reviewed documents are hidden": that phrase already
     // existed in this file as a comment explaining the default, so the looser pattern
     // passed against the unfixed source. Caught by revert-checking.
-    expect(REVIEWED_HIDDEN_HINT).toBe('Reviewed documents are hidden — show them to search those too.');
+    expect(annotationEditMessages.reviewedHiddenHint.defaultMessage).toBe('Reviewed documents are hidden — show them to search those too.');
     // The queue table lists every document by default; the hint is for a status
     // filter that hides reviewed ones, shown only when a search is what came up empty.
-    expect(SOURCE).toMatch(/\{queueFilter && !showReviewed && \(\s*<Box[^>]*>\s*\{REVIEWED_HIDDEN_HINT\}/);
+    expect(SOURCE).toMatch(
+      /\{queueFilter && !showReviewed && \(\s*<Box[^>]*>\s*<FormattedMessage \{\.\.\.annotationEditMessages\.reviewedHiddenHint\} \/>/,
+    );
   });
 });
 

@@ -1315,11 +1315,12 @@ once more.
 
 **What stays English.** These are not translated:
 
-- the text that is not yet in the UI's message catalog on the admin, configuration and Test
-  Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
-  item's edit page and on a test set's queue page in Review Studio. The configuration editor's
+- the text that is not yet in the UI's message catalog on the admin and configuration
+  screens, which are only partly translated. The configuration editor's
   settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
+- in Korean, the text of the Test Studio screens that is not yet in the Korean catalog: those
+  screens are translated in French (Canada) and only partly in Korean;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
   for dragging a page;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
@@ -1339,8 +1340,9 @@ once more.
   because their queries go to services outside the deployment, so the answer is in English
   unless the question asks for another language. With any other agent selected as well, the
   answer is written in the chosen language;
-- CSV column headers, generated report headings and exported files' names, so that tools reading
-  the exports keep working;
+- CSV column headers, generated report headings and exported files' names, and in the files Test
+  Studio and the document list export, the row names and the words in the cells, such as `N/A`,
+  `Total` and `(deleted)`, so that tools reading the exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:

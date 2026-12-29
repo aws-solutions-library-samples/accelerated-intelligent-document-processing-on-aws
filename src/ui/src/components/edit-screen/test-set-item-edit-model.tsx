@@ -32,13 +32,12 @@ import { documentName } from '../review-queues/review-api';
 import { claimTestSetDocument } from '../review-queues/reviewer-assignment';
 import { testSetWorkItemId } from '../review-queues/work-item-ids';
 import {
-  DRAFT_PROMPT_BODY,
-  DRAFT_PROMPT_HEADER,
   annotationEditFlags,
-  draftBadgeHover,
-  groundTruthAlertSuffix,
+  annotationEditMessages,
+  draftBadgeHoverText,
+  groundTruthAlertSuffixText,
   mayChangeClassFor,
-  versionBadgeText,
+  versionBadgeLabel,
 } from '../test-studio/annotation-edit-flags';
 import type { EditAction, ReviewOutcomeAction } from './EditScreen';
 import { EditPageError, editPageErrorText, editScreenSharedMessages } from './edit-messages';
@@ -644,7 +643,7 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
         source: testSetBucket ? { objectKey: doc.inputKey, bucket: testSetBucket } : null,
         offerReport: true,
         // While a draft version is open: which version the corrections go into.
-        badge: draft ? { text: versionBadgeText(draft), hover: draftBadgeHover(draft) } : undefined,
+        badge: draft ? { text: versionBadgeLabel(intl, draft), hover: draftBadgeHoverText(intl, draft) } : undefined,
       },
       // One alert for the screen's notices, so the space stays given over to annotation.
       notices: [
@@ -656,7 +655,8 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
             type: 'info',
             content: (
               <>
-                <b>{DRAFT_PROMPT_HEADER}.</b> {DRAFT_PROMPT_BODY}
+                <b>{intl.formatMessage(annotationEditMessages.draftPromptHeader)}.</b>{' '}
+                {intl.formatMessage(annotationEditMessages.draftPromptBody, { processChanges })}
               </>
             ),
           },
@@ -676,12 +676,12 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
             type: 'warning',
             content: intl.formatMessage(messages.notReady),
           },
-        // The second sentence is Test Studio's groundTruthAlertSuffix, which is English.
+        // The second sentence is Test Studio's, by whether this user may save the ground truth.
         !doc.reviewObjectKey &&
           !!doc.labelSource && {
             id: 'authored',
             type: 'info',
-            content: `${intl.formatMessage(messages.authoredGroundTruth, { processChanges })}${groundTruthAlertSuffix(editFlags.canSaveDirectToBaseline)}`,
+            content: `${intl.formatMessage(messages.authoredGroundTruth, { processChanges })}${groundTruthAlertSuffixText(intl, editFlags.canSaveDirectToBaseline)}`,
           },
       ],
       bar: {
