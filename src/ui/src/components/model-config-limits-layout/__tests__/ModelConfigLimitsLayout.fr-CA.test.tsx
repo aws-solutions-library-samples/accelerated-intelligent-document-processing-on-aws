@@ -71,7 +71,6 @@ const DATA = [
   // Cloudscape's own French built-ins on an Alert: its type label and its dismiss button.
   'Erreur',
   "Ignorer l'alerte",
-  // Cloudscape's French name for a dialog's close button.
   // Cloudscape's French names for the input's clear button and the success alert's type.
   'Effacer',
   'Réussi',

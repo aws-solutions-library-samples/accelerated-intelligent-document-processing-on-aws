@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 /**
  * Discovery's counted messages in French (Canada), as the catalog writes them, at 0, 1 and 2:
- * French puts 0 and 1 in the `one` form. Every other argument is shown as «name», and the
+ * French puts 0 and 1 in the `one` form. The other arguments hold sample values, and the
  * no-break spaces the catalog puts before French punctuation are read as spaces.
  */
 import { createIntl } from 'react-intl';

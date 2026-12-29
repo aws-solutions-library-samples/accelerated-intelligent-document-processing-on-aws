@@ -65,7 +65,7 @@ describe('usePolicyGroupChange load error', () => {
     await waitFor(() => expect(result.current.loadError).toBe('Access denied'));
   });
 
-  it("words the server's code in its reason, and the message of an Amplify { errors } rejection, in the language shown", async () => {
+  it("words the server's code in its reason in the language shown, and keeps the message of an Amplify { errors } rejection as sent", async () => {
     graphql.mockResolvedValue({ data: { getConfigVersion: { success: false, error: { message: 'STALE_EDIT: read detail' } } } });
     const view = renderHookWithIntl(
       () => {

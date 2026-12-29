@@ -59,7 +59,7 @@ const ALLOWED = [
   ...DOCS.map((d) => d.objectKey),
   ...PROFILES.flatMap((p) => [p.versionName, p.description]),
   // Cloudscape's French built-ins: the Alert icons and dismiss
-  // button, the pagination, the table's selection controls and the Select's own labels.
+  // button, and the pagination.
   'Informations',
   'Avertissement',
   'Erreur',
@@ -139,7 +139,7 @@ describe('the Generate draft labels dialog under fr-CA', () => {
     expect(outside()).toEqual([]);
   });
 
-  it('takes the empty table and the load error from the catalog', async () => {
+  it('takes the empty table from the catalog', async () => {
     server.documents = [];
     server.nextToken = null;
     await renderDialog(0);

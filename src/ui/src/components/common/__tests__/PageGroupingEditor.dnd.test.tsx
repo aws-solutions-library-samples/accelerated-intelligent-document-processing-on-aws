@@ -3,7 +3,7 @@
 
 /**
  * What a screen reader hears while a page is dragged by keyboard on the Edit Page Grouping board:
- * the instructions on the page's thumbnail and the announcements (picked up, over a place, dropped,
+ * the instructions on the page's thumbnail and the announcements (over a place, dropped,
  * cancelled). Pages are named by their number and places by "section N" and "page N", never by
  * dnd-kit's internal ids, and a selection that moves with the dragged page is counted. Under fr-CA
  * with a marked catalog the same text comes from the catalog.

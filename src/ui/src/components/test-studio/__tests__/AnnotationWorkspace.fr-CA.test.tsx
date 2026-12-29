@@ -156,8 +156,8 @@ const ALLOWED = [
   'ann@example.com',
   'draft-machine',
   'assign-stub',
-  // Cloudscape's own French built-ins: the Alert status icons' labels, the Modal close
-  // button and the table's selection and loading announcements.
+  // Cloudscape's own French built-ins: the Alert status icons' labels and the table's selection
+  // and loading announcements.
   'Informations',
   'Avertissement',
   'Erreur',

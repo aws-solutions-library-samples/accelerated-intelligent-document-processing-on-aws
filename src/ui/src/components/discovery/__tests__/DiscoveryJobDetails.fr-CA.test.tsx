@@ -137,7 +137,7 @@ describe('DiscoveryJobDetails under fr-CA', () => {
     expect(container.textContent).toContain('2⟦m ⟧15⟦s⟧');
   });
 
-  it('shows catalog text after the suggestion is applied, and for its errors', async () => {
+  it('shows catalog text after the suggestion is applied', async () => {
     respond(
       {
         status: 'COMPLETED',
@@ -327,7 +327,7 @@ describe('a language switch on the Discovery job page', () => {
 });
 
 describe("the server's text and a caught error on the Discovery job page, worded when drawn", () => {
-  // The French of the backend's codes and generic error, as the catalog has them.
+  // The test's own French for a backend code and the generic error, in place of their marked entries.
   const WITH_CODES = {
     locale: 'fr-CA',
     enabledLocales: ['en', 'fr-CA'],

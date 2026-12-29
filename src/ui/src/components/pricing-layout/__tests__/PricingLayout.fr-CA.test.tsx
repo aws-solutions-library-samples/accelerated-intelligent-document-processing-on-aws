@@ -73,7 +73,7 @@ const DATA = [
   'abc',
   'YAML',
   'JSON',
-  // Cloudscape's own French built-ins: the Alert type labels, the close and clear buttons, the expandable section hint.
+  // Cloudscape's own French built-ins: the Alert type labels, the Alert dismiss button and the input's clear button.
   'Erreur',
   'Avertissement',
   'Informations',

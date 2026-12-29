@@ -116,7 +116,7 @@ describe('CreateConfigProfileModal under fr-CA', () => {
     expect(saveAsNewVersion).not.toHaveBeenCalled();
   });
 
-  it('words the fallback when the save fails with no reason, and shows a server reason as it is', async () => {
+  it('words the fallback when the save fails with no reason', async () => {
     saveAsNewVersion.mockResolvedValueOnce({ success: false });
     renderWithIntl(<CreateConfigProfileModal visible onDismiss={vi.fn()} defaultSourceVersion="lending" onCreated={vi.fn()} />, FR_CA);
     await screen.findByText(/⟦Create New Configuration Profile⟧/);

@@ -120,7 +120,7 @@ describe('useConfigurationVersions errors', () => {
     });
   });
 
-  it('words an empty delete answer and an empty or failed list', async () => {
+  it('words an empty delete answer and an empty list', async () => {
     graphql.mockImplementation(async ({ query }: { query: string }) =>
       query === 'deleteConfigVersion' ? { data: { deleteConfigVersion: null } } : { data: { getConfigVersions: null } },
     );

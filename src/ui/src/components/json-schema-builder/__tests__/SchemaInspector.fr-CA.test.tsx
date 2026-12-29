@@ -299,7 +299,7 @@ describe('SchemaInspector attribute view under fr-CA', () => {
     expect(textOutsideCatalog(engines, { allowed: FIXTURE_DATA })).toEqual([]);
   });
 
-  it('shows the tooltip of Generate RuleJSON, and the editor of an existing RuleJSON, from the catalog', async () => {
+  it('shows the tooltip of Generate RuleJSON from the catalog', async () => {
     const { container } = renderWithIntl(
       <SchemaInspector
         selectedClass={documentClass()}

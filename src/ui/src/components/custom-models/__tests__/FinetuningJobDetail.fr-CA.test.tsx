@@ -4,8 +4,9 @@
 /**
  * The fine-tuning job page under `fr-CA` with a marked catalog: both tabs, the not-found page,
  * the delete dialog and its error notifications, the Create Configuration Profile dialog (its
- * fields, each validation message and the server's errors), the description it saves when the
- * field is left empty, the notification after a profile is created, and the two help panels
+ * fields, the validation messages that can show and the server's errors), the description it
+ * saves when the field is left empty, the notification after a profile is created, and the two
+ * help panels
  * show only catalog text. Job names, ARNs, S3 URIs and hyperparameter names are data. Under `en`
  * the same renders read as before.
  */

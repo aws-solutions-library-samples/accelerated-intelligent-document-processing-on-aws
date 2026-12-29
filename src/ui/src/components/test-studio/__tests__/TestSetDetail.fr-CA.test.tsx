@@ -447,7 +447,7 @@ describe("a test set's page under fr-CA", () => {
     expect(outside(percentages().concat('Access denied'))).toEqual([]);
   });
 
-  it('takes the publish notices and every reason the Publish button gives from the catalog', async () => {
+  it('takes the publish notices from the catalog', async () => {
     await renderPage();
     await waitForRows();
     server.replies.getTestSetVersions = [{ version: 2 }];
