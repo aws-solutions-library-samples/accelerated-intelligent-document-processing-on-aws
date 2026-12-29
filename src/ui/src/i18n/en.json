@@ -10973,7 +10973,7 @@
   },
   "customModels.createConfigVersion.defaultDescription": {
     "defaultMessage": "Created from {source} with custom model deployment from job \"{jobName}\"",
-    "description": "Description saved with the new configuration profile when the Description field is left empty; the profile lists show it later. {source} is the source profile's name, for example default; {jobName} is the fine-tuning job's name, for example invoice-extraction-v1."
+    "description": "Description saved with the new configuration profile when the Description field is left empty; it is saved in English, whatever the UI language, and the profile lists show it later as saved. {source} is the source profile's name, for example default; {jobName} is the fine-tuning job's name, for example invoice-extraction-v1."
   },
   "customModels.createConfigVersion.descriptionHelp": {
     "defaultMessage": "Optional description for the new configuration profile",

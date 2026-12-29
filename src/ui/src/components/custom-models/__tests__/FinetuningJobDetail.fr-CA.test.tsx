@@ -468,15 +468,15 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     expect(textOutsideCatalog(flash, { allowed: ['my-config'] })).toEqual([]);
   });
 
-  // The profile lists show the saved description later, so a French user reads it.
-  it('saves catalog text as the description when the Description field is left empty', async () => {
+  // The profile lists show the saved description to every user, so it is saved in English.
+  it('saves the English default description when the Description field is left empty', async () => {
     const { dialog } = await open();
     await pickSource(dialog);
     setName(dialog, 'my-config');
     submit(dialog);
     await screen.findByText(/⟦Config Profile Created⟧/);
     const [[update]] = mockGraphql.mock.calls.filter(([arg]) => String(arg.query).includes('UpdateConfiguration'));
-    expect(update.variables.description).toBe('⟦Created from ⟧invoices⟦ with custom model deployment from job "⟧invoice-extraction-v1⟦"⟧');
+    expect(update.variables.description).toBe('Created from invoices with custom model deployment from job "invoice-extraction-v1"');
   });
 });
 
