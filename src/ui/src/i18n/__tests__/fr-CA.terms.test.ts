@@ -9,7 +9,7 @@
  *   « version » is left to a revision (glossary rows configuration version and revision);
  * - the drag sentences of the Edit Page Grouping board say « au-dessus de », as the routing rules'
  *   and the schema lists' do;
- * - a few entries keep the wording their sibling messages use (the review of PR 3, findings 8 to 15).
+ * - a few entries keep the wording their sibling messages use.
  */
 import { describe, expect, it } from 'vitest';
 import en from '../en.json';
@@ -130,7 +130,7 @@ describe('the fr-CA terms one glossary row settles', () => {
     for (const id of examples) expect(french[id].message, id).toMatch(/\/\.\.\.$/);
   });
 
-  it('words each Discovery and schema text as the catalog words its older siblings (second review of PR 3)', () => {
+  it('words each Discovery and schema text as the catalog words its older siblings', () => {
     const say = (id: string): string => french[id].message;
     // The Add Attribute option keeps the stored type keyword, as the inspector's option for the same choice does.
     expect(say('schemaBuilder.builder.simpleValues')).toBe('📝 Valeurs simples (string)');

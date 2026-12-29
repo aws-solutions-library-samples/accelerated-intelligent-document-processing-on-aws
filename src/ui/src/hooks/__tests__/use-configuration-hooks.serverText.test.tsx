@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The server's text in the configuration hooks' errors is worded through PR 1's helpers at read: a
+ * The server's text in the configuration hooks' errors is worded through `describeServerText` at read: a
  * backend code (`CODE: detail`) and the generic server error read in French, an Amplify `{ errors }`
  * rejection shows its message, and a language switch rewords the text without a request.
  */
