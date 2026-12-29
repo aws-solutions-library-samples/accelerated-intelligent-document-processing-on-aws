@@ -647,7 +647,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          '. Essayez-le, mais validez vous-même le résultat caviardé et ne vous y fiez pas comme seul contrôle des renseignements personnels. Nous voulons connaître votre avis — ce qui fonctionne, ce qui manque et les cas d’utilisation dont vous avez besoin — dans GitHub Issues, à ',
+          '. Essayez-le, mais validez vous-même le résultat caviardé et ne vous y fiez pas comme seul contrôle des renseignements personnels. Nous voulons connaître votre avis — ce qui fonctionne, ce qui manque et les cas d’utilisation dont vous avez besoin — au moyen des problèmes GitHub, à l’adresse ',
       },
       {
         type: 8,
@@ -681,12 +681,12 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.piiAnonymizer.column.piiCount': [{ type: 0, value: 'Renseignements personnels caviardés' }],
     'extensions.piiAnonymizer.column.processedAs': [{ type: 0, value: 'Traité sous le profil' }],
     'extensions.piiAnonymizer.column.redactedCopy': [{ type: 0, value: 'Copie caviardée' }],
-    'extensions.piiAnonymizer.column.when': [{ type: 0, value: 'Date' }],
+    'extensions.piiAnonymizer.column.when': [{ type: 0, value: 'Quand' }],
     'extensions.piiAnonymizer.hookOnly.redact': [
       {
         type: 0,
         value:
-          'Ce profil de base est un profil réservé au LambdaHook. La passe de détection de l’anonymiseur appelle Amazon Bedrock directement avec le modèle de détection des renseignements personnels choisi ici, et non par le LambdaHook du profil, et le profil enregistré se déclare toujours comme réservé au LambdaHook. Si IAM refuse l’accès à Bedrock à l’extension, la détection échoue : avec « Redact copy and stop », chaque document traité sous ce profil échoue alors, et avec « Redact copy and continue », l’original est traité sans qu’aucune copie caviardée soit écrite.',
+          'Ce profil de base est un profil réservé au LambdaHook. La passe de détection de l’anonymiseur appelle Amazon Bedrock directement avec le modèle de détection des renseignements personnels choisi ici, et non par le LambdaHook du profil, et le profil enregistré se déclare toujours comme réservé au LambdaHook. Si IAM refuse l’accès à Bedrock à l’extension, la détection échoue : avec « Redact copy and stop », chaque document traité avec ce profil échoue alors, et avec « Redact copy and continue », l’original est traité sans qu’aucune copie caviardée soit écrite.',
       },
     ],
     'extensions.piiAnonymizer.hookOnly.tokenize': [
@@ -782,7 +782,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          'Remplace les renseignements personnels de la sortie OCR par des jetons (Comprehend et expressions régulières; aucun LLM sauf s’il est sélectionné), ne traite que les jetons et écrit des résultats d’extraction restaurés. Un seul profil, en mode Pipeline avec l’OCR Textract. Les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles.',
+          'Remplace les renseignements personnels de la sortie OCR par des jetons (Comprehend et expressions régulières; aucun LLM sauf s’il est sélectionné), ne traite que les jetons et écrit des résultats d’extraction rétablis. Un seul profil, en mode Pipeline avec l’OCR Textract. Les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles.',
       },
     ],
     'extensions.piiAnonymizer.mode.tokenizeLabel': [{ type: 0, value: 'Tokenize and restore' }],
@@ -831,7 +831,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          'L’API de la fonctionnalité n’a pas fourni l’ARN de la fonction du point d’ancrage. Actualisez la page; si le problème persiste, vérifiez que la pile de la fonctionnalité s’est déployée correctement.',
+          'L’API de la fonctionnalité n’a pas fourni l’ARN de la fonction du point d’ancrage. Rechargez la page; si le problème persiste, vérifiez que la pile de la fonctionnalité s’est déployée correctement.',
       },
     ],
     'extensions.piiAnonymizer.pairing.hookOnlyHeader': [{ type: 0, value: 'Profil de base réservé au LambdaHook' }],
@@ -877,7 +877,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          'L’API de la fonctionnalité n’a pas fourni l’ARN du service de remplacement par des jetons. Mettez à jour l’extension vers une version qui offre le mode « Tokenize and restore ».',
+          'L’API de la fonctionnalité n’a pas fourni l’ARN de l’outil de remplacement par des jetons. Mettez à jour l’extension vers une version qui offre le mode « Tokenize and restore ».',
       },
     ],
     'extensions.piiAnonymizer.pairing.willCreatePair': [
@@ -924,7 +924,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          '). Le moteur de remplacement par des jetons peut tout de même l’accepter; il vérifie de nouveau le motif lors du traitement d’un document.',
+          '). Le moteur de l’outil de remplacement par des jetons peut tout de même l’accepter; il vérifie de nouveau le motif lors du traitement d’un document.',
       },
     ],
     'extensions.piiAnonymizer.pattern.noText': [
@@ -966,9 +966,9 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.piiAnonymizer.report.empty': [{ type: 0, value: 'Aucun document caviardé pour l’instant.' }],
     'extensions.piiAnonymizer.report.errorHeader': [{ type: 0, value: 'Impossible de charger le rapport' }],
     'extensions.piiAnonymizer.report.filterAriaLabel': [{ type: 0, value: 'Filtrer les documents caviardés' }],
-    'extensions.piiAnonymizer.report.filterPlaceholder': [{ type: 0, value: 'Rechercher des documents' }],
+    'extensions.piiAnonymizer.report.filterPlaceholder': [{ type: 0, value: 'Trouver des documents' }],
     'extensions.piiAnonymizer.report.inactiveBody': [{ type: 0, value: 'Activez l’abonnement pour consulter l’activité de caviardage.' }],
-    'extensions.piiAnonymizer.report.inactiveHeader': [{ type: 0, value: 'Abonnement inactif' }],
+    'extensions.piiAnonymizer.report.inactiveHeader': [{ type: 0, value: 'Abonnement non actif' }],
     'extensions.piiAnonymizer.report.prefsCancel': [{ type: 0, value: 'Annuler' }],
     'extensions.piiAnonymizer.report.prefsColumnsGroup': [{ type: 0, value: 'Colonnes du rapport' }],
     'extensions.piiAnonymizer.report.prefsColumnsTitle': [{ type: 0, value: 'Sélectionner les colonnes visibles' }],
@@ -990,7 +990,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.piiAnonymizer.report.prefsWrapDescription': [
       { type: 0, value: 'Afficher les valeurs longues (p. ex. les clés de document) sur plusieurs lignes' },
     ],
-    'extensions.piiAnonymizer.report.prefsWrapLabel': [{ type: 0, value: 'Retour à la ligne' }],
+    'extensions.piiAnonymizer.report.prefsWrapLabel': [{ type: 0, value: 'Renvoi automatique à la ligne' }],
     'extensions.piiAnonymizer.report.refreshAriaLabel': [{ type: 0, value: 'Actualiser le rapport de caviardage' }],
     'extensions.piiAnonymizer.report.title': [{ type: 0, value: 'Rapport de caviardage' }],
     'extensions.piiAnonymizer.report.windowAriaLabel': [{ type: 0, value: 'Filtre de période' }],
@@ -1023,14 +1023,14 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          'Activez le profil pour commencer le remplacement par des jetons. Les résultats d’extraction restaurés sont écrits dans le compartiment à accès restreint de l’extension; les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles dans l’éditeur de sections.',
+          'Activez le profil pour commencer le remplacement par des jetons. Les résultats d’extraction rétablis sont écrits dans le compartiment à accès restreint de l’extension; les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles dans l’éditeur de sections.',
       },
     ],
     'extensions.piiAnonymizer.result.warningsHeader': [{ type: 0, value: 'Enregistré, avec des avertissements' }],
     'extensions.piiAnonymizer.tokenize.blueprintMode': [
       { type: 0, value: 'Le profil de base s’exécute en mode Plans; ce profil s’exécute en mode Pipeline.' },
     ],
-    'extensions.piiAnonymizer.tokenize.llmNeedsModel': [{ type: 0, value: 'La méthode de détection LLM nécessite un modèle.' }],
+    'extensions.piiAnonymizer.tokenize.llmNeedsModel': [{ type: 0, value: 'La méthode de détection par LLM nécessite un modèle.' }],
     'extensions.piiAnonymizer.tokenize.ocrBackend': [
       { type: 0, value: 'Le profil de base utilise le moteur OCR ' },
       { type: 1, value: 'backend' },

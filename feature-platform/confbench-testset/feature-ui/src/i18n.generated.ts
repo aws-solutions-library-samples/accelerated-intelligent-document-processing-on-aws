@@ -686,7 +686,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     ],
     'extensions.confbenchTestset.jobs.status.completed': [{ type: 0, value: 'Terminé' }],
     'extensions.confbenchTestset.jobs.status.failed': [{ type: 0, value: 'Échec' }],
-    'extensions.confbenchTestset.jobs.status.running': [{ type: 0, value: 'En cours' }],
+    'extensions.confbenchTestset.jobs.status.running': [{ type: 0, value: 'En cours d’exécution' }],
     'extensions.confbenchTestset.jobs.status.starting': [{ type: 0, value: 'DÉMARRAGE' }],
     'extensions.confbenchTestset.page.chooseSize': [{ type: 0, value: 'Choisissez une taille de jeu de données' }],
     'extensions.confbenchTestset.page.description': [
@@ -752,7 +752,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 1, value: 'status' },
     ],
     'extensions.confbenchTestset.run.body': [
-      { type: 0, value: 'Une fois un travail terminé, ouvrez ' },
+      { type: 0, value: 'Une fois un travail terminé, ouvrez le ' },
       { type: 8, value: 'b', children: [{ type: 0, value: 'Studio de test' }] },
       { type: 0, value: ' et sélectionnez le jeu de tests (par exemple ' },
       { type: 8, value: 'code', children: [{ type: 1, value: 'example' }] },
@@ -845,7 +845,8 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.confbenchTestset.tiers.lightSummary': [
       {
         type: 0,
-        value: 'La version propre et les trois pipelines de dégradation les plus légers. De quoi voir si le bruit change vos résultats.',
+        value:
+          'La référence propre et les trois pipelines de dégradation les plus légers. De quoi voir si le bruit change un tant soit peu vos résultats.',
       },
     ],
     'extensions.confbenchTestset.tiers.representativeLabel': [{ type: 0, value: 'Échantillon représentatif' }],

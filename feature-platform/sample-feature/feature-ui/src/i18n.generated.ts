@@ -269,6 +269,12 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.docsByStatus.chart.ariaLabel': [{ type: 0, value: 'Répartition des documents par statut' }],
     'extensions.docsByStatus.chart.count': [{ type: 0, value: 'Nombre' }],
     'extensions.docsByStatus.chart.empty': [{ type: 0, value: 'Aucun document' }],
+    'extensions.docsByStatus.chart.segment': [
+      { type: 2, value: 'count', style: null },
+      { type: 0, value: ' (' },
+      { type: 1, value: 'percent' },
+      { type: 0, value: ' %)' },
+    ],
     'extensions.docsByStatus.chart.share': [{ type: 0, value: 'Proportion' }],
     'extensions.docsByStatus.chart.sharePercent': [
       { type: 1, value: 'percent' },
@@ -279,7 +285,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 1, value: 'version' },
       { type: 0, value: ' — décomptes en direct tirés de la table de suivi de l’IDP' },
     ],
-    'extensions.docsByStatus.page.noEndpoint': [{ type: 0, value: 'Aucun point de terminaison d’API de l’extension n’est configuré.' }],
+    'extensions.docsByStatus.page.noEndpoint': [{ type: 0, value: 'Aucun point de terminaison d’API de fonctionnalité n’est configuré.' }],
     'extensions.docsByStatus.page.refresh': [{ type: 0, value: 'Actualiser' }],
     'extensions.docsByStatus.page.title': [{ type: 0, value: 'Exemple : statut des documents' }],
     'extensions.docsByStatus.status.cancelled': [{ type: 0, value: 'ANNULÉ' }],
@@ -296,7 +302,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.docsByStatus.summary.asOf': [{ type: 0, value: 'En date du' }],
     'extensions.docsByStatus.summary.total': [{ type: 0, value: 'Total' }],
     'extensions.docsByStatus.summary.window': [{ type: 0, value: 'Période' }],
-    'extensions.docsByStatus.window.allTime': [{ type: 0, value: 'Depuis toujours' }],
+    'extensions.docsByStatus.window.allTime': [{ type: 0, value: 'Toute la période' }],
     'extensions.docsByStatus.window.days': [
       { type: 1, value: 'count' },
       { type: 0, value: ' j' },

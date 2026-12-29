@@ -505,7 +505,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 1, value: 'passCount' },
       { type: 0, value: '/' },
       { type: 1, value: 'totalRules' },
-      { type: 0, value: ' réussies)' },
+      { type: 0, value: ' conformes)' },
     ],
     'extensions.sampleHealthInsuranceReview.detail.reasoning': [{ type: 0, value: 'Raisonnement' }],
     'extensions.sampleHealthInsuranceReview.detail.recommendation': [{ type: 0, value: 'Recommandation' }],
@@ -569,7 +569,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 8, value: 'code', children: [{ type: 1, value: 'field' }] },
       { type: 0, value: '.' },
     ],
-    'extensions.sampleHealthInsuranceReview.discovery.rulesReload': [{ type: 0, value: 'Actualiser' }],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesReload': [{ type: 0, value: 'Recharger' }],
     'extensions.sampleHealthInsuranceReview.discovery.rulesTitle': [{ type: 0, value: 'Règles découvertes' }],
     'extensions.sampleHealthInsuranceReview.discovery.showFewer': [{ type: 0, value: 'Afficher moins' }],
     'extensions.sampleHealthInsuranceReview.discovery.showMore': [{ type: 0, value: 'Afficher plus' }],
@@ -587,7 +587,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     ],
     'extensions.sampleHealthInsuranceReview.errors.emptyResponse': [{ type: 0, value: 'Réponse GraphQL vide' }],
     'extensions.sampleHealthInsuranceReview.errors.noEndpoint': [
-      { type: 0, value: 'Aucun point de terminaison d’API de la fonctionnalité n’est configuré.' },
+      { type: 0, value: 'Aucun point de terminaison d’API de fonctionnalité n’est configuré.' },
     ],
     'extensions.sampleHealthInsuranceReview.errors.noHostClient': [
       {
@@ -641,7 +641,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     ],
     'extensions.sampleHealthInsuranceReview.prefs.title': [{ type: 0, value: 'Préférences' }],
     'extensions.sampleHealthInsuranceReview.prefs.visibleColumns': [{ type: 0, value: 'Sélectionner les colonnes visibles' }],
-    'extensions.sampleHealthInsuranceReview.prefs.wrapLines': [{ type: 0, value: 'Retour à la ligne' }],
+    'extensions.sampleHealthInsuranceReview.prefs.wrapLines': [{ type: 0, value: 'Renvoi automatique à la ligne' }],
     'extensions.sampleHealthInsuranceReview.prefs.wrapLinesDescription': [
       { type: 0, value: 'Afficher le texte long des cellules sur plusieurs lignes' },
     ],
@@ -665,7 +665,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 1, value: 'total' },
       { type: 0, value: ')' },
     ],
-    'extensions.sampleHealthInsuranceReview.table.counts': [{ type: 0, value: 'Réussies / Échouées / Introuvables' }],
+    'extensions.sampleHealthInsuranceReview.table.counts': [{ type: 0, value: 'Conformes / Non conformes / Introuvables' }],
     'extensions.sampleHealthInsuranceReview.table.countsValue': [
       { type: 1, value: 'pass' },
       { type: 0, value: ' / ' },
@@ -691,7 +691,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     ],
     'extensions.sampleHealthInsuranceReview.table.emptyTitle': [{ type: 0, value: 'Aucune réclamation traitée pour l’instant' }],
     'extensions.sampleHealthInsuranceReview.table.filterAriaLabel': [{ type: 0, value: 'Filtrer les réclamations' }],
-    'extensions.sampleHealthInsuranceReview.table.filterPlaceholder': [{ type: 0, value: 'Rechercher des réclamations' }],
+    'extensions.sampleHealthInsuranceReview.table.filterPlaceholder': [{ type: 0, value: 'Trouver des réclamations' }],
     'extensions.sampleHealthInsuranceReview.table.header': [{ type: 0, value: 'Réclamations traitées' }],
     'extensions.sampleHealthInsuranceReview.table.loading': [{ type: 0, value: 'Chargement des réclamations…' }],
     'extensions.sampleHealthInsuranceReview.table.matches': [
@@ -706,7 +706,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
         pluralType: 'cardinal',
       },
     ],
-    'extensions.sampleHealthInsuranceReview.table.noMatches': [{ type: 0, value: 'Aucune correspondance' }],
+    'extensions.sampleHealthInsuranceReview.table.noMatches': [{ type: 0, value: 'Aucun résultat' }],
     'extensions.sampleHealthInsuranceReview.table.policyTypes': [{ type: 0, value: 'Types de politique' }],
     'extensions.sampleHealthInsuranceReview.table.refresh': [{ type: 0, value: 'Actualiser' }],
     'extensions.sampleHealthInsuranceReview.table.selectClaim': [
@@ -731,7 +731,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.sampleHealthInsuranceReview.table.updated': [{ type: 0, value: 'Mis à jour' }],
     'extensions.sampleHealthInsuranceReview.tabs.claims': [{ type: 0, value: 'Tableau de bord des réclamations' }],
     'extensions.sampleHealthInsuranceReview.tabs.discovery': [{ type: 0, value: 'Découverte des règles' }],
-    'extensions.sampleHealthInsuranceReview.window.allTime': [{ type: 0, value: 'Toutes les dates' }],
+    'extensions.sampleHealthInsuranceReview.window.allTime': [{ type: 0, value: 'Toute la période' }],
     'extensions.sampleHealthInsuranceReview.window.last24Hours': [{ type: 0, value: '24 dernières heures' }],
     'extensions.sampleHealthInsuranceReview.window.last28Days': [{ type: 0, value: '28 derniers jours' }],
     'extensions.sampleHealthInsuranceReview.window.last7Days': [{ type: 0, value: '7 derniers jours' }],

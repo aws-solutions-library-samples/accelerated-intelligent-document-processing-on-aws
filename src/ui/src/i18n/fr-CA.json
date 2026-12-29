@@ -19240,7 +19240,7 @@
     "sourceHash": "031a8f0f659df890"
   },
   "extensions.confbenchTestset.jobs.status.running": {
-    "message": "En cours",
+    "message": "En cours d’exécution",
     "sourceHash": "f4ccae29e1bb0c20"
   },
   "extensions.confbenchTestset.jobs.status.starting": {
@@ -19280,7 +19280,7 @@
     "sourceHash": "db22874557e17806"
   },
   "extensions.confbenchTestset.run.body": {
-    "message": "Une fois un travail terminé, ouvrez <b>Studio de test</b> et sélectionnez le jeu de tests (par exemple <code>{example}</code>). Le <b>Profil de configuration</b> <code>{profile}</code>, soit le schéma d’extraction de factures que cette extension a installé, est présélectionné, car chaque jeu de tests ConfBench enregistre cette configuration sur lui-même.",
+    "message": "Une fois un travail terminé, ouvrez le <b>Studio de test</b> et sélectionnez le jeu de tests (par exemple <code>{example}</code>). Le <b>Profil de configuration</b> <code>{profile}</code>, soit le schéma d’extraction de factures que cette extension a installé, est présélectionné, car chaque jeu de tests ConfBench enregistre cette configuration sur lui-même.",
     "sourceHash": "f8c4e62447c92a69"
   },
   "extensions.confbenchTestset.run.description": {
@@ -19372,7 +19372,7 @@
     "sourceHash": "99f0597e4db5c547"
   },
   "extensions.confbenchTestset.tiers.lightSummary": {
-    "message": "La version propre et les trois pipelines de dégradation les plus légers. De quoi voir si le bruit change vos résultats.",
+    "message": "La référence propre et les trois pipelines de dégradation les plus légers. De quoi voir si le bruit change un tant soit peu vos résultats.",
     "sourceHash": "911358437a3062dd"
   },
   "extensions.confbenchTestset.tiers.representativeLabel": {
@@ -19516,8 +19516,8 @@
     "sourceHash": "d36a9d93a116f0f1"
   },
   "extensions.docsByStatus.chart.segment": {
-    "message": "{count} ({percent} %)",
-    "sourceHash": "f0c046256df44849"
+    "message": "{count, number} ({percent} %)",
+    "sourceHash": "ad3dd30770884843"
   },
   "extensions.docsByStatus.chart.share": {
     "message": "Proportion",
@@ -19532,7 +19532,7 @@
     "sourceHash": "f22de3cf26f366c8"
   },
   "extensions.docsByStatus.page.noEndpoint": {
-    "message": "Aucun point de terminaison d’API de l’extension n’est configuré.",
+    "message": "Aucun point de terminaison d’API de fonctionnalité n’est configuré.",
     "sourceHash": "2994efdcff553192"
   },
   "extensions.docsByStatus.page.refresh": {
@@ -19600,7 +19600,7 @@
     "sourceHash": "19734a1b58cabc22"
   },
   "extensions.docsByStatus.window.allTime": {
-    "message": "Depuis toujours",
+    "message": "Toute la période",
     "sourceHash": "9755c8d7d44a6258"
   },
   "extensions.docsByStatus.window.days": {
@@ -19632,7 +19632,7 @@
     "sourceHash": "79e5481a24445f14"
   },
   "extensions.idpDataGenerator.page.howTo": {
-    "message": "Lancez une génération à partir de <b>Studio de test → Jeux de tests → Générer un jeu de tests</b>. Le jeu de tests obtenu apparaît dans la liste Jeux de tests lorsque le travail en arrière-plan est terminé.",
+    "message": "Lancez une génération à partir du <b>Studio de test → Jeux de tests → Générer un jeu de tests</b>. Le jeu de tests obtenu apparaît dans la liste Jeux de tests lorsque le travail en arrière-plan est terminé.",
     "sourceHash": "200fcd27221f0424"
   },
   "extensions.idpDataGenerator.page.intro": {
@@ -19648,7 +19648,7 @@
     "sourceHash": "036811297c692e49"
   },
   "extensions.idpDataGenerator.page.testStudioLink": {
-    "message": "Aller à Studio de test → Jeux de tests",
+    "message": "Aller au Studio de test → Jeux de tests",
     "sourceHash": "7cfd78c2e7257d04"
   },
   "extensions.idpDataGenerator.page.title": {
@@ -19664,7 +19664,7 @@
     "sourceHash": "7c471327c06e71c7"
   },
   "extensions.piiAnonymizer.app.experimentalBody": {
-    "message": "PII Anonymization est <b>expérimental et non éprouvé</b>. Essayez-le, mais validez vous-même le résultat caviardé et ne vous y fiez pas comme seul contrôle des renseignements personnels. Nous voulons connaître votre avis — ce qui fonctionne, ce qui manque et les cas d’utilisation dont vous avez besoin — dans GitHub Issues, à <b>github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws</b>.",
+    "message": "PII Anonymization est <b>expérimental et non éprouvé</b>. Essayez-le, mais validez vous-même le résultat caviardé et ne vous y fiez pas comme seul contrôle des renseignements personnels. Nous voulons connaître votre avis — ce qui fonctionne, ce qui manque et les cas d’utilisation dont vous avez besoin — au moyen des problèmes GitHub, à l’adresse <b>github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws</b>.",
     "sourceHash": "944616bb6e15c765"
   },
   "extensions.piiAnonymizer.app.experimentalHeader": {
@@ -19748,11 +19748,11 @@
     "sourceHash": "7cac53b20e80b4bc"
   },
   "extensions.piiAnonymizer.column.when": {
-    "message": "Date",
+    "message": "Quand",
     "sourceHash": "cf9c7aa24a26aac4"
   },
   "extensions.piiAnonymizer.hookOnly.redact": {
-    "message": "Ce profil de base est un profil réservé au LambdaHook. La passe de détection de l’anonymiseur appelle Amazon Bedrock directement avec le modèle de détection des renseignements personnels choisi ici, et non par le LambdaHook du profil, et le profil enregistré se déclare toujours comme réservé au LambdaHook. Si IAM refuse l’accès à Bedrock à l’extension, la détection échoue : avec « Redact copy and stop », chaque document traité sous ce profil échoue alors, et avec « Redact copy and continue », l’original est traité sans qu’aucune copie caviardée soit écrite.",
+    "message": "Ce profil de base est un profil réservé au LambdaHook. La passe de détection de l’anonymiseur appelle Amazon Bedrock directement avec le modèle de détection des renseignements personnels choisi ici, et non par le LambdaHook du profil, et le profil enregistré se déclare toujours comme réservé au LambdaHook. Si IAM refuse l’accès à Bedrock à l’extension, la détection échoue : avec « Redact copy and stop », chaque document traité avec ce profil échoue alors, et avec « Redact copy and continue », l’original est traité sans qu’aucune copie caviardée soit écrite.",
     "sourceHash": "c366a9c03bc4a2e5"
   },
   "extensions.piiAnonymizer.hookOnly.tokenize": {
@@ -19856,7 +19856,7 @@
     "sourceHash": "4c26bf2e8b0e1a28"
   },
   "extensions.piiAnonymizer.mode.tokenizeDescription": {
-    "message": "Remplace les renseignements personnels de la sortie OCR par des jetons (Comprehend et expressions régulières; aucun LLM sauf s’il est sélectionné), ne traite que les jetons et écrit des résultats d’extraction restaurés. Un seul profil, en mode Pipeline avec l’OCR Textract. Les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles.",
+    "message": "Remplace les renseignements personnels de la sortie OCR par des jetons (Comprehend et expressions régulières; aucun LLM sauf s’il est sélectionné), ne traite que les jetons et écrit des résultats d’extraction rétablis. Un seul profil, en mode Pipeline avec l’OCR Textract. Les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles.",
     "sourceHash": "acfa97bba59ef4f7"
   },
   "extensions.piiAnonymizer.mode.tokenizeLabel": {
@@ -19920,7 +19920,7 @@
     "sourceHash": "b4dda93091f0320a"
   },
   "extensions.piiAnonymizer.pairing.hookArnMissing": {
-    "message": "L’API de la fonctionnalité n’a pas fourni l’ARN de la fonction du point d’ancrage. Actualisez la page; si le problème persiste, vérifiez que la pile de la fonctionnalité s’est déployée correctement.",
+    "message": "L’API de la fonctionnalité n’a pas fourni l’ARN de la fonction du point d’ancrage. Rechargez la page; si le problème persiste, vérifiez que la pile de la fonctionnalité s’est déployée correctement.",
     "sourceHash": "2013d4c6d60f2cd6"
   },
   "extensions.piiAnonymizer.pairing.hookOnlyHeader": {
@@ -20000,7 +20000,7 @@
     "sourceHash": "837849dd27606ec7"
   },
   "extensions.piiAnonymizer.pairing.tokenizerArnMissing": {
-    "message": "L’API de la fonctionnalité n’a pas fourni l’ARN du service de remplacement par des jetons. Mettez à jour l’extension vers une version qui offre le mode « Tokenize and restore ».",
+    "message": "L’API de la fonctionnalité n’a pas fourni l’ARN de l’outil de remplacement par des jetons. Mettez à jour l’extension vers une version qui offre le mode « Tokenize and restore ».",
     "sourceHash": "a0fb5b0604d9d27e"
   },
   "extensions.piiAnonymizer.pairing.willCreatePair": {
@@ -20028,7 +20028,7 @@
     "sourceHash": "04710eda2ca6a553"
   },
   "extensions.piiAnonymizer.pattern.noCompile": {
-    "message": "Le motif {label} ne se compile pas dans le navigateur ({reason}). Le moteur de remplacement par des jetons peut tout de même l’accepter; il vérifie de nouveau le motif lors du traitement d’un document.",
+    "message": "Le motif {label} ne se compile pas dans le navigateur ({reason}). Le moteur de l’outil de remplacement par des jetons peut tout de même l’accepter; il vérifie de nouveau le motif lors du traitement d’un document.",
     "sourceHash": "9b4a23a4e9161184"
   },
   "extensions.piiAnonymizer.pattern.noText": {
@@ -20072,7 +20072,7 @@
     "sourceHash": "bab81b5dde45987c"
   },
   "extensions.piiAnonymizer.report.filterPlaceholder": {
-    "message": "Rechercher des documents",
+    "message": "Trouver des documents",
     "sourceHash": "a9cd675d1df1bb60"
   },
   "extensions.piiAnonymizer.report.inactiveBody": {
@@ -20080,7 +20080,7 @@
     "sourceHash": "58d717aa28556e53"
   },
   "extensions.piiAnonymizer.report.inactiveHeader": {
-    "message": "Abonnement inactif",
+    "message": "Abonnement non actif",
     "sourceHash": "7148825023acca86"
   },
   "extensions.piiAnonymizer.report.prefsCancel": {
@@ -20116,7 +20116,7 @@
     "sourceHash": "1d107c4a262767b1"
   },
   "extensions.piiAnonymizer.report.prefsWrapLabel": {
-    "message": "Retour à la ligne",
+    "message": "Renvoi automatique à la ligne",
     "sourceHash": "6727132ac799a256"
   },
   "extensions.piiAnonymizer.report.refreshAriaLabel": {
@@ -20160,7 +20160,7 @@
     "sourceHash": "88ebd5ba8e8879fc"
   },
   "extensions.piiAnonymizer.result.tokenizeNext": {
-    "message": "Activez le profil pour commencer le remplacement par des jetons. Les résultats d’extraction restaurés sont écrits dans le compartiment à accès restreint de l’extension; les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles dans l’éditeur de sections.",
+    "message": "Activez le profil pour commencer le remplacement par des jetons. Les résultats d’extraction rétablis sont écrits dans le compartiment à accès restreint de l’extension; les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles dans l’éditeur de sections.",
     "sourceHash": "13aade1bea14ba04"
   },
   "extensions.piiAnonymizer.result.warningsHeader": {
@@ -20172,7 +20172,7 @@
     "sourceHash": "0def0607c2390d76"
   },
   "extensions.piiAnonymizer.tokenize.llmNeedsModel": {
-    "message": "La méthode de détection LLM nécessite un modèle.",
+    "message": "La méthode de détection par LLM nécessite un modèle.",
     "sourceHash": "c8859541017ebcbf"
   },
   "extensions.piiAnonymizer.tokenize.ocrBackend": {
@@ -20268,7 +20268,7 @@
     "sourceHash": "103662670d9b77f6"
   },
   "extensions.sampleHealthInsuranceReview.detail.policySection": {
-    "message": "{policyType} ({passCount}/{totalRules} réussies)",
+    "message": "{policyType} ({passCount}/{totalRules} conformes)",
     "sourceHash": "1052edd5b862bcb6"
   },
   "extensions.sampleHealthInsuranceReview.detail.reasoning": {
@@ -20340,7 +20340,7 @@
     "sourceHash": "1ebf8c82e2d666df"
   },
   "extensions.sampleHealthInsuranceReview.discovery.rulesReload": {
-    "message": "Actualiser",
+    "message": "Recharger",
     "sourceHash": "bdc090ec61e3fcfc"
   },
   "extensions.sampleHealthInsuranceReview.discovery.rulesTitle": {
@@ -20380,7 +20380,7 @@
     "sourceHash": "2ff9b95d98ee22a1"
   },
   "extensions.sampleHealthInsuranceReview.errors.noEndpoint": {
-    "message": "Aucun point de terminaison d’API de la fonctionnalité n’est configuré.",
+    "message": "Aucun point de terminaison d’API de fonctionnalité n’est configuré.",
     "sourceHash": "2994efdcff553192"
   },
   "extensions.sampleHealthInsuranceReview.errors.noHostClient": {
@@ -20444,7 +20444,7 @@
     "sourceHash": "61032e031c801b9e"
   },
   "extensions.sampleHealthInsuranceReview.prefs.wrapLines": {
-    "message": "Retour à la ligne",
+    "message": "Renvoi automatique à la ligne",
     "sourceHash": "6727132ac799a256"
   },
   "extensions.sampleHealthInsuranceReview.prefs.wrapLinesDescription": {
@@ -20492,7 +20492,7 @@
     "sourceHash": "b5dec9cac5afcf0c"
   },
   "extensions.sampleHealthInsuranceReview.table.counts": {
-    "message": "Réussies / Échouées / Introuvables",
+    "message": "Conformes / Non conformes / Introuvables",
     "sourceHash": "ffc7c73ea6c410c1"
   },
   "extensions.sampleHealthInsuranceReview.table.countsValue": {
@@ -20520,7 +20520,7 @@
     "sourceHash": "738d7a48664c9a4e"
   },
   "extensions.sampleHealthInsuranceReview.table.filterPlaceholder": {
-    "message": "Rechercher des réclamations",
+    "message": "Trouver des réclamations",
     "sourceHash": "5f68caafad3ed0cd"
   },
   "extensions.sampleHealthInsuranceReview.table.header": {
@@ -20536,7 +20536,7 @@
     "sourceHash": "132450e51e34273d"
   },
   "extensions.sampleHealthInsuranceReview.table.noMatches": {
-    "message": "Aucune correspondance",
+    "message": "Aucun résultat",
     "sourceHash": "2df01a03ff43400b"
   },
   "extensions.sampleHealthInsuranceReview.table.policyTypes": {
@@ -20580,7 +20580,7 @@
     "sourceHash": "92b2ad05ced8a0f0"
   },
   "extensions.sampleHealthInsuranceReview.window.allTime": {
-    "message": "Toutes les dates",
+    "message": "Toute la période",
     "sourceHash": "9755c8d7d44a6258"
   },
   "extensions.sampleHealthInsuranceReview.window.last24Hours": {

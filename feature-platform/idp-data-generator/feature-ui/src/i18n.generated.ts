@@ -239,7 +239,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 1, value: 'version' },
     ],
     'extensions.idpDataGenerator.page.howTo': [
-      { type: 0, value: 'Lancez une génération à partir de ' },
+      { type: 0, value: 'Lancez une génération à partir du ' },
       { type: 8, value: 'b', children: [{ type: 0, value: 'Studio de test → Jeux de tests → Générer un jeu de tests' }] },
       { type: 0, value: '. Le jeu de tests obtenu apparaît dans la liste Jeux de tests lorsque le travail en arrière-plan est terminé.' },
     ],
@@ -252,7 +252,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     ],
     'extensions.idpDataGenerator.page.opensInNewTab': [{ type: 0, value: 'S’ouvre dans un nouvel onglet' }],
     'extensions.idpDataGenerator.page.seedDocsLink': [{ type: 0, value: 'Documentation du générateur SEED' }],
-    'extensions.idpDataGenerator.page.testStudioLink': [{ type: 0, value: 'Aller à Studio de test → Jeux de tests' }],
+    'extensions.idpDataGenerator.page.testStudioLink': [{ type: 0, value: 'Aller au Studio de test → Jeux de tests' }],
     'extensions.idpDataGenerator.page.title': [{ type: 0, value: 'Générateur de jeux de tests' }],
   },
 };
