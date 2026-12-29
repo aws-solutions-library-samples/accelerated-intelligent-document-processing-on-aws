@@ -12,12 +12,13 @@ import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
+import type { ClassificationErrors } from '../../../graphql/awsjson-types';
 import frCA from '../../../i18n/fr-CA.json';
 import ClassificationErrorsPanel from '../ClassificationErrorsPanel';
 
 const FR = Object.fromEntries(Object.entries(frCA as Record<string, { message: string }>).map(([id, e]) => [id, e.message]));
 
-const ERRORS = {
+const ERRORS: ClassificationErrors = {
   errors: [
     {
       doc_key: 'packet-1.pdf',

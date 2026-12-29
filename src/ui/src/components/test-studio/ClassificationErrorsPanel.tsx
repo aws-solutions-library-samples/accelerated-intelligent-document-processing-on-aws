@@ -22,6 +22,7 @@ import type { ClassificationError, ClassificationErrors, PredictedSectionSummary
 import { compareByShownText } from '../../i18n/collate';
 import { testSetAnnotateHref } from '../../routes/constants';
 import { formatPageRanges } from '../common/classification-comparison-utils';
+import { headerWidth } from './headerWidths';
 
 interface ClassificationErrorsPanelProps {
   classificationErrors: ClassificationErrors | null;
@@ -299,6 +300,9 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
         </Box>
       )}
       <Table
+        // The table does not wrap its headers: Pages is as wide as its header in the language shown (« Pages
+        // (attendues / prédites) », like the English, did not fit Cloudscape's width), keyed by that width.
+        key={headerWidth(intl.formatMessage(messages.columnPages), 120)}
         resizableColumns
         variant="embedded"
         contentDensity="compact"
@@ -356,6 +360,7 @@ const ClassificationErrorsPanel = ({ classificationErrors, testSetId }: Classifi
           {
             id: 'pages',
             header: intl.formatMessage(messages.columnPages),
+            minWidth: headerWidth(intl.formatMessage(messages.columnPages), 120),
             cell: (item: ClassificationError) =>
               item.kind === 'order'
                 ? `${formatPagesInOrder(item.expected_pages)} / ${formatPagesInOrder(item.predicted_pages)}`
