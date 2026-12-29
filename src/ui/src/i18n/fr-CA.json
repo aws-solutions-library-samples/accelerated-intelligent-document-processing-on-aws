@@ -19143,6 +19143,1458 @@
     "message": "Modifier le document",
     "sourceHash": "5d591a71e0b09235"
   },
+  "extensions.confbenchTestset.deleteDialog.body": {
+    "message": "Supprimer définitivement <code>{testSetId}</code> (chaque document ingéré et sa référence de vérité terrain) du compartiment des jeux de tests, et le retirer du Studio de test.",
+    "sourceHash": "dad425978f6fc4e0"
+  },
+  "extensions.confbenchTestset.deleteDialog.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "extensions.confbenchTestset.deleteDialog.warning": {
+    "message": "Les résultats de test qui font déjà référence à ce jeu de tests ne sont pas supprimés, mais ses documents ne pourront plus être consultés. Vous pourrez l’ingérer de nouveau plus tard.",
+    "sourceHash": "1ab4c71532a34e60"
+  },
+  "extensions.confbenchTestset.deployDialog.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "extensions.confbenchTestset.deployDialog.header": {
+    "message": "Déployer le jeu de tests ConfBench",
+    "sourceHash": "e8ec0b27b6610472"
+  },
+  "extensions.confbenchTestset.deployDialog.noiseVariants": {
+    "message": "Variantes de bruit",
+    "sourceHash": "2d20a16f56d0b158"
+  },
+  "extensions.confbenchTestset.deployDialog.startIngest": {
+    "message": "Lancer l’ingestion",
+    "sourceHash": "6f0b294aa9fd2c69"
+  },
+  "extensions.confbenchTestset.deployDialog.warning": {
+    "message": "Cette opération télécharge {size} depuis HuggingFace dans votre compartiment des jeux de tests. Les sélections volumineuses peuvent prendre un certain temps — le jeu de données complet représente {fullSize} et prend généralement une heure ou plus. Le travail se poursuit en arrière-plan si vous quittez la page.",
+    "sourceHash": "ddc489d2832d5423"
+  },
+  "extensions.confbenchTestset.jobs.colActions": {
+    "message": "Actions",
+    "sourceHash": "ff8059dc6752afdd"
+  },
+  "extensions.confbenchTestset.jobs.colIssues": {
+    "message": "Ignorés / en échec",
+    "sourceHash": "408f67841f36f51e"
+  },
+  "extensions.confbenchTestset.jobs.colProgress": {
+    "message": "Progression",
+    "sourceHash": "4664827f8e890192"
+  },
+  "extensions.confbenchTestset.jobs.colStarted": {
+    "message": "Début",
+    "sourceHash": "ecbc89cd37a03734"
+  },
+  "extensions.confbenchTestset.jobs.colStatus": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "extensions.confbenchTestset.jobs.customVariants": {
+    "message": "{count, plural, one {# variante} other {# variantes}}",
+    "sourceHash": "736bd1157c6b88d6"
+  },
+  "extensions.confbenchTestset.jobs.deleteTestSet": {
+    "message": "Supprimer le jeu de tests",
+    "sourceHash": "c5ff3d0c7994b4fd"
+  },
+  "extensions.confbenchTestset.jobs.description": {
+    "message": "L’ingestion s’exécute en arrière-plan. La progression est mise à jour toutes les 10 secondes pendant qu’un travail est actif.",
+    "sourceHash": "d3859824bd14cf95"
+  },
+  "extensions.confbenchTestset.jobs.docsInBucket": {
+    "message": "{count, plural, one {# document dans le compartiment} other {# documents dans le compartiment}}",
+    "sourceHash": "3d76c9b21ed2f1cb"
+  },
+  "extensions.confbenchTestset.jobs.empty": {
+    "message": "Aucun travail d’ingestion pour l’instant. Choisissez une taille ci-dessus et sélectionnez <b>Déployer le jeu de tests</b>.",
+    "sourceHash": "c4b5689e4e503866"
+  },
+  "extensions.confbenchTestset.jobs.failed": {
+    "message": "{count, plural, one {# en échec} other {# en échec}}",
+    "sourceHash": "e62b3384e70c033d"
+  },
+  "extensions.confbenchTestset.jobs.header": {
+    "message": "Travaux d’ingestion",
+    "sourceHash": "867ffbfec3326eb3"
+  },
+  "extensions.confbenchTestset.jobs.progressInfo": {
+    "message": "{done, number} sur {planned, plural, one {# document} other {# documents}}",
+    "sourceHash": "6d8620ff16a63a55"
+  },
+  "extensions.confbenchTestset.jobs.skipped": {
+    "message": "{count, plural, one {# ignoré} other {# ignorés}}",
+    "sourceHash": "18e9fd2f9451fb59"
+  },
+  "extensions.confbenchTestset.jobs.status.completed": {
+    "message": "Terminé",
+    "sourceHash": "22a970d2e5b1cc23"
+  },
+  "extensions.confbenchTestset.jobs.status.failed": {
+    "message": "Échec",
+    "sourceHash": "031a8f0f659df890"
+  },
+  "extensions.confbenchTestset.jobs.status.running": {
+    "message": "En cours d’exécution",
+    "sourceHash": "f4ccae29e1bb0c20"
+  },
+  "extensions.confbenchTestset.jobs.status.starting": {
+    "message": "DÉMARRAGE",
+    "sourceHash": "8a19079ce69d165a"
+  },
+  "extensions.confbenchTestset.page.chooseSize": {
+    "message": "Choisissez une taille de jeu de données",
+    "sourceHash": "8f0c5623b9aa3db8"
+  },
+  "extensions.confbenchTestset.page.description": {
+    "message": "Déployez le jeu de données de référence <link>amazon/ConfBench</link> dans le Studio de test. 75 factures FCC vérifiées, chacune dégradée par jusqu’à 21 pipelines de bruit Augraphy — {count, plural, one {# document} other {# documents}}, {size} au total. Choisissez la quantité à ingérer; rien n’est téléchargé avant que vous ne lanciez un travail.",
+    "sourceHash": "5c2e5318f5a3d190"
+  },
+  "extensions.confbenchTestset.page.errorHeader": {
+    "message": "Une erreur s’est produite",
+    "sourceHash": "ab827e3fe17da220"
+  },
+  "extensions.confbenchTestset.page.loading": {
+    "message": "Chargement du catalogue des variantes ConfBench…",
+    "sourceHash": "d5b4acb8833401fe"
+  },
+  "extensions.confbenchTestset.page.noEndpoint": {
+    "message": "Aucun point de terminaison d’API de fonctionnalité n’est configuré pour cette extension.",
+    "sourceHash": "fbcf14dc54629a18"
+  },
+  "extensions.confbenchTestset.page.noticeDeleted": {
+    "message": "Jeu de tests « {testSetId} » supprimé ({count, plural, one {# objet supprimé} other {# objets supprimés}}).",
+    "sourceHash": "27d56a09b6c36eab"
+  },
+  "extensions.confbenchTestset.page.noticeStarted": {
+    "message": "Ingestion de {count, plural, one {# document} other {# documents}} dans le jeu de tests « {testSetId} » lancée. Elle s’exécute en arrière-plan — vous pouvez quitter cette page.",
+    "sourceHash": "6145bf1622391383"
+  },
+  "extensions.confbenchTestset.page.requestFailed": {
+    "message": "La requête a échoué avec le statut {status}",
+    "sourceHash": "db22874557e17806"
+  },
+  "extensions.confbenchTestset.run.body": {
+    "message": "Une fois un travail terminé, ouvrez le <b>Studio de test</b> et sélectionnez le jeu de tests (par exemple <code>{example}</code>). Le <b>Profil de configuration</b> <code>{profile}</code>, soit le schéma d’extraction de factures que cette extension a installé, est présélectionné, car chaque jeu de tests ConfBench enregistre cette configuration sur lui-même.",
+    "sourceHash": "f8c4e62447c92a69"
+  },
+  "extensions.confbenchTestset.run.description": {
+    "message": "Comment effectuer une évaluation sur un jeu de tests ConfBench ingéré.",
+    "sourceHash": "47c2d46e4a2b908b"
+  },
+  "extensions.confbenchTestset.run.header": {
+    "message": "Exécution d’un test",
+    "sourceHash": "de99115e258b9cf1"
+  },
+  "extensions.confbenchTestset.run.note": {
+    "message": "Ce schéma est identique à <code>realkie-fcc-verified</code>, ce qui rend l’exactitude sur les variantes dégradées directement comparable à celle de la référence propre. Vous pouvez bien sûr choisir un autre profil pour comparer des configurations sur les mêmes documents : activez le vôtre et sélectionnez-le ici.",
+    "sourceHash": "a5b1a5c49164436f"
+  },
+  "extensions.confbenchTestset.summary.alreadyBody": {
+    "message": "{count, plural, one {# objet se trouve déjà} other {# objets se trouvent déjà}} dans ce jeu de tests. Relancer une ingestion télécharge de nouveau et écrase les mêmes documents; supprimez d’abord le jeu de tests si vous voulez repartir à zéro.",
+    "sourceHash": "ef2a68451288e8de"
+  },
+  "extensions.confbenchTestset.summary.alreadyHeader": {
+    "message": "« {testSetId} » contient déjà des données",
+    "sourceHash": "cdb7032075df5609"
+  },
+  "extensions.confbenchTestset.summary.deploy": {
+    "message": "Déployer le jeu de tests",
+    "sourceHash": "04a97ef4ecccb3e9"
+  },
+  "extensions.confbenchTestset.summary.documents": {
+    "message": "Documents",
+    "sourceHash": "b4e929d8bcfe0418"
+  },
+  "extensions.confbenchTestset.summary.downloadSize": {
+    "message": "Taille du téléchargement",
+    "sourceHash": "b3f2bab6f8da517b"
+  },
+  "extensions.confbenchTestset.summary.estStorage": {
+    "message": "Stockage S3 estimé",
+    "sourceHash": "0371c21d8a6be28a"
+  },
+  "extensions.confbenchTestset.summary.perMonth": {
+    "message": "{amount}/mois",
+    "sourceHash": "26e29c779d5686c7"
+  },
+  "extensions.confbenchTestset.summary.refresh": {
+    "message": "Actualiser",
+    "sourceHash": "0e91610117029a62"
+  },
+  "extensions.confbenchTestset.summary.storageEstimate": {
+    "message": "L’estimation du stockage repose sur le prix courant de S3 Standard ({price} US$/Go-mois, us-east-1) et exclut les frais de requêtes et de transfert de données. Votre coût réel dépend de la région et de la politique de conservation du compartiment des jeux de tests.",
+    "sourceHash": "0710b0459d5d9e1b"
+  },
+  "extensions.confbenchTestset.summary.testSet": {
+    "message": "Jeu de tests",
+    "sourceHash": "2cc5a5dc24c8b778"
+  },
+  "extensions.confbenchTestset.summary.usdAmount": {
+    "message": "{amount} US$",
+    "sourceHash": "721286aca9e1d6c1"
+  },
+  "extensions.confbenchTestset.summary.usdLessThanCent": {
+    "message": "< 0,01 US$",
+    "sourceHash": "067c93cf82f007db"
+  },
+  "extensions.confbenchTestset.tiers.cleanLabel": {
+    "message": "Référence propre",
+    "sourceHash": "190a5754e5ca6506"
+  },
+  "extensions.confbenchTestset.tiers.cleanSummary": {
+    "message": "Les 75 factures sources, sans aucune dégradation. Équivaut à RealKIE-FCC-Verified; utile comme groupe témoin.",
+    "sourceHash": "f3edb4f318f40a75"
+  },
+  "extensions.confbenchTestset.tiers.customDescription": {
+    "message": "Choisissez individuellement les pipelines de bruit — utile pour cibler un type de dégradation précis. Les tailles par variante sont indiquées ci-dessous.",
+    "sourceHash": "a40dd190aa317b47"
+  },
+  "extensions.confbenchTestset.tiers.customLabel": {
+    "message": "Choisir les variantes",
+    "sourceHash": "75bc85204c52bd02"
+  },
+  "extensions.confbenchTestset.tiers.fullLabel": {
+    "message": "Jeu de données complet",
+    "sourceHash": "43be90bef187df60"
+  },
+  "extensions.confbenchTestset.tiers.fullSummary": {
+    "message": "Les 21 variantes de bruit — le jeu de données de référence publié au complet.",
+    "sourceHash": "c06c95bef4f2c444"
+  },
+  "extensions.confbenchTestset.tiers.lightLabel": {
+    "message": "Bruit léger",
+    "sourceHash": "99f0597e4db5c547"
+  },
+  "extensions.confbenchTestset.tiers.lightSummary": {
+    "message": "La référence propre et les trois pipelines de dégradation les plus légers. De quoi voir si le bruit change un tant soit peu vos résultats.",
+    "sourceHash": "911358437a3062dd"
+  },
+  "extensions.confbenchTestset.tiers.representativeLabel": {
+    "message": "Échantillon représentatif",
+    "sourceHash": "844c7ea5fc52ddbc"
+  },
+  "extensions.confbenchTestset.tiers.representativeSummary": {
+    "message": "Un pipeline échantillonné dans chaque bande de gravité, de propre à forte. Le choix par défaut recommandé pour le travail d’étalonnage.",
+    "sourceHash": "a35976540a7dcef4"
+  },
+  "extensions.confbenchTestset.tiers.tileDescription": {
+    "message": "{files, plural, one {# document} other {# documents}} ({variants, plural, one {# variante} other {# variantes}}). {summary}",
+    "sourceHash": "1afaef400d443510"
+  },
+  "extensions.confbenchTestset.tiers.tileLabel": {
+    "message": "{label} — {size}",
+    "sourceHash": "7ad71b24348b07df"
+  },
+  "extensions.confbenchTestset.units.b": {
+    "message": "{size} o",
+    "sourceHash": "7b315b762548b35b"
+  },
+  "extensions.confbenchTestset.units.gb": {
+    "message": "{size} Go",
+    "sourceHash": "53a5ad02d44cc4a2"
+  },
+  "extensions.confbenchTestset.units.kb": {
+    "message": "{size} ko",
+    "sourceHash": "9d5d72c6a1cccb0c"
+  },
+  "extensions.confbenchTestset.units.mb": {
+    "message": "{size} Mo",
+    "sourceHash": "55aa0a3318ad1002"
+  },
+  "extensions.confbenchTestset.variants.clear": {
+    "message": "Effacer",
+    "sourceHash": "83b12c2216efb4fd"
+  },
+  "extensions.confbenchTestset.variants.header": {
+    "message": "Variantes de bruit ({selected} sur {total} sélectionnées)",
+    "sourceHash": "35f86d53a0e179a9"
+  },
+  "extensions.confbenchTestset.variants.headerDescription": {
+    "message": "Triées de la plus petite à la plus grande. Les tailles sont exactes, mesurées à partir du jeu de données publié.",
+    "sourceHash": "ac7b5ee505cdcadb"
+  },
+  "extensions.confbenchTestset.variants.note.archetype2": {
+    "message": "Pipeline d’archétype (partiel : 20 documents sur 75)",
+    "sourceHash": "546841a5724bbbf2"
+  },
+  "extensions.confbenchTestset.variants.note.archetype9": {
+    "message": "Pipeline d’archétype (partiel : 28 documents sur 75)",
+    "sourceHash": "785379eb189df586"
+  },
+  "extensions.confbenchTestset.variants.note.archetypeDefault": {
+    "message": "Pipeline de dégradation d’archétype nommé",
+    "sourceHash": "9b98b9aca3403d14"
+  },
+  "extensions.confbenchTestset.variants.note.custom15": {
+    "message": "Pipeline personnalisé (partiel : 74 documents sur 75)",
+    "sourceHash": "a50437cb2edb4341"
+  },
+  "extensions.confbenchTestset.variants.note.custom22": {
+    "message": "Pipeline personnalisé (partiel : 29 documents sur 75)",
+    "sourceHash": "b9cdc84c836aa51f"
+  },
+  "extensions.confbenchTestset.variants.note.custom23": {
+    "message": "Pipeline personnalisé (partiel : 24 documents sur 75)",
+    "sourceHash": "b6c3ee20119eb52e"
+  },
+  "extensions.confbenchTestset.variants.note.customDefault": {
+    "message": "Configuration de bruit personnalisée",
+    "sourceHash": "a13bfb7a1f1077b1"
+  },
+  "extensions.confbenchTestset.variants.note.default": {
+    "message": "Pipeline Augraphy par défaut (partiel : 46 documents sur 75)",
+    "sourceHash": "cc8049cc4f486a9b"
+  },
+  "extensions.confbenchTestset.variants.note.original": {
+    "message": "Document source propre — aucune augmentation",
+    "sourceHash": "f7311761f650bda8"
+  },
+  "extensions.confbenchTestset.variants.note.otherDefault": {
+    "message": "Variante augmentée de bruit",
+    "sourceHash": "882f050239eecc54"
+  },
+  "extensions.confbenchTestset.variants.row": {
+    "message": "<b>{name}</b> — {size}, {files, plural, one {# document} other {# documents}} <hint>({note})</hint>",
+    "sourceHash": "b37b663a53c9b2b5"
+  },
+  "extensions.confbenchTestset.variants.selectAll": {
+    "message": "Tout sélectionner",
+    "sourceHash": "1fc9a387654d410f"
+  },
+  "extensions.decisionModelDecider.page.configurationProfile": {
+    "message": "Profil de configuration",
+    "sourceHash": "97b7166207cc6e2c"
+  },
+  "extensions.decisionModelDecider.page.description": {
+    "message": "v{version} — un modèle de décision qu’appelle votre pipeline",
+    "sourceHash": "216f2b9f0544f540"
+  },
+  "extensions.decisionModelDecider.page.endpoint": {
+    "message": "Point de terminaison",
+    "sourceHash": "3df9726c68ba76d6"
+  },
+  "extensions.decisionModelDecider.page.endpointValue": {
+    "message": "La sortie DeciderEndpoint de la pile de l’extension",
+    "sourceHash": "4d0b3134fe9c3983"
+  },
+  "extensions.decisionModelDecider.page.guideLink": {
+    "message": "<link>Consultez le guide de l’extension</link> pour connaître le modèle, sa licence, son coût et les paramètres que prend cette pile.",
+    "sourceHash": "a33ff2198cbc19a0"
+  },
+  "extensions.decisionModelDecider.page.hostStack": {
+    "message": "Pile hôte",
+    "sourceHash": "81e72a138f0fd722"
+  },
+  "extensions.decisionModelDecider.page.intro": {
+    "message": "Cette extension a intégré le Strands Decider dans une fonction Lambda de ce compte, à partir de validations figées du code source et du modèle. La classification des sections et la confiance de l’extraction peuvent l’appeler à la place d’un LLM : il renvoie une probabilité pour chaque classe plutôt qu’un texte généré.",
+    "sourceHash": "a39cb7779bb168df"
+  },
+  "extensions.decisionModelDecider.page.profileNote": {
+    "message": "Le profil de configuration installé, nommé <code>{profile}</code>, règle la classification des sections sur le modèle de décision selon la stratégie séparer puis classifier, avec cette fonction comme point de terminaison. Son installation n’a pas modifié la configuration active : examinez-le dans la page Configuration et activez-le, ou copiez ses paramètres de classification des sections dans le profil que vous utilisez.",
+    "sourceHash": "194577d141222530"
+  },
+  "extensions.decisionModelDecider.page.title": {
+    "message": "Modèle de décision : Strands Decider",
+    "sourceHash": "1086c265e076e048"
+  },
+  "extensions.docsByStatus.chart.ariaLabel": {
+    "message": "Répartition des documents par statut",
+    "sourceHash": "74a28ced491a6da8"
+  },
+  "extensions.docsByStatus.chart.count": {
+    "message": "Nombre",
+    "sourceHash": "37bac4952becf21a"
+  },
+  "extensions.docsByStatus.chart.empty": {
+    "message": "Aucun document",
+    "sourceHash": "d36a9d93a116f0f1"
+  },
+  "extensions.docsByStatus.chart.segment": {
+    "message": "{count, number} ({percent} %)",
+    "sourceHash": "ad3dd30770884843"
+  },
+  "extensions.docsByStatus.chart.share": {
+    "message": "Proportion",
+    "sourceHash": "29887a5ff9846ccc"
+  },
+  "extensions.docsByStatus.chart.sharePercent": {
+    "message": "{percent} %",
+    "sourceHash": "02a35530e04af183"
+  },
+  "extensions.docsByStatus.page.description": {
+    "message": "Exemple d’extension · v{version} — décomptes en direct tirés de la table de suivi de l’IDP",
+    "sourceHash": "f22de3cf26f366c8"
+  },
+  "extensions.docsByStatus.page.noEndpoint": {
+    "message": "Aucun point de terminaison d’API de fonctionnalité n’est configuré.",
+    "sourceHash": "2994efdcff553192"
+  },
+  "extensions.docsByStatus.page.refresh": {
+    "message": "Actualiser",
+    "sourceHash": "0e91610117029a62"
+  },
+  "extensions.docsByStatus.page.title": {
+    "message": "Exemple : statut des documents",
+    "sourceHash": "e2849fbd64b27513"
+  },
+  "extensions.docsByStatus.status.cancelled": {
+    "message": "ANNULÉ",
+    "sourceHash": "8ab6812a66e4ac55"
+  },
+  "extensions.docsByStatus.status.classifying": {
+    "message": "CLASSIFICATION",
+    "sourceHash": "9303ac1e30fdc33c"
+  },
+  "extensions.docsByStatus.status.completed": {
+    "message": "TERMINÉ",
+    "sourceHash": "c48179f5246e3cc7"
+  },
+  "extensions.docsByStatus.status.extracting": {
+    "message": "EXTRACTION",
+    "sourceHash": "0257f41d29779b37"
+  },
+  "extensions.docsByStatus.status.failed": {
+    "message": "A ÉCHOUÉ",
+    "sourceHash": "02bd349299173f7f"
+  },
+  "extensions.docsByStatus.status.hitlPending": {
+    "message": "RÉVISION HUMAINE EN ATTENTE",
+    "sourceHash": "4965b04820efc546"
+  },
+  "extensions.docsByStatus.status.new": {
+    "message": "NOUVEAU",
+    "sourceHash": "a253ff09c5a8678e"
+  },
+  "extensions.docsByStatus.status.ocr": {
+    "message": "OCR",
+    "sourceHash": "5e5bea5354e3f22e"
+  },
+  "extensions.docsByStatus.status.postprocessing": {
+    "message": "POST-TRAITEMENT",
+    "sourceHash": "ca56eb5bfce54f61"
+  },
+  "extensions.docsByStatus.status.queued": {
+    "message": "EN FILE",
+    "sourceHash": "53e52ae5119bbf48"
+  },
+  "extensions.docsByStatus.status.running": {
+    "message": "EXÉCUTION",
+    "sourceHash": "d80ffc8dc0795348"
+  },
+  "extensions.docsByStatus.summary.asOf": {
+    "message": "En date du",
+    "sourceHash": "43157504da6a73f8"
+  },
+  "extensions.docsByStatus.summary.total": {
+    "message": "Total",
+    "sourceHash": "c9b3c38247f744e1"
+  },
+  "extensions.docsByStatus.summary.window": {
+    "message": "Période",
+    "sourceHash": "19734a1b58cabc22"
+  },
+  "extensions.docsByStatus.window.allTime": {
+    "message": "Toute la période",
+    "sourceHash": "9755c8d7d44a6258"
+  },
+  "extensions.docsByStatus.window.days": {
+    "message": "{count} j",
+    "sourceHash": "a41248a59b7cb787"
+  },
+  "extensions.docsByStatus.window.hours": {
+    "message": "{count} h",
+    "sourceHash": "5828ef1c1e95e0ba"
+  },
+  "extensions.docsByStatus.window.last24Hours": {
+    "message": "24 dernières heures",
+    "sourceHash": "5c37cf8f018b4ac5"
+  },
+  "extensions.docsByStatus.window.last28Days": {
+    "message": "28 derniers jours",
+    "sourceHash": "6f08e236da571e50"
+  },
+  "extensions.docsByStatus.window.last7Days": {
+    "message": "7 derniers jours",
+    "sourceHash": "0603deca4fcb660f"
+  },
+  "extensions.docsByStatus.window.weeks": {
+    "message": "{count} sem.",
+    "sourceHash": "2d652a93c47a5050"
+  },
+  "extensions.idpDataGenerator.page.description": {
+    "message": "Générer des jeux de tests synthétiques étiquetés · v{version}",
+    "sourceHash": "79e5481a24445f14"
+  },
+  "extensions.idpDataGenerator.page.howTo": {
+    "message": "Lancez une génération à partir du <b>Studio de test → Jeux de tests → Générer un jeu de tests</b>. Le jeu de tests obtenu apparaît dans la liste Jeux de tests lorsque le travail en arrière-plan est terminé.",
+    "sourceHash": "200fcd27221f0424"
+  },
+  "extensions.idpDataGenerator.page.intro": {
+    "message": "Cette extension ajoute à l’accélérateur la génération de jeux de tests synthétiques. Générez des documents étiquetés (PDF + JSON de vérité terrain) à partir d’une description en langage courant ou d’un profil de configuration existant.",
+    "sourceHash": "aab44eb5673643bd"
+  },
+  "extensions.idpDataGenerator.page.opensInNewTab": {
+    "message": "S’ouvre dans un nouvel onglet",
+    "sourceHash": "369d2f944cfd922a"
+  },
+  "extensions.idpDataGenerator.page.seedDocsLink": {
+    "message": "Documentation du générateur SEED",
+    "sourceHash": "036811297c692e49"
+  },
+  "extensions.idpDataGenerator.page.testStudioLink": {
+    "message": "Aller au Studio de test → Jeux de tests",
+    "sourceHash": "7cfd78c2e7257d04"
+  },
+  "extensions.idpDataGenerator.page.title": {
+    "message": "Générateur de jeux de tests",
+    "sourceHash": "376acf15d3ea19af"
+  },
+  "extensions.piiAnonymizer.api.noEndpoint": {
+    "message": "Aucun point de terminaison d’API de fonctionnalité n’est configuré.",
+    "sourceHash": "2994efdcff553192"
+  },
+  "extensions.piiAnonymizer.app.description": {
+    "message": "v{version} — caviardez les renseignements personnels des documents avant que les modèles de classification et d’extraction les voient",
+    "sourceHash": "7c471327c06e71c7"
+  },
+  "extensions.piiAnonymizer.app.experimentalBody": {
+    "message": "PII Anonymization est <b>expérimental et non éprouvé</b>. Essayez-le, mais validez vous-même le résultat caviardé et ne vous y fiez pas comme seul contrôle des renseignements personnels. Nous voulons connaître votre avis — ce qui fonctionne, ce qui manque et les cas d’utilisation dont vous avez besoin — au moyen des problèmes GitHub, à l’adresse <b>github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws</b>.",
+    "sourceHash": "944616bb6e15c765"
+  },
+  "extensions.piiAnonymizer.app.experimentalHeader": {
+    "message": "Fonctionnalité expérimentale",
+    "sourceHash": "d5cf8c352bd82b0a"
+  },
+  "extensions.piiAnonymizer.app.name": {
+    "message": "PII Anonymization",
+    "sourceHash": "6f066fd55ff5e56b"
+  },
+  "extensions.piiAnonymizer.app.readOnlyBody": {
+    "message": "L’abonnement de cette extension n’est pas actif. Les vues sont affichées, mais les données ne sont pas chargées.",
+    "sourceHash": "07ddde185a5f04ba"
+  },
+  "extensions.piiAnonymizer.app.readOnlyHeader": {
+    "message": "Lecture seule",
+    "sourceHash": "72bb90897ab1eadc"
+  },
+  "extensions.piiAnonymizer.app.tabPairing": {
+    "message": "Jumelage de profils",
+    "sourceHash": "837849dd27606ec7"
+  },
+  "extensions.piiAnonymizer.app.tabReport": {
+    "message": "Rapport de caviardage",
+    "sourceHash": "0f2250fa7d38c2c9"
+  },
+  "extensions.piiAnonymizer.cell.carried": {
+    "message": "Transmis",
+    "sourceHash": "4014b8870c71b18f"
+  },
+  "extensions.piiAnonymizer.cell.carriedTrimmed": {
+    "message": "Transmis, espaces réduits",
+    "sourceHash": "d8c8d681d4f89ecd"
+  },
+  "extensions.piiAnonymizer.cell.dropped": {
+    "message": "Non transmis",
+    "sourceHash": "739f68fe97ad306e"
+  },
+  "extensions.piiAnonymizer.cell.notStored": {
+    "message": "non enregistrée",
+    "sourceHash": "55c2123b04fa78b9"
+  },
+  "extensions.piiAnonymizer.cell.redactContinue": {
+    "message": "Redact & continue",
+    "sourceHash": "50edea9bb6e7617f"
+  },
+  "extensions.piiAnonymizer.cell.redactStop": {
+    "message": "Redact & stop",
+    "sourceHash": "b8bb25a687c20e16"
+  },
+  "extensions.piiAnonymizer.cell.viewMapping": {
+    "message": "Voir la table de correspondance",
+    "sourceHash": "97d30e5905910299"
+  },
+  "extensions.piiAnonymizer.column.attributes": {
+    "message": "Attributs",
+    "sourceHash": "4b0ed88f7d99420f"
+  },
+  "extensions.piiAnonymizer.column.document": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "extensions.piiAnonymizer.column.mapping": {
+    "message": "Table de correspondance des renseignements personnels",
+    "sourceHash": "f595a9a2210c3ff8"
+  },
+  "extensions.piiAnonymizer.column.mode": {
+    "message": "Mode",
+    "sourceHash": "5e23ec6a300dc60a"
+  },
+  "extensions.piiAnonymizer.column.piiCount": {
+    "message": "Renseignements personnels caviardés",
+    "sourceHash": "50508e02041c9c0c"
+  },
+  "extensions.piiAnonymizer.column.processedAs": {
+    "message": "Traité sous le profil",
+    "sourceHash": "3ac99b1d912b1c7c"
+  },
+  "extensions.piiAnonymizer.column.redactedCopy": {
+    "message": "Copie caviardée",
+    "sourceHash": "7cac53b20e80b4bc"
+  },
+  "extensions.piiAnonymizer.column.when": {
+    "message": "Quand",
+    "sourceHash": "cf9c7aa24a26aac4"
+  },
+  "extensions.piiAnonymizer.hookOnly.redact": {
+    "message": "Ce profil de base est un profil réservé au LambdaHook. La passe de détection de l’anonymiseur appelle Amazon Bedrock directement avec le modèle de détection des renseignements personnels choisi ici, et non par le LambdaHook du profil, et le profil enregistré se déclare toujours comme réservé au LambdaHook. Si IAM refuse l’accès à Bedrock à l’extension, la détection échoue : avec « Redact copy and stop », chaque document traité avec ce profil échoue alors, et avec « Redact copy and continue », l’original est traité sans qu’aucune copie caviardée soit écrite.",
+    "sourceHash": "c366a9c03bc4a2e5"
+  },
+  "extensions.piiAnonymizer.hookOnly.tokenize": {
+    "message": "Ce profil de base est un profil réservé au LambdaHook. La méthode de détection par LLM de l’outil de remplacement par des jetons appelle Amazon Bedrock directement avec le modèle choisi ici, et non par le LambdaHook du profil, et le profil enregistré se déclare toujours réservé au LambdaHook. Si IAM refuse l’accès à Bedrock à l’extension, la détection échoue et, comme les points d’ancrage de l’outil de remplacement par des jetons arrêtent le traitement en cas d’erreur, chaque document traité avec ce profil échoue alors.",
+    "sourceHash": "9e4cc4fda50309c3"
+  },
+  "extensions.piiAnonymizer.host.activateFailed": {
+    "message": "Impossible d’activer {versionName}",
+    "sourceHash": "cfffaa528bf69066"
+  },
+  "extensions.piiAnonymizer.host.clientMissing": {
+    "message": "Client de l’API de l’hôte non disponible (window.IdpFeatureHost.generateClient). L’interface Web hôte est peut-être antérieure à la version qui l’expose.",
+    "sourceHash": "7a32b62700be00ee"
+  },
+  "extensions.piiAnonymizer.host.emptyResponse": {
+    "message": "Réponse GraphQL vide",
+    "sourceHash": "2ff9b95d98ee22a1"
+  },
+  "extensions.piiAnonymizer.host.listFailed": {
+    "message": "Impossible d’obtenir la liste des profils de configuration",
+    "sourceHash": "3a5a0854b938f338"
+  },
+  "extensions.piiAnonymizer.host.readEmpty": {
+    "message": "Impossible de lire {versionName} : l’hôte a renvoyé une configuration vide",
+    "sourceHash": "6e69edfc98ab69ac"
+  },
+  "extensions.piiAnonymizer.host.readFailed": {
+    "message": "Impossible de lire {versionName}",
+    "sourceHash": "29c089441132e7be"
+  },
+  "extensions.piiAnonymizer.host.saveFailed": {
+    "message": "Impossible d’enregistrer {versionName}",
+    "sourceHash": "7aedb65bdc81ebf9"
+  },
+  "extensions.piiAnonymizer.host.valueNotJson": {
+    "message": "{versionName} : {part} n’est pas un JSON valide",
+    "sourceHash": "68daa1cdc012d262"
+  },
+  "extensions.piiAnonymizer.host.valueNotObject": {
+    "message": "{versionName} : {part} n’est pas un objet de configuration",
+    "sourceHash": "01ba0f6971c922a6"
+  },
+  "extensions.piiAnonymizer.imageMode.masked": {
+    "message": "Images à jetons aussi aux modèles (jetons sur les renseignements personnels, signatures et figures masquées en noir; tout oubli reste visible)",
+    "sourceHash": "98961adb21a43582"
+  },
+  "extensions.piiAnonymizer.imageMode.textOnly": {
+    "message": "Texte seulement (aucun pixel de page ne parvient à un modèle; les réviseurs voient la page avec les jetons dessinés)",
+    "sourceHash": "e6f7dc6cbe3daa97"
+  },
+  "extensions.piiAnonymizer.mapping.close": {
+    "message": "Fermer",
+    "sourceHash": "7d9eb7acb13e2462"
+  },
+  "extensions.piiAnonymizer.mapping.columnOriginal": {
+    "message": "Original",
+    "sourceHash": "88d759ea02cef4b8"
+  },
+  "extensions.piiAnonymizer.mapping.columnSynthetic": {
+    "message": "Remplacement synthétique",
+    "sourceHash": "33557470bf9af179"
+  },
+  "extensions.piiAnonymizer.mapping.empty": {
+    "message": "Aucune entrée dans la table de correspondance.",
+    "sourceHash": "143afb41d730a7f4"
+  },
+  "extensions.piiAnonymizer.mapping.title": {
+    "message": "Table de correspondance des renseignements personnels (sensible)",
+    "sourceHash": "102bb4720b947a41"
+  },
+  "extensions.piiAnonymizer.mapping.warning": {
+    "message": "Voici la table de correspondance original→synthétique — elle contient les vrais renseignements personnels. Vous pouvez la voir parce que vous avez accès au profil de configuration qui a traité le document original.",
+    "sourceHash": "661fdad3eeb39c64"
+  },
+  "extensions.piiAnonymizer.method.comprehend": {
+    "message": "Amazon Comprehend",
+    "sourceHash": "236c7f8b3c4fd121"
+  },
+  "extensions.piiAnonymizer.method.llm": {
+    "message": "LLM (texte seulement; envoie le texte de la page au modèle)",
+    "sourceHash": "06b31bddfea488d8"
+  },
+  "extensions.piiAnonymizer.method.regex": {
+    "message": "Motifs d’expression régulière (intégrés et personnalisés)",
+    "sourceHash": "3770b71be39de2b8"
+  },
+  "extensions.piiAnonymizer.mode.continueDescription": {
+    "message": "Écrit la copie dépersonnalisée ET poursuit le traitement de l’original comme document distinct. Définissez le périmètre de chacun pour des utilisateurs différents au moyen du RBAC allowedConfigVersions.",
+    "sourceHash": "f6b7c140ba4ede52"
+  },
+  "extensions.piiAnonymizer.mode.continueLabel": {
+    "message": "Redact copy and continue",
+    "sourceHash": "1894e337b5f9e061"
+  },
+  "extensions.piiAnonymizer.mode.stopDescription": {
+    "message": "Écrit la copie dépersonnalisée, puis SUPPRIME entièrement l’original pour que seule la version caviardée subsiste — le pipeline de traitement ne voit aucun renseignement personnel (la passe de détection, elle, voit l’original).",
+    "sourceHash": "9e7aa86bf87f02de"
+  },
+  "extensions.piiAnonymizer.mode.stopLabel": {
+    "message": "Redact copy and stop",
+    "sourceHash": "4c26bf2e8b0e1a28"
+  },
+  "extensions.piiAnonymizer.mode.tokenizeDescription": {
+    "message": "Remplace les renseignements personnels de la sortie OCR par des jetons (Comprehend et expressions régulières; aucun LLM sauf s’il est sélectionné), ne traite que les jetons et écrit des résultats d’extraction rétablis. Un seul profil, en mode Pipeline avec l’OCR Textract. Les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles.",
+    "sourceHash": "acfa97bba59ef4f7"
+  },
+  "extensions.piiAnonymizer.mode.tokenizeLabel": {
+    "message": "Tokenize and restore",
+    "sourceHash": "53dd8be97de4cd49"
+  },
+  "extensions.piiAnonymizer.model.haiku": {
+    "message": "Claude Haiku 4.5 (recommandé — sortie volumineuse, rappel élevé)",
+    "sourceHash": "e295d6c87675f7de"
+  },
+  "extensions.piiAnonymizer.model.nova": {
+    "message": "Amazon Nova Lite (le moins coûteux — peut tronquer les documents denses)",
+    "sourceHash": "1c22cba079175c96"
+  },
+  "extensions.piiAnonymizer.model.sonnet": {
+    "message": "Claude Sonnet 5 (meilleure qualité, coût le plus élevé)",
+    "sourceHash": "071c0ba67e261fbd"
+  },
+  "extensions.piiAnonymizer.pairing.baseActive": {
+    "message": "{name} (actif)",
+    "sourceHash": "a09aa53348b7108f"
+  },
+  "extensions.piiAnonymizer.pairing.baseDescription": {
+    "message": "Votre profil de configuration actuel. La paire en est clonée afin de conserver vos paramètres d’extraction.",
+    "sourceHash": "a0b03c38d8afdc70"
+  },
+  "extensions.piiAnonymizer.pairing.baseEmpty": {
+    "message": "Aucun profil de configuration admissible trouvé",
+    "sourceHash": "dce74f6997c3b72a"
+  },
+  "extensions.piiAnonymizer.pairing.baseLabel": {
+    "message": "Profil de configuration de base",
+    "sourceHash": "ce12ea6411454d24"
+  },
+  "extensions.piiAnonymizer.pairing.basePlaceholder": {
+    "message": "Choisissez un profil de configuration à protéger",
+    "sourceHash": "9b404f1fbefe1a72"
+  },
+  "extensions.piiAnonymizer.pairing.customPatternsDescription": {
+    "message": "Liste JSON, par exemple {example}. Un groupe nommé value limite le jeton à ce groupe. Vérifiée de nouveau, avec des sondes de temps d’exécution, lors du traitement d’un document. Utilisée uniquement lorsque « Motifs d’expression régulière » est sélectionné.",
+    "sourceHash": "54caf785d0e8fda9"
+  },
+  "extensions.piiAnonymizer.pairing.customPatternsLabel": {
+    "message": "Motifs d’expression régulière personnalisés (facultatif)",
+    "sourceHash": "8fbac06637dc7c70"
+  },
+  "extensions.piiAnonymizer.pairing.description": {
+    "message": "Créez une paire appariée de profils de configuration qui caviardent les renseignements personnels avant le traitement, clonés à partir de l’un de vos profils existants.",
+    "sourceHash": "89bce8b4f2ff8652"
+  },
+  "extensions.piiAnonymizer.pairing.detectionModelDescription": {
+    "message": "Effectue une passe de détection par page avant le traitement. Claude Haiku est le modèle par défaut (budget de sortie élevé pour les formulaires denses).",
+    "sourceHash": "5ca299487c8ce9f1"
+  },
+  "extensions.piiAnonymizer.pairing.detectionModelLabel": {
+    "message": "Modèle de détection des renseignements personnels",
+    "sourceHash": "c7a42873ad08e6a1"
+  },
+  "extensions.piiAnonymizer.pairing.errorHeader": {
+    "message": "Impossible de terminer l’opération",
+    "sourceHash": "b4dda93091f0320a"
+  },
+  "extensions.piiAnonymizer.pairing.hookArnMissing": {
+    "message": "L’API de la fonctionnalité n’a pas fourni l’ARN de la fonction du point d’ancrage. Rechargez la page; si le problème persiste, vérifiez que la pile de la fonctionnalité s’est déployée correctement.",
+    "sourceHash": "2013d4c6d60f2cd6"
+  },
+  "extensions.piiAnonymizer.pairing.hookOnlyHeader": {
+    "message": "Profil de base réservé au LambdaHook",
+    "sourceHash": "4ebfe31384603de6"
+  },
+  "extensions.piiAnonymizer.pairing.hookOnlyLink": {
+    "message": "Ce qu’un profil réservé au LambdaHook ne couvre pas",
+    "sourceHash": "2bda2d6729539d52"
+  },
+  "extensions.piiAnonymizer.pairing.imageModeLabel": {
+    "message": "Images de page reçues par les modèles",
+    "sourceHash": "cc6372e50adc9068"
+  },
+  "extensions.piiAnonymizer.pairing.inactiveBody": {
+    "message": "Activez l’abonnement pour configurer le caviardage des renseignements personnels.",
+    "sourceHash": "7a1901fc7801c927"
+  },
+  "extensions.piiAnonymizer.pairing.inactiveHeader": {
+    "message": "Abonnement non actif",
+    "sourceHash": "7148825023acca86"
+  },
+  "extensions.piiAnonymizer.pairing.llmModelDescription": {
+    "message": "Le modèle auquel la méthode LLM envoie le texte de chaque page. Claude Haiku est le modèle par défaut.",
+    "sourceHash": "0342962497c0ba11"
+  },
+  "extensions.piiAnonymizer.pairing.llmModelLabel": {
+    "message": "Modèle de détection LLM",
+    "sourceHash": "b953a7699cc2c5ee"
+  },
+  "extensions.piiAnonymizer.pairing.methodsDescription": {
+    "message": "Les résultats des méthodes sélectionnées sont fusionnés. Laissez LLM désactivé si aucun renseignement personnel ne doit être transmis à un modèle.",
+    "sourceHash": "611ad8ca206028f5"
+  },
+  "extensions.piiAnonymizer.pairing.methodsError": {
+    "message": "Sélectionnez au moins une méthode.",
+    "sourceHash": "07f7114f17bba0ae"
+  },
+  "extensions.piiAnonymizer.pairing.methodsLabel": {
+    "message": "Méthodes de détection",
+    "sourceHash": "6ae90ea37e30d1c3"
+  },
+  "extensions.piiAnonymizer.pairing.modeLabel": {
+    "message": "Mode",
+    "sourceHash": "5e23ec6a300dc60a"
+  },
+  "extensions.piiAnonymizer.pairing.redactionLabel": {
+    "message": "Style de caviardage",
+    "sourceHash": "bf5c529e9bfd8d64"
+  },
+  "extensions.piiAnonymizer.pairing.refreshAriaLabel": {
+    "message": "Actualiser les profils de configuration",
+    "sourceHash": "9a75ea985f6b6d15"
+  },
+  "extensions.piiAnonymizer.pairing.saveConfigPair": {
+    "message": "Enregistrer la paire de profils",
+    "sourceHash": "406fd034f17d638c"
+  },
+  "extensions.piiAnonymizer.pairing.saveTokenizeProfile": {
+    "message": "Enregistrer le profil de remplacement par des jetons",
+    "sourceHash": "5c43053f790646ea"
+  },
+  "extensions.piiAnonymizer.pairing.storeMappingCheckbox": {
+    "message": "Stocker la table de correspondance original→synthétique pour cette paire",
+    "sourceHash": "f4582e51365c0ef8"
+  },
+  "extensions.piiAnonymizer.pairing.storeMappingDescription": {
+    "message": "Lorsque le caviardage synthétique est utilisé, enregistre la table de correspondance valeur originale→fictive afin qu’elle puisse être consultée dans le Rapport de caviardage. Cette table EST constituée de renseignements personnels réels (une clé de réidentification); elle est chiffrée et n’est affichée qu’aux utilisateurs qui ont accès au profil de configuration de l’original. Désactivé par défaut.",
+    "sourceHash": "a08b2bf265ec82e1"
+  },
+  "extensions.piiAnonymizer.pairing.storeMappingLabel": {
+    "message": "Stocker la table de correspondance des renseignements personnels (sensible)",
+    "sourceHash": "d9cc2ed98edc0458"
+  },
+  "extensions.piiAnonymizer.pairing.title": {
+    "message": "Jumelage de profils",
+    "sourceHash": "837849dd27606ec7"
+  },
+  "extensions.piiAnonymizer.pairing.tokenizerArnMissing": {
+    "message": "L’API de la fonctionnalité n’a pas fourni l’ARN de l’outil de remplacement par des jetons. Mettez à jour l’extension vers une version qui offre le mode « Tokenize and restore ».",
+    "sourceHash": "a0fb5b0604d9d27e"
+  },
+  "extensions.piiAnonymizer.pairing.willCreatePair": {
+    "message": "Créera <b>{initiating}</b> (profil initiateur, avec caviardage) et <b>{companion}</b> (profil compagnon, qui traite la copie caviardée). Les deux sont créés non actifs.",
+    "sourceHash": "f1afd52968dfb857"
+  },
+  "extensions.piiAnonymizer.pairing.willCreateTokenize": {
+    "message": "Créera <b>{name}</b>, non actif. Les renseignements personnels des documents téléversés sous ce profil sont remplacés par des jetons après l’OCR, et les documents sont traités sous forme de jetons.",
+    "sourceHash": "a130e4b1447f0d8d"
+  },
+  "extensions.piiAnonymizer.pattern.empty": {
+    "message": "Le motif {label} correspond à la chaîne vide.",
+    "sourceHash": "5104362901481b9c"
+  },
+  "extensions.piiAnonymizer.pattern.entityType": {
+    "message": "Motif {label} : entityType doit contenir uniquement des lettres majuscules, des chiffres et des traits de soulignement.",
+    "sourceHash": "d564c2c4812726e0"
+  },
+  "extensions.piiAnonymizer.pattern.needsName": {
+    "message": "Le motif {label} doit avoir un nom.",
+    "sourceHash": "08d4062a834d94d2"
+  },
+  "extensions.piiAnonymizer.pattern.nested": {
+    "message": "Le motif {label} imbrique un quantificateur dans un groupe quantifié, ce qui peut causer un retour arrière catastrophique.",
+    "sourceHash": "04710eda2ca6a553"
+  },
+  "extensions.piiAnonymizer.pattern.noCompile": {
+    "message": "Le motif {label} ne se compile pas dans le navigateur ({reason}). Le moteur de l’outil de remplacement par des jetons peut tout de même l’accepter; il vérifie de nouveau le motif lors du traitement d’un document.",
+    "sourceHash": "9b4a23a4e9161184"
+  },
+  "extensions.piiAnonymizer.pattern.noText": {
+    "message": "Le motif {label} ne contient aucun texte de motif.",
+    "sourceHash": "111b4fb0ef100f92"
+  },
+  "extensions.piiAnonymizer.pattern.notList": {
+    "message": "Les motifs personnalisés doivent être une liste JSON.",
+    "sourceHash": "3f843352acbb58d0"
+  },
+  "extensions.piiAnonymizer.pattern.tooLong": {
+    "message": "Le motif {label} dépasse 500 caractères.",
+    "sourceHash": "5bcbc052e13c11c5"
+  },
+  "extensions.piiAnonymizer.redaction.blackout": {
+    "message": "Masquage noir (cases pleines / [REDACTED])",
+    "sourceHash": "4eb53395754e8b22"
+  },
+  "extensions.piiAnonymizer.redaction.synthetic": {
+    "message": "Synthétique (fausses valeurs qui préservent la structure — conserve l’exactitude de l’extraction)",
+    "sourceHash": "58050e8089b3e9d5"
+  },
+  "extensions.piiAnonymizer.report.countText": {
+    "message": "{count, plural, one {# correspondance} other {# correspondances}}",
+    "sourceHash": "132450e51e34273d"
+  },
+  "extensions.piiAnonymizer.report.description": {
+    "message": "Audit des documents caviardés limité aux métadonnées — aucun renseignement personnel n’est stocké ni affiché. Éléments de renseignements personnels caviardés dans cette vue : {count}.",
+    "sourceHash": "ea7704652613a165"
+  },
+  "extensions.piiAnonymizer.report.empty": {
+    "message": "Aucun document caviardé pour l’instant.",
+    "sourceHash": "859f02e59b9afd7e"
+  },
+  "extensions.piiAnonymizer.report.errorHeader": {
+    "message": "Impossible de charger le rapport",
+    "sourceHash": "797a55abfd1f98d8"
+  },
+  "extensions.piiAnonymizer.report.filterAriaLabel": {
+    "message": "Filtrer les documents caviardés",
+    "sourceHash": "bab81b5dde45987c"
+  },
+  "extensions.piiAnonymizer.report.filterPlaceholder": {
+    "message": "Trouver des documents",
+    "sourceHash": "a9cd675d1df1bb60"
+  },
+  "extensions.piiAnonymizer.report.inactiveBody": {
+    "message": "Activez l’abonnement pour consulter l’activité de caviardage.",
+    "sourceHash": "58d717aa28556e53"
+  },
+  "extensions.piiAnonymizer.report.inactiveHeader": {
+    "message": "Abonnement non actif",
+    "sourceHash": "7148825023acca86"
+  },
+  "extensions.piiAnonymizer.report.prefsCancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "extensions.piiAnonymizer.report.prefsColumnsGroup": {
+    "message": "Colonnes du rapport",
+    "sourceHash": "c246f573f981a1d5"
+  },
+  "extensions.piiAnonymizer.report.prefsColumnsTitle": {
+    "message": "Sélectionner les colonnes visibles",
+    "sourceHash": "61032e031c801b9e"
+  },
+  "extensions.piiAnonymizer.report.prefsConfirm": {
+    "message": "Confirmer",
+    "sourceHash": "eebdd24a77d9ad32"
+  },
+  "extensions.piiAnonymizer.report.prefsPageSize": {
+    "message": "Taille de page",
+    "sourceHash": "bd69e66e00ef1b4c"
+  },
+  "extensions.piiAnonymizer.report.prefsPageSizeOption": {
+    "message": "{count, plural, one {# document} other {# documents}}",
+    "sourceHash": "7c870eab9eb7312f"
+  },
+  "extensions.piiAnonymizer.report.prefsTitle": {
+    "message": "Préférences",
+    "sourceHash": "66962f72a0888373"
+  },
+  "extensions.piiAnonymizer.report.prefsWrapDescription": {
+    "message": "Afficher les valeurs longues (p. ex. les clés de document) sur plusieurs lignes",
+    "sourceHash": "1d107c4a262767b1"
+  },
+  "extensions.piiAnonymizer.report.prefsWrapLabel": {
+    "message": "Renvoi automatique à la ligne",
+    "sourceHash": "6727132ac799a256"
+  },
+  "extensions.piiAnonymizer.report.refreshAriaLabel": {
+    "message": "Actualiser le rapport de caviardage",
+    "sourceHash": "efcbc95e16ce5317"
+  },
+  "extensions.piiAnonymizer.report.title": {
+    "message": "Rapport de caviardage",
+    "sourceHash": "0f2250fa7d38c2c9"
+  },
+  "extensions.piiAnonymizer.report.windowAriaLabel": {
+    "message": "Filtre de période",
+    "sourceHash": "1f01be6e81db24ac"
+  },
+  "extensions.piiAnonymizer.result.activate": {
+    "message": "Activer {name}",
+    "sourceHash": "c6089f4fa8190a52"
+  },
+  "extensions.piiAnonymizer.result.companion": {
+    "message": "Profil compagnon : <b>{name}</b>",
+    "sourceHash": "c9436395f1e60a72"
+  },
+  "extensions.piiAnonymizer.result.initiating": {
+    "message": "Profil initiateur : <b>{name}</b>",
+    "sourceHash": "365032844c5d9e7b"
+  },
+  "extensions.piiAnonymizer.result.pairHeader": {
+    "message": "Paire de profils de configuration créée (non active)",
+    "sourceHash": "84b0f523283278d0"
+  },
+  "extensions.piiAnonymizer.result.pairNext": {
+    "message": "Activez le profil initiateur pour commencer le caviardage. Les documents téléversés sous ce profil sont d’abord caviardés; la copie caviardée est traitée avec le profil compagnon. Un document que les métadonnées de téléversement, un mappage des préfixes ou un mappage d’attribut acheminent vers un autre profil n’est pas caviardé.",
+    "sourceHash": "ed9eca32500b2d2b"
+  },
+  "extensions.piiAnonymizer.result.profile": {
+    "message": "Profil : <b>{name}</b>",
+    "sourceHash": "5ccdafefafeff97b"
+  },
+  "extensions.piiAnonymizer.result.tokenizeHeader": {
+    "message": "Profil de remplacement par des jetons créé (non actif)",
+    "sourceHash": "88ebd5ba8e8879fc"
+  },
+  "extensions.piiAnonymizer.result.tokenizeNext": {
+    "message": "Activez le profil pour commencer le remplacement par des jetons. Les résultats d’extraction rétablis sont écrits dans le compartiment à accès restreint de l’extension; les réviseurs du groupe PiiRevealer peuvent afficher les valeurs réelles dans l’éditeur de sections.",
+    "sourceHash": "13aade1bea14ba04"
+  },
+  "extensions.piiAnonymizer.result.warningsHeader": {
+    "message": "Enregistré, avec des avertissements",
+    "sourceHash": "17e235a547168709"
+  },
+  "extensions.piiAnonymizer.tokenize.blueprintMode": {
+    "message": "Le profil de base s’exécute en mode Plans; ce profil s’exécute en mode Pipeline.",
+    "sourceHash": "0def0607c2390d76"
+  },
+  "extensions.piiAnonymizer.tokenize.llmNeedsModel": {
+    "message": "La méthode de détection par LLM nécessite un modèle.",
+    "sourceHash": "c8859541017ebcbf"
+  },
+  "extensions.piiAnonymizer.tokenize.ocrBackend": {
+    "message": "Le profil de base utilise le moteur OCR {backend}; ce profil utilise Textract.",
+    "sourceHash": "527c16d206e562ec"
+  },
+  "extensions.piiAnonymizer.tokenize.otherHooks": {
+    "message": "{count, plural, one {Le profil de base a # autre point d’ancrage après l’OCR. Il est conservé et s’exécute après le remplacement par des jetons, de sorte qu’il ne voit que des jetons.} other {Le profil de base a # autres points d’ancrage après l’OCR. Ils sont conservés et s’exécutent après le remplacement par des jetons, de sorte qu’ils ne voient que des jetons.}}",
+    "sourceHash": "4d4524752d69985f"
+  },
+  "extensions.piiAnonymizer.tokenize.postprocessingReplaced": {
+    "message": "Le point d’ancrage de post-traitement du profil de base ({hook}) est remplacé par l’outil de remplacement par des jetons.",
+    "sourceHash": "317085a1b4a4e757"
+  },
+  "extensions.piiAnonymizer.tokenize.preprocessingReplaced": {
+    "message": "Le point d’ancrage de prétraitement du profil de base ({hook}) est remplacé par l’outil de remplacement par des jetons.",
+    "sourceHash": "324988705d759d29"
+  },
+  "extensions.piiAnonymizer.tokenize.textOnlyImages": {
+    "message": "En mode texte seulement, les images des pages sont des images de remplacement; la classification est donc configurée pour n’envoyer que le texte. Retirez aussi '{'DOCUMENT_IMAGE'}' des invites d’extraction et de confiance, sinon elles enverront l’image de remplacement.",
+    "sourceHash": "4223a2fe012c61a9"
+  },
+  "extensions.piiAnonymizer.window.eightHours": {
+    "message": "8 h",
+    "sourceHash": "f9f8e7e90d5af420"
+  },
+  "extensions.piiAnonymizer.window.fourHours": {
+    "message": "4 h",
+    "sourceHash": "98f360a6e7922cbe"
+  },
+  "extensions.piiAnonymizer.window.oneDay": {
+    "message": "1 jour",
+    "sourceHash": "fa665d95d29e83bc"
+  },
+  "extensions.piiAnonymizer.window.oneWeek": {
+    "message": "1 semaine",
+    "sourceHash": "c8cc522340b984b5"
+  },
+  "extensions.piiAnonymizer.window.thirtyDays": {
+    "message": "30 jours",
+    "sourceHash": "ffd7280513ce285e"
+  },
+  "extensions.piiAnonymizer.window.twoDays": {
+    "message": "2 jours",
+    "sourceHash": "ec13178b98722aec"
+  },
+  "extensions.piiAnonymizer.window.twoHours": {
+    "message": "2 h",
+    "sourceHash": "292ae3572e342371"
+  },
+  "extensions.piiAnonymizer.window.twoWeeks": {
+    "message": "2 semaines",
+    "sourceHash": "fc52302764758e98"
+  },
+  "extensions.sampleHealthInsuranceReview.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "extensions.sampleHealthInsuranceReview.delete.failed": {
+    "message": "Échec de la suppression : {failures}",
+    "sourceHash": "a0e8ceb86d521bca"
+  },
+  "extensions.sampleHealthInsuranceReview.delete.header": {
+    "message": "Supprimer des réclamations",
+    "sourceHash": "8524e8c089c29aab"
+  },
+  "extensions.sampleHealthInsuranceReview.delete.note": {
+    "message": "Cette action supprime uniquement l’enregistrement de la réclamation de ce tableau de bord : le document et les résultats de la validation des règles qui s’y rapportent restent intacts, et le retraitement du document recrée la réclamation. Nécessite le rôle d’administrateur ou d’auteur.",
+    "sourceHash": "4625c2907a2433ba"
+  },
+  "extensions.sampleHealthInsuranceReview.delete.question": {
+    "message": "Supprimer {count, plural, one {<b># réclamation</b>} other {<b># réclamations</b>}} du tableau de bord?",
+    "sourceHash": "732516048f650214"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.back": {
+    "message": "Retour aux réclamations",
+    "sourceHash": "b87b4b56940300bb"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.claimStatus": {
+    "message": "Statut de la réclamation",
+    "sourceHash": "54403cae66538923"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.fullSummary": {
+    "message": "Résumé complet en Markdown",
+    "sourceHash": "a52dd22cd053d6fa"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.noRuleResults": {
+    "message": "Aucun résultat de règle",
+    "sourceHash": "eaf7cac6fcbab6da"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.pages": {
+    "message": "Pages justificatives",
+    "sourceHash": "103662670d9b77f6"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.policySection": {
+    "message": "{policyType} ({passCount}/{totalRules} conformes)",
+    "sourceHash": "1052edd5b862bcb6"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.reasoning": {
+    "message": "Raisonnement",
+    "sourceHash": "d8211e24e83d1600"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.recommendation": {
+    "message": "Recommandation",
+    "sourceHash": "bc92e0e35c9a7ba1"
+  },
+  "extensions.sampleHealthInsuranceReview.detail.rule": {
+    "message": "Règle",
+    "sourceHash": "62845f31a2fe00be"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.dropzone": {
+    "message": "Déposez un PDF de politique ici",
+    "sourceHash": "f01e0e49076654c2"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.errorIcon": {
+    "message": "Erreur",
+    "sourceHash": "54a0e8c17ebb21a1"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.intro": {
+    "message": "Téléversez votre propre document de politique d’un payeur. L’hôte exécute la découverte des règles et écrit les règles de validation extraites dans le profil de configuration « {configVersion} ».",
+    "sourceHash": "acdbb1296d13e33c"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.jobsEmpty": {
+    "message": "Aucun travail de découverte pour l’instant",
+    "sourceHash": "5d6b877705acae0c"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.jobsTitle": {
+    "message": "Travaux de découverte des règles",
+    "sourceHash": "d1d343e933246b22"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.noBucket": {
+    "message": "Aucun compartiment de découverte n’est fourni par l’hôte.",
+    "sourceHash": "3112caa37dead697"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.phaseRequesting": {
+    "message": "Demande de téléversement…",
+    "sourceHash": "428f268912a5284e"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.phaseStarted": {
+    "message": "Travail de découverte lancé. Actualisation…",
+    "sourceHash": "a73169c839f108b6"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.phaseUploading": {
+    "message": "Téléversement du document vers S3…",
+    "sourceHash": "1567eed2bad3c8e5"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.policyRules": {
+    "message": "{policyType} ({count, plural, one {# règle} other {# règles}})",
+    "sourceHash": "b013128f159fe160"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.removeFile": {
+    "message": "Supprimer le fichier {position}",
+    "sourceHash": "5e609febd7a27168"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.roleRequired": {
+    "message": "La découverte des règles exige le rôle d’administrateur ou d’auteur. Demandez à un administrateur de lancer la découverte, ou passez à un compte d’administrateur ou d’auteur.",
+    "sourceHash": "36d65c8e098e1b5e"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.rulesDescription": {
+    "message": "Règles de validation actuellement définies dans le profil de configuration « {configVersion} ».",
+    "sourceHash": "adb171a099d2d750"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.rulesEmpty": {
+    "message": "Aucune classe de politique dans ce profil de configuration pour l’instant. Lancez la découverte ci-dessus, ou activez un profil de configuration qui définit déjà <code>{field}</code>.",
+    "sourceHash": "1ebf8c82e2d666df"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.rulesReload": {
+    "message": "Recharger",
+    "sourceHash": "bdc090ec61e3fcfc"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.rulesTitle": {
+    "message": "Règles découvertes",
+    "sourceHash": "a5e1f66536867404"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.showFewer": {
+    "message": "Afficher moins",
+    "sourceHash": "255beb6510e7827d"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.showMore": {
+    "message": "Afficher plus",
+    "sourceHash": "f5c9bd131486e793"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.start": {
+    "message": "Lancer la découverte des règles",
+    "sourceHash": "b1bf374d0e92f910"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.title": {
+    "message": "Découvrir des règles à partir d’un document de politique",
+    "sourceHash": "795d065217b4b959"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.uploadButton": {
+    "message": "Choisir le PDF de politique",
+    "sourceHash": "dd251aeb9a9b2e73"
+  },
+  "extensions.sampleHealthInsuranceReview.discovery.uploadConstraint": {
+    "message": "Un seul document de politique PDF, comme le manuel des politiques de codage d’un payeur.",
+    "sourceHash": "bd2954ab40099b86"
+  },
+  "extensions.sampleHealthInsuranceReview.errors.couldNotRead": {
+    "message": "Impossible de lire le profil de configuration {versionName}",
+    "sourceHash": "29c089441132e7be"
+  },
+  "extensions.sampleHealthInsuranceReview.errors.emptyResponse": {
+    "message": "Réponse GraphQL vide",
+    "sourceHash": "2ff9b95d98ee22a1"
+  },
+  "extensions.sampleHealthInsuranceReview.errors.noEndpoint": {
+    "message": "Aucun point de terminaison d’API de fonctionnalité n’est configuré.",
+    "sourceHash": "2994efdcff553192"
+  },
+  "extensions.sampleHealthInsuranceReview.errors.noHostClient": {
+    "message": "Le client d’API de l’hôte n’est pas disponible (window.IdpFeatureHost.generateClient). L’interface Web de l’hôte est peut-être antérieure à la version qui l’expose.",
+    "sourceHash": "7a32b62700be00ee"
+  },
+  "extensions.sampleHealthInsuranceReview.errors.notJson": {
+    "message": "{label} n’est pas du JSON valide",
+    "sourceHash": "fa0b9015289c67ca"
+  },
+  "extensions.sampleHealthInsuranceReview.errors.notObject": {
+    "message": "{label} n’est pas un objet de configuration",
+    "sourceHash": "1d70afd06772106b"
+  },
+  "extensions.sampleHealthInsuranceReview.errors.s3UploadFailed": {
+    "message": "Échec du téléversement vers S3 : HTTP {status}",
+    "sourceHash": "8395a21d88abc369"
+  },
+  "extensions.sampleHealthInsuranceReview.errors.unsupportedUpload": {
+    "message": "L’hôte a renvoyé une méthode de téléversement non prise en charge (POST attendu).",
+    "sourceHash": "25b73b614655a8e2"
+  },
+  "extensions.sampleHealthInsuranceReview.page.description": {
+    "message": "Module complémentaire d’exemple de cas d’utilisation · v{version} — révision des réclamations d’assurance maladie sur le pipeline de validation des règles d’IDP",
+    "sourceHash": "cdf41736bf4bbec4"
+  },
+  "extensions.sampleHealthInsuranceReview.page.readOnlyBody": {
+    "message": "L’abonnement de cette fonctionnalité n’est pas actif. Les vues sont affichées, mais les données ne sont pas chargées.",
+    "sourceHash": "07ddde185a5f04ba"
+  },
+  "extensions.sampleHealthInsuranceReview.page.readOnlyHeader": {
+    "message": "Lecture seule",
+    "sourceHash": "72bb90897ab1eadc"
+  },
+  "extensions.sampleHealthInsuranceReview.page.title": {
+    "message": "Exemple : révision d’assurance maladie",
+    "sourceHash": "8c30dd486c28689f"
+  },
+  "extensions.sampleHealthInsuranceReview.prefs.claimProperties": {
+    "message": "Propriétés de la réclamation",
+    "sourceHash": "fc324433a0e7fe2a"
+  },
+  "extensions.sampleHealthInsuranceReview.prefs.confirm": {
+    "message": "Confirmer",
+    "sourceHash": "eebdd24a77d9ad32"
+  },
+  "extensions.sampleHealthInsuranceReview.prefs.pageSize": {
+    "message": "Taille de page",
+    "sourceHash": "bd69e66e00ef1b4c"
+  },
+  "extensions.sampleHealthInsuranceReview.prefs.pageSizeOption": {
+    "message": "{count, plural, one {# réclamation} other {# réclamations}}",
+    "sourceHash": "6212a2a75c922fec"
+  },
+  "extensions.sampleHealthInsuranceReview.prefs.title": {
+    "message": "Préférences",
+    "sourceHash": "66962f72a0888373"
+  },
+  "extensions.sampleHealthInsuranceReview.prefs.visibleColumns": {
+    "message": "Sélectionner les colonnes visibles",
+    "sourceHash": "61032e031c801b9e"
+  },
+  "extensions.sampleHealthInsuranceReview.prefs.wrapLines": {
+    "message": "Renvoi automatique à la ligne",
+    "sourceHash": "6727132ac799a256"
+  },
+  "extensions.sampleHealthInsuranceReview.prefs.wrapLinesDescription": {
+    "message": "Afficher le texte long des cellules sur plusieurs lignes",
+    "sourceHash": "6cb7685263f4d7bd"
+  },
+  "extensions.sampleHealthInsuranceReview.recommendation.fail": {
+    "message": "Non conforme",
+    "sourceHash": "09230b3dbc35635f"
+  },
+  "extensions.sampleHealthInsuranceReview.recommendation.notFound": {
+    "message": "Information introuvable",
+    "sourceHash": "a04daed01b5b3b97"
+  },
+  "extensions.sampleHealthInsuranceReview.recommendation.pass": {
+    "message": "Conforme",
+    "sourceHash": "ebdf8cc00bc4d9ce"
+  },
+  "extensions.sampleHealthInsuranceReview.status.all": {
+    "message": "Tous les statuts",
+    "sourceHash": "8ee57323a6f24cc7"
+  },
+  "extensions.sampleHealthInsuranceReview.status.cleanClaim": {
+    "message": "Réclamation conforme",
+    "sourceHash": "7abb7d8e0bb2879b"
+  },
+  "extensions.sampleHealthInsuranceReview.status.insufficientDocumentation": {
+    "message": "Documentation insuffisante",
+    "sourceHash": "4f09db4d8bfa08c6"
+  },
+  "extensions.sampleHealthInsuranceReview.status.reviewRequired": {
+    "message": "Révision requise",
+    "sourceHash": "f0742e3a82fe8b57"
+  },
+  "extensions.sampleHealthInsuranceReview.table.clearFilter": {
+    "message": "Effacer le filtre",
+    "sourceHash": "ba59e2d4a5e39a42"
+  },
+  "extensions.sampleHealthInsuranceReview.table.counter": {
+    "message": "({total})",
+    "sourceHash": "31d6a10af2936930"
+  },
+  "extensions.sampleHealthInsuranceReview.table.counterSelected": {
+    "message": "({selected}/{total})",
+    "sourceHash": "b5dec9cac5afcf0c"
+  },
+  "extensions.sampleHealthInsuranceReview.table.counts": {
+    "message": "Conformes / Non conformes / Introuvables",
+    "sourceHash": "ffc7c73ea6c410c1"
+  },
+  "extensions.sampleHealthInsuranceReview.table.countsValue": {
+    "message": "{pass} / {fail} / {notFound}",
+    "sourceHash": "213e5368d7b1a836"
+  },
+  "extensions.sampleHealthInsuranceReview.table.delete": {
+    "message": "Supprimer",
+    "sourceHash": "e2d0a54968ead24e"
+  },
+  "extensions.sampleHealthInsuranceReview.table.document": {
+    "message": "Document",
+    "sourceHash": "d6bd8c0aeee80fed"
+  },
+  "extensions.sampleHealthInsuranceReview.table.emptyBody": {
+    "message": "Activez le profil de configuration <code>{profile}</code>, puis téléversez votre propre dossier d’autorisation préalable dans le compartiment d’entrée. Donnez au fichier un nom auquel correspondent les classes de politique du profil, par exemple <code>{fileName}</code>. Une fois la validation des règles exécutée, le point d’ancrage postRuleValidation enregistre la réclamation ici.",
+    "sourceHash": "a7ae4316459456d2"
+  },
+  "extensions.sampleHealthInsuranceReview.table.emptyTitle": {
+    "message": "Aucune réclamation traitée pour l’instant",
+    "sourceHash": "e5b2090c5b644746"
+  },
+  "extensions.sampleHealthInsuranceReview.table.filterAriaLabel": {
+    "message": "Filtrer les réclamations",
+    "sourceHash": "738d7a48664c9a4e"
+  },
+  "extensions.sampleHealthInsuranceReview.table.filterPlaceholder": {
+    "message": "Trouver des réclamations",
+    "sourceHash": "5f68caafad3ed0cd"
+  },
+  "extensions.sampleHealthInsuranceReview.table.header": {
+    "message": "Réclamations traitées",
+    "sourceHash": "277bc39c9058a451"
+  },
+  "extensions.sampleHealthInsuranceReview.table.loading": {
+    "message": "Chargement des réclamations…",
+    "sourceHash": "ed569e0322525007"
+  },
+  "extensions.sampleHealthInsuranceReview.table.matches": {
+    "message": "{count, plural, one {# correspondance} other {# correspondances}}",
+    "sourceHash": "132450e51e34273d"
+  },
+  "extensions.sampleHealthInsuranceReview.table.noMatches": {
+    "message": "Aucun résultat",
+    "sourceHash": "2df01a03ff43400b"
+  },
+  "extensions.sampleHealthInsuranceReview.table.policyTypes": {
+    "message": "Types de politique",
+    "sourceHash": "2cd74b62dec93fcd"
+  },
+  "extensions.sampleHealthInsuranceReview.table.refresh": {
+    "message": "Actualiser",
+    "sourceHash": "0e91610117029a62"
+  },
+  "extensions.sampleHealthInsuranceReview.table.selectClaim": {
+    "message": "Sélectionner {documentId}",
+    "sourceHash": "2e669c0875b14464"
+  },
+  "extensions.sampleHealthInsuranceReview.table.selectedClaims": {
+    "message": "{count, plural, one {# réclamation sélectionnée} other {# réclamations sélectionnées}}",
+    "sourceHash": "f9395693e208e871"
+  },
+  "extensions.sampleHealthInsuranceReview.table.selectionGroupLabel": {
+    "message": "Sélection des réclamations",
+    "sourceHash": "ed3dd95e55906ea5"
+  },
+  "extensions.sampleHealthInsuranceReview.table.status": {
+    "message": "Statut",
+    "sourceHash": "920e413c7d411b61"
+  },
+  "extensions.sampleHealthInsuranceReview.table.totalRules": {
+    "message": "Total des règles",
+    "sourceHash": "c8b22833711beea4"
+  },
+  "extensions.sampleHealthInsuranceReview.table.updated": {
+    "message": "Mis à jour",
+    "sourceHash": "3a5ecca188c0579c"
+  },
+  "extensions.sampleHealthInsuranceReview.tabs.claims": {
+    "message": "Tableau de bord des réclamations",
+    "sourceHash": "a8414f1b3b426224"
+  },
+  "extensions.sampleHealthInsuranceReview.tabs.discovery": {
+    "message": "Découverte des règles",
+    "sourceHash": "92b2ad05ced8a0f0"
+  },
+  "extensions.sampleHealthInsuranceReview.window.allTime": {
+    "message": "Toute la période",
+    "sourceHash": "9755c8d7d44a6258"
+  },
+  "extensions.sampleHealthInsuranceReview.window.last24Hours": {
+    "message": "24 dernières heures",
+    "sourceHash": "5c37cf8f018b4ac5"
+  },
+  "extensions.sampleHealthInsuranceReview.window.last28Days": {
+    "message": "28 derniers jours",
+    "sourceHash": "6f08e236da571e50"
+  },
+  "extensions.sampleHealthInsuranceReview.window.last7Days": {
+    "message": "7 derniers jours",
+    "sourceHash": "0603deca4fcb660f"
+  },
   "featurePage.bundle.loadFailed": {
     "message": "Impossible de charger le paquet de code de la fonctionnalité depuis {url}",
     "sourceHash": "d79d1429edec18d1"

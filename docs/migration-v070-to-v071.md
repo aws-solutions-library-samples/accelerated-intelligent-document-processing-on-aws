@@ -624,7 +624,7 @@ version 0.3.7.
 
 **What changes:** the wizard now asks for the detection model. A profile it wrote
 earlier has none, so every document under it failed. The extension's version in this
-release is 0.3.13; from 0.3.10 the tokenizer also treats the W-2 values Amazon
+release is 0.3.14; from 0.3.10 the tokenizer also treats the W-2 values Amazon
 Comprehend misreports differently, and a failed tokenizer deletes the untokenized page
 artifacts of its run.
 

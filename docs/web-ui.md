@@ -1363,7 +1363,17 @@ once more.
   rules (`…and 3 more rules may hold values from one document.`), the warnings it adds after
   **Note:** when a profile is saved (such as a model not offered in the stack's Region), and the
   result of a blueprint sync (such as `Successfully synchronized 3 document classes to the
-  Amazon Bedrock Data Automation project`);
+  Amazon Bedrock Data Automation project`), and the progress messages of a Test Set Generator job
+  (such as `55% Generating 5 synthetic document(s)`). In the extensions bundled with the solution, the
+  text their own backends and the host send is theirs too: an error with no code the page can
+  translate (such as why a ConfBench test set ingest failed) and, when a backend sends no message,
+  the HTTP status line the Sample: Document Status, PII Anonymization and health insurance review
+  pages show (such as `500 Internal Server Error`); the health insurance review sample's **Full
+  markdown summary**, which is the rule validation's own markdown, and the status of its Rules
+  Discovery jobs; and a name or sentence the page does not know, which shows as sent: a dataset tier,
+  its summary or a variant's note on the ConfBench page, or a claim status or rule result a newer
+  backend adds. Likewise the browser's own message when a page cannot reach its backend at all (such
+  as `Failed to fetch`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types, for the review queues, such as the **Default** queue, and for
   the sample documents on the **Upload Documents** page, and the names and descriptions of the
@@ -1384,17 +1394,26 @@ once more.
   Korean for a translated control (**페이지 그룹화 편집**, **저장**), and in English for a control
   whose text is not yet in the message catalog;
 - extensions that do not translate their own text, and the name and description of an extension
-  whose catalog entry has no translation for the chosen language. The extension catalog and the
+  whose catalog entry has no translation for the chosen language. The extensions bundled with the
+  solution show their own pages in French (Canada) too, from the version this release publishes:
+  an Admin updates an installed one from its page to see them. In Korean their pages show in
+  English, with Korean dates and numbers. The extension catalog and the
   side navigation list each extension under the name and description in its catalog entry, in
   the chosen language where the entry translates them; the extensions bundled with the solution
   have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
   English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
-  whose names are kept as their AWS Marketplace listings give them.
+  whose names are kept as their AWS Marketplace listings give them. On the PII Anonymization
+  pages, the mode names stay English, as the extension's guide names them: **Redact copy and
+  stop**, **Redact copy and continue** and **Tokenize and restore**, and in the Redaction Report
+  **Redact & stop** and **Redact & continue**.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;
 - document data, always: extracted values, document class names, configuration content and file
-  names appear as they were written.
+  names appear as they were written, and so do the rule names, reasons and policy text the health
+  insurance review sample shows, and the description the PII Anonymization wizard writes into each
+  profile it creates (such as `PII companion of invoices — processes the redacted copy (preprocessing
+  off).`).
 
 **Agent answers follow the language.** Quick Start, Agent Chat and the document chat answer in
 the chosen language, and Quick Start and Agent Chat name screens, settings and extensions as
