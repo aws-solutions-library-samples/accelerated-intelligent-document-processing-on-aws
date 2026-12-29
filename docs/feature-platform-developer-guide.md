@@ -1969,7 +1969,15 @@ A `dockerfile`-recipe image's `image.json` follows the same rule:
   "${IDP_PLATFORM_CHECKOUT}/template.yaml"}`), so an image can take a single file
   without making the whole checkout a context. In a checkout that is a git
   repository, a file git ignores is refused; a checkout without git (an unpacked
-  archive) has no ignore rules to apply.
+  archive) has no ignore rules to apply;
+- an `addFiles` entry's `template` is a file in the `image.json`'s own directory
+  that the publish writes into the image with each `{{ name }}` replaced by a pin:
+  `date` (the latest commit date of the `huggingFaceModels` revisions, from the
+  Hub), `source.repository`, `source.revision`, `hub.<model>`, `arg.<NAME>` (from
+  `buildArgs`, else the Dockerfile's `ARG` default) and `pip.<package>` (the
+  version the Dockerfile pins with `==`). A name the descriptor or the Dockerfile
+  cannot supply is refused. The Strands Decider uses one for its
+  `/licenses/MODIFICATIONS.md`.
 
 The remote arm64 builder receives the same staged contexts, the checkout's among
 them, so an image whose build runs arm64 code builds remotely from an x86_64 host
