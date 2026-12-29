@@ -415,8 +415,10 @@ service control policy.
 
 **Metering files the hour-partition migration moved.** The metering migration now
 deletes each file it moves with every version, and on this update it runs once more
-to delete the earlier versions that a migration in an earlier release left under the
-old `metering/date=X/` names. Its role needs `s3:ListBucketVersions` and
+to delete every version of each old-layout `metering/date=X/` key whose latest entry
+is a delete marker, which is how a migration in an earlier release left the files it
+moved; a key deleted by any other means, such as a lifecycle expiration, is deleted
+the same way. Its role needs `s3:ListBucketVersions` and
 `s3:DeleteObjectVersion` for both. If a permissions boundary or service control policy
 denies them, the two steps behave differently. On a stack that still has metering
 files in the old layout, moving them fails and the stack update rolls back, and every
@@ -435,7 +437,8 @@ stack with more fails the update before its `metering` table changes, and the st
 rolls back. Count the old-layout files first with the listing in
 [`metering` partitioning](./reporting-sql-layer.md#23-metering-partitioning-write-time-not-queue-time),
 and above that number run `scripts/migrate_metering_hour_partition.py` before the
-update. Only a stack that has not updated since a release before 0.6.7 has such files.
+update. Only a stack that has not updated since a release before 0.6.7 has them in any
+number; a stack that ingested during an earlier update may hold a few.
 
 **What changes:** every document and every class keeps reporting data of its own. A
 document key with characters other than letters, digits, `.` and `-` gets a new file

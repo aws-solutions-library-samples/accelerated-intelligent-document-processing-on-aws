@@ -287,3 +287,20 @@ def test_listing_deleted_keys_does_not_ask_to_stop_after_the_last_page():
 
     assert found == ["metering/a"]
     assert asked == []
+
+
+def test_a_stopped_deletion_deletes_and_returns_only_the_keys_it_listed(s3):
+    keys = [_key(f"{RUN}/{n}.pdf") for n in range(3)]
+    for n, key in enumerate(keys):
+        _put(s3, key, f"{RUN}/{n}.pdf")
+    asked = []
+
+    def stop():
+        asked.append(1)
+        return len(asked) > 1
+
+    deleted = d.delete_every_version(s3, BUCKET, keys, workers=1, stop=stop)
+
+    assert deleted == keys[:1]
+    assert _entries(s3, keys[0]) == []
+    assert len(_entries(s3, keys[1])) == 1 and len(_entries(s3, keys[2])) == 1

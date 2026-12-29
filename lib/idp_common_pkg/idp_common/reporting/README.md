@@ -175,7 +175,9 @@ Pass these functions a client from `reporting_s3_client(region=None, *, workers=
 which retries adaptively and holds two connections per worker: `delete_every_version`
 lists each key's versions, so many workers sharing a default client meet S3's
 request-rate limit. `scripts/migrate_metering_hour_partition.py` builds one with its
-`--concurrency` and uses it for both the move and the sweep. The metering
+`--concurrency` and uses it for both the move and the sweep. The custom resource
+builds its own client instead, with adaptive retries capped at three attempts and short
+timeouts, because it must answer CloudFormation within its invocation. The metering
 migration passes its result to `delete_every_version` to remove the copies an
 earlier release's migration left behind.
 

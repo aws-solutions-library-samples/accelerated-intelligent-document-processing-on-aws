@@ -194,8 +194,9 @@ def test_the_sweep_stops_between_batches_once_the_answer_reserve_is_reached(
     real_delete = mig.delete_every_version
 
     def slow_delete(*args, **kwargs):
+        deleted = real_delete(*args, **kwargs)
         clock["now"] += 1000.0  # one batch takes longer than the time left
-        return real_delete(*args, **kwargs)
+        return deleted
 
     monkeypatch.setattr(mig, "delete_every_version", slow_delete)
 
@@ -259,3 +260,39 @@ def test_a_listing_that_runs_long_still_leaves_time_to_delete(s3, mig, monkeypat
     assert "ran out of time" in problem
     assert "migrate_metering_hour_partition.py" in problem
     assert all(_entries(s3, key) == [] for key in keys)
+
+
+def test_a_slow_batch_stops_part_way_rather_than_overrun_the_reserve(
+    s3, mig, monkeypatch
+):
+    """The deadline is checked before each key's versions are listed."""
+    keys = [f"metering/date=2026-12-24/{n}abc.parquet" for n in range(4)]
+    for key in keys:
+        s3.put_object(Bucket=BUCKET, Key=key, Body=b"rows")
+        s3.delete_object(Bucket=BUCKET, Key=key)
+    clock = {"now": 0.0, "listed": 0}
+    monkeypatch.setattr(mig, "_clock", lambda: clock["now"])
+    from idp_common.reporting import document_objects
+
+    real_versions = document_objects._versions_of
+
+    def slow_versions(*args, **kwargs):
+        found = real_versions(*args, **kwargs)
+        clock["listed"] += 1
+        if clock["listed"] == 2:
+            clock["now"] += 1000.0  # the second listing runs past the reserve
+        return found
+
+    monkeypatch.setattr(document_objects, "_versions_of", slow_versions)
+    monkeypatch.setattr(mig, "COPY_CONCURRENCY", 1)
+
+    class Context:
+        def get_remaining_time_in_millis(self):
+            return (mig.SWEEP_MIN_REMAINING_SEC + 60) * 1000
+
+    swept, problem = mig._sweep_if_time(Context(), BUCKET)
+
+    assert swept == 2
+    assert "ran out of time" in problem
+    assert _entries(s3, keys[0]) == [] and _entries(s3, keys[1]) == []
+    assert len(_entries(s3, keys[2])) == 2 and len(_entries(s3, keys[3])) == 2

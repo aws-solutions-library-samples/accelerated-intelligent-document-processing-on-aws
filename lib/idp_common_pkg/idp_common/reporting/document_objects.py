@@ -386,6 +386,7 @@ def delete_every_version(
     keys: Iterable[str],
     *,
     workers: int = DEFAULT_WORKERS,
+    stop: Optional[Callable[[], bool]] = None,
 ) -> List[str]:
     """Delete ``keys`` with every version and delete marker they have.
 
@@ -394,9 +395,22 @@ def delete_every_version(
     elsewhere is deleted without a version id, which on a versioned bucket only
     hides it, and is logged. Every refusal is collected before this raises, so
     one refused key does not leave the rest undeleted; deleting again is safe.
-    Returns ``keys``.
+
+    ``stop`` is asked before each key's versions are listed; once it answers
+    true, no further key is listed, and the keys not listed are neither deleted
+    nor returned. Returns the keys deleted, in their given order: all of
+    ``keys`` unless ``stop`` ended the listing early.
     """
     keys = list(dict.fromkeys(keys))
+    stopped = False
+
+    def versions_unless_stopped(key: str) -> Optional[List[Dict[str, str]]]:
+        nonlocal stopped
+        if stopped or (stop is not None and stop()):
+            stopped = True
+            return None
+        return _versions_of(s3_client, bucket, key)
+
     versioned = [key for key in keys if key.startswith(REPORTING_ROW_FOLDERS)]
     unversioned = [key for key in keys if not key.startswith(REPORTING_ROW_FOLDERS)]
     if unversioned:
@@ -409,12 +423,18 @@ def delete_every_version(
         )
     # List everything before deleting anything: a listing page's marker must
     # not name a version this module has already deleted.
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(versioned)))) as pool:
-        listings = list(
-            pool.map(lambda key: _versions_of(s3_client, bucket, key), versioned)
-        )
-    targets: List[Dict[str, str]] = [entry for found in listings for entry in found]
-    targets += [{"Key": key} for key in unversioned]
+    pool_size = max(1, min(workers, len(versioned)))
+    if pool_size == 1:
+        listings = [versions_unless_stopped(key) for key in versioned]
+    else:
+        with ThreadPoolExecutor(max_workers=pool_size) as pool:
+            listings = list(pool.map(versions_unless_stopped, versioned))
+    listed = {key for key, found in zip(versioned, listings) if found is not None}
+    targets: List[Dict[str, str]] = [
+        entry for found in listings if found is not None for entry in found
+    ]
+    if not stopped:
+        targets += [{"Key": key} for key in unversioned]
     errors: List[Dict[str, Any]] = []
     for start in range(0, len(targets), _DELETE_BATCH):
         batch = targets[start : start + _DELETE_BATCH]
@@ -430,6 +450,8 @@ def delete_every_version(
             errors[0].get("Code"),
         )
         raise RuntimeError(f"{len(failed)} reporting objects could not be deleted")
+    if stopped:
+        return [key for key in keys if key in listed]
     return keys
 
 

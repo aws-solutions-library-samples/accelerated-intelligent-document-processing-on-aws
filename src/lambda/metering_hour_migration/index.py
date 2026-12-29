@@ -94,8 +94,9 @@ SWEEP_MIN_REMAINING_SEC = 240
 # Once started, the sweep stops between pages and batches with this much of
 # the invocation left, for answering CloudFormation.
 SWEEP_ANSWER_RESERVE_SEC = 60
-# Keys deleted per batch of the sweep, so it can stop between batches.
-SWEEP_BATCH = 500
+# Keys deleted per batch of the sweep. The sweep also stops between the
+# version listings inside a batch, so this bounds only the final deletes.
+SWEEP_BATCH = 100
 # A repeat update with an unchanged MigrationVersion does not re-run this
 # custom resource, so the script is the way to finish what the sweep left.
 _RUN_THE_SCRIPT = "run scripts/migrate_metering_hour_partition.py to delete the rest"
@@ -381,8 +382,9 @@ def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
     The listing stops halfway to ``stop_at``, so a listing that runs long
     still leaves time to delete what it found; a listing cut short is
     reported as a sweep that ran out of time. Keys are then deleted
-    ``SWEEP_BATCH`` at a time until ``_clock()`` passes ``stop_at``, leaving
-    the rest.
+    ``SWEEP_BATCH`` at a time until ``_clock()`` passes ``stop_at``, which is
+    also checked before each key's versions are listed inside a batch, so a
+    slow batch stops part way and leaves the rest.
 
     Returns the number of keys deleted and a problem to report, if any. A
     problem does not fail the stack update: the leftovers expire with the
@@ -422,11 +424,15 @@ def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
             break
         batch = keys[start : start + SWEEP_BATCH]
         try:
-            delete_every_version(s3_client, bucket, batch, workers=COPY_CONCURRENCY)
+            deleted = delete_every_version(
+                s3_client, bucket, batch, workers=COPY_CONCURRENCY, stop=out_of_time
+            )
         except Exception as e:
             logger.error(f"Could not delete the versions of moved metering files: {e}")
             return swept, f"could not delete the versions of moved files ({e})"
-        swept += len(batch)
+        swept += len(deleted)
+        if len(deleted) < len(batch):
+            break
     if swept:
         logger.info(f"Deleted every version of {swept} moved metering files")
     if out_of_time() or listing_cut:
