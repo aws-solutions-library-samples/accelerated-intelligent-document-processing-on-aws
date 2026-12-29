@@ -11091,6 +11091,14 @@
     "message": "Modèle de base",
     "sourceHash": "521efb1d2fcf8c07"
   },
+  "customModels.jobDetail.baseModelNovaLiteV1": {
+    "message": "Amazon Nova Lite (v1)",
+    "sourceHash": "421c4f520f92add2"
+  },
+  "customModels.jobDetail.baseModelNovaProV1": {
+    "message": "Amazon Nova Pro (v1)",
+    "sourceHash": "be0e48d6a2d14b04"
+  },
   "customModels.jobDetail.breadcrumbCustomModels": {
     "message": "Modèles personnalisés",
     "sourceHash": "c70336d7d67b2248"
