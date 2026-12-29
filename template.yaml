@@ -7995,6 +7995,8 @@ Resources:
         # version id leaves the moved rows recoverable as a noncurrent version.
         # Only the old layout, metering/date=X/<file>.parquet: the Deny keeps the
         # hour-partitioned copies out of reach, since an IAM * also matches "/".
+        # The listing with prefix metering/ finds the versions an earlier run
+        # left behind (_sweep_leftovers).
         # scripts/tests/test_reporting_row_version_grants.py checks both.
         - Statement:
             - Effect: Allow
@@ -8006,6 +8008,7 @@ Resources:
               Condition:
                 StringLike:
                   "s3:prefix":
+                    - "metering/"
                     - "metering/date=*"
             - Effect: Allow
               Action:
@@ -8092,7 +8095,11 @@ Resources:
       # to rescue hour=00 files, they will need a purpose-built script
       # that lists the ``hour=00`` prefix and re-infers hour from each
       # file's own timestamp column (not shipped today).
-      MigrationVersion: "1.1-hour-partition-inference-fix"
+      #
+      # 1.2: the moved original is deleted with every version, and the
+      # versions an earlier run left under old names are deleted too
+      # (_sweep_leftovers), so an already-migrated stack runs it once.
+      MigrationVersion: "1.2-delete-every-version"
 
   ##########################################################################
   # Data Mart Rollup Lambda - hourly + daily aggregations for the IDP Monitor

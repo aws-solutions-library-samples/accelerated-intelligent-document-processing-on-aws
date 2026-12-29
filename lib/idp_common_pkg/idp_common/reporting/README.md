@@ -157,7 +157,19 @@ and then raises. A key outside those folders is deleted without its versions and
 logged. The caller needs `s3:ListBucketVersions` and `s3:DeleteObjectVersion`; the
 stack grants them to the Delete Tests resolver on those folders only. The writer
 uses it too, when it removes an object stored under an earlier release's name after
-writing the same rows under the current one.
+writing the same rows under the current one, and holds the two actions on the
+folders of those earlier names. The metering hour migration
+(`src/lambda/metering_hour_migration`, and `scripts/migrate_metering_hour_partition.py`)
+uses it to delete each old-layout `metering/date=X/<file>.parquet` it has moved to
+`date=X/hour=HH/`, and its role holds the two actions on `metering/date=*` only,
+with an explicit deny on `metering/date=*/hour=*` (`MeteringHourMigrationFunction`
+in `template.yaml`).
+
+`keys_deleted_with_versions_left(s3_client, bucket, prefix, delimiter=None)` returns
+the keys under a prefix whose latest entry is a delete marker: objects deleted
+without a version id, whose earlier versions are still recoverable. The metering
+migration passes its result to `delete_every_version` to remove the copies an
+earlier release's migration left behind.
 
 `delete_deleted_runs_objects(s3_client, bucket, run_exists, ...)` is the sweep behind
 `idp-cli clean-test-run-reporting`: it selects objects whose documents all sit under

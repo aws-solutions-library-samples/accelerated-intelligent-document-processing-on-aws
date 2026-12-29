@@ -16,7 +16,8 @@ The grants are limited to the folders that hold per-document rows
 extension writes elsewhere in the bucket are out of reach. These tests read that
 tuple from the module source and hold the Delete Tests resolver's grant equal to it,
 and the writer's grant equal to the folders of every ``legacy_key`` it passes, read
-from ``save_reporting_data.py``.
+from ``save_reporting_data.py``. The metering hour migration's grant is held to the
+old ``metering/date=X/`` layout, with a deny on the hour-partitioned copies.
 The partition-projection check at the end holds every Glue table in the templates to
 an open-ended date range.
 """
@@ -259,7 +260,7 @@ def test_the_metering_migration_may_delete_every_version_of_old_layout_files_onl
     function = _resources(TEMPLATE)["MeteringHourMigrationFunction"]
     reach = _old_layout_version_grants(function)
     assert reach == {
-        "Allow s3:ListBucketVersions": ["metering/date=*"],
+        "Allow s3:ListBucketVersions": ["metering/", "metering/date=*"],
         "Allow s3:DeleteObjectVersion": ["metering/date=*"],
         "Deny s3:DeleteObjectVersion": ["metering/date=*/hour=*"],
     }

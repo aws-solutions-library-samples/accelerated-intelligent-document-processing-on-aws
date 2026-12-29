@@ -423,7 +423,11 @@ collide (`bank-statement` and `bank_statement`) get a table each. A data set the
 reporting step did not save is now logged and counted in the `ReportingDataNotSaved`
 metric. Deleting a Test Studio run deletes its rows from the reporting database,
 with every earlier version of each object, so they cannot be restored from the
-versioned bucket. The evaluation, review and section tables recognise dates with no
+versioned bucket. The update also deletes the earlier versions of the metering files
+the hour-partition migration moved in an earlier release, which stayed recoverable
+under their old names; a permissions boundary on the stack's roles must allow
+`s3:ListBucketVersions` and `s3:DeleteObjectVersion` for that, and if it does not, the
+update still completes and those versions expire with the bucket's retention. The evaluation, review and section tables recognise dates with no
 fixed end, where they stopped at 2030-12-31; a section table created earlier is
 updated the next time a document of its class is saved.
 

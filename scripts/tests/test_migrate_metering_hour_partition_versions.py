@@ -20,6 +20,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
+# The script exits at import when pyarrow is missing.
+pytest.importorskip("pyarrow")
+
 SCRIPT = Path(__file__).resolve().parents[1] / "migrate_metering_hour_partition.py"
 BUCKET = "reporting-versions"
 OLD = "metering/date=2026-12-24/0f3c2a.parquet"
@@ -79,3 +82,21 @@ def test_a_moved_file_leaves_no_version_or_delete_marker_under_its_old_name(
 
     assert _entries(s3, OLD) == []
     assert s3.get_object(Bucket=BUCKET, Key=NEW)["Body"].read() == b"rows"
+
+
+def test_the_versions_an_earlier_run_left_are_deleted_and_a_dry_run_counts_them(s3):
+    script = _load()
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    s3.put_object(Bucket=BUCKET, Key=NEW, Body=b"rows")
+    s3.delete_object(Bucket=BUCKET, Key=OLD)
+    deleted_new = "metering/date=2026-12-24/hour=08/4d5e6f.parquet"
+    s3.put_object(Bucket=BUCKET, Key=deleted_new, Body=b"x")
+    s3.delete_object(Bucket=BUCKET, Key=deleted_new)
+
+    assert script.sweep_leftovers(s3, BUCKET, dry_run=True) == 1
+    assert len(_entries(s3, OLD)) == 2
+
+    assert script.sweep_leftovers(s3, BUCKET, dry_run=False) == 1
+    assert _entries(s3, OLD) == []
+    assert len(_entries(s3, NEW)) == 1
+    assert len(_entries(s3, deleted_new)) == 2

@@ -109,3 +109,51 @@ def test_a_leftover_original_of_an_earlier_partial_run_goes_with_every_version(s
 
     assert _entries(s3, OLD) == []
     assert len(_entries(s3, NEW)) == 1
+
+
+def test_an_already_migrated_stack_loses_the_versions_an_earlier_run_left(s3, mig):
+    """An earlier release deleted the moved original without a version id."""
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    s3.put_object(Bucket=BUCKET, Key=NEW, Body=b"rows")
+    s3.delete_object(Bucket=BUCKET, Key=OLD)
+    # A live old-layout file, and a deleted hour-partitioned one, stay as they are.
+    live = "metering/date=2026-12-24/1a2b3c.parquet"
+    s3.put_object(Bucket=BUCKET, Key=live, Body=b"live")
+    deleted_new = "metering/date=2026-12-24/hour=08/4d5e6f.parquet"
+    s3.put_object(Bucket=BUCKET, Key=deleted_new, Body=b"x")
+    s3.delete_object(Bucket=BUCKET, Key=deleted_new)
+    assert len(_entries(s3, OLD)) == 2
+
+    assert mig._sweep_leftovers(BUCKET) == (1, "")
+
+    assert _entries(s3, OLD) == []
+    assert len(_entries(s3, NEW)) == 1
+    assert len(_entries(s3, live)) == 1
+    assert len(_entries(s3, deleted_new)) == 2
+
+
+def test_the_migration_with_nothing_left_to_move_still_sweeps(s3, mig):
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    s3.put_object(Bucket=BUCKET, Key=NEW, Body=b"rows")
+    s3.delete_object(Bucket=BUCKET, Key=OLD)
+
+    outcome = mig._migrate({}, None, BUCKET)
+
+    assert outcome["status"] == "SUCCESS"
+    assert outcome["data"]["Swept"] == 1
+    assert _entries(s3, OLD) == []
+
+
+def test_a_sweep_that_cannot_delete_reports_it_without_failing(s3, mig, monkeypatch):
+    s3.put_object(Bucket=BUCKET, Key=OLD, Body=b"rows")
+    s3.delete_object(Bucket=BUCKET, Key=OLD)
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("1 reporting objects could not be deleted")
+
+    monkeypatch.setattr(mig, "delete_every_version", refuse)
+    outcome = mig._migrate({}, None, BUCKET)
+
+    assert outcome["status"] == "SUCCESS"
+    assert "earlier versions of moved files not deleted" in outcome["reason"]
+    assert len(_entries(s3, OLD)) == 2

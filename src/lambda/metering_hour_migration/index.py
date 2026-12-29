@@ -51,7 +51,10 @@ from typing import Iterator, Optional
 import boto3
 
 from idp_common.cfn import custom_resource
-from idp_common.reporting.document_objects import delete_every_version
+from idp_common.reporting.document_objects import (
+    delete_every_version,
+    keys_deleted_with_versions_left,
+)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # pyarrow comes from idp_common's `reporting` extra, which this function's
@@ -158,12 +161,13 @@ def _migrate(event, context, bucket: str):
     logger.info(f"Found {total} old-layout metering parquet files under s3://{bucket}/")
 
     if total == 0:
+        swept, sweep_problem = _sweep_leftovers(bucket)
         return _result(
             event,
             context,
             "SUCCESS",
-            data={"Migrated": 0, "Reason": "No old-layout files"},
-            reason="No files to migrate",
+            data={"Migrated": 0, "Reason": "No old-layout files", "Swept": swept},
+            reason="No files to migrate" + _sweep_note(swept, sweep_problem),
         )
 
     if total > MAX_INLINE_FILES:
@@ -305,13 +309,70 @@ def _migrate(event, context, bucket: str):
     reason = f"Migrated {moved} metering parquet files into hour-partitioned layout"
     if skipped_stray:
         reason += f" ({skipped_stray} stray non-metering parquet key(s) skipped)"
+    swept, sweep_problem = _sweep_leftovers(bucket)
     return _result(
         event,
         context,
         "SUCCESS",
-        data={"Migrated": moved, "SkippedStray": skipped_stray},
-        reason=reason,
+        data={"Migrated": moved, "SkippedStray": skipped_stray, "Swept": swept},
+        reason=reason + _sweep_note(swept, sweep_problem),
     )
+
+
+def _sweep_leftovers(bucket: str) -> tuple[int, str]:
+    """Delete the versions an earlier release's migration left under old names.
+
+    Before this release the migration deleted each moved original without a
+    version id, so on the versioned reporting bucket the original's rows stay
+    recoverable under its old ``metering/date=X/<file>.parquet`` name, behind a
+    delete marker, until the lifecycle rule expires them. Every old-layout key
+    whose latest entry is a delete marker is such a leftover (or a file deleted
+    by other means, whose rows were meant to go too), so each is deleted with
+    every version and delete marker. ``Delimiter="/hour="`` keeps the
+    hour-partitioned copies out of the listing.
+
+    Returns the number of keys deleted and a problem to report, if any. A
+    problem does not fail the stack update: the leftovers expire with the
+    bucket's retention, and the migration itself has completed.
+    """
+    try:
+        keys = [
+            key
+            for key in keys_deleted_with_versions_left(
+                s3_client, bucket, "metering/", delimiter="/hour="
+            )
+            if DATE_PART_PATTERN.match(key)
+        ]
+    except Exception as e:
+        logger.error(f"Could not list the versions of moved metering files: {e}")
+        return 0, f"could not list the versions of moved files ({e})"
+    if not keys:
+        return 0, ""
+    if len(keys) > MAX_INLINE_FILES:
+        logger.error(
+            f"{len(keys)} moved metering files keep earlier versions, more than "
+            f"{MAX_INLINE_FILES}; run scripts/migrate_metering_hour_partition.py "
+            f"--bucket {bucket} to delete them"
+        )
+        return 0, (
+            f"{len(keys)} moved files keep earlier versions; run "
+            f"scripts/migrate_metering_hour_partition.py to delete them"
+        )
+    try:
+        delete_every_version(s3_client, bucket, keys, workers=COPY_CONCURRENCY)
+    except Exception as e:
+        logger.error(f"Could not delete the versions of moved metering files: {e}")
+        return 0, f"could not delete the versions of moved files ({e})"
+    logger.info(f"Deleted every version of {len(keys)} moved metering files")
+    return len(keys), ""
+
+
+def _sweep_note(swept: int, problem: str) -> str:
+    if problem:
+        return f"; earlier versions of moved files not deleted: {problem}"
+    if swept:
+        return f"; deleted every version of {swept} earlier moved files"
+    return ""
 
 
 def _iter_old_layout_keys(bucket: str) -> Iterator[str]:

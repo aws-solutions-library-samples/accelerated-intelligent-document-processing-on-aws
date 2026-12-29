@@ -84,7 +84,10 @@ PARQUET_SUFFIX = ".parquet"
 #: of it, and the stack grants ``s3:ListBucketVersions`` and
 #: ``s3:DeleteObjectVersion`` on these folders only (the Delete Tests resolver
 #: in ``nested/api-resolvers/template.yaml``; ``scripts/tests`` checks the two
-#: lists agree). A key elsewhere is deleted without its versions.
+#: lists agree). The reporting writer holds them on the folders of its earlier
+#: names, and the metering hour migration on the old ``metering/date=X/`` layout
+#: only, both in ``template.yaml``. A key elsewhere is deleted without its
+#: versions.
 REPORTING_ROW_FOLDERS = (
     "document_reviews/",
     "document_sections/",
@@ -339,6 +342,27 @@ def _versions_of(s3_client: Any, bucket: str, key: str) -> List[Dict[str, str]]:
             if entry.get("Key") == key and entry.get("VersionId"):
                 entries.append({"Key": key, "VersionId": entry["VersionId"]})
     return entries
+
+
+def keys_deleted_with_versions_left(
+    s3_client: Any, bucket: str, prefix: str, *, delimiter: Optional[str] = None
+) -> List[str]:
+    """Keys under ``prefix`` whose latest entry is a delete marker.
+
+    Such a key was deleted without a version id, so its earlier versions are
+    still recoverable. ``delimiter`` leaves out every key that contains it after
+    the prefix, as ``ListObjectVersions`` does. Returned in key order.
+    """
+    found: Set[str] = set()
+    paginator = s3_client.get_paginator("list_object_versions")
+    kwargs: Dict[str, str] = {"Bucket": bucket, "Prefix": prefix}
+    if delimiter:
+        kwargs["Delimiter"] = delimiter
+    for page in paginator.paginate(**kwargs):
+        for marker in page.get("DeleteMarkers") or []:
+            if marker.get("IsLatest") and marker.get("Key"):
+                found.add(marker["Key"])
+    return sorted(found)
 
 
 def delete_every_version(

@@ -230,7 +230,11 @@ class TestContractResponse:
                 mig.handler, cr_testing.event("Create", {"ReportingBucket": "b"})
             )
         assert response.status == cr.SUCCESS
-        assert response.data == {"Migrated": 0, "Reason": "No old-layout files"}
+        assert response.data == {
+            "Migrated": 0,
+            "Reason": "No old-layout files",
+            "Swept": 0,
+        }
 
 
 @pytest.mark.unit

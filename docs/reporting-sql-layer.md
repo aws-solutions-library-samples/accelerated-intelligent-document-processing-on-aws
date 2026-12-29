@@ -255,7 +255,15 @@ python scripts/migrate_metering_hour_partition.py --bucket <reporting-bucket>
 Both the custom resource and the script delete each relocated original with every
 version and delete marker it has, because the reporting bucket is versioned and a
 delete without a version id would leave the moved rows recoverable under the old
-name. The identity that runs the script needs `s3:ListBucketVersions` and
+name. A migration in an earlier release deleted each original without a version id,
+so the moved rows of a stack that migrated before stay recoverable under the old name
+behind a delete marker. On upgrade the custom resource runs again
+(`MigrationVersion` changed) and deletes every version of each old-layout key whose
+latest entry is a delete marker; the script does the same after a clean run, and
+`--dry-run` only counts them. If that sweep cannot list or delete, the stack update
+still succeeds, its reason says so, and the versions expire with the bucket's
+retention (`DataRetentionInDays`). The identity that runs the script needs
+`s3:ListBucketVersions` (with the prefixes `metering/` and `metering/date=*`) and
 `s3:DeleteObjectVersion` on `metering/date=*`, besides `s3:ListBucket`,
 `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`.
 

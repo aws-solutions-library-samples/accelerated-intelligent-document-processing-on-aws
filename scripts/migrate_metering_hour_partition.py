@@ -46,7 +46,12 @@ Safety
   marker it has (``idp_common.reporting.document_objects.delete_every_version``).
   The identity running this needs ``s3:ListBucketVersions`` and
   ``s3:DeleteObjectVersion`` on ``metering/date=*`` as well as
-  ``s3:GetObject``, ``s3:PutObject`` and ``s3:DeleteObject``.
+  ``s3:GetObject``, ``s3:PutObject`` and ``s3:DeleteObject``, and
+  ``s3:ListBucketVersions`` with the prefix ``metering/`` for the sweep below.
+- **Leftovers of an earlier run go too.** An earlier migration deleted each
+  moved original without a version id, so after a clean run the script also
+  deletes every version of each old-layout key whose latest entry is a delete
+  marker (``--dry-run`` only counts them).
 - Skips writes to Athena — the projection picks up the new partitions
   automatically once objects land under the ``hour=`` subpath.
 - Parallelized with a ThreadPoolExecutor; ``--concurrency`` (default 50)
@@ -74,6 +79,7 @@ sys.path.insert(
 
 from idp_common.reporting.document_objects import (  # noqa: E402
     delete_every_version,
+    keys_deleted_with_versions_left,
 )
 
 # pyarrow imported at module scope so a missing dep fails the OPERATOR
@@ -262,6 +268,27 @@ def migrate(
     return moved, skipped, errors, unreadable
 
 
+def sweep_leftovers(s3, bucket: str, dry_run: bool, concurrency: int = 50) -> int:
+    """Delete the versions an earlier migration left under old names.
+
+    A migration before this one deleted each moved original without a version
+    id, so its rows stay recoverable under the old ``metering/date=X/`` name
+    behind a delete marker. Every old-layout key whose latest entry is a delete
+    marker is deleted with every version; ``Delimiter="/hour="`` keeps the
+    hour-partitioned copies out of the listing. Returns how many keys it found.
+    """
+    keys = [
+        key
+        for key in keys_deleted_with_versions_left(
+            s3, bucket, "metering/", delimiter="/hour="
+        )
+        if DATE_PART_PATTERN.search(key) and not HOUR_KEY_PATTERN.search(key)
+    ]
+    if keys and not dry_run:
+        delete_every_version(s3, bucket, keys, workers=concurrency)
+    return len(keys)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bucket", required=True, help="Reporting bucket name")
@@ -301,9 +328,15 @@ def main() -> int:
         dry_run=args.dry_run,
         concurrency=args.concurrency,
     )
+    swept = 0
+    if not errors and not unreadable:
+        swept = sweep_leftovers(
+            boto3.client("s3"), args.bucket, args.dry_run, args.concurrency
+        )
     print(
         f"\nSummary: moved={moved} skipped={skipped} errors={errors} "
-        f"unreadable={unreadable}"
+        f"unreadable={unreadable} earlier-versions-deleted={swept}"
+        + (" (dry run: not deleted)" if args.dry_run else "")
     )
     if unreadable:
         print(
