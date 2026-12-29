@@ -50,7 +50,7 @@ export function defineMessages<Shape extends Record<string, object>>(messages: {
 type Element =
   | { type: 0; value: string }
   | { type: 1; value: string }
-  | { type: 2; value: string }
+  | { type: 2; value: string; style?: null }
   | { type: 5; value: string; options: Record<string, { value: Element[] }> }
   | { type: 6; value: string; options: Record<string, { value: Element[] }>; offset: number; pluralType: 'cardinal' | 'ordinal' }
   | { type: 7 }
