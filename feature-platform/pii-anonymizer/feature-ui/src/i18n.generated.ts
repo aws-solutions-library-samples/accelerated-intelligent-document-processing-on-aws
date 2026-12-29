@@ -326,10 +326,12 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     ],
     'extensions.piiAnonymizer.pairing.customPatternsLabel': [{ type: 0, value: 'Custom regex patterns (optional)' }],
     'extensions.piiAnonymizer.pairing.customPatternsDescription': [
+      { type: 0, value: 'JSON list, for example ' },
+      { type: 1, value: 'example' },
       {
         type: 0,
         value:
-          'JSON list, for example [{"name": "member_id", "pattern": "MB-\\\\d{6}", "entityType": "MEMBER_ID"}]. A group named value limits the token to that group. Checked again, with timing probes, when a document is processed. Used only when Regex patterns is selected.',
+          '. A group named value limits the token to that group. Checked again, with timing probes, when a document is processed. Used only when Regex patterns is selected.',
       },
     ],
     'extensions.piiAnonymizer.pairing.detectionModelLabel': [{ type: 0, value: 'PII detection model' }],

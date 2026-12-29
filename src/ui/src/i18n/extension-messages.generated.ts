@@ -854,9 +854,9 @@ export const piiAnonymizerConfigPairingViewMessages = defineMessages({
   customPatternsDescription: {
     id: 'extensions.piiAnonymizer.pairing.customPatternsDescription',
     defaultMessage:
-      'JSON list, for example [\'{\'"name": "member_id", "pattern": "MB-\\\\d\'{\'6\'}\'", "entityType": "MEMBER_ID"\'}\']. A group named value limits the token to that group. Checked again, with timing probes, when a document is processed. Used only when Regex patterns is selected.',
+      'JSON list, for example {example}. A group named value limits the token to that group. Checked again, with timing probes, when a document is processed. Used only when Regex patterns is selected.',
     description:
-      'Help text under the Custom regex patterns text area. The JSON example, with its keys name, pattern and entityType and the value member_id, MB-, MEMBER_ID and the regular expression, is code: keep it as written, and the word value in "A group named value" is a group name in the pattern. Regex patterns is the label of an option of the Detection methods list; use the same wording.',
+      'Help text under the Custom regex patterns text area. {example} is a JSON example of one custom pattern, code the reader can copy, the same in every language. The word value in "A group named value" is a group name in the pattern: keep it. Regex patterns is the label of an option of the Detection methods list; use the same wording.',
   },
   detectionModelLabel: {
     id: 'extensions.piiAnonymizer.pairing.detectionModelLabel',
