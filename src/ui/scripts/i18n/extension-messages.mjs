@@ -29,10 +29,12 @@
  * `src/i18n/__tests__/extension-messages.test.ts` makes the same comparison in the UI test
  * suite, so a message added to an extension without running the target fails CI.
  *
- * The formatter handles the ICU the extensions use: text, `{argument}`, `plural` (with `#`,
- * `=N` and `offset`), `select` and tags such as `<b>...</b>`. A message with a `number`,
- * `date` or `time` argument is refused here: format the value in the code (`createText`'s
- * `number`, `fixed` and `date`) and pass the text.
+ * The formatter handles the ICU the extensions use: text, `{argument}`, `{count, number}`,
+ * `plural` (with `#`, `=N` and `offset`), `select` and tags such as `<b>...</b>`, and formats a
+ * message's plurals and numbers in the language of the text it shows (`en` for English), as
+ * react-intl does. A number with a style or skeleton, and a `date` or `time` argument, are
+ * refused here: format the value in the code (`createText`'s `number`, `fixed` and `date`) and
+ * pass the text.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -53,7 +55,7 @@ export const MIRROR = join(CATALOG_DIR, 'extension-messages.generated.ts');
 /** The module each extension's page imports, relative to its `feature-ui/src`. */
 export const MODULE_NAME = 'i18n.generated.ts';
 
-const SUPPORTED = new Set([TYPE.literal, TYPE.argument, TYPE.select, TYPE.plural, TYPE.pound, TYPE.tag]);
+const SUPPORTED = new Set([TYPE.literal, TYPE.argument, TYPE.number, TYPE.select, TYPE.plural, TYPE.pound, TYPE.tag]);
 
 const rel = (path) => relative(REPO_ROOT, path);
 
@@ -151,6 +153,7 @@ export function readMessages(file) {
 function unsupported(elements, found = new Set()) {
   for (const element of elements) {
     if (!SUPPORTED.has(element.type)) found.add(TYPE[element.type] ?? String(element.type));
+    if (element.type === TYPE.number && element.style) found.add(`a number with a style (${String(element.style)})`);
     if (element.type === TYPE.select || element.type === TYPE.plural) {
       for (const option of Object.values(element.options)) unsupported(option.value, found);
     }
@@ -257,11 +260,12 @@ export interface MessageDescriptor {
 
 /**
  * A parsed message: the element types of @formatjs/icu-messageformat-parser that this formatter
- * handles (0 text, 1 argument, 5 select, 6 plural, 7 the # of a plural, 8 a tag).
+ * handles (0 text, 1 argument, 2 a plain number argument, 5 select, 6 plural, 7 the # of a plural, 8 a tag).
  */
 type Element =
   | { type: 0; value: string }
   | { type: 1; value: string }
+  | { type: 2; value: string }
   | { type: 5; value: string; options: Record<string, { value: Element[] }> }
   | { type: 6; value: string; options: Record<string, { value: Element[] }>; offset: number; pluralType: 'cardinal' | 'ordinal' }
   | { type: 7 }
@@ -311,6 +315,12 @@ function formatElements(elements: Element[], values: RichValues, locale: string 
         const value = values[element.value];
         if (typeof value !== 'string' && typeof value !== 'number') throw new Error(\`no value for {\${element.value}}\`);
         out.push(String(value));
+        break;
+      }
+      case 2: {
+        const value = values[element.value];
+        if (typeof value !== 'number') throw new Error(\`{\${element.value}, number} must be a number\`);
+        out.push(new Intl.NumberFormat(locale).format(value));
         break;
       }
       case 7:
@@ -377,6 +387,29 @@ export function createText(locale: string | undefined): Text {
         : new Intl.NumberFormat(numbers, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }).format(value),
     date: (value, options) => new Date(value).toLocaleString(numbers, options),
   };
+}
+
+/**
+ * An error this page words itself, thrown where the text is not yet shown (an API helper):
+ * \`errorText\` words it in the UI's language where it is shown; its \`message\` is the English,
+ * for logs.
+ */
+export class WordedError extends Error {
+  readonly descriptor: MessageDescriptor;
+  readonly values?: Values;
+
+  constructor(descriptor: MessageDescriptor, values?: Values) {
+    super(createText('en').t(descriptor, values));
+    this.name = 'WordedError';
+    this.descriptor = descriptor;
+    this.values = values;
+  }
+}
+
+/** What an error shows: this page's own text in the UI's language, or a server's text as it was sent. */
+export function errorText(text: Text, error: unknown): string {
+  if (error instanceof WordedError) return text.t(error.descriptor, error.values);
+  return error instanceof Error ? error.message : String(error);
 }
 `;
 

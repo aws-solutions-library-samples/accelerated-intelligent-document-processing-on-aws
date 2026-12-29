@@ -22,11 +22,12 @@ export interface MessageDescriptor {
 
 /**
  * A parsed message: the element types of @formatjs/icu-messageformat-parser that this formatter
- * handles (0 text, 1 argument, 5 select, 6 plural, 7 the # of a plural, 8 a tag).
+ * handles (0 text, 1 argument, 2 a plain number argument, 5 select, 6 plural, 7 the # of a plural, 8 a tag).
  */
 type Element =
   | { type: 0; value: string }
   | { type: 1; value: string }
+  | { type: 2; value: string }
   | { type: 5; value: string; options: Record<string, { value: Element[] }> }
   | { type: 6; value: string; options: Record<string, { value: Element[] }>; offset: number; pluralType: 'cardinal' | 'ordinal' }
   | { type: 7 }
@@ -82,6 +83,12 @@ function formatElements(
         const value = values[element.value];
         if (typeof value !== 'string' && typeof value !== 'number') throw new Error(`no value for {${element.value}}`);
         out.push(String(value));
+        break;
+      }
+      case 2: {
+        const value = values[element.value];
+        if (typeof value !== 'number') throw new Error(`{${element.value}, number} must be a number`);
+        out.push(new Intl.NumberFormat(locale).format(value));
         break;
       }
       case 7:
@@ -153,6 +160,29 @@ export function createText(locale: string | undefined): Text {
           ),
     date: (value, options) => new Date(value).toLocaleString(numbers, options),
   };
+}
+
+/**
+ * An error this page words itself, thrown where the text is not yet shown (an API helper):
+ * `errorText` words it in the UI's language where it is shown; its `message` is the English,
+ * for logs.
+ */
+export class WordedError extends Error {
+  readonly descriptor: MessageDescriptor;
+  readonly values?: Values;
+
+  constructor(descriptor: MessageDescriptor, values?: Values) {
+    super(createText('en').t(descriptor, values));
+    this.name = 'WordedError';
+    this.descriptor = descriptor;
+    this.values = values;
+  }
+}
+
+/** What an error shows: this page's own text in the UI's language, or a server's text as it was sent. */
+export function errorText(text: Text, error: unknown): string {
+  if (error instanceof WordedError) return text.t(error.descriptor, error.values);
+  return error instanceof Error ? error.message : String(error);
 }
 
 const CATALOGS: Record<string, Record<string, Element[]>> = {

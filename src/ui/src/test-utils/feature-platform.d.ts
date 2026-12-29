@@ -38,6 +38,12 @@ declare module '@feature-platform/*/feature-ui/src/i18n.generated' {
     date(value: string | number | Date, options?: Intl.DateTimeFormatOptions): string;
   }
   export function createText(locale: string | undefined): Text;
+  export class WordedError extends Error {
+    readonly descriptor: MessageDescriptor;
+    readonly values?: Values;
+    constructor(descriptor: MessageDescriptor, values?: Values);
+  }
+  export function errorText(text: Text, error: unknown): string;
 }
 
 /** Each bundled extension's English (its feature-ui/src/messages.ts). */
