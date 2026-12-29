@@ -27,6 +27,8 @@ from idp_sdk.exceptions import (
     IDPValidationError,
 )
 from idp_sdk.models.publish import (
+    BackfillResult,
+    BackfillTarget,
     ImageLayoutResult,
     ImagePushResult,
     PublishResult,
@@ -202,6 +204,41 @@ def _publisher_source_bundle(publisher) -> Optional[SourceBundleResult]:
         bytes_total=upload.bytes_total,
         bytes_uploaded=upload.bytes_uploaded,
         index_uploaded=upload.index_uploaded,
+    )
+
+
+def _release_location(
+    changelog, version: str, region: str
+) -> Optional[Tuple[str, str]]:
+    """``(bucket, prefix)`` of a release's main template URL in ``CHANGELOG.md``."""
+    try:
+        text = changelog.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    section = re.split(r"^## \[", text, flags=re.M)
+    body = next((s for s in section if s.startswith(f"{version}]")), "")
+    match = re.search(
+        rf"^\s*-\s*{re.escape(region)}:\s*`https://s3\.{re.escape(region)}\.amazonaws\.com/"
+        r"(?P<bucket>[^/`]+)/(?P<prefix>[^`]+)/idp-main_[^/`]+\.yaml`",
+        body,
+        re.M,
+    )
+    return (match["bucket"], match["prefix"]) if match else None
+
+
+def _backfill_notice(report, dry_run: bool, s3, bucket: str, log) -> str:
+    """The third-party notice for a backfilled release, from the notice generator.
+
+    The notice is written by ``idp_sdk._core.third_party_notice`` when this checkout
+    has it, through ``backfill_notice(report, dry_run=, s3=, bucket=, log=)``, which
+    returns a sentence saying what it did.
+    """
+    try:
+        from idp_sdk._core import third_party_notice  # type: ignore[attr-defined]
+    except ImportError:
+        return "not generated: this checkout has no third-party notice generator"
+    return third_party_notice.backfill_notice(
+        report, dry_run=dry_run, s3=s3, bucket=bucket, log=log
     )
 
 
@@ -966,6 +1003,93 @@ class PublishOperation:
             bytes_uploaded=upload.bytes_uploaded,
             index_uploaded=upload.index_uploaded,
         )
+
+    def backfill_compliance(
+        self,
+        version: str,
+        region: str,
+        *,
+        source_dir: str = ".",
+        bucket: Optional[str] = None,
+        prefix: Optional[str] = None,
+        dry_run: bool = True,
+        cache_dir: Optional[str] = None,
+        seed_layouts: Optional[List[str]] = None,
+        log=None,
+    ) -> BackfillResult:
+        """Add the source bundle (and the third-party notice) to a published release.
+
+        Reads the release anonymously, from its template's image list down to every
+        blob, checked by digest; reads its UI lockfiles from the ``v<version>`` tag in
+        ``source_dir``; builds the bundle with the code a publish uses; and, unless
+        ``dry_run``, uploads only keys that do not exist yet under
+        ``<prefix>/<version>/source/`` and each open-source extension's
+        ``<artifactPrefix>/<version>/source/``, with the release's ``public-read``
+        ACL. It refuses to replace a key with other bytes and writes nothing outside
+        ``source/`` (and the notice's own keys). See ``idp_sdk/_core/source_bundle/backfill.py``.
+
+        Args:
+            version: The published release, for example ``"0.7.0"``.
+            region: The release Region; its bucket is read from it.
+            source_dir: A checkout holding the release tag and ``CHANGELOG.md``.
+            bucket, prefix: The release bucket (full name) and key prefix. Default:
+                the URL ``CHANGELOG.md`` lists for ``version`` and ``region`` under
+                its ``## Templates`` heading.
+            dry_run: Plan only (the default). ``False`` uploads, with the signed
+                credentials of this process.
+            cache_dir: Blob and download cache (default ``<source_dir>/.aws-sam/backfill``).
+            seed_layouts: Local OCI layouts whose blobs are used when they hash to
+                the release's digests.
+
+        Raises:
+            IDPConfigurationError: The bucket cannot be determined, or the tag is missing.
+            IDPStackError: A source cannot be found, a key conflicts, or an upload fails.
+        """
+        from pathlib import Path
+
+        import boto3
+
+        from idp_sdk._core.source_bundle import SourceBundleError
+        from idp_sdk._core.source_bundle import backfill as bf
+
+        root = Path(source_dir).resolve()
+        if not bucket or not prefix:
+            found = _release_location(root / "CHANGELOG.md", version, region)
+            if found is None:
+                raise IDPConfigurationError(
+                    f"CHANGELOG.md lists no {region} template URL for {version}; "
+                    "pass bucket and prefix"
+                )
+            bucket, prefix = bucket or found[0], prefix or found[1]
+        signed = None if dry_run else boto3.client("s3", region_name=region)
+        try:
+            report = bf.backfill(
+                version, region, bucket, prefix, root,
+                Path(cache_dir) if cache_dir else root / ".aws-sam" / "backfill",
+                dry_run=dry_run, s3=signed,
+                seeds=[Path(p) / "blobs" / "sha256" for p in seed_layouts or []],
+                log=log or (lambda _m: None),
+            )  # fmt: skip
+        except SourceBundleError as error:
+            message = str(error)
+            if "has no tag" in message or "lists no" in message:
+                raise IDPConfigurationError(message) from None
+            raise IDPStackError(f"Backfill failed: {message}") from None
+        notice = _backfill_notice(report, dry_run, signed, bucket, log)
+        return BackfillResult(
+            version=version, bucket=bucket, dry_run=dry_run, failures=report.failures,
+            notice=notice, summary=report.summary(),
+            targets=[
+                BackfillTarget(
+                    label=t.label, prefix=f"{t.prefix_and_version}/source/",
+                    new_keys=t.plan_new, present_keys=t.plan_present,
+                    conflicting_keys=t.plan_conflicts,
+                    bytes_total=t.bundle.bytes_total if t.bundle else 0,
+                    uploaded=t.upload.files_uploaded + int(t.upload.index_uploaded) if t.upload else 0,
+                )
+                for t in report.targets
+            ],
+        )  # fmt: skip
 
     def refuse_unresolved_tokens(self, text: str, where: str) -> None:
         """Refuse a template that still holds a publish token.

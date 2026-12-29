@@ -55,6 +55,8 @@ from .models import (
     # Discovery models
     AutoDetectResult,
     AutoDetectSection,
+    BackfillResult,
+    BackfillTarget,
     BaselineInfo,
     BaselineResult,
     # Batch models
@@ -217,6 +219,8 @@ __all__ = [
     "ImagePushResult",
     "PublishResult",
     "SourceBundleResult",
+    "BackfillResult",
+    "BackfillTarget",
     "TemplateTransformResult",
     # Stack models
     "StackDeploymentResult",

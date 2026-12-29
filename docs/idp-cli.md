@@ -778,6 +778,26 @@ On success, `publish` prints:
 
 ---
 
+### `backfill-compliance`
+
+Add the source bundle (and, where this checkout has the generator, the third-party notice) to a release that was published without them. It describes exactly what the release holds: the template, the image list it names and every blob are read anonymously from the release bucket and checked by digest, and the web UI lockfiles come from the release's `v<version>` tag. See [The source bundle](./deployment.md#the-source-bundle).
+
+```bash
+# Plan only (the default): reads the public release, writes nothing
+idp-cli backfill-compliance --version 0.7.0 --region us-west-2
+
+# Upload, with credentials that may write to the release bucket
+idp-cli backfill-compliance --version 0.7.0 --region us-west-2 --upload
+```
+
+- `--version` (required), `--region` (required): The release and its Region
+- `--bucket`, `--prefix`: The release bucket and key prefix. Default: read from the release's template URLs in `CHANGELOG.md`
+- `--source-dir`: A checkout holding the release tag and `CHANGELOG.md` (default: `.`)
+- `--dry-run` / `--upload`: Plan only (default), or upload
+- `--seed-layout <dir>` (repeatable): A local OCI layout whose blobs are used when they hash to the release's digests, to avoid downloading them again
+
+The upload writes only keys that do not exist yet, under `source/` of the release and of each open-source extension in its catalog, with the `public-read` ACL. It stops before writing anything when a key already holds other bytes or a component's source cannot be found, and it never writes the images, templates or catalog. The caller needs `s3:GetObject`, `s3:PutObject` and `s3:PutObjectAcl` on the release bucket.
+
 ### `delete`
 
 Delete an IDP CloudFormation stack.

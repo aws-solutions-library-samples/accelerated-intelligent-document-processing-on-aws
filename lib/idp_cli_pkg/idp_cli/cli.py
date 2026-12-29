@@ -9118,6 +9118,71 @@ def publish(
         sys.exit(1)
 
 
+@cli.command("backfill-compliance")
+@click.option(
+    "--version",
+    "release_version",
+    required=True,
+    help="The published release, e.g. 0.7.0",
+)
+@click.option("--region", required=True, help="The release Region")
+@click.option(
+    "--source-dir",
+    default=".",
+    type=click.Path(file_okay=False),
+    help="A checkout holding the release tag and CHANGELOG.md",
+)
+@click.option(
+    "--bucket",
+    default=None,
+    help="The release bucket (default: from CHANGELOG.md's Templates for the release and Region)",
+)
+@click.option(
+    "--prefix", default=None, help="The release key prefix (default: from CHANGELOG.md)"
+)
+@click.option(
+    "--dry-run/--upload",
+    default=True,
+    help="Plan only (default), or upload with this shell's credentials",
+)
+@click.option(
+    "--seed-layout",
+    multiple=True,
+    type=click.Path(file_okay=False),
+    help="A local OCI layout whose blobs are used when they hash to the release's digests; repeatable",
+)
+def backfill_compliance(
+    release_version, region, source_dir, bucket, prefix, dry_run, seed_layout
+):
+    """
+    Add the source bundle and third-party notice to a published release
+
+    Reads the release anonymously (its template, image list and every blob, each
+    checked by digest), builds the source bundle with the code a publish uses, and
+    uploads only keys that do not exist yet under <prefix>/<version>/source/ and each
+    open-source extension's source/ prefix. It refuses to replace an existing key and
+    never touches the images, templates or catalog. Plans only unless --upload.
+
+    Example:
+
+      idp-cli backfill-compliance --version 0.7.0 --region us-west-2 --dry-run
+    """
+    try:
+        client = IDPClient(region=region)
+        result = client.publish.backfill_compliance(
+            release_version, region, source_dir=source_dir, bucket=bucket, prefix=prefix,
+            dry_run=dry_run, seed_layouts=list(seed_layout) or None,
+            log=lambda line: console.print(escape(line), highlight=False),
+        )  # fmt: skip
+    except Exception as e:  # noqa: BLE001 - reported with its message
+        console.print(f"[red]✗ {escape(str(e))}[/red]")
+        sys.exit(1)
+    console.print(escape(result.summary))
+    console.print(f"Notice: {escape(str(result.notice))}")
+    if result.failures:
+        sys.exit(1)
+
+
 @cli.command()
 @click.option("--stack-name", required=True, help="CloudFormation stack name")
 @click.option("--region", default=None, help="AWS region")

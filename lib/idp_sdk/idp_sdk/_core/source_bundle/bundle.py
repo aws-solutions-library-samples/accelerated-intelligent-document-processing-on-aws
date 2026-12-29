@@ -656,6 +656,7 @@ def upload_bundle(
     workers: int = UPLOAD_WORKERS,
     transfer_config: Any = None,
     only_new: bool = False,
+    acl: Optional[str] = None,
     log: Callable[[str], None] = lambda _m: None,
 ) -> BundleUploadResult:
     """Upload each file that changed, then ``index.json`` if it changed.
@@ -690,6 +691,7 @@ def upload_bundle(
                     os.path.splitext(archive.key)[1], "application/octet-stream"
                 ),
                 "Metadata": {"sha256": archive.sha256},
+                **({"ACL": acl} if acl else {}),
             }
         }
         if transfer_config is not None:
@@ -713,7 +715,8 @@ def upload_bundle(
                 f"{result.index_key} already exists with other bytes; it is not overwritten"
             )
         s3.put_object(Bucket=bucket, Key=result.index_key, Body=bundle.index,
-                      ContentType="application/json", Metadata={"sha256": index_sha})  # fmt: skip
+                      ContentType="application/json", Metadata={"sha256": index_sha},
+                      **({"ACL": acl} if acl else {}))  # fmt: skip
         result.index_uploaded = True
         result.uploaded_keys.append(result.index_key)
     return result

@@ -117,6 +117,42 @@ class SourceBundleResult(BaseModel):
     )
 
 
+class BackfillTarget(BaseModel):
+    """One bundle of a backfill: the release's, or one extension's."""
+
+    label: str = Field(description="release, or extension <id> <version>")
+    prefix: str = Field(description="The <...>/source/ prefix the bundle goes under")
+    new_keys: List[str] = Field(
+        default_factory=list, description="Keys the upload writes"
+    )
+    present_keys: List[str] = Field(
+        default_factory=list, description="Keys already holding the same bytes"
+    )
+    conflicting_keys: List[str] = Field(
+        default_factory=list,
+        description="Keys holding other bytes, which the backfill refuses to replace",
+    )
+    bytes_total: int = Field(default=0, description="Bytes of the bundle's files")
+    uploaded: int = Field(default=0, description="Files the upload wrote")
+
+
+class BackfillResult(BaseModel):
+    """What ``publish.backfill_compliance`` planned, and wrote unless a dry run."""
+
+    version: str
+    bucket: str
+    dry_run: bool
+    targets: List[BackfillTarget] = Field(default_factory=list)
+    failures: List[str] = Field(
+        default_factory=list,
+        description="Components whose source could not be found or checked, and conflicts",
+    )
+    notice: Optional[str] = Field(
+        default=None, description="What happened to the third-party notice, in words"
+    )
+    summary: str = ""
+
+
 class PublishResult(BaseModel):
     """Result of a publish (build + upload) operation."""
 
