@@ -32,10 +32,12 @@ import frCA from '../fr-CA.json';
  * extension gains a messages.ts without being listed here.
  */
 import * as docsByStatus from '@feature-platform/sample-feature/feature-ui/src/i18n.generated';
+import * as decisionModelDecider from '@feature-platform/decision-model-decider/feature-ui/src/i18n.generated';
 
 type TextModule = typeof docsByStatus;
 
 const MODULES: Record<string, TextModule> = {
+  'decision-model-decider': decisionModelDecider,
   'sample-feature': docsByStatus,
 };
 

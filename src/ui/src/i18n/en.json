@@ -19135,6 +19135,42 @@
     "defaultMessage": "Edit Document",
     "description": "Title of the edit page's help panel."
   },
+  "extensions.decisionModelDecider.page.configurationProfile": {
+    "defaultMessage": "Configuration profile",
+    "description": "Label on the Strands Decider extension's page of the name of the configuration profile the extension installed."
+  },
+  "extensions.decisionModelDecider.page.description": {
+    "defaultMessage": "v{version} — a decision model your pipeline calls",
+    "description": "Line under the title of the Strands Decider extension's page. {version} is the installed version of the extension, such as 0.1.9. The pipeline is the document processing pipeline."
+  },
+  "extensions.decisionModelDecider.page.endpoint": {
+    "defaultMessage": "Endpoint",
+    "description": "Label on the Strands Decider extension's page of where the decision model is called."
+  },
+  "extensions.decisionModelDecider.page.endpointValue": {
+    "defaultMessage": "The extension stack output DeciderEndpoint",
+    "description": "Value beside Endpoint on the Strands Decider extension's page: the endpoint is the output named DeciderEndpoint of the extension's CloudFormation stack. Keep DeciderEndpoint as is."
+  },
+  "extensions.decisionModelDecider.page.guideLink": {
+    "defaultMessage": "<link>Read the extension guide</link> for the model, its licence, cost, and the settings this stack takes.",
+    "description": "Last paragraph of the Strands Decider extension's page. The text inside <link></link> is a link to the extension's guide, which opens in a new tab; keep the tags. The settings are the parameters of the extension's stack."
+  },
+  "extensions.decisionModelDecider.page.hostStack": {
+    "defaultMessage": "Host stack",
+    "description": "Label on the Strands Decider extension's page of the name of the CloudFormation stack of the web UI the extension is installed on."
+  },
+  "extensions.decisionModelDecider.page.intro": {
+    "defaultMessage": "This extension built the Strands Decider into a Lambda function in this account, from pinned source and model commits. Section classification and extraction confidence can call it in place of an LLM: it returns a probability for every class instead of generated text.",
+    "description": "First paragraph of the Strands Decider extension's page. Strands Decider, Lambda and LLM stay as written. Pinned commits are fixed versions of the source code and of the model. Section classification and extraction confidence are steps of the document processing pipeline."
+  },
+  "extensions.decisionModelDecider.page.profileNote": {
+    "defaultMessage": "The installed configuration profile, named <code>{profile}</code>, sets section classification to the decision model under the split-then-classify strategy, with this function as its endpoint. Installing it did not change the active configuration: review it on the Configuration page and activate it, or copy its section classification settings into the profile you use.",
+    "description": "Paragraph on the Strands Decider extension's page. {profile} is the name of the configuration profile, shown as code; keep the <code></code> tags around it. Split-then-classify is a section classification strategy of the configuration. Configuration page: name it as the web UI's navigation names the Configuration page."
+  },
+  "extensions.decisionModelDecider.page.title": {
+    "defaultMessage": "Decision Model: Strands Decider",
+    "description": "Title of the Strands Decider extension's page: the extension's name. Strands Decider is a product name: keep it as is. Write it as the extension catalog names the extension in the language."
+  },
   "extensions.docsByStatus.chart.ariaLabel": {
     "defaultMessage": "Document status breakdown",
     "description": "Name of the pie chart for screen readers on the sample extension's page: how many documents are in each status."

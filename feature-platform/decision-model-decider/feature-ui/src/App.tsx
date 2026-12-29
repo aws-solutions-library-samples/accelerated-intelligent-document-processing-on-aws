@@ -1,9 +1,11 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Box, Container, Header, KeyValuePairs, SpaceBetween } from '@cloudscape-design/components';
 
+import { createText } from './i18n.generated';
+import { messages } from './messages';
 import type { FeatureContext } from './types';
 
 const DOCS_URL =
@@ -14,42 +16,52 @@ const DOCS_URL =
  * Lambda function the pipeline calls, and a configuration profile that selects it.
  * This page says where both are and how to use them.
  */
-const App: React.FC<FeatureContext> = ({ featureId, installedVersion, mainStackName }) => (
-  <Container
-    header={
-      <Header variant="h1" description={`v${installedVersion} — a decision model your pipeline calls`}>
-        Decision Model: Strands Decider
-      </Header>
-    }
-  >
-    <SpaceBetween size="l">
-      <Box variant="p">
-        This extension built the Strands Decider into a Lambda function in this account, from pinned source and
-        model commits. Section classification and extraction confidence can call it in place of an LLM: it returns
-        a probability for every class instead of generated text.
-      </Box>
-      <KeyValuePairs
-        columns={2}
-        items={[
-          { label: 'Configuration profile', value: featureId },
-          { label: 'Host stack', value: mainStackName },
-          { label: 'Endpoint', value: 'The extension stack output DeciderEndpoint' },
-        ]}
-      />
-      <Box variant="p">
-        The installed configuration profile, named <Box variant="code">{featureId}</Box>, sets section
-        classification to the decision model under the split-then-classify strategy, with this function as its
-        endpoint. Installing it did not change the active configuration: review it on the Configuration page and
-        activate it, or copy its section classification settings into the profile you use.
-      </Box>
-      <Box variant="p">
-        <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">
-          Read the extension guide
-        </a>{' '}
-        for the model, its licence, cost, and the settings this stack takes.
-      </Box>
-    </SpaceBetween>
-  </Container>
-);
+const App: React.FC<FeatureContext> = ({ featureId, installedVersion, mainStackName, locale }) => {
+  const text = useMemo(() => createText(locale), [locale]);
+  return (
+    <Container
+      header={
+        <Header variant="h1" description={text.t(messages.description, { version: installedVersion })}>
+          {text.t(messages.title)}
+        </Header>
+      }
+    >
+      <SpaceBetween size="l">
+        <Box variant="p">{text.t(messages.intro)}</Box>
+        <KeyValuePairs
+          columns={2}
+          items={[
+            { label: text.t(messages.configurationProfile), value: featureId },
+            { label: text.t(messages.hostStack), value: mainStackName },
+            { label: text.t(messages.endpoint), value: text.t(messages.endpointValue) },
+          ]}
+        />
+        <Box variant="p">
+          {React.Children.toArray(
+            text.rich(messages.profileNote, {
+              profile: featureId,
+              code: (chunks, key) => (
+                <Box key={key} variant="code">
+                  {chunks}
+                </Box>
+              ),
+            }),
+          )}
+        </Box>
+        <Box variant="p">
+          {React.Children.toArray(
+            text.rich(messages.guideLink, {
+              link: (chunks, key) => (
+                <a key={key} href={DOCS_URL} target="_blank" rel="noopener noreferrer">
+                  {chunks}
+                </a>
+              ),
+            }),
+          )}
+        </Box>
+      </SpaceBetween>
+    </Container>
+  );
+};
 
 export default App;
