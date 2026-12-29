@@ -408,7 +408,7 @@ describe("a test set's page under fr-CA", () => {
     act(() => menu.findItemById('add-upload')!.click());
     expect(state.dialogs.addDocuments?.mode).toBe('upload');
     const submitted = state.dialogs.addDocuments.onSubmitted as (r: { message: string }) => void;
-    // The dialog's own summary sentence is AddDocumentsModals' text (PR 1), passed through.
+    // The dialog's own summary sentence is AddDocumentsModals' text, passed through.
     act(() => submitted({ message: 'Adding 2 documents.' }));
     await screen.findByText(/⟦ This list refreshes when they arrive\.⟧/);
     expect(outside(percentages().concat('Adding 2 documents.'))).toEqual([]);

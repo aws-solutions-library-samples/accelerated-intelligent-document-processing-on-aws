@@ -5,7 +5,7 @@
  * The numbers the page comparing test runs writes itself, in French (Canada) and in English: the summary's average
  * weighted overall score and the field metrics table's accuracy, precision, recall, AUROC, ECE, Brier and ECARB@30
  * take the UI's decimals and percent sign, as the rows beside them do (« 0,650 », « 60 % », « 2,0 »), where they
- * read « 0.650 », « 60% » and « 2.0 » on French screens (review round 3, S6). English reads as before.
+ * read « 0.650 », « 60% » and « 2.0 » on French screens. English reads as before.
  */
 import { fireEvent, screen, within } from '@testing-library/react';
 import React from 'react';

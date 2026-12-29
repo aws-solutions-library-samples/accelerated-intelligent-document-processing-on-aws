@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The Test Studio run list across a language switch (review-pr2-r2.md R1). A resizable Cloudscape table reads its
+ * The Test Studio run list across a language switch. A resizable Cloudscape table reads its
  * columns' widths once, when it mounts, so the list is keyed by them. Loaded in English and then switched to French
  * (Canada), whose catalog arrives after the switch as it does in the browser, every column is as wide as its whole
  * header on one line (the list does not wrap headers), and the two date columns as wide as their dates too, in each

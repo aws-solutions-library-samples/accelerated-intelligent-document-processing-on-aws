@@ -80,4 +80,77 @@ describe('the Run Test Set form across a language switch', () => {
     await waitFor(() => expect(field(0)).toBe('invoices (*.pdf) - 4 files'));
     expect(field(2)).toBe('lending (Active)');
   });
+
+  it('keeps a typed context across a language switch and saves it as typed', async () => {
+    graphql.mockImplementation(({ query }: { query: string }) =>
+      Promise.resolve(
+        query === 'getTestSets'
+          ? { data: { getTestSets: [SET] } }
+          : query === 'startTestRun'
+            ? { data: { startTestRun: { testRunId: 'run-1', testSetName: 'invoices', filesCount: 4 } } }
+            : { data: { getTestSetVersions: [] } },
+      ),
+    );
+    const view = renderWithIntl(<TestRunner onTestStart={vi.fn()} onTestComplete={vi.fn()} activeTestRuns={[]} />, {
+      locale: 'fr-CA',
+      enabledLocales: ['en', 'fr-CA'],
+      messages: markedCatalog(),
+    });
+    await waitFor(() => expect(graphql).toHaveBeenCalledWith({ query: 'getTestSets' }));
+    const wrapper = createWrapper(view.container);
+    const [setSelect] = wrapper.findAllSelects();
+    act(() => setSelect.openDropdown());
+    act(() => setSelect.selectOptionByValue('set-1'));
+    await waitFor(() => expect(wrapper.findTextarea()?.getTextareaValue()).toContain('⟦Test set: ⟧'));
+
+    act(() => wrapper.findTextarea()!.setTextareaValue('second pass after the prompt change'));
+    view.setLocale('en');
+    await waitFor(() => expect(document.documentElement.lang).toBe('en'));
+    expect(wrapper.findTextarea()?.getTextareaValue()).toBe('second pass after the prompt change');
+
+    const run = wrapper.findAllButtons().find((b) => b.getElement().textContent === 'Run Test');
+    if (!run) throw new Error('no Run Test button');
+    act(() => run.click());
+    await waitFor(() => expect(graphql).toHaveBeenCalledWith(expect.objectContaining({ query: 'startTestRun' })));
+    const start = graphql.mock.calls.find(([arg]) => (arg as { query: string }).query === 'startTestRun')![0] as {
+      variables: { input: { context?: string } };
+    };
+    expect(start.variables.input.context).toBe('second pass after the prompt change');
+  });
+
+  it('shows the default context in the UI language and saves it in English', async () => {
+    graphql.mockImplementation(({ query }: { query: string }) =>
+      Promise.resolve(
+        query === 'getTestSets'
+          ? { data: { getTestSets: [SET] } }
+          : query === 'startTestRun'
+            ? { data: { startTestRun: { testRunId: 'run-1', testSetName: 'invoices', filesCount: 4 } } }
+            : { data: { getTestSetVersions: [] } },
+      ),
+    );
+    const onTestStart = vi.fn();
+    const view = renderWithIntl(<TestRunner onTestStart={onTestStart} onTestComplete={vi.fn()} activeTestRuns={[]} />, {
+      locale: 'fr-CA',
+      enabledLocales: ['en', 'fr-CA'],
+      messages: markedCatalog(),
+    });
+    await waitFor(() => expect(graphql).toHaveBeenCalledWith({ query: 'getTestSets' }));
+    const wrapper = createWrapper(view.container);
+    const [setSelect] = wrapper.findAllSelects();
+    act(() => setSelect.openDropdown());
+    act(() => setSelect.selectOptionByValue('set-1'));
+    await waitFor(() =>
+      expect(wrapper.findTextarea()?.getTextareaValue()).toBe('⟦Test set: ⟧invoices (*.pdf)⟦ using version (⟧lending⟦) with ⟧4⟦ files⟧'),
+    );
+
+    const run = wrapper.findAllButtons().find((b) => b.getElement().textContent?.includes('⟦Run Test⟧'));
+    if (!run) throw new Error('no Run Test button');
+    act(() => run.click());
+    await waitFor(() => expect(onTestStart).toHaveBeenCalled());
+    const start = graphql.mock.calls.find(([arg]) => (arg as { query: string }).query === 'startTestRun')![0] as {
+      variables: { input: { context?: string } };
+    };
+    expect(start.variables.input.context).toBe('Test set: invoices (*.pdf) using version (lending) with 4 files');
+    expect(onTestStart.mock.calls[0][2]).toBe('Test set: invoices (*.pdf) using version (lending) with 4 files');
+  });
 });

@@ -4,7 +4,7 @@
 /**
  * A score range's label on the results page (its chart's axis and tooltip, and the dialog a bar opens): the bounds
  * with the UI's decimals, « 0,3-0,4 » in French (Canada) beside the « 0,378 » scores, and "0.3-0.4" in English as
- * before (review round 3, S4).
+ * before.
  */
 import { describe, expect, it } from 'vitest';
 

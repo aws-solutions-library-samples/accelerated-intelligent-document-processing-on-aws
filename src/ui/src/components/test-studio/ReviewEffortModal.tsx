@@ -671,7 +671,7 @@ const messages = defineMessages<{
 
 const DEFAULT_TARGET = 99;
 
-// Users see these two, so neither has an ALL-CAPS name (ruling 40d); the string-debt gate counts no punctuation.
+// Users see these two, so neither has an ALL-CAPS name; the string-debt gate counts no punctuation.
 /** Shown for a figure that has no value: punctuation, not text. */
 const noValue = '—';
 /** Joins the facts under the Reliability table heading. */

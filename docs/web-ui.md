@@ -1319,6 +1319,8 @@ once more.
   screens, which are only partly translated. The configuration editor's
   settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
   adds, shows its English in every language;
+- in Korean, the text of the Test Studio screens that is not yet in the Korean catalog: those
+  screens are translated in French (Canada) and only partly in Korean;
 - on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
   for dragging a page;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on

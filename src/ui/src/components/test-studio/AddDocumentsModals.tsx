@@ -322,7 +322,7 @@ const OPTIONAL_NOTE_MARKER = '<optional-note>';
 
 /**
  * The drawing of the zip layout: file and folder names, which stay as they are. The marker is the only prose slot.
- * Users see it, so it has no ALL-CAPS name, which the string-debt gate would skip: the gate counts it (ruling 40e).
+ * Users see it, so it has no ALL-CAPS name, which the string-debt gate would skip: the gate counts it.
  */
 const requiredStructure = `documents.zip
 └── documents/

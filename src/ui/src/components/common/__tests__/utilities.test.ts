@@ -3,7 +3,7 @@
 /**
  * The JSON parse error texts: without an `intl` they are the English, apostrophes included;
  * with one they come from its catalog. A token shows between one pair of quotes in each
- * language, whether or not the parser's own text quotes it (Bob Strahan's note on #3222).
+ * language, whether or not the parser's own text quotes it (#3222).
  */
 import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
