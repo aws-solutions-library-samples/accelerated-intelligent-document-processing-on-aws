@@ -20500,7 +20500,7 @@
     "sourceHash": "d6bd8c0aeee80fed"
   },
   "extensions.sampleHealthInsuranceReview.table.emptyBody": {
-    "message": "Activez le profil de configuration <code>{profile}</code>, puis téléversez votre propre dossier d’autorisation préalable dans le compartiment d’entrée. Donnez au fichier un nom auquel correspondent les classes de politique du profil, par exemple <code>{fileName}</code>. Une fois la validation des règles exécutée, le hook postRuleValidation enregistre la réclamation ici.",
+    "message": "Activez le profil de configuration <code>{profile}</code>, puis téléversez votre propre dossier d’autorisation préalable dans le compartiment d’entrée. Donnez au fichier un nom auquel correspondent les classes de politique du profil, par exemple <code>{fileName}</code>. Une fois la validation des règles exécutée, le point d’ancrage postRuleValidation enregistre la réclamation ici.",
     "sourceHash": "a7ae4316459456d2"
   },
   "extensions.sampleHealthInsuranceReview.table.emptyTitle": {

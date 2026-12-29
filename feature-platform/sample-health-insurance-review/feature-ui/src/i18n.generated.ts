@@ -696,7 +696,10 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
           ', puis téléversez votre propre dossier d’autorisation préalable dans le compartiment d’entrée. Donnez au fichier un nom auquel correspondent les classes de politique du profil, par exemple ',
       },
       { type: 8, value: 'code', children: [{ type: 1, value: 'fileName' }] },
-      { type: 0, value: '. Une fois la validation des règles exécutée, le hook postRuleValidation enregistre la réclamation ici.' },
+      {
+        type: 0,
+        value: '. Une fois la validation des règles exécutée, le point d’ancrage postRuleValidation enregistre la réclamation ici.',
+      },
     ],
     'extensions.sampleHealthInsuranceReview.table.emptyTitle': [{ type: 0, value: 'Aucune réclamation traitée pour l’instant' }],
     'extensions.sampleHealthInsuranceReview.table.filterAriaLabel': [{ type: 0, value: 'Filtrer les réclamations' }],
