@@ -7,7 +7,7 @@
  * catalog text, so tokens that kept the options they were chosen with would keep the old language.
  */
 import React from 'react';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import createWrapper, { type MultiselectWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { I18n } from 'aws-amplify/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -74,6 +74,18 @@ const loaded = async () => {
   await screen.findByText('viewer@example.com');
   await waitFor(() => expect(screen.getByRole('button', { name: '⟦Edit scope⟧' })).toBeEnabled(), { timeout: 5000 });
 };
+/**
+ * Clicks the button `name` until a dialog shows. Once the catalog is in, the page loads its users
+ * again and turns its buttons off meanwhile, so a click made just after the first load can be lost.
+ */
+const openWith = (name: string) =>
+  waitFor(
+    () => {
+      if (!visibleModal()) fireEvent.click(screen.getAllByRole('button', { name })[0]);
+      expect(visibleModal()).toBeDefined();
+    },
+    { timeout: 5000 },
+  );
 /** The scope Multiselect of the dialog just opened. */
 const openMultiselect = () =>
   waitFor(
@@ -90,7 +102,7 @@ describe('the configuration profile scope fields, across a language switch', () 
   it('words the profiles chosen in Edit scope as the list words them now', async () => {
     const view = renderWithIntl(<UserManagementLayout />, FR);
     await loaded();
-    act(() => screen.getByRole('button', { name: '⟦Edit scope⟧' }).click());
+    await openWith('⟦Edit scope⟧');
     const multiselect = await openMultiselect();
     await waitFor(() => expect(tokens(multiselect)).toEqual(['default⟦ (active)⟧', '⟦No tenant granted⟧']));
 
@@ -101,7 +113,7 @@ describe('the configuration profile scope fields, across a language switch', () 
   it('words a profile chosen in Create User as the list words it now', async () => {
     const view = renderWithIntl(<UserManagementLayout />, FR);
     await loaded();
-    act(() => screen.getAllByRole('button', { name: '⟦Create User⟧' })[0].click());
+    await openWith('⟦Create User⟧');
     const multiselect = await openMultiselect();
     act(() => multiselect.openDropdown());
     await waitFor(() => expect(multiselect.findDropdown().findOptions()).toHaveLength(2));
