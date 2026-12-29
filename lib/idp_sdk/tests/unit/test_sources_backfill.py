@@ -1,0 +1,436 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Backfilling the third-party sources into a published release (``sources/backfill.py``).
+
+What is pinned, and why each one matters:
+
+* **It reads what customers downloaded.** The image list is the one the release
+  template names, checked against the hash in its key, and every blob is fetched by
+  digest and checked; a blob that differs from its digest stops the backfill.
+* **It checks the images as a publish does, without the notice files.** A component
+  the spec does not list at the version found stops it, naming the image; an image
+  without ``SOURCES.txt`` does not, because the release predates it.
+* **It writes only new keys under ``sources/``.** A dry run writes nothing; an upload
+  writes the sources the images hold, for the release and for each open-source
+  extension in the catalog, each object with the ``public-read`` ACL, and nothing
+  else in the bucket changes. A second run writes nothing, and a key holding other
+  bytes stops it before any write.
+* **The release is found from ``CHANGELOG.md``** when no bucket is given.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+import boto3
+import pytest
+from moto import mock_aws
+from test_sources import (
+    PYTHON_BASE,
+    REPO,
+    SRPM,
+    UPSTREAM,
+    fake_fetch,
+    python_base_layer,
+    spec_document,
+)
+
+from idp_sdk._core.images.sources_spec import SPEC_FILE, SourcesError
+from idp_sdk._core.sources import backfill as bf
+from idp_sdk.operations.publish import _release_location
+
+pytestmark = pytest.mark.unit
+
+REGION = "us-west-2"
+BUCKET = "release-bucket-us-west-2"
+PREFIX = "artifacts/genai-idp"
+VERSION = "0.7.0"
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    """A repository whose ``v0.7.0`` tag holds the release's base-image lock and
+    extension list, with this checkout's spec in its working tree."""
+    repo = tmp_path / "repo"
+    (repo / "images").mkdir(parents=True)
+    shutil.copyfile(
+        REPO / "images" / "base-images.lock.json",
+        repo / "images" / "base-images.lock.json",
+    )
+    (repo / "src" / "ui").mkdir(parents=True)
+    (repo / "src" / "ui" / "package-lock.json").write_text('{"packages": {}}')
+    (repo / "config_library").mkdir()
+    (repo / "config_library" / "extensions-oss.yaml").write_text(
+        "features:\n  - path: feature-platform/sample-feature\n"
+    )
+    (repo / "feature-platform" / "sample-feature").mkdir(parents=True)
+    (repo / "feature-platform" / "sample-feature" / "feature.yaml").write_text(
+        "featureId: docs-by-status\n"
+    )
+    (repo / "VERSION").write_text(f"{VERSION}\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(
+        repo,
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "release",
+    )
+    _git(repo, "tag", f"v{VERSION}")
+    (repo / SPEC_FILE).write_text(json.dumps(spec_document()))
+    return repo
+
+
+def _blob(blobs: Path, data: bytes) -> dict:
+    digest = hashlib.sha256(data).hexdigest()
+    (blobs / digest).write_bytes(data)
+    return {"digest": f"sha256:{digest}", "size": len(data)}
+
+
+def _layer(files: dict) -> bytes:
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return gzip.compress(raw.getvalue(), mtime=0)
+
+
+def _released_layout(root: Path, images: dict) -> Path:
+    """A layout like a release's: every image with a real manifest and config blob."""
+    blobs = root / "blobs" / "sha256"
+    blobs.mkdir(parents=True)
+    records = []
+    for key, files in images.items():
+        layers = [_blob(blobs, _layer(files))]
+        config = _blob(blobs, json.dumps({"key": key}).encode())
+        manifest = _blob(
+            blobs, json.dumps({"config": config, "layers": layers}).encode()
+        )
+        records.append(
+            {
+                "key": key,
+                "digest": manifest["digest"],
+                "config": config["digest"],
+                "baseImage": PYTHON_BASE,
+                "layers": layers,
+            }
+        )
+    (root / "images.json").write_text(
+        json.dumps({"schemaVersion": 1, "images": records})
+    )
+    return root
+
+
+@pytest.fixture
+def release(tmp_path, aws_credentials):
+    """A release bucket holding a template, its image list, the blobs and a catalog."""
+    layout = _released_layout(
+        tmp_path / "oci",
+        {"fn-a": python_base_layer(), "sample-feature/api": python_base_layer()},
+    )
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        manifest = (layout / "images.json").read_bytes()
+        digest = hashlib.sha256(manifest).hexdigest()
+        manifest_key = f"{PREFIX}/{VERSION}/images/manifests/sha256-{digest}.json"
+        s3.put_object(Bucket=BUCKET, Key=manifest_key, Body=manifest)
+        s3.put_object(Bucket=BUCKET, Key=f"{PREFIX}/idp-main_{VERSION}.yaml",
+                      Body=f"Resources:\n  B:\n    Properties:\n      ManifestKey: {manifest_key}\n".encode())  # fmt: skip
+        for blob in (layout / "blobs" / "sha256").iterdir():
+            s3.put_object(
+                Bucket=BUCKET,
+                Key=f"{PREFIX}/{VERSION}/images/blobs/sha256/{blob.name}",
+                Body=blob.read_bytes(),
+            )
+        catalog = {"features": [
+            {"featureId": "docs-by-status", "source": "oss", "latestVersion": "1.0.0",
+             "artifactPrefix": f"{PREFIX}/extensions/docs-by-status"},
+            {"featureId": "idp-monitor", "source": "marketplace"},
+        ]}  # fmt: skip
+        s3.put_object(
+            Bucket=BUCKET,
+            Key=f"{PREFIX}/{VERSION}/config_library/catalog.json",
+            Body=json.dumps(catalog).encode(),
+        )
+        yield s3
+
+
+def _keys(s3) -> dict:
+    listed = s3.list_objects_v2(Bucket=BUCKET).get("Contents", [])
+    return {o["Key"]: o["ETag"] for o in listed}
+
+
+def _run(s3, checkout, tmp_path, *, dry_run, fetch=None):
+    return bf.backfill(
+        VERSION, REGION, BUCKET, PREFIX, checkout, tmp_path / "cache",
+        dry_run=dry_run, s3=None if dry_run else s3, anon=s3,
+        fetch=fetch or fake_fetch(UPSTREAM),
+    )  # fmt: skip
+
+
+def test_a_dry_run_plans_both_targets_and_writes_nothing(release, checkout, tmp_path):
+    before = _keys(release)
+    report = _run(release, checkout, tmp_path, dry_run=True)
+
+    assert _keys(release) == before
+    assert [t.label for t in report.targets] == [
+        "release",
+        "extension docs-by-status 1.0.0",
+    ]  # the Marketplace entry is not ours
+    release_target, extension = report.targets
+    assert release_target.plan_new == [
+        f"{PREFIX}/{VERSION}/sources/gdbm-1.19-2.src.rpm",
+        f"{PREFIX}/{VERSION}/sources/SOURCES-MANIFEST.json",
+    ]
+    assert (
+        f"{PREFIX}/extensions/docs-by-status/1.0.0/sources/SOURCES-MANIFEST.json"
+        in (extension.plan_new)
+    )
+    assert release_target.lockfiles[0][0] == "web UI"  # for the notice
+    assert report.failures == []
+    assert "gdbm 1.19-2" in report.summary()
+
+
+def test_an_upload_writes_only_new_public_keys_under_sources(
+    release, checkout, tmp_path
+):
+    before = _keys(release)
+    report = _run(release, checkout, tmp_path, dry_run=False)
+
+    after = _keys(release)
+    added = set(after) - set(before)
+    assert added == {
+        f"{PREFIX}/{VERSION}/sources/gdbm-1.19-2.src.rpm",
+        f"{PREFIX}/{VERSION}/sources/SOURCES-MANIFEST.json",
+        f"{PREFIX}/extensions/docs-by-status/1.0.0/sources/gdbm-1.19-2.src.rpm",
+        f"{PREFIX}/extensions/docs-by-status/1.0.0/sources/SOURCES-MANIFEST.json",
+    }
+    assert {k: after[k] for k in before} == before  # nothing that was there changed
+    body = release.get_object(
+        Bucket=BUCKET, Key=f"{PREFIX}/{VERSION}/sources/gdbm-1.19-2.src.rpm"
+    )["Body"].read()
+    assert body == SRPM
+    manifest = json.loads(
+        release.get_object(
+            Bucket=BUCKET,
+            Key=f"{PREFIX}/extensions/docs-by-status/1.0.0/sources/SOURCES-MANIFEST.json",
+        )["Body"].read()
+    )
+    assert manifest["idpVersion"] == "1.0.0"
+    for key in added:
+        grants = release.get_object_acl(Bucket=BUCKET, Key=key)["Grants"]
+        assert any(
+            g["Grantee"].get("URI", "").endswith("/global/AllUsers")
+            and g["Permission"] == "READ"
+            for g in grants
+        ), key
+    assert all(t.upload and t.upload.files_uploaded == 1 for t in report.targets)
+    again = _run(release, checkout, tmp_path, dry_run=False, fetch=fake_fetch({}))
+    assert all(
+        t.upload and (t.upload.files_uploaded, t.upload.manifest_written) == (0, False)
+        for t in again.targets
+    )
+    plan = _run(release, checkout, tmp_path, dry_run=True)
+    assert all(not t.plan_new and len(t.plan_present) == 2 for t in plan.targets)
+
+
+def test_a_key_with_other_bytes_stops_the_upload_before_any_write(
+    release, checkout, tmp_path
+):
+    release.put_object(
+        Bucket=BUCKET, Key=f"{PREFIX}/{VERSION}/sources/gdbm-1.19-2.src.rpm", Body=b"x"
+    )
+    before = _keys(release)
+    with pytest.raises(SourcesError, match="already exists with other bytes"):
+        _run(release, checkout, tmp_path, dry_run=False)
+    assert _keys(release) == before
+
+
+def test_a_component_the_spec_does_not_list_stops_the_upload(
+    release, checkout, tmp_path
+):
+    document = spec_document()
+    document["packages"][0]["version"] = "1.23-1"
+    (checkout / SPEC_FILE).write_text(json.dumps(document))
+    report = _run(release, checkout, tmp_path, dry_run=True)
+    assert any("holds gdbm 1.19-2" in f for f in report.failures)
+    before = _keys(release)
+    with pytest.raises(SourcesError, match="nothing was uploaded"):
+        _run(release, checkout, tmp_path, dry_run=False)
+    assert _keys(release) == before
+
+
+def test_a_source_that_cannot_be_fetched_uploads_nothing(release, checkout, tmp_path):
+    before = _keys(release)
+    with pytest.raises(SourcesError, match="could not be fetched"):
+        _run(release, checkout, tmp_path, dry_run=False, fetch=fake_fetch({}))
+    assert _keys(release) == before
+
+
+def test_a_blob_that_does_not_match_its_digest_stops_the_backfill(
+    release, checkout, tmp_path
+):
+    blob = next(k for k in _keys(release) if "/blobs/sha256/" in k)
+    release.put_object(Bucket=BUCKET, Key=blob, Body=b"tampered")
+    with pytest.raises(SourcesError, match="does not hash to its digest"):
+        _run(release, checkout, tmp_path, dry_run=True)
+
+
+def test_a_seed_layout_saves_the_download(release, checkout, tmp_path):
+    first = tmp_path / "first"
+    _run(release, checkout, first, dry_run=True)
+    seeds = [first / "cache" / "backfill" / "blobs"]
+    store = bf.BlobStore(tmp_path / "store", seeds)
+    layout, _records = bf.published_layout(
+        release, BUCKET, PREFIX, VERSION, store, tmp_path / "work", lambda _m: None
+    )
+    assert store.downloaded == 0 and store.reused > 0
+    assert (layout / "images.json").is_file()
+
+
+def test_a_missing_tag_or_image_list_is_refused(release, checkout, tmp_path):
+    _git(checkout, "tag", "-d", f"v{VERSION}")
+    with pytest.raises(SourcesError, match="has no tag"):
+        _run(release, checkout, tmp_path, dry_run=True)
+    _git(checkout, "tag", f"v{VERSION}")
+    release.put_object(
+        Bucket=BUCKET, Key=f"{PREFIX}/idp-main_{VERSION}.yaml", Body=b"Resources: {}\n"
+    )
+    with pytest.raises(SourcesError, match="names 0 image lists"):
+        _run(release, checkout, tmp_path, dry_run=True)
+
+
+def test_the_release_location_comes_from_the_changelog(tmp_path):
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        "## [0.7.1]\n\n## [0.7.0]\n\n## Templates\n"
+        "   - us-west-2: `https://s3.us-west-2.amazonaws.com/aws-ml-blog-us-west-2/artifacts/genai-idp/idp-main_0.7.0.yaml`\n"
+        "   - ca-central-1: `https://s3.ca-central-1.amazonaws.com/aws-bigdata-blog-replica-ca-central-1/artifacts/genai-idp/idp-main_0.7.0.yaml`\n"
+        "\n## [0.6.18]\n"
+    )
+    assert _release_location(changelog, "0.7.0", "ca-central-1") == (
+        "aws-bigdata-blog-replica-ca-central-1",
+        "artifacts/genai-idp",
+    )
+    assert _release_location(changelog, "0.7.1", "us-west-2") is None
+
+
+# ── The SDK operation ────────────────────────────────────────
+
+
+def _operation():
+    from idp_sdk.operations.publish import PublishOperation
+
+    return PublishOperation.__new__(PublishOperation)
+
+
+def test_the_operation_reports_each_target(release, checkout, tmp_path, monkeypatch):
+    from idp_sdk._core.sources import collect
+
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    result = _operation().backfill_compliance(
+        VERSION,
+        REGION,
+        source_dir=str(checkout),
+        bucket=BUCKET,
+        prefix=PREFIX,
+        cache_dir=str(tmp_path / "cache"),
+    )
+    assert result.dry_run and result.failures == []
+    assert [t.label for t in result.targets] == [
+        "release",
+        "extension docs-by-status 1.0.0",
+    ]
+    target = result.targets[0]
+    assert target.prefix == f"{PREFIX}/{VERSION}/sources/"
+    assert target.packages == ["gdbm 1.19-2"] and target.bytes_total == len(SRPM)
+    assert len(target.new_keys) == 2 and target.uploaded == 0
+    assert result.notice is not None
+
+
+def test_the_operation_finds_the_release_in_the_changelog_or_refuses(
+    checkout, tmp_path, monkeypatch
+):
+    from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
+
+    with pytest.raises(IDPConfigurationError, match="lists no us-west-2 template URL"):
+        _operation().backfill_compliance(VERSION, REGION, source_dir=str(checkout))
+    (checkout / "CHANGELOG.md").write_text(
+        f"## [{VERSION}]\n\n## Templates\n   - {REGION}: "
+        f"`https://s3.{REGION}.amazonaws.com/{BUCKET}/{PREFIX}/idp-main_{VERSION}.yaml`\n"
+    )
+    seen = {}
+
+    def fake(version, region, bucket, prefix, root, cache, **kwargs):
+        seen.update(bucket=bucket, prefix=prefix, cache=cache, seeds=kwargs["seeds"])
+        raise SourcesError("blob x does not hash to its digest")
+
+    monkeypatch.setattr(bf, "backfill", fake)
+    with pytest.raises(IDPStackError, match="Backfill failed: blob x"):
+        _operation().backfill_compliance(
+            VERSION, REGION, source_dir=str(checkout), seed_layouts=[str(tmp_path)]
+        )
+    assert (seen["bucket"], seen["prefix"]) == (BUCKET, PREFIX)
+    assert seen["cache"] == checkout.resolve() / ".aws-sam" / "backfill"
+    assert seen["seeds"] == [tmp_path / "blobs" / "sha256"]
+
+    def no_tag(*args, **kwargs):
+        raise SourcesError("repo has no tag v0.7.0; fetch the release tags first")
+
+    monkeypatch.setattr(bf, "backfill", no_tag)
+    with pytest.raises(IDPConfigurationError, match="has no tag"):
+        _operation().backfill_compliance(VERSION, REGION, source_dir=str(checkout))
+
+
+def test_the_notice_hook_is_called_when_the_checkout_has_it(monkeypatch):
+    import sys
+    import types
+
+    from idp_sdk.exceptions import IDPStackError
+    from idp_sdk.operations.publish import _backfill_notice
+
+    module = types.ModuleType("idp_sdk._core.third_party")
+    calls = []
+
+    def hook(report, **kwargs):
+        calls.append(kwargs)
+        return "2 notices planned"
+
+    module.backfill_notice = hook  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "idp_sdk._core.third_party", module)
+    assert (
+        _backfill_notice("report", True, None, "b", None, "/repo")
+        == "2 notices planned"
+    )
+    assert calls[0]["dry_run"] is True and calls[0]["repo_root"] == "/repo"
+
+    def broken(report, **kwargs):
+        raise RuntimeError("no generator data")
+
+    module.backfill_notice = broken  # type: ignore[attr-defined]
+    with pytest.raises(IDPStackError, match="third-party notice failed"):
+        _backfill_notice("report", True, None, "b", None, "/repo")
+    monkeypatch.setitem(sys.modules, "idp_sdk._core.third_party", None)
+    assert "not generated" in _backfill_notice("report", True, None, "b", None, "/repo")

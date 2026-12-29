@@ -781,7 +781,7 @@ On success, `publish` prints:
 
 ### `backfill-compliance`
 
-Add the source bundle (and, where this checkout has the generator, the third-party notice) to a release that was published without them. It describes exactly what the release holds: the template, the image list it names and every blob are read anonymously from the release bucket and checked by digest, and the web UI lockfiles come from the release's `v<version>` tag. See [The source bundle](./deployment.md#the-source-bundle).
+Add the third-party sources (and, where this checkout has the generator, the third-party notice) to a release that was published without them. It describes exactly what the release holds: the template, the image list it names and every blob are read anonymously from the release bucket and checked by digest, and the images are checked against this checkout's `third-party-sources.json`, with the base images of the release's `v<version>` tag, as a publish checks them, except for the notice files the release's images predate. See [Third-party sources](./deployment.md#third-party-sources).
 
 ```bash
 # Plan only (the default): reads the public release, writes nothing
@@ -797,7 +797,7 @@ idp-cli backfill-compliance --version 0.7.0 --region us-west-2 --upload
 - `--dry-run` / `--upload`: Plan only (default), or upload
 - `--seed-layout <dir>` (repeatable): A local OCI layout whose blobs are used when they hash to the release's digests, to avoid downloading them again
 
-The upload writes only keys that do not exist yet, under `source/` of the release and of each open-source extension in its catalog, with the `public-read` ACL. It stops before writing anything when a key already holds other bytes or a component's source cannot be found, and it never writes the images, templates or catalog. The caller needs `s3:GetObject`, `s3:PutObject` and `s3:PutObjectAcl` on the release bucket.
+The upload writes only keys that do not exist yet, under `sources/` of the release and of each open-source extension in its catalog, with the `public-read` ACL. It stops before writing anything when a key already holds other bytes, an image holds a component the spec does not list, or a source cannot be fetched, and it never writes the images, templates or catalog. The caller needs `s3:GetObject`, `s3:PutObject` and `s3:PutObjectAcl` on the release bucket.
 
 ### `delete`
 

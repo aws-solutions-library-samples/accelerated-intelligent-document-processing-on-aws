@@ -9171,13 +9171,14 @@ def backfill_compliance(
     release_version, region, source_dir, bucket, prefix, dry_run, seed_layout
 ):
     """
-    Add the source bundle and third-party notice to a published release
+    Add the third-party sources and notice to a published release
 
     Reads the release anonymously (its template, image list and every blob, each
-    checked by digest), builds the source bundle with the code a publish uses, and
-    uploads only keys that do not exist yet under <prefix>/<version>/source/ and each
-    open-source extension's source/ prefix. It refuses to replace an existing key and
-    never touches the images, templates or catalog. Plans only unless --upload.
+    checked by digest), checks its images against third-party-sources.json as a
+    publish does, and uploads only keys that do not exist yet under
+    <prefix>/<version>/sources/ and each open-source extension's sources/ prefix. It
+    refuses to replace an existing key and never touches the images, templates or
+    catalog. Plans only unless --upload.
 
     Example:
 

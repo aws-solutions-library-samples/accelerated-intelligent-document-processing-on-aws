@@ -227,7 +227,7 @@ def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> 
     """The third-party notice for a backfilled release, from the notice generator.
 
     ``idp_sdk._core.third_party.backfill_notice`` writes the release's notice and
-    inventory beside each bundle (only new keys, ``public-read``) and returns a
+    inventory beside each target's ``sources/`` (only new keys, ``public-read``) and returns a
     sentence saying what it did, or would do in a dry run.
     """
     try:
@@ -1011,18 +1011,19 @@ class PublishOperation:
         seed_layouts: Optional[List[str]] = None,
         log=None,
     ) -> BackfillResult:
-        """Add the source bundle (and the third-party notice) to a published release.
+        """Add the third-party sources (and the third-party notice) to a published release.
 
         Reads the release anonymously, from its template's image list down to every
-        blob, checked by digest; reads its UI lockfiles from the ``v<version>`` tag in
-        ``source_dir``; builds the bundle with the code a publish uses; and, unless
-        ``dry_run``, uploads only keys that do not exist yet under
-        ``<prefix>/<version>/source/`` and each open-source extension's
-        ``<artifactPrefix>/<version>/source/``, with the release's ``public-read``
-        ACL, then the third-party notice and inventory beside each bundle
+        blob, checked by digest; checks its images against ``source_dir``'s
+        ``third-party-sources.json`` with the base images of the ``v<version>`` tag,
+        as a publish does but without the notice files the release predates; and,
+        unless ``dry_run``, uploads only keys that do not exist yet under
+        ``<prefix>/<version>/sources/`` and each open-source extension's
+        ``<artifactPrefix>/<version>/sources/``, with the release's ``public-read``
+        ACL, then the third-party notice and inventory beside them
         (``idp_sdk._core.third_party``, when this checkout has it). It refuses to
-        replace a key with other bytes and writes nothing outside ``source/`` and the
-        notice's own two keys. See ``idp_sdk/_core/source_bundle/backfill.py``.
+        replace a key with other bytes and writes nothing outside ``sources/`` and
+        the notice's own two keys. See ``idp_sdk/_core/sources/backfill.py``.
 
         Args:
             version: The published release, for example ``"0.7.0"``.
@@ -1039,14 +1040,15 @@ class PublishOperation:
 
         Raises:
             IDPConfigurationError: The bucket cannot be determined, or the tag is missing.
-            IDPStackError: A source cannot be found, a key conflicts, or an upload fails.
+            IDPStackError: An image holds a component the spec does not list, a source
+                cannot be fetched, a key conflicts, or an upload fails.
         """
         from pathlib import Path
 
         import boto3
 
-        from idp_sdk._core.source_bundle import SourceBundleError
-        from idp_sdk._core.source_bundle import backfill as bf
+        from idp_sdk._core.images.sources_spec import SourcesError
+        from idp_sdk._core.sources import backfill as bf
 
         root = Path(source_dir).resolve()
         if not bucket or not prefix:
@@ -1066,7 +1068,7 @@ class PublishOperation:
                 seeds=[Path(p) / "blobs" / "sha256" for p in seed_layouts or []],
                 log=log or (lambda _m: None),
             )  # fmt: skip
-        except SourceBundleError as error:
+        except SourcesError as error:
             message = str(error)
             if "has no tag" in message or "lists no" in message:
                 raise IDPConfigurationError(message) from None
@@ -1077,11 +1079,12 @@ class PublishOperation:
             notice=notice, summary=report.summary(),
             targets=[
                 BackfillTarget(
-                    label=t.label, prefix=f"{t.prefix_and_version}/source/",
+                    label=t.label, prefix=f"{t.prefix_and_version}/sources/",
+                    packages=[f"{p.name} {p.version}" for p in t.packages],
                     new_keys=t.plan_new, present_keys=t.plan_present,
                     conflicting_keys=t.plan_conflicts,
-                    bytes_total=t.bundle.bytes_total if t.bundle else 0,
-                    uploaded=t.upload.files_uploaded + int(t.upload.index_uploaded) if t.upload else 0,
+                    bytes_total=t.bytes_total,
+                    uploaded=t.upload.files_uploaded + int(t.upload.manifest_written) if t.upload else 0,
                 )
                 for t in report.targets
             ],

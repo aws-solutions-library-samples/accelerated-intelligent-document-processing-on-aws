@@ -1,9 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Add the source bundle to a release that was published without one.
+"""Add the third-party sources to a release that was published without them.
 
-The bundle describes exactly what customers downloaded, so nothing is rebuilt:
+The sources describe exactly what customers downloaded, so nothing is rebuilt:
 
 1. The release's main template, ``<prefix>/idp-main_<version>.yaml``, is read
    anonymously, as a customer reads it, and the content-addressed image list it
@@ -13,18 +13,22 @@ The bundle describes exactly what customers downloaded, so nothing is rebuilt:
    its digest into a cache, and its SHA-256 is checked against the digest. A blob
    already on disk (the cache, or a local layout given as a seed) is used when its
    bytes hash to the digest: the same bytes, not a rebuild.
-3. The web UI lockfiles are read from the release's git tag (``v<version>``), the
-   inputs the published UI bundle was built from.
-4. The bundle is built by the same code as a publish (``build_bundle``).
-5. Each open-source extension in the release's catalog
+3. The images are checked against this checkout's ``third-party-sources.json``,
+   with the base images named by the release tag's ``images/base-images.lock.json``,
+   as a publish checks them, except for the notice files, which the release's images
+   predate: a component the spec does not list at the version found stops the
+   backfill, naming the image.
+4. Each open-source extension in the release's catalog
    (``<prefix>/<version>/config_library/catalog.json``) gets the same, from its own
-   image records and UI lockfile, under ``<artifactPrefix>/<latestVersion>/source/``.
+   image records, under ``<artifactPrefix>/<latestVersion>/sources/``.
 
-The upload writes only keys that do not exist yet, under ``.../source/`` of the
+The upload writes only keys that do not exist yet, under ``.../sources/`` of the
 release and of each extension, with the release's ``public-read`` ACL. It refuses
-to replace a key that holds other bytes, and it never writes outside ``source/``:
+to replace a key that holds other bytes, and it never writes outside ``sources/``:
 not the images, the templates or the catalog. ``dry_run`` does everything but the
-upload and reports the plan.
+upload and reports the plan. Each target also carries the UI lockfiles of the
+release tag, for the third-party notice the backfill writes beside it
+(``idp_sdk._core.third_party``, where this checkout has it).
 """
 
 from __future__ import annotations
@@ -45,36 +49,41 @@ from botocore import UNSIGNED
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from .bundle import (
-    BUNDLE_SUBPREFIX,
-    INDEX_NAME,
-    Bundle,
-    BundleUploadResult,
-    build_bundle,
-    bundle_prefix,
-    upload_bundle,
+from ..images.sources_spec import (
+    MANIFEST_NAME,
+    SOURCES_DIR,
+    Package,
+    SourcesError,
+    load_spec,
 )
-from .errors import SourceBundleError
+from . import collect, detect
 
 MANIFEST_KEY = re.compile(
     r"(?P<key>[\w./-]+/images/manifests/sha256-(?P<hex>[0-9a-f]{64})\.json)"
 )
 OSS_EXTENSIONS = "config_library/extensions-oss.yaml"
+LOCK_FILE = "images/base-images.lock.json"
 
 
 @dataclass
 class Target:
-    """One bundle to backfill: the release, or one of its extensions."""
+    """One ``sources/`` to backfill: the release's, or one of its extensions'."""
 
     label: str
     prefix_and_version: str
     layout: Path
-    lockfiles: List[Tuple[str, Path]]
-    bundle: Optional[Bundle] = None
+    #: The release tag's UI lockfiles, for the third-party notice.
+    lockfiles: List[Tuple[str, Path]] = field(default_factory=list)
+    packages: List[Package] = field(default_factory=list)
+    problems: List[str] = field(default_factory=list)
     plan_new: List[str] = field(default_factory=list)
     plan_present: List[str] = field(default_factory=list)
     plan_conflicts: List[str] = field(default_factory=list)
-    upload: Optional[BundleUploadResult] = None
+    upload: Optional[collect.PublishedSources] = None
+
+    @property
+    def bytes_total(self) -> int:
+        return sum(p.size for p in self.packages)
 
 
 @dataclass
@@ -88,7 +97,7 @@ class BackfillReport:
     def failures(self) -> List[str]:
         out = []
         for t in self.targets:
-            out += [f"{t.label}: {f}" for f in (t.bundle.failures if t.bundle else [])]
+            out += [f"{t.label}: {p}" for p in t.problems]
             out += [
                 f"{t.label}: {k} already exists with other bytes"
                 for k in t.plan_conflicts
@@ -100,11 +109,12 @@ class BackfillReport:
             f"{'Plan' if self.dry_run else 'Backfill'} for {self.version} in {self.bucket}:"
         ]
         for t in self.targets:
-            size = t.bundle.bytes_total / 1e6 if t.bundle else 0
+            names = ", ".join(f"{p.name} {p.version}" for p in t.packages) or "none"
             lines.append(
-                f"  {t.label}: {bundle_prefix(t.prefix_and_version)}/ - "
+                f"  {t.label}: {t.prefix_and_version}/{SOURCES_DIR}/ - "
                 f"{len(t.plan_new)} new keys, {len(t.plan_present)} already present, "
-                f"{len(t.plan_conflicts)} conflicting ({size:.1f} MB in the bundle)"
+                f"{len(t.plan_conflicts)} conflicting ({t.bytes_total / 1e6:.1f} MB; "
+                f"{names})"
             )
         for failure in self.failures:
             lines.append(f"  UNRESOLVED {failure}")
@@ -124,7 +134,7 @@ def _get(s3: Any, bucket: str, key: str) -> bytes:
         return s3.get_object(Bucket=bucket, Key=key)["Body"].read()
     except ClientError as error:
         code = error.response.get("Error", {}).get("Code", "")
-        raise SourceBundleError(
+        raise SourcesError(
             f"s3://{bucket}/{key} cannot be read anonymously ({code})"
         ) from None
 
@@ -158,12 +168,12 @@ class BlobStore:
 
     def ensure(self, s3: Any, bucket: str, key: str, hexd: str) -> Path:
         target = self.path(hexd)
-        if target.is_file() and _sha256(target) == hexd:
+        if target.is_file() and collect.sha256_file(target) == hexd:
             self.reused += 1
             return target
         for seed in self.seeds:
             candidate = seed / hexd
-            if candidate.is_file() and _sha256(candidate) == hexd:
+            if candidate.is_file() and collect.sha256_file(candidate) == hexd:
                 shutil.copyfile(candidate, target)
                 self.reused += 1
                 return target
@@ -175,23 +185,15 @@ class BlobStore:
             except ClientError as error:
                 out.close()
                 os.unlink(out.name)
-                raise SourceBundleError(
+                raise SourcesError(
                     f"blob {key} cannot be read anonymously: {error}"
                 ) from None
-        if _sha256(Path(out.name)) != hexd:
+        if collect.sha256_file(Path(out.name)) != hexd:
             os.unlink(out.name)
-            raise SourceBundleError(f"blob {key} does not hash to its digest")
+            raise SourcesError(f"blob {key} does not hash to its digest")
         os.replace(out.name, target)
         self.downloaded += 1
         return target
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def published_layout(
@@ -204,15 +206,11 @@ def published_layout(
     keys = {m.group("key"): m.group("hex") for m in MANIFEST_KEY.finditer(template)
             if m.group("key").startswith(f"{prefix}/{version}/images/")}  # fmt: skip
     if len(keys) != 1:
-        raise SourceBundleError(
-            f"{template_key} names {len(keys)} image lists, not one"
-        )
+        raise SourcesError(f"{template_key} names {len(keys)} image lists, not one")
     ((manifest_key, manifest_hex),) = keys.items()
     manifest = _get(anon, bucket, manifest_key)
     if hashlib.sha256(manifest).hexdigest() != manifest_hex:
-        raise SourceBundleError(
-            f"{manifest_key} does not hash to the SHA-256 in its name"
-        )
+        raise SourcesError(f"{manifest_key} does not hash to the SHA-256 in its name")
     records = json.loads(manifest)["images"]
     layout = work / manifest_hex
     blobs = layout / "blobs" / "sha256"
@@ -231,7 +229,8 @@ def published_layout(
             )
     (layout / "images.json").write_bytes(manifest)
     log(
-        f"  {len(records)} images: {store.downloaded} blobs downloaded, {store.reused} verified from disk"
+        f"  {len(records)} images: {store.downloaded} blobs downloaded, "
+        f"{store.reused} verified from disk"
     )
     return layout, records
 
@@ -277,35 +276,11 @@ def tagged_file(source_dir: Path, tag: str, path: str, work: Path) -> Optional[P
     return target
 
 
-def tagged_lockfile(
-    source_dir: Path, tag: str, path: str, work: Path
-) -> Optional[Path]:
-    """A lockfile at ``tag``, with every tarball it names by ``file:`` beside it."""
-    lockfile = tagged_file(source_dir, tag, path, work)
-    if lockfile is None:
-        return None
-    base = path.rsplit("/", 1)[0]
-    packages = json.loads(lockfile.read_text()).get("packages", {})
-    for entry in packages.values():
-        resolved = str(entry.get("resolved") or "")
-        if resolved.startswith("file:") and resolved.endswith(".tgz"):
-            relative = resolved[len("file:") :]
-            if relative.startswith("/") or ".." in relative.split("/"):
-                raise SourceBundleError(
-                    f"{tag}:{path} names {resolved} outside its directory"
-                )
-            if tagged_file(source_dir, tag, f"{base}/{relative}", work) is None:
-                raise SourceBundleError(
-                    f"{tag} has no {base}/{relative}, which {path} names"
-                )
-    return lockfile
-
-
 def oss_extensions(source_dir: Path, tag: str) -> Dict[str, str]:
     """``{featureId: directory}`` of the bundled extensions at ``tag``."""
     listing = _git_show(source_dir, tag, OSS_EXTENSIONS)
     if listing is None:
-        raise SourceBundleError(f"{tag} has no {OSS_EXTENSIONS}")
+        raise SourcesError(f"{tag} has no {OSS_EXTENSIONS}")
     out = {}
     for entry in (yaml.safe_load(listing) or {}).get("features") or []:
         directory = entry.get("path") if isinstance(entry, dict) else None
@@ -317,6 +292,22 @@ def oss_extensions(source_dir: Path, tag: str) -> Dict[str, str]:
             if feature_id:
                 out[feature_id] = directory
     return out
+
+
+def _tagged_bases(source_dir: Path, tag: str) -> Dict[str, str]:
+    """``{digest: lock entry name}`` of the base images the release was built from."""
+    data = _git_show(source_dir, tag, LOCK_FILE)
+    if data is None:
+        raise SourcesError(f"{tag} has no {LOCK_FILE}")
+    images = json.loads(data).get("images") or {}
+    return {
+        entry["digest"]: name for name, entry in images.items() if "digest" in entry
+    }
+
+
+def _version_of(target: Target) -> str:
+    """The version a target's manifest records: the release's, or the extension's."""
+    return target.prefix_and_version.rsplit("/", 1)[-1]
 
 
 def backfill(
@@ -331,26 +322,31 @@ def backfill(
     s3: Any = None,
     anon: Any = None,
     seeds: Optional[List[Path]] = None,
-    fetcher: Any = None,
+    fetch: Optional[collect.Fetch] = None,
     log: Callable[[str], None] = lambda _m: None,
 ) -> BackfillReport:
-    """Plan, and unless ``dry_run`` upload, the source bundles of a published release."""
+    """Plan, and unless ``dry_run`` upload, the third-party sources of a release."""
     prefix = prefix.strip("/")
     tag = f"v{version}"
     if _git_show(source_dir, tag, "VERSION") is None:
-        raise SourceBundleError(
+        raise SourcesError(
             f"{source_dir} has no tag {tag}; fetch the release tags first"
         )
+    spec = load_spec(source_dir)
+    bases = _tagged_bases(source_dir, tag)
     anon = anon or anonymous_s3(region)
     work = Path(cache_dir) / "backfill" / version
     store = BlobStore(Path(cache_dir) / "backfill" / "blobs", seeds or [])
     layout, records = published_layout(anon, bucket, prefix, version, store, work, log)
-    lockfiles = []
-    main_ui = tagged_lockfile(source_dir, tag, "src/ui/package-lock.json", work)
-    if main_ui is None:
-        raise SourceBundleError(f"{tag} has no src/ui/package-lock.json")
-    lockfiles.append(("web UI", main_ui))
-    targets = [Target("release", f"{prefix}/{version}", layout, lockfiles)]
+    main_ui = tagged_file(source_dir, tag, "src/ui/package-lock.json", work)
+    targets = [
+        Target(
+            "release",
+            f"{prefix}/{version}",
+            layout,
+            [("web UI", main_ui)] if main_ui else [],
+        )
+    ]
     catalog = json.loads(
         _get(anon, bucket, f"{prefix}/{version}/config_library/catalog.json")
     )
@@ -358,18 +354,17 @@ def backfill(
     for entry in catalog.get("features", []):
         if entry.get("source") != "oss":
             continue  # a Marketplace extension is published from its own artifacts
-        feature_id, base = (
-            entry["featureId"],
-            entry.get("artifactPrefix", "").strip("/"),
-        )
+        feature_id = entry["featureId"]
+        base = entry.get("artifactPrefix", "").strip("/")
         directory = directories.get(feature_id)
         ext_version = entry.get("latestVersion")
         if not directory or not base or not ext_version:
-            raise SourceBundleError(
-                f"the catalog's {feature_id} has no directory, artifact prefix or version at {tag}"
+            raise SourcesError(
+                f"the catalog's {feature_id} has no directory, artifact prefix or "
+                f"version at {tag}"
             )
         scope = directory.rsplit("/", 1)[-1]
-        ui = tagged_lockfile(
+        ui = tagged_file(
             source_dir, tag, f"{directory}/feature-ui/package-lock.json", work
         )
         targets.append(Target(
@@ -378,60 +373,75 @@ def backfill(
             [(f"{feature_id} extension UI", ui)] if ui else [],
         ))  # fmt: skip
     planner = s3 or anon
+    scans = Path(cache_dir) / "sources" / "scans"
     for target in targets:
-        has_images = json.loads((target.layout / "images.json").read_text())["images"]
-        target.bundle = build_bundle(
-            target.layout if has_images else None, Path(cache_dir) / "source-bundle",
-            ui_lockfiles=target.lockfiles, fetcher=fetcher, log=log,
-        )  # fmt: skip
-        root = bundle_prefix(target.prefix_and_version)
-        planned = {f"{root}/{a.key}": a for a in target.bundle.unique().values()}
-        index_sha = hashlib.sha256(target.bundle.index).hexdigest()
-        for key, archive in sorted(planned.items()):
+        try:
+            images = detect.layout_images(target.layout, spec, bases, scans)
+        except detect.ScanError as error:
+            raise SourcesError(str(error)) from None
+        target.problems = detect.check_images(spec, images, notices=False)
+        target.packages = detect.held_packages(spec, images)
+        if not target.packages:
+            continue
+        root = f"{target.prefix_and_version}/{SOURCES_DIR}"
+        for package in target.packages:
+            key = f"{root}/{package.file_name}"
             exists, sha, size = _exists(planner, bucket, key)
             if not exists:
                 target.plan_new.append(key)
-            elif sha == archive.sha256 or (
-                sha is None and size == archive.size and s3 is None
+            elif sha == package.sha256 or (
+                sha is None and size == package.size and s3 is None
             ):
                 target.plan_present.append(key)
             else:
                 target.plan_conflicts.append(key)
-        index_key = f"{root}/{INDEX_NAME}"
-        exists, sha, _size = _exists(planner, bucket, index_key)
+        manifest_key = f"{root}/{MANIFEST_NAME}"
+        body = collect.manifest_body(
+            collect.manifest(spec, _version_of(target), target.packages)
+        )
+        exists, sha, _size = _exists(planner, bucket, manifest_key)
         (
             target.plan_new
             if not exists
             else target.plan_present
-            if sha == index_sha
+            if sha == hashlib.sha256(body).hexdigest()
             else target.plan_conflicts
-        ).append(index_key)
+        ).append(manifest_key)
     report = BackfillReport(version, bucket, targets, dry_run)
     if dry_run:
         return report
     if report.failures:
-        raise SourceBundleError(
+        raise SourcesError(
             "nothing was uploaded:\n  - " + "\n  - ".join(report.failures)
         )
     if s3 is None:
-        raise SourceBundleError("an upload needs a signed S3 client")
+        raise SourcesError("an upload needs a signed S3 client")
+    downloads = Path(cache_dir) / "sources" / "downloads"
+    # Every source is fetched and checked before the first upload.
     for target in targets:
-        assert target.bundle is not None
-        target.upload = upload_bundle(
+        for package in target.packages:
+            collect.materialize(package, downloads, fetch)
+    for target in targets:
+        if not target.packages:
+            continue
+        target.upload = collect.publish_sources(
             s3,
             bucket,
             target.prefix_and_version,
-            target.bundle,
-            only_new=True,
-            acl="public-read",
+            spec,
+            target.packages,
+            downloads,
+            _version_of(target),
+            fetch=fetch,
             log=log,
+            upload_extra={"ACL": "public-read"},
         )
-        index_key = f"{bundle_prefix(target.prefix_and_version)}/{INDEX_NAME}"
-        if not _exists(anon, bucket, index_key)[0]:
-            raise SourceBundleError(
-                f"{index_key} was uploaded but is not anonymously readable"
+        if not _exists(anon, bucket, target.upload.manifest_key)[0]:
+            raise SourcesError(
+                f"{target.upload.manifest_key} was uploaded but is not anonymously "
+                "readable"
             )
     return report
 
 
-__all__ = ["BUNDLE_SUBPREFIX", "BackfillReport", "BlobStore", "Target", "backfill"]
+__all__ = ["BackfillReport", "BlobStore", "Target", "backfill"]
