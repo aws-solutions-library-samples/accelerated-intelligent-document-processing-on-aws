@@ -52,7 +52,12 @@ What is built is declared in ``image.json``, in the directory that
 ``huggingFaceModels``
     Model revisions the Dockerfile downloads. Each must be a commit of that model on
     the Hugging Face Hub (a branch name resolves to its current commit, which
-    differs from the name), checked against the Hub's API before the build.
+    differs from the name), checked against the Hub's API before the build. An
+    entry the Dockerfile reads from another model's file rather than being given
+    (a base model revision a fine-tuned model records) adds ``"recordedBy":
+    {"model": "<other pinned model>", "file": "provenance.json", "key": "<key>"}``,
+    and the build refuses a pin that differs from what that file records at the
+    other model's pinned revision.
 ``qemuSafe``
     ``true`` when the Dockerfile's ``RUN`` steps are known to complete under QEMU
     user-mode emulation. The default is ``false``: an image not declared safe is
@@ -154,6 +159,9 @@ class Descriptor:
     base_ref: ImageRef | None
     build_args: tuple[tuple[str, str], ...]
     hub_models: tuple[tuple[str, str], ...] = field(default=())
+    #: ``(model, source model, file, key)``: the revision pinned for ``model`` is
+    #: the value ``key`` has in the JSON ``file`` of ``source model`` at its pin.
+    hub_records: tuple[tuple[str, str, str, str], ...] = field(default=())
     timeout_minutes: int = DEFAULT_TIMEOUT_MINUTES
     qemu_safe: bool = False
     #: ``(to, kind, value, extra)``: kind is ``context`` (a file of the build
@@ -470,11 +478,15 @@ def read_descriptor(
         build_args.append((str(name), str(value)))
 
     models: list[tuple[str, str]] = []
+    records: list[tuple[str, str, str, str]] = []
     for entry in document.get("huggingFaceModels") or []:
         _require(
-            isinstance(entry, dict) and set(entry) == {"model", "revision"},
+            isinstance(entry, dict)
+            and set(entry)
+            in ({"model", "revision"}, {"model", "revision", "recordedBy"}),
             where,
-            "each huggingFaceModels entry is {'model', 'revision'}",
+            "each huggingFaceModels entry is {'model', 'revision'}, with an "
+            "optional 'recordedBy'",
         )
         model, revision = entry["model"], entry["revision"]
         _require(
@@ -488,6 +500,25 @@ def read_descriptor(
             f"the revision of {model} must be a full 40-character commit SHA",
         )
         models.append((model, revision))
+        if "recordedBy" in entry:
+            record = entry["recordedBy"]
+            _require(
+                isinstance(record, dict)
+                and set(record) == {"model", "file", "key"}
+                and all(isinstance(v, str) and v for v in record.values()),
+                where,
+                f"recordedBy of {model} is {{'model', 'file', 'key'}}",
+            )
+            _relative(where, record["file"], f"recordedBy file of {model}")
+            records.append((model, record["model"], record["file"], record["key"]))
+    pinned = {model for model, _ in models}
+    for model, source_model, _file, _key in records:
+        _require(
+            source_model in pinned and source_model != model,
+            where,
+            f"recordedBy of {model} names {source_model!r}, which is not another "
+            "model huggingFaceModels pins",
+        )
 
     timeout = document.get("timeoutMinutes", DEFAULT_TIMEOUT_MINUTES)
     _require(
@@ -534,6 +565,7 @@ def read_descriptor(
         base_ref=base_ref,
         build_args=tuple(build_args),
         hub_models=tuple(models),
+        hub_records=tuple(records),
         timeout_minutes=timeout,
         qemu_safe=qemu_safe,
         add_files=add_files,
@@ -1194,6 +1226,24 @@ def verify_hub_revisions(
             raise BuildError(
                 f"Hub revision {revision} of {model} resolves to {sha!r}: it is not a "
                 "commit, so a later build could serve other weights"
+            )
+    pins = dict(descriptor.hub_models)
+    for model, source_model, file, key in descriptor.hub_records:
+        url = f"{endpoint}/{source_model}/resolve/{pins[source_model]}/{file}"
+        try:
+            answer = fetch(url)
+        except Exception as error:  # noqa: BLE001 - reported with the model named
+            raise BuildError(
+                f"could not read {file} of {source_model} at {pins[source_model]} "
+                f"to check the revision of {model}: {error}"
+            ) from None
+        recorded = answer.get(key) if isinstance(answer, dict) else None
+        if recorded != pins[model]:
+            raise BuildError(
+                f"{source_model} at {pins[source_model]} records {key} "
+                f"{recorded!r} in {file}, and the descriptor pins {model} at "
+                f"{pins[model]}: the build downloads the recorded revision, so the "
+                "pin would name other weights"
             )
 
 

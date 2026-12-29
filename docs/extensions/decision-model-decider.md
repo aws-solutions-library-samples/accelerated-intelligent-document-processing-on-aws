@@ -90,14 +90,15 @@ from the base model as the upstream build script downloads it, at the same pinne
 revision as the text decoder, `b1485b2fa6dfa1287294f269f5fb618e03d52d7c`: the
 script reads that revision from the `provenance.json` of the pinned model commit,
 and `image/image.json` pins it too, so the publish checks with the Hub that it is a
-commit.
+commit and refuses a pin that differs from what that `provenance.json` records.
 
 The files under `/opt/model` are built from the upstream weights rather than
 copied, so the image also carries `/licenses/MODIFICATIONS.md`. It names each file
 under `/opt/model` (`decider.gguf`, `vision.gguf` and the three files in
 `assets/`), the upstream repository and revision each was derived from, its
 licence, and what the build did to it: the adapter merged into the base model's
-text decoder, the conversions to GGUF, the quantization to Q8_0, and the llama.cpp
+text decoder, the conversions to GGUF, the quantization of the decoder (Q8_0 at
+the pinned source commit), and the llama.cpp
 commit and PyTorch and Transformers versions that did them. The publish writes it
 from the template `image/MODIFICATIONS.md.in`, filling in the pins it builds with,
 and dates it by the latest commit date of the pinned Hub revisions, so every build
@@ -153,8 +154,10 @@ each one before it builds:
   them contains the commit, then builds from `git archive` of that commit.
   GitHub serves a fork's commits through the parent repository's URL too, which
   is why containing it is required, not merely fetching it.
-- It asks the Hub what the model revision resolves to and fails unless the answer
-  is the revision itself. A branch name such as `main` resolves to a different
+- It asks the Hub what each model revision (the model's and its base model's)
+  resolves to and fails unless the answer is the revision itself, and fails unless
+  the base model revision is the one the model's `provenance.json` records at its
+  pinned commit. A branch name such as `main` resolves to a different
   string, its current commit, so a branch cannot be passed off as a pin.
 
 The publish caches the build by a hash of these inputs, so a second Region's

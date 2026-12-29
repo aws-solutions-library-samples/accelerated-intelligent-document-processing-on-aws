@@ -632,6 +632,57 @@ def test_the_hub_endpoint_follows_hf_endpoint_and_must_be_https(checkout):
         )
 
 
+def _recorded_descriptor(checkout, **record):
+    record = {"model": "o/m", "file": "provenance.json", "key": "base_rev", **record}
+    _descriptor(
+        checkout / "features/f/runtime",
+        huggingFaceModels=[
+            {"model": "o/m", "revision": SHA},
+            {"model": "o/base", "revision": "2" * 40, "recordedBy": record},
+        ],
+    )
+    return dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
+def _hub_with_record(recorded):
+    def fetch(url):
+        if url.endswith("/provenance.json"):
+            return {"base_rev": recorded}
+        return {"sha": url.rsplit("/", 1)[1]}
+
+    return fetch
+
+
+def test_a_pin_another_model_records_must_match_that_record(checkout):
+    descriptor = _recorded_descriptor(checkout)
+    urls = []
+    fetch = _hub_with_record("2" * 40)
+
+    dockerfile_build.verify_hub_revisions(
+        descriptor, {}, lambda url: urls.append(url) or fetch(url)
+    )
+    assert f"https://huggingface.co/o/m/resolve/{SHA}/provenance.json" in urls
+
+    with pytest.raises(BuildError, match="the pin would name other weights"):
+        dockerfile_build.verify_hub_revisions(
+            descriptor, {}, _hub_with_record("3" * 40)
+        )
+
+
+@pytest.mark.parametrize(
+    ("record", "message"),
+    [
+        ({"model": "o/other"}, "not another model huggingFaceModels pins"),
+        ({"model": "o/base"}, "not another model huggingFaceModels pins"),
+        ({"file": "../x.json"}, "stay inside"),
+        ({"key": ""}, "recordedBy of o/base is"),
+    ],
+)
+def test_a_bad_recorded_by_is_refused(checkout, record, message):
+    with pytest.raises(BuildError, match=message):
+        _recorded_descriptor(checkout, **record)
+
+
 @pytest.fixture
 def upstream(tmp_path):
     """A repository with one commit on a branch and one reachable from nothing."""

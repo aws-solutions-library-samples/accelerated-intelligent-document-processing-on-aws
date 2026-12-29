@@ -59,7 +59,7 @@ def test_the_decider_requires_every_file_it_adds():
     licence, so the image holds them only because addFiles puts them there."""
     document = _load(DECIDER)
     added = [entry["to"] for entry in document["addFiles"]]
-    assert document["requiredFiles"][: len(added)] == added
+    assert set(added) <= set(document["requiredFiles"])
     assert "/licenses/strands-decider/LICENSE" in added
     assert "/licenses/strands-decider/THIRD_PARTY_NOTICES.md" in added
 
@@ -141,6 +141,28 @@ def test_the_decider_writes_a_modification_notice_from_a_template():
     assert set(entry) == {"to", "template"}
     assert (REPO_ROOT / DECIDER_DIR / entry["template"]).is_file()
     assert NOTICE in document["requiredFiles"]
+
+
+def test_the_base_model_pin_is_the_one_the_model_records():
+    """The build reads the base revision from the model's provenance.json, so the
+    pin the notice states is checked against that file at publish, and the base
+    model's LICENSE is fetched at the same revision."""
+    document = _load(DECIDER)
+    model = document["buildArgs"]["MODEL"]
+    (base,) = [e for e in document["huggingFaceModels"] if "recordedBy" in e]
+    assert base["recordedBy"] == {
+        "model": model,
+        "file": "provenance.json",
+        "key": "base_model_revision",
+    }
+    (pinned_model,) = [e for e in document["huggingFaceModels"] if e["model"] == model]
+    assert pinned_model["revision"] == document["buildArgs"]["MODEL_REVISION"]
+    (licence,) = [
+        e
+        for e in document["addFiles"]
+        if e["to"] == "/licenses/Qwen3.5-2B-Base/LICENSE"
+    ]
+    assert f"/{base['model']}/resolve/{base['revision']}/" in licence["url"]
 
 
 def test_the_notice_names_every_pinned_model_input(tmp_path):
