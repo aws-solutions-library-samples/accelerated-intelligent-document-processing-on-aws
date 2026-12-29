@@ -6,6 +6,8 @@ the rows and columns a dataset never ran."""
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from harness_import import harness_module
 
@@ -64,3 +66,32 @@ def test_a_grid_table_leaves_out_what_a_dataset_never_ran():
     a, b = text.split("**B: weighted accuracy**")
     assert "| | Haiku | Opus |" in a and "| Tool |" in a
     assert "| | Haiku |" in b and "Opus" not in b and "| Tool |" not in b
+
+
+def test_the_average_list_scores_in_the_notes_match_the_measured_results():
+    """The notes average the list score by invoice, for both builds. No renderer
+    computes that table, so recompute it here from the committed results."""
+    rerun = rg.RESULTS / "reruns" / "0.7.1-develop-495c1df"
+    entry = next(a for a in rg.load_registry()["ablations"] if a["id"] == "EX-14")
+    rows = [
+        [cell.strip() for cell in line.strip().strip("|").split("|")]
+        for line in entry["notes"]
+        .split("equal weight:")[1]
+        .split("\n\n")[1]
+        .split("\n")
+    ]
+    models, checked = rows[0][1:], 0
+    for name, *scores in rows[2:]:
+        setup = name.removesuffix(", 0.7.1")
+        folder = rg.RESULTS if setup == name else rerun
+        per_doc = json.loads((folder / "EX-14.json").read_text())["per_doc"]
+        for model, score in zip(models, scores, strict=True):
+            docs = per_doc.get(f"realkie_all|{setup} · {model}")
+            if docs is None:
+                assert score == "—", (name, model)
+                continue
+            listed = [d["list_score"] for d in docs.values() if d.get("list_rows")]
+            assert len(listed) == 71
+            assert score == f"{sum(listed) / len(listed):.2f}", (name, model)
+            checked += 1
+    assert checked == 16
