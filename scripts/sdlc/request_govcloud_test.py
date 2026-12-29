@@ -143,8 +143,12 @@ def decide(env: Mapping[str, str], version: str) -> tuple[bool, str, str]:
         return True, STATUS_REQUESTED, f"requested via {REQUEST_LABEL} label"
     if FINAL_VERSION_RE.fullmatch(version):
         if is_release_pipeline(env):
-            return True, STATUS_RELEASE, f"release v{plain(version)}"
-        return True, STATUS_CANDIDATE, f"release candidate v{plain(version)}"
+            return True, STATUS_RELEASE, f"release v{plain(version, links=True)}"
+        return (
+            True,
+            STATUS_CANDIDATE,
+            f"release candidate v{plain(version, links=True)}",
+        )
     shown = version or "missing"
     return (
         False,
@@ -167,17 +171,27 @@ def merge_request_url(env: Mapping[str, str]) -> str:
 #: the ``|`` that gives a link its own text.
 #: Zero-width and bidirectional controls go too, so text cannot be reordered.
 _MARKUP_RE = re.compile(r"[<>&@|\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+#: ``://``, and a full stop unless it sits between two digits or ends a word.
+_LINKABLE_RE = re.compile(r"://|\.(?=[^\s\d])|(?<=[^\d\s])\.(?=\S)")
 PLAIN_LIMIT = 120
 
 
-def plain(text: str) -> str:
+def plain(text: str, *, links: bool = False) -> str:
     """``text`` as plain words: Slack markup removed, whitespace folded, truncated.
 
     Applied to every value a merge request's author controls (its title, its
     branch name and the ``VERSION`` it carries), so none of them can mention a
     person or a channel, or show a link whose text differs from its target.
+    Unless ``links`` is set, a ``://`` and any full stop that could join a domain
+    name go too, so Slack finds no bare URL or domain to link; a full stop between
+    two digits (``1.2.3``) or before a space stays. ``VERSION`` keeps its full
+    stops (``links=True``), so ``0.7.2.dev1`` reads as written: it reaches a post
+    only as a final ``x.y.z`` or on a maintainer's explicit request.
     """
-    folded = " ".join(_MARKUP_RE.sub(" ", text).split())
+    text = _MARKUP_RE.sub(" ", text)
+    if not links:
+        text = _LINKABLE_RE.sub(" ", text)
+    folded = " ".join(text.split())
     if len(folded) > PLAIN_LIMIT:
         folded = folded[: PLAIN_LIMIT - 3].rstrip() + "..."
     return folded
@@ -193,7 +207,7 @@ def request_payload(
         reason = f"{reason} ({title})"
     return {
         "status": status,
-        "version": plain(version) or "unknown",
+        "version": plain(version, links=True) or "unknown",
         "commit": env.get("CI_COMMIT_SHA", "")[:8],
         "branch": branch,
         "pipeline_url": env.get("CI_PIPELINE_URL", ""),

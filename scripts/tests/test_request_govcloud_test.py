@@ -253,6 +253,20 @@ def test_author_controlled_text_cannot_mention_or_link(tmp_path, extra, version,
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("see https://evil.example/x now", "see https evil example/x now"),
+        ("visit evil.example.", "visit evil example."),
+        ("Prepare 1.2.3 for release.", "Prepare 1.2.3 for release."),
+        ("v1.2.3", "v1.2.3"),
+    ],
+)
+def test_plain_leaves_no_bare_url_or_domain_to_link(text, expected):
+    assert rgt.plain(text) == expected
+
+
+@pytest.mark.unit
 def test_the_merge_request_url_is_empty_without_an_iid(tmp_path):
     env = {
         **BASE_ENV,

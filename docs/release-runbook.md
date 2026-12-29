@@ -384,8 +384,10 @@ instead.
 
 Before tagging, wait for a passing GovCloud test of the release candidate's commit:
 the **GovCloud integration tests (PASS)** post once the pipeline job can run, and
-the hand-run test above until then. A FAIL is a reason to stop and fix before
-tagging. With `make release` that means before running it, since it tags as well
+the hand-run test above until then. The pass must cover the commit you release:
+the request goes out once, when `VERSION` turns final, so if `develop` has moved
+since, ask again for its head with Run pipeline on `develop` and
+`REQUEST_GOVCLOUD_TEST=true`. A FAIL is a reason to stop and fix before tagging. With `make release` that means before running it, since it tags as well
 (see [1.2](#12-validation-before-you-publish)). The request and the Slack setup it
 needs are described in
 [CI/CD Automated Test Coverage](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).

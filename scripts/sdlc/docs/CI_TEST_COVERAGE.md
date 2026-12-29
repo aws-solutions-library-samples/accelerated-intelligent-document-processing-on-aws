@@ -1442,7 +1442,9 @@ nothing scans for a webhook URL.)
 The merge request's title, the branch name and `VERSION` are text a merge request's
 author controls, so the script reduces each to plain words before it posts: it
 removes the characters Slack reads as links and mentions (`<`, `>`, `&`, `@`, `|`)
-and control, zero-width and bidirectional characters, and truncates the title.
+and control, zero-width and bidirectional characters, and truncates the title. From
+the title and the branch it also removes `://` and any full stop that could join a
+domain name, so Slack finds no bare URL to link.
 
 ### Why fast_checks is eight jobs
 
