@@ -1,9 +1,11 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Box, Container, Header, SpaceBetween, Link } from '@cloudscape-design/components';
 
+import { createText } from './i18n.generated';
+import { messages } from './messages';
 import type { FeatureContext } from './types';
 
 declare const __FEATURE_VERSION__: string;
@@ -24,29 +26,32 @@ const SEED_DOCS_URL = 'https://awslabs.github.io/synthetically_engineered_evalua
  * host modal is the single source of truth, so we don't duplicate the form (or
  * proxy host config listing) inside the sandboxed feature bundle.
  */
-const App: React.FC<FeatureContext> = ({ installedVersion }) => (
-  <Container
-    header={
-      <Header variant="h1" description={`Generate labeled synthetic test sets · v${installedVersion || __FEATURE_VERSION__}`}>
-        Test Set Generator
-      </Header>
-    }
-  >
-    <SpaceBetween size="m">
-      <Box variant="p">
-        This extension adds synthetic test-set generation to the accelerator. Generate labeled documents (PDF +
-        ground-truth JSON) from a plain-language description or an existing configuration version.
-      </Box>
-      <Box variant="p">
-        Start a generation from <strong>Test Studio → Test Sets → Generate Test Set</strong>. The resulting test
-        set appears in the Test Sets list when the background job completes.
-      </Box>
-      <Link href={TEST_STUDIO_HASH}>Go to Test Studio → Test Sets</Link>
-      <Link href={SEED_DOCS_URL} external externalIconAriaLabel="Opens in a new tab">
-        SEED generator documentation
-      </Link>
-    </SpaceBetween>
-  </Container>
-);
+const App: React.FC<FeatureContext> = ({ installedVersion, locale }) => {
+  const text = useMemo(() => createText(locale), [locale]);
+  return (
+    <Container
+      header={
+        <Header variant="h1" description={text.t(messages.description, { version: installedVersion || __FEATURE_VERSION__ })}>
+          {text.t(messages.title)}
+        </Header>
+      }
+    >
+      <SpaceBetween size="m">
+        <Box variant="p">{text.t(messages.intro)}</Box>
+        <Box variant="p">
+          {React.Children.toArray(
+            text.rich(messages.howTo, {
+              b: (chunks, key) => <strong key={key}>{chunks}</strong>,
+            }),
+          )}
+        </Box>
+        <Link href={TEST_STUDIO_HASH}>{text.t(messages.testStudioLink)}</Link>
+        <Link href={SEED_DOCS_URL} external externalIconAriaLabel={text.t(messages.opensInNewTab)}>
+          {text.t(messages.seedDocsLink)}
+        </Link>
+      </SpaceBetween>
+    </Container>
+  );
+};
 
 export default App;

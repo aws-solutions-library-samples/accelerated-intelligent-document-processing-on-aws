@@ -33,11 +33,13 @@ import frCA from '../fr-CA.json';
  */
 import * as docsByStatus from '@feature-platform/sample-feature/feature-ui/src/i18n.generated';
 import * as decisionModelDecider from '@feature-platform/decision-model-decider/feature-ui/src/i18n.generated';
+import * as idpDataGenerator from '@feature-platform/idp-data-generator/feature-ui/src/i18n.generated';
 
 type TextModule = typeof docsByStatus;
 
 const MODULES: Record<string, TextModule> = {
   'decision-model-decider': decisionModelDecider,
+  'idp-data-generator': idpDataGenerator,
   'sample-feature': docsByStatus,
 };
 
