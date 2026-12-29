@@ -14,8 +14,8 @@ where = ["."]
 # Only the library itself. Discovery from pyproject.toml finds namespace packages
 # too, so without this include the wheel also carried tests/ and manual_tests/,
 # and every function image that installs idp_common got them.
-# lib/idp_sdk/tests/unit/test_first_party_wheel_contents.py builds each
-# first-party wheel and fails if one holds a test package.
+# scripts/tests/test_package_discovery.py::test_no_built_wheel_carries_test_code
+# builds each first-party wheel and fails if one holds a test package.
 include = ["idp_common", "idp_common.*"]
 exclude = [
   "build",

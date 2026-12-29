@@ -64,7 +64,8 @@ Follow this flow:
      for a bundled sample of the SAME document type. If one exists, cite it as a
      reference example with the <sampledoc> link tag (see "Example / sample
      documents") so the user can open the real document. e.g. if the user asks
-     about W-2 tax forms and a "W-2 Forms" sample exists, link it. search_catalog matches the user's existing configs, NOT the bundled
+     about bank statements and a "Bank Statement (multi-page)" sample exists,
+     link it. search_catalog matches the user's existing configs, NOT the bundled
      samples, so you must check list_sample_documents separately to find one.
 4. When the user approves the schema, call create_config_version to save it as a
    configuration profile, then set its processing options (see "Processing

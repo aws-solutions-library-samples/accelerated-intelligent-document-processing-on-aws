@@ -12,9 +12,9 @@ Covers the pure (no-AWS) scanning logic:
 - curated overrides win; unknown files get filename-derived names
 - missing samples/ dir → no manifest, no error
 
-One test reads the repository's own samples/ instead of a temporary one: the
+Some tests read the repository's own samples/ instead of a temporary one: the
 review routing scenarios are published only while their folder keeps the name the
-publisher knows.
+publisher knows, and every name the publisher holds back must be a file there.
 """
 
 from __future__ import annotations
@@ -228,8 +228,7 @@ def test_unshipped_samples_are_in_neither_walk(publisher_in_tmp):
     at the top level or inside a batch folder, while its neighbours still ship."""
     pub, tmp_path = publisher_in_tmp
     samples = tmp_path / "samples"
-    names = sorted(IDPPublisher._UNSHIPPED_SAMPLES)
-    for name in names:
+    for name in IDPPublisher._UNSHIPPED_SAMPLES:
         _touch(samples / name)
         _touch(samples / "w2" / name)
     _touch(samples / "lending_package.pdf")
