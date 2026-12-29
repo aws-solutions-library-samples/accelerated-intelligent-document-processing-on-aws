@@ -427,7 +427,7 @@ def test_a_template_is_written_from_the_pins(checkout, tmp_path):
     descriptor = _template_descriptor(
         checkout,
         "{{ date }} {{ source.repository }}@{{ source.revision }}\n"
-        "{{ hub.o/base }} {{ arg.MODE }} {{ arg.TOOL_REV }} {{ pip.torch }}\n",
+        "{{ hub.o/base }} {{ arg.MODE }} {{ arg.TOOL_REV }} {{ pip.torch }} {{arg.MODE}}\n",
     )
     context = tmp_path / "context"
     context.mkdir()
@@ -442,7 +442,7 @@ def test_a_template_is_written_from_the_pins(checkout, tmp_path):
     )
 
     assert (staged / "licenses/NOTICE.md").read_text() == (
-        f"2026-05-01 https://example.com/o/r@{SHA}\n{OTHER_SHA} fast abc 2.1.0\n"
+        f"2026-05-01 https://example.com/o/r@{SHA}\n{OTHER_SHA} fast abc 2.1.0 fast\n"
     )
     again = dockerfile_build.stage_added_files(
         descriptor, context, tmp_path / "c2", hub_fetch=fetch, environ={}
@@ -681,6 +681,64 @@ def test_a_pin_another_model_records_must_match_that_record(checkout):
 def test_a_bad_recorded_by_is_refused(checkout, record, message):
     with pytest.raises(BuildError, match=message):
         _recorded_descriptor(checkout, **record)
+
+
+def test_a_record_the_hub_cannot_serve_is_refused(checkout):
+    descriptor = _recorded_descriptor(checkout)
+    fetch = _hub_with_record("2" * 40)
+
+    def failing(url):
+        if url.endswith("/provenance.json"):
+            raise OSError("down")
+        return fetch(url)
+
+    with pytest.raises(BuildError, match="could not read provenance.json of o/m"):
+        dockerfile_build.verify_hub_revisions(descriptor, {}, failing)
+
+
+def test_a_template_swapped_for_a_link_after_reading_is_refused(checkout, tmp_path):
+    descriptor = _template_descriptor(checkout, "x {{ arg.MODE }}\n")
+    template = checkout / "features/f/runtime/NOTICE.in"
+    template.unlink()
+    (tmp_path / "elsewhere.in").write_text("host file\n")
+    template.symlink_to(tmp_path / "elsewhere.in")
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text("FROM x\n")
+
+    with pytest.raises(BuildError, match="is a link or leads outside"):
+        dockerfile_build.stage_added_files(descriptor, context, tmp_path / "c")
+
+
+def test_a_template_date_needs_an_https_hub_that_answers(checkout, tmp_path):
+    descriptor = _template_descriptor(checkout, "{{ date }}\n")
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text("FROM x\n")
+
+    with pytest.raises(BuildError, match="not an https URL"):
+        dockerfile_build.stage_added_files(
+            descriptor,
+            context,
+            tmp_path / "c",
+            hub_fetch=_hub_dates({}),
+            environ={"HF_ENDPOINT": "http://hub"},
+        )
+
+    def down(url):
+        raise OSError("down")
+
+    with pytest.raises(BuildError, match="could not read the date of revision"):
+        dockerfile_build.stage_added_files(
+            descriptor, context, tmp_path / "c", hub_fetch=down, environ={}
+        )
+
+
+def test_rendering_refuses_a_name_it_has_no_value_for(checkout):
+    descriptor = _template_descriptor(checkout, "x\n", context={"path": "."})
+
+    with pytest.raises(BuildError, match="no value for"):
+        dockerfile_build.render_template(descriptor, "{{ source.revision }}", "")
 
 
 @pytest.fixture
