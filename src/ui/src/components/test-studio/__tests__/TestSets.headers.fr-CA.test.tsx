@@ -3,7 +3,7 @@
 
 /**
  * The Test Sets table's headers under `fr-CA`, from the real `fr-CA.json`: every column is at least as wide as its
- * longest header word, so a header breaks only between words (« Identifia / nt » before the fix).
+ * longest header word, so a header breaks only between words.
  */
 
 import { render, screen } from '@testing-library/react';

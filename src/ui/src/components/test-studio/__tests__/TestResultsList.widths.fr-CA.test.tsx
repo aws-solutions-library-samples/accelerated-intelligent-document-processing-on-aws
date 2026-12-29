@@ -3,8 +3,8 @@
 
 /**
  * The Test Studio run list under French (Canada), with the real catalog: every column is wide enough for its
- * whole header on one line (the list does not wrap headers), and Compare writes the comparison link as develop
- * did, with the run ids joined by a bare comma.
+ * whole header on one line (the list does not wrap headers), and Compare writes the comparison link with the run
+ * ids joined by a bare comma.
  */
 
 import { act, render, waitFor } from '@testing-library/react';

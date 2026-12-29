@@ -478,16 +478,15 @@ re-measure it, and the figures will shrink as the conversion PRs land):
    constructor are excluded callees): those messages reach users through `.message` paths that
    the stable-error-code work addresses separately.
 3. **Single lowercase tokens** (`[a-z][a-zA-Z0-9]*`, about 1,300 strings such as `'error'`,
-   `'link'`, `'primary'`) are treated as technical. Some of them are user-facing, such as the
-   wizard's `optional: 'optional'` in [`CreateTestSetWizard.tsx`](../components/test-studio/CreateTestSetWizard.tsx),
-   and the conversion PRs find the others by reading each screen.
+   `'link'`, `'primary'`) are treated as technical. Some of them are user-facing, and the
+   conversion PRs find them by reading each screen.
    To re-measure: remove that pattern from `WORDS` in `eslint.i18n.config.js`, run
    `npm run i18n:lint`, and count the findings it adds (then restore the pattern: the gate pins
    the configuration's hash).
 4. **Object literals keyed by enum-like names.** `LEAF_KEYS` excludes keys matching `[A-Z_-]+` and
    the plugin skips the whole value under an excluded key, so a map keyed `CLOSED`/`HALF_OPEN`/`OPEN`
    never counts: **16 findings in 4 files** when this entry was added, 6 of them user-facing (the
-   circuit-breaker panel's state labels, since converted, and `TestSets.tsx`'s type badges). To
+   circuit-breaker panel's state labels and `TestSets.tsx`'s type badges, both since converted). To
    re-measure: remove that pattern from `LEAF_KEYS` in `eslint.i18n.config.js`, run
    `npm run i18n:lint`, diff against the committed run, restore it.
 5. **Words that contain a slash.** The `WORDS` pattern for MIME types and slash paths

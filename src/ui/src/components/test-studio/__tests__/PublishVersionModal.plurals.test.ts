@@ -1,8 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * The English of the Publish version dialog's body at 0, 1 and 2 documents, against what the
- * dialog printed before: "this test set's N document(s)" now reads "document" or "documents".
+ * The English of the Publish version dialog's body at 0, 1 and 2 documents.
  */
 import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';

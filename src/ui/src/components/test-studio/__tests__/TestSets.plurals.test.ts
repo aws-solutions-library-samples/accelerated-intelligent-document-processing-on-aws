@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Test Sets page's plurals in English at 0, 1 and 2, against what the old code printed:
- * "document(s)" for every count (now "1 document", "2 documents"), and "test set" / "test
- * sets" chosen by count > 1 (the same for 1 and 2; at 0, which the page cannot reach because
- * Delete needs a selection, the plural now reads "test sets").
+ * The Test Sets page's plurals in English at 0, 1 and 2; the page never shows 0 for the delete
+ * notices, because Delete needs a selection.
  */
 
 import { createIntl } from 'react-intl';

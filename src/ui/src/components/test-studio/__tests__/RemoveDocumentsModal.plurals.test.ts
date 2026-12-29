@@ -1,9 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * The English of the Remove documents dialog's plurals at 0, 1 and 2, against what the dialog
- * printed when it chose the words in code (`count === 1 ? 'document' : 'documents'`,
- * `'this document'` / `these ${count} documents`, `'carries'` / `'carry'`).
+ * The English of the Remove documents dialog's plurals at 0, 1 and 2.
  */
 import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';

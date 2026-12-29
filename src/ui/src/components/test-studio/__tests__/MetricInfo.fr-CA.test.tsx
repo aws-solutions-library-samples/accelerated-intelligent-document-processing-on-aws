@@ -3,9 +3,9 @@
 
 /**
  * A metric's information icon and the names the results and comparison tables give a backend
- * metric key. The icon's accessible label names the metric from the catalog (it named it by its
- * English key before), and follows a switch of language; a row's name is the key's message, or
- * the key spelled out, as before, for a key this build does not know.
+ * metric key. The icon's accessible label names the metric from the catalog, and follows a
+ * switch of language; a row's name is the key's message, or the key spelled out, as before,
+ * for a key this build does not know.
  */
 
 import React from 'react';
@@ -39,7 +39,7 @@ describe('the information icon', () => {
     expect(await screen.findByRole('button', { name: 'Information about the False Alarm Rate metric' })).toBeTruthy();
   });
 
-  it('keeps the English label it had for every metric but the two named by their codes', () => {
+  it('names each metric in English', () => {
     renderWithIntl(
       <>
         <MetricInfo metric="avgWeightedScore" />
@@ -49,7 +49,7 @@ describe('the information icon', () => {
     );
     expect(screen.getByRole('button', { name: 'Information about the Avg Weighted Score metric' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Information about the ECARB@30 metric' })).toBeTruthy();
-    // It read "AUROC_INCLUDING_EMPTY"; it now names the row it explains.
+    // The label names the row it explains.
     expect(screen.getByRole('button', { name: 'Information about the AUROC incl. Empty Values metric' })).toBeTruthy();
   });
 });

@@ -145,7 +145,7 @@ describe('ReviewEffortModal with nothing to review', () => {
     // everything that test asserts is absent, so its absence there is the gate.
     await renderWith(3);
     expect(screen.queryByText('Nothing to review')).toBeNull();
-    // "document(s)" is now a plural: "3 documents".
+    // The count is a plural: "3 documents".
     expect(screen.getByText(/3 documents with draft labels · choose how much to review/)).toBeTruthy();
     expect(screen.getByText(/Rough estimate/)).toBeTruthy();
     expect(screen.getByText('How much should annotators review?')).toBeTruthy();

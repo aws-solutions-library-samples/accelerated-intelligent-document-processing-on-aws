@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The Create test set wizard's English where the conversion changed how a text is built:
- * the "created from N matching files" plural at 0, 1 and 2 (the old code printed
- * "N matching file(s)" for every count), and the zip folder tree, now drawn from file
- * names around a translated note, which must read exactly as the old block did.
+ * The Create test set wizard's English: the "created from N matching files" plural at 0, 1
+ * and 2, and the zip folder tree, drawn from file names around a note.
  */
 
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
@@ -38,8 +36,8 @@ const EN = en as Record<string, { defaultMessage: string }>;
 const format = (id: string, values: Record<string, string | number>): string =>
   english.formatMessage({ id, defaultMessage: EN[id].defaultMessage }, values);
 
-/** The tree the wizard showed before the conversion, with the note moved onto its own line under baseline/. */
-const OLD_TREE = `my-test-set.zip
+/** The zip folder tree the wizard draws, with the note on its own line under baseline/. */
+const ZIP_TREE = `my-test-set.zip
 ├── input/
 │   ├── document1.pdf
 │   └── document2.pdf
@@ -67,7 +65,7 @@ describe('the Create test set wizard in English', () => {
     const wrapper = createWrapper(document.body);
     act(() => wrapper.findWizard()!.findPrimaryButton().click());
     act(() => wrapper.findExpandableSection()!.findExpandButton().click());
-    expect(document.querySelector('pre')?.textContent).toBe(OLD_TREE);
+    expect(document.querySelector('pre')?.textContent).toBe(ZIP_TREE);
   });
 
   it("shows the chosen zip's size as before", () => {
