@@ -595,9 +595,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
     return { backgroundColor: `rgb(${r}, ${g}, ${b})`, color: textColor };
   };
 
-  // Grades by parsing the rendered cell, so the cells it reads (Average Weighted Overall Score and
-  // the accuracy segment of the field-level string) stay `toFixed`; give it numbers before localizing them.
-  // A cell that holds no number (N/A, in whichever language) is not graded.
+  // Grades numbers: its callers pass the runs' scores, not the rendered cells, which carry the UI's decimals.
+  // A score that is not a number (no value) is not graded.
   const getScoreColorGrade = (score: unknown, allScores: unknown[]): React.CSSProperties => {
     const asScore = (s: unknown): number => (typeof s === 'string' ? parseFloat(s) : typeof s === 'number' ? s : NaN);
     const numScore = asScore(score);
@@ -1215,7 +1214,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   ...Object.fromEntries(
                     Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
                       const avg = averageWeightedScoreOf(testRun);
-                      return [testRunId, avg !== null ? avg.toFixed(3) : na];
+                      return [testRunId, avg !== null ? fixed3(avg) : na];
                     }),
                   ),
                 },
@@ -1258,8 +1257,11 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                       // Graded from the runs' numbers, not from the formatted cells.
                       style = getCostColorGrade(totalCostOf(completeTestRuns[testRunId]), Object.values(completeTestRuns).map(totalCostOf));
                     } else if (item.metricKey === 'average-weighted-score') {
-                      const allScores = Object.keys(completeTestRuns).map((id) => item[id]);
-                      style = getScoreColorGrade(value, allScores);
+                      // Graded from the runs' numbers, not from the cells, which carry the UI's decimals.
+                      style = getScoreColorGrade(
+                        averageWeightedScoreOf(completeTestRuns[testRunId]),
+                        Object.values(completeTestRuns).map(averageWeightedScoreOf),
+                      );
                     }
 
                     return (
@@ -1930,16 +1932,18 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
             });
 
             const computeMetric = (m: Record<string, number> | undefined) => {
-              if (!m) return { accuracy: na, precision: na, recall: na };
+              if (!m) return { accuracyValue: null, accuracy: na, precision: na, recall: na };
               const tp = m.tp ?? 0;
               const fp = m.fp ?? 0;
               const tn = m.tn ?? 0;
               const fn = m.fn ?? 0;
               const total = tp + fp + tn + fn;
               return {
-                accuracy: total > 0 ? ((tp + tn) / total).toFixed(3) : na,
-                precision: tp + fp > 0 ? (tp / (tp + fp)).toFixed(3) : na,
-                recall: tp + fn > 0 ? (tp / (tp + fn)).toFixed(3) : na,
+                // The number the cell's colour is graded from; the text carries the UI's decimals.
+                accuracyValue: total > 0 ? (tp + tn) / total : null,
+                accuracy: total > 0 ? fixed3((tp + tn) / total) : na,
+                precision: tp + fp > 0 ? fixed3(tp / (tp + fp)) : na,
+                recall: tp + fn > 0 ? fixed3(tp / (tp + fn)) : na,
               };
             };
 
@@ -1956,10 +1960,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   const fieldConf = confData?.fields?.[fieldName];
 
                   const auroc =
-                    fieldConf?.auroc?.value !== undefined && fieldConf.auroc.value !== null ? fieldConf.auroc.value.toFixed(3) : na;
-                  const ece = fieldConf?.ece?.value !== undefined && fieldConf.ece.value !== null ? fieldConf.ece.value.toFixed(3) : na;
+                    fieldConf?.auroc?.value !== undefined && fieldConf.auroc.value !== null ? fixed3(fieldConf.auroc.value) : na;
+                  const ece = fieldConf?.ece?.value !== undefined && fieldConf.ece.value !== null ? fixed3(fieldConf.ece.value) : na;
                   const brier =
-                    fieldConf?.brier?.value !== undefined && fieldConf.brier.value !== null ? fieldConf.brier.value.toFixed(3) : na;
+                    fieldConf?.brier?.value !== undefined && fieldConf.brier.value !== null ? fixed3(fieldConf.brier.value) : na;
 
                   // Extract ECARB@30
                   const ecabData = (
@@ -1972,8 +1976,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     ecabData.gain !== null &&
                     ecabData.gain !== undefined
                       ? intl.formatMessage(messages.ecarbValue, {
-                          percent: `${(ecabData.pct_errors_caught * 100).toFixed(0)}%`,
-                          gain: ecabData.gain.toFixed(1),
+                          percent: formatPercent(ecabData.pct_errors_caught, { fractionDigits: 0 }),
+                          gain: formatFixed(ecabData.gain, 1),
                         })
                       : na;
 
@@ -1982,6 +1986,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                     ? `${m.accuracy} / ${m.precision} / ${m.recall} / ${auroc} / ${ece} / ${brier} / ${ecab30}`
                     : `${m.accuracy} / ${m.precision} / ${m.recall}`;
                   row[`${testRunId}_confidence`] = hasConfidenceData ? `${auroc} / ${ece} / ${brier} / ${ecab30}` : na;
+                  row[`${testRunId}__accuracy`] = m.accuracyValue;
                 });
                 return row;
               });
@@ -2020,12 +2025,11 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                         width: hasConfidenceData ? 350 : 200,
                         cell: (item: Record<string, unknown>) => {
                           const val = String(item[testRunId] ?? na);
-                          const allVals = Object.keys(completeTestRuns).map((id) => {
-                            const v = String(item[id] ?? na);
-                            return v.split('/')[0]?.trim();
-                          });
-                          const acc = val.split('/')[0]?.trim();
-                          const style = getScoreColorGrade(acc, allVals);
+                          // Graded from the accuracy numbers, not from the cells, which carry the UI's decimals.
+                          const style = getScoreColorGrade(
+                            item[`${testRunId}__accuracy`],
+                            Object.keys(completeTestRuns).map((id) => item[`${id}__accuracy`]),
+                          );
                           return (
                             <span style={{ ...style, WebkitPrintColorAdjust: 'exact', colorAdjust: 'exact', fontSize: '0.85em' }}>
                               {val}
