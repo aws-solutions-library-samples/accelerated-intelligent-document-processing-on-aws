@@ -81,12 +81,13 @@ export default defineConfig(({ mode }) => ({
     },
     // Ensure proper module resolution
     extensions: ['.mjs', '.ts', '.tsx', '.js', '.jsx', '.json'],
-    // Resolved from src/ui even when the importer is an extension page a host test renders
-    // through `@feature-platform/` (below): Vite resolves a bare import from the importer's own
-    // folder, and an extension's feature-ui has no node_modules (its bundle takes these from the
-    // host at run time). Every import of the app already resolves from src/ui, so the build is
-    // unchanged.
-    dedupe: ['react', 'react-dom', '@cloudscape-design/components', '@cloudscape-design/collection-hooks'],
+    // For Vitest only, like the `@feature-platform` alias below: an extension page a host test
+    // renders imports these by name, and Vite resolves a bare import from the importer's own
+    // folder, where an extension's feature-ui has no node_modules (its bundle takes them from the
+    // host at run time). Deduped, they resolve from src/ui. The app build never sees this.
+    ...(mode === 'test' && {
+      dedupe: ['react', 'react-dom', '@cloudscape-design/components', '@cloudscape-design/collection-hooks'],
+    }),
   },
 
   // Define global constants

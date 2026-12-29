@@ -44,8 +44,8 @@ import { TYPE } from '@formatjs/icu-messageformat-parser';
 import prettier from 'prettier';
 import ts from 'typescript';
 
-import { readCatalog, sourceHash } from './catalog.mjs';
-import { parseMessage, validateMessage } from './validate-message.mjs';
+import { compileCatalog, readCatalog, sourceHash } from './catalog.mjs';
+import { parseMessage } from './validate-message.mjs';
 
 const UI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REPO_ROOT = join(UI_ROOT, '..', '..');
@@ -204,17 +204,19 @@ export function readTranslations(catalogDir = CATALOG_DIR) {
  * for its ids. A locale with none is left out.
  */
 export function compileExtension(extension, translations) {
+  // The English comes from messages.ts, not en.json: this runs before the extraction.
+  const english = Object.fromEntries(extension.messages.map((m) => [m.id, { defaultMessage: m.defaultMessage }]));
   const catalogs = { en: Object.fromEntries(extension.messages.map((m) => [m.id, parseMessage(m.defaultMessage)])) };
   for (const [locale, catalog] of Object.entries(translations)) {
-    const entries = {};
-    for (const message of extension.messages) {
-      const entry = catalog[message.id];
-      if (!entry || typeof entry.message !== 'string') continue;
-      if (entry.sourceHash !== sourceHash(message.defaultMessage)) continue;
-      if (!validateMessage(message.id, message.defaultMessage, entry.message).ok) continue;
-      entries[message.id] = parseMessage(entry.message);
-    }
-    if (Object.keys(entries).length) catalogs[locale] = entries;
+    // This extension's entries that are current: one whose sourceHash is not the hash of the
+    // English in messages.ts translates older English, and is left out.
+    const current = Object.fromEntries(
+      extension.messages.filter((m) => catalog[m.id]?.sourceHash === sourceHash(m.defaultMessage)).map((m) => [m.id, catalog[m.id]]),
+    );
+    // The host build's own per-message check (compileCatalog); an entry it refuses is left out,
+    // as make check-ui-i18n-catalog fails on it anyway.
+    const { messages } = compileCatalog(english, current, locale);
+    if (Object.keys(messages).length) catalogs[locale] = messages;
   }
   return catalogs;
 }
