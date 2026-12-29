@@ -148,8 +148,8 @@ describe('the fine-tuning job page under fr-CA', () => {
   it('shows only catalog text on the Overview tab', async () => {
     const { container } = page();
     await screen.findByText(/⟦Job Details⟧/);
-    // Since PR 1's take-in the LocaleProvider loads Cloudscape's French on its own, after the catalog: under a
-    // loaded run the breadcrumb's path button can still read "Show path" when the page's text is in. Wait for it.
+    // The LocaleProvider loads Cloudscape's French on its own, after the catalog: under a loaded run the
+    // breadcrumb's path button can still read "Show path" when the page's text is in. Wait for it.
     await waitFor(() => expect(textOutsideCatalog(container, { allowed: FIXTURE_DATA, attributes: ['aria-label'] })).toEqual([]));
   });
 
@@ -248,7 +248,7 @@ describe('the fine-tuning job page under fr-CA', () => {
     await modalWith(/Delete Fine-tuning Job/);
     const confirm = createWrapper(document.body).findAllModals()[0].findFooter()!.findAllButtons()[1];
     act(() => confirm.click());
-    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    // describeServerText words it from the catalog; the request id is a value, kept as sent.
     expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-1')).toBeInTheDocument();
     expect(textOutsideCatalog(createWrapper(document.body).findFlashbar()!.getElement(), { allowed: ['r-1'] })).toEqual([]);
   });
@@ -397,7 +397,7 @@ describe('the Create Configuration Profile dialog under fr-CA', () => {
     await pickSource(dialog);
     setName(dialog, 'my-config');
     submit(dialog);
-    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    // describeServerText words it from the catalog; the request id is a value, kept as sent.
     expect(await screen.findByText('⟦An unexpected server error occurred. Request ID: ⟧r-2')).toBeInTheDocument();
   });
 

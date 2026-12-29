@@ -100,7 +100,7 @@ interface PricingFailure {
   detailIsServerText: boolean;
   /**
    * What a call threw, when it threw: an `Error`, a `UiError` or the client's `{ errors: [...] }` object,
-   * worded at render by PR 1's `getErrorMessage` (as text, the object read « [object Object] »).
+   * worded at render by `getErrorMessage` (as text, the object read « [object Object] »).
    */
   cause?: unknown;
 }

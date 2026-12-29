@@ -231,7 +231,7 @@ const messages = defineMessages<{
 });
 
 // An error that is already the element to show, so a text this dialog wrote follows the language
-// chosen after it was raised, while a server text stays as the server sent it, with the codes PR 1's
+// chosen after it was raised, while a server text stays as the server sent it, with the codes
 // describeServerText knows worded in the UI's language.
 class ShownError extends Error {
   constructor(readonly shown: React.ReactNode) {
@@ -239,7 +239,7 @@ class ShownError extends Error {
   }
 }
 
-// A server's text worded when shown, for a callback that has no `intl` of its own: the codes PR 1's
+// A server's text worded when shown, for a callback that has no `intl` of its own: the codes
 // describeServerText knows read in the UI's language, any other text as the server sent it.
 const ServerText = ({ text }: { text: string }): React.JSX.Element => <>{describeServerText(text, useIntl())}</>;
 

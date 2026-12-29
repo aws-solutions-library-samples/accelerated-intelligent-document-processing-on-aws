@@ -449,7 +449,7 @@ describe('Capacity Planning calculation errors in fr-CA', () => {
     await screen.findByText(/⟦Capacity Planning⟧/);
     await populateAndSchedule(user, '5');
     await calculate(user);
-    // PR 1's describeServerText words it from the catalog; the request id is a value, kept as sent.
+    // describeServerText words it from the catalog; the request id is a value, kept as sent.
     expect((await screen.findAllByText(/⟦An unexpected server error occurred\. Request ID: ⟧r-4/)).length).toBeGreaterThan(0);
     expectBanners();
     expect(outsideCatalog(container, ['5', 'r-4', ...DEBUG_VALUES])).toEqual([]);

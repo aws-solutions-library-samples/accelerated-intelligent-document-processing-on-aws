@@ -1929,9 +1929,9 @@ const latencyMessages = defineMessages<{
   },
 });
 
-// The processing steps the calculator names, as PR 1's phase helper words them (ruling 26: no second set of
-// phase keys): OCR, Classification, Extraction, Assessment, Summarization and Evaluation are its keys, with the
-// same English. Escalation is the calculator's own name for a step the helper knows as ExtractionEscalation, so it
+// The processing steps the calculator names, as the shared phase labels (`common/phase-labels`) word them, so
+// the app keeps one set of phase keys: OCR, Classification, Extraction, Assessment, Summarization and Evaluation
+// are its keys, with the same English. Escalation is the calculator's own name for a step the helper knows as ExtractionEscalation, so it
 // keeps its own message.
 const stepMessages = {
   ocr: phaseMessages.OCR,
@@ -2014,7 +2014,7 @@ const localizeResult = (result: CapacityResult | null, intl: IntlShape): Capacit
     case 'zeroDocsPerHour':
       return shown(m(resultMessages.zeroDocsPerHour), zeroTotals);
     case 'calculationFailed': {
-      // The service's own text, when it sent one, is shown as it came, with the codes PR 1's
+      // The service's own text, when it sent one, is shown as it came, with the codes
       // describeServerText knows worded in the UI's language.
       const sent = result.errorMessage ? describeServerText(result.errorMessage, intl) : '';
       return shown(sent || m(resultMessages.calculationFailedError), [

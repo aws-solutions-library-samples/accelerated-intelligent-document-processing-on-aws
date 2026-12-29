@@ -5,8 +5,8 @@
  * The pricing and model limits hooks when the call itself throws, under `fr-CA` and then `en`. The
  * app's client throws an `{ errors: [...] }` object for a network failure or a reply that is not OK,
  * and a `UiError` when it has no ID token. The hooks keep what was thrown and word it at render with
- * PR 1's `getErrorMessage`: the object's message as sent (the server's generic error from the
- * catalog), and the `UiError` in the language chosen. As text, the object read « [object Object] ».
+ * `getErrorMessage`: the object's message as sent (the server's generic error from the catalog), and
+ * the `UiError` in the language chosen. As text, the object read « [object Object] ».
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
