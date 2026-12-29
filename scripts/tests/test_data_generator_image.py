@@ -69,8 +69,8 @@ def _pin(name):
     """
     pattern = re.compile(rf"^{re.escape(name)}(\[[^\]]*\])?==([\w-]+)$")
     words = [_normalise(w) for w in _run_words()]
-    # `-` ends the lookahead too, so `strands-agents-tools` is not a mention of
-    # `strands-agents`.
+    # The lookahead excludes `-` as well, so `strands-agents-tools` is not a
+    # mention of `strands-agents`.
     mentions = [w for w in words if re.match(rf"^{re.escape(name)}(?![a-z0-9-])", w)]
     pins = [m for w in mentions if (m := pattern.match(w))]
     assert len(pins) == 1 and len(mentions) == 1, mentions
@@ -95,7 +95,7 @@ def test_readme_inventory_names_the_pinned_seed_release():
 
 def test_xhtml2pdf_is_pinned_to_a_release_with_the_access_policy():
     _, version = _pin("xhtml2pdf")
-    assert tuple(int(p) for p in version.split(".")) >= FIRST_XHTML2PDF_WITH_POLICY
+    assert _version(version) >= FIRST_XHTML2PDF_WITH_POLICY
 
 
 # What SEED's document generator (seed_data/stages/document.py) imports when its
