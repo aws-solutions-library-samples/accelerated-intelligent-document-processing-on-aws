@@ -226,3 +226,34 @@ def test_a_sweep_with_time_left_is_not_cut_short(s3, mig, monkeypatch):
             return (mig.SWEEP_MIN_REMAINING_SEC + 60) * 1000
 
     assert mig._sweep_if_time(Context(), BUCKET) == (3, "")
+
+
+def test_a_listing_that_runs_long_still_leaves_time_to_delete(s3, mig, monkeypatch):
+    """The listing stops halfway, so what it found can still be deleted."""
+    keys = [f"metering/date=2026-12-24/{n}abc.parquet" for n in range(2)]
+    for key in keys:
+        s3.put_object(Bucket=BUCKET, Key=key, Body=b"rows")
+        s3.delete_object(Bucket=BUCKET, Key=key)
+    clock = {"now": 0.0}
+    monkeypatch.setattr(mig, "_clock", lambda: clock["now"])
+    real_listing = mig.keys_deleted_with_versions_left
+
+    def slow_listing(*args, stop=None, **kwargs):
+        found = real_listing(*args, stop=stop, **kwargs)
+        # A listing with many pages runs until its stop answers true.
+        assert stop is not None
+        while not stop():
+            clock["now"] += 10.0
+        return found
+
+    monkeypatch.setattr(mig, "keys_deleted_with_versions_left", slow_listing)
+
+    class Context:
+        def get_remaining_time_in_millis(self):
+            return (mig.SWEEP_MIN_REMAINING_SEC + 60) * 1000
+
+    swept, problem = mig._sweep_if_time(Context(), BUCKET)
+
+    assert swept == 2
+    assert problem == ""
+    assert all(_entries(s3, key) == [] for key in keys)

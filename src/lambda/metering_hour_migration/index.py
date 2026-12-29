@@ -354,7 +354,8 @@ def _sweep_if_time(context, bucket: str) -> tuple[int, str]:
         return _sweep_leftovers(bucket, stop_at=None)
     if remaining_ms < SWEEP_MIN_REMAINING_SEC * 1000:
         logger.warning(
-            f"{remaining_ms // 1000}s left; not sweeping the versions of moved files"
+            f"{remaining_ms // 1000}s left; not sweeping the versions of moved "
+            f"files; {_RUN_THE_SCRIPT} (--bucket {bucket})"
         )
         return 0, f"too little time was left; {_RUN_THE_SCRIPT}"
     stop_at = _clock() + remaining_ms / 1000 - SWEEP_ANSWER_RESERVE_SEC
@@ -373,8 +374,10 @@ def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
     every version and delete marker. ``Delimiter="/hour="`` keeps the
     hour-partitioned copies out of the listing.
 
-    Keys are deleted ``SWEEP_BATCH`` at a time, and the listing and the
-    deletion stop once ``_clock()`` passes ``stop_at``, leaving the rest.
+    The listing stops halfway to ``stop_at``, so a listing that runs long
+    still leaves time to delete what it found. Keys are then deleted
+    ``SWEEP_BATCH`` at a time until ``_clock()`` passes ``stop_at``, leaving
+    the rest.
 
     Returns the number of keys deleted and a problem to report, if any. A
     problem does not fail the stack update: the leftovers expire with the
@@ -385,11 +388,20 @@ def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
     def out_of_time() -> bool:
         return stop_at is not None and _clock() >= stop_at
 
+    list_until = None if stop_at is None else (_clock() + stop_at) / 2
+
+    def listing_out_of_time() -> bool:
+        return list_until is not None and _clock() >= list_until
+
     try:
         keys = [
             key
             for key in keys_deleted_with_versions_left(
-                s3_client, bucket, "metering/", delimiter="/hour=", stop=out_of_time
+                s3_client,
+                bucket,
+                "metering/",
+                delimiter="/hour=",
+                stop=listing_out_of_time,
             )
             if DATE_PART_PATTERN.match(key)
         ]
