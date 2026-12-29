@@ -1183,7 +1183,7 @@ STDERR:
         if os.path.isfile(self.UI_LOCKFILE):
             found.append(("web UI", Path(self.UI_LOCKFILE)))
         for feature_dir in self._bundled_feature_dirs():
-            if feature_dir in getattr(self, "extensions_left_out", []):
+            if Path(feature_dir).name in getattr(self, "extensions_left_out", []):
                 continue
             lockfile = Path(feature_dir) / "feature-ui" / "package-lock.json"
             if lockfile.is_file():

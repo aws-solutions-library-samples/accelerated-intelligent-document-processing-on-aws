@@ -1670,6 +1670,7 @@ class TestFromCode:
             "max_workers": 4,
             "clean_build": True,
             "no_validate": True,
+            "source_bundle": None,
         }
         deploy_kwargs = client.stack.deploy.call_args.kwargs
         assert deploy_kwargs["template_path"] == "/built/idp-main.yaml"
@@ -2029,6 +2030,7 @@ class TestTheCommandSurface:
             "stack_name",
             "admin_email",
             "from_code",
+            "source_bundle",
             "template_url",
             "template_file",
             "max_concurrent",

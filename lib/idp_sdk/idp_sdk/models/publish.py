@@ -102,7 +102,7 @@ class SourceBundleResult(BaseModel):
         default_factory=dict,
         description=(
             "Components by kind (python-distribution, wheel-bundled-library, "
-            "embedded-java-library, java-runtime)"
+            "maven-artifact, java-runtime, debian-source-package, ...)"
         ),
     )
     files_total: int = Field(default=0, description="Source archives in the bundle")
@@ -223,8 +223,7 @@ class PublishResult(BaseModel):
     source_bundle: Optional[SourceBundleResult] = Field(
         default=None,
         description=(
-            "What the publish uploaded of the source bundle (None when it was not "
-            "published: --source-bundle off, or a private publish without on)"
+            "What the publish uploaded of the source bundle (None with --source-bundle off)"
         ),
     )
     extensions_left_out: List[str] = Field(

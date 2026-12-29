@@ -178,6 +178,7 @@ def _build_terraform_module_from_local_code(
     max_workers: Optional[int] = None,
     clean_build: bool = False,
     no_validate: bool = False,
+    source_bundle: Optional[bool] = None,
 ) -> str:
     """Build and publish the templates from a local checkout, translate them to
     a Terraform module (`idp-cli publish --terraform`), and return the module
@@ -195,6 +196,7 @@ def _build_terraform_module_from_local_code(
     console.print()
     client = IDPClient(region=region)
     result = client.publish.build(
+        source_bundle=source_bundle,
         source_dir=from_code_dir,
         bucket=bucket_basename,
         prefix=prefix,
@@ -243,6 +245,7 @@ def _build_from_local_code(
     no_validate: bool = False,
     verbose: bool = False,
     lint: bool = True,
+    source_bundle: Optional[bool] = None,
 ) -> tuple:
     """
     Build project from local code using the SDK publish operation.
@@ -289,6 +292,7 @@ def _build_from_local_code(
     try:
         client = IDPClient(region=region)
         result = client.publish.build(
+            source_bundle=source_bundle,
             source_dir=from_code_dir,
             bucket=bucket_basename,
             prefix=prefix,
@@ -1041,6 +1045,14 @@ def cli():
     "--admin-email", help="Admin user email address (required for new stacks)"
 )
 @click.option(
+    "--source-bundle/--no-source-bundle",
+    "source_bundle",
+    default=None,
+    help="With --from-code: publish the source bundle of the build's third-party "
+    "components, as idp-cli publish does (default: on; --no-source-bundle for a "
+    "development deploy)",
+)
+@click.option(
     "--from-code",
     type=click.Path(exists=True, file_okay=False, dir_okay=True),
     help="Deploy from local code by building with publish.py (path to project root). With --terraform, also publishes the Terraform module from that checkout and deploys it",
@@ -1276,6 +1288,7 @@ def cli():
 def deploy(
     stack_name: str,
     admin_email: Optional[str],
+    source_bundle: Optional[bool],
     from_code: Optional[str],
     template_url: str,
     template_file: Optional[str],
@@ -1386,6 +1399,7 @@ def deploy(
                 max_workers=build_max_workers,
                 clean_build=clean_build,
                 no_validate=no_validate_template,
+                source_bundle=source_bundle,
             )
             region = build_region
             # The build already chose the variant's module, which is what these
@@ -1518,6 +1532,7 @@ def deploy(
                 max_workers=build_max_workers,
                 clean_build=clean_build,
                 no_validate=no_validate_template,
+                source_bundle=source_bundle,
             )
 
         # Handle local template file (from a previous publish)

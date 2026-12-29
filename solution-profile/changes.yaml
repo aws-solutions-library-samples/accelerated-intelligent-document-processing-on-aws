@@ -49,7 +49,7 @@ releases:
         kind: action
         applies_if: "the Pricing page has been saved at least once"
         affects: [capability:cost-reporting]
-      - text: Update an installed test set generator extension (idp-data-generator) to 0.1.22 when it shows Update available; an earlier version fails every generation job, including Quick Start's optional test set and Test Studio's Generate Synthetic Data.
+      - text: Update an installed test set generator extension (idp-data-generator) to 0.1.23 when it shows Update available; an earlier version fails every generation job, including Quick Start's optional test set and Test Studio's Generate Synthetic Data.
         kind: action
         applies_if: "the idp-data-generator extension is installed"
         affects: [capability:test-studio, extension:feature-platform-extension]
