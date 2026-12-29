@@ -171,7 +171,11 @@ const outsideCatalog = (container: HTMLElement, allowed: readonly string[] = [])
   return [...textOutsideCatalog(page, options), ...(picker ? textOutsideCatalog(picker, options) : [])];
 };
 
-/** Matches the element holding the text itself, ignoring the marks that wrap catalog text and the splits a plural leaves. */
+/**
+ * Matches the element holding the text itself, ignoring the marks that wrap catalog text and the splits a plural leaves.
+ * Where the text starts or ends with a letter or a digit, it is held there as whole words and numbers, so a count is
+ * anchored: '... and 1 more error' does not match "... and 1 more errors", nor '6 documents were' "16 documents were".
+ */
 const said = (text: string) => {
   const own = (element: Element) =>
     Array.from(element.childNodes)
@@ -179,7 +183,12 @@ const said = (text: string) => {
       .map((node) => node.textContent ?? '')
       .join('')
       .replace(/[⟦⟧]/g, '');
-  const matcher = (_content: string, element: Element | null) => !!element && own(element).includes(text);
+  const edge = (char: string) => /[\p{L}\d]/u.test(char);
+  const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const before = edge(text.charAt(0)) ? '(?<![\\p{L}\\d])' : '';
+  const after = edge(text.charAt(text.length - 1)) ? '(?![\\p{L}\\d])' : '';
+  const held = new RegExp(`${before}${escaped}${after}`, 'u');
+  const matcher = (_content: string, element: Element | null) => !!element && held.test(own(element));
   matcher.toString = () => `an element holding "${text}"`;
   return matcher;
 };
