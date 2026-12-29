@@ -1315,14 +1315,14 @@ once more.
 
 **What stays English.** These are not translated:
 
-- the text that is not yet in the UI's message catalog on the admin screens, which are only partly
-  translated. The configuration editor's
-  settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
-  adds, shows its English in every language;
+- a setting the configuration editor does not know, such as one an extension adds: it shows its
+  English in every language (the editor's own settings, help text and options are translated in
+  French (Canada) and Korean);
 - in Korean, the text that is not yet in the Korean catalog on the Test Studio screens, the
-  schema editors, the Discovery page and the configuration screens, and the instructions and
-  announcements a screen reader reads on the **Edit Page Grouping** board: these are translated in
-  French (Canada) and only partly in Korean;
+  schema editors, the Discovery page, the configuration screens and the administration screens
+  (Capacity Planning, Custom Models, Prefix Mappings, Model Limits, Pricing and User Management),
+  and the instructions and announcements a screen reader reads on the **Edit Page Grouping**
+  board: these are translated in French (Canada) and only partly in Korean;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
@@ -1343,10 +1343,10 @@ once more.
   because their queries go to services outside the deployment, so the answer is in English
   unless the question asks for another language. With any other agent selected as well, the
   answer is written in the chosen language;
-- CSV column headers, generated report headings and exported files' names, and in the files Test
-  Studio, the document list and the configuration comparison export, the row names and the words
-  in the cells, such as `N/A`, `Total`, `(deleted)` and `Not set`, so that tools reading the
-  exports keep working;
+- CSV column headers and the words in their cells, generated report headings and exported files'
+  names, and in the files Test Studio, the document list and the configuration comparison export,
+  the row names and words such as `N/A`, `Total`, `(deleted)` and `Not set`, so that tools reading
+  the exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
@@ -1354,7 +1354,8 @@ once more.
   backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
   not one of the common cases the UI words itself (such as a stray character, a cut-off file,
   an unquoted property name or a misplaced string), the YAML reader's own message for a YAML
-  text that does not parse in a profile's **YAML View**, and the PDF reader's own reason when
+  text that does not parse in a profile's **YAML View**, or in the **YAML View** and an imported
+  YAML file on the **Pricing** and **Model Limits** pages, and the PDF reader's own reason when
   the page previews of a PDF chosen on the **Discovery** page cannot be drawn (such as
   `Invalid PDF structure.`). The other text the backend writes is the backend's too: the status
   and progress messages of Discovery jobs (such as `Discovery complete. Added document class
@@ -1365,9 +1366,11 @@ once more.
   Amazon Bedrock Data Automation project`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types, for the review queues, such as the **Default** queue, and for
-  the sample documents on the **Upload** page, and the names and descriptions of the standard
-  classes and their attributes in **Import Standard Class** (an imported class keeps them as
-  written);
+  the sample documents on the **Upload Documents** page, and the names and descriptions of the
+  standard classes and their attributes in **Import Standard Class** (an imported class keeps them
+  as written), as well as the sentence the backend writes to say which configuration profile a
+  document key gets and why: the result of **Test a key** on the **Prefix Mappings** page, and the
+  notices on the **Upload Documents** page that show the same sentence;
 - the database schema the **Document Analytics** page shows when an agent read it, which mirrors
   the schema the Analytics agent is given;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,

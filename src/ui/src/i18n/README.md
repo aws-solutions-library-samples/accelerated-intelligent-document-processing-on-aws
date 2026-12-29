@@ -211,8 +211,9 @@ Every displayed date, time and amount goes through the helpers, and so does near
 number. What remains on `toFixed` or `toLocaleString` is either technical (exports,
 parse-backs, text comparisons, debug timings, chart data) or one of the exceptions named here:
 the test-run comparison's colour-graded cells and its field-metrics string, which are parsed
-back; and the capacity planner's quota strings, a follow-up. The comparison screen's CSV test
-pins an export beside its localized cell.
+back. The capacity planner shows the figures its calculator sends as English text ("1,234",
+"0.01M", "10.0s") in the UI's format, with the decimals they came with. The comparison screen's
+CSV test pins an export beside its localized cell.
 
 ## Sorting tables
 

@@ -21,6 +21,8 @@
  * implementation fails on one side. Add a case to the table, not to one suite.
  */
 
+import { defineMessages, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+
 /**
  * The form of `key` that prefix-mapping matching is defined against: leading and
  * repeated slashes collapsed, `.` segments dropped, trailing slash preserved
@@ -80,12 +82,52 @@ export const storedPrefix = (prefix: string, mode: MatchMode): string => {
   return mode === 'prefix' ? `${withoutTrailing}/` : withoutTrailing;
 };
 
+const prefixRuleMessages = defineMessages<{
+  root: NoMessageValues;
+  leadingSlash: NoMessageValues;
+  doubleSlash: NoMessageValues;
+  dotSegments: NoMessageValues;
+}>({
+  root: {
+    id: 'configPrefixMappings.prefixRules.root',
+    defaultMessage:
+      'A root mapping is not allowed: it would change the configuration of every unmapped upload in this deployment. The active Configuration Profile already serves that purpose.',
+    description:
+      'Error under the Folder path or Object key field of the Create prefix mapping form, when the prefix is only slashes, so the mapping would cover the whole Input bucket.',
+  },
+  leadingSlash: {
+    id: 'configPrefixMappings.prefixRules.leadingSlash',
+    defaultMessage: "A mapping prefix must not start with '/'. S3 keys do not, so the mapping would never match.",
+    description:
+      'Error under the Folder path or Object key field of the Create prefix mapping form, when the prefix starts with a slash. Keep the quoted slash character as it is.',
+  },
+  doubleSlash: {
+    id: 'configPrefixMappings.prefixRules.doubleSlash',
+    defaultMessage:
+      "A mapping prefix must not contain '//'. S3 treats 'acme//invoices/' as a different folder from 'acme/invoices/', so the mapping would never match.",
+    description:
+      'Error under the Folder path or Object key field of the Create prefix mapping form, when the prefix contains two slashes in a row. Keep the quoted example paths and the quoted double slash as they are.',
+  },
+  dotSegments: {
+    id: 'configPrefixMappings.prefixRules.dotSegments',
+    defaultMessage: "A mapping prefix must not contain '.' or '..' path segments.",
+    description:
+      'Error under the Folder path or Object key field of the Create prefix mapping form, when a path segment is a single or double dot. Keep the quoted dots as they are.',
+  },
+});
+
+/** The rule that refused a prefix, as a message descriptor for the caller to format with `intl.formatMessage`. */
+export interface PrefixRefusal {
+  readonly descriptor: MessageDescriptor;
+}
+
 /**
  * Why the typed prefix can never work as a mapping, or null if it can.
  *
  * A client-side mirror of the server's `prefix_rejection_reason`
  * (`lib/idp_common_pkg/idp_common/config/prefix_mappings.py`) — the server stays
- * the authority, this only saves a round trip. It is returned as a **string**
+ * the authority, this only saves a round trip. It is returned as a message
+ * descriptor, which the caller formats for the current language at render time,
  * because it is rendered as the form field's `errorText`, not its
  * `constraintText`: constraint text is advisory, so a screen reader never
  * announces it as a problem and Save stays enabled. A prefix that can never
@@ -103,21 +145,15 @@ export const storedPrefix = (prefix: string, mode: MatchMode): string => {
  * rules deliberately absent here are named in that table's `serverOnlyRules`; see
  * `scripts/tests/test_config_prefix_key_mirror.py`.
  */
-export const prefixError = (prefix: string): string | null => {
+export const prefixError = (prefix: string): PrefixRefusal | null => {
   if (!prefix) return null;
-  const ROOT_REFUSAL =
-    'A root mapping is not allowed: it would change the configuration of every unmapped upload in this deployment. The active Configuration Profile already serves that purpose.';
-  if (prefix === '/' || prefix === '//') return ROOT_REFUSAL;
-  if (prefix.startsWith('/')) {
-    return "A mapping prefix must not start with '/'. S3 keys do not, so the mapping would never match.";
-  }
-  if (prefix.includes('//')) {
-    return "A mapping prefix must not contain '//'. S3 treats 'acme//invoices/' as a different folder from 'acme/invoices/', so the mapping would never match.";
-  }
+  if (prefix === '/' || prefix === '//') return { descriptor: prefixRuleMessages.root };
+  if (prefix.startsWith('/')) return { descriptor: prefixRuleMessages.leadingSlash };
+  if (prefix.includes('//')) return { descriptor: prefixRuleMessages.doubleSlash };
   if (prefix.split('/').some((segment) => segment === '.' || segment === '..')) {
-    return "A mapping prefix must not contain '.' or '..' path segments.";
+    return { descriptor: prefixRuleMessages.dotSegments };
   }
   // Last, as on the server: anything left that canonicalizes to nothing at all.
-  if (prefix.split('/').every((segment) => !segment)) return ROOT_REFUSAL;
+  if (prefix.split('/').every((segment) => !segment)) return { descriptor: prefixRuleMessages.root };
   return null;
 };
