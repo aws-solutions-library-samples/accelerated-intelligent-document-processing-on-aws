@@ -81,3 +81,39 @@ describe('shadowedRules', () => {
     expect(shadowedRules([])).toEqual([]);
   });
 });
+
+describe('a rule that runs the document again', () => {
+  // The server leaves run_from rules out on the run they ask for and on the run after a
+  // review (without_run_from), so evaluation goes on to the rules after them there.
+  const again = (id: string, conditions: RoutingCondition[]): RoutingRule => ({
+    ...rule(id, conditions),
+    actions: [{ type: 'run_from', start_at: 'extraction', overrides: { 'extraction.model': 'us.anthropic.claude-sonnet-4-6' } }],
+  });
+  const withActions = (id: string, conditions: RoutingCondition[], actions: RoutingRule['actions']): RoutingRule => ({
+    ...rule(id, conditions),
+    actions,
+  });
+
+  it('shadows no later rule, which still matches on the run again and after a review', () => {
+    // escalate-demo: the escalation, then the built-in rule that holds the escalated run.
+    expect(shadowedRules([again('escalate-to-sonnet', [ALERTS]), rule('builtin-confidence-alerts', [ALERTS])])).toEqual([]);
+    expect(shadowedRules([again('escalate-everything', []), rule('b', [INVOICE])])).toEqual([]);
+  });
+
+  it('is shadowed by an earlier rule that covers it, as it is tried on a first run only', () => {
+    expect(shadowedRules([rule('a', [ALERTS]), again('r', [ALERTS, INVOICE])])).toEqual([{ ruleId: 'r', shadowedBy: 'a' }]);
+    expect(shadowedRules([again('r1', [ALERTS]), again('r2', [ALERTS])])).toEqual([{ ruleId: 'r2', shadowedBy: 'r1' }]);
+  });
+
+  it('leaves the next rule that wins every run to shadow what comes after it', () => {
+    expect(shadowedRules([again('r', [ALERTS]), rule('a', [ALERTS]), rule('b', [ALERTS])])).toEqual([{ ruleId: 'b', shadowedBy: 'a' }]);
+  });
+
+  it('is unlike an override or no action, which win whenever they match', () => {
+    const override = withActions('cheaper', [ALERTS], [{ type: 'override', overrides: { 'summarization.enabled': false } }]);
+    const nothing = withActions('nothing', [ALERTS], []);
+
+    expect(shadowedRules([override, rule('b', [ALERTS])])).toEqual([{ ruleId: 'b', shadowedBy: 'cheaper' }]);
+    expect(shadowedRules([nothing, rule('b', [ALERTS])])).toEqual([{ ruleId: 'b', shadowedBy: 'nothing' }]);
+  });
+});

@@ -139,6 +139,31 @@ describe('the routing rules table drag text, in English', () => {
   });
 });
 
+describe('the drag text with several tables', () => {
+  it("counts the places of the dragged rule's own table", async () => {
+    const hook = { ...routing.tables[0], id: 'after-ocr', stage: 'post_ocr', rules: [rule('poor-scan'), rule('no-text')] };
+    const several = { ...routing, tables: [hook, ...routing.tables] };
+    render(<IntlProvider locale="en">{React.cloneElement(tab, { routing: several })}</IntlProvider>);
+    await waitFor(() => expect(listReviewQueues).toHaveBeenCalled());
+    // Each table has a live region of its own.
+    const heard = () => Array.from(document.querySelectorAll('[role="status"][aria-live="assertive"]'), (region) => region.textContent);
+
+    for (const [id, place, total] of [
+      ['no-text', '2 of 2', 'of 2'],
+      ['third-rule', '3 of 3', 'of 3'],
+    ]) {
+      handle(id).focus();
+      key(handle(id), 'Space');
+      // With no layout in jsdom, the first rule of the dragged rule's table is the nearest place.
+      await waitFor(() =>
+        expect(heard()).toContain(`Routing rule ${id} is over position 1 ${total}. Dropping it here moves it to that position.`),
+      );
+      key(handle(id), 'Escape');
+      await waitFor(() => expect(heard()).toContain(`Moving routing rule ${id} was cancelled. It stays at position ${place}.`));
+    }
+  });
+});
+
 describe('the routing rules table drag text under fr-CA', () => {
   it('comes from the catalog', async () => {
     renderWithIntl(tab, { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() });

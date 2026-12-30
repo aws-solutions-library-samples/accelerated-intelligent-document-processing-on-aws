@@ -12,7 +12,7 @@ import type { MessageFormatElement } from '@formatjs/icu-messageformat-parser';
 import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 import { markedCatalog } from '../../../test-utils/markedCatalog';
-import { routingRulesDragAccessibility } from '../RoutingLayout';
+import { routingRulesDragAccessibility } from '../RoutingTableEditor';
 import type { RoutingRule } from '../routing-types';
 
 const en = createIntl({ locale: 'en', defaultLocale: 'en' });

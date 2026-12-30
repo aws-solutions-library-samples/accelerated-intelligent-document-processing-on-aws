@@ -32,7 +32,7 @@ const POLICY_CLASSES = [{ 'x-aws-idp-policy-type': 'prior_auth', rule_properties
 // '>> 1000' is no guided shape, so the value is shown as an expression.
 const BAD: RoutingCondition = { input: 'field_value', path: 'Invoice:Total', aggregate: 'any', test: '>> 1000' };
 
-const Editor = ({ initial, readOnly = false }: { initial: RoutingCondition[]; readOnly?: boolean }) => {
+const Editor = ({ initial, readOnly = false, stage }: { initial: RoutingCondition[]; readOnly?: boolean; stage?: string }) => {
   const [conditions, setConditions] = React.useState(initial);
   return (
     <IntlProvider locale="en">
@@ -44,6 +44,7 @@ const Editor = ({ initial, readOnly = false }: { initial: RoutingCondition[]; re
         readOnly={readOnly}
         tableId="review-routing"
         ruleId="claims"
+        stage={stage}
       />
     </IntlProvider>
   );
@@ -75,6 +76,17 @@ describe('the tests docs link', () => {
 });
 
 describe('Validate', () => {
+  it('is disabled for a hook result, which the server checks only as the Review Routing step reads it', async () => {
+    render(
+      <Editor initial={[{ input: 'hook_result', path: 'ocr-scorer.ocr_quality', aggregate: 'any', test: '>> 1' }]} stage="post_ocr" />,
+    );
+
+    expect(validateButton()!.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByText('Validate cannot check this input. Saving the profile checks it.')).toBeTruthy();
+    await clickValidate();
+    expect(validateCalls()).toHaveLength(0);
+  });
+
   it('sends the unsaved classes', async () => {
     answer({ valid: true });
     render(<Editor initial={[BAD]} />);

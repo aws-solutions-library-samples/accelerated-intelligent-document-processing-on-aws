@@ -101,6 +101,7 @@ field edits,필드 편집,"Noun phrase, plural; saved changes to extracted field
 field metrics,필드 지표,Noun phrase.
 ground truth,정답 데이터,Noun; ML term. Alternative: 실측 데이터.
 home,홈,"Navigation label (Home, Home › Tasks)."
+hook,훅,"Noun; a Lambda function or a routing table that runs after a processing step."
 hook-only profile,LambdaHook 전용 프로필,Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is.
 host value,호스트 값,"Noun phrase; a value the IDP stack publishes for its installed extensions to read, such as a bucket name or the user pool."
 hrs,시간,Unit word for hours; Korean has no abbreviation.
@@ -172,6 +173,7 @@ reviewer inbox,검토자 수신함,Noun phrase.
 reviewers,검토자,"Noun, plural."
 revision,리비전,"Noun: a saved version of a configuration profile (r2). Never 개정, nor 버전: 구성 버전 was the old name of a configuration profile."
 role,역할,Noun.
+routing table,라우팅 테이블,"Noun phrase. A profile's list of routing rules, run after a processing step or at the Review Routing step."
 row key,행 키,"Noun phrase; the field or fields that identify one row of a list in the schema editor (x-aws-idp-row-key)."
 rule validation,규칙 검증,Noun phrase.
 RuleJSON,RuleJSON,Product term: the SMT-LIB constraints the Z3 solver checks for a policy rule. Stays as it is.

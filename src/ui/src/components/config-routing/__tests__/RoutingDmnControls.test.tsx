@@ -167,18 +167,6 @@ describe('importing', () => {
     expect(imported.max_consecutive_placements).toBe(4);
   });
 
-  it('refuses a file whose table runs at a hook point', async () => {
-    const hook = { tables: [{ ...IMPORTED.tables[0], stage: 'post_ocr' }] };
-    graphql.mockResolvedValue({ data: { convertRoutingDmn: { routing: JSON.stringify(hook), xml: null } } });
-    const onImport = renderControls();
-
-    await choose(dmnFile());
-
-    expect(await screen.findByText(/^The table in this file runs at a hook point/)).toBeTruthy();
-    expect(createWrapper(document.body).findModal()!.isVisible()).toBe(false);
-    expect(onImport).not.toHaveBeenCalled();
-  });
-
   it('leaves the table alone when cancelled', async () => {
     graphql.mockResolvedValue({ data: { convertRoutingDmn: { routing: JSON.stringify(IMPORTED), xml: null } } });
     const onImport = renderControls();
@@ -188,6 +176,26 @@ describe('importing', () => {
 
     expect(onImport).not.toHaveBeenCalled();
     expect(createWrapper(document.body).findModal()!.isVisible()).toBe(false);
+  });
+
+  it('cancels an import waiting to be confirmed when another tab of the page is shown', async () => {
+    graphql.mockResolvedValue({ data: { convertRoutingDmn: { routing: JSON.stringify(IMPORTED), xml: null } } });
+    const onImport = vi.fn();
+    const page = (tabShown: boolean) => (
+      <IntlProvider locale="en">
+        <RoutingDmnControls ref={controls} routing={ROUTING} profileName="claims" onImport={onImport} tabShown={tabShown} />
+      </IntlProvider>
+    );
+    const { rerender } = render(page(true));
+    await choose(dmnFile());
+    await waitFor(() => expect(createWrapper(document.body).findModal()!.isVisible()).toBe(true));
+
+    rerender(page(false));
+    expect(createWrapper(document.body).findModal()!.isVisible()).toBe(false);
+    rerender(page(true));
+
+    expect(createWrapper(document.body).findModal()!.isVisible()).toBe(false);
+    expect(onImport).not.toHaveBeenCalled();
   });
 
   it('counts one rule as one rule', async () => {

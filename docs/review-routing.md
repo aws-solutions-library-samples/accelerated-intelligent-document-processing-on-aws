@@ -200,7 +200,10 @@ A routing rule has:
 Routing rules are tried in the order they are listed, and the first match decides.
 Put the specific routing rules first: one placed after a routing rule that matches
 every document it would match can never decide, and the Routing Rules tab lists
-such routing rules under **Routing rules that can never match**.
+such routing rules under **Routing rules that can never match**. A routing rule that
+runs the document again doesn't count here: the run it asks for, and the run after a
+review, skip it (see [Running a document again](#running-a-document-again)), so the
+routing rules after it still match there.
 
 A "No review" routing rule is how you exempt documents from a later one. For
 example, a first routing rule "document class is `Receipt` → No review" keeps
@@ -412,9 +415,7 @@ choice:
   the document runs again from `start_at`. It runs under the
   profile `profile`, with the settings in `overrides`, or both. See
   [Running a document again](#running-a-document-again).
-  The Routing Rules tab doesn't edit this action yet: write it in the configuration
-  or in a DMN file. The tab keeps the action as written unless you change that
-  outcome.
+  The routing rule dialog edits this action as **Run again from a step**.
 
 The **default outcome** is what a document that matches no routing rule gets. It
 has the same two parts as a routing rule's, actions and a reason, and it is "No
@@ -684,7 +685,8 @@ How a table at a hook point runs:
   `post_extraction`, the dispatcher makes them itself, so the point's Lambda hooks
   don't run again.
 - A table that is off (`enabled: false`) is kept and not evaluated. A hook point
-  with no table on runs nothing new.
+  with no table on runs nothing new. When every table at the Review Routing step is
+  off, that step runs no routing rule, the built-in ones included.
 - Each table a document runs is one call to the Review Routing step's Lambda. The
   document's usage counts it under `Routing`, whatever the table answers.
 - A document runs again once per chain, and never when that would discard someone's
@@ -708,9 +710,10 @@ stage:
 | `post_classification` | `classification`, `extraction` |
 | `post_extraction`, `post_rule_validation` | `classification`, `extraction`, `assessment`, `policy_rule_validation` |
 
-The Routing Rules tab edits the Review Routing step's table and keeps the others as
-they are. Write a table at a hook point in the profile's configuration, or in a DMN
-file (see [DMN XML export and import](#dmn-xml-export-and-import)).
+The Routing Rules tab edits a table at a hook point as it edits the Review Routing
+step's table (see [Editing the table](#editing-the-table)). The `override` action
+is not supported yet: a save refuses it, and the tab shows **Override settings**
+unavailable.
 
 ### Reading a hook's result
 
@@ -906,15 +909,25 @@ run it again (see
 
 ## Editing the table
 
-The **Routing Rules** tab edits the Review Routing step's table. A save from it
-keeps the profile's [tables at hook points](#tables-at-hook-points) as they are.
+The **Routing Rules** tab edits the profile's routing tables: the Review Routing
+step's, and those at [hook points](#tables-at-hook-points). A save from it loses no
+table.
 
 Open **Configuration**, choose the profile, and open the **Routing Rules** tab,
-after **Policy Schema**. It lists the routing rules in the order they are tried,
-with each one's id, label, conditions, outcome and **Enabled** switch. A routing
-rule's label opens it: to edit it for an Admin, to read it for anyone else.
-**Default outcome**, its reason and **Maximum placements in a row** are under the
-table.
+after **Policy Schema**. It shows one box per table, in the order the tables run. A
+table that is off keeps its place, and the tables stay where they are while you type
+an order.
+A table's header holds its label, **Runs after**, its **Order** at a hook point
+that reads one, and an on and off switch. **Add routing table** adds one. The
+hook lists of OCR, Classification, Extraction and Policy rule validation in
+Processing Settings show the tables that run there, and **Open in Routing Rules**
+opens one.
+
+A table lists its routing rules in the order they are tried, with each one's id,
+label, conditions, outcome and **Enabled** switch. A routing rule's label opens
+it: to edit it for an Admin, to read it for anyone else. **Default outcome** and
+its reason are under the table, and **Maximum placements in a row** under the
+Review Routing step's.
 
 **Add routing rule** opens the routing rule dialog, which has these groups:
 
@@ -922,7 +935,8 @@ table.
 - **Conditions**: the conditions, up to the [limit](#limits), each in a box of its
   own titled with its number (**Condition 1**, **Condition 2**, …), which is the
   number a [placeholder](#the-reason) such as `{condition_1.value}` names. The first
-  line of a condition chooses the **Input**; for an input that takes a path, the
+  line of a condition chooses the **Input**, from those the table's stage has a
+  value for (see [Inputs by stage](#inputs-by-stage)); for an input that takes a path, the
   **Field**, **Policy rule**, **Policy type** or **Class** it reads, from the
   profile's own; and for an input that is a list, the **Match**. The second line
   is the test, entered with guided controls:
@@ -942,11 +956,18 @@ table.
   rules as they are in the editor, unsaved changes included. It shows **Valid**, or
   the message the save would refuse the profile with, and the position of the error
   in the test. Nothing is saved; a check that cannot reach the server shows an
-  error, never **Valid**. A date field, and a field whose type the schema does not
+  error, never **Valid**. **Validate** does not check a **Hook result** condition:
+  saving the profile checks it. A date field, and a field whose type the schema does not
   state, are entered as an expression. The menu at the top right of a condition has
   **Duplicate**, **Move up**, **Move down** and **Remove**.
-- **Outcome and reason**: **Send to a review queue**, with the **Review queue**, or
-  **No review**. With a queue, **Reason for the reviewer (optional)** takes the
+- **Outcome and reason**: at the Review Routing step, **Send to a review queue**,
+  with the **Review queue**, **No review** or **Run again from a step**. At a hook
+  point, **No action** or **Run again from a step**. **Run again from a step**
+  takes the step to start at, from those the table's stage allows, the profile and
+  the settings to override. In Blueprint mode the step is policy rule validation.
+  In a [hook-only](./lambda-hook-inference.md#hook-only-profiles) profile, a model
+  setting takes **LambdaHook** only, unless the run uses another profile.
+  With a queue, **Reason for the reviewer (optional)** takes the
   [reason](#the-reason). **Insert value** puts a placeholder where the cursor is:
   what each of this routing rule's conditions reads and compares with, then every
   input that takes no path and the confidence threshold. The field shows how many
@@ -957,10 +978,10 @@ On the table:
 - A routing rule's **Actions** menu has **Edit**, **Duplicate** (a copy under a new
   id, right after it), **Move up**, **Move down** and **Delete**, which asks before
   it removes the routing rule. Dragging a routing rule by its handle reorders too.
-- A profile with no table at the Review Routing step shows the built-in routing
-  rules, because they are what runs. The tab saves them as the profile's table once
-  you change a routing rule or the default outcome. To run none, delete them: an
-  empty table stays empty.
+- With no table at the Review Routing step, the tab says that the step uses the
+  [built-in routing rules](#the-built-in-routing-rules), and saves no table for them.
+- An empty table at that step replaces the built-in routing rules, so every document
+  gets the default outcome. **Restore built-in routing rules** puts them in the table.
 - **More actions** has **Import DMN**, **Export DMN 1.5**, **Export DMN 1.3** (see
   [DMN XML export and import](#dmn-xml-export-and-import)) and **Restore built-in
   routing rules**.
@@ -1000,7 +1021,10 @@ the copy is saved.
 | *Review Routing is off for this profile, so no document is held for review and these routing rules are not evaluated.*, with **Open Processing Settings** | The profile's [Review Routing switch](#the-review-routing-switch) is off | Everyone |
 | *The Default review queue is off, so routing rules are not evaluated and documents use the document-page review flow.*, with a link to **Review Management** | The Default queue is disabled (see [When the Default queue is off](./human-review.md#when-the-default-queue-is-off)) | Admins |
 | *Tests a policy rule result; policy rule validation is off*, on a routing rule | A condition or the reason of that routing rule reads a policy rule result, and policy rule validation is off for the profile or the profile has no policies | Everyone |
-| **Routing rules that can never match** | A routing rule comes after one that matches every document it would match | Everyone |
+| **Routing rules that can never match** | A routing rule comes after one that matches every document it would match, other than one that runs the document again | Everyone |
+| **Routing rules that cannot run at this step** | A routing rule reads an input that has no value at its table's step, or has an outcome a table there cannot take, as after a table is moved to another step | Everyone |
+| *No table runs at the Review Routing step, so that step uses the built-in routing rules.* | The profile has no table, or every table runs at another step | Everyone |
+| *This profile uses Blueprint mode, which does not reach …* | A table, on or off, is set to run after OCR, classification or extraction in a Blueprint mode profile, which the server refuses | Everyone |
 | **Queues that do not exist** | A routing rule or the default outcome names a queue that is not a review queue | Admins |
 
 **When a profile is saved.** A save is accepted, with a warning, when it leaves a
@@ -1033,8 +1057,10 @@ The routing rules copied unchanged from 'source-profile' do not pass the save ch
 
 ## Testing a table
 
-**Test on a document** on the Routing Rules tab runs the table, as it is shown on
-the tab including unsaved changes, on a document that has already been processed.
+**Test on a document** on the Routing Rules tab runs the Review Routing step's
+table, as it is shown on the tab including unsaved changes, on a document that has
+already been processed. A table that is off is tested as if it were on, so you can
+try a table before you switch it on. A table at a hook point has no test.
 Enter the document's key and choose **Test**. The result shows:
 
 - the decision (**Held for review** or **No review: processing continues**);
@@ -1061,8 +1087,7 @@ it can be reviewed or edited in a DMN modeler and kept in version control.
 
 - **Web UI (Admins):** **More actions** on the Routing Rules tab has **Export DMN
   1.5**, **Export DMN 1.3** (the version Camunda Modeler opens) and **Import DMN**.
-  An import asks before it replaces every routing rule in the table. A file whose table
-  runs at a hook point is refused there: add it with the CLI. An import is saved
+  An import asks before it replaces every routing rule in the table, and is saved
   only when you save the configuration.
 - **CLI:** `idp-cli config-routing-export --config-file config.yaml --output
   routing.dmn [--dmn-version 1.3] [--table-id <id>]` and `idp-cli
@@ -1095,6 +1120,9 @@ other outcomes. A disabled routing rule is kept
 in the file and marked. Exporting a table and importing the file gives the same
 routing rules, in the same order. `max_consecutive_placements` is not part of the
 table and is not in the file.
+
+When the file names an engine, the table takes it. When it names none, as a file drawn
+in a modeler does, the table it replaces keeps its engine.
 
 An import accepts DMN 1.3, 1.4 and 1.5 files. A file whose outputs are `outcome`
 and `queue` alone is accepted too, and its routing rules get no reason. An import

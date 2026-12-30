@@ -1,21 +1,21 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// Export the routing table as a DMN file, and import one. The server does both
-// conversions; an imported table replaces the one in the form, unsaved, after the
-// Admin confirms.
+// Export a routing table as a DMN file, and import one. The server does both
+// conversions; an imported table's routing rules replace those of the table it is
+// imported into, unsaved, after the Admin confirms.
 //
-// The tab's "More actions" menu starts an import and an export through the ref. This
+// The table's "More actions" menu starts an import and an export through the ref. This
 // component holds what they need on the page: the file picker, the confirmation of an
 // import, and the error of either.
-import React, { useImperativeHandle, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Alert, Box, Button, Modal, SpaceBetween } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import { exportToTextFile } from '../common/download-func';
 import { routingFromDmn, routingToDmn, type DmnVersion } from './routing-api';
-import { hasStepTable, tableOf, withTable, type RoutingConfig } from './routing-types';
+import { tableOf, type RoutingConfig } from './routing-types';
 
 /** The largest DMN file the server reads. Checked here so a larger one is not uploaded. */
 export const MAX_DMN_BYTES = 512 * 1024;
@@ -25,12 +25,12 @@ const messages = defineMessages<{
   exportError: NoMessageValues;
   importError: NoMessageValues;
   tooLarge: { readonly limit: number };
-  otherStep: NoMessageValues;
   confirmHeader: NoMessageValues;
   confirmBody: { readonly rules: number; readonly file: string };
   confirmNote: NoMessageValues;
   cancel: NoMessageValues;
   replace: NoMessageValues;
+  closeAria: NoMessageValues;
 }>({
   importAria: {
     id: 'routing.dmn.importAria',
@@ -51,13 +51,6 @@ const messages = defineMessages<{
     id: 'routing.dmn.tooLarge',
     defaultMessage: 'The file is larger than {limit, number} KB.',
     description: 'Error for a DMN file that is too large to import. {limit} is the largest size in kilobytes.',
-  },
-  otherStep: {
-    id: 'routing.dmn.otherStep',
-    defaultMessage:
-      'The table in this file runs at a hook point, not at the Review Routing step, so it cannot replace this table. Add it with idp-cli config-routing-import.',
-    description:
-      'Error for a DMN file whose routing table runs at another step than the table on the Routing Rules tab. "idp-cli config-routing-import" is a command; keep it as is.',
   },
   confirmHeader: {
     id: 'routing.dmn.confirmHeader',
@@ -86,6 +79,11 @@ const messages = defineMessages<{
     defaultMessage: 'Replace',
     description: 'Button that replaces the routing table with the imported one.',
   },
+  closeAria: {
+    id: 'routing.dmn.closeAria',
+    defaultMessage: 'Close dialog',
+    description: 'Accessible name of the close button in the corner of the dialog that confirms an import of a routing table.',
+  },
 });
 
 /** What the tab's menu asks of the DMN controls. */
@@ -104,21 +102,26 @@ interface RoutingDmnControlsProps {
   onImport: (routing: RoutingConfig) => void;
   /** Told when a conversion starts and ends, so the menu can show that it is busy. */
   onBusyChange?: (busy: boolean) => void;
+  /** False while another tab of the page is shown: an import waiting to be confirmed is cancelled. */
+  tabShown?: boolean;
 }
 
 const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnControlsProps>(
-  ({ routing, profileName, onImport, onBusyChange }, ref): React.JSX.Element => {
+  ({ routing, profileName, onImport, onBusyChange, tabShown = true }, ref): React.JSX.Element => {
     const intl = useIntl();
     const fileInput = useRef<HTMLInputElement>(null);
     const [error, setError] = useState<{ header: string; text: string } | null>(null);
     const [pending, setPending] = useState<{ file: string; routing: RoutingConfig } | null>(null);
 
+    useEffect(() => {
+      if (!tabShown) setPending(null);
+    }, [tabShown]);
+
     const exportDmn = async (version: DmnVersion): Promise<void> => {
       onBusyChange?.(true);
       setError(null);
       try {
-        // The table the tab shows, which can be the built-in one the section does not hold.
-        const xml = await routingToDmn(withTable(routing, tableOf(routing)), version);
+        const xml = await routingToDmn(routing, version);
         await exportToTextFile(xml, `routing-${profileName}`, 'dmn', 'application/xml');
       } catch (err) {
         setError({ header: intl.formatMessage(messages.exportError), text: extractGraphQLErrorMessage(err, intl) });
@@ -138,12 +141,7 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
       }
       onBusyChange?.(true);
       try {
-        const read = await routingFromDmn(await file.text());
-        if (hasStepTable(read)) {
-          setPending({ file: file.name, routing: read });
-        } else {
-          setError({ header: intl.formatMessage(messages.importError), text: intl.formatMessage(messages.otherStep) });
-        }
+        setPending({ file: file.name, routing: await routingFromDmn(await file.text(), tableOf(routing).engine) });
       } catch (err) {
         // The server names the construct it could not read; show its message as it is.
         setError({ header: intl.formatMessage(messages.importError), text: extractGraphQLErrorMessage(err, intl) });
@@ -180,8 +178,9 @@ const RoutingDmnControls = React.forwardRef<RoutingDmnControlsRef, RoutingDmnCon
           </Box>
         )}
         <Modal
-          visible={pending !== null}
+          visible={tabShown && pending !== null}
           onDismiss={() => setPending(null)}
+          closeAriaLabel={intl.formatMessage(messages.closeAria)}
           header={intl.formatMessage(messages.confirmHeader)}
           footer={
             <Box float="right">

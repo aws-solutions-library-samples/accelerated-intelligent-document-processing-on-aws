@@ -122,6 +122,7 @@ forced tool,outil forcé,"Noun phrase; a schema enforcement that makes the model
 Gold,Or,"Name of the highest label-quality tier of a test set, on its badge (the Test Sets table, a test set's page) and in the tiers' legend. The tiers are Gold, Silver, Bronze and Unrated."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
+hook,point d’ancrage,"Noun; a Lambda function or a routing table that runs after a processing step. Same term as post-processing hook."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
 host value,valeur de l’hôte,"Noun phrase; a value the IDP stack publishes for its installed extensions to read, such as a bucket name or the user pool. Plural: valeurs de l’hôte."
 hrs,h,Abbreviation for hours; Canadian French symbol h.
@@ -227,6 +228,7 @@ revisions,versions,"Noun, plural; see revision."
 role,rôle,Noun.
 routing rule,règle d’acheminement,"Noun phrase; a rule of a profile's review routing table (Routing Rules: Règles d’acheminement), as the catalog already writes it."
 routing rules,règles d’acheminement,"Noun phrase, plural; see routing rule."
+routing table,table d’acheminement,"Noun phrase; feminine. A profile's list of routing rules, run after a processing step or at the Review Routing step."
 row key,clé de ligne,"Noun phrase; the field or fields that identify one row of a list in the schema editor (x-aws-idp-row-key)."
 RPM,RPM,"Abbreviation of requests per minute (requêtes par minute), as AWS Service Quotas names the quota; keep it."
 rule validation,validation des règles,Noun phrase.

@@ -109,10 +109,10 @@ type Failure =
   | { readonly kind: 'update'; readonly versionName: string; readonly cause: unknown };
 
 /**
- * Receives what a save reported. `error` holds a failure's reason too, but only
- * for the component that owns this hook instance, and the next flash message
- * replaces the app's; a caller that renders its own message (the copy-profile
- * dialog, through saveAsNewVersion) needs it here.
+ * Receives what a save reported. A failure's reason reaches the caller only here:
+ * the hook's `error` is the load error, which the configuration page shows in place
+ * of the editor, so a refused save leaves it unset and the editor keeps its edits.
+ * An authorization refusal is also a flash message.
  */
 interface SaveReport {
   /** The reason the save failed. */

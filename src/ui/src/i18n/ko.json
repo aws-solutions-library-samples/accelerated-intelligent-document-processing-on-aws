@@ -20499,6 +20499,10 @@
     "message": "입력",
     "sourceHash": "36ecb4f8669133ce"
   },
+  "routing.conditions.inputNotHere": {
+    "message": "테이블이 실행되는 위치에서는 이 입력에 값이 없습니다. 다른 입력을 선택하거나 테이블이 실행되는 시점을 변경하세요.",
+    "sourceHash": "ea9953a0a9efc1c1"
+  },
   "routing.conditions.inputPlaceholder": {
     "message": "입력 선택",
     "sourceHash": "c91b6bd05cb6475d"
@@ -20542,6 +20546,18 @@
   "routing.conditions.pathField": {
     "message": "필드",
     "sourceHash": "f45fc1dfdc96db27"
+  },
+  "routing.conditions.pathHookResult": {
+    "message": "기능 ID 및 키",
+    "sourceHash": "f85dc296aff124c3"
+  },
+  "routing.conditions.pathHookResultInvalid": {
+    "message": "훅의 기능 ID, 점, 결과의 키를 차례로 입력하세요.",
+    "sourceHash": "02d0d3d1aa702e73"
+  },
+  "routing.conditions.pathHookResultPlaceholder": {
+    "message": "featureId.key",
+    "sourceHash": "4fa80bea3413d65b"
   },
   "routing.conditions.pathPlaceholder": {
     "message": "선택",
@@ -20595,6 +20611,10 @@
     "message": "조건 {position, number} 검증",
     "sourceHash": "10dd72231c30e2fe"
   },
+  "routing.conditions.validateNotHere": {
+    "message": "검증으로는 이 입력을 확인할 수 없습니다. 프로필을 저장할 때 확인합니다.",
+    "sourceHash": "a8ee6c75808a9a03"
+  },
   "routing.conditions.validating": {
     "message": "검증 중",
     "sourceHash": "5a1a167e3d90301d"
@@ -20610,6 +20630,10 @@
   "routing.dmn.cancel": {
     "message": "취소",
     "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "routing.dmn.closeAria": {
+    "message": "대화 상자 닫기",
+    "sourceHash": "c8df66c5fe3f97d0"
   },
   "routing.dmn.confirmBody": {
     "message": "{file}에 라우팅 규칙 {rules, plural, other {#개}}가 있습니다. 이 규칙이 테이블의 모든 라우팅 규칙을 대체합니다.",
@@ -20634,10 +20658,6 @@
   "routing.dmn.importError": {
     "message": "파일을 가져올 수 없음",
     "sourceHash": "2343af8e694b9991"
-  },
-  "routing.dmn.otherStep": {
-    "message": "이 파일의 테이블은 검토 라우팅 단계가 아니라 훅 지점에서 실행되므로 이 테이블을 대체할 수 없습니다. idp-cli config-routing-import로 추가하세요.",
-    "sourceHash": "eb3ac56d4aba9458"
   },
   "routing.dmn.replace": {
     "message": "대체",
@@ -20666,6 +20686,10 @@
   "routing.guided.between": {
     "message": "범위",
     "sourceHash": "c1ea3f5e7aa47303"
+  },
+  "routing.guided.booleanCondition": {
+    "message": "{condition}: {value}",
+    "sourceHash": "6cc90416398e6568"
   },
   "routing.guided.cannotShow": {
     "message": "가이드 컨트롤로 이 표현식을 표시할 수 없습니다.",
@@ -20791,6 +20815,122 @@
     "message": "예",
     "sourceHash": "85a39ab345d672ff"
   },
+  "routing.hooks.add": {
+    "message": "추가",
+    "sourceHash": "9fd728c66c9a256b"
+  },
+  "routing.hooks.addHook": {
+    "message": "훅 추가",
+    "sourceHash": "6c27cd57b68758c9"
+  },
+  "routing.hooks.addLambda": {
+    "message": "Lambda 함수",
+    "sourceHash": "1bf31abcae9b6b35"
+  },
+  "routing.hooks.addTable": {
+    "message": "라우팅 테이블",
+    "sourceHash": "10f46d1a9dbc6e4c"
+  },
+  "routing.hooks.adminsOnly": {
+    "message": "관리자만 라우팅 테이블을 변경할 수 있습니다.",
+    "sourceHash": "ea52a54493347a4b"
+  },
+  "routing.hooks.afterSections": {
+    "message": "섹션이 추출된 후 문서당 한 번 실행됩니다.",
+    "sourceHash": "4f45447fefe914d0"
+  },
+  "routing.hooks.badge": {
+    "message": "라우팅 테이블",
+    "sourceHash": "10f46d1a9dbc6e4c"
+  },
+  "routing.hooks.cancel": {
+    "message": "취소",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "routing.hooks.close": {
+    "message": "대화 상자 닫기",
+    "sourceHash": "c8df66c5fe3f97d0"
+  },
+  "routing.hooks.lambdasPerSection": {
+    "message": "위의 Lambda 훅은 섹션마다 실행됩니다.",
+    "sourceHash": "d8798b462b42624a"
+  },
+  "routing.hooks.leavesBuiltIn": {
+    "message": "이 테이블을 옮기면 검토 라우팅 단계에 테이블이 남지 않으며, 그러면 해당 단계는 기본 제공 라우팅 규칙을 사용합니다.",
+    "sourceHash": "21133acc02558eea"
+  },
+  "routing.hooks.modalHeader": {
+    "message": "라우팅 테이블 추가",
+    "sourceHash": "9c8443519e59a82e"
+  },
+  "routing.hooks.noTableToAdd": {
+    "message": "추가할 다른 라우팅 테이블이 없습니다. 라우팅 규칙 탭에서 추가하세요.",
+    "sourceHash": "a89733b67f507372"
+  },
+  "routing.hooks.off": {
+    "message": "이 테이블은 꺼져 있습니다. 여기에 추가하면 켜집니다.",
+    "sourceHash": "ab5cc6adcaff66c5"
+  },
+  "routing.hooks.open": {
+    "message": "라우팅 규칙에서 열기",
+    "sourceHash": "db7f5dedbaca923c"
+  },
+  "routing.hooks.openAria": {
+    "message": "라우팅 규칙에서 {label} 열기",
+    "sourceHash": "6e285cb251c9997f"
+  },
+  "routing.hooks.order": {
+    "message": "순서 {order, number}",
+    "sourceHash": "6922d528412922a7"
+  },
+  "routing.hooks.orderDescription": {
+    "message": "단계의 Lambda 훅 중에서 숫자가 낮을수록 먼저 실행됩니다.",
+    "sourceHash": "0518a2178b14bb8b"
+  },
+  "routing.hooks.orderInvalid": {
+    "message": "정수를 입력하세요.",
+    "sourceHash": "b0a800d6ab5e582d"
+  },
+  "routing.hooks.orderLabel": {
+    "message": "순서",
+    "sourceHash": "6be090825c997103"
+  },
+  "routing.hooks.remove": {
+    "message": "이 단계에서 제거",
+    "sourceHash": "0d35d7f3d46cac7f"
+  },
+  "routing.hooks.removeAria": {
+    "message": "이 단계에서 {label} 제거",
+    "sourceHash": "6d467c45174f65ce"
+  },
+  "routing.hooks.rules": {
+    "message": "{count, plural, other {라우팅 규칙 #개}}",
+    "sourceHash": "1fa8ab6f6bac07fd"
+  },
+  "routing.hooks.rulesNotHere": {
+    "message": "{count, plural, other {이 테이블의 라우팅 규칙 #개를 이 단계에서 실행할 수 없습니다. 저장하기 전에 라우팅 규칙 탭에서 변경하세요.}}",
+    "sourceHash": "cdb63b5ceed1d3cb"
+  },
+  "routing.hooks.runsAtReviewRouting": {
+    "message": "이 테이블은 검토 라우팅 단계에서 실행됩니다. 여기에 추가하면 이동합니다.",
+    "sourceHash": "00efaa8d3e34b4e1"
+  },
+  "routing.hooks.runsElsewhere": {
+    "message": "이 테이블은 {stage} 후에 실행됩니다. 여기에 추가하면 이동합니다.",
+    "sourceHash": "0b0d69e83cfc77f2"
+  },
+  "routing.hooks.tableDescription": {
+    "message": "테이블은 라우팅 규칙 탭에서 편집합니다. 테이블은 한 지점에서만 실행됩니다.",
+    "sourceHash": "f3828435bde12d3c"
+  },
+  "routing.hooks.tableLabel": {
+    "message": "라우팅 테이블",
+    "sourceHash": "10f46d1a9dbc6e4c"
+  },
+  "routing.hooks.tablePlaceholder": {
+    "message": "테이블 선택",
+    "sourceHash": "d04f05fbc30a36e7"
+  },
   "routing.input.classPresent": {
     "message": "클래스 있음",
     "sourceHash": "21be2fe7377aca1c"
@@ -20814,6 +20954,10 @@
   "routing.input.fieldValue": {
     "message": "필드 값",
     "sourceHash": "ca3653fa9b7844f0"
+  },
+  "routing.input.hookResult": {
+    "message": "훅 결과",
+    "sourceHash": "c7202874f6046c7f"
   },
   "routing.input.missingRequiredFieldCount": {
     "message": "누락된 필수 필드 수",
@@ -20867,9 +21011,17 @@
     "message": "라우팅 규칙 추가",
     "sourceHash": "f0b5b553a838c5ce"
   },
+  "routing.layout.addTable": {
+    "message": "라우팅 테이블 추가",
+    "sourceHash": "992199425e9733a1"
+  },
   "routing.layout.builtIn": {
     "message": "기본 제공",
     "sourceHash": "1f43948106d1d47f"
+  },
+  "routing.layout.builtInAtReviewRouting": {
+    "message": "검토 라우팅 단계에서 실행되는 테이블이 없으므로 해당 단계는 기본 제공 라우팅 규칙을 사용합니다.",
+    "sourceHash": "8e6fc53f3dff71ec"
   },
   "routing.layout.conditionsColumn": {
     "message": "조건",
@@ -20879,10 +21031,6 @@
     "message": "({count, number})",
     "sourceHash": "129bbf4d20671ba7"
   },
-  "routing.layout.defaultNoReview": {
-    "message": "검토 안 함",
-    "sourceHash": "61231fe7fa8d6690"
-  },
   "routing.layout.defaultOutcomeDescription": {
     "message": "일치하는 라우팅 규칙이 없는 문서의 처리 방식입니다.",
     "sourceHash": "a62f36aa4909daba"
@@ -20890,10 +21038,6 @@
   "routing.layout.defaultOutcomeLabel": {
     "message": "기본 결과",
     "sourceHash": "0c9a76a100d19a0b"
-  },
-  "routing.layout.defaultQueue": {
-    "message": "검토 대기열로 보내기",
-    "sourceHash": "8115e97dd1dcac47"
   },
   "routing.layout.defaultQueueLabel": {
     "message": "기본 결과의 대기열",
@@ -20919,6 +21063,42 @@
     "message": "정책 규칙 검증 후, 모든 조건을 충족하는 첫 번째 활성 라우팅 규칙이 문서의 검토 여부와 대기열을 결정합니다. 라우팅 규칙은 표시된 순서대로 평가됩니다.",
     "sourceHash": "7dcd0007991196a7"
   },
+  "routing.layout.dragCancel": {
+    "message": "라우팅 규칙 {id}의 이동을 취소했습니다. {total}개 중 {position}번째 위치에 그대로 있습니다.",
+    "sourceHash": "e995d1389a10e91f"
+  },
+  "routing.layout.dragEndMoved": {
+    "message": "라우팅 규칙 {id}을(를) 놓았습니다. 이제 {total}개 중 {position}번째 위치에 있습니다.",
+    "sourceHash": "df3a4170b5185ac0"
+  },
+  "routing.layout.dragEndNothing": {
+    "message": "라우팅 규칙 {id}을(를) 목록 밖에 놓았습니다. {total}개 중 {position}번째 위치에 그대로 있습니다.",
+    "sourceHash": "0fa86150c273352b"
+  },
+  "routing.layout.dragEndUnmoved": {
+    "message": "라우팅 규칙 {id}을(를) 원래 위치인 {total}개 중 {position}번째 위치에 놓았습니다. 아무것도 이동하지 않았습니다.",
+    "sourceHash": "4616fd2e4cfcdabe"
+  },
+  "routing.layout.dragInstructions": {
+    "message": "라우팅 규칙을 선택하려면 스페이스 키 또는 Enter 키를 누르세요. 선택한 상태에서 위쪽 및 아래쪽 화살표 키를 눌러 이동한 후, 스페이스 키 또는 Enter 키를 눌러 놓거나 Esc 키를 눌러 취소하세요. 각 규칙의 메뉴에도 위로 이동과 아래로 이동이 있습니다.",
+    "sourceHash": "9e340c06af4d2710"
+  },
+  "routing.layout.dragOver": {
+    "message": "라우팅 규칙 {id}이(가) {total}개 중 {position}번째 위치 위에 있습니다. 여기에 놓으면 해당 위치로 이동합니다.",
+    "sourceHash": "efa1228a76c43bb3"
+  },
+  "routing.layout.dragOverNothing": {
+    "message": "라우팅 규칙 {id}이(가) 놓을 수 있는 위치 위에 있지 않습니다.",
+    "sourceHash": "51ae1e8b6a464b64"
+  },
+  "routing.layout.dragOverSelf": {
+    "message": "라우팅 규칙 {id}이(가) 원래 위치인 {total}개 중 {position}번째 위치 위에 있습니다. 여기에 놓으면 아무것도 이동하지 않습니다.",
+    "sourceHash": "bc525c9f1ec0549e"
+  },
+  "routing.layout.dragStart": {
+    "message": "라우팅 규칙 {id}을(를) 선택했습니다. 현재 위치는 {total}개 중 {position}번째입니다.",
+    "sourceHash": "23def280f5b7da49"
+  },
   "routing.layout.duplicate": {
     "message": "복제",
     "sourceHash": "02cdaabfca805d6a"
@@ -20930,6 +21110,10 @@
   "routing.layout.editNamedRule": {
     "message": "라우팅 규칙 {id} 편집",
     "sourceHash": "32162dca2ec17be3"
+  },
+  "routing.layout.emptyAtReviewRouting": {
+    "message": "모든 문서에 기본 결과가 적용됩니다. 이 테이블이 기본 제공 라우팅 규칙을 대체하므로 기본 제공 규칙은 실행되지 않습니다.",
+    "sourceHash": "cbcf7c165041c74a"
   },
   "routing.layout.emptyDescription": {
     "message": "모든 문서에 기본 결과가 적용됩니다.",
@@ -20958,10 +21142,6 @@
   "routing.layout.exportDmn15": {
     "message": "DMN 1.5 내보내기",
     "sourceHash": "512563342396382d"
-  },
-  "routing.layout.header": {
-    "message": "라우팅 규칙",
-    "sourceHash": "2cf589794a6f8d04"
   },
   "routing.layout.idColumn": {
     "message": "ID",
@@ -21023,10 +21203,6 @@
     "message": "순서",
     "sourceHash": "6be090825c997103"
   },
-  "routing.layout.queuePlaceholder": {
-    "message": "대기열 선택",
-    "sourceHash": "99e06d779006690a"
-  },
   "routing.layout.queuesError": {
     "message": "검토 대기열을 로드할 수 없어 대기열이 ID로 표시되며 확인할 수 없습니다.",
     "sourceHash": "1290536d42bc7186"
@@ -21055,9 +21231,17 @@
     "message": "테이블에 모든 기본 제공 라우팅 규칙이 있습니다.",
     "sourceHash": "3be92bc32842128c"
   },
+  "routing.layout.roleDescription": {
+    "message": "순서를 변경할 수 있는 라우팅 규칙",
+    "sourceHash": "df537d8f7b93c25d"
+  },
   "routing.layout.ruleLimit": {
     "message": "테이블에는 라우팅 규칙을 최대 {max, number}개까지 둘 수 있습니다.",
     "sourceHash": "a76d30e10f366666"
+  },
+  "routing.layout.sectionErrorHeader": {
+    "message": "구성이 저장되지 않음: 라우팅 섹션이 거부되었습니다",
+    "sourceHash": "43562bd0a3b18357"
   },
   "routing.layout.serverErrorHeader": {
     "message": "구성이 저장되지 않음: 라우팅 테이블이 거부됨",
@@ -21071,6 +21255,18 @@
     "message": "{rule}은(는) 일치하지 않습니다. 일치할 모든 문서를 앞에 있는 {earlier}이(가) 가져갑니다.",
     "sourceHash": "4d3a89a7518c6434"
   },
+  "routing.layout.tableLimit": {
+    "message": "프로필에는 라우팅 테이블을 최대 {max, number}개까지 둘 수 있습니다.",
+    "sourceHash": "2e1aa526e4c5ba3c"
+  },
+  "routing.layout.tablesDescription": {
+    "message": "테이블은 실행 순서대로 표시됩니다. 꺼진 테이블은 자리를 유지합니다. 테이블이 실행되는 시점은 여기 또는 처리 설정에 있는 단계의 훅 목록에서 설정하세요.",
+    "sourceHash": "d49ea7b1b8d48088"
+  },
+  "routing.layout.tablesHeader": {
+    "message": "라우팅 테이블",
+    "sourceHash": "c66695aa94f9aad3"
+  },
   "routing.layout.unknownDefaultQueue": {
     "message": "기본 결과가 문서를 {queue}(으)로 보내지만 이는 검토 대기열이 아닙니다.",
     "sourceHash": "48ff9d744567aa47"
@@ -21082,6 +21278,182 @@
   "routing.layout.unknownQueueItem": {
     "message": "{rule}이(가) 문서를 {queue}(으)로 보내지만 이는 검토 대기열이 아닙니다. 검토 관리에서 대기열을 생성하거나 다른 대기열을 선택하세요.",
     "sourceHash": "d5ea77982aeb2532"
+  },
+  "routing.outcome.addOverride": {
+    "message": "설정 추가",
+    "sourceHash": "09bf81a4c7f5a1ef"
+  },
+  "routing.outcome.iconNoAction": {
+    "message": "작업 없음",
+    "sourceHash": "d9c3df4862a6bba1"
+  },
+  "routing.outcome.iconNoReview": {
+    "message": "검토 없음",
+    "sourceHash": "61231fe7fa8d6690"
+  },
+  "routing.outcome.iconOverride": {
+    "message": "설정 변경됨",
+    "sourceHash": "4a2681d6ee74bb80"
+  },
+  "routing.outcome.iconReview": {
+    "message": "사람 검토",
+    "sourceHash": "c1f43b8fad7537eb"
+  },
+  "routing.outcome.iconRunFrom": {
+    "message": "다시 처리됨",
+    "sourceHash": "198bb8fc646bc7b5"
+  },
+  "routing.outcome.keyDuplicate": {
+    "message": "이 설정은 이미 목록에 있습니다.",
+    "sourceHash": "489ed29f12834627"
+  },
+  "routing.outcome.keyNotAllowed": {
+    "message": "이 설정은 여기에서 재정의할 수 없습니다.",
+    "sourceHash": "759950a42cb53960"
+  },
+  "routing.outcome.keyRequired": {
+    "message": "설정을 선택하세요.",
+    "sourceHash": "7b7ce5ae0abc2756"
+  },
+  "routing.outcome.kindNotHere": {
+    "message": "여기에서 실행되는 테이블은 이 결과를 사용할 수 없습니다. 다른 결과를 선택하거나 테이블이 실행되는 시점을 변경하세요.",
+    "sourceHash": "19ff43c81c223ccf"
+  },
+  "routing.outcome.kindNotSupported": {
+    "message": "이 결과는 아직 지원되지 않습니다. 다른 결과를 선택하세요.",
+    "sourceHash": "2f259360a91d0547"
+  },
+  "routing.outcome.noAction": {
+    "message": "작업 없음",
+    "sourceHash": "d9c3df4862a6bba1"
+  },
+  "routing.outcome.noActionDescription": {
+    "message": "처리가 계속됩니다.",
+    "sourceHash": "5c506eae0d5db7e5"
+  },
+  "routing.outcome.notSupported": {
+    "message": "아직 지원되지 않습니다.",
+    "sourceHash": "6f32a27baab376c0"
+  },
+  "routing.outcome.override": {
+    "message": "설정 재정의",
+    "sourceHash": "b1ee1e5460bd9b0d"
+  },
+  "routing.outcome.overrideDescription": {
+    "message": "이 실행의 이후 단계는 입력한 설정을 사용합니다.",
+    "sourceHash": "51f402d56b5c534e"
+  },
+  "routing.outcome.overridesDescription": {
+    "message": "아직 실행되지 않은 단계의 설정이 제공됩니다.",
+    "sourceHash": "bcbfb00e396ee0f5"
+  },
+  "routing.outcome.overridesEmpty": {
+    "message": "재정의할 설정이 없습니다.",
+    "sourceHash": "e7f7bf27619a8817"
+  },
+  "routing.outcome.overridesLabel": {
+    "message": "재정의할 설정",
+    "sourceHash": "5704a87fca4995bb"
+  },
+  "routing.outcome.overridesRequired": {
+    "message": "재정의할 설정을 추가하세요.",
+    "sourceHash": "850041c6f98ee012"
+  },
+  "routing.outcome.overridesRunFromDescription": {
+    "message": "새 실행은 이 값을 사용합니다. 새 실행이 수행하는 단계의 설정이 제공됩니다.",
+    "sourceHash": "fa3939f18d8fe292"
+  },
+  "routing.outcome.profileDescription": {
+    "message": "문서를 다시 실행할 때 사용하는 구성 프로필입니다.",
+    "sourceHash": "9e04031c57cb3c6c"
+  },
+  "routing.outcome.profileLabel": {
+    "message": "프로필",
+    "sourceHash": "d696a35bdd1883da"
+  },
+  "routing.outcome.profileOrOverrides": {
+    "message": "다른 프로필을 선택하거나 재정의할 설정을 추가하세요.",
+    "sourceHash": "5166aa628aec4e0c"
+  },
+  "routing.outcome.profileSame": {
+    "message": "이 프로필",
+    "sourceHash": "dd074a217c09afb3"
+  },
+  "routing.outcome.removeOverride": {
+    "message": "제거",
+    "sourceHash": "c3812fc4acb861d5"
+  },
+  "routing.outcome.runFrom": {
+    "message": "특정 단계부터 다시 실행",
+    "sourceHash": "4de4b353608d28f5"
+  },
+  "routing.outcome.runFromDescription": {
+    "message": "이 실행이 종료됩니다. 선택한 단계부터 다른 프로필이나 다른 설정으로 문서를 다시 실행합니다.",
+    "sourceHash": "f99c916d22761d52"
+  },
+  "routing.outcome.settingLabel": {
+    "message": "설정",
+    "sourceHash": "818cd8d91aea3a16"
+  },
+  "routing.outcome.settingPlaceholder": {
+    "message": "설정 선택",
+    "sourceHash": "696cba59b8361c29"
+  },
+  "routing.outcome.startAtDescription": {
+    "message": "다음 단계 또는 이전 단계를 선택하세요. 문서는 ID를 유지합니다.",
+    "sourceHash": "3a69f0fc0f7276d9"
+  },
+  "routing.outcome.startAtLabel": {
+    "message": "시작 단계",
+    "sourceHash": "334c284f438cdc24"
+  },
+  "routing.outcome.startAtNotHere": {
+    "message": "여기에서 실행되는 테이블은 이 단계를 시작할 수 없습니다. 다음 단계 또는 이전 단계를 선택하세요.",
+    "sourceHash": "bd83511f9d80d3b6"
+  },
+  "routing.outcome.startAtNotInBlueprintMode": {
+    "message": "이 프로필은 블루프린트 모드를 사용하며, 이 모드에서는 정책 규칙 검증부터만 문서를 다시 실행할 수 있습니다.",
+    "sourceHash": "1dec9d5d27baa231"
+  },
+  "routing.outcome.startAtPlaceholder": {
+    "message": "단계 선택",
+    "sourceHash": "f1fb3b3ce71b8232"
+  },
+  "routing.outcome.startAtRequired": {
+    "message": "문서를 다시 실행할 시작 단계를 선택하세요.",
+    "sourceHash": "4f0bbc790a4166bf"
+  },
+  "routing.outcome.valueBoolean": {
+    "message": "켜짐 또는 꺼짐을 선택하세요.",
+    "sourceHash": "7fd7f3fbe574b0d0"
+  },
+  "routing.outcome.valueCount": {
+    "message": "1 이상의 정수를 입력하세요.",
+    "sourceHash": "0a42e91a0f8a9650"
+  },
+  "routing.outcome.valueLabel": {
+    "message": "값",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "routing.outcome.valueNumber": {
+    "message": "0 이상의 숫자를 입력하세요.",
+    "sourceHash": "ec452aa648b7942f"
+  },
+  "routing.outcome.valueOff": {
+    "message": "꺼짐",
+    "sourceHash": "ca7981b46ecf2c17"
+  },
+  "routing.outcome.valueOn": {
+    "message": "켜짐",
+    "sourceHash": "130011756125313c"
+  },
+  "routing.outcome.valueRatio": {
+    "message": "0에서 1 사이의 숫자를 입력하세요.",
+    "sourceHash": "59ccb16b94e19dc5"
+  },
+  "routing.outcome.valueRequired": {
+    "message": "값을 입력하세요.",
+    "sourceHash": "8b347a23ecbb7b44"
   },
   "routing.reason.bytes": {
     "message": "{used, number}/{max, number}바이트",
@@ -21134,6 +21506,10 @@
   "routing.ruleModal.close": {
     "message": "닫기",
     "sourceHash": "7d9eb7acb13e2462"
+  },
+  "routing.ruleModal.closeAria": {
+    "message": "대화 상자 닫기",
+    "sourceHash": "c8df66c5fe3f97d0"
   },
   "routing.ruleModal.conditionsCounter": {
     "message": "({count, number}/{max, number})",
@@ -21199,9 +21575,17 @@
     "message": "대기열에 배치된 문서에서 검토자에게 표시되는 이름입니다.",
     "sourceHash": "b475e4c26d8a1453"
   },
+  "routing.ruleModal.labelDescriptionHook": {
+    "message": "일치할 때 문서 기록에 표시되는 이름입니다.",
+    "sourceHash": "f12f75dbf1b1ef6f"
+  },
   "routing.ruleModal.labelLabel": {
     "message": "레이블",
     "sourceHash": "0e66373f45dcf3dd"
+  },
+  "routing.ruleModal.labelTooLong": {
+    "message": "최대 {max, number}바이트까지 사용하세요.",
+    "sourceHash": "63c9f99f03e4312f"
   },
   "routing.ruleModal.outcomeGroup": {
     "message": "결과 및 이유",
@@ -21263,9 +21647,157 @@
     "message": "구성이 저장되지 않았습니다",
     "sourceHash": "77e95411d4707aab"
   },
+  "routing.ruleModal.unsavedDraft": {
+    "message": "라우팅 규칙 대화 상자에 아직 테이블에 반영되지 않은 변경 사항이 있습니다. 나가시겠습니까?",
+    "sourceHash": "96a9037201c74bdc"
+  },
   "routing.ruleModal.viewHeader": {
     "message": "라우팅 규칙 {id}",
     "sourceHash": "75157bfb4318b606"
+  },
+  "routing.runsAfter.label": {
+    "message": "실행 시점(이 단계 후)",
+    "sourceHash": "13d3d5112ec584eb"
+  },
+  "routing.stage.postClassification": {
+    "message": "분류",
+    "sourceHash": "72f049954fdd06c8"
+  },
+  "routing.stage.postExtraction": {
+    "message": "추출(모든 섹션 후)",
+    "sourceHash": "266d998794adf517"
+  },
+  "routing.stage.postOcr": {
+    "message": "OCR",
+    "sourceHash": "5e5bea5354e3f22e"
+  },
+  "routing.stage.postRuleValidation": {
+    "message": "정책 규칙 검증",
+    "sourceHash": "758363bf8608c16c"
+  },
+  "routing.stage.reviewRouting": {
+    "message": "검토 라우팅 단계",
+    "sourceHash": "62db33a9acc5184d"
+  },
+  "routing.table.addRuleAria": {
+    "message": "{label}에 라우팅 규칙 추가",
+    "sourceHash": "ab19304aa133bd25"
+  },
+  "routing.table.closeAria": {
+    "message": "대화 상자 닫기",
+    "sourceHash": "c8df66c5fe3f97d0"
+  },
+  "routing.table.delete": {
+    "message": "테이블 삭제",
+    "sourceHash": "c34051351939891f"
+  },
+  "routing.table.deleteBody": {
+    "message": "테이블과 해당 라우팅 규칙이 제거됩니다. 구성을 저장할 때까지는 아무것도 저장되지 않습니다.",
+    "sourceHash": "a7f7844826bb7421"
+  },
+  "routing.table.deleteHeader": {
+    "message": "라우팅 테이블 {label}을(를) 삭제하시겠습니까?",
+    "sourceHash": "fd8b1315ce6a1b2d"
+  },
+  "routing.table.deleteLast": {
+    "message": "프로필에는 라우팅 테이블이 하나 이상 있어야 합니다.",
+    "sourceHash": "0b2dc0144d4041e4"
+  },
+  "routing.table.editLabel": {
+    "message": "{label}의 레이블 편집",
+    "sourceHash": "2c78ae1ee8d95ab4"
+  },
+  "routing.table.hookDescription": {
+    "message": "조건이 충족되는 첫 번째 활성화된 라우팅 규칙이 문서의 처리 방식을 결정합니다. 라우팅 규칙은 표시된 순서대로 평가됩니다.",
+    "sourceHash": "d2b6fa899abf29dd"
+  },
+  "routing.table.labelCancel": {
+    "message": "취소",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "routing.table.labelInput": {
+    "message": "테이블 레이블",
+    "sourceHash": "8897c3bcf190b070"
+  },
+  "routing.table.labelSave": {
+    "message": "저장",
+    "sourceHash": "1509f561f2416598"
+  },
+  "routing.table.labelTooLong": {
+    "message": "최대 {max, number}바이트까지 사용하세요.",
+    "sourceHash": "63c9f99f03e4312f"
+  },
+  "routing.table.moreActionsAria": {
+    "message": "{label}에 대한 추가 작업",
+    "sourceHash": "a72672e1e8600f99"
+  },
+  "routing.table.notInBlueprintModeRefused": {
+    "message": "이 프로필은 블루프린트 모드를 사용하며, 이 모드는 {stage} 지점에 도달하지 않습니다. 켜져 있든 꺼져 있든 테이블이 이 지점에서 실행되도록 설정되어 있으면 구성을 저장할 수 없습니다. 정책 규칙 검증 또는 검토 라우팅 단계를 선택하세요.",
+    "sourceHash": "3da5348fed4242ef"
+  },
+  "routing.table.off": {
+    "message": "꺼짐",
+    "sourceHash": "ca7981b46ecf2c17"
+  },
+  "routing.table.on": {
+    "message": "켜짐",
+    "sourceHash": "130011756125313c"
+  },
+  "routing.table.onAria": {
+    "message": "라우팅 테이블 {label} 켜기",
+    "sourceHash": "7a70eacedc5c0dc6"
+  },
+  "routing.table.orderInvalid": {
+    "message": "정수를 입력하세요. 숫자가 낮을수록 먼저 실행됩니다.",
+    "sourceHash": "8a1c0b4a340d5190"
+  },
+  "routing.table.orderLabel": {
+    "message": "순서",
+    "sourceHash": "6be090825c997103"
+  },
+  "routing.table.outcomeOverride": {
+    "message": "{settings} 재정의",
+    "sourceHash": "2dbf0850d8957302"
+  },
+  "routing.table.outcomeRunFrom": {
+    "message": "{step}부터 다시 실행",
+    "sourceHash": "7668893a41b9de61"
+  },
+  "routing.table.outcomeRunFromProfile": {
+    "message": "{profile} 프로필로 {step}부터 다시 실행",
+    "sourceHash": "fb25cba0a9ffcc88"
+  },
+  "routing.table.reviewRoutingTaken": {
+    "message": "검토 라우팅 단계는 테이블 하나만 실행하며, 다른 테이블이 이미 이 단계에서 실행됩니다. 이 테이블을 끄거나 다른 단계를 선택하세요.",
+    "sourceHash": "a04996e0e3ee9bb6"
+  },
+  "routing.table.rowInputsNotHere": {
+    "message": "이 단계에서 값 없음: {inputs}",
+    "sourceHash": "484d3e837c22148f"
+  },
+  "routing.table.rowOutcomeNotHere": {
+    "message": "이 단계에서 사용할 수 없음",
+    "sourceHash": "0d2697396ecbcba8"
+  },
+  "routing.table.stageProblemInputs": {
+    "message": "{count, plural, other {{rule}에서 읽는 {inputs}의 값이 이 단계에는 없습니다.}}",
+    "sourceHash": "a75e4c7b75ee8810"
+  },
+  "routing.table.stageProblemOutcome": {
+    "message": "{rule}에 이 단계의 테이블이 사용할 수 없는 결과가 있습니다.",
+    "sourceHash": "33ede6d71672b597"
+  },
+  "routing.table.stageProblemsBody": {
+    "message": "이 라우팅 규칙을 변경하거나 테이블이 다른 단계에서 실행되도록 할 때까지 구성을 저장할 수 없습니다.",
+    "sourceHash": "f1e327cd65bec90e"
+  },
+  "routing.table.stageProblemsHeader": {
+    "message": "이 단계에서 실행할 수 없는 라우팅 규칙",
+    "sourceHash": "8a1cdaa3d8c3d788"
+  },
+  "routing.table.testOff": {
+    "message": "이 테이블은 꺼져 있습니다. 테스트에서는 켜져 있는 것처럼 실행합니다.",
+    "sourceHash": "0c166376413c10b1"
   },
   "routing.testPanel.decisionContinue": {
     "message": "검토 없음: 처리 계속",
