@@ -1,0 +1,687 @@
+{
+ "schemaVersion": 1,
+ "components": [
+  {
+   "kind": "python",
+   "name": "CacheControl",
+   "version": "0.14.1",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/psf/cachecontrol",
+   "files": [
+    {
+     "file": "texts/psf-cachecontrol-v0.14.1-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/psf/cachecontrol/v0.14.1/LICENSE.txt",
+     "sha256": "86eeee87be2a43f3ff1f56496f451f69243926f025fedbb033666c304c4c161b"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "certifi",
+   "version": "2024.8.30",
+   "licence": "MPL-2.0",
+   "address": "https://github.com/certifi/python-certifi",
+   "files": [
+    {
+     "file": "texts/certifi-python-certifi-2024.08.30-LICENSE",
+     "source": "https://raw.githubusercontent.com/certifi/python-certifi/2024.08.30/LICENSE",
+     "sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "distlib",
+   "version": "0.3.9",
+   "licence": "PSF-2.0",
+   "address": "https://github.com/pypa/distlib",
+   "files": [
+    {
+     "file": "texts/pypa-distlib-0.3.9-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/pypa/distlib/0.3.9/LICENSE.txt",
+     "sha256": "808e10c8a6ab8deb149ff9b3fb19f447a808094606d712a9ca57fead3552599d"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "distro",
+   "version": "1.9.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/python-distro/distro",
+   "files": [
+    {
+     "file": "texts/python-distro-distro-v1.9.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/python-distro/distro/v1.9.0/LICENSE",
+     "sha256": "cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "idna",
+   "version": "3.10",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/kjd/idna",
+   "files": [
+    {
+     "file": "texts/kjd-idna-v3.10-LICENSE.md.txt",
+     "source": "https://raw.githubusercontent.com/kjd/idna/v3.10/LICENSE.md",
+     "sha256": "a59f0b0ef3635874109a4461ca44ff7a70d50696e814767bfaf721d4c9b0db0f"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "msgpack",
+   "version": "1.1.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/msgpack/msgpack-python",
+   "files": [
+    {
+     "file": "texts/msgpack-msgpack-python-v1.1.0-COPYING",
+     "source": "https://raw.githubusercontent.com/msgpack/msgpack-python/v1.1.0/COPYING",
+     "sha256": "492dedba85da5872f78e6091bcd1fea474d660d35acb4dee964b8aab3f007427"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "packaging",
+   "version": "24.2",
+   "licence": "Apache-2.0 OR BSD-2-Clause",
+   "address": "https://github.com/pypa/packaging",
+   "files": [
+    {
+     "file": "texts/pypa-packaging-24.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/pypa/packaging/24.2/LICENSE",
+     "sha256": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48"
+    },
+    {
+     "file": "texts/pypa-packaging-24.2-LICENSE.APACHE",
+     "source": "https://raw.githubusercontent.com/pypa/packaging/24.2/LICENSE.APACHE",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "file": "texts/pypa-packaging-24.2-LICENSE.BSD",
+     "source": "https://raw.githubusercontent.com/pypa/packaging/24.2/LICENSE.BSD",
+     "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "platformdirs",
+   "version": "4.3.6",
+   "licence": "MIT",
+   "address": "https://github.com/tox-dev/platformdirs",
+   "files": [
+    {
+     "file": "texts/tox-dev-platformdirs-4.3.6-LICENSE",
+     "source": "https://raw.githubusercontent.com/tox-dev/platformdirs/4.3.6/LICENSE",
+     "sha256": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "pygments",
+   "version": "2.18.0",
+   "licence": "BSD-2-Clause",
+   "address": "https://github.com/pygments/pygments",
+   "files": [
+    {
+     "file": "texts/pygments-pygments-2.18.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/pygments/pygments/2.18.0/LICENSE",
+     "sha256": "a9d66f1d526df02e29dce73436d34e56e8632f46c275bbdffc70569e882f9f17"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "pyproject-hooks",
+   "version": "1.2.0",
+   "licence": "MIT",
+   "address": "https://github.com/pypa/pyproject-hooks",
+   "files": [
+    {
+     "file": "texts/pypa-pyproject-hooks-v1.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/pypa/pyproject-hooks/v1.2.0/LICENSE",
+     "sha256": "1b22b049b5267d6dfc23a67bf4a84d8ec04b9fdfb1a51d360e42b4342c8b4154"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "requests",
+   "version": "2.32.3",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/psf/requests",
+   "files": [
+    {
+     "file": "texts/psf-requests-v2.32.3-LICENSE",
+     "source": "https://raw.githubusercontent.com/psf/requests/v2.32.3/LICENSE",
+     "sha256": "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "resolvelib",
+   "version": "1.0.1",
+   "licence": "ISC",
+   "address": "https://github.com/sarugaku/resolvelib",
+   "files": [
+    {
+     "file": "texts/sarugaku-resolvelib-1.0.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/sarugaku/resolvelib/1.0.1/LICENSE",
+     "sha256": "f388fd38cad13112c1dc0f669bbe80e7f84541edbafb72f3030d2ca7642c3c9d"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "rich",
+   "version": "13.9.4",
+   "licence": "MIT",
+   "address": "https://github.com/Textualize/rich",
+   "files": [
+    {
+     "file": "texts/Textualize-rich-v13.9.4-LICENSE",
+     "source": "https://raw.githubusercontent.com/Textualize/rich/v13.9.4/LICENSE",
+     "sha256": "deed7c17a4318158190a3ea239cc879a5a50271cebb98ae7025f48fbe58dca15"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "setuptools",
+   "version": "70.3.0",
+   "licence": "MIT",
+   "address": "https://github.com/pypa/setuptools",
+   "files": [
+    {
+     "file": "texts/pypa-setuptools-v70.3.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/pypa/setuptools/v70.3.0/LICENSE",
+     "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "tomli",
+   "version": "2.2.1",
+   "licence": "MIT",
+   "address": "https://github.com/hukkin/tomli",
+   "files": [
+    {
+     "file": "texts/hukkin-tomli-2.2.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/hukkin/tomli/2.2.1/LICENSE",
+     "sha256": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "truststore",
+   "version": "0.10.0",
+   "licence": "MIT",
+   "address": "https://github.com/sethmlarson/truststore",
+   "files": [
+    {
+     "file": "texts/sethmlarson-truststore-v0.10.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/sethmlarson/truststore/v0.10.0/LICENSE",
+     "sha256": "33be7b7e8fa4fd19b1760e1a8ed8a668bdab852c91b692dd41424bcb725a9fca"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "typing_extensions",
+   "version": "4.12.2",
+   "licence": "PSF-2.0",
+   "address": "https://github.com/python/typing_extensions",
+   "files": [
+    {
+     "file": "texts/python-typing_extensions-4.12.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/python/typing_extensions/4.12.2/LICENSE",
+     "sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "urllib3",
+   "version": "1.26.20",
+   "licence": "MIT",
+   "address": "https://github.com/urllib3/urllib3",
+   "files": [
+    {
+     "file": "texts/urllib3-urllib3-1.26.20-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/urllib3/urllib3/1.26.20/LICENSE.txt",
+     "sha256": "c37bf186e27cf9dbe9619e55edfe3cea7b30091ceb3da63c7dacbe0e6d77907b"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "tokenizers",
+   "version": "0.23.2",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/huggingface/tokenizers",
+   "files": [
+    {
+     "file": "texts/huggingface-tokenizers-v0.23.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/huggingface/tokenizers/v0.23.2/LICENSE",
+     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "z3-solver",
+   "version": "4.15.4.0",
+   "licence": "MIT",
+   "address": "https://github.com/Z3Prover/z3",
+   "files": [
+    {
+     "file": "texts/Z3Prover-z3-z3-4.15.4-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/Z3Prover/z3/z3-4.15.4/LICENSE.txt",
+     "sha256": "e617cad2ab9347e3129c2b171e87909332174e17961c5c3412d0799469111337"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "ch.obermuhlner:big-math",
+   "version": "2.0.1",
+   "licence": "MIT",
+   "address": "https://github.com/eobermuhlner/big-math",
+   "files": [
+    {
+     "file": "texts/eobermuhlner-big-math-v2.0.1-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/eobermuhlner/big-math/v2.0.1/LICENSE.txt",
+     "sha256": "3f2b8b72c971b8d96498a7cfbe19868a95dba71ff98e1c7e401cc2bbbaed8571"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "com.thoughtworks.xstream:xstream",
+   "version": "1.4.21",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/x-stream/xstream",
+   "files": [
+    {
+     "file": "texts/x-stream-xstream-XSTREAM_1_4_-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/x-stream/xstream/XSTREAM_1_4_21/LICENSE.txt",
+     "sha256": "336a3c767b0f5e7374b00dfb8a9ce6343c6ec00dd2fc2a714f7e8482c3fa2939"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "org.antlr:antlr-runtime",
+   "version": "3.5.2",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/antlr/antlr3",
+   "files": [
+    {
+     "file": "texts/antlr-antlr3-3.5.2-tool-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/antlr/antlr3/3.5.2/tool/LICENSE.txt",
+     "sha256": "95fc87cbe29814a32fc97f6f8eb7ae55e4816d4b75143635c4db736e7e374fa2"
+    }
+   ],
+   "note": "ANTLR 3's licence, from the tool/ directory of its repository at the 3.5.2 tag, which has no licence file at its root"
+  },
+  {
+   "kind": "maven",
+   "name": "org.antlr:antlr4-runtime",
+   "version": "4.13.2",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/antlr/antlr4",
+   "files": [
+    {
+     "file": "texts/antlr-antlr4-4.13.2-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/antlr/antlr4/4.13.2/LICENSE.txt",
+     "sha256": "3db1fb3ee79a4b4f9918fc4d0f6133bf18a3cf787f126cd22f8aa9b862281c0c"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "org.eclipse.jdt:ecj",
+   "version": "3.44.0",
+   "licence": "EPL-2.0",
+   "address": "https://github.com/eclipse-jdt/eclipse.jdt.core",
+   "files": [
+    {
+     "file": "texts/eclipse-jdt-eclipse.jdt.core-R4_38-LICENSE",
+     "source": "https://raw.githubusercontent.com/eclipse-jdt/eclipse.jdt.core/R4_38/LICENSE",
+     "sha256": "0becf16567beb77fa252b7664631dd177c8f9a1889e48995b45379c7130e5303"
+    }
+   ],
+   "note": "ecj 3.44.0 is the compiler of Eclipse 4.38; the licence is the JDT core repository's at the R4_38 tag"
+  },
+  {
+   "kind": "maven",
+   "name": "org.jpmml:pmml-model",
+   "version": "1.6.4",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/jpmml/jpmml-model",
+   "files": [
+    {
+     "file": "texts/jpmml-jpmml-model-1.6.4-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/jpmml/jpmml-model/1.6.4/LICENSE.txt",
+     "sha256": "bcd0dc401b889fe4e5178273b350a01d07d5f9acf5676763b527ac2e7696971c"
+    }
+   ]
+  },
+  {
+   "kind": "binary",
+   "name": "aws-lambda-web-adapter",
+   "version": "0.9.1",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/awslabs/aws-lambda-web-adapter",
+   "files": [
+    {
+     "file": "texts/awslabs-aws-lambda-web-adapter-v0.9.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/awslabs/aws-lambda-web-adapter/v0.9.1/LICENSE",
+     "sha256": "023940bf9dda5d4016fa383b9175786b80c35fd077ca2749b84e18097d0f69f8"
+    }
+   ]
+  },
+  {
+   "kind": "binary",
+   "name": "Go program /usr/local/bin/aws-lambda-rie",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/aws/aws-lambda-runtime-interface-emulator",
+   "files": [
+    {
+     "file": "texts/aws-aws-lambda-runtime-interface-emulator-v1.38-LICENSE",
+     "source": "https://raw.githubusercontent.com/aws/aws-lambda-runtime-interface-emulator/v1.38/LICENSE",
+     "sha256": "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b"
+    }
+   ],
+   "note": "AWS's Lambda runtime interface emulator, in AWS's Lambda base image; the licence is its public repository's"
+  },
+  {
+   "kind": "java",
+   "name": "Log4jHotPatch.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/corretto/hotpatch-for-apache-log4j2",
+   "files": [
+    {
+     "file": "texts/corretto-hotpatch-for-apache-log4j2-f139b6d63797-LICENSE",
+     "source": "https://raw.githubusercontent.com/corretto/hotpatch-for-apache-log4j2/f139b6d637976fcb4644d14411dca0c2f19a4a89/LICENSE",
+     "sha256": "0f802859885885b9a3bc000f06e4fd806135f2d3e073783d9a6a2803663d06d4"
+    }
+   ],
+   "note": "Amazon Corretto's hot patch for Apache Log4j 2, in AWS's Lambda Java base image"
+  },
+  {
+   "kind": "binary",
+   "name": "unattributed binary /var/runtime/bootstrap",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/aws/aws-lambda-java-libs",
+   "files": [
+    {
+     "file": "texts/aws-aws-lambda-java-libs-9f9998d566a3-LICENSE",
+     "source": "https://raw.githubusercontent.com/aws/aws-lambda-java-libs/9f9998d566a341175e51b87a43a7c9a48edc86e6/LICENSE",
+     "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    }
+   ],
+   "note": "the bootstrap of AWS's Lambda Java runtime interface client, in AWS's Lambda Java base image"
+  },
+  {
+   "kind": "binary",
+   "name": "unattributed binary /var/runtime/lib/jni/libaws-lambda-jni.linux-aarch_64.so",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/aws/aws-lambda-java-libs",
+   "files": [
+    {
+     "file": "texts/aws-aws-lambda-java-libs-9f9998d566a3-LICENSE",
+     "source": "https://raw.githubusercontent.com/aws/aws-lambda-java-libs/9f9998d566a341175e51b87a43a7c9a48edc86e6/LICENSE",
+     "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    }
+   ],
+   "note": "the native library of AWS's Lambda Java runtime interface client, in AWS's Lambda Java base image"
+  },
+  {
+   "kind": "binary",
+   "name": "unattributed binary /var/task/bin/z3",
+   "version": "",
+   "licence": "MIT",
+   "address": "https://github.com/Z3Prover/z3",
+   "files": [
+    {
+     "file": "texts/Z3Prover-z3-z3-4.15.4-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/Z3Prover/z3/z3-4.15.4/LICENSE.txt",
+     "sha256": "e617cad2ab9347e3129c2b171e87909332174e17961c5c3412d0799469111337"
+    }
+   ],
+   "note": "the z3 executable the z3-solver wheel installs"
+  },
+  {
+   "kind": "binary",
+   "name": "unattributed binary /var/task/libdecider.so",
+   "version": "",
+   "licence": "MIT AND Apache-2.0",
+   "address": "https://github.com/strands-labs/strands-decider",
+   "files": [
+    {
+     "file": "texts/ggml-org-llama.cpp-6184e92c57dc-LICENSE",
+     "source": "https://raw.githubusercontent.com/ggml-org/llama.cpp/6184e92c57dcd34de8a3e381d7641a5e75250d5f/LICENSE",
+     "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+    },
+    {
+     "file": "texts/strands-labs-strands-decider-79bf6e7184c1-LICENSE",
+     "source": "https://raw.githubusercontent.com/strands-labs/strands-decider/79bf6e7184c166990eec79034667cc0bfd445e12/LICENSE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+   ],
+   "note": "built by the publish from llama.cpp at commit 6184e92c57dc and the strands-decider shim at commit 79bf6e7184c1 (see /licenses/MODIFICATIONS.md in the image)"
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/davecgh/go-spew",
+   "version": "v1.1.1",
+   "licence": "ISC",
+   "address": "https://github.com/davecgh/go-spew",
+   "files": [
+    {
+     "file": "texts/davecgh-go-spew-v1.1.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/davecgh/go-spew/v1.1.1/LICENSE",
+     "sha256": "1b93a317849ee09d3d7e4f1d20c2b78ddb230b4becb12d7c224c927b9d470251"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/go-chi/chi/v5",
+   "version": "v5.4.0",
+   "licence": "MIT",
+   "address": "https://github.com/go-chi/chi",
+   "files": [
+    {
+     "file": "texts/go-chi-chi-v5.4.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/go-chi/chi/v5.4.0/LICENSE",
+     "sha256": "a2d51b7515acfaff2f7a88688650f2fc4fd99561383e72bba2305e3db59a1647"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/google/uuid",
+   "version": "v1.6.0",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/google/uuid",
+   "files": [
+    {
+     "file": "texts/google-uuid-v1.6.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/google/uuid/v1.6.0/LICENSE",
+     "sha256": "0a8d61ed3cbfd5312326e8126c31ce9c627a283adc99131b56896d29ada04b2d"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/jessevdk/go-flags",
+   "version": "v1.6.1",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/jessevdk/go-flags",
+   "files": [
+    {
+     "file": "texts/jessevdk-go-flags-v1.6.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/jessevdk/go-flags/v1.6.1/LICENSE",
+     "sha256": "399c48e1c027899b5c7de5e37cbd441081e8332bab41cedbf08d873b3a676819"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/orcaman/concurrent-map",
+   "version": "v1.0.0",
+   "licence": "MIT",
+   "address": "https://github.com/orcaman/concurrent-map",
+   "files": [
+    {
+     "file": "texts/orcaman-concurrent-map-v1.0.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/orcaman/concurrent-map/v1.0.0/LICENSE",
+     "sha256": "24e87a7a28fd918ce1157608adb53962ebee0cb047a901386b9615f934fb61a3"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/pmezard/go-difflib",
+   "version": "v1.0.0",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/pmezard/go-difflib",
+   "files": [
+    {
+     "file": "texts/pmezard-go-difflib-v1.0.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/pmezard/go-difflib/v1.0.0/LICENSE",
+     "sha256": "2eb550be6801c1ea434feba53bf6d12e7c71c90253e0a9de4a4f46cf88b56477"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/santhosh-tekuri/jsonschema/v5",
+   "version": "v5.3.1",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/santhosh-tekuri/jsonschema",
+   "files": [
+    {
+     "file": "texts/santhosh-tekuri-jsonschema-v5.3.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/santhosh-tekuri/jsonschema/v5.3.1/LICENSE",
+     "sha256": "c8858a5a76440bbca484e134cf7df46385d090dd18b2c58e650f939258802e5b"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/sirupsen/logrus",
+   "version": "v1.9.3",
+   "licence": "MIT",
+   "address": "https://github.com/sirupsen/logrus",
+   "files": [
+    {
+     "file": "texts/sirupsen-logrus-v1.9.3-LICENSE",
+     "source": "https://raw.githubusercontent.com/sirupsen/logrus/v1.9.3/LICENSE",
+     "sha256": "51a0c9ec7f8b7634181b8d4c03e5b5d204ac21d6e72f46c313973424664b2e6b"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/stretchr/objx",
+   "version": "v0.5.2",
+   "licence": "MIT",
+   "address": "https://github.com/stretchr/objx",
+   "files": [
+    {
+     "file": "texts/stretchr-objx-v0.5.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/stretchr/objx/v0.5.2/LICENSE",
+     "sha256": "b2663894033a05fd80261176cd8da1d72546e25842d5c1abcc852ca23b6b61b0"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/stretchr/testify",
+   "version": "v1.11.1",
+   "licence": "MIT",
+   "address": "https://github.com/stretchr/testify",
+   "files": [
+    {
+     "file": "texts/stretchr-testify-v1.11.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/stretchr/testify/v1.11.1/LICENSE",
+     "sha256": "f8e536c1c7b695810427095dc85f5f80d44ff7c10535e8a9486cf393e2599189"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "golang.org/x/sys",
+   "version": "v0.44.0",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/golang/sys",
+   "files": [
+    {
+     "file": "texts/golang-sys-v0.44.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/golang/sys/v0.44.0/LICENSE",
+     "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+    },
+    {
+     "file": "texts/golang-sys-v0.44.0-PATENTS",
+     "source": "https://raw.githubusercontent.com/golang/sys/v0.44.0/PATENTS",
+     "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "gopkg.in/yaml.v3",
+   "version": "v3.0.1",
+   "licence": "MIT AND Apache-2.0",
+   "address": "https://github.com/go-yaml/yaml",
+   "files": [
+    {
+     "file": "texts/go-yaml-yaml-v3.0.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/go-yaml/yaml/v3.0.1/LICENSE",
+     "sha256": "d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b"
+    },
+    {
+     "file": "texts/go-yaml-yaml-v3.0.1-NOTICE",
+     "source": "https://raw.githubusercontent.com/go-yaml/yaml/v3.0.1/NOTICE",
+     "sha256": "f6c2dd3a67b576eafb89b80200b8b1627230bf3821a0c14cb99a22ac19107d00"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "Go standard library",
+   "version": "go1.27.5",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/golang/go",
+   "files": [
+    {
+     "file": "texts/golang-go-go1.27.5-LICENSE",
+     "source": "https://raw.githubusercontent.com/golang/go/go1.27.5/LICENSE",
+     "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+    },
+    {
+     "file": "texts/golang-go-go1.27.5-PATENTS",
+     "source": "https://raw.githubusercontent.com/golang/go/go1.27.5/PATENTS",
+     "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+   ]
+  }
+ ]
+}

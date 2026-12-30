@@ -1905,6 +1905,65 @@ refuses it before building or uploading anything. `publish-pack`,
 `deploy --from-code` and `deploy-pack --from-code` take the same flags. All four
 need the checkout's `idp_sdk`.
 
+### The extension's third-party notice
+
+An extension's third-party software is attributed the way the accelerator's is (see
+[Third-party notices](deployment.md#third-party-notices)), in the same format:
+
+```
+THIRD-PARTY-LICENSES.txt                        beside ui-bundle.js, written by the UI build
+/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt     in each of the extension's images, written by the publish
+<extension base>/<version>/THIRD-PARTY-LICENSES.txt   the UI build's file, uploaded beside ui-bundle.js
+<extension base>/<version>/third-party-inventory.json the images' and the UI's components, machine-readable
+```
+
+The UI build writes its file with the accelerator's Vite plugin, and records the
+bundle's module graph with a second one. Add both to the extension's
+`vite.config.ts`, as the bundled extensions do:
+
+```ts
+import moduleGraph from '<accelerator checkout>/src/ui/scripts/vite-plugin-module-graph.mjs';
+import thirdPartyNotices, { extensionHeader } from '<accelerator checkout>/src/ui/scripts/third-party-notices.mjs';
+// ...
+plugins: [
+  react({ jsxRuntime: 'classic' }),
+  moduleGraph(),
+  thirdPartyNotices({ header: extensionHeader(manifest.displayName), allowEmpty: true }),
+],
+```
+
+The file's header is `The <display name> extension web UI includes the following
+third-party software/licensing:`. `allowEmpty` lets a bundle whose libraries all come
+from the host write the header alone. The build stops on a bundled package that
+declares no licence, whose licence is AGPL, or whose choice of licences the plugin's
+`ELECTIONS` does not settle. The publish sets `IDP_UI_MODULE_GRAPH` for the build, so
+`third-party-inventory.json` lists exactly the packages whose code is in
+`ui-bundle.js`; a UI build that records no graph is listed from its
+`package-lock.json` instead, with the missing graph as a blocker, and a UI build that
+writes no `THIRD-PARTY-LICENSES.txt` is a blocker too (the publish then uploads the
+file it renders itself in its place). `ui-bundle.js` is uploaded as the build wrote it.
+
+The images are read from the layout the publish just built, and each gets its file as
+a last layer before the layout is uploaded, so the digests the template names include
+it. The files say the extension's own code is under the accelerator's MIT-0 licence
+unless `feature.yaml` says otherwise:
+
+```yaml
+license: the proprietary licence in this extension's LICENSE file
+```
+
+The extension's own Python packages (every `pyproject.toml` in the project, and any
+`idp-` or `idp_` package) are first-party and not listed. An AGPL component or a
+JavaScript package manager (npm, npx, corepack, yarn or pnpm) in an image fails the
+publish whatever the settings.
+
+`--third-party-notice off` (or `IDP_THIRD_PARTY_NOTICE=off`, the setting `idp-cli
+publish` reads too) leaves the image files and the inventory out. Strict mode
+(`IDP_THIRD_PARTY_NOTICE_STRICT=1`, and the default for `--public`; set it to `0` to
+report blockers without failing) refuses a publish whose notice has a blocker (or
+anything it could not read) before the images, the template and the UI bundle are
+uploaded; the code zips `sam package` uploaded are already in the bucket.
+
 ### Out-of-tree extensions (a repository of their own)
 
 An extension does not have to live in the accelerator's repository. A closed-source

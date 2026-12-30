@@ -95,6 +95,17 @@ def _no_outbound_http(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _lenient_third_party_notice(monkeypatch):
+    """Publish tests about other things still generate the notice, but not strictly.
+
+    A public publish is strict by default, and the demo project has no UI build to
+    record a module graph, so its notice has blockers. The tests of the notice
+    itself (``test_publisher_images.py``) clear or set this as they need.
+    """
+    monkeypatch.setenv("IDP_THIRD_PARTY_NOTICE_STRICT", "0")
+
+
+@pytest.fixture(autouse=True)
 def _skip_when_sam_absent(monkeypatch):
     """Skip (not fail) any test that reaches the real `sam build`/`sam package`.
 
@@ -188,6 +199,12 @@ def demo_feature_project(tmp_path: Path) -> Path:
     (root / "feature-ui" / "dist").mkdir(parents=True)
     (root / "feature-ui" / "dist" / "ui-bundle.js").write_text(
         _bundle_body("demo-feature", "1.2.3"), encoding="utf-8"
+    )
+    # What src/ui/scripts/third-party-notices.mjs writes beside the bundle.
+    (root / "feature-ui" / "dist" / "THIRD-PARTY-LICENSES.txt").write_text(
+        "The Demo Feature extension's web UI includes the following third-party "
+        "software/licensing:\n",
+        encoding="utf-8",
     )
     return root
 

@@ -31,6 +31,12 @@
       "type": "string",
       "format": "uri"
     },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "The licence of the extension's own code, as its third-party notice states it, for example 'the proprietary licence in this extension's LICENSE file'. Default: the accelerator's MIT No Attribution licence (MIT-0)."
+    },
     "docsUrl": {
       "type": "string",
       "maxLength": 500,
