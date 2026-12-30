@@ -102,6 +102,8 @@ def source(tmp_path):
     (a / "test_index.py").write_text("raise SystemExit('tests are not shipped')\n")
     (a / "tests").mkdir()
     (a / "tests" / "helper.py").write_text("HELPER = 1\n")
+    (a / "manual_tests").mkdir()
+    (a / "manual_tests" / "run.py").write_text("RUN = 1\n")
     b = root / "functions" / "b"
     b.mkdir()
     (b / "index.py").write_text("def handler(event, context):\n    return 1\n")
@@ -213,6 +215,7 @@ def test_the_code_layer_leaves_out_tests_and_requirements(tools, source, tmp_pat
     assert "var/task/test_index.py" not in files
     assert "var/task/requirements.txt" not in files
     assert "var/task/tests/helper.py" not in files
+    assert "var/task/manual_tests/run.py" not in files
 
 
 # --------------------------------------------------------------------------- #

@@ -55,6 +55,8 @@ def checkout(tmp_path):
     (package / "pkg" / "__init__.py").write_text("X = 1\n")
     (package / "tests").mkdir()
     (package / "tests" / "test_pkg.py").write_text("raise SystemExit\n")
+    (package / "manual_tests" / "agents").mkdir(parents=True)
+    (package / "manual_tests" / "agents" / "run.py").write_text("raise SystemExit\n")
     image = root / "features" / "f" / "runtime"
     (image / "runtime").mkdir(parents=True)
     (image / "Dockerfile").write_text(
