@@ -1136,12 +1136,14 @@ the upgrade to 0.7.1, everything the runner left:
   `.tflock` lock file while a command holds the lock;
 - `ExtensionRoleBoundaryPolicy`, the permissions boundary of every role the runner
   created, when the host has no `PermissionsBoundaryArn` of its own;
-- the Parameter Store values `/idp/<StackName>/ExtensionTerraformStateBucketName` and
-  `/idp/<StackName>/ExtensionTerraformPermissionsBoundaryArn`, which
-  `idp-feature-cli deploy --terraform --terraform-state runner` reads;
 - the `idp:extension-runner=<StackName>` tag. The generated configuration (as the
   provider's `default_tags`) and `--terraform-state runner` keep putting it on every
   resource, so a plan does not remove it from what the runner created.
+
+The upgrade also adds the Parameter Store values
+`/idp/<StackName>/ExtensionTerraformStateBucketName` and
+`/idp/<StackName>/ExtensionTerraformPermissionsBoundaryArn`, which a 0.7.0 host does
+not have and `idp-feature-cli deploy --terraform --terraform-state runner` reads.
 
 The runner's runs table is kept too, though nothing reads or writes it any more,
 because deleting a table is a stateful deletion that `idp-cli deploy --terraform`
