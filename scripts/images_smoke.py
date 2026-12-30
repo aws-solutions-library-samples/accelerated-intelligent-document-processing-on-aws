@@ -233,7 +233,11 @@ def _layer_entries(store_dir: Path, record: dict) -> list[dict[str, bytes | None
         entries: dict[str, bytes | None] = {}
         with gzip.open(path) as raw, tarfile.open(fileobj=raw, mode="r|") as tar:
             for member in tar:
-                name = member.name.lstrip("./").rstrip("/")
+                # A prefix, not a character set: ".wh.var" must keep its dot.
+                name = member.name
+                while name.startswith("./"):
+                    name = name[2:]
+                name = name.rstrip("/")
                 handle = tar.extractfile(member) if member.isfile() else None
                 entries[name] = handle.read() if handle else None
         layers.append(entries)
