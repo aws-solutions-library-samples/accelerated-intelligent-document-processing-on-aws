@@ -1260,8 +1260,9 @@ class PublishOperation:
                 the release's digests.
 
         The third-party notice is generated before anything is written; while it has
-        a blocker the run writes nothing (each blocker is listed in ``failures``),
-        and an upload raises. An upload plans twice on purpose: once to check, and
+        anything a strict publish refuses (``publishing.strict_problems``: a blocker,
+        an item not read, or what no release may ship) the run writes nothing (each
+        is listed in ``failures``), and an upload raises. An upload plans twice on purpose: once to check, and
         once with the signed client that writes.
 
         Raises:
@@ -1313,7 +1314,8 @@ class PublishOperation:
                 if blockers:
                     raise IDPStackError(
                         "Backfill refused before writing anything: the notices have "
-                        f"{sum(len(v) for v in blockers.values())} blockers "
+                        f"{sum(len(v) for v in blockers.values())} problems a strict "
+                        "publish refuses "
                         f"({_blocker_summary(blockers)}); run without --upload to "
                         "see them"
                     )
@@ -1329,9 +1331,9 @@ class PublishOperation:
             report, dry_run, signed, bucket, log, root, blockers, npm_cache
         )
         failures = list(report.failures) + [
-            f"{label}: the notice has a blocker: {name}"
-            for label, names in blockers.items()
-            for name in names
+            f"{label}: the notice: {problem}"
+            for label, problems in blockers.items()
+            for problem in problems
         ]
         return BackfillResult(
             version=version, bucket=bucket, dry_run=dry_run, failures=failures,

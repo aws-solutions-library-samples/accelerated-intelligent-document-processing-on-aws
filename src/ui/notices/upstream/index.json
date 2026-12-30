@@ -376,9 +376,9 @@
    "address": "https://github.com/FormidableLabs/victory",
    "files": [
     {
-     "file": "texts/FormidableLabs-victory-76154528958e-LICENSE.txt",
-     "source": "https://raw.githubusercontent.com/FormidableLabs/victory/76154528958e9182e12abb4b77314b89fc3bd4fe/LICENSE.txt",
-     "sha256": "5da462e6df31ee859ce22a4ddee2729b7587e8e429707f83da8af2df311972aa"
+     "file": "texts/FormidableLabs-victory-d9d9ca2d5038-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/FormidableLabs/victory/d9d9ca2d5038d6ef9de91f2cef39e6fb2733baa6/LICENSE.txt",
+     "sha256": "34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4"
     },
     {
      "file": "texts/d3-d3-04628441044a-LICENSE",
@@ -386,7 +386,7 @@
      "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
     }
    ],
-   "note": "the licence files of the victory monorepo, which publishes victory-vendor (MIT), and of d3, whose ISC modules it vendors, at their default branches; the 37.3.6 package declares MIT AND ISC and ships neither"
+   "note": "the licence files of the victory monorepo at the v37.3.6 release that published victory-vendor 37.3.6 (MIT; the line breaks inside four GitHub addresses are in the upstream file itself), and of d3, whose ISC modules it vendors, at its default branch; the package declares MIT AND ISC and ships neither"
   }
  ]
 }

@@ -597,8 +597,9 @@ def test_the_notice_upload_still_checks_with_its_own_client(monkeypatch):
             )
 
     notice = types.SimpleNamespace(
-        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}"
-    )
+        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}",
+        refused=[], unread=[],
+    )  # fmt: skip
     monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
     monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
     target = types.SimpleNamespace(
@@ -619,24 +620,27 @@ def _clean_notice(monkeypatch):
     from idp_sdk._core.third_party import backfill as notice_backfill
 
     notice = types.SimpleNamespace(
-        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}"
-    )
+        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}",
+        refused=[], unread=[],
+    )  # fmt: skip
     monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
     monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
 
 
-def _blocked_notice(monkeypatch):
+def _blocked_notice(monkeypatch, refused=()):
     """The notice generator, made to report one blocker for every target."""
     import types
 
     from idp_sdk._core.third_party import backfill as notice_backfill
 
     entry = types.SimpleNamespace(
-        component=types.SimpleNamespace(name="terraform", version="1.9.0")
+        component=types.SimpleNamespace(name="terraform", version="1.9.0"),
+        blockers=["licence not determined"],
     )
     notice = types.SimpleNamespace(
-        entries=[entry], blockers=[entry], texts=[], text=lambda: "n", json=lambda: "{}"
-    )
+        entries=[entry], blockers=[entry], texts=[], text=lambda: "n", json=lambda: "{}",
+        refused=refused, unread=[],
+    )  # fmt: skip
     monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
     monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
 
@@ -655,7 +659,10 @@ def test_a_dry_run_says_a_notice_with_blockers_is_not_published(
     )  # fmt: skip
     assert result.notice is not None and result.notice.startswith("Would write nothing")
     assert "an upload refuses" in result.notice
-    assert "release: the notice has a blocker: terraform 1.9.0" in result.failures
+    assert (
+        "release: the notice: blocker: terraform 1.9.0: licence not determined"
+        in result.failures
+    )
 
 
 def test_an_upload_with_notice_blockers_writes_nothing(
@@ -777,3 +784,78 @@ def test_a_backfilled_ui_lists_its_packages_without_a_placeholder(tmp_path):
     )
     inventory = _ui([("web UI", ui / "package-lock.json")], repo_root=REPO)
     assert [c.name for c in inventory.components] == ["a"]
+
+
+def test_a_notice_with_what_no_release_may_ship_is_refused_too(
+    release, checkout, tmp_path, monkeypatch
+):
+    from idp_sdk._core.sources import collect
+    from idp_sdk.exceptions import IDPStackError
+
+    _blocked_notice(monkeypatch, refused=["fn: npm"])
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    result = _operation().backfill_compliance(
+        VERSION, REGION, source_dir=str(checkout), bucket=BUCKET, prefix=PREFIX,
+        cache_dir=str(tmp_path / "cache"),
+    )  # fmt: skip
+    assert "release: the notice: may not ship: fn: npm" in result.failures
+    monkeypatch.setattr("boto3.client", lambda *a, **k: release)
+    before = _keys(release)
+    with pytest.raises(IDPStackError, match="refused before writing anything"):
+        _operation().backfill_compliance(
+            VERSION, REGION, source_dir=str(checkout), bucket=BUCKET, prefix=PREFIX,
+            dry_run=False, cache_dir=str(tmp_path / "cache"),
+        )  # fmt: skip
+    assert _keys(release) == before
+
+
+def test_the_strict_check_is_the_one_a_publish_uses():
+    import types
+
+    from idp_sdk._core.third_party.publishing import strict_problems
+
+    entry = types.SimpleNamespace(
+        component=types.SimpleNamespace(name="x", version="1"), blockers=["no text"]
+    )
+    notice = types.SimpleNamespace(
+        refused=["fn: corepack"], blockers=[entry], unread=["layer y"]
+    )
+    assert strict_problems(notice) == [
+        "may not ship: fn: corepack",
+        "blocker: x 1: no text",
+        "not read: layer y",
+    ]
+
+
+def test_one_unreadable_tarball_leaves_only_that_package_unresolved(tmp_path):
+    from idp_sdk._core.third_party import webui
+
+    good = _npm_tarball({"LICENSE": b"MIT text", "package.json": b"{}"})
+    lock = {
+        "packages": {
+            "": {},
+            "node_modules/a": {
+                "version": "1", "license": "MIT",
+                "resolved": "https://registry.example/a.tgz",
+                "integrity": _integrity(good),
+            },
+            "node_modules/b": {
+                "version": "2", "license": "MIT",
+                "resolved": "https://registry.example/b.tgz",
+                "integrity": _integrity(b"never served"),
+            },
+        }
+    }  # fmt: skip
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "package-lock.json").write_text(json.dumps(lock))
+    components, _texts = webui.lockfile_inventory(
+        ui,
+        "web UI",
+        tarball_cache=tmp_path / "npm",
+        fetch=fake_fetch({"https://registry.example/a.tgz": good}),
+    )
+    a, b = components
+    assert a.texts and not b.texts
+    assert any("licence files not read" in n for n in b.notes)

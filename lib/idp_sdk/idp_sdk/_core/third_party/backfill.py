@@ -35,7 +35,7 @@ from botocore.exceptions import ClientError
 from . import release_notice, scan_images, webui
 from .images import Component
 from .notice import ACCELERATOR_ADDRESS, INVENTORY_FILE, NOTICE_FILE
-from .publishing import notice_keys
+from .publishing import notice_keys, strict_problems
 
 
 class BackfillError(RuntimeError):
@@ -105,10 +105,11 @@ def backfill_notice(
     (the backfill's anonymous check), used instead of checking again, so that a dry
     run with no signed client reports the same conflicts as the plan.
 
-    ``blockers``: filled with ``{target label: [component "name version"]}`` for
-    every notice that has a blocker. With ``refuse_blockers`` (the release
-    backfill's setting, as in a strict publish) a notice with a blocker is never
-    written: a dry run says so, and an upload raises before writing any.
+    ``blockers``: filled with ``{target label: [problem]}`` for every notice a strict
+    publish would refuse (``publishing.strict_problems``: blockers, items not read,
+    and what no release may ship). With ``refuse_blockers`` (the release backfill's
+    setting, as in a strict ``--public`` publish) such a notice is never written: a
+    dry run says so, and an upload raises before writing any.
     """
     found_blockers: dict = {} if blockers is None else blockers
     planned: list[tuple[str, bytes, str]] = []
@@ -131,11 +132,9 @@ def backfill_notice(
             f"{target.label}: {len(notice.entries)} components, {len(notice.blockers)} "
             f"blockers, {len(notice.texts)} licence texts"
         )
-        if notice.blockers:
-            found_blockers[target.label] = [
-                f"{e.component.name} {e.component.version}".strip()
-                for e in notice.blockers
-            ]
+        problems = strict_problems(notice)
+        if problems:
+            found_blockers[target.label] = problems
         notice_key, inventory_key = notice_keys(prefix)
         planned.append(
             (notice_key, notice.text().encode("utf-8"), "text/plain; charset=utf-8")
@@ -160,8 +159,9 @@ def backfill_notice(
         total = sum(len(v) for v in found_blockers.values())
         listed = "; ".join(f"{label}: {len(v)}" for label, v in found_blockers.items())
         message = (
-            f"the notices have {total} blockers ({listed}), and a notice with a "
-            "blocker is not published"
+            f"the notices have {total} problems a strict publish refuses ({listed}): "
+            "blockers, items not read, or what no release may ship, and such a "
+            "notice is not published"
         )
         if existing:
             message += (

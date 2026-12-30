@@ -325,7 +325,13 @@ def lockfile_inventory(
         if installed.is_dir():
             found = licence_texts(installed)
         elif tarball_cache is not None:
-            found, manifest = tarball_licence_texts(entry, tarball_cache, fetch)
+            try:
+                found, manifest = tarball_licence_texts(entry, tarball_cache, fetch)
+            except TarballError as error:
+                # One package whose tarball cannot be read stays unresolved (it has
+                # no licence text, so it is a blocker); the rest are still read.
+                found, manifest = {}, {}
+                component.notes.append(f"licence files not read: {error}")
             if not component.declared and manifest:
                 component.declared = declared_licence(manifest)
         for text in found.values():
