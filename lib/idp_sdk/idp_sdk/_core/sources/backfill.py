@@ -142,7 +142,11 @@ def _get(s3: Any, bucket: str, key: str) -> bytes:
 def _exists(
     s3: Any, bucket: str, key: str
 ) -> Tuple[bool, Optional[str], Optional[int]]:
-    """``(exists, sha256 metadata, size)``. Anonymous callers get 403 for a missing key."""
+    """``(exists, sha256 metadata, size)``. Anonymous callers get 403 for a missing key.
+
+    Reading 403 as absent can only overstate the plan: the upload's own check
+    (``collect._remote``, signed) refuses to replace a key that holds other bytes.
+    """
     try:
         head = s3.head_object(Bucket=bucket, Key=key)
     except ClientError as error:
