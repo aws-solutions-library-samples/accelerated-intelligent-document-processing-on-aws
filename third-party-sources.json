@@ -36,38 +36,27 @@
    "content": "JAVA_VERSION=\"(?P<version>[0-9.]+)\""
   }
  ],
- "notShipped": [
-  {
-   "ecosystem": "amazonlinux",
-   "name": "bzip2",
-   "reason": "libbz2 in the Lambda Python base image's /var/lang is under the permissive bzip2-1.0.6 licence, which asks for no source."
-  },
-  {
-   "ecosystem": "amazonlinux",
-   "name": "sqlite",
-   "reason": "libsqlite3 in the Lambda Python base image's /var/lang is in the public domain, so no licence asks for its source."
-  },
-  {
-   "ecosystem": "amazonlinux",
-   "name": "xz",
-   "reason": "liblzma in the Lambda Python base image's /var/lang is in the public domain, so no licence asks for its source."
-  }
- ],
  "packages": [
   {
    "name": "corretto",
    "version": "21.0.13.1.2",
-   "alsoDetectedAs": ["21.0.13.1"],
+   "alsoDetectedAs": [
+    "21.0.13.1"
+   ],
    "ecosystem": "corretto",
    "licence": "GPL-2.0-only WITH Classpath-exception-2.0",
-   "groups": ["lambda-java"],
+   "groups": [
+    "lambda-java"
+   ],
    "ext": "tar.gz",
    "sha256": "c8b87763e5680bf007dd7395110ca5bf3afeffb94112451b939fdea4c663d5aa",
    "size": 114500240,
    "downloads": [
     {
      "name": "corretto-21-21.0.13.1.2.tar.gz",
-     "urls": ["https://github.com/corretto/corretto-21/archive/refs/tags/21.0.13.1.2.tar.gz"],
+     "urls": [
+      "https://github.com/corretto/corretto-21/archive/refs/tags/21.0.13.1.2.tar.gz"
+     ],
      "sha256": "c8b87763e5680bf007dd7395110ca5bf3afeffb94112451b939fdea4c663d5aa",
      "size": 114500240
     }
@@ -99,14 +88,18 @@
    "version": "1.19-2.amzn2023.0.2",
    "ecosystem": "amazonlinux",
    "licence": "GPL-3.0-or-later",
-   "groups": ["lambda-python"],
+   "groups": [
+    "lambda-python"
+   ],
    "ext": "src.rpm",
    "sha256": "7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417",
    "size": 981879,
    "downloads": [
     {
      "name": "gdbm-1.19-2.amzn2023.0.2.src.rpm",
-     "urls": ["https://cdn.amazonlinux.com/al2023/blobstore/7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417/gdbm-1.19-2.amzn2023.0.2.src.rpm"],
+     "urls": [
+      "https://cdn.amazonlinux.com/al2023/blobstore/7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417/gdbm-1.19-2.amzn2023.0.2.src.rpm"
+     ],
      "sha256": "7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417",
      "size": 981879
     }
@@ -130,14 +123,18 @@
    "version": "4.4.33-7.amzn2023",
    "ecosystem": "amazonlinux",
    "licence": "LGPL-2.1-or-later",
-   "groups": ["lambda-python"],
+   "groups": [
+    "lambda-python"
+   ],
    "ext": "src.rpm",
    "sha256": "15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080",
    "size": 657535,
    "downloads": [
     {
      "name": "libxcrypt-4.4.33-7.amzn2023.src.rpm",
-     "urls": ["https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm"],
+     "urls": [
+      "https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm"
+     ],
      "sha256": "15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080",
      "size": 657535
     }
@@ -173,14 +170,18 @@
    "version": "8.1-2.amzn2023.0.2",
    "ecosystem": "amazonlinux",
    "licence": "GPL-3.0-or-later",
-   "groups": ["lambda-python"],
+   "groups": [
+    "lambda-python"
+   ],
    "ext": "src.rpm",
    "sha256": "236522110da6f9a9e2381da4a8a6b04625bebfcc6826497eea5838226c2f6ecb",
    "size": 3008693,
    "downloads": [
     {
      "name": "readline-8.1-2.amzn2023.0.2.src.rpm",
-     "urls": ["https://cdn.amazonlinux.com/al2023/blobstore/236522110da6f9a9e2381da4a8a6b04625bebfcc6826497eea5838226c2f6ecb/readline-8.1-2.amzn2023.0.2.src.rpm"],
+     "urls": [
+      "https://cdn.amazonlinux.com/al2023/blobstore/236522110da6f9a9e2381da4a8a6b04625bebfcc6826497eea5838226c2f6ecb/readline-8.1-2.amzn2023.0.2.src.rpm"
+     ],
      "sha256": "236522110da6f9a9e2381da4a8a6b04625bebfcc6826497eea5838226c2f6ecb",
      "size": 3008693
     }

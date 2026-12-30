@@ -16,9 +16,11 @@ many images share (a base image) is read once.
 
 :func:`check_layout` then compares each image's findings with the spec. An image
 belongs to the group of the base image it is built ``FROM``. Every finding needs a
-package of that name and version listed for the group, unless ``notShipped`` gives
-a reason; every package the spec lists for a group must be held by at least one of
-the layout's images of that group, so the notices never name what is not there; an
+package of that name and version listed for the group, unless ``notShipped``
+(``images/third-party-sources-allowlist.json``) gives a reason for that group, and a
+``notShipped`` entry that no image of its groups holds is stale and fails too;
+every package the spec lists for a group must be held by at least one of the
+layout's images of that group, so the notices never name what is not there; an
 image that holds a package must hold each of its ``licenceFiles`` with the pinned
 SHA-256; and every image of a group must carry the group's ``SOURCES.txt``, byte
 for byte as the spec renders it.
@@ -210,7 +212,7 @@ def check_image(spec: Spec, image: ImageFindings, notices: bool = True) -> list:
         if package is not None and image.group in package.groups:
             held.add(package.key)
             continue
-        if spec.skipped(finding.kind, finding.name):
+        if spec.skipped(finding.kind, finding.name, image.group):
             continue
         unlisted.setdefault((finding.name, finding.version), finding)
     for (name, version), finding in sorted(unlisted.items()):
@@ -289,7 +291,21 @@ def check_images(spec: Spec, images: list, notices: bool = True) -> list:
     for image in images:
         problems += check_image(spec, image, notices)
     held = {p.key for p in held_packages(spec, images)}
-    for group in sorted({i.group for i in images if i.group is not None}):
+    present = {i.group for i in images if i.group is not None}
+    for entry in spec.not_shipped:
+        for group in sorted(present & set(entry["groups"])):
+            if not any(
+                f.kind == entry["ecosystem"] and f.name == entry["name"]
+                for i in images
+                if i.group == group
+                for f in i.findings
+            ):
+                problems.append(
+                    f"images/third-party-sources-allowlist.json skips "
+                    f"{entry['name']} for {group}, which none of the layout's {group} "
+                    "images holds: the entry is stale, so remove it"
+                )
+    for group in sorted(present):
         count = sum(1 for i in images if i.group == group)
         for package in spec.for_group(group):
             if package.key not in held:
