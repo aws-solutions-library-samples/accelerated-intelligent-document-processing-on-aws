@@ -127,14 +127,17 @@ def backfill_notice(
         )
     # The same existence check in a dry run as in a real one, so the plan and the
     # run agree (a dry run with no client cannot look, and says so).
+    # A caller's plan seeds the check; with a client this still checks every key
+    # itself, with the credentials it writes with, so a key the plan could not see
+    # (an anonymous check that was denied) is refused too.
     checked = existing_keys is not None or s3 is not None
-    existing = (
-        list(existing_keys)
-        if existing_keys is not None
-        else [key for key, _, _ in planned if _exists(s3, bucket, key)]
-        if s3 is not None
-        else []
-    )
+    existing = list(dict.fromkeys(existing_keys or []))
+    if s3 is not None:
+        existing += [
+            key
+            for key, _, _ in planned
+            if key not in existing and _exists(s3, bucket, key)
+        ]
     if dry_run:
         if existing:
             return (

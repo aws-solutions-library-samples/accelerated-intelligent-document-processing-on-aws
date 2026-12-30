@@ -325,14 +325,23 @@ def _tagged_bases(source_dir: Path, tag: str) -> Dict[str, str]:
 
 #: What an unlisted component means in a backfill, where the spec is today's.
 OLDER_RELEASE_HINT = (
-    " (in a backfill, third-party-sources.json may have moved on since this "
-    "release: run it with --source-dir set to a checkout whose spec lists the "
-    "versions this release's base images hold, rather than adding them to today's)"
+    " (in a backfill this means the release's base images hold other components "
+    "than this checkout's third-party-sources.json describes: do not edit the spec "
+    "for an old release, because the publish checks today's images against it. A "
+    "release whose base images no checkout's spec describes cannot be backfilled "
+    "with this command)"
+)
+
+#: The endings of the spec-mismatch problems ``detect.check_images`` reports.
+_SPEC_MISMATCH_ENDINGS = (
+    "(python -m idp_sdk._core.sources pin --help)",
+    "so remove it",
+    "update or remove it",
 )
 
 
 def _for_an_older_release(problem: str) -> str:
-    if problem.endswith("(python -m idp_sdk._core.sources pin --help)"):
+    if problem.endswith(_SPEC_MISMATCH_ENDINGS):
         return problem + OLDER_RELEASE_HINT
     return problem
 

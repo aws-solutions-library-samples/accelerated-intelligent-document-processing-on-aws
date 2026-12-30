@@ -510,7 +510,7 @@ def test_an_unlisted_component_in_a_backfill_names_the_older_spec(
     document["packages"][0]["version"] = "1.23-1"
     write_spec(checkout, document)
     report = _run(release, checkout, tmp_path, dry_run=True)
-    assert any("may have moved on since this release" in f for f in report.failures)
+    assert any("do not edit the spec for an old release" in f for f in report.failures)
 
 
 def test_a_release_on_other_base_images_is_refused(release, checkout, tmp_path):
@@ -574,3 +574,36 @@ def test_a_dry_run_notice_line_reports_the_conflicts_the_plan_found(
     assert result.notice is not None
     assert result.notice.startswith("Would write nothing") and key in result.notice
     assert "not checked" not in result.notice
+
+
+def test_the_notice_upload_still_checks_with_its_own_client(monkeypatch):
+    """A plan that saw no notice key (an anonymous check can be denied) does not
+    stop the upload's own signed check from refusing an existing one."""
+    import types
+
+    import botocore.exceptions
+
+    from idp_sdk._core.third_party import backfill as notice_backfill
+
+    class Head:
+        def head_object(self, Bucket, Key):  # noqa: N803 - boto3's names
+            if Key == "p/1/THIRD-PARTY-LICENSES.txt":
+                return {}
+            raise botocore.exceptions.ClientError(
+                {"Error": {"Code": "404"}}, "HeadObject"
+            )
+
+    notice = types.SimpleNamespace(
+        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}"
+    )
+    monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
+    monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
+    target = types.SimpleNamespace(
+        label="release", prefix_and_version="p/1", layout=Path("/nowhere"), lockfiles=[]
+    )
+    report = types.SimpleNamespace(version="1", targets=[target])
+    with pytest.raises(Exception, match="already exist"):
+        notice_backfill.backfill_notice(
+            report, dry_run=False, s3=Head(), bucket="b", log=lambda _m: None,
+            existing_keys=[],
+        )  # fmt: skip
