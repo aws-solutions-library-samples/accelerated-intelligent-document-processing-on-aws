@@ -2274,7 +2274,7 @@ for target in result.targets:
 - `cache_dir` (str, optional): Blob and download cache (default `<source_dir>/.aws-sam/backfill`)
 - `seed_layouts` (list of str, optional): Local OCI layouts whose blobs are used when they hash to the release's digests
 
-**Returns:** `BackfillResult`: `version`, `bucket`, `dry_run`, `summary`, `failures` (images holding a component the spec does not list, and keys holding other bytes), `notice` (what the third-party notice generator did, or that this checkout does not have it), and `targets`, one `BackfillTarget` per release or extension: `label`, `prefix`, `packages` (`<name> <version>`), `new_keys`, `present_keys`, `conflicting_keys`, `bytes_total` and `uploaded`.
+**Returns:** `BackfillResult`: `version`, `bucket`, `dry_run`, `summary`, `failures` (images holding a component the spec does not list, and keys holding other bytes), `notice` (what the third-party notice step wrote, or would write in a dry run), and `targets`, one `BackfillTarget` per release or extension: `label`, `prefix`, `packages` (`<name> <version>`), `new_keys`, `present_keys`, `conflicting_keys`, `bytes_total`, `uploaded` and `notice_keys` (the two notice files beside `sources/`).
 
 **Raises:** `IDPConfigurationError` when the bucket cannot be determined or the release tag is missing; `IDPStackError` when a blob does not match its digest, a source cannot be fetched, a key conflicts or an upload fails. Nothing is uploaded when the plan has a failure.
 

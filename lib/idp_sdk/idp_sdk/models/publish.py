@@ -131,6 +131,10 @@ class BackfillTarget(BaseModel):
     )
     bytes_total: int = Field(default=0, description="Bytes of the source files")
     uploaded: int = Field(default=0, description="Files the upload wrote")
+    notice_keys: List[str] = Field(
+        default_factory=list,
+        description="The third-party notice files written beside sources/",
+    )
 
 
 class BackfillResult(BaseModel):

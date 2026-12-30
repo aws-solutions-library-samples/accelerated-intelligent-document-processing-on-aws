@@ -9171,7 +9171,7 @@ def backfill_compliance(
     release_version, region, source_dir, bucket, prefix, dry_run, seed_layout
 ):
     """
-    Add the third-party sources to a published release
+    Add the third-party sources and notice to a published release
 
     Reads the release anonymously (its template, image list and every blob, each
     checked by digest), checks its images against third-party-sources.json as a

@@ -523,3 +523,13 @@ def test_a_release_on_other_base_images_is_refused(release, checkout, tmp_path):
     )
     with pytest.raises(SourcesError, match="nothing was uploaded"):
         _run(release, checkout, tmp_path, dry_run=False)
+
+
+def test_the_plan_lists_the_notice_files_beside_sources(release, checkout, tmp_path):
+    report = _run(release, checkout, tmp_path, dry_run=True)
+    release_target = report.targets[0]
+    assert release_target.notice_keys == [
+        f"{PREFIX}/{VERSION}/THIRD-PARTY-LICENSES.txt",
+        f"{PREFIX}/{VERSION}/third-party-inventory.json",
+    ]
+    assert f"notice: {PREFIX}/{VERSION}/THIRD-PARTY-LICENSES.txt" in report.summary()

@@ -226,9 +226,6 @@ def _release_location(
 def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> str:
     """The third-party notice for a backfilled release, from the notice generator.
 
-    The generator is a separate module that this checkout may not have; without it
-    the backfill uploads the sources only and says so.
-
     ``idp_sdk._core.third_party.backfill_notice`` writes the release's notice and
     inventory beside each target's ``sources/`` (only new keys, ``public-read``) and returns a
     sentence saying what it did, or would do in a dry run.
@@ -1235,10 +1232,9 @@ class PublishOperation:
         ``<prefix>/<version>/sources/`` and each open-source extension's
         ``<artifactPrefix>/<latestVersion>/sources/`` (the extension's own version
         in the release catalog), with the release's ``public-read``
-        ACL. Each target is then handed to the third-party notice generator
-        (``idp_sdk._core.third_party.backfill_notice``) when the checkout has that
-        module; without it, ``BackfillResult.notice`` says the notice was not
-        generated. It refuses to
+        ACL, and the third-party notice (``THIRD-PARTY-LICENSES.txt`` and
+        ``third-party-inventory.json``) beside each target's ``sources/``, through
+        ``idp_sdk._core.third_party.backfill_notice``. It refuses to
         replace a key with other bytes and writes nothing outside ``sources/`` and
         the notice's own two keys. See ``idp_sdk/_core/sources/backfill.py``.
 
@@ -1303,7 +1299,7 @@ class PublishOperation:
                     packages=[f"{p.name} {p.version}" for p in t.packages],
                     new_keys=t.plan_new, present_keys=t.plan_present,
                     conflicting_keys=t.plan_conflicts,
-                    bytes_total=t.bytes_total,
+                    bytes_total=t.bytes_total, notice_keys=t.notice_keys,
                     uploaded=t.upload.files_uploaded + int(t.upload.manifest_written) if t.upload else 0,
                 )
                 for t in report.targets

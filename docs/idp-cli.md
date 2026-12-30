@@ -781,7 +781,7 @@ On success, `publish` prints:
 
 ### `backfill-compliance`
 
-Add the third-party sources to a release that was published without them. Where the checkout has the third-party notice generator (`idp_sdk._core.third_party`), the command also hands it each target; otherwise it prints `Notice: not generated: ...` and uploads the sources only. It describes exactly what the release holds: the template, the image list it names and every blob are read anonymously from the release bucket and checked by digest, and the images are checked against this checkout's `third-party-sources.json`, with the base images of the release's `v<version>` tag, as a publish checks them, except for the notice files the release's images predate. See [Third-party sources](./deployment.md#third-party-sources).
+Add the third-party sources to a release that was published without them. Beside each target's `sources/` it also writes the third-party notice, `THIRD-PARTY-LICENSES.txt` and `third-party-inventory.json`, generated from the same images; the plan lists both keys under each target, and the `Notice:` line says what was, or would be, written. It describes exactly what the release holds: the template, the image list it names and every blob are read anonymously from the release bucket and checked by digest, and the images are checked against this checkout's `third-party-sources.json`, with the base images of the release's `v<version>` tag, as a publish checks them, except for the notice files the release's images predate. See [Third-party sources](./deployment.md#third-party-sources).
 
 ```bash
 # Plan only (the default): reads the public release, writes nothing

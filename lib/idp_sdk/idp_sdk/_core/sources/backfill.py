@@ -28,7 +28,7 @@ to replace a key that holds other bytes, and it never writes outside ``sources/`
 not the images, the templates or the catalog. ``dry_run`` does everything but the
 upload and reports the plan. Each target also carries the UI lockfiles of the
 release tag, for the third-party notice the backfill writes beside it
-(``idp_sdk._core.third_party``, where this checkout has it).
+(``idp_sdk._core.third_party``).
 """
 
 from __future__ import annotations
@@ -82,6 +82,9 @@ class Target:
     upload: Optional[collect.PublishedSources] = None
     #: For an extension: the key prefix its images have in the release's layout.
     scope: str = ""
+    #: The third-party notice files the notice generator writes for this target,
+    #: beside ``sources/`` (empty where the checkout has no generator).
+    notice_keys: List[str] = field(default_factory=list)
 
     @property
     def bytes_total(self) -> int:
@@ -118,6 +121,8 @@ class BackfillReport:
                 f"{len(t.plan_conflicts)} conflicting ({t.bytes_total / 1e6:.1f} MB; "
                 f"{names})"
             )
+            if t.notice_keys:
+                lines.append(f"    notice: {', '.join(t.notice_keys)}")
         for failure in self.failures:
             lines.append(f"  UNRESOLVED {failure}")
         return "\n".join(lines)
@@ -348,6 +353,15 @@ def _base_mismatches(spec, source_dir: Path, bases: Dict[str, str], tag: str) ->
     return problems
 
 
+def _notice_keys(prefix_and_version: str) -> List[str]:
+    """The keys the third-party notice generator writes beside ``sources/``."""
+    try:
+        from ..third_party.publishing import notice_keys
+    except ImportError:
+        return []
+    return list(notice_keys(prefix_and_version))
+
+
 def _version_of(target: Target) -> str:
     """The version a target's manifest records: the release's, or the extension's."""
     return target.prefix_and_version.rsplit("/", 1)[-1]
@@ -462,6 +476,8 @@ def backfill(
             else target.plan_conflicts
         ).append(manifest_key)
     targets[0].problems[:0] = _base_mismatches(spec, source_dir, bases, tag)
+    for target in targets:
+        target.notice_keys = _notice_keys(target.prefix_and_version)
     report = BackfillReport(version, bucket, targets, dry_run)
     if dry_run:
         return report
