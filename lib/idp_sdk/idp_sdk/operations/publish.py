@@ -1264,15 +1264,21 @@ class PublishOperation:
         return _sources_result(upload)
 
     def check_ui_sources(
-        self, project_dir: str, ui_components: Any, label: str
+        self,
+        project_dir: str,
+        ui_components: Any,
+        label: str,
+        ui_project: Optional[str] = None,
     ) -> List[str]:
         """Problems with a UI bundle's components against ``project_dir``'s
         ``third-party-sources.json``; [] if none.
 
         A component in the class whose source a release publishes (a copyleft or
         dual licence) is a problem: an extension's UI has no group of the spec, so
-        no source is published for it. ``label`` names the UI in the messages. See
-        ``idp_sdk/_core/sources/release.check_web_ui``.
+        no source is published for it. ``label`` names the UI in the messages.
+        ``ui_components`` is the UI inventory's components; ``None`` reads them from
+        ``ui_project``'s lockfile (every production package, so at least what the
+        bundle holds). See ``idp_sdk/_core/sources/release.check_web_ui``.
         """
         from pathlib import Path
 
@@ -1280,6 +1286,14 @@ class PublishOperation:
 
         if not (Path(project_dir) / sources.SPEC_FILE).is_file():
             return []  # a checkout without the spec publishes no sources at all
+        if ui_components is None:
+            from idp_sdk._core.third_party import webui
+
+            if not ui_project:
+                return []
+            ui_components, _texts = webui.lockfile_inventory(Path(ui_project), label)
+            for component in ui_components:
+                component.web_ui = True
         try:
             spec = sources.load_spec(Path(project_dir))
         except sources.SourcesError as error:

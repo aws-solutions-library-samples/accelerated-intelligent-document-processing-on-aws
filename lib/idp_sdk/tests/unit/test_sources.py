@@ -2405,3 +2405,35 @@ def test_the_publisher_checks_the_web_ui_lockfile_before_uploading_sources(
     (generator_project / spec_module.SPEC_FILE).write_text("{}")
     with pytest.raises(Exception, match="schemaVersion"):
         pub.check_web_ui_lockfile_sources()
+
+
+def test_the_sdk_ui_check_reads_the_ui_lockfile_when_given_no_components(
+    generator_project, tmp_path
+):
+    from idp_sdk.operations.publish import PublishOperation
+
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "name": "ui",
+                "lockfileVersion": 3,
+                "packages": {
+                    "": {"name": "ui", "version": "1.0.0"},
+                    "node_modules/jszip": {
+                        "version": "3.10.1",
+                        "license": "(MIT OR GPL-3.0-or-later)",
+                        "resolved": "https://registry.npmjs.org/jszip/-/jszip-3.10.1.tgz",
+                        "integrity": "sha512-AAAA",
+                    },
+                },
+            }
+        )
+    )
+    operation = PublishOperation.__new__(PublishOperation)
+    problems = operation.check_ui_sources(
+        str(generator_project), None, "the x extension's UI", ui_project=str(ui)
+    )
+    assert problems and "jszip 3.10.1" in problems[0]
+    assert operation.check_ui_sources(str(generator_project), None, "x") == []

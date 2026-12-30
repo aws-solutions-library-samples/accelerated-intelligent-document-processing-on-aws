@@ -612,23 +612,54 @@ class FeaturePublisher:
         """Refuse an extension UI that bundles a component whose source a release
         must publish (a copyleft or dual licence): an extension's UI has no group of
         the platform checkout's ``third-party-sources.json``, so no such source is
-        published for it. Read from the notice's UI entries, before anything else is
-        uploaded (the code zips ``sam package`` uploaded are already there)."""
-        if (
-            images is None
-            or notice is None
-            or request.get("third_party_sources") is False
-        ):
+        published for it. Read from the notice's UI entries, or, with the notice
+        turned off, from the UI project's lockfile; for an extension with no images,
+        against the checkout ``--platform-checkout`` (or the search) names. Before
+        anything else is uploaded (the code zips ``sam package`` uploaded are
+        already there). Only ``--no-third-party-sources`` turns it off."""
+        if request.get("third_party_sources") is False:
             return
-        components = [e.component for e in notice.entries if e.component.web_ui]
+        if images is not None:
+            checkout = Path(images.checkout)
+        else:
+            from . import terraform as tf_module
+
+            try:
+                checkout = tf_module.find_checkout(
+                    self.project_dir, request.get("platform_checkout")
+                )
+            except tf_module.ExtensionTerraformError:
+                return  # no checkout, so no spec and no sources tooling to check with
+        components = (
+            [e.component for e in notice.entries if e.component.web_ui]
+            if notice is not None
+            else None
+        )
         problems = _publish_operations().check_ui_sources(
-            str(images.checkout), components, f"the {manifest.featureId} extension's UI"
+            str(checkout),
+            components,
+            f"the {manifest.featureId} extension's UI",
+            ui_project=str(self._ui_project(manifest)),
         )
         if problems:
             raise RuntimeError(
                 f"Third-party sources: {len(problems)} problem(s):\n  "
                 + "\n  ".join(problems)
             )
+
+    def _ui_project(self, manifest: FeatureManifest) -> Path:
+        """The UI's npm project: the nearest directory above the bundle holding a
+        ``package.json``, inside the extension project."""
+        bundle_path = (self.project_dir / manifest.ui.bundlePath).resolve()
+        return next(
+            (
+                parent
+                for parent in bundle_path.parents
+                if (parent / "package.json").is_file()
+                and parent.is_relative_to(self.project_dir.resolve())
+            ),
+            self.project_dir,
+        )
 
     def _third_party_notice(
         self,
@@ -647,16 +678,7 @@ class FeaturePublisher:
         the bundle holding a ``package.json``) and the missing graph is a blocker.
         Blockers are printed, and refused under ``IDP_THIRD_PARTY_NOTICE_STRICT=1``.
         """
-        bundle_path = (self.project_dir / manifest.ui.bundlePath).resolve()
-        ui_project = next(
-            (
-                parent
-                for parent in bundle_path.parents
-                if (parent / "package.json").is_file()
-                and parent.is_relative_to(self.project_dir.resolve())
-            ),
-            self.project_dir,
-        )
+        ui_project = self._ui_project(manifest)
         try:
             notice = _publish_operations().extension_third_party_notice(
                 images=images,
