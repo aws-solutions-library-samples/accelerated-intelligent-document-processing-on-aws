@@ -386,7 +386,7 @@
      "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
     }
    ],
-   "note": "the licence files of the victory monorepo at the v37.3.6 release that published victory-vendor 37.3.6 (MIT; the line breaks inside four GitHub addresses are in the upstream file itself), and of d3, whose ISC modules it vendors, at its default branch; the package declares MIT AND ISC and ships neither"
+   "note": "the licence files of the victory monorepo at the v37.3.6 release that published victory-vendor 37.3.6 (MIT; the line breaks inside three GitHub addresses are in the upstream file itself), and of d3, whose ISC modules it vendors, at its default branch; the package declares MIT AND ISC and ships neither"
   }
  ]
 }

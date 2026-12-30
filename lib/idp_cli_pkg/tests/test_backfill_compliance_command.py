@@ -44,12 +44,14 @@ def test_a_plan_passes_every_option_and_prints_the_summary():
 
 
 def test_an_upload_with_failures_exits_one():
-    result = SimpleNamespace(summary="s", notice=None, failures=["release: x"])
+    result = SimpleNamespace(
+        summary="Plan\n  UNRESOLVED release: x", notice=None, failures=["release: x"]
+    )
     outcome, call = _invoke(
         ["--version", "0.7.0", "--region", "us-west-2", "--upload"], result
     )
     assert outcome.exit_code == 1
-    assert "UNRESOLVED release: x" in outcome.output
+    assert outcome.output.count("UNRESOLVED") == 1
     assert call.call_args.kwargs["dry_run"] is False
     assert call.call_args.kwargs["seed_layouts"] is None
 
