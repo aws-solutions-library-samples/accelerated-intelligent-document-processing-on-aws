@@ -157,6 +157,21 @@
   },
   {
    "kind": "npm",
+   "name": "@nodable/entities",
+   "version": "3.1.0",
+   "licence": "MIT",
+   "address": "https://github.com/nodable/val-parsers",
+   "files": [
+    {
+     "file": "texts/spdx-license-list-data-v3.29.0-MIT.txt",
+     "source": "https://raw.githubusercontent.com/spdx/license-list-data/v3.29.0/text/MIT.txt",
+     "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    }
+   ],
+   "note": "the 3.1.0 package ships no licence file; its package.json states MIT in its license field, and its README's licence section states MIT; the text is the standard MIT License text from the SPDX License List"
+  },
+  {
+   "kind": "npm",
    "name": "@radix-ui/number",
    "version": "1.1.1",
    "licence": "MIT",
@@ -325,6 +340,21 @@
   },
   {
    "kind": "npm",
+   "name": "agent-base",
+   "version": "6.0.2",
+   "licence": "MIT",
+   "address": "https://github.com/TooTallNate/node-agent-base",
+   "files": [
+    {
+     "file": "texts/spdx-license-list-data-v3.29.0-MIT.txt",
+     "source": "https://raw.githubusercontent.com/spdx/license-list-data/v3.29.0/text/MIT.txt",
+     "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    }
+   ],
+   "note": "the 6.0.2 package ships no licence file; its package.json states MIT in its license field, and its README's licence section states the MIT License with the line \"Copyright (c) 2013 Nathan Rajlich\"; the text is the standard MIT License text from the SPDX License List"
+  },
+  {
+   "kind": "npm",
    "name": "encode-utf8",
    "version": "1.0.3",
    "licence": "MIT",
@@ -337,6 +367,36 @@
     }
    ],
    "note": "the package's repository added this licence file after the 1.0.3 release; the package declares MIT"
+  },
+  {
+   "kind": "npm",
+   "name": "format",
+   "version": "0.2.2",
+   "licence": "MIT",
+   "address": "https://github.com/samsonjs/format",
+   "files": [
+    {
+     "file": "texts/spdx-license-list-data-v3.29.0-MIT.txt",
+     "source": "https://raw.githubusercontent.com/spdx/license-list-data/v3.29.0/text/MIT.txt",
+     "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    }
+   ],
+   "note": "the 0.2.2 package ships no licence file; its package.json states MIT in its licenses field, and its README's licence section reads \"Copyright 2010 - 2014 Sami Samhuri\" and \"MIT license\"; the text is the standard MIT License text from the SPDX License List"
+  },
+  {
+   "kind": "npm",
+   "name": "https-proxy-agent",
+   "version": "5.0.1",
+   "licence": "MIT",
+   "address": "https://github.com/TooTallNate/node-https-proxy-agent",
+   "files": [
+    {
+     "file": "texts/spdx-license-list-data-v3.29.0-MIT.txt",
+     "source": "https://raw.githubusercontent.com/spdx/license-list-data/v3.29.0/text/MIT.txt",
+     "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    }
+   ],
+   "note": "the 5.0.1 package ships no licence file; its package.json states MIT in its license field, and its README's licence section states the MIT License with the line \"Copyright (c) 2013 Nathan Rajlich\"; the text is the standard MIT License text from the SPDX License List"
   },
   {
    "kind": "npm",

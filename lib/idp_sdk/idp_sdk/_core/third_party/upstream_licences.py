@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Iterable
 
 from . import layers, licences
-from .images import Component
+from .images import DATA_TERMS_NOT_STATED, Component
 
 #: The registry for the published images.
 IMAGES_REGISTRY = Path(__file__).with_name("upstream")
@@ -124,6 +124,9 @@ def apply(
                 f"the artifact carries no licence text for it; the text is from its "
                 f"public repository at this version ({sources})"
             )
+            # The registry now states the terms the image left unstated.
+            if DATA_TERMS_NOT_STATED in component.notes:
+                component.notes.remove(DATA_TERMS_NOT_STATED)
         if entry.note and entry.note not in component.notes:
             component.notes.append(entry.note)
         if not component.homepage and entry.address:
