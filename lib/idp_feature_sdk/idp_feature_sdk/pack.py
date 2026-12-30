@@ -1479,6 +1479,7 @@ def publish_host_accelerator(
     s3_client: Any = None,
     anonymous_s3_client: Any = None,
     sleep: Any = None,
+    third_party_sources: Optional[bool] = None,
 ) -> str:
     """Run `idp-cli publish` to (re)publish the IDP accelerator artifacts
     under the given bucket/prefix and return the HTTPS URL of idp-main.yaml.
@@ -1533,6 +1534,10 @@ def publish_host_accelerator(
         "--region",
         region,
     ]
+    if third_party_sources is False:
+        # The extension publish's --no-third-party-sources applies to the accelerator
+        # publish this runs too (on by default, as for idp-cli publish).
+        cmd.append("--no-third-party-sources")
     cons.log(f"▸ Running {' '.join(cmd[2:])}")
     subprocess.run(cmd, cwd=source_dir, check=True)
 

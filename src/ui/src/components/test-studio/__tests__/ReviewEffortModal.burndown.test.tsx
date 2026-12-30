@@ -13,6 +13,7 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const graphql = vi.fn();
@@ -41,6 +42,12 @@ vi.mock('recharts', () => {
     YAxis: recorder('YAxis'),
   };
 });
+
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
 
 // Imported after the mocks, which vitest hoists.
 import ReviewEffortModal, { type ReviewEffortEstimate } from '../ReviewEffortModal';
@@ -109,7 +116,9 @@ describe('ReviewEffortModal burndown chart on a sampled series', () => {
 
   it('plots every sampled point by value, endpoints and target included', async () => {
     graphql.mockResolvedValue({ data: { estimateReviewEffort: estimate() } });
-    render(<ReviewEffortModal visible testSetId="large-set" onDismiss={() => {}} onContinue={() => {}} onReviewDocuments={() => {}} />);
+    render(<ReviewEffortModal visible testSetId="large-set" onDismiss={() => {}} onContinue={() => {}} onReviewDocuments={() => {}} />, {
+      wrapper: English,
+    });
     await waitFor(() => expect(graphql).toHaveBeenCalled());
     await screen.findByText(/^large-set · /);
     fireEvent.click(screen.getByText(/Show the math/));

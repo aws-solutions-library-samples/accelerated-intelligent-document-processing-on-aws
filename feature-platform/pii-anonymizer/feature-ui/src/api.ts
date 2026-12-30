@@ -7,7 +7,19 @@
  * Cognito authorizer validates it against the host's User Pool.
  */
 
+import { defineMessages, WordedError, type NoMessageValues } from './i18n.generated';
 import type { RedactionReportResponse, RedactionRow } from './types';
+
+const messages = defineMessages<{
+  noEndpoint: NoMessageValues;
+}>({
+  noEndpoint: {
+    id: 'extensions.piiAnonymizer.api.noEndpoint',
+    defaultMessage: 'No feature API endpoint configured.',
+    description:
+      "Error when the extension has no web address for its own API, so the Redaction Report cannot load. A feature API is the extension's own API.",
+  },
+});
 
 export interface FeatureConfig {
   feature: string;
@@ -39,7 +51,7 @@ export function createApiClient(
   getAuthToken: () => Promise<string>,
 ): ApiClient {
   async function call(path: string): Promise<unknown> {
-    if (!endpoint) throw new ApiError('No feature API endpoint configured.');
+    if (!endpoint) throw new WordedError(messages.noEndpoint);
     const token = await getAuthToken();
     const resp = await fetch(`${endpoint}${path}`, {
       headers: { Authorization: `Bearer ${token}` },

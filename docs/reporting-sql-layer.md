@@ -252,6 +252,28 @@ python scripts/migrate_metering_hour_partition.py --bucket <reporting-bucket> --
 python scripts/migrate_metering_hour_partition.py --bucket <reporting-bucket>
 ```
 
+Both the custom resource and the script delete each relocated original with every
+version and delete marker it has, because the reporting bucket is versioned and a
+delete without a version id would leave the moved rows recoverable under the old
+name. A migration in an earlier release deleted each original without a version id,
+so the moved rows of a stack that migrated before stay recoverable under the old name
+behind a delete marker. On upgrade the custom resource runs again
+(`MigrationVersion` changed) and deletes every version of each old-layout key whose
+latest entry is a delete marker; the script does the same after a clean run, and
+`--dry-run` only counts them. The custom resource's sweep runs within the time its
+invocation has left and stops early rather than leave CloudFormation unanswered. If
+it stops early, or cannot list or delete, the stack update still succeeds, and the
+only record is a warning or error in the `MeteringHourMigrationFunction` log group (CloudFormation names it `<stack name>-MeteringHourMigrationFunctionLogGroup-<suffix>`), where the sweep logs how many files it
+cleared. Check that log group after the upgrade, and run the script to delete the
+rest, because updating the stack again does not re-run the custom resource while
+`MigrationVersion` is unchanged. Otherwise the versions expire with the bucket's
+noncurrent-version retention (`DataRetentionInDays`) on a bucket the stack created;
+on a bucket supplied through `ReportingBucketName` they expire only if that bucket's
+own lifecycle rules expire noncurrent versions, so run the script there. The identity that runs the script needs
+`s3:ListBucketVersions` (with the prefixes `metering/` and `metering/date=*`) and
+`s3:DeleteObjectVersion` on `metering/date=*`, besides `s3:ListBucket`,
+`s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`.
+
 To check whether any straggler exists at all, list for old-layout keys — a
 metering parquet whose path has no `hour=` segment:
 

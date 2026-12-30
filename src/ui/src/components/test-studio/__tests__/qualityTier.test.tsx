@@ -12,11 +12,21 @@
  * Bronze number was the less honest of the two states.
  */
 
-import { render, screen } from '@testing-library/react';
+import { render as baseRender, screen, type RenderOptions } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import { LabelAccuracyLegend, QUALITY_TIER_COLORS, renderLabelAccuracy, renderQualityTier } from '../TestSetDetail';
+
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+
+const render = (ui: React.ReactElement, options?: RenderOptions) => baseRender(ui, { wrapper: English, ...options });
 
 describe('renderQualityTier', () => {
   it('does not colour "unrated" as an error', () => {

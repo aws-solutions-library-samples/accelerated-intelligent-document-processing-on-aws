@@ -1,13 +1,15 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
-import { useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
+import { createIntl, defineMessages, IntlContext, type IntlShape, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import {
   listConfigurationLibrary as listConfigurationLibraryOp,
   getConfigurationLibraryFile as getConfigurationLibraryFileOp,
 } from '../graphql/generated';
+import { describeServerText, extractGraphQLErrorMessage, UiError } from './utils/graphql-error';
 
 interface ConfigLibraryItem {
   name: string;
@@ -26,9 +28,41 @@ interface UseConfigurationLibraryReturn {
 const client = generateClient();
 const logger = new ConsoleLogger('useConfigurationLibrary');
 
+const messages = defineMessages<{ listFailed: NoMessageValues; getFileFailed: NoMessageValues }>({
+  listFailed: {
+    id: 'configuration.library.listFailed',
+    defaultMessage: 'Failed to list configurations',
+    description:
+      'Error when the list of sample configurations in the configuration library could not be loaded and the server gave no reason.',
+  },
+  getFileFailed: {
+    id: 'configuration.library.getFileFailed',
+    defaultMessage: 'Failed to get file',
+    description:
+      'Error when a file of a sample configuration in the configuration library could not be loaded and the server gave no reason.',
+  },
+});
+
+/** Without an `IntlProvider` (a bare hook test) the text is the English. */
+const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+/**
+ * What the hook has to say about a failure: the server's own text, or one of the messages above (a
+ * `UiError`). Kept unworded in state and worded where `error` is read, so the text follows a language
+ * switch and a switch reads nothing again.
+ */
+type Failure = string | UiError;
+
+const failureOf = (err: unknown): Failure => (err instanceof UiError ? err : extractGraphQLErrorMessage(err));
+
 const useConfigurationLibrary = (): UseConfigurationLibraryReturn => {
+  const intl: IntlShape = (useContext(IntlContext) as IntlShape | null) ?? englishIntl;
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setError] = useState<Failure | null>(null);
+  const error = useMemo(
+    () => (failure === null ? null : typeof failure === 'string' ? describeServerText(failure, intl) : failure.wordedWith(intl)),
+    [failure, intl],
+  );
 
   const listConfigurations = async (pattern: string): Promise<ConfigLibraryItem[]> => {
     setLoading(true);
@@ -44,7 +78,8 @@ const useConfigurationLibrary = (): UseConfigurationLibraryReturn => {
       const response = result.data.listConfigurationLibrary;
 
       if (!response?.success) {
-        throw new Error(response?.error || 'Failed to list configurations');
+        if (response?.error) throw new Error(response.error);
+        throw new UiError(messages.listFailed);
       }
 
       logger.debug('Configurations listed successfully:', response.items);
@@ -54,8 +89,7 @@ const useConfigurationLibrary = (): UseConfigurationLibraryReturn => {
       }));
     } catch (err: unknown) {
       logger.error('Error listing configurations:', err);
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
+      setError(failureOf(err));
       return [];
     } finally {
       setLoading(false);
@@ -80,7 +114,8 @@ const useConfigurationLibrary = (): UseConfigurationLibraryReturn => {
       const response = result.data.getConfigurationLibraryFile;
 
       if (!response?.success) {
-        throw new Error(response?.error || 'Failed to get file');
+        if (response?.error) throw new Error(response.error);
+        throw new UiError(messages.getFileFailed);
       }
 
       logger.debug('File retrieved successfully');
@@ -90,8 +125,7 @@ const useConfigurationLibrary = (): UseConfigurationLibraryReturn => {
       };
     } catch (err: unknown) {
       logger.error('Error getting file:', err);
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
+      setError(failureOf(err));
       return null;
     } finally {
       setLoading(false);

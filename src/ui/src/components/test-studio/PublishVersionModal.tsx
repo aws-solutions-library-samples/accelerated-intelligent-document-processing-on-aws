@@ -35,7 +35,128 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import { Alert, Box, Button, Checkbox, FormField, Input, Modal, SpaceBetween, Textarea } from '@cloudscape-design/components';
+
+const messages = defineMessages<{
+  headerUnknownNumber: { readonly testSetId: string };
+  header: { readonly version: number; readonly testSetId: string };
+  cancel: NoMessageValues;
+  publishVersion: NoMessageValues;
+  failedHeader: NoMessageValues;
+  failedBody: { readonly error: string };
+  bodyUnknownCount: NoMessageValues;
+  body: { readonly count: number };
+  labelLabel: NoMessageValues;
+  labelDescription: NoMessageValues;
+  labelPlaceholderExample: NoMessageValues;
+  labelPlaceholderDefault: { readonly version: number };
+  notesLabel: NoMessageValues;
+  notesDescription: NoMessageValues;
+  activeReference: NoMessageValues;
+  activeReferenceDescription: NoMessageValues;
+  referenceKept: NoMessageValues;
+  emptySet: NoMessageValues;
+}>({
+  headerUnknownNumber: {
+    id: 'testStudio.publishVersion.headerUnknownNumber',
+    defaultMessage: 'Publish a version of {testSetId}',
+    description: "Header of the Publish version dialog while the next version number is not known. {testSetId} is the test set's name.",
+  },
+  header: {
+    id: 'testStudio.publishVersion.header',
+    defaultMessage: 'Publish version {version} of {testSetId}',
+    description:
+      "Header of the Publish version dialog. {version} is the number the new version will get; {testSetId} is the test set's name.",
+  },
+  cancel: {
+    id: 'testStudio.publishVersion.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Publish version dialog: closes it without publishing. Short.',
+  },
+  publishVersion: {
+    id: 'testStudio.publishVersion.publishVersion',
+    defaultMessage: 'Publish version',
+    description: 'Confirm button of the Publish version dialog. Short.',
+  },
+  failedHeader: {
+    id: 'testStudio.publishVersion.failedHeader',
+    defaultMessage: 'This publish did not complete',
+    description: 'Header of the warning in the Publish version dialog after a publish attempt reported a failure.',
+  },
+  failedBody: {
+    id: 'testStudio.publishVersion.failedBody',
+    defaultMessage:
+      '{error} It may still be running and may yet succeed. Your entries are kept — publishing again retries the same attempt, so it returns the version that attempt created rather than creating a second one.',
+    description:
+      'Body of the warning in the Publish version dialog after a publish attempt reported a failure. {error} is the reason, as the server sent it.',
+  },
+  bodyUnknownCount: {
+    id: 'testStudio.publishVersion.bodyUnknownCount',
+    defaultMessage:
+      'Records a numbered version of this test set and copies the ground truth they currently carry, so a test run can name the state of the labels it was scored against. Later annotation and later draft-labelling runs do not change what this version holds. Publishing a large set takes a moment while the labels are copied.',
+    description: "Body of the Publish version dialog while the set's number of documents is not known: what publishing does.",
+  },
+  body: {
+    id: 'testStudio.publishVersion.body',
+    defaultMessage:
+      "Records a numbered version of this test set's {count, plural, one {# document} other {# documents}} and copies the ground truth they currently carry, so a test run can name the state of the labels it was scored against. Later annotation and later draft-labelling runs do not change what this version holds. Publishing a large set takes a moment while the labels are copied.",
+    description: "Body of the Publish version dialog: what publishing does. {count} is the set's number of documents.",
+  },
+  labelLabel: {
+    id: 'testStudio.publishVersion.labelLabel',
+    defaultMessage: 'Label (optional)',
+    description: 'Label of the Publish version dialog field that names the version.',
+  },
+  labelDescription: {
+    id: 'testStudio.publishVersion.labelDescription',
+    defaultMessage: 'A short name for this version, shown wherever versions are listed.',
+    description: 'Help under the Label field of the Publish version dialog.',
+  },
+  labelPlaceholderExample: {
+    id: 'testStudio.publishVersion.labelPlaceholderExample',
+    defaultMessage: 'e.g. reviewed by finance',
+    description:
+      'Placeholder of the Label field of the Publish version dialog, while the next version number is not known: an example name.',
+  },
+  labelPlaceholderDefault: {
+    id: 'testStudio.publishVersion.labelPlaceholderDefault',
+    defaultMessage: 'Defaults to v{version}',
+    description:
+      'Placeholder of the Label field of the Publish version dialog: the label a version gets when none is typed. "v{version}" is that label, such as v3; keep it as is.',
+  },
+  notesLabel: {
+    id: 'testStudio.publishVersion.notesLabel',
+    defaultMessage: 'Notes (optional)',
+    description: 'Label of the Publish version dialog field for notes about the version.',
+  },
+  notesDescription: {
+    id: 'testStudio.publishVersion.notesDescription',
+    defaultMessage: 'What changed in this version, for whoever reads the list later.',
+    description: 'Help under the Notes field of the Publish version dialog.',
+  },
+  activeReference: {
+    id: 'testStudio.publishVersion.activeReference',
+    defaultMessage: 'Make this the active reference',
+    description: "Checkbox of the Publish version dialog: make the new version the test set's active reference.",
+  },
+  activeReferenceDescription: {
+    id: 'testStudio.publishVersion.activeReferenceDescription',
+    defaultMessage:
+      "The version the Test Sets table reports as this set's reference point. It does not decide what a test run is scored against — the runner picks that, defaulting to the set's current labels.",
+    description: 'Help under the Make this the active reference checkbox of the Publish version dialog.',
+  },
+  referenceKept: {
+    id: 'testStudio.publishVersion.referenceKept',
+    defaultMessage: "The set's reference point is left where it is, so the Test Sets table keeps reporting the version it already names.",
+    description: 'Note in the Publish version dialog when Make this the active reference is cleared.',
+  },
+  emptySet: {
+    id: 'testStudio.publishVersion.emptySet',
+    defaultMessage: 'This test set has no documents. Add documents before publishing a version.',
+    description: 'Warning in the Publish version dialog for an empty test set.',
+  },
+});
 
 export interface PublishVersionInput {
   label?: string;
@@ -76,6 +197,7 @@ const PublishVersionModal = ({
   onDismiss,
   onConfirm,
 }: PublishVersionModalProps): React.JSX.Element => {
+  const intl = useIntl();
   const [label, setLabel] = useState('');
   const [notes, setNotes] = useState('');
   const [setAsActiveReference, setSetAsActiveReference] = useState(true);
@@ -96,12 +218,18 @@ const PublishVersionModal = ({
     <Modal
       visible={visible}
       onDismiss={onDismiss}
-      header={nextVersion === null ? `Publish a version of ${testSetId}` : `Publish version ${nextVersion} of ${testSetId}`}
+      header={
+        nextVersion === null ? (
+          <FormattedMessage {...messages.headerUnknownNumber} values={{ testSetId }} />
+        ) : (
+          <FormattedMessage {...messages.header} values={{ version: nextVersion, testSetId }} />
+        )
+      }
       footer={
         <Box float="right">
           <SpaceBetween direction="horizontal" size="xs">
             <Button variant="link" onClick={onDismiss} disabled={submitting}>
-              Cancel
+              <FormattedMessage {...messages.cancel} />
             </Button>
             <Button
               variant="primary"
@@ -109,7 +237,7 @@ const PublishVersionModal = ({
               loading={submitting}
               disabled={documentCount === 0}
             >
-              Publish version
+              <FormattedMessage {...messages.publishVersion} />
             </Button>
           </SpaceBetween>
         </Box>
@@ -117,29 +245,33 @@ const PublishVersionModal = ({
     >
       <SpaceBetween size="m">
         {error && (
-          <Alert type="warning" header="This publish did not complete">
-            {error} It may still be running and may yet succeed. Your entries are kept — publishing again retries the same attempt, so it
-            returns the version that attempt created rather than creating a second one.
+          <Alert type="warning" header={<FormattedMessage {...messages.failedHeader} />}>
+            <FormattedMessage {...messages.failedBody} values={{ error }} />
           </Alert>
         )}
 
         <Box>
-          Records a numbered version of {documentCount === null ? 'this test set' : `this test set's ${documentCount} document(s)`} and
-          copies the ground truth they currently carry, so a test run can name the state of the labels it was scored against. Later
-          annotation and later draft-labelling runs do not change what this version holds. Publishing a large set takes a moment while the
-          labels are copied.
+          {documentCount === null ? (
+            <FormattedMessage {...messages.bodyUnknownCount} />
+          ) : (
+            <FormattedMessage {...messages.body} values={{ count: documentCount }} />
+          )}
         </Box>
 
-        <FormField label="Label (optional)" description="A short name for this version, shown wherever versions are listed.">
+        <FormField label={<FormattedMessage {...messages.labelLabel} />} description={<FormattedMessage {...messages.labelDescription} />}>
           <Input
             value={label}
             onChange={({ detail }) => setLabel(detail.value)}
-            placeholder={nextVersion === null ? 'e.g. reviewed by finance' : `Defaults to v${nextVersion}`}
+            placeholder={
+              nextVersion === null
+                ? intl.formatMessage(messages.labelPlaceholderExample)
+                : intl.formatMessage(messages.labelPlaceholderDefault, { version: nextVersion })
+            }
             disabled={submitting}
           />
         </FormField>
 
-        <FormField label="Notes (optional)" description="What changed in this version, for whoever reads the list later.">
+        <FormField label={<FormattedMessage {...messages.notesLabel} />} description={<FormattedMessage {...messages.notesDescription} />}>
           <Textarea value={notes} onChange={({ detail }) => setNotes(detail.value)} rows={3} disabled={submitting} />
         </FormField>
 
@@ -147,18 +279,22 @@ const PublishVersionModal = ({
           checked={setAsActiveReference}
           onChange={({ detail }) => setSetAsActiveReference(detail.checked)}
           disabled={submitting}
-          description="The version the Test Sets table reports as this set's reference point. It does not decide what a test run is scored against — the runner picks that, defaulting to the set's current labels."
+          description={<FormattedMessage {...messages.activeReferenceDescription} />}
         >
-          Make this the active reference
+          <FormattedMessage {...messages.activeReference} />
         </Checkbox>
 
         {!setAsActiveReference && (
           <Alert type="info">
-            The set&apos;s reference point is left where it is, so the Test Sets table keeps reporting the version it already names.
+            <FormattedMessage {...messages.referenceKept} />
           </Alert>
         )}
 
-        {documentCount === 0 && <Alert type="warning">This test set has no documents. Add documents before publishing a version.</Alert>}
+        {documentCount === 0 && (
+          <Alert type="warning">
+            <FormattedMessage {...messages.emptySet} />
+          </Alert>
+        )}
       </SpaceBetween>
     </Modal>
   );

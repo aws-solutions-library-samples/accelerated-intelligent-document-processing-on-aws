@@ -10,13 +10,14 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { createIntl } from 'react-intl';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => ({ canWrite: true, canDeleteConfig: false }) }));
 
 import SchemaInspector from '../SchemaInspector';
 import { HookOnlyProfileContext } from '../../../contexts/hook-only-profile';
-import { EXTRACTION_MODEL_OVERRIDE_OPTIONS } from '../../../constants/schemaConstants';
+import { EXTRACTION_MODEL_OVERRIDE_OPTIONS, localizeOptions } from '../../../constants/schemaConstants';
 
 const OVERRIDES = ['Extraction Model Override (Optional)', 'Escalation Model Override (Optional)'];
 
@@ -72,7 +73,9 @@ describe("a class's model overrides", () => {
   it.each(OVERRIDES)('%s offers the full list, with no notes, in any other profile', (label) => {
     const page = renderInspector(false, { 'x-aws-idp-extraction-model': 'us.amazon.nova-pro-v1:0' });
 
-    expect(page.options(label)).toEqual(EXTRACTION_MODEL_OVERRIDE_OPTIONS.map((o) => o.label));
+    expect(page.options(label)).toEqual(
+      localizeOptions(createIntl({ locale: 'en' }), EXTRACTION_MODEL_OVERRIDE_OPTIONS).map((o) => o.label),
+    );
     expect(page.field(label).findConstraint()).toBeNull();
     expect(page.field(label).findWarning()).toBeNull();
   });

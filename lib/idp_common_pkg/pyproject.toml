@@ -11,6 +11,14 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
+# Only the library itself. Without an include, discovery takes every top-level
+# package in this directory: tests/, because it has an __init__.py, and
+# manual_tests/, because pyproject's namespaces = true default counts a PEP 420
+# directory. Every function image that installs idp_common then got both, and
+# removing an __init__.py would not have kept tests/ out; the include does.
+# scripts/tests/test_package_discovery.py::test_no_built_wheel_carries_test_code
+# builds each first-party wheel and fails if one holds a test package.
+include = ["idp_common", "idp_common.*"]
 exclude = [
   "build",
   "build.*",

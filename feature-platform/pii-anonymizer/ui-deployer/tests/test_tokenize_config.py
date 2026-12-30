@@ -3,9 +3,9 @@
 
 """The Config Pairing wizard's tokenize-and-restore profile.
 
-`tokenizeConfig.ts` ships in the UI bundle this deployer serves and has no
-imports, so it runs here under plain `node`, which strips the TypeScript types
-itself. Without these tests a wrong profile is caught only by the tokenizer's
+`tokenizeConfig.ts` ships in the UI bundle this deployer serves and imports
+nothing but `./i18n.generated.ts`; both hold only TypeScript that plain `node`
+strips itself, so it runs here under plain `node`. Without these tests a wrong profile is caught only by the tokenizer's
 preprocessing refusal, when a document is processed.
 """
 
@@ -24,19 +24,32 @@ MODULE = (
 )
 IN_CI = bool(os.getenv("CI") or os.getenv("GITLAB_CI") or os.getenv("GITHUB_ACTIONS"))
 ARN = "arn:aws:lambda:us-east-1:111122223333:function:tokenizer"
+_SRC = MODULE.parent
+_MODULES = tuple(
+    json.dumps(str(_SRC / name)) for name in (MODULE.name, "i18n.generated.ts")
+)
 
+# The helper returns what it tells the admin as message descriptors with their values (the view words
+# them), or throws a WordedError. This adds the English of each, formatted by the page's own English
+# formatter (i18n.generated.ts), which plain node imports: both files hold only erasable TypeScript.
 HARNESS = """
 import * as m from %s;
+import { createText } from %s;
+const text = createText('en');
+const worded = (v) =>
+  v && typeof v === 'object' && !Array.isArray(v) && v.message && typeof v.message.id === 'string' &&
+  typeof v.message.defaultMessage === 'string' && Object.keys(v).every((k) => k === 'message' || k === 'values');
 let input = '';
 process.stdin.on('data', (d) => (input += d)).on('end', () => {
   const out = JSON.parse(input).map(([name, args]) => {
     try {
       return { value: m[name](...args) };
     } catch (e) {
-      return { error: String(e && e.message) };
+      return { error: String(e && e.message), id: e && e.descriptor && e.descriptor.id };
     }
   });
-  process.stdout.write(JSON.stringify(out));
+  const withEnglish = (k, v) => (worded(v) ? { ...v, english: text.t(v.message, v.values) } : v);
+  process.stdout.write(JSON.stringify(out, withEnglish));
 });
 """
 
@@ -48,7 +61,7 @@ def _run(calls: list[tuple[str, list]]) -> list[dict]:
             pytest.fail(f"{reason}. CI must run them, so give this job node.")
         pytest.skip(reason)
     done = subprocess.run(
-        ["node", "--input-type=module", "-e", HARNESS % json.dumps(str(MODULE))],
+        ["node", "--input-type=module", "-e", HARNESS % _MODULES],
         input=json.dumps(calls),
         capture_output=True,
         text=True,
@@ -66,7 +79,10 @@ def _profile(base: dict, **opts) -> dict:
     options.update(opts)
     (out,) = _run([("tokenizeProfile", [base, ARN, options])])
     assert "error" not in out, out
-    return out["value"]
+    value = out["value"]
+    # The warnings come back as message keys and values, with their English formatted by the harness.
+    value["warnings"] = [w["english"] for w in value["warnings"]]
+    return value
 
 
 @pytest.mark.unit
@@ -160,14 +176,19 @@ def test_a_pattern_javascript_cannot_compile_warns_instead_of_blocking() -> None
         [("customPatternProblems", [text]), ("customPatternWarnings", [text])]
     )
     assert problems["value"] == []
-    assert any("does not compile in the browser" in w for w in warnings["value"])
+    assert [w["message"]["id"] for w in warnings["value"]] == [
+        "extensions.piiAnonymizer.pattern.noCompile"
+    ]
+    assert any(
+        "does not compile in the browser" in w["english"] for w in warnings["value"]
+    )
 
 
 @pytest.mark.unit
 def test_the_cheap_pattern_checks_still_block() -> None:
     text = json.dumps([{"pattern": "(a+)+"}])
     (problems,) = _run([("customPatternProblems", [text])])
-    joined = " ".join(problems["value"])
+    joined = " ".join(p["english"] for p in problems["value"])
     assert "needs a name" in joined and "nests a quantifier" in joined
 
 
@@ -295,6 +316,7 @@ def test_the_llm_method_without_a_model_is_refused_before_saving(model) -> None:
     if model is not None:
         options["llmModelId"] = model
     (out,) = _run([("tokenizeProfile", [{}, ARN, options])])
+    assert out.get("id") == "extensions.piiAnonymizer.tokenize.llmNeedsModel", out
     assert out.get("error") == "The LLM detection method needs a model.", out
 
 
@@ -302,4 +324,6 @@ def test_the_llm_method_without_a_model_is_refused_before_saving(model) -> None:
 def test_the_wizard_passes_its_model_choice_to_the_tokenize_profile() -> None:
     view = (MODULE.parent / "ConfigPairingView.tsx").read_text(encoding="utf-8")
     assert "llmModelId: model.value" in view
-    assert 'label="LLM detection model"' in view
+    # The field is labelled with a message of the view whose English is the label it always had.
+    assert "label={text.t(messages.llmModelLabel)}" in view
+    assert "defaultMessage: 'LLM detection model'" in view
