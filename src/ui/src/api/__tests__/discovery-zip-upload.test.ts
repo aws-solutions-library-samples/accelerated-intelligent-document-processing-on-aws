@@ -1,6 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 
+import { createIntl } from 'react-intl';
+import { UiError } from '../../hooks/utils/graphql-error';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DISCOVERY_ZIP_CONTENT_TYPE, uploadDiscoveryZip } from '../discovery-zip-upload';
@@ -64,5 +66,36 @@ describe('uploadDiscoveryZip', () => {
     graphqlMock.mockResolvedValue({ data: { uploadMultiDocDiscoveryZip: { presignedUrl: PRESIGNED_PUT_URL, objectKey: OBJECT_KEY } } });
     fetchMock.mockResolvedValue({ ok: false, status: 403, statusText: '' });
     await expect(uploadDiscoveryZip(zip(), 'p')).rejects.toThrow(/^Upload failed: HTTP 403$/);
+  });
+
+  it('raises its refusals as UiErrors, worded in the language of the screen that shows them', async () => {
+    const french = createIntl({
+      locale: 'fr-CA',
+      defaultLocale: 'en',
+      messages: {
+        'common.discoveryZipUpload.noUploadUrl': 'Impossible d’obtenir une adresse de téléversement',
+        'common.discoveryZipUpload.uploadHttpError': 'Échec du téléversement : HTTP {status} {statusText}',
+        'common.discoveryZipUpload.uploadHttpStatus': 'Échec du téléversement : HTTP {status}',
+      },
+    });
+    const refusal = async () => {
+      try {
+        await uploadDiscoveryZip(zip(), 'p');
+      } catch (error) {
+        return error as UiError;
+      }
+      throw new Error('no refusal');
+    };
+    graphqlMock.mockResolvedValueOnce({ data: {} });
+    const noUrl = await refusal();
+    expect(noUrl).toBeInstanceOf(UiError);
+    expect(noUrl.message).toBe('Failed to get an upload URL');
+    expect(noUrl.wordedWith(french)).toBe('Impossible d’obtenir une adresse de téléversement');
+
+    graphqlMock.mockResolvedValue({ data: { uploadMultiDocDiscoveryZip: { presignedUrl: PRESIGNED_PUT_URL, objectKey: OBJECT_KEY } } });
+    fetchMock.mockResolvedValue({ ok: false, status: 403, statusText: 'Forbidden' });
+    expect((await refusal()).wordedWith(french)).toBe('Échec du téléversement : HTTP 403 Forbidden');
+    fetchMock.mockResolvedValue({ ok: false, status: 403, statusText: '' });
+    expect((await refusal()).wordedWith(french)).toBe('Échec du téléversement : HTTP 403');
   });
 });

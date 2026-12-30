@@ -39,15 +39,18 @@ import useQuickStartAvailable from '../../hooks/use-quick-start-available';
 import { addTestSet, addTestSetFromUpload, createEmptyTestSet, listBucketFiles, validateTestFileName } from '../../graphql/generated';
 import { getErrorMessage } from '../../utils/errorUtils';
 import { DISCOVERY_PATH } from '../../routes/constants';
+import { useFormatters } from '../../i18n/format';
+import useFileTokenFormatters from '../common/useFileTokenFormatters';
 import useGenerateSyntheticForm from './useGenerateSyntheticForm';
 import { formatLeftOut, patternPreviewMessages, splitPatternMatches } from './patternPreview';
 import { createLatestResponseGuard } from './latestResponseOnly';
 import { customCutoffIsInvalid, invalidCustomField, modifiedAfterMessages, resolveModifiedAfter } from './modifiedAfter';
 import {
-  BUCKET_OPTIONS,
+  bucketOptions,
   CREATE_SOURCES,
-  DOCUMENT_CLASS_TYPE_OPTIONS,
-  TIME_FILTER_OPTIONS,
+  documentClassTypeOptions,
+  inUiLanguage,
+  timeFilterOptions,
   validateDescription,
   validateTestSetName,
 } from './testSetOptions';
@@ -56,11 +59,105 @@ import type { CreateSource } from './testSetOptions';
 const client = generateClient();
 
 type LinkTag = { readonly link: MessageTag };
+type StrongTag = { readonly strong: MessageTag };
+type Reason = { readonly reason: string };
+type CreatedAs = { readonly name: string; readonly id: string };
+type StepCount = { readonly stepNumber: number; readonly stepsCount: number };
 
 const messages = defineMessages<{
   noConfigurationWithQuickStart: LinkTag;
   noConfiguration: LinkTag;
   generateWritersOnly: NoMessageValues;
+  enterPatternFirst: NoMessageValues;
+  noFilesMatched: NoMessageValues;
+  checkFailed: Reason;
+  nameTaken: { readonly id: string };
+  nameCheckFailed: Reason;
+  chooseZip: NoMessageValues;
+  noUploadUrl: NoMessageValues;
+  uploadFailed: { readonly status: number; readonly statusText: string };
+  createdForLabeling: CreatedAs;
+  createdFromUpload: CreatedAs;
+  createdFromPattern: { readonly name: string; readonly count: number };
+  createdEmpty: CreatedAs;
+  nameRequired: NoMessageValues;
+  nameRules: NoMessageValues;
+  descriptionTooLong: NoMessageValues;
+  createFailed: Reason;
+  generationNeedsConfiguration: NoMessageValues;
+  labelingNeedsConfiguration: NoMessageValues;
+  generateConfigurationNote: NoMessageValues;
+  existingFilesConfigurationNote: NoMessageValues;
+  uploadDocumentsConfigurationNote: NoMessageValues;
+  sourceQuestion: NoMessageValues;
+  sourceTileDescription: { readonly description: string; readonly outcome: string };
+  generatorNotInstalled: NoMessageValues;
+  patternAdminsOnly: NoMessageValues;
+  nameLabel: NoMessageValues;
+  nameDescription: NoMessageValues;
+  invalidName: NoMessageValues;
+  descriptionLabel: NoMessageValues;
+  descriptionTooLongShort: NoMessageValues;
+  descriptionPlaceholder: NoMessageValues;
+  classTypeLabel: NoMessageValues;
+  classTypeDescription: NoMessageValues;
+  zipFileLabel: NoMessageValues;
+  zipDocumentsOnlyDescription: NoMessageValues;
+  zipLabeledDescription: NoMessageValues;
+  zipConstraint: NoMessageValues;
+  chooseZipButton: NoMessageValues;
+  dropZip: NoMessageValues;
+  removeFile: { readonly fileNumber: number };
+  errorIcon: NoMessageValues;
+  warningIcon: NoMessageValues;
+  requiredZipStructure: NoMessageValues;
+  zipStructureBaselineNote: NoMessageValues;
+  namePlaceholder: NoMessageValues;
+  bucketLabel: NoMessageValues;
+  bucketDescription: NoMessageValues;
+  filePatternLabel: NoMessageValues;
+  filePatternDescription: NoMessageValues;
+  modifiedAfterLabel: NoMessageValues;
+  modifiedAfterDescription: NoMessageValues;
+  dateLabel: NoMessageValues;
+  datePlaceholder: NoMessageValues;
+  chooseDate: NoMessageValues;
+  chooseDateSelected: { readonly date: string };
+  timeLabel: NoMessageValues;
+  checkMatchingFiles: NoMessageValues;
+  inputBucketNote: NoMessageValues;
+  generationFailed: NoMessageValues;
+  backgroundJobHeader: NoMessageValues;
+  backgroundJobBody: NoMessageValues;
+  reviewSource: NoMessageValues;
+  reviewOutcome: NoMessageValues;
+  reviewName: NoMessageValues;
+  reviewDescription: NoMessageValues;
+  reviewClassType: NoMessageValues;
+  reviewZipFile: NoMessageValues;
+  reviewBucket: NoMessageValues;
+  reviewPattern: NoMessageValues;
+  reviewFilesToAdd: NoMessageValues;
+  notChecked: NoMessageValues;
+  nextStepHeader: NoMessageValues;
+  emptyNextStep: StrongTag;
+  uploadDocumentsNextStep: StrongTag;
+  modalHeader: NoMessageValues;
+  completeRequiredFields: NoMessageValues;
+  enterValidName: NoMessageValues;
+  chooseZipToContinue: NoMessageValues;
+  enterPatternToContinue: NoMessageValues;
+  stepNumber: { readonly stepNumber: number };
+  collapsedSteps: StepCount;
+  cancelButton: NoMessageValues;
+  previousButton: NoMessageValues;
+  nextButton: NoMessageValues;
+  generateDocumentsButton: NoMessageValues;
+  createButton: NoMessageValues;
+  optional: NoMessageValues;
+  stepChooseSource: NoMessageValues;
+  stepConfigure: NoMessageValues;
+  stepReview: NoMessageValues;
 }>({
   noConfigurationWithQuickStart: {
     id: 'testStudio.createTestSetWizard.noConfigurationWithQuickStart',
@@ -80,6 +177,503 @@ const messages = defineMessages<{
     defaultMessage: 'Generating synthetic documents is available to Admins and Authors.',
     description:
       'Note under the source choices of the create-test-set wizard, shown when the Test Set Generator is installed but the user is not an Admin or Author, so the generate choice is not offered.',
+  },
+  enterPatternFirst: {
+    id: 'testStudio.createTestSetWizard.enterPatternFirst',
+    defaultMessage: 'Enter a file pattern first',
+    description:
+      'Error on the Configure step of the Create test set wizard ("From files in S3" source) when the user presses "Check matching files" with no file pattern.',
+  },
+  noFilesMatched: {
+    id: 'testStudio.createTestSetWizard.noFilesMatched',
+    defaultMessage: 'No files matched that pattern',
+    description: 'Error on the Configure step of the Create test set wizard when "Check matching files" found no file for the pattern.',
+  },
+  checkFailed: {
+    id: 'testStudio.createTestSetWizard.checkFailed',
+    defaultMessage: 'Could not check files: {reason}',
+    description:
+      'Error on the Configure step of the Create test set wizard when "Check matching files" failed. {reason} is the error text, usually from the server, untranslated.',
+  },
+  nameTaken: {
+    id: 'testStudio.createTestSetWizard.nameTaken',
+    defaultMessage: 'A test set with the id "{id}" already exists. Choose a different name, or delete the existing set first.',
+    description:
+      'Error in the Create test set wizard when the name entered gives the id of a test set that already exists. {id} is that test set id (derived from the name).',
+  },
+  nameCheckFailed: {
+    id: 'testStudio.createTestSetWizard.nameCheckFailed',
+    defaultMessage: 'Could not validate the name: {reason}',
+    description:
+      'Error in the Create test set wizard when the server check of the test set name failed. {reason} is the error text, usually from the server, untranslated.',
+  },
+  chooseZip: {
+    id: 'testStudio.createTestSetWizard.chooseZip',
+    defaultMessage: 'Choose a zip file',
+    description: 'Error in the Create test set wizard when the user creates an upload test set with no zip file chosen.',
+  },
+  noUploadUrl: {
+    id: 'testStudio.createTestSetWizard.noUploadUrl',
+    defaultMessage: 'The server did not return an upload URL',
+    description:
+      'Reason shown after "Could not create the test set:" in the Create test set wizard when the server gave no address to upload the zip to.',
+  },
+  uploadFailed: {
+    id: 'testStudio.createTestSetWizard.uploadFailed',
+    defaultMessage: 'Upload failed: {status} {statusText}',
+    description:
+      'Reason shown after "Could not create the test set:" in the Create test set wizard when the zip upload failed. {status} is the HTTP status code (for example 403) and {statusText} the HTTP status text from the storage service (for example Forbidden), untranslated.',
+  },
+  createdForLabeling: {
+    id: 'testStudio.createTestSetWizard.createdForLabeling',
+    defaultMessage: 'Test set "{name}" created as {id}. Once the zip is processed, use "Generate draft labels" to label it.',
+    description:
+      'Success message on the Test Sets page after the Create test set wizard created a set from a zip of documents without labels. {name} is the name entered, {id} the test set id the server created. "Generate draft labels" is the name of a button on the test set page.',
+  },
+  createdFromUpload: {
+    id: 'testStudio.createTestSetWizard.createdFromUpload',
+    defaultMessage: 'Test set "{name}" created as {id}. The zip is being processed.',
+    description:
+      'Success message on the Test Sets page after the Create test set wizard created a set from a zip of documents with ground truth. {name} is the name entered, {id} the test set id the server created.',
+  },
+  createdFromPattern: {
+    id: 'testStudio.createTestSetWizard.createdFromPattern',
+    defaultMessage: 'Test set "{name}" created from {count, plural, one {# matching file} other {# matching files}}.',
+    description:
+      'Success message on the Test Sets page after the Create test set wizard created a set from files matching a pattern. {name} is the name entered; {count} is the number of matching files counted by the check (0 when no check was run).',
+  },
+  createdEmpty: {
+    id: 'testStudio.createTestSetWizard.createdEmpty',
+    defaultMessage: 'Test set "{name}" created as {id}, with no documents yet. Open it and use Add documents.',
+    description:
+      'Success message on the Test Sets page after the Create test set wizard created an empty set. {name} is the name entered, {id} the test set id the server created. "Add documents" is the name of a menu on the test set page.',
+  },
+  nameRequired: {
+    id: 'testStudio.createTestSetWizard.nameRequired',
+    defaultMessage: 'A name is required',
+    description: 'Error in the Create test set wizard when the user creates a test set without a name.',
+  },
+  nameRules: {
+    id: 'testStudio.createTestSetWizard.nameRules',
+    defaultMessage: 'Name can only contain letters, numbers, spaces, hyphens and underscores (max 50 characters)',
+    description:
+      'Error in the Create test set wizard when the name entered breaks the naming rules. Letters means unaccented letters a to z only.',
+  },
+  descriptionTooLong: {
+    id: 'testStudio.createTestSetWizard.descriptionTooLong',
+    defaultMessage: 'Description cannot exceed 500 characters',
+    description: 'Error in the Create test set wizard when the description entered is longer than 500 characters.',
+  },
+  createFailed: {
+    id: 'testStudio.createTestSetWizard.createFailed',
+    defaultMessage: 'Could not create the test set: {reason}',
+    description:
+      'Error on the Review step of the Create test set wizard when creating the set failed. {reason} is the error text, from the server (untranslated) or one of the upload errors of this wizard.',
+  },
+  generationNeedsConfiguration: {
+    id: 'testStudio.createTestSetWizard.generationNeedsConfiguration',
+    defaultMessage: 'Generation needs a configuration',
+    description: 'Heading of a note on the Configure step of the Create test set wizard, for the "Generate synthetic documents" source.',
+  },
+  labelingNeedsConfiguration: {
+    id: 'testStudio.createTestSetWizard.labelingNeedsConfiguration',
+    defaultMessage: 'Labeling needs a configuration',
+    description:
+      'Heading of a note on the Configure step of the Create test set wizard, for the sources whose documents may arrive without labels.',
+  },
+  generateConfigurationNote: {
+    id: 'testStudio.createTestSetWizard.generateConfigurationNote',
+    defaultMessage:
+      'Synthetic documents are generated from a configuration — the document classes and fields it defines are what gets created and labeled.',
+    description: 'Body of the "Generation needs a configuration" note on the Configure step of the Create test set wizard.',
+  },
+  existingFilesConfigurationNote: {
+    id: 'testStudio.createTestSetWizard.existingFilesConfigurationNote',
+    defaultMessage:
+      'Documents without an existing baseline arrive unlabeled. Generating draft labels for those needs a configuration that says what to extract: the fields you care about, per document class.',
+    description:
+      'Body of the "Labeling needs a configuration" note on the Configure step of the Create test set wizard, for the "From files in S3" source. A baseline is the ground truth of a document.',
+  },
+  uploadDocumentsConfigurationNote: {
+    id: 'testStudio.createTestSetWizard.uploadDocumentsConfigurationNote',
+    defaultMessage:
+      'These documents arrive without ground truth. Generating draft labels for them needs a configuration that says what to extract: the fields you care about, per document class.',
+    description:
+      'Body of the "Labeling needs a configuration" note on the Configure step of the Create test set wizard, for the "Upload documents only" source.',
+  },
+  sourceQuestion: {
+    id: 'testStudio.createTestSetWizard.sourceQuestion',
+    defaultMessage: 'How do you want to create this test set?',
+    description: 'Label above the source tiles on the first step of the Create test set wizard.',
+  },
+  sourceTileDescription: {
+    id: 'testStudio.createTestSetWizard.sourceTileDescription',
+    defaultMessage: '{description} → {outcome}',
+    description:
+      'Text under the title of a source tile on the first step of the Create test set wizard. {description} says what the source is, {outcome} what the user has once the wizard finishes (for example "Ready to publish"). The arrow reads "which gives".',
+  },
+  generatorNotInstalled: {
+    id: 'testStudio.createTestSetWizard.generatorNotInstalled',
+    defaultMessage: 'Synthetic generation needs the data-generator extension installed.',
+    description:
+      'Note under the source tiles of the Create test set wizard when the Test Set Generator extension is not installed, so the generate source is not offered.',
+  },
+  patternAdminsOnly: {
+    id: 'testStudio.createTestSetWizard.patternAdminsOnly',
+    defaultMessage: 'Importing by file pattern from a bucket is available to administrators.',
+    description:
+      'Note under the source tiles of the Create test set wizard for a user who is not an Admin, so the "From files in S3" source is not offered.',
+  },
+  nameLabel: {
+    id: 'testStudio.createTestSetWizard.nameLabel',
+    defaultMessage: 'Name',
+    description: 'Label of the test set name field on the Configure step of the Create test set wizard.',
+  },
+  nameDescription: {
+    id: 'testStudio.createTestSetWizard.nameDescription',
+    defaultMessage: 'Letters, numbers, spaces, hyphens and underscores. Becomes the test set id.',
+    description: 'Help under the Name field of the Create test set wizard. Letters means unaccented letters a to z only.',
+  },
+  invalidName: {
+    id: 'testStudio.createTestSetWizard.invalidName',
+    defaultMessage: 'Invalid name',
+    description: 'Short error under the Name field of the Create test set wizard when the name breaks the naming rules.',
+  },
+  descriptionLabel: {
+    id: 'testStudio.createTestSetWizard.descriptionLabel',
+    defaultMessage: 'Description — optional',
+    description: 'Label of the optional description field on the Configure step of the Create test set wizard.',
+  },
+  descriptionTooLongShort: {
+    id: 'testStudio.createTestSetWizard.descriptionTooLongShort',
+    defaultMessage: 'Too long',
+    description: 'Short error under the Description field of the Create test set wizard when it is longer than 500 characters.',
+  },
+  descriptionPlaceholder: {
+    id: 'testStudio.createTestSetWizard.descriptionPlaceholder',
+    defaultMessage: 'What this set covers',
+    description: 'Placeholder of the Description field of the Create test set wizard.',
+  },
+  classTypeLabel: {
+    id: 'testStudio.createTestSetWizard.classTypeLabel',
+    defaultMessage: 'Document classification type — optional',
+    description:
+      'Label of the optional drop-down on the Configure step of the Create test set wizard that records whether the set holds one document class, several, or packets to split.',
+  },
+  classTypeDescription: {
+    id: 'testStudio.createTestSetWizard.classTypeDescription',
+    defaultMessage: 'Metadata describing the mix of documents in this set.',
+    description: 'Help under the "Document classification type" drop-down of the Create test set wizard.',
+  },
+  zipFileLabel: {
+    id: 'testStudio.createTestSetWizard.zipFileLabel',
+    defaultMessage: 'Zip file',
+    description: 'Label of the zip upload field on the Configure step of the Create test set wizard.',
+  },
+  zipDocumentsOnlyDescription: {
+    id: 'testStudio.createTestSetWizard.zipDocumentsOnlyDescription',
+    defaultMessage: 'A zip with an input/ folder. No baseline/ folder is needed — you will generate draft labels next.',
+    description:
+      'Help under the Zip file field of the Create test set wizard for the "Upload documents only" source. Keep the folder names input/ and baseline/ as they are.',
+  },
+  zipLabeledDescription: {
+    id: 'testStudio.createTestSetWizard.zipLabeledDescription',
+    defaultMessage: 'A zip with input/ and matching baseline/ folders.',
+    description:
+      'Help under the Zip file field of the Create test set wizard for the "Upload documents with ground truth" source. Keep the folder names input/ and baseline/ as they are.',
+  },
+  zipConstraint: {
+    id: 'testStudio.createTestSetWizard.zipConstraint',
+    defaultMessage: 'Single .zip file',
+    description: 'Constraint under the zip upload control of the Create test set wizard: one file, of type .zip.',
+  },
+  chooseZipButton: {
+    id: 'testStudio.createTestSetWizard.chooseZipButton',
+    defaultMessage: 'Choose zip file',
+    description: 'Button of the zip upload control of the Create test set wizard that opens the file picker. Keep it short.',
+  },
+  dropZip: {
+    id: 'testStudio.createTestSetWizard.dropZip',
+    defaultMessage: 'Drop a zip file to upload',
+    description: 'Text of the drop zone of the zip upload control of the Create test set wizard, shown while a file is dragged over it.',
+  },
+  removeFile: {
+    id: 'testStudio.createTestSetWizard.removeFile',
+    defaultMessage: 'Remove file {fileNumber}',
+    description:
+      'Screen-reader label of the button that removes a chosen file from the zip upload control of the Create test set wizard. {fileNumber} is its position in the list, from 1.',
+  },
+  errorIcon: {
+    id: 'testStudio.createTestSetWizard.errorIcon',
+    defaultMessage: 'Error',
+    description: 'Screen-reader label of the error icon beside a file of the zip upload control of the Create test set wizard.',
+  },
+  warningIcon: {
+    id: 'testStudio.createTestSetWizard.warningIcon',
+    defaultMessage: 'Warning',
+    description: 'Screen-reader label of the warning icon beside a file of the zip upload control of the Create test set wizard.',
+  },
+  requiredZipStructure: {
+    id: 'testStudio.createTestSetWizard.requiredZipStructure',
+    defaultMessage: 'Required zip structure',
+    description:
+      'Heading of an expandable section under the zip upload of the Create test set wizard that shows the folder tree a zip must have.',
+  },
+  zipStructureBaselineNote: {
+    id: 'testStudio.createTestSetWizard.zipStructureBaselineNote',
+    defaultMessage: '(omit for "documents only")',
+    description:
+      'Note on the line under baseline/ in the zip folder tree in the Create test set wizard: leave the baseline/ folder out for the "Upload documents only" source. Keep the parentheses.',
+  },
+  namePlaceholder: {
+    id: 'testStudio.createTestSetWizard.namePlaceholder',
+    defaultMessage: 'my-invoices-benchmark',
+    description:
+      'Placeholder of the Name field of the Create test set wizard: an example test set name. It must keep the name rules, so the translated example uses only letters a to z without accents, digits, spaces, hyphens and underscores, at most 50 characters.',
+  },
+  bucketLabel: {
+    id: 'testStudio.createTestSetWizard.bucketLabel',
+    defaultMessage: 'Bucket',
+    description: 'Label of the S3 bucket drop-down on the Configure step of the Create test set wizard ("From files in S3" source).',
+  },
+  bucketDescription: {
+    id: 'testStudio.createTestSetWizard.bucketDescription',
+    defaultMessage: 'Where to look for the documents.',
+    description: 'Help under the Bucket drop-down of the Create test set wizard.',
+  },
+  filePatternLabel: {
+    id: 'testStudio.createTestSetWizard.filePatternLabel',
+    defaultMessage: 'File pattern',
+    description: 'Label of the file pattern field on the Configure step of the Create test set wizard ("From files in S3" source).',
+  },
+  filePatternDescription: {
+    id: 'testStudio.createTestSetWizard.filePatternDescription',
+    defaultMessage:
+      '* matches within one folder, ** matches any depth, ? matches one character; the folder path before the first wildcard is exact, the rest ignores case. For example *.pdf, invoices/2024-*.pdf, or invoices/**/*.pdf',
+    description:
+      'Help under the File pattern field of the Create test set wizard. Keep the wildcards *, ** and ? and the example patterns exactly as they are.',
+  },
+  modifiedAfterLabel: {
+    id: 'testStudio.createTestSetWizard.modifiedAfterLabel',
+    defaultMessage: 'Modified after — optional',
+    description:
+      'Label of the optional time filter drop-down on the Configure step of the Create test set wizard: only files modified after a time match.',
+  },
+  modifiedAfterDescription: {
+    id: 'testStudio.createTestSetWizard.modifiedAfterDescription',
+    defaultMessage: 'Useful for picking up only recently reviewed documents.',
+    description: 'Help under the "Modified after" drop-down of the Create test set wizard.',
+  },
+  dateLabel: {
+    id: 'testStudio.createTestSetWizard.dateLabel',
+    defaultMessage: 'Date',
+    description: 'Label of the custom date field of the "Modified after" filter in the Create test set wizard.',
+  },
+  datePlaceholder: {
+    id: 'testStudio.createTestSetWizard.datePlaceholder',
+    defaultMessage: 'YYYY/MM/DD',
+    description:
+      'Placeholder of the custom date field of the "Modified after" filter in the Create test set wizard: the date format, year/month/day. Translate the letters (year, month, day), keep the order and the slashes.',
+  },
+  chooseDate: {
+    id: 'testStudio.createTestSetWizard.chooseDate',
+    defaultMessage: 'Choose date',
+    description:
+      'Screen-reader label of the calendar button of the custom date field in the Create test set wizard, when no date is chosen.',
+  },
+  chooseDateSelected: {
+    id: 'testStudio.createTestSetWizard.chooseDateSelected',
+    defaultMessage: 'Choose date, selected date is {date}',
+    description:
+      'Screen-reader label of the calendar button of the custom date field in the Create test set wizard once a date is chosen. {date} is that date as the calendar reports it.',
+  },
+  timeLabel: {
+    id: 'testStudio.createTestSetWizard.timeLabel',
+    defaultMessage: 'Time',
+    description: 'Label of the custom time field of the "Modified after" filter in the Create test set wizard.',
+  },
+  checkMatchingFiles: {
+    id: 'testStudio.createTestSetWizard.checkMatchingFiles',
+    defaultMessage: 'Check matching files',
+    description:
+      'Button on the Configure step of the Create test set wizard that counts the files the pattern matches, before the set is created.',
+  },
+  inputBucketNote: {
+    id: 'testStudio.createTestSetWizard.inputBucketNote',
+    defaultMessage:
+      'Documents without ground truth in the evaluation baseline bucket are added unlabeled, so a broad pattern brings in every file it matches. One unlabeled document makes the set read as unlabeled until it is draft-labeled.',
+    description: 'Note on the Configure step of the Create test set wizard when the Input Bucket is chosen.',
+  },
+  generationFailed: {
+    id: 'testStudio.createTestSetWizard.generationFailed',
+    defaultMessage: 'Generation failed',
+    description: 'Heading of the error on the Review step of the Create test set wizard when starting synthetic generation failed.',
+  },
+  backgroundJobHeader: {
+    id: 'testStudio.createTestSetWizard.backgroundJobHeader',
+    defaultMessage: 'This starts a background job',
+    description: 'Heading of a note on the Review step of the Create test set wizard for the "Generate synthetic documents" source.',
+  },
+  backgroundJobBody: {
+    id: 'testStudio.createTestSetWizard.backgroundJobBody',
+    defaultMessage:
+      'Generation runs on Amazon Bedrock and takes a few minutes. The test set appears in the list when it completes; you can close this and keep working.',
+    description:
+      'Body of the "This starts a background job" note on the Review step of the Create test set wizard. Keep Amazon Bedrock as it is.',
+  },
+  reviewSource: {
+    id: 'testStudio.createTestSetWizard.reviewSource',
+    defaultMessage: 'Source',
+    description: 'Label of a value on the Review step of the Create test set wizard: the source chosen on the first step.',
+  },
+  reviewOutcome: {
+    id: 'testStudio.createTestSetWizard.reviewOutcome',
+    defaultMessage: 'You will have',
+    description:
+      'Label of a value on the Review step of the Create test set wizard: what the user has once the wizard finishes (for example "Ready to publish").',
+  },
+  reviewName: {
+    id: 'testStudio.createTestSetWizard.reviewName',
+    defaultMessage: 'Name',
+    description: 'Label of a value on the Review step of the Create test set wizard: the test set name entered.',
+  },
+  reviewDescription: {
+    id: 'testStudio.createTestSetWizard.reviewDescription',
+    defaultMessage: 'Description',
+    description: 'Label of a value on the Review step of the Create test set wizard: the description entered.',
+  },
+  reviewClassType: {
+    id: 'testStudio.createTestSetWizard.reviewClassType',
+    defaultMessage: 'Classification type',
+    description: 'Label of a value on the Review step of the Create test set wizard: the document classification type chosen.',
+  },
+  reviewZipFile: {
+    id: 'testStudio.createTestSetWizard.reviewZipFile',
+    defaultMessage: 'Zip file',
+    description: 'Label of a value on the Review step of the Create test set wizard: the name of the zip file chosen.',
+  },
+  reviewBucket: {
+    id: 'testStudio.createTestSetWizard.reviewBucket',
+    defaultMessage: 'Bucket',
+    description: 'Label of a value on the Review step of the Create test set wizard: the S3 bucket chosen.',
+  },
+  reviewPattern: {
+    id: 'testStudio.createTestSetWizard.reviewPattern',
+    defaultMessage: 'Pattern',
+    description: 'Label of a value on the Review step of the Create test set wizard: the file pattern entered.',
+  },
+  reviewFilesToAdd: {
+    id: 'testStudio.createTestSetWizard.reviewFilesToAdd',
+    defaultMessage: 'Files to add',
+    description: 'Label of a value on the Review step of the Create test set wizard: the number of files the check counted.',
+  },
+  notChecked: {
+    id: 'testStudio.createTestSetWizard.notChecked',
+    defaultMessage: 'not checked',
+    description:
+      'Value of "Files to add" on the Review step of the Create test set wizard when the user did not run "Check matching files". Lower case in English.',
+  },
+  nextStepHeader: {
+    id: 'testStudio.createTestSetWizard.nextStepHeader',
+    defaultMessage: 'Next step after this',
+    description: 'Heading of a note on the Review step of the Create test set wizard that says what to do once the set is created.',
+  },
+  emptyNextStep: {
+    id: 'testStudio.createTestSetWizard.emptyNextStep',
+    defaultMessage:
+      'This set is created with no documents. Open it and use <strong>Add documents</strong> to bring some in: processed documents, files in a bucket, a zip upload, or generated documents.',
+    description:
+      'Body of the "Next step after this" note on the Review step of the Create test set wizard, for the "Start empty" source. <strong> wraps the name of the "Add documents" menu on the test set page.',
+  },
+  uploadDocumentsNextStep: {
+    id: 'testStudio.createTestSetWizard.uploadDocumentsNextStep',
+    defaultMessage:
+      'This set arrives without ground truth. Open it and choose <strong>Generate draft labels</strong>, then review the documents with the most confidence alerts.',
+    description:
+      'Body of the "Next step after this" note on the Review step of the Create test set wizard, for the "Upload documents only" source. <strong> wraps the name of the "Generate draft labels" button on the test set page.',
+  },
+  modalHeader: {
+    id: 'testStudio.createTestSetWizard.modalHeader',
+    defaultMessage: 'Create or update test set',
+    description: 'Heading of the dialog that holds the Create test set wizard.',
+  },
+  completeRequiredFields: {
+    id: 'testStudio.createTestSetWizard.completeRequiredFields',
+    defaultMessage: 'Complete the required fields to continue',
+    description: 'Error in the Create test set wizard when the user presses Next on the generation form with a required field missing.',
+  },
+  enterValidName: {
+    id: 'testStudio.createTestSetWizard.enterValidName',
+    defaultMessage: 'Enter a valid name to continue',
+    description: 'Error in the Create test set wizard when the user presses Next with no name or a name that breaks the rules.',
+  },
+  chooseZipToContinue: {
+    id: 'testStudio.createTestSetWizard.chooseZipToContinue',
+    defaultMessage: 'Choose a zip file to continue',
+    description: 'Error in the Create test set wizard when the user presses Next on an upload source with no zip file chosen.',
+  },
+  enterPatternToContinue: {
+    id: 'testStudio.createTestSetWizard.enterPatternToContinue',
+    defaultMessage: 'Enter a file pattern to continue',
+    description: 'Error in the Create test set wizard when the user presses Next on the "From files in S3" source with no file pattern.',
+  },
+  stepNumber: {
+    id: 'testStudio.createTestSetWizard.stepNumber',
+    defaultMessage: 'Step {stepNumber}',
+    description: 'Small label above each step title of the Create test set wizard. {stepNumber} is the step number, from 1.',
+  },
+  collapsedSteps: {
+    id: 'testStudio.createTestSetWizard.collapsedSteps',
+    defaultMessage: 'Step {stepNumber} of {stepsCount}',
+    description:
+      'Progress label of the Create test set wizard on a narrow screen, where the step list is collapsed. {stepNumber} is the current step, {stepsCount} the number of steps.',
+  },
+  cancelButton: {
+    id: 'testStudio.createTestSetWizard.cancelButton',
+    defaultMessage: 'Cancel',
+    description: 'Button in the footer of the Create test set wizard that closes it without creating anything.',
+  },
+  previousButton: {
+    id: 'testStudio.createTestSetWizard.previousButton',
+    defaultMessage: 'Previous',
+    description: 'Button in the footer of the Create test set wizard that goes back one step.',
+  },
+  nextButton: {
+    id: 'testStudio.createTestSetWizard.nextButton',
+    defaultMessage: 'Next',
+    description: 'Button in the footer of the Create test set wizard that goes on to the next step.',
+  },
+  generateDocumentsButton: {
+    id: 'testStudio.createTestSetWizard.generateDocumentsButton',
+    defaultMessage: 'Generate documents',
+    description:
+      'Submit button on the last step of the Create test set wizard for the "Generate synthetic documents" source: starts the generation job. Keep it short.',
+  },
+  createButton: {
+    id: 'testStudio.createTestSetWizard.createButton',
+    defaultMessage: 'Create',
+    description:
+      'Submit button on the last step of the Create test set wizard: creates the test set. Deliberately not "Create test set", the label of the page button that opens the wizard. Keep it short.',
+  },
+  optional: {
+    id: 'testStudio.createTestSetWizard.optional',
+    defaultMessage: 'optional',
+    description: 'Marker the Create test set wizard shows beside the title of an optional step. Lower case in English.',
+  },
+  stepChooseSource: {
+    id: 'testStudio.createTestSetWizard.stepChooseSource',
+    defaultMessage: 'Choose a source',
+    description: 'Title of the first step of the Create test set wizard: how the test set gets its documents.',
+  },
+  stepConfigure: {
+    id: 'testStudio.createTestSetWizard.stepConfigure',
+    defaultMessage: 'Configure',
+    description: 'Title of the second step of the Create test set wizard: the name, description and the fields of the chosen source.',
+  },
+  stepReview: {
+    id: 'testStudio.createTestSetWizard.stepReview',
+    defaultMessage: 'Review and create',
+    description: 'Title of the last step of the Create test set wizard, which shows what was entered before creating the set.',
   },
 });
 
@@ -102,15 +696,27 @@ interface CreateTestSetWizardProps {
   onGenerationStarted: (jobId: string, label: string, testSetId: string) => void;
 }
 
-const REQUIRED_STRUCTURE = `my-test-set.zip
-├── input/
-│   ├── document1.pdf
-│   └── document2.pdf
-└── baseline/                    (omit for "documents only")
-    ├── document1.pdf/
-    │   └── sections/1/result.json
-    └── document2.pdf/
-        └── sections/1/result.json`;
+/**
+ * The folder tree a zip must have, as file and folder names, split around the note at
+ * the line under baseline/ (`messages.zipStructureBaselineNote`, the one part to
+ * translate, on a line of its own so a long translation never follows a name). The names are what the zip extractor reads, so they stay as they are.
+ * Users see these texts and the two placeholders below, so none has an ALL-CAPS name, which the string-debt gate
+ * would skip: the gate counts them.
+ */
+const zipTreeUntilNote =
+  ['my-test-set.zip', '├── input/', '│   ├── document1.pdf', '│   └── document2.pdf', '└── baseline/'].join('\n') + '\n    ';
+const zipTreeAfterNote = [
+  '',
+  '    ├── document1.pdf/',
+  '    │   └── sections/1/result.json',
+  '    └── document2.pdf/',
+  '        └── sections/1/result.json',
+].join('\n');
+
+/** An example file pattern, the same in every language. */
+const examplePattern = '*.pdf';
+/** The format the custom time field takes, kept as is: the time input and the error message name it. */
+const timeFormatPlaceholder = 'HH:mm:ss';
 
 const CreateTestSetWizard = ({
   visible,
@@ -120,21 +726,26 @@ const CreateTestSetWizard = ({
   onGenerationStarted,
 }: CreateTestSetWizardProps): React.JSX.Element => {
   const intl = useIntl();
+  const { formatNumber } = useFormatters();
+  const fileTokenFormatters = useFileTokenFormatters();
+  const classTypeChoices = documentClassTypeOptions(intl);
+  const bucketChoices = bucketOptions(intl);
+  const timeFilterChoices = timeFilterOptions(intl);
   const [activeStep, setActiveStep] = useState(0);
   const [source, setSource] = useState<CreateSource>('upload-labeled');
 
   // Shared fields
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [documentClassType, setDocumentClassType] = useState<SelectProps.Option>(DOCUMENT_CLASS_TYPE_OPTIONS[0]);
+  const [documentClassType, setDocumentClassType] = useState<SelectProps.Option>(classTypeChoices[0]);
 
   // Upload fields
   const [files, setFiles] = useState<File[]>([]);
 
   // Pattern fields
   const [filePattern, setFilePattern] = useState('');
-  const [bucket, setBucket] = useState<SelectProps.Option>(BUCKET_OPTIONS[0]);
-  const [timeFilter, setTimeFilter] = useState<SelectProps.Option>(TIME_FILTER_OPTIONS[0]);
+  const [bucket, setBucket] = useState<SelectProps.Option>(bucketChoices[0]);
+  const [timeFilter, setTimeFilter] = useState<SelectProps.Option>(timeFilterChoices[0]);
   const [customDate, setCustomDate] = useState('');
   const [customTime, setCustomTime] = useState('00:00:00');
   const [fileCount, setFileCount] = useState(0);
@@ -183,11 +794,11 @@ const CreateTestSetWizard = ({
     setSource('upload-labeled');
     setName('');
     setDescription('');
-    setDocumentClassType(DOCUMENT_CLASS_TYPE_OPTIONS[0]);
+    setDocumentClassType(classTypeChoices[0]);
     setFiles([]);
     setFilePattern('');
-    setBucket(BUCKET_OPTIONS[0]);
-    setTimeFilter(TIME_FILTER_OPTIONS[0]);
+    setBucket(bucketChoices[0]);
+    setTimeFilter(timeFilterChoices[0]);
     setCustomDate('');
     setCustomTime('00:00:00');
     setFileCount(0);
@@ -207,7 +818,7 @@ const CreateTestSetWizard = ({
 
   const handleCheckFiles = async () => {
     if (!filePattern.trim()) {
-      setError('Enter a file pattern first');
+      setError(intl.formatMessage(messages.enterPatternFirst));
       return;
     }
     if (customDateTimeInvalid) {
@@ -235,13 +846,13 @@ const CreateTestSetWizard = ({
       setCheckedCutoff({ modifiedAfter });
       const leftOutText = formatLeftOut(intl, split);
       setLeftOut(leftOutText);
-      if (matched.length === 0) setError('No files matched that pattern');
+      if (matched.length === 0) setError(intl.formatMessage(messages.noFilesMatched));
       else if (split.documents.length === 0) {
         setError(intl.formatMessage(patternPreviewMessages.noneToAdd, { count: matched.length, leftOut: leftOutText }));
       }
     } catch (err) {
       logger.error('Error checking files:', err);
-      if (isCurrent()) setError(`Could not check files: ${getErrorMessage(err)}`);
+      if (isCurrent()) setError(intl.formatMessage(messages.checkFailed, { reason: getErrorMessage(err, intl) }));
     } finally {
       setIsChecking(false);
     }
@@ -256,15 +867,13 @@ const CreateTestSetWizard = ({
       });
       const validation = result.data.validateTestFileName;
       if (validation?.exists) {
-        setError(
-          `A test set with the id "${validation.testSetId}" already exists. Choose a different name, or delete the existing set first.`,
-        );
+        setError(intl.formatMessage(messages.nameTaken, { id: validation.testSetId ?? '' }));
         return false;
       }
       return true;
     } catch (err) {
       logger.error('Error validating test set name:', err);
-      setError(`Could not validate the name: ${getErrorMessage(err)}`);
+      setError(intl.formatMessage(messages.nameCheckFailed, { reason: getErrorMessage(err, intl) }));
       return false;
     }
   };
@@ -272,7 +881,7 @@ const CreateTestSetWizard = ({
   const submitUpload = async () => {
     const zip = files[0];
     if (!zip) {
-      setError('Choose a zip file');
+      setError(intl.formatMessage(messages.chooseZip));
       return;
     }
     // `name` is load-bearing: without it the resolver derives the set's name from the
@@ -291,7 +900,7 @@ const CreateTestSetWizard = ({
 
     const result = await client.graphql({ query: addTestSetFromUpload, variables: { input } });
     const response = result.data.addTestSetFromUpload;
-    if (!response?.presignedUrl) throw new Error('The server did not return an upload URL');
+    if (!response?.presignedUrl) throw new Error(intl.formatMessage(messages.noUploadUrl));
 
     const presigned = JSON.parse(response.presignedUrl);
     const formData = new FormData();
@@ -299,7 +908,7 @@ const CreateTestSetWizard = ({
     formData.append('file', zip);
     const uploadResponse = await fetch(presigned.url, { method: 'POST', body: formData });
     if (!uploadResponse.ok) {
-      throw new Error(`Upload failed: ${uploadResponse.status} ${uploadResponse.statusText}`);
+      throw new Error(intl.formatMessage(messages.uploadFailed, { status: uploadResponse.status, statusText: uploadResponse.statusText }));
     }
 
     // Named from the response, not from local state. This previously interpolated the
@@ -307,9 +916,10 @@ const CreateTestSetWizard = ({
     // used. Reporting the id the server actually created cannot drift from what happened.
     const createdId = response.testSetId;
     onCreated(
-      source === 'upload-documents'
-        ? `Test set "${name.trim()}" created as ${createdId}. Once the zip is processed, use "Generate draft labels" to label it.`
-        : `Test set "${name.trim()}" created as ${createdId}. The zip is being processed.`,
+      intl.formatMessage(source === 'upload-documents' ? messages.createdForLabeling : messages.createdFromUpload, {
+        name: name.trim(),
+        id: createdId,
+      }),
     );
   };
 
@@ -335,7 +945,7 @@ const CreateTestSetWizard = ({
       variables.documentClassType = documentClassType.value as DocumentClassType;
     }
     await client.graphql({ query: addTestSet, variables });
-    onCreated(`Test set "${name.trim()}" created from ${fileCount} matching file(s).`);
+    onCreated(intl.formatMessage(messages.createdFromPattern, { name: name.trim(), count: fileCount }));
   };
 
   const submitEmpty = async () => {
@@ -348,7 +958,7 @@ const CreateTestSetWizard = ({
     }
     const result = await client.graphql({ query: createEmptyTestSet, variables });
     const createdId = result.data?.createEmptyTestSet?.id ?? name.trim();
-    onCreated(`Test set "${name.trim()}" created as ${createdId}, with no documents yet. Open it and use Add documents.`);
+    onCreated(intl.formatMessage(messages.createdEmpty, { name: name.trim(), id: createdId }));
   };
 
   const handleSubmit = async () => {
@@ -362,15 +972,15 @@ const CreateTestSetWizard = ({
       return;
     }
     if (!name.trim()) {
-      setError('A name is required');
+      setError(intl.formatMessage(messages.nameRequired));
       return;
     }
     if (!validateTestSetName(name.trim())) {
-      setError('Name can only contain letters, numbers, spaces, hyphens and underscores (max 50 characters)');
+      setError(intl.formatMessage(messages.nameRules));
       return;
     }
     if (description && !validateDescription(description.trim())) {
-      setError('Description cannot exceed 500 characters');
+      setError(intl.formatMessage(messages.descriptionTooLong));
       return;
     }
     if (source === 'existing-files' && customDateTimeInvalid) {
@@ -387,13 +997,14 @@ const CreateTestSetWizard = ({
       close();
     } catch (err) {
       logger.error('Error creating test set:', err);
-      setError(`Could not create the test set: ${getErrorMessage(err)}`);
+      setError(intl.formatMessage(messages.createFailed, { reason: getErrorMessage(err, intl) }));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const sourceMeta = CREATE_SOURCES.find((s) => s.value === source);
+  const strong = (chunks: React.ReactNode[]) => <strong>{chunks}</strong>;
 
   /**
    * The configuration prerequisite, stated on Configure rather than the source
@@ -403,14 +1014,19 @@ const CreateTestSetWizard = ({
    */
   const configPrerequisite =
     source === 'upload-labeled' || isEmpty ? null : (
-      <Alert type="info" header={source === 'generate' ? 'Generation needs a configuration' : 'Labeling needs a configuration'}>
+      <Alert
+        type="info"
+        header={intl.formatMessage(source === 'generate' ? messages.generationNeedsConfiguration : messages.labelingNeedsConfiguration)}
+      >
         <SpaceBetween size="xxs">
           <Box>
-            {source === 'generate'
-              ? 'Synthetic documents are generated from a configuration — the document classes and fields it defines are what gets created and labeled.'
-              : source === 'existing-files'
-                ? 'Documents without an existing baseline arrive unlabeled. Generating draft labels for those needs a configuration that says what to extract: the fields you care about, per document class.'
-                : 'These documents arrive without ground truth. Generating draft labels for them needs a configuration that says what to extract: the fields you care about, per document class.'}
+            <FormattedMessage
+              {...(source === 'generate'
+                ? messages.generateConfigurationNote
+                : source === 'existing-files'
+                  ? messages.existingFilesConfigurationNote
+                  : messages.uploadDocumentsConfigurationNote)}
+            />
           </Box>
           <Box fontSize="body-s">
             <FormattedMessage
@@ -424,7 +1040,7 @@ const CreateTestSetWizard = ({
 
   const sourceStep = (
     <SpaceBetween size="l">
-      <FormField label="How do you want to create this test set?" stretch>
+      <FormField label={intl.formatMessage(messages.sourceQuestion)} stretch>
         <Tiles
           value={source}
           onChange={({ detail }) => {
@@ -435,19 +1051,22 @@ const CreateTestSetWizard = ({
             (s) => (s.value !== 'generate' || (generatorAvailable && canWrite)) && (s.value !== 'existing-files' || isAdmin),
           ).map((s) => ({
             value: s.value,
-            label: s.label,
-            description: `${s.description} → ${s.outcome}`,
+            label: intl.formatMessage(s.label),
+            description: intl.formatMessage(messages.sourceTileDescription, {
+              description: intl.formatMessage(s.description),
+              outcome: intl.formatMessage(s.outcome),
+            }),
           }))}
         />
       </FormField>
       {!generatorAvailable && (
         <Box fontSize="body-s" color="text-body-secondary">
-          Synthetic generation needs the data-generator extension installed.
+          <FormattedMessage {...messages.generatorNotInstalled} />
         </Box>
       )}
       {!isAdmin && (
         <Box fontSize="body-s" color="text-body-secondary">
-          Importing by file pattern from a bucket is available to administrators.
+          <FormattedMessage {...messages.patternAdminsOnly} />
         </Box>
       )}
       {generatorAvailable && !canWrite && (
@@ -471,33 +1090,38 @@ const CreateTestSetWizard = ({
       {configPrerequisite}
 
       <FormField
-        label="Name"
-        description="Letters, numbers, spaces, hyphens and underscores. Becomes the test set id."
-        errorText={name && !validateTestSetName(name) ? 'Invalid name' : ''}
+        label={intl.formatMessage(messages.nameLabel)}
+        description={intl.formatMessage(messages.nameDescription)}
+        errorText={name && !validateTestSetName(name) ? intl.formatMessage(messages.invalidName) : ''}
       >
-        <Input value={name} onChange={({ detail }) => setName(detail.value)} placeholder="my-invoices-benchmark" />
+        <Input value={name} onChange={({ detail }) => setName(detail.value)} placeholder={intl.formatMessage(messages.namePlaceholder)} />
       </FormField>
 
-      <FormField label="Description — optional" errorText={description && !validateDescription(description) ? 'Too long' : ''}>
-        <Input value={description} onChange={({ detail }) => setDescription(detail.value)} placeholder="What this set covers" />
+      <FormField
+        label={intl.formatMessage(messages.descriptionLabel)}
+        errorText={description && !validateDescription(description) ? intl.formatMessage(messages.descriptionTooLongShort) : ''}
+      >
+        <Input
+          value={description}
+          onChange={({ detail }) => setDescription(detail.value)}
+          placeholder={intl.formatMessage(messages.descriptionPlaceholder)}
+        />
       </FormField>
 
-      <FormField label="Document classification type — optional" description="Metadata describing the mix of documents in this set.">
+      <FormField label={intl.formatMessage(messages.classTypeLabel)} description={intl.formatMessage(messages.classTypeDescription)}>
         <Select
-          selectedOption={documentClassType}
+          selectedOption={inUiLanguage(classTypeChoices, documentClassType)}
           onChange={({ detail }) => setDocumentClassType(detail.selectedOption)}
-          options={DOCUMENT_CLASS_TYPE_OPTIONS}
+          options={classTypeChoices}
         />
       </FormField>
 
       {isUpload && (
         <FormField
-          label="Zip file"
-          description={
-            source === 'upload-documents'
-              ? 'A zip with an input/ folder. No baseline/ folder is needed — you will generate draft labels next.'
-              : 'A zip with input/ and matching baseline/ folders.'
-          }
+          label={intl.formatMessage(messages.zipFileLabel)}
+          description={intl.formatMessage(
+            source === 'upload-documents' ? messages.zipDocumentsOnlyDescription : messages.zipLabeledDescription,
+          )}
         >
           <SpaceBetween size="s">
             <FileUpload
@@ -508,18 +1132,24 @@ const CreateTestSetWizard = ({
               value={files}
               accept=".zip"
               showFileSize
-              constraintText="Single .zip file"
+              constraintText={intl.formatMessage(messages.zipConstraint)}
               i18nStrings={{
-                uploadButtonText: () => 'Choose zip file',
-                dropzoneText: () => 'Drop a zip file to upload',
-                removeFileAriaLabel: (i: number) => `Remove file ${i + 1}`,
-                errorIconAriaLabel: 'Error',
-                warningIconAriaLabel: 'Warning',
+                // The chosen zip's size and date in the UI's language; Cloudscape's defaults are English only.
+                ...fileTokenFormatters,
+                uploadButtonText: () => intl.formatMessage(messages.chooseZipButton),
+                dropzoneText: () => intl.formatMessage(messages.dropZip),
+                removeFileAriaLabel: (i: number) => intl.formatMessage(messages.removeFile, { fileNumber: i + 1 }),
+                errorIconAriaLabel: intl.formatMessage(messages.errorIcon),
+                warningIconAriaLabel: intl.formatMessage(messages.warningIcon),
               }}
             />
-            <ExpandableSection headerText="Required zip structure" variant="footer">
+            <ExpandableSection headerText={intl.formatMessage(messages.requiredZipStructure)} variant="footer">
               <Box variant="code">
-                <pre style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>{REQUIRED_STRUCTURE}</pre>
+                <pre style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                  {zipTreeUntilNote}
+                  <FormattedMessage {...messages.zipStructureBaselineNote} />
+                  {zipTreeAfterNote}
+                </pre>
               </Box>
             </ExpandableSection>
           </SpaceBetween>
@@ -528,19 +1158,19 @@ const CreateTestSetWizard = ({
 
       {source === 'existing-files' && (
         <>
-          <FormField label="Bucket" description="Where to look for the documents.">
+          <FormField label={intl.formatMessage(messages.bucketLabel)} description={intl.formatMessage(messages.bucketDescription)}>
             <Select
-              selectedOption={bucket}
+              selectedOption={inUiLanguage(bucketChoices, bucket)}
               onChange={({ detail }) => {
                 setBucket(detail.selectedOption);
                 clearCheck();
               }}
-              options={BUCKET_OPTIONS}
+              options={bucketChoices}
             />
           </FormField>
           <FormField
-            label="File pattern"
-            description="* matches within one folder, ** matches any depth, ? matches one character; the folder path before the first wildcard is exact, the rest ignores case. For example *.pdf, invoices/2024-*.pdf, or invoices/**/*.pdf"
+            label={intl.formatMessage(messages.filePatternLabel)}
+            description={intl.formatMessage(messages.filePatternDescription)}
           >
             <Input
               value={filePattern}
@@ -548,23 +1178,26 @@ const CreateTestSetWizard = ({
                 setFilePattern(detail.value);
                 clearCheck();
               }}
-              placeholder="*.pdf"
+              placeholder={examplePattern}
             />
           </FormField>
-          <FormField label="Modified after — optional" description="Useful for picking up only recently reviewed documents.">
+          <FormField
+            label={intl.formatMessage(messages.modifiedAfterLabel)}
+            description={intl.formatMessage(messages.modifiedAfterDescription)}
+          >
             <Select
-              selectedOption={timeFilter}
+              selectedOption={inUiLanguage(timeFilterChoices, timeFilter)}
               onChange={({ detail }) => {
                 setTimeFilter(detail.selectedOption);
                 clearCheck();
               }}
-              options={TIME_FILTER_OPTIONS}
+              options={timeFilterChoices}
             />
           </FormField>
           {timeFilter.value === 'custom' && (
             <ColumnLayout columns={2}>
               <FormField
-                label="Date"
+                label={intl.formatMessage(messages.dateLabel)}
                 errorText={customDateTimeInvalid && invalidCustomField(customDate) === 'date' ? invalidCustomDateTimeText : undefined}
               >
                 <DatePicker
@@ -573,12 +1206,16 @@ const CreateTestSetWizard = ({
                     setCustomDate(detail.value);
                     clearCheck();
                   }}
-                  placeholder="YYYY/MM/DD"
-                  openCalendarAriaLabel={(selectedDate) => `Choose date${selectedDate ? `, selected date is ${selectedDate}` : ''}`}
+                  placeholder={intl.formatMessage(messages.datePlaceholder)}
+                  openCalendarAriaLabel={(selectedDate) =>
+                    selectedDate
+                      ? intl.formatMessage(messages.chooseDateSelected, { date: selectedDate })
+                      : intl.formatMessage(messages.chooseDate)
+                  }
                 />
               </FormField>
               <FormField
-                label="Time"
+                label={intl.formatMessage(messages.timeLabel)}
                 constraintText={intl.formatMessage(modifiedAfterMessages.customTimeIsUtc)}
                 errorText={customDateTimeInvalid && invalidCustomField(customDate) === 'time' ? invalidCustomDateTimeText : undefined}
               >
@@ -589,14 +1226,14 @@ const CreateTestSetWizard = ({
                     clearCheck();
                   }}
                   format="hh:mm:ss"
-                  placeholder="HH:mm:ss"
+                  placeholder={timeFormatPlaceholder}
                 />
               </FormField>
             </ColumnLayout>
           )}
           <SpaceBetween direction="horizontal" size="xs" alignItems="center">
             <Button onClick={handleCheckFiles} loading={isChecking}>
-              Check matching files
+              <FormattedMessage {...messages.checkMatchingFiles} />
             </Button>
             {fileCount > 0 && (
               <StatusIndicator type="success">
@@ -607,8 +1244,7 @@ const CreateTestSetWizard = ({
           </SpaceBetween>
           {bucket.value === 'input' && (
             <Alert type="info">
-              Documents without ground truth in the evaluation baseline bucket are added unlabeled, so a broad pattern brings in every file
-              it matches. One unlabeled document makes the set read as unlabeled until it is draft-labeled.
+              <FormattedMessage {...messages.inputBucketNote} />
             </Alert>
           )}
         </>
@@ -619,14 +1255,13 @@ const CreateTestSetWizard = ({
   const reviewStep = isGenerate ? (
     <SpaceBetween size="l">
       {generateForm.error && (
-        <Alert type="error" header="Generation failed">
+        <Alert type="error" header={intl.formatMessage(messages.generationFailed)}>
           {generateForm.error}
         </Alert>
       )}
       <KeyValuePairs columns={2} items={generateForm.summary} />
-      <Alert type="info" header="This starts a background job">
-        Generation runs on Amazon Bedrock and takes a few minutes. The test set appears in the list when it completes; you can close this
-        and keep working.
+      <Alert type="info" header={intl.formatMessage(messages.backgroundJobHeader)}>
+        <FormattedMessage {...messages.backgroundJobBody} />
       </Alert>
     </SpaceBetween>
   ) : (
@@ -635,39 +1270,40 @@ const CreateTestSetWizard = ({
       <KeyValuePairs
         columns={2}
         items={[
-          { label: 'Source', value: sourceMeta?.label ?? source },
-          { label: 'You will have', value: sourceMeta?.outcome ?? '' },
-          { label: 'Name', value: name || '—' },
-          { label: 'Description', value: description || '—' },
-          { label: 'Classification type', value: documentClassType.label ?? 'Unspecified' },
+          { label: intl.formatMessage(messages.reviewSource), value: sourceMeta ? intl.formatMessage(sourceMeta.label) : source },
+          { label: intl.formatMessage(messages.reviewOutcome), value: sourceMeta ? intl.formatMessage(sourceMeta.outcome) : '' },
+          { label: intl.formatMessage(messages.reviewName), value: name || '—' },
+          { label: intl.formatMessage(messages.reviewDescription), value: description || '—' },
+          { label: intl.formatMessage(messages.reviewClassType), value: inUiLanguage(classTypeChoices, documentClassType).label ?? '' },
           ...(isEmpty
             ? []
             : isUpload
-              ? [{ label: 'Zip file', value: files[0]?.name ?? '—' }]
+              ? [{ label: intl.formatMessage(messages.reviewZipFile), value: files[0]?.name ?? '—' }]
               : [
-                  { label: 'Bucket', value: bucket.label ?? '' },
-                  { label: 'Pattern', value: filePattern || '—' },
-                  { label: 'Files to add', value: fileCount > 0 ? String(fileCount) : 'not checked' },
+                  { label: intl.formatMessage(messages.reviewBucket), value: inUiLanguage(bucketChoices, bucket).label ?? '' },
+                  { label: intl.formatMessage(messages.reviewPattern), value: filePattern || '—' },
+                  {
+                    label: intl.formatMessage(messages.reviewFilesToAdd),
+                    value: fileCount > 0 ? formatNumber(fileCount) : intl.formatMessage(messages.notChecked),
+                  },
                 ]),
         ]}
       />
       {isEmpty && (
-        <Alert type="info" header="Next step after this">
-          This set is created with no documents. Open it and use <strong>Add documents</strong> to bring some in: processed documents, files
-          in a bucket, a zip upload, or generated documents.
+        <Alert type="info" header={intl.formatMessage(messages.nextStepHeader)}>
+          <FormattedMessage {...messages.emptyNextStep} values={{ strong }} />
         </Alert>
       )}
       {source === 'upload-documents' && (
-        <Alert type="info" header="Next step after this">
-          This set arrives without ground truth. Open it and choose <strong>Generate draft labels</strong>, then review the documents with
-          the most confidence alerts.
+        <Alert type="info" header={intl.formatMessage(messages.nextStepHeader)}>
+          <FormattedMessage {...messages.uploadDocumentsNextStep} values={{ strong }} />
         </Alert>
       )}
     </SpaceBetween>
   );
 
   return (
-    <Modal visible={visible} onDismiss={close} header="Create or update test set" size="large">
+    <Modal visible={visible} onDismiss={close} header={intl.formatMessage(messages.modalHeader)} size="large">
       <Wizard
         activeStepIndex={activeStep}
         onNavigate={({ detail }) => {
@@ -676,20 +1312,20 @@ const CreateTestSetWizard = ({
           if (detail.requestedStepIndex > activeStep) {
             if (activeStep === 1 && isGenerate) {
               if (!generateForm.canSubmit) {
-                setError('Complete the required fields to continue');
+                setError(intl.formatMessage(messages.completeRequiredFields));
                 return;
               }
             } else if (activeStep === 1) {
               if (!name.trim() || !validateTestSetName(name.trim())) {
-                setError('Enter a valid name to continue');
+                setError(intl.formatMessage(messages.enterValidName));
                 return;
               }
               if (isUpload && files.length === 0) {
-                setError('Choose a zip file to continue');
+                setError(intl.formatMessage(messages.chooseZipToContinue));
                 return;
               }
               if (source === 'existing-files' && !filePattern.trim()) {
-                setError('Enter a file pattern to continue');
+                setError(intl.formatMessage(messages.enterPatternToContinue));
                 return;
               }
               if (source === 'existing-files' && customDateTimeInvalid) {
@@ -705,23 +1341,23 @@ const CreateTestSetWizard = ({
         onSubmit={handleSubmit}
         isLoadingNextStep={isSubmitting || generateForm.submitting}
         i18nStrings={{
-          stepNumberLabel: (n) => `Step ${n}`,
-          collapsedStepsLabel: (n, total) => `Step ${n} of ${total}`,
-          cancelButton: 'Cancel',
-          previousButton: 'Previous',
-          nextButton: 'Next',
+          stepNumberLabel: (n) => intl.formatMessage(messages.stepNumber, { stepNumber: n }),
+          collapsedStepsLabel: (n, total) => intl.formatMessage(messages.collapsedSteps, { stepNumber: n, stepsCount: total }),
+          cancelButton: intl.formatMessage(messages.cancelButton),
+          previousButton: intl.formatMessage(messages.previousButton),
+          nextButton: intl.formatMessage(messages.nextButton),
           // "Create", not "Create test set": the page behind this wizard has its own
           // "Create test set" button, so both were on screen at once reading identically.
           // Position disambiguates them for a sighted user and nothing does for a screen
           // reader — and it is genuinely ambiguous, since one opens the wizard and the
           // other commits it. The wizard's own footer has all the context it needs.
-          submitButton: isGenerate ? 'Generate documents' : 'Create',
-          optional: 'optional',
+          submitButton: intl.formatMessage(isGenerate ? messages.generateDocumentsButton : messages.createButton),
+          optional: intl.formatMessage(messages.optional),
         }}
         steps={[
-          { title: 'Choose a source', content: sourceStep },
-          { title: 'Configure', content: configureStep },
-          { title: 'Review and create', content: reviewStep },
+          { title: intl.formatMessage(messages.stepChooseSource), content: sourceStep },
+          { title: intl.formatMessage(messages.stepConfigure), content: configureStep },
+          { title: intl.formatMessage(messages.stepReview), content: reviewStep },
         ]}
       />
     </Modal>

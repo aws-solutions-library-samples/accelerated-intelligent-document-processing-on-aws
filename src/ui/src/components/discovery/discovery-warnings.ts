@@ -6,7 +6,9 @@
 // may hold values from one document (DOCUMENT_SPECIFIC_RULE). The rules are saved
 // either way; the warnings say what to review in the Policy Schema tab.
 
-import { defineMessages, type NoMessageValues } from 'react-intl';
+import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
+
+import { describeServerText } from '../../hooks/utils/graphql-error';
 
 export type DiscoveryWarningCode = 'SAMPLE_INPUT' | 'DOCUMENT_SPECIFIC_RULE';
 
@@ -54,6 +56,8 @@ export const discoveryWarningMessages = defineMessages<{
   sampleHeader: NoMessageValues;
   rulesHeader: NoMessageValues;
   count: { readonly count: number };
+  sampleInput: NoMessageValues;
+  documentSpecificRule: { readonly rule: string; readonly text: string };
 }>({
   sampleHeader: {
     id: 'discovery.warnings.sampleHeader',
@@ -72,4 +76,30 @@ export const discoveryWarningMessages = defineMessages<{
     defaultMessage: '{count, plural, one {# warning} other {# warnings}}',
     description: 'Status shown in the Policy Discovery jobs table for a completed job that has warnings.',
   },
+  sampleInput: {
+    id: 'discovery.warnings.sampleInput',
+    defaultMessage:
+      'The uploaded document looks like a sample, not a policy. The rules were inferred for its document type; review them in the Policy Schema tab.',
+    description:
+      'One bullet of the warning on a Policy Discovery job page: the uploaded document looks like a sample document rather than a policy, so the saved rules were inferred from its document type. The Policy Schema tab is the Policy Schema tab of the Configuration page; use its translated name.',
+  },
+  documentSpecificRule: {
+    id: 'discovery.warnings.documentSpecificRule',
+    defaultMessage: "Rule ''{rule}'' may hold values from one document: {text}",
+    description:
+      'One bullet of the warning on a Policy Discovery job page about a saved policy rule that may hold values from one document. {rule} is the name of the policy rule, kept as written. {text} is the list of amounts, dates or numbers found in the rule, separated by commas, kept as written. Reuse the French of policySchema.specificity.* where the meaning is the same ("may hold values from one document").',
+  },
 });
+
+/**
+ * One warning as the page words it. The two coded warnings are worded here, with the English the
+ * backend sends byte for byte; an entry with no `rule` or no `text` (such as the backend's
+ * "...and N more rules" entry) stays as the backend sent it.
+ */
+export const describeDiscoveryWarning = (warning: DiscoveryWarning, intl: Pick<IntlShape, 'formatMessage'>): string => {
+  if (warning.code === 'SAMPLE_INPUT') return intl.formatMessage(discoveryWarningMessages.sampleInput);
+  if (warning.rule && warning.text) {
+    return intl.formatMessage(discoveryWarningMessages.documentSpecificRule, { rule: warning.rule, text: warning.text });
+  }
+  return describeServerText(warning.message, intl);
+};

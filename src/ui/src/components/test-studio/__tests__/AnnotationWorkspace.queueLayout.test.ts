@@ -25,7 +25,10 @@ const between = (start: string, end: string): string => {
 describe('document filters', () => {
   it('offers exactly All documents, Assigned and Not assigned, in that order, opening on Not assigned', () => {
     const options = between('const STATUS_FILTER_OPTIONS', '];');
-    const labels = [...options.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
+    const labels = [...options.matchAll(/label: messages\.(\w+)/g)].map((m) => {
+      const declared = between(`  ${m[1]}: {`, '},');
+      return declared.match(/defaultMessage: '([^']+)'/)?.[1];
+    });
     expect(labels).toEqual(['All documents', 'Assigned', 'Not assigned']);
     expect(SOURCE).toMatch(/const DEFAULT_STATUS_FILTER: DocStatusFilter = 'unassigned';/);
   });
@@ -45,19 +48,21 @@ describe('document filters', () => {
 });
 
 describe('queue progress, key metrics and annotators', () => {
+  const KEY_METRICS = '<FormattedMessage {...messages.keyMetrics} />';
   const progress = between('<QueueProgress', '/>');
-  const metrics = between('<Header variant="h2">Key Metrics</Header>', '</Container>');
+  const metrics = between(KEY_METRICS, '</Container>');
 
   it('shows the shared Queue Progress panel on its own, counting completed documents, before Key Metrics', () => {
     expect(progress).toContain('count={completedDocs}');
-    expect(progress).toContain('countLabel="completed"');
+    expect(progress).toContain('countLabel={PROGRESS_COUNT}');
+    expect(SOURCE).toMatch(/const PROGRESS_COUNT: [^=]+= 'completed';/);
     expect(progress).not.toContain('metric(');
-    expect(SOURCE.indexOf('<QueueProgress')).toBeLessThan(SOURCE.indexOf('<Header variant="h2">Key Metrics</Header>'));
+    expect(SOURCE.indexOf('<QueueProgress')).toBeLessThan(SOURCE.indexOf(KEY_METRICS));
   });
 
   it('lists the queue’s Annotators after Key Metrics, for an Admin, from the set’s eligible Annotators', () => {
     const at = SOURCE.indexOf('<QueueAnnotatorsTable');
-    expect(at).toBeGreaterThan(SOURCE.indexOf('<Header variant="h2">Key Metrics</Header>'));
+    expect(at).toBeGreaterThan(SOURCE.indexOf(KEY_METRICS));
     expect(SOURCE).toMatch(/\{isAdmin && queue && <QueueAnnotatorsTable rows=\{annotatorRows\}/);
     expect(SOURCE).toMatch(/queueAnnotatorRows\(\s*eligibleAnnotators \?\? \[\]/);
   });
@@ -66,9 +71,11 @@ describe('queue progress, key metrics and annotators', () => {
     const grids = metrics.match(/<ColumnLayout /g) ?? [];
     expect(grids).toHaveLength(1);
     for (const label of ['Status', 'Pending', 'Assigned', 'Annotators', 'Estimated label accuracy', 'Evidence']) {
-      expect(metrics).toContain(`'${label}'`);
+      const name = SOURCE.match(new RegExp(`  (metric\\w+): \\{\\s*id: '[^']+',\\s*defaultMessage: '${label}',`))?.[1];
+      expect(name, `no metric message for ${label}`).toBeDefined();
+      expect(metrics).toContain(`messages.${name}`);
     }
-    expect(metrics).not.toContain(`'Quality'`);
+    expect(metrics).not.toMatch(/Quality/);
   });
 });
 
@@ -82,11 +89,13 @@ describe('claiming and assigning several documents at once', () => {
     const handler = between('const handleBulkClaim = async', 'const openSettings');
     expect(handler).toMatch(/for \(const key of keys\) \{\s*try \{\s*await claimTestSetDocument\(testSetId, key\);/);
     expect(handler).toContain('failed.push(key)');
-    expect(handler).toContain('another Annotator took');
+    expect(handler).toContain('messages.claimFailed');
+    expect(between("id: 'testStudio.annotationWorkspace.claimFailed'", '},')).toContain('another Annotator took');
     expect(SOURCE).toMatch(/onClick=\{\(\) => void handleBulkClaim\(\)\}/);
   });
 
   it('still lets an Admin assign several selected documents to one Annotator', () => {
-    expect(SOURCE).toMatch(/`Assign to… \(\$\{assignable\.length\}\)`/);
+    expect(SOURCE).toMatch(/intl\.formatMessage\(messages\.assignToCount, \{ count: assignable\.length \}\)/);
+    expect(SOURCE).toContain("defaultMessage: 'Assign to… ({count, number})'");
   });
 });

@@ -59,8 +59,16 @@ const mockPages = () => {
   });
 };
 
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+
 const renderModal = (onSubmit = vi.fn()) => {
-  render(<GenerateDraftLabelsModal visible testSetId="ts1" setTotalCount={100} onDismiss={vi.fn()} onSubmit={onSubmit} />);
+  render(<GenerateDraftLabelsModal visible testSetId="ts1" setTotalCount={100} onDismiss={vi.fn()} onSubmit={onSubmit} />, {
+    wrapper: English,
+  });
   return onSubmit;
 };
 
@@ -72,7 +80,7 @@ describe('GenerateDraftLabelsModal', () => {
 
   it('says the generated labels are written to the ground truth at once, and what stays preserved', async () => {
     renderModal();
-    await waitFor(() => expect(screen.getByText(/ts1 · 100 document\(s\)/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/ts1 · 100 documents/)).toBeInTheDocument());
     expect(screen.getByText(/Generated labels are written to this set.s ground truth immediately/)).toBeInTheDocument();
     expect(screen.getByText(/current labels are preserved in the set.s published version/)).toBeInTheDocument();
   });
@@ -80,7 +88,7 @@ describe('GenerateDraftLabelsModal', () => {
   it('reports the set size, not the page size', async () => {
     renderModal();
     // The bug this replaced: a 100-document set described as 50.
-    await waitFor(() => expect(screen.getByText(/ts1 · 100 document\(s\)/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/ts1 · 100 documents/)).toBeInTheDocument());
   });
 
   it('fetches its own first page rather than inheriting the callers', async () => {
@@ -111,21 +119,21 @@ describe('GenerateDraftLabelsModal', () => {
     const selectAll = screen.getByRole('checkbox', { name: /Extract labels/i });
     const rowCheckboxes = screen.getAllByRole('checkbox').filter((c) => c !== selectAll);
     fireEvent.click(rowCheckboxes[1]);
-    await waitFor(() => expect(screen.getByText(/1 document\(s\) selected/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/1 document selected/)).toBeInTheDocument());
 
     // Turn the page. Cloudscape renders numbered page buttons.
     fireEvent.click(screen.getByRole('button', { name: '2' }));
     await waitFor(() => expect(screen.getByText('doc51.pdf')).toBeInTheDocument());
 
     // Still counted after the page turn.
-    expect(screen.getByText(/1 document\(s\) selected/)).toBeInTheDocument();
+    expect(screen.getByText(/1 document selected/)).toBeInTheDocument();
 
     // And now tick one on page 2. This is the step that actually exercises the
     // merge: the change event reports only THIS page's ticks, so a handler that
     // assigned them would wipe doc1 and nothing on screen would say so.
     const page2Checkboxes = screen.getAllByRole('checkbox').filter((c) => c !== selectAll);
     fireEvent.click(page2Checkboxes[1]);
-    await waitFor(() => expect(screen.getByText(/2 document\(s\) selected/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/2 documents selected/)).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /Label 2 document/i }));
     // Third arg is the pinned Configuration Profile revision, which develop added.

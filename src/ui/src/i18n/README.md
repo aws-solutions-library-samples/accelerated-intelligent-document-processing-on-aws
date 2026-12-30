@@ -161,6 +161,24 @@ catalogue, from a newer stack or an extension, or one whose English changed, kee
 instead of showing the translation of something else. Under English the schema is used as it
 is.
 
+### The bundled extensions' text
+
+Each extension in `feature-platform/` with a page has its own bundle, which the UI loads at run
+time and which cannot read these catalogs. Its English is declared as above, in the file that
+renders it, with the `defineMessages` (and `NoMessageValues`) its `feature-ui/src/i18n.generated.ts`
+exports, ids `extensions.<featureId in camelCase>.<area>.<name>`, string literals only.
+`make ui-i18n-extensions` ([`extension-messages.mjs`](../../scripts/i18n/extension-messages.mjs))
+reads every such call and writes the messages into
+[`extension-messages.generated.ts`](extension-messages.generated.ts), so the extraction puts them in
+`en.json` and they are translated, reviewed and checked like the UI's own; and it writes each
+extension's messages, with every current translation, into its `feature-ui/src/i18n.generated.ts`
+with the formatter the page calls (`createText(locale)` with `t`, `rich`, `number`, `fixed`,
+`date`). Run it after changing an extension's messages and after any change to an `extensions.*` entry of a
+catalog (revise, ingest, drop-stale), then commit both. `extension-messages.test.ts` fails when
+either file is out of date. Either change alters that extension's bundle, so it needs a patch bump
+of the extension's `version` in its `feature.yaml`: an installed stack offers an update only for a
+new version.
+
 ## Dates, numbers, money
 
 [`format.ts`](format.ts) holds the display-only helpers and `useFormatters()`, which returns
@@ -211,8 +229,9 @@ Every displayed date, time and amount goes through the helpers, and so does near
 number. What remains on `toFixed` or `toLocaleString` is either technical (exports,
 parse-backs, text comparisons, debug timings, chart data) or one of the exceptions named here:
 the test-run comparison's colour-graded cells and its field-metrics string, which are parsed
-back; and the capacity planner's quota strings, a follow-up. The comparison screen's CSV test
-pins an export beside its localized cell.
+back. The capacity planner shows the figures its calculator sends as English text ("1,234",
+"0.01M", "10.0s") in the UI's format, with the decimals they came with. The comparison screen's
+CSV test pins an export beside its localized cell.
 
 ## Sorting tables
 

@@ -10,6 +10,7 @@
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const generateFromPrompt = vi.fn();
@@ -50,6 +51,12 @@ const Harness = ({ destination }: { destination?: { testSetId: string; label: st
   );
 };
 
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+
 const destinationRadio = (value: 'new' | 'existing') => screen.getByDisplayValue(value) as HTMLInputElement;
 
 describe('useGenerateSyntheticForm destination', () => {
@@ -59,7 +66,7 @@ describe('useGenerateSyntheticForm destination', () => {
   });
 
   it('starts on "Add to existing test set" with the given set, and submits its id', async () => {
-    render(<Harness destination={{ testSetId: 'ts1', label: 'TS One' }} />);
+    render(<Harness destination={{ testSetId: 'ts1', label: 'TS One' }} />, { wrapper: English });
     expect(destinationRadio('existing').checked).toBe(true);
     expect(screen.getByTestId('destination').textContent).toBe('Add to "TS One"');
 
@@ -71,7 +78,7 @@ describe('useGenerateSyntheticForm destination', () => {
   });
 
   it('returns to that destination on reset rather than to a new set', async () => {
-    render(<Harness destination={{ testSetId: 'ts1', label: 'TS One' }} />);
+    render(<Harness destination={{ testSetId: 'ts1', label: 'TS One' }} />, { wrapper: English });
     fireEvent.click(destinationRadio('new'));
     expect(destinationRadio('new').checked).toBe(true);
     fireEvent.click(screen.getByText('reset'));
@@ -79,7 +86,7 @@ describe('useGenerateSyntheticForm destination', () => {
   });
 
   it('defaults to a new set when no destination is given', async () => {
-    render(<Harness />);
+    render(<Harness />, { wrapper: English });
     expect(destinationRadio('new').checked).toBe(true);
     fireEvent.click(screen.getByText('go'));
     await waitFor(() => expect(generateFromPrompt).toHaveBeenCalledTimes(1));

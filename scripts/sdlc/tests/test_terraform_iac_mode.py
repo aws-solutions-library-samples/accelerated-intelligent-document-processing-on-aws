@@ -296,6 +296,22 @@ def test_the_transform_deploy_test_leaves_them_out_too():
     assert '"IDP_SKIP_DOCKERFILE_IMAGES=1 "\n            f"idp-cli deploy' in source
 
 
+@pytest.mark.parametrize("iac", ["cloudformation", "terraform"])
+def test_the_ci_publish_leaves_out_the_third_party_sources(cbd, iac):
+    """A developer publish: no CI suite reads sources/, and building it would make
+    every deploy depend on every source upstream."""
+    assert "--no-third-party-sources" in shlex.split(
+        cbd.build_publish_command("b", "p", "us-east-1", iac)
+    )
+
+
+def test_the_transform_deploy_test_leaves_out_the_third_party_sources_too():
+    source = (
+        Path(__file__).resolve().parents[1] / "transform_deploy_test.py"
+    ).read_text()
+    assert "--from-code . --no-third-party-sources " in source
+
+
 def test_publish_adds_terraform_only_in_terraform_mode(cbd):
     cfn = cbd.build_publish_command("b", "p", "us-east-1", "cloudformation")
     tf = cbd.build_publish_command("b", "p", "us-east-1", "terraform")

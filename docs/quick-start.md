@@ -91,9 +91,9 @@ ends the conversation.
 
 ### A typical conversation
 
-1. **Describe your document.** For example: *"I process California driver's
-   licenses and need the license number, name, date of birth, and expiration
-   date."*
+1. **Describe your document.** For example: *"I process bank statements and
+   need the account number, statement period, closing balance, and every
+   transaction."*
 2. **Review the draft schema.** The agent checks for a matching template, drafts a
    document-class schema, and lists the fields for you to confirm or change.
    Refining is cheap — iterate freely ("add the issuing state", "make expiration a

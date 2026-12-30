@@ -1,0 +1,203 @@
+{
+ "schemaVersion": 1,
+ "description": "The third-party components the container images carry that no distribution's package manager installed and whose licence asks for their source: each at one exact version, with the file the release publishes under <prefix>/<version>/sources/ and where that file comes from. Read by lib/idp_sdk/idp_sdk/_core/sources (docs/deployment.md, Third-party sources).",
+ "releaseLocation": "https://s3.us-west-2.amazonaws.com/aws-ml-blog-us-west-2/artifacts/genai-idp",
+ "groups": {
+  "lambda-python": {
+   "title": "the AWS Lambda Python images",
+   "noun": "image",
+   "baseImage": "lambda-python"
+  },
+  "lambda-java": {
+   "title": "the AWS Lambda Java image (the workflows DMN engine)",
+   "noun": "image",
+   "baseImage": "lambda-java"
+  }
+ },
+ "detectors": [
+  {
+   "ecosystem": "amazonlinux",
+   "path": "^var/lang/.*\\.so(?:\\.\\d+)*$",
+   "maxSize": 50000000,
+   "content": "\\{\"type\":\"rpm\",\"name\":\"(?P<name>[^\"]+)\",\"version\":\"(?P<version>[^\"]+)\""
+  },
+  {
+   "name": "corretto",
+   "ecosystem": "corretto",
+   "path": "^var/lang/lib/server/libjvm\\.so$",
+   "maxSize": 100000000,
+   "content": "(?P<version>\\d+\\.\\d+\\.\\d+\\.\\d+)\\+(?P<build>\\d+)-LTS",
+   "version": "{version}.{build}"
+  },
+  {
+   "name": "corretto",
+   "ecosystem": "corretto",
+   "path": "^var/lang/release$",
+   "content": "JAVA_VERSION=\"(?P<version>[0-9.]+)\""
+  }
+ ],
+ "packages": [
+  {
+   "name": "corretto",
+   "version": "21.0.13.1.2",
+   "alsoDetectedAs": [
+    "21.0.13.1"
+   ],
+   "ecosystem": "corretto",
+   "licence": "GPL-2.0-only WITH Classpath-exception-2.0",
+   "groups": [
+    "lambda-java"
+   ],
+   "ext": "tar.gz",
+   "sha256": "c8b87763e5680bf007dd7395110ca5bf3afeffb94112451b939fdea4c663d5aa",
+   "size": 114500240,
+   "downloads": [
+    {
+     "name": "corretto-21-21.0.13.1.2.tar.gz",
+     "urls": [
+      "https://github.com/corretto/corretto-21/archive/refs/tags/21.0.13.1.2.tar.gz"
+     ],
+     "sha256": "c8b87763e5680bf007dd7395110ca5bf3afeffb94112451b939fdea4c663d5aa",
+     "size": 114500240
+    }
+   ],
+   "archiveCheck": {
+    "member": "corretto-21-21.0.13.1.2/version.txt",
+    "text": "21.0.13.1.2"
+   },
+   "where": {
+    "lambda-java": "/var/lang (the Amazon Corretto 21 JDK of AWS's Java runtime in the base image, JAVA_VERSION 21.0.13.1 in /var/lang/release, 21.0.13.1+2-LTS in libjvm.so); licence in /var/lang/legal/java.base/"
+   },
+   "description": "the source of Amazon Corretto 21.0.13.1.2: GitHub's archive of the tag 21.0.13.1.2 of the corretto-21 repository, whose version.txt is 21.0.13.1.2",
+   "upstream": "https://github.com/corretto/corretto-21",
+   "licenceFiles": [
+    {
+     "path": "var/lang/legal/java.base/LICENSE",
+     "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726",
+     "from": "the base image's Corretto 21.0.13.1.2 JDK"
+    },
+    {
+     "path": "var/lang/legal/java.base/ASSEMBLY_EXCEPTION",
+     "sha256": "75292f03bf23d3db7c985aecc191029b93883200721ed23ed34a2e601463df33",
+     "from": "the base image's Corretto 21.0.13.1.2 JDK"
+    }
+   ]
+  },
+  {
+   "name": "gdbm",
+   "version": "1.19-2.amzn2023.0.2",
+   "ecosystem": "amazonlinux",
+   "licence": "GPL-3.0-or-later",
+   "groups": [
+    "lambda-python"
+   ],
+   "ext": "src.rpm",
+   "sha256": "7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417",
+   "size": 981879,
+   "downloads": [
+    {
+     "name": "gdbm-1.19-2.amzn2023.0.2.src.rpm",
+     "urls": [
+      "https://cdn.amazonlinux.com/al2023/blobstore/7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417/gdbm-1.19-2.amzn2023.0.2.src.rpm"
+     ],
+     "sha256": "7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417",
+     "size": 981879
+    }
+   ],
+   "where": {
+    "lambda-python": "/var/lang/lib/libgdbm.so.6.0.0 and libgdbm_compat.so.4.0.0 (AWS's Python runtime in the base image); licence in /usr/share/doc/idp/gdbm/"
+   },
+   "description": "the Amazon Linux 2023 source RPM gdbm-1.19-2.amzn2023.0.2.src.rpm, as `dnf download --source` fetches it from the Amazon Linux 2023 repositories",
+   "upstream": "https://docs.aws.amazon.com/linux/al2023/ug/",
+   "licenceFiles": [
+    {
+     "path": "usr/share/doc/idp/gdbm/COPYING",
+     "sha256": "690d762f2e8e149ab1e2d6a409a3853b6151a2533b2382fae549a176d6bedecf",
+     "from": "gdbm-1.19/COPYING in gdbm-1.19.tar.gz, in the source RPM gdbm-1.19-2.amzn2023.0.2.src.rpm",
+     "copy": "images/notices/gdbm/COPYING"
+    }
+   ]
+  },
+  {
+   "name": "libxcrypt",
+   "version": "4.4.33-7.amzn2023",
+   "ecosystem": "amazonlinux",
+   "licence": "LGPL-2.1-or-later",
+   "groups": [
+    "lambda-python"
+   ],
+   "ext": "src.rpm",
+   "sha256": "15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080",
+   "size": 657535,
+   "downloads": [
+    {
+     "name": "libxcrypt-4.4.33-7.amzn2023.src.rpm",
+     "urls": [
+      "https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm"
+     ],
+     "sha256": "15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080",
+     "size": 657535
+    }
+   ],
+   "where": {
+    "lambda-python": "/var/lang/lib/libcrypt.so.2.0.0 (AWS's Python runtime in the base image); licence in /usr/share/doc/idp/libxcrypt/"
+   },
+   "description": "the Amazon Linux 2023 source RPM libxcrypt-4.4.33-7.amzn2023.src.rpm, as `dnf download --source` fetches it from the Amazon Linux 2023 repositories",
+   "upstream": "https://docs.aws.amazon.com/linux/al2023/ug/",
+   "licenceFiles": [
+    {
+     "path": "usr/share/doc/idp/libxcrypt/AUTHORS",
+     "sha256": "6d1e45c055b6d9e9bf4e9521419eb3dee4ca42a02dd4d824beaaad476dacfdca",
+     "from": "libxcrypt-4.4.33/AUTHORS in libxcrypt-4.4.33.tar.xz, in the source RPM libxcrypt-4.4.33-7.amzn2023.src.rpm",
+     "copy": "images/notices/libxcrypt/AUTHORS"
+    },
+    {
+     "path": "usr/share/doc/idp/libxcrypt/COPYING.LIB",
+     "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+     "from": "libxcrypt-4.4.33/COPYING.LIB in libxcrypt-4.4.33.tar.xz, in the source RPM libxcrypt-4.4.33-7.amzn2023.src.rpm",
+     "copy": "images/notices/libxcrypt/COPYING.LIB"
+    },
+    {
+     "path": "usr/share/doc/idp/libxcrypt/LICENSING",
+     "sha256": "f9b48b0bc67a92b752780710aa774cf08b62ec2ebaa3f4aebd00069fba6effd2",
+     "from": "libxcrypt-4.4.33/LICENSING in libxcrypt-4.4.33.tar.xz, in the source RPM libxcrypt-4.4.33-7.amzn2023.src.rpm",
+     "copy": "images/notices/libxcrypt/LICENSING"
+    }
+   ]
+  },
+  {
+   "name": "readline",
+   "version": "8.1-2.amzn2023.0.2",
+   "ecosystem": "amazonlinux",
+   "licence": "GPL-3.0-or-later",
+   "groups": [
+    "lambda-python"
+   ],
+   "ext": "src.rpm",
+   "sha256": "236522110da6f9a9e2381da4a8a6b04625bebfcc6826497eea5838226c2f6ecb",
+   "size": 3008693,
+   "downloads": [
+    {
+     "name": "readline-8.1-2.amzn2023.0.2.src.rpm",
+     "urls": [
+      "https://cdn.amazonlinux.com/al2023/blobstore/236522110da6f9a9e2381da4a8a6b04625bebfcc6826497eea5838226c2f6ecb/readline-8.1-2.amzn2023.0.2.src.rpm"
+     ],
+     "sha256": "236522110da6f9a9e2381da4a8a6b04625bebfcc6826497eea5838226c2f6ecb",
+     "size": 3008693
+    }
+   ],
+   "where": {
+    "lambda-python": "/var/lang/lib/libreadline.so.8.1 (AWS's Python runtime in the base image); licence in /usr/share/licenses/readline/COPYING"
+   },
+   "description": "the Amazon Linux 2023 source RPM readline-8.1-2.amzn2023.0.2.src.rpm, as `dnf download --source` fetches it from the Amazon Linux 2023 repositories",
+   "upstream": "https://docs.aws.amazon.com/linux/al2023/ug/",
+   "licenceFiles": [
+    {
+     "path": "usr/share/licenses/readline/COPYING",
+     "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+     "from": "the base image's readline 8.1-2.amzn2023.0.2 package; readline-8.1/COPYING in readline-8.1.tar.gz, in the source RPM readline-8.1-2.amzn2023.0.2.src.rpm"
+    }
+   ]
+  }
+ ]
+}
