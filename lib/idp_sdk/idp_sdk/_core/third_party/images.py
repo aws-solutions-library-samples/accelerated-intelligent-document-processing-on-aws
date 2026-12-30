@@ -35,7 +35,7 @@ import tarfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import AbstractSet, Any, Callable, Iterable
 
 from . import java, layers, licences, rpmdb
 
@@ -130,6 +130,11 @@ class ImageInventory:
     unread: list[str]
     #: The project's own Python distributions found in the images (not listed).
     first_party: list[str] = field(default_factory=list)
+    #: ``{image: [path]}``: licence files byte-identical to the project's own
+    #: declared licence file.
+    first_party_licence_files: dict[str, list[str]] = field(default_factory=dict)
+    #: The same claims, each ``{"image", "path", "sha256"}``, for the inventory.
+    first_party_licence_claims: list[dict[str, str]] = field(default_factory=list)
     #: ``(image, what)`` for every JavaScript package manager an image holds.
     package_managers: list[tuple[str, str]] = field(default_factory=list)
     #: The text of each image's ``/usr/share/doc/idp/SOURCES.txt``, which the image
@@ -149,6 +154,8 @@ class ImageView:
     symlinks: dict[str, str] = field(default_factory=dict)
     licence_files: dict[str, str] = field(default_factory=dict)
     identifying: dict[str, str] = field(default_factory=dict)
+    #: The SHA-256 of each licence file's own bytes.
+    licence_sha256: dict[str, str] = field(default_factory=dict)
 
     def apply(self, scan: dict[str, Any]) -> None:
         for whiteout in scan["whiteouts"]:
@@ -163,13 +170,26 @@ class ImageView:
         self.symlinks.update(scan["symlinks"])
         self.licence_files.update(scan["licence_files"])
         self.identifying.update(scan["identifying"])
+        self.licence_sha256.update(scan.get("licence_sha256", {}))
 
     def _remove(self, path: str) -> None:
-        for table in (self.hashes, self.symlinks, self.licence_files, self.identifying):
+        for table in (
+            self.hashes,
+            self.symlinks,
+            self.licence_files,
+            self.identifying,
+            self.licence_sha256,
+        ):
             table.pop(path, None)
 
     def _remove_prefix(self, prefix: str) -> None:
-        for table in (self.hashes, self.symlinks, self.licence_files, self.identifying):
+        for table in (
+            self.hashes,
+            self.symlinks,
+            self.licence_files,
+            self.identifying,
+            self.licence_sha256,
+        ):
             for key in [k for k in table if k.startswith(prefix)]:
                 del table[key]
 
@@ -593,10 +613,17 @@ def inventory(
     known_executables: Iterable[KnownExecutable] = (),
     first_party_python: Iterable[str] = (),
     first_party_maven_groups: Iterable[str] = (),
+    first_party_licence_sha256: Iterable[str] = (),
     workers: int = 4,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImageInventory:
-    """The components of every image in ``layout_dir`` (see the module docstring)."""
+    """The components of every image in ``layout_dir`` (see the module docstring).
+
+    A licence file whose bytes have a SHA-256 in ``first_party_licence_sha256``
+    (an extension's own ``LICENSE``, declared in its ``feature.yaml``) is the
+    project's own: it is listed in :attr:`ImageInventory.first_party_licence_files`
+    and not as a third-party component. Only identical bytes qualify.
+    """
     layout_dir = Path(layout_dir)
     data = json.loads((layout_dir / "images.json").read_text(encoding="utf-8"))
     records = data.get("images") or []
@@ -640,6 +667,9 @@ def inventory(
         collector.texts.update(layer["texts"])
     checks: dict[str, DistributionCheck] = {}
     first_party_found: set[str] = set()
+    own_licences = set(first_party_licence_sha256)
+    own_licence_files: dict[str, list[str]] = {}
+    own_licence_claims: list[dict[str, str]] = []
     package_managers: set[tuple[str, str]] = set()
     sources_lists: dict[str, str] = {}
     jar_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -908,7 +938,15 @@ def inventory(
             view,
             modifications(view, collector.texts),
         )
-        _add_loose_licence_files(collector, image, view, attached)
+        claimed = _add_loose_licence_files(
+            collector, image, view, attached, owned, own_licences
+        )
+        if claimed:
+            own_licence_files[image] = sorted(f"/{p}" for p in claimed)
+            own_licence_claims.extend(
+                {"image": image, "path": f"/{p}", "sha256": view.licence_sha256[p]}
+                for p in sorted(claimed)
+            )
 
     for digest, layer in sorted(scans.items()):
         if layer.get("unreadable"):
@@ -927,6 +965,8 @@ def inventory(
         images=sorted(image_layers),
         unread=sorted(set(unread)),
         first_party=sorted(first_party_found),
+        first_party_licence_files={k: sorted(v) for k, v in own_licence_files.items()},
+        first_party_licence_claims=own_licence_claims,
         package_managers=sorted(package_managers),
         sources_lists=sources_lists,
     )
@@ -1098,10 +1138,24 @@ def _add_licence_directories(
 
 
 def _add_loose_licence_files(
-    collector: _Collector, image: str, view: ImageView, attached: set[str]
-) -> None:
-    """Licence files no package accounts for, one component per directory."""
+    collector: _Collector,
+    image: str,
+    view: ImageView,
+    attached: set[str],
+    owned: AbstractSet[str] = frozenset(),
+    own_licences: AbstractSet[str] = frozenset(),
+) -> set[str]:
+    """Licence files no package accounts for, one component per directory.
+
+    Only here can a file be claimed as the project's own (``own_licences``, the
+    SHA-256 of a declared first-party licence file's bytes): a file that belongs to
+    a package, a wheel, an npm package, a jar, an rpm or dpkg package, a vendored
+    library or a ``/licenses/`` directory never reaches this point, so a component
+    the inventory identified is never removed or re-attributed. Returns the paths
+    claimed.
+    """
     groups: dict[str, dict[str, str]] = {}
+    claimed: set[str] = set()
     for path, digest in view.licence_files.items():
         if path in attached or path.startswith(_OWNED_LICENCE_ROOTS):
             continue
@@ -1110,6 +1164,15 @@ def _add_loose_licence_files(
             or "/node_modules/" in f"/{path}"
             or ".dist-info/" in path
         ):
+            continue
+        # A file a package manager installed is never claimed; it is listed as it
+        # would be without a declaration.
+        if (
+            own_licences
+            and merged_usr(path) not in owned
+            and view.licence_sha256.get(path) in own_licences
+        ):
+            claimed.add(path)
             continue
         groups.setdefault(path.rsplit("/", 1)[0] if "/" in path else "", {})[path] = (
             digest
@@ -1128,6 +1191,7 @@ def _add_loose_licence_files(
             ),
             set(files.values()),
         )
+    return claimed
 
 
 def finalise_declared(inventory_: ImageInventory) -> None:

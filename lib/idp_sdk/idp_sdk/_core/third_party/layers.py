@@ -51,7 +51,7 @@ from typing import Any
 from . import java, rpmdb
 
 #: Bumped whenever the recorded shape changes, so every cached scan is redone.
-SCAN_VERSION = 8
+SCAN_VERSION = 9
 
 #: Basenames read as licence text wherever they appear.
 LICENCE_FILE = re.compile(
@@ -373,6 +373,7 @@ def empty_scan() -> dict[str, Any]:
         "provider_archives": {},
         "licence_files": {},
         "large_licence_files": {},
+        "licence_sha256": {},
         "texts": {},
         "identifying": {},
         "executables": {},
@@ -530,6 +531,9 @@ def scan_layer(path: Path) -> dict[str, Any]:
                     record["large_licence_files"][name] = len(raw)
                 else:
                     record["licence_files"][name] = _keep(record, _text(raw))
+                    # The file's own bytes, for an exact comparison: the text above
+                    # is decoded and has its line endings normalised.
+                    record["licence_sha256"][name] = hashlib.sha256(raw).hexdigest()
     return record
 
 

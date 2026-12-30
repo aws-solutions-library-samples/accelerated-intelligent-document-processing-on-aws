@@ -5,6 +5,9 @@
   "description": "feature.yaml — the declaration every installable IDP feature ships with.",
   "type": "object",
   "required": ["featureId", "displayName", "version", "template", "ui"],
+  "dependentRequired": {
+    "licenseFile": ["license"]
+  },
   "additionalProperties": false,
   "properties": {
     "featureId": {
@@ -36,6 +39,13 @@
       "minLength": 1,
       "maxLength": 300,
       "description": "The licence of the extension's own code, as its third-party notice states it, for example 'the proprietary licence in this extension's LICENSE file'. Default: the accelerator's MIT No Attribution licence (MIT-0)."
+    },
+    "licenseFile": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$",
+      "description": "The extension's own licence file, relative to the extension's directory. A licence file in the extension's images whose bytes are identical to it is first-party: it is attributed under 'license' and is not a third-party component. Only identical bytes qualify. Default: LICENSE beside feature.yaml, when 'license' is set and that file exists."
     },
     "docsUrl": {
       "type": "string",

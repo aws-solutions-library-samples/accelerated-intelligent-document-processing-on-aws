@@ -302,6 +302,23 @@ def _image_copy_error(error: Exception) -> IDPError:
     return IDPProcessingError(str(error))
 
 
+def _first_party_licence_files(path, declared, checkout) -> List[Path]:
+    """The declared first-party licence file, as a list for the scan.
+
+    A file named by ``licenseFile`` (``declared``) is always used, and the scan
+    refuses one that holds a standard licence text. The implicit default (``LICENSE``
+    beside ``feature.yaml``) is used only when it is the extension's own text.
+    """
+    from idp_sdk._core import third_party
+
+    if not path:
+        return []
+    if declared:
+        return [Path(path)]
+    found = third_party.default_licence_file(Path(path), Path(checkout))
+    return [found] if found is not None else []
+
+
 class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
@@ -976,6 +993,8 @@ class PublishOperation:
         product: str,
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
+        first_party_licence_file: Optional[str] = None,
+        first_party_licence_file_declared: bool = True,
         first_party_address: str = "",
     ) -> Dict[str, str]:
         """Put each of an extension's images' own notice inside it.
@@ -988,12 +1007,21 @@ class PublishOperation:
         """
         from idp_sdk._core import image_publish, third_party
 
-        found = third_party.scan_built_images(
-            images.layout_dir,
-            images.work_dir,
-            repo_root=images.checkout,
-            project_roots=[Path(project_dir)] if project_dir else [],
-        )
+        try:
+            found = third_party.scan_built_images(
+                images.layout_dir,
+                images.work_dir,
+                repo_root=images.checkout,
+                project_roots=[Path(project_dir)] if project_dir else [],
+                first_party_licence_files=_first_party_licence_files(
+                    first_party_licence_file,
+                    first_party_licence_file_declared,
+                    images.checkout,
+                ),
+                first_party_licence_root=Path(project_dir) if project_dir else None,
+            )
+        except third_party.publishing.NoticeError as e:
+            raise IDPValidationError(str(e)) from None
         if found is None:
             return {}
         try:
@@ -1025,6 +1053,8 @@ class PublishOperation:
         ui_graph: Optional[str] = None,
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
+        first_party_licence_file: Optional[str] = None,
+        first_party_licence_file_declared: bool = True,
         first_party_address: str = "",
         public: bool = False,
         ui_notice_file: Optional[str] = None,
@@ -1046,8 +1076,13 @@ class PublishOperation:
         ``project_dir``'s own Python packages are first-party,
         ``first_party_licence`` is what the notice says their licence is (default:
         MIT-0), and ``first_party_address`` is where the extension is published (none
-        by default). Every blocker is passed to ``log``; in strict mode one is
-        refused. Upload the result with :meth:`upload_third_party_notice`.
+        by default). A licence file in the images byte-identical to
+        ``first_party_licence_file`` (the extension's own ``LICENSE``) is first-party,
+        not a component; :meth:`add_extension_image_notices` takes the same argument.
+        ``first_party_licence_file_declared`` says whether ``feature.yaml`` names the
+        file (``licenseFile``); a default ``LICENSE`` with a standard licence text is
+        not used. Every blocker is passed to ``log``; in strict mode one is refused.
+        Upload the result with :meth:`upload_third_party_notice`.
 
         Raises:
             IDPValidationError: the notice has a blocker under strict mode, holds a
@@ -1064,6 +1099,12 @@ class PublishOperation:
                     images.work_dir,
                     repo_root=images.checkout,
                     project_roots=[Path(project_dir)] if project_dir else [],
+                    first_party_licence_files=_first_party_licence_files(
+                        first_party_licence_file,
+                        first_party_licence_file_declared,
+                        images.checkout,
+                    ),
+                    first_party_licence_root=Path(project_dir) if project_dir else None,
                 )
                 if images is not None
                 else None

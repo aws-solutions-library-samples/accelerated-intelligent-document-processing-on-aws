@@ -179,6 +179,20 @@ class FeatureManifest:
     # The licence of the extension's own code, as its third-party notice states it
     # (``license`` in feature.yaml). None: the accelerator's MIT-0.
     license: Optional[str] = None
+    # The extension's own licence file, relative to the project (``licenseFile`` in
+    # feature.yaml). A licence file in its images whose bytes are identical to it is
+    # first-party. None: ``LICENSE`` beside feature.yaml, when ``license`` is set and
+    # that file exists (:meth:`licence_file`).
+    licenseFile: Optional[str] = None  # noqa: N815
+
+    def licence_file(self, project_dir: Path) -> Optional[Path]:
+        """The extension's own licence file, or None when it declares none."""
+        if self.licenseFile:
+            return Path(project_dir) / self.licenseFile
+        default = Path(project_dir) / "LICENSE"
+        if self.license and default.is_file():
+            return default
+        return None
 
     # Original unparsed dict — handy for debugging and for re-serialising into
     # the published manifest.json artifact.
@@ -232,6 +246,7 @@ def load_manifest(project_dir: Path | str) -> FeatureManifest:
         version=raw["version"],
         docsUrl=raw.get("docsUrl"),
         license=raw.get("license"),
+        licenseFile=raw.get("licenseFile"),
         showInNav=raw.get("showInNav", True),
         translations=_parse_translations(raw.get("translations")),
         template=TemplateSpec(
@@ -345,6 +360,18 @@ def _check_paths_exist(project: Path, manifest: FeatureManifest) -> None:
                 cwd = project / step.cwd
                 if not cwd.is_dir():
                     raise ManifestError(f"{label}[{i}].cwd directory not found: {cwd}")
+    # A declared licence file must exist: the publish compares licence files in the
+    # images with its exact bytes.
+    if manifest.licenseFile and not manifest.license:
+        raise ManifestError(
+            "feature.yaml sets licenseFile without license: the licence file is "
+            "attributed under the licence that license states, so set both"
+        )
+    if manifest.licenseFile and not (project / manifest.licenseFile).is_file():
+        raise ManifestError(
+            f"licence file not found at {project / manifest.licenseFile} "
+            f"(from feature.yaml -> licenseFile)"
+        )
     # A declared config preset must exist on disk — the publisher uploads it
     # verbatim, and the feature stack's ui-deployer downloads it at install
     # to apply via applyFeatureConfigPreset. A missing file would only surface

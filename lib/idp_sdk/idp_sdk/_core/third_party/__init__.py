@@ -233,6 +233,80 @@ def project_package_names(*roots: Path) -> list[str]:
     return sorted(names)
 
 
+def first_party_licence_sha256(path: Path, repo_root: Path) -> str:
+    """The SHA-256 of a declared first-party licence file, after refusing a stock text.
+
+    The rule is for a project's own (proprietary) licence text. A standard licence
+    (MIT, Apache-2.0, BSD and the rest, by its title or wording, or any text the
+    licence registries hold) is what third-party components carry too, so it is
+    refused rather than allowed to claim their files.
+
+    Raises:
+        publishing.NoticeError: the file is missing or holds a standard licence.
+    """
+    try:
+        raw = Path(path).read_bytes()
+    except OSError as error:
+        raise publishing.NoticeError(
+            f"the declared first-party licence file {path} cannot be read: {error}"
+        ) from None
+    named = standard_licence(raw, Path(repo_root))
+    if named is not None:
+        raise publishing.NoticeError(
+            f"the declared first-party licence file {path} holds a standard licence text"
+            + (f" ({named})" if named else "")
+            + "; licenseFile is for the extension's own licence, which third-party "
+            "components do not carry. Remove licenseFile from feature.yaml"
+        )
+    return hashlib.sha256(raw).hexdigest()
+
+
+def standard_licence(raw: bytes, repo_root: Path) -> str | None:
+    """The standard licence a file's bytes hold: the name a rule gives it, ``""``
+    when only the registries hold the text, or ``None`` when it is not standard."""
+    text = raw.decode("utf-8", "replace")
+    named = licences.identify_text(text)
+    if named:
+        return named
+    flat = " ".join(text.split())
+    standard = {" ".join(t.split()) for t in _standard_licence_texts(Path(repo_root))}
+    return "" if flat in standard else None
+
+
+def default_licence_file(path: Path | None, repo_root: Path) -> Path | None:
+    """``path`` unless it holds a standard licence text, for an implicit default.
+
+    An extension that sets ``license`` but no ``licenseFile`` gets its ``LICENSE``
+    as the first-party licence file only when that file is its own text; a stock
+    MIT-0 or Apache-2.0 ``LICENSE`` leaves the rule off, with no error.
+    """
+    if path is None:
+        return None
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return None
+    return None if standard_licence(raw, Path(repo_root)) is not None else Path(path)
+
+
+def _standard_licence_texts(repo_root: Path) -> list[str]:
+    """The licence texts the registries hold: the SPDX texts the web UI build uses
+    and every file of both upstream licence registries."""
+    from . import upstream_licences
+
+    texts = [
+        p.read_text(encoding="utf-8", errors="replace")
+        for p in sorted((repo_root / "src" / "ui" / "notices" / "spdx").glob("*.txt"))
+    ]
+    for directory in (
+        upstream_licences.IMAGES_REGISTRY,
+        repo_root / "src" / "ui" / "notices" / "upstream",
+    ):
+        for entry in upstream_licences.load(directory).values():
+            texts.extend(text for _source, text in entry.files)
+    return texts
+
+
 def scan_images(
     layout_dir: Path,
     *,
@@ -241,6 +315,8 @@ def scan_images(
     cache_dir: Path | None = None,
     maven_repositories: Iterable[Path] = (),
     reference_archives: Iterable[Path] = (),
+    first_party_licence_files: Iterable[Path] = (),
+    first_party_licence_root: Path | None = None,
     workers: int = 4,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImagesFound | None:
@@ -248,7 +324,9 @@ def scan_images(
 
     ``first_party_names`` defaults to the Python packages ``repo_root/lib``
     declares (:func:`project_package_names`), so every caller treats the project's
-    own packages the same way.
+    own packages the same way. A licence file in an image whose bytes are identical
+    to one of ``first_party_licence_files`` (an extension's declared ``LICENSE``)
+    is the project's own, not a third-party component.
     """
     if first_party_names is None:
         first_party_names = project_package_names(Path(repo_root) / "lib")
@@ -256,6 +334,13 @@ def scan_images(
     if not manifest.is_file():
         return None
     records = json.loads(manifest.read_text(encoding="utf-8")).get("images") or []
+    # {SHA-256: the declared file, relative to first_party_licence_root}
+    declared = {
+        first_party_licence_sha256(Path(path), Path(repo_root)): _relative(
+            Path(path), first_party_licence_root
+        )
+        for path in first_party_licence_files
+    }
     found = images.inventory(
         Path(layout_dir),
         first_party_python=first_party_names,
@@ -264,12 +349,26 @@ def scan_images(
         reference_archives=reference_archives,
         known_executables=known_executables(repo_root),
         first_party_maven_groups=first_party_maven_groups(repo_root, records),
+        first_party_licence_sha256=list(declared),
         workers=workers,
         log=log,
     )
+    for claim in found.first_party_licence_claims:
+        claim["declaredFile"] = declared.get(claim["sha256"], "")
     return ImagesFound(
         found, hashlib.sha256(manifest.read_bytes()).hexdigest(), found.first_party
     )
+
+
+def _relative(path: Path, root: Path | None) -> str:
+    """``path`` relative to ``root`` when it is inside it, else its name: the
+    inventory never records a local absolute path."""
+    if root is not None:
+        try:
+            return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            pass
+    return Path(path).name
 
 
 def scan_built_images(
@@ -278,6 +377,8 @@ def scan_built_images(
     *,
     repo_root: Path,
     project_roots: Iterable[Path] = (),
+    first_party_licence_files: Iterable[Path] = (),
+    first_party_licence_root: Path | None = None,
     workers: int | None = None,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImagesFound | None:
@@ -298,6 +399,8 @@ def scan_built_images(
         cache_dir=cache / "third-party",
         maven_repositories=[cache / "maven-repository"],
         reference_archives=sorted((cache / "terraform" / "archives").glob("*/*.zip")),
+        first_party_licence_files=first_party_licence_files,
+        first_party_licence_root=first_party_licence_root,
         workers=workers or min(8, os.cpu_count() or 4),
         log=log,
     )
@@ -380,6 +483,12 @@ def release_notice(
         web_ui_bundle=web_ui_bundle,
         unread=found.unread if found else [],
         first_party=images_found.first_party if images_found else [],
+        first_party_licence_files=[
+            path
+            for paths in (found.first_party_licence_files.values() if found else [])
+            for path in paths
+        ],
+        first_party_licence_claims=found.first_party_licence_claims if found else [],
         product=product,
         first_party_licence=first_party_licence,
         first_party_address=first_party_address,

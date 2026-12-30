@@ -424,6 +424,8 @@ class FeaturePublisher:
                     product=self._notice_product(manifest),
                     project_dir=str(self.project_dir),
                     first_party_licence=manifest.license,
+                    first_party_licence_file=self._licence_file(manifest),
+                    first_party_licence_file_declared=bool(manifest.licenseFile),
                     first_party_address=self._notice_address(manifest),
                 )
                 self.console.log(
@@ -581,6 +583,12 @@ class FeaturePublisher:
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
+    def _licence_file(self, manifest: FeatureManifest) -> Optional[str]:
+        """The extension's declared licence file (``licenseFile``, or ``LICENSE``
+        beside feature.yaml when ``license`` is set), or None."""
+        path = manifest.licence_file(self.project_dir)
+        return str(path) if path is not None else None
+
     @staticmethod
     def _notice_address(manifest: FeatureManifest) -> str:
         """Where the notices say the extension is published: its Marketplace listing,
@@ -635,6 +643,8 @@ class FeaturePublisher:
                 ui_graph=str(module_graph) if module_graph else None,
                 project_dir=str(self.project_dir),
                 first_party_licence=manifest.license,
+                first_party_licence_file=self._licence_file(manifest),
+                first_party_licence_file_declared=bool(manifest.licenseFile),
                 first_party_address=self._notice_address(manifest),
                 ui_notice_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
                 public=public,
