@@ -1017,7 +1017,7 @@ def _print_orphaned_blueprints(
 
 
 @click.group()
-@click.version_option(version="0.7.1")
+@click.version_option(version="0.7.2.dev1")
 def cli():
     """
     IDP CLI - Batch document processing for IDP Accelerator
