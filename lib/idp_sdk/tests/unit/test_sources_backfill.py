@@ -405,7 +405,7 @@ def test_the_operation_finds_the_release_in_the_changelog_or_refuses(
         _operation().backfill_compliance(VERSION, REGION, source_dir=str(checkout))
 
 
-def test_the_notice_hook_is_called_when_the_checkout_has_it(monkeypatch):
+def test_the_notice_hook_is_called_and_its_errors_reported(monkeypatch):
     import sys
     import types
 
@@ -433,8 +433,6 @@ def test_the_notice_hook_is_called_when_the_checkout_has_it(monkeypatch):
     module.backfill_notice = broken  # type: ignore[attr-defined]
     with pytest.raises(IDPStackError, match="third-party notice failed"):
         _backfill_notice("report", True, None, "b", None, "/repo")
-    monkeypatch.setitem(sys.modules, "idp_sdk._core.third_party", None)
-    assert "not generated" in _backfill_notice("report", True, None, "b", None, "/repo")
 
 
 def test_a_key_of_the_same_size_without_a_recorded_sha256_is_a_conflict(
@@ -533,3 +531,20 @@ def test_the_plan_lists_the_notice_files_beside_sources(release, checkout, tmp_p
         f"{PREFIX}/{VERSION}/third-party-inventory.json",
     ]
     assert f"notice: {PREFIX}/{VERSION}/THIRD-PARTY-LICENSES.txt" in report.summary()
+
+
+def test_an_existing_notice_key_stops_the_run_before_anything_is_written(
+    release, checkout, tmp_path
+):
+    release.put_object(
+        Bucket=BUCKET, Key=f"{PREFIX}/{VERSION}/THIRD-PARTY-LICENSES.txt", Body=b"x"
+    )
+    before = _keys(release)
+    plan = _run(release, checkout, tmp_path, dry_run=True)
+    assert plan.targets[0].notice_conflicts == [
+        f"{PREFIX}/{VERSION}/THIRD-PARTY-LICENSES.txt"
+    ]
+    assert any("the notice file" in f for f in plan.failures)
+    with pytest.raises(SourcesError, match="nothing was uploaded"):
+        _run(release, checkout, tmp_path, dry_run=False)
+    assert _keys(release) == before  # no source file either

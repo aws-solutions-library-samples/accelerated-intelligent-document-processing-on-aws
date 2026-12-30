@@ -35,6 +35,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
 - [Commands Reference](#commands-reference)
   - [deploy](#deploy)
   - [publish](#publish)
+  - [backfill-compliance](#backfill-compliance)
   - [delete](#delete)
   - [bootstrap](#bootstrap)
   - [fit-check](#fit-check)
@@ -797,7 +798,7 @@ idp-cli backfill-compliance --version 0.7.0 --region us-west-2 --upload
 - `--dry-run` / `--upload`: Plan only (default), or upload
 - `--seed-layout <dir>` (repeatable): A local OCI layout whose blobs are used when they hash to the release's digests, to avoid downloading them again
 
-The upload writes only keys that do not exist yet, under `sources/` of the release and of each open-source extension in its catalog (`<artifactPrefix>/<latestVersion>/sources/`, the extension's own version), with the `public-read` ACL. It stops before writing anything when a key already holds other bytes, an image holds a component the spec does not list, or a source cannot be fetched, and it never writes the images, templates or catalog. The caller needs `s3:GetObject`, `s3:PutObject` and `s3:PutObjectAcl` on the release bucket.
+The upload writes only keys that do not exist yet, under `sources/` of the release and of each open-source extension in its catalog (`<artifactPrefix>/<latestVersion>/sources/`, the extension's own version), with the `public-read` ACL. It stops before writing anything when a key already holds other bytes, a notice file already exists, an image holds a component the spec does not list, or a source cannot be fetched, and it never writes the images, templates or catalog. The caller needs `s3:GetObject`, `s3:PutObject` and `s3:PutObjectAcl` on the release bucket.
 
 ### `delete`
 

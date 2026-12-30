@@ -135,6 +135,10 @@ class BackfillTarget(BaseModel):
         default_factory=list,
         description="The third-party notice files written beside sources/",
     )
+    notice_conflicts: List[str] = Field(
+        default_factory=list,
+        description="Notice files that already exist, which the backfill refuses",
+    )
 
 
 class BackfillResult(BaseModel):

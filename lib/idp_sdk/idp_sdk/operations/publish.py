@@ -230,15 +230,8 @@ def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> 
     inventory beside each target's ``sources/`` (only new keys, ``public-read``) and returns a
     sentence saying what it did, or would do in a dry run.
     """
-    try:
-        from idp_sdk._core.third_party import (
-            backfill_notice,  # type: ignore[import-not-found]
-        )
-    except ImportError:
-        return (
-            "not generated: the third-party notice generator "
-            "(idp_sdk._core.third_party) is not part of this checkout"
-        )
+    from idp_sdk._core.third_party import backfill_notice
+
     try:
         return backfill_notice(
             report, dry_run=dry_run, s3=s3, bucket=bucket, log=log or (lambda _m: None),
@@ -1300,6 +1293,7 @@ class PublishOperation:
                     new_keys=t.plan_new, present_keys=t.plan_present,
                     conflicting_keys=t.plan_conflicts,
                     bytes_total=t.bytes_total, notice_keys=t.notice_keys,
+                    notice_conflicts=t.notice_conflicts,
                     uploaded=t.upload.files_uploaded + int(t.upload.manifest_written) if t.upload else 0,
                 )
                 for t in report.targets

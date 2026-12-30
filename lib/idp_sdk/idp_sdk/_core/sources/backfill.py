@@ -56,6 +56,7 @@ from ..images.sources_spec import (
     SourcesError,
     load_spec,
 )
+from ..third_party.publishing import notice_keys
 from . import collect, detect, release
 
 MANIFEST_KEY = re.compile(
@@ -82,9 +83,10 @@ class Target:
     upload: Optional[collect.PublishedSources] = None
     #: For an extension: the key prefix its images have in the release's layout.
     scope: str = ""
-    #: The third-party notice files the notice generator writes for this target,
-    #: beside ``sources/`` (empty where the checkout has no generator).
+    #: The two third-party notice files written beside ``sources/``.
     notice_keys: List[str] = field(default_factory=list)
+    #: Notice keys that already exist: the notice step never replaces one.
+    notice_conflicts: List[str] = field(default_factory=list)
 
     @property
     def bytes_total(self) -> int:
@@ -106,6 +108,11 @@ class BackfillReport:
             out += [
                 f"{t.label}: {k} already exists with other bytes"
                 for k in t.plan_conflicts
+            ]
+            out += [
+                f"{t.label}: the notice file {k} already exists, and the notice is "
+                "never replaced"
+                for k in t.notice_conflicts
             ]
         return out
 
@@ -354,11 +361,7 @@ def _base_mismatches(spec, source_dir: Path, bases: Dict[str, str], tag: str) ->
 
 
 def _notice_keys(prefix_and_version: str) -> List[str]:
-    """The keys the third-party notice generator writes beside ``sources/``."""
-    try:
-        from ..third_party.publishing import notice_keys
-    except ImportError:
-        return []
+    """The keys the third-party notice step writes beside ``sources/``."""
     return list(notice_keys(prefix_and_version))
 
 
@@ -476,8 +479,14 @@ def backfill(
             else target.plan_conflicts
         ).append(manifest_key)
     targets[0].problems[:0] = _base_mismatches(spec, source_dir, bases, tag)
+    # Every key the run writes is planned before anything is written: the sources
+    # above, and the notice files the notice step writes afterwards, so a notice
+    # key that exists stops the run here rather than after the sources are up.
     for target in targets:
         target.notice_keys = _notice_keys(target.prefix_and_version)
+        target.notice_conflicts = [
+            key for key in target.notice_keys if _exists(planner, bucket, key)[0]
+        ]
     report = BackfillReport(version, bucket, targets, dry_run)
     if dry_run:
         return report
