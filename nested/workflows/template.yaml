@@ -278,8 +278,12 @@ Resources:
       SkipBuild: True
       cfn-lint:
         config:
-          # E2530 checks both Fn::If branches in GovCloud. The region-specific
-          # branch omits SnapStart there.
+          # The --govcloud publish lints each template for us-gov-west-1
+          # (lint_region in idp_sdk/operations/publish.py), where cfn-lint
+          # reports "E2530 'SnapStart' enabled functions are not supported in
+          # ['us-gov-west-1']" against the UseDmnSnapStart branch, which never
+          # applies in that partition. `make cfn-lint` lints for the default
+          # commercial region and does not report it.
           ignore_checks: [E2530]
       IdpImage:
         source: nested/workflows/src/dmn_engine

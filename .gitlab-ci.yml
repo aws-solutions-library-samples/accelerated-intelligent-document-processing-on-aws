@@ -711,14 +711,15 @@ dmn_engine_checks:
 
 # Docker for the jobs that build container images: a docker-in-docker service the
 # job's Docker CLI reaches over TCP, with DOCKER_HOST=tcp://127.0.0.1:2375 set by
-# each job. Two jobs use it: `images_smoke` and `govcloud_build_images`. The
+# each job. Two jobs use it: `images_smoke` here and `govcloud_build_images` in
+# the GovCloud child pipeline, .gitlab/govcloud.yml. The
 # service runs privileged, which the runner must allow, and the `arch:amd64` and
 # `gov:amd64` runners do not: they start it without CAP_SYS_ADMIN, and dockerd
 # then exits at once on `mount: permission denied`. Both jobs therefore run on
 # `sandbox:amd64`, which runs privileged pods, and everything below describes
 # them. No job on a `gov:amd64` runner names this service: `govcloud_deploy`
 # publishes from the image layout `govcloud_build_images` builds, and needs no
-# Docker (see the comment on `govcloud_build_images`).
+# Docker (see the comment on `govcloud_build_images` in .gitlab/govcloud.yml).
 #
 # The daemon listens on the loopback interface only: on the Kubernetes executor
 # the job and its services share the pod's network namespace, so the job reaches
@@ -752,7 +753,8 @@ dmn_engine_checks:
 # `[ -ge ]` errors on a non-number, so the timeout branch is never taken and the
 # wait would never end. scripts/tests/test_docker_daemon_wait.py runs it with a
 # stub `docker`. `images_smoke` runs it first, because its image has the Docker
-# CLI already; `govcloud_build_images` runs it after the `apt-get install` line
+# CLI already; `govcloud_build_images` (in .gitlab/govcloud.yml, which carries
+# its own copy of this anchor) runs it after the `apt-get install` line
 # that installs the Docker CLI, because `docker` is not on its image before that.
 .wait_for_docker_daemon: &wait_for_docker_daemon
   - |
@@ -1636,6 +1638,8 @@ load_probe:
 #   govcloud_test         (gov:amd64)      structural checks + one sample document
 #   govcloud_teardown     (gov:amd64)      delete the stack named in the state file
 #   govcloud_notification                  one Slack summary after cleanup
+#   govcloud_build_failed_notification     a FAIL post when the image build
+#                                          fails, which skips the rest
 #
 # The image build runs on the privileged commercial runner because the
 # docker-in-docker service cannot start on the unprivileged `gov:amd64` runner

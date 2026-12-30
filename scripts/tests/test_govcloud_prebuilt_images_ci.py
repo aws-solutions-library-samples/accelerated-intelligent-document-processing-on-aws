@@ -199,10 +199,12 @@ def test_govcloud_validation_has_one_optional_manual_trigger():
         "govcloud_test",
         "govcloud_teardown",
         "govcloud_notification",
+        "govcloud_build_failed_notification",
     }
     assert jobs.isdisjoint(parent)
-    for name in jobs:
+    for name in jobs - {"govcloud_build_failed_notification"}:
         assert child[name].get("when", "on_success") == "on_success"
+    for name in jobs:
         assert "rules" not in child[name]
     assert not child["govcloud_build_images"].get("allow_failure", False)
 
@@ -217,3 +219,60 @@ def test_child_uses_the_same_setup_and_runner_defaults_as_the_parent(ci):
         ".wait_for_docker_daemon",
     ):
         assert ci[key] == parent[key], key
+    # The child's jobs run on the parent's default image.
+    assert ci["default"]["image"] == parent["image"]
+
+
+def test_a_failed_image_build_is_reported_and_fails_the_child(ci, tmp_path):
+    """A failed build skips the whole chain, so its own job posts the FAIL."""
+    import http.server
+    import json
+    import re
+    import subprocess
+    import sys
+    import textwrap
+    import threading
+
+    job = ci["govcloud_build_failed_notification"]
+    assert job["when"] == "on_failure"
+    assert job["needs"] == [{"job": "govcloud_build_images", "artifacts": False}]
+    assert job["stage"] == "notify"
+    (step,) = job["script"]
+    body = re.search(r"<<'PY'\n(.*?)\n\s*PY\s*$", step, re.S | re.M).group(1)
+    script = tmp_path / "build_failed.py"
+    script.write_text(textwrap.dedent(body))
+    posted = []
+
+    class Hook(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - the stdlib's handler name
+            posted.append(
+                json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            )
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Hook)
+    thread = threading.Thread(target=server.handle_request, daemon=True)
+    thread.start()
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "CI_COMMIT_SHA": "abcdef123456",
+        "CI_PIPELINE_URL": "https://pipeline/1",
+        "SLACK_WEBHOOK_URL": f"http://127.0.0.1:{server.server_port}/hook",
+        "NO_PROXY": "127.0.0.1",
+        "no_proxy": "127.0.0.1",
+    }
+    result = subprocess.run(
+        [sys.executable, "-S", str(script)], cwd=tmp_path, env=env, capture_output=True
+    )
+    thread.join(10)
+    server.server_close()
+    assert result.returncode != 0
+    (payload,) = posted
+    assert payload["status"] == "GovCloud integration tests (FAIL)"
+    assert payload["commit"] == "abcdef12"
+    assert "image build failed" in payload["summary"]
+    assert "\n" not in payload["summary"]

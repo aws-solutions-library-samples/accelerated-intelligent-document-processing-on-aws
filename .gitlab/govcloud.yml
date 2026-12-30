@@ -155,7 +155,8 @@ variables:
 # The container image layout govcloud_deploy publishes, built where Docker works.
 # A publish builds every Lambda image with BuildKit, which needs a Docker daemon,
 # and the docker-in-docker service cannot start on the unprivileged `gov:amd64`
-# runner (see `.docker_in_docker_service`). So the images are built here, on the
+# runner (see the comment on `.docker_in_docker_service` in .gitlab-ci.yml). So
+# the images are built here, on the
 # privileged commercial `sandbox:amd64` runner as `images_smoke` builds them, and
 # handed to govcloud_deploy as an artifact. No image input names a Region or a
 # partition (see the cache-key note in idp_sdk/_core/images/engine.py), and a
@@ -239,7 +240,8 @@ govcloud_deploy:
   # A failed deploy can leave a stack state file that teardown needs.
   allow_failure: true
   # No Docker here: the GovCloud runner cannot run the docker-in-docker service
-  # (see `.docker_in_docker_service`). The publish reads the image layout
+  # (see the comment on `.docker_in_docker_service` in .gitlab-ci.yml). The
+  # publish reads the image layout
   # govcloud_build_images built, which IDP_PREBUILT_IMAGES names; it then skips its
   # Docker, buildx and builder checks and its image build, checks the layout
   # against this checkout, and fails rather than building anything if it does not
@@ -314,7 +316,10 @@ govcloud_teardown:
 govcloud_notification:
   stage: notify
   needs: [govcloud_deploy, govcloud_test, govcloud_teardown]
-  # Wait for cleanup before reporting the result.
+  # Use on_success so GitLab waits for cleanup before reporting the result.
+  # GitLab can run when: always as soon as a needed job is skipped (#496174).
+  # A failed image build skips this job with the rest of the chain, so
+  # govcloud_build_failed_notification reports that case.
   variables:
     GIT_STRATEGY: empty
   script:
@@ -389,4 +394,51 @@ govcloud_notification:
 
       if statuses.get("teardown") not in {"success", "skipped"}:
           raise SystemExit("GovCloud cleanup failed or did not report a status")
+      PY
+
+# A failed image build skips govcloud_deploy and everything after it, including
+# govcloud_notification, so without this job the person who pressed
+# govcloud_validation would hear nothing. It runs only when the build fails
+# (`when: on_failure` with `needs` considers only the needed job), posts one FAIL
+# in the same four keys to the same workflow, and then fails itself so the child
+# pipeline is red. Nothing was deployed, so there is nothing to clean up.
+govcloud_build_failed_notification:
+  stage: notify
+  needs:
+    - job: govcloud_build_images
+      artifacts: false
+  when: on_failure
+  variables:
+    GIT_STRATEGY: empty
+  script:
+    - |
+      python3 - <<'PY'
+      import json
+      import os
+      from urllib.request import Request, urlopen
+
+      payload = {
+          "status": "GovCloud integration tests (FAIL)",
+          "commit": os.environ["CI_COMMIT_SHA"][:8],
+          "job_url": os.environ["CI_PIPELINE_URL"],
+          "summary": (
+              "❌ image build failed on the commercial runner, so nothing was "
+              "deployed in GovCloud and there is nothing to clean up."
+          ),
+      }
+      webhook = os.environ.get("SLACK_WEBHOOK_URL")
+      if webhook:
+          try:
+              request = Request(
+                  webhook,
+                  data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json"},
+              )
+              with urlopen(request, timeout=15):
+                  print("GovCloud image build failure posted to Slack")
+          except (OSError, ValueError):
+              print("GovCloud Slack notification failed")
+      else:
+          print("SLACK_WEBHOOK_URL not set; skipping notification")
+      raise SystemExit("govcloud_build_images failed")
       PY
