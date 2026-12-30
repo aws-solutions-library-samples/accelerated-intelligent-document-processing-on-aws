@@ -13,13 +13,15 @@ import {
   Badge,
   CollectionPreferences,
 } from '@cloudscape-design/components';
-import type { IconProps } from '@cloudscape-design/components';
+import type { IconProps, TableProps } from '@cloudscape-design/components';
 import { type PropertyFilterQuery } from '@cloudscape-design/collection-hooks';
 import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { useSearchParams } from 'react-router';
 import { generateClient } from '../../api/client-shim';
 import { getTestRuns, deleteTests, abortTestRuns } from '../../graphql/generated';
+import { getErrorMessage } from '../../utils/errorUtils';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import { abortSuccessMessages } from './abortResultMessages';
 import DeleteTestModal from './DeleteTestModal';
 import AbortTestModal from './AbortTestModal';
@@ -32,6 +34,9 @@ import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText } from './utils/configVersionUtils';
+import { testRunsCsv } from './TestResultsList.export';
+import { columnWidthsKey, dateTimeColumnWidth, headerWidth } from './headerWidths';
+import { TEST_STUDIO_PATH } from '../../routes/constants';
 import { useFormatters } from '../../i18n/format';
 import { TEST_RUNS_CEILING } from './testRunsCeiling';
 import SelectedRunsStrip from './SelectedRunsStrip';
@@ -231,6 +236,7 @@ const messages = defineMessages<
     loadPeriod: { readonly period: string };
     loadRange: { readonly start: string; readonly end: string };
     draftVersion: { readonly version: number };
+    setVersion: { readonly version: number };
     notAvailable: NoMessageValues;
     loadFailed: NoMessageValues;
     loadingRuns: NoMessageValues;
@@ -258,6 +264,12 @@ const messages = defineMessages<
     defaultMessage: 'Load: {start} → {end}',
     description:
       'Menu button of the Test Studio list of test runs after a custom date range was chosen. {start} and {end} are the first and last dates, as YYYY-MM-DD.',
+  },
+  setVersion: {
+    id: 'testStudio.resultsList.setVersion',
+    defaultMessage: 'v{version}',
+    description:
+      'Badge beside the test set name of a run on the Test Studio list of test runs: the published version of the set the run scored, such as v3. {version} is the version number. Very short.',
   },
   draftVersion: {
     id: 'testStudio.resultsList.draftVersion',
@@ -641,7 +653,7 @@ const TestResultsList = ({
     <SpaceBetween direction="horizontal" size="xxs" alignItems="center">
       <TextCell text={item.testSetName} />
       {item.testSetVersion != null ? (
-        <Badge color="grey">v{item.testSetVersion}</Badge>
+        <Badge color="grey">{intl.formatMessage(messages.setVersion, { version: item.testSetVersion })}</Badge>
       ) : item.testSetDraftVersion != null ? (
         <Badge color="blue">{intl.formatMessage(messages.draftVersion, { version: item.testSetDraftVersion })}</Badge>
       ) : null}
@@ -711,7 +723,7 @@ const TestResultsList = ({
       const typedErr = err as { errors?: Array<{ message: string }> };
       const fetchErrorMsg =
         typedErr.errors?.length && typedErr.errors.length > 0
-          ? typedErr.errors.map((e: { message: string }) => e.message).join('; ')
+          ? typedErr.errors.map((e: { message: string }) => getErrorMessage(e, intl)).join('; ')
           : intl.formatMessage(messages.loadFailed);
       setError(fetchErrorMsg);
     } finally {
@@ -725,7 +737,6 @@ const TestResultsList = ({
 
   const downloadToExcel = () => {
     // Convert test runs data to CSV format
-    const headers = ['Test Run ID', 'Test Set', 'Context', 'Config Profile', 'Status', 'Files Count', 'Created At', 'Completed At'];
     const csvData = shownRuns.map((run) => [
       run.testRunId,
       run.testSetName || '',
@@ -737,7 +748,7 @@ const TestResultsList = ({
       run.completedAt || '',
     ]);
 
-    const csvContent = [headers, ...csvData].map((row) => row.map((field) => `"${field}"`).join(',')).join('\n');
+    const csvContent = testRunsCsv(csvData);
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
@@ -758,7 +769,9 @@ const TestResultsList = ({
     if (selectedItems.length > 1) {
       const testRunIds = selectedItems.map((item) => item.testRunId);
       const testIdsParam = testRunIds.join(',');
-      window.location.hash = `#/test-studio?tab=comparison&testIds=${testIdsParam}&timePeriod=${timePeriodHours}`;
+      // The ids stay joined by a bare comma, as develop wrote them; URLSearchParams would write %2C.
+      const query = ['tab=comparison', `testIds=${testIdsParam}`, `timePeriod=${timePeriodHours}`].join('&');
+      window.location.hash = `#${TEST_STUDIO_PATH}?${query}`;
     }
   };
 
@@ -817,7 +830,7 @@ const TestResultsList = ({
         // Clear success message after 5 seconds
         setTimeout(() => setSuccessMessage(null), 5000);
       } else {
-        setErrorMessage(intl.formatMessage(messages.abortFailed, { message: String(abortResult.message ?? '') }));
+        setErrorMessage(intl.formatMessage(messages.abortFailed, { message: extractGraphQLErrorMessage(abortResult.message ?? '', intl) }));
         setTimeout(() => setErrorMessage(null), 5000);
       }
 
@@ -833,6 +846,74 @@ const TestResultsList = ({
 
   if (loading) return <div>{intl.formatMessage(messages.loadingRuns)}</div>;
   if (error) return <div>{intl.formatMessage(messages.loadError, { error })}</div>;
+
+  // Each column fits its header in the language shown, and the two date columns their dates too.
+  const columnDefinitions: TableProps.ColumnDefinition<TestRunItem>[] = [
+    {
+      id: 'testRunId',
+      header: intl.formatMessage(column('testRunId')),
+      cell: getTestRunIdCell,
+      sortingField: 'testRunId',
+      width: headerWidth(intl.formatMessage(column('testRunId')), 300),
+    },
+    {
+      id: 'testSetName',
+      header: intl.formatMessage(column('testSetName')),
+      cell: getTestSetNameCell,
+      sortingField: 'testSetName',
+      width: headerWidth(intl.formatMessage(column('testSetName')), 150),
+    },
+    {
+      id: 'filesCount',
+      header: intl.formatMessage(column('filesCount')),
+      cell: (item) => item.filesCount,
+      sortingField: 'filesCount',
+      width: headerWidth(intl.formatMessage(column('filesCount')), 100),
+    },
+    {
+      id: 'configVersion',
+      header: intl.formatMessage(column('configVersion')),
+      cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision, linkConfiguration),
+      sortingField: 'configVersion',
+      width: headerWidth(intl.formatMessage(column('configVersion')), 150),
+    },
+    {
+      id: 'status',
+      header: intl.formatMessage(column('status')),
+      cell: getStatusCell,
+      sortingField: 'status',
+      // By the status label in the UI's language, not by the stored code. That label is what the
+      // column shows once a run has finished; a running run sorts by its status label too, not by
+      // the live progress text it shows meanwhile, which changes on every poll.
+      sortingComparator: compareByShownText(
+        (item: TestRunItem) => statusLabel(item.status),
+        intl.locale,
+        (item) => item.status ?? '',
+      ),
+      width: headerWidth(intl.formatMessage(column('status')), 200),
+    },
+    {
+      id: 'context',
+      header: intl.formatMessage(column('context')),
+      cell: getContextCell,
+      sortingField: 'context',
+      width: headerWidth(intl.formatMessage(column('context')), 200),
+    },
+    {
+      id: 'createdAt',
+      header: intl.formatMessage(column('createdAt')),
+      width: dateTimeColumnWidth(intl.formatMessage(column('createdAt')), formatDateTime, 120),
+      cell: (item) => formatDateTime(new Date(item.createdAt)),
+      sortingField: 'createdAt',
+    },
+    {
+      id: 'completedAt',
+      header: intl.formatMessage(column('completedAt')),
+      width: dateTimeColumnWidth(intl.formatMessage(column('completedAt')), formatDateTime, 120),
+      cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : intl.formatMessage(messages.notAvailable)),
+      sortingField: 'completedAt',
+    },
+  ];
 
   const timePeriodItems = TIME_PERIOD_OPTIONS.map(({ id, message }) => ({ id, text: intl.formatMessage(message) }));
   const selectedTimePeriod = TIME_PERIOD_OPTIONS.find((opt) => opt.hours === timePeriodHours);
@@ -930,6 +1011,8 @@ const TestResultsList = ({
         }
       />
       <Table
+        // Mounts again when a column's width changes, so a language switch takes the new language's widths.
+        key={columnWidthsKey(columnDefinitions)}
         resizableColumns
         items={items}
         selectedItems={selectedItems}
@@ -939,70 +1022,7 @@ const TestResultsList = ({
         sortingDescending={collectionProps.sortingDescending}
         onSortingChange={collectionProps.onSortingChange}
         wrapLines={false}
-        columnDefinitions={[
-          {
-            id: 'testRunId',
-            header: intl.formatMessage(column('testRunId')),
-            cell: getTestRunIdCell,
-            sortingField: 'testRunId',
-            width: 300,
-          },
-          {
-            id: 'testSetName',
-            header: intl.formatMessage(column('testSetName')),
-            cell: getTestSetNameCell,
-            sortingField: 'testSetName',
-            width: 150,
-          },
-          {
-            id: 'filesCount',
-            header: intl.formatMessage(column('filesCount')),
-            cell: (item) => item.filesCount,
-            sortingField: 'filesCount',
-            width: 100,
-          },
-          {
-            id: 'configVersion',
-            header: intl.formatMessage(column('configVersion')),
-            cell: (item) => formatConfigVersionLink(item.configVersion, versions, undefined, item.configRevision, linkConfiguration),
-            sortingField: 'configVersion',
-            width: 150,
-          },
-          {
-            id: 'status',
-            header: intl.formatMessage(column('status')),
-            cell: getStatusCell,
-            sortingField: 'status',
-            // By the status label in the UI's language, not by the stored code. That label is what the
-            // column shows once a run has finished; a running run sorts by its status label too, not by
-            // the live progress text it shows meanwhile, which changes on every poll.
-            sortingComparator: compareByShownText(
-              (item: TestRunItem) => statusLabel(item.status),
-              intl.locale,
-              (item) => item.status ?? '',
-            ),
-            width: 200,
-          },
-          {
-            id: 'context',
-            header: intl.formatMessage(column('context')),
-            cell: getContextCell,
-            sortingField: 'context',
-            width: 200,
-          },
-          {
-            id: 'createdAt',
-            header: intl.formatMessage(column('createdAt')),
-            cell: (item) => formatDateTime(new Date(item.createdAt)),
-            sortingField: 'createdAt',
-          },
-          {
-            id: 'completedAt',
-            header: intl.formatMessage(column('completedAt')),
-            cell: (item) => (item.completedAt ? formatDateTime(new Date(item.completedAt)) : intl.formatMessage(messages.notAvailable)),
-            sortingField: 'completedAt',
-          },
-        ]}
+        columnDefinitions={columnDefinitions}
         selectionType="multi"
         filter={
           <SpaceBetween size="s">
@@ -1065,7 +1085,7 @@ const TestResultsList = ({
         onDismiss={() => setIsDeleteModalVisible(false)}
         onConfirm={confirmDelete}
         selectedItems={selectedItems}
-        itemType="test run"
+        itemType="testRun"
         loading={deleteLoading}
       />
 

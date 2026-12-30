@@ -834,8 +834,8 @@ class HttpApiMapper(SpecMapper):
     included, only with ``CreateApi``, and then re-imports the body
     (``ReimportApi``), which leaves the API with the body's tags alone. So an
     API the first apply created lacks every default tag, and the next plan from
-    the same configuration adds them: the extension Terraform runner's
-    ``idp:extension-runner`` tag, which its role's writes require, among them.
+    the same configuration adds them, the ``idp:extension-runner`` tag of an
+    extension managed in the retired runner's state among them.
     The body therefore carries the provider's default tags too
     (``data "aws_default_tags"``), so the re-import keeps them."""
 

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT-0
 
 import { describe, expect, it } from 'vitest';
-import { isReplaceOnActive } from '../replaceGuard';
+import { createIntl } from 'react-intl';
+import { isReplaceOnActive, replaceGuardMessages } from '../replaceGuard';
 
 const versions = [
   { versionName: 'production', isActive: true },
@@ -28,5 +29,19 @@ describe('isReplaceOnActive', () => {
 
   it('allows when no profile is selected', () => {
     expect(isReplaceOnActive('replace', null, versions)).toBe(false);
+  });
+});
+
+describe('replaceGuardMessages', () => {
+  it('words the refusal in English with its apostrophe, and from a catalog', () => {
+    expect(createIntl({ locale: 'en', defaultLocale: 'en' }).formatMessage(replaceGuardMessages.replaceOnActive)).toMatch(
+      /^Replace can't be used on the active configuration profile,/,
+    );
+    const catalog = createIntl({
+      locale: 'fr-CA',
+      defaultLocale: 'en',
+      messages: { [replaceGuardMessages.replaceOnActive.id]: 'Texte du catalogue' },
+    });
+    expect(catalog.formatMessage(replaceGuardMessages.replaceOnActive)).toBe('Texte du catalogue');
   });
 });

@@ -818,7 +818,7 @@ export type ExtensionTerraformFile = {
   name: Scalars['String']['output'];
 };
 
-/** One run of the extension Terraform runner (an ECS task). */
+/** One run of the extension Terraform runner, which was removed in 0.7.1. */
 export type ExtensionTerraformRun = {
   action: Scalars['String']['output'];
   featureId: Scalars['String']['output'];
@@ -1302,13 +1302,11 @@ export type Mutation = {
   startCalibrationRun?: Maybe<Scalars['AWSJSON']['output']>;
   startCase?: Maybe<Scalars['AWSJSON']['output']>;
   /**
-   * Admin-only, Terraform host with the extension Terraform runner on: start an
-   * ECS task that installs, updates or uninstalls an extension's published
-   * Terraform module in this account (`action` is `install`, `update` or
-   * `uninstall`). The module comes from this host's catalog and is checked against
-   * its sha256; the caller names only the extension and the action. Refused with
-   * 409 Conflict while another run for the extension is in progress. Returns null
-   * when EnableFeaturePlatform=false (no resolver attached).
+   * Admin-only. Retired: the extension Terraform runner was removed in 0.7.1,
+   * and every call is refused with that reason; install, update or uninstall an
+   * extension with the commands getExtensionTerraformConfiguration returns. Kept
+   * for one release. Returns null when EnableFeaturePlatform=false (no resolver
+   * attached).
    */
   startExtensionTerraformRun?: Maybe<ExtensionTerraformRun>;
   startMultiDocDiscovery?: Maybe<MultiDocDiscoveryJob>;
@@ -2480,9 +2478,8 @@ export type Query = {
    */
   getExtensionTerraformConfiguration?: Maybe<ExtensionTerraformConfiguration>;
   /**
-   * Admin-only, Terraform host: one run of the extension Terraform runner (the
-   * latest for the extension when `runId` is omitted), with the next page of its
-   * log from `logToken`. Returns null when there is no such run.
+   * Admin-only. Retired: the extension Terraform runner was removed in 0.7.1,
+   * and every call is refused with that reason. Kept for one release.
    */
   getExtensionTerraformRun?: Maybe<ExtensionTerraformRun>;
   /**

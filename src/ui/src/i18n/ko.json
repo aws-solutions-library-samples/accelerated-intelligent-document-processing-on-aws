@@ -15063,21 +15063,9 @@
     "message": "경고",
     "sourceHash": "e981ddae45d8f4ca"
   },
-  "featurePage.terraform.actionLabel": {
-    "message": "작업",
-    "sourceHash": "64cff1319d2fd2cb"
-  },
-  "featurePage.terraform.actionName": {
-    "message": "{action, select, install {설치} update {업데이트} other {제거}}",
-    "sourceHash": "7ebb339410649d58"
-  },
   "featurePage.terraform.backendHeader": {
     "message": "Terraform 상태",
     "sourceHash": "86f1c102b88577b8"
-  },
-  "featurePage.terraform.cancel": {
-    "message": "취소",
-    "sourceHash": "19766ed6ccb2f4a3"
   },
   "featurePage.terraform.cliDescription": {
     "message": "터미널에서 idp-feature-cli로 같은 작업을 수행합니다. 이 명령이 파일을 작성하고 Terraform을 실행합니다.",
@@ -15100,44 +15088,8 @@
     "sourceHash": "b269dc4e81a528a4"
   },
   "featurePage.terraform.configIntro": {
-    "message": "{action, select, install {이 호스트는 Terraform으로 배포되었으므로 {name}은(는) Terraform 모듈로 설치됩니다.} update {이 호스트는 Terraform으로 배포되었으므로 {name}은(는) Terraform 모듈로 업데이트됩니다.} other {이 호스트는 Terraform으로 배포되었으므로 {name}은(는) Terraform 모듈을 삭제하여 제거됩니다.}} 이 탭의 어떤 작업도 AWS 계정을 변경하지 않습니다. 아래 구성을 자체 Terraform 파이프라인에서 적용하세요.",
-    "sourceHash": "42cc5b2740dc482c"
-  },
-  "featurePage.terraform.configTab": {
-    "message": "Terraform 구성",
-    "sourceHash": "2abd6860367afc52"
-  },
-  "featurePage.terraform.confirmApply": {
-    "message": "실행을 시작하면 이 AWS 계정의 리소스에 변경 사항이 적용됩니다.",
-    "sourceHash": "e93ba2cbe173f4ca"
-  },
-  "featurePage.terraform.confirmButton": {
-    "message": "{action, select, install {설치 시작} update {업데이트 시작} other {제거}}",
-    "sourceHash": "13fe36a49ac5c412"
-  },
-  "featurePage.terraform.confirmDestroy": {
-    "message": "실행을 시작하면 이 AWS 계정에서 이 확장 기능의 리소스가 삭제되며, 리소스에 저장된 내용이 손실될 수 있습니다. 이 작업은 실행 취소할 수 없습니다.",
-    "sourceHash": "926e3c2ff6618ede"
-  },
-  "featurePage.terraform.confirmHeader": {
-    "message": "{action, select, install {이 계정에 {name}을(를) 설치하시겠습니까?} update {이 계정에서 {name}을(를) 업데이트하시겠습니까?} other {이 계정에서 {name}을(를) 제거하시겠습니까?}}",
-    "sourceHash": "bd624e986bc5e286"
-  },
-  "featurePage.terraform.confirmTypeLabel": {
-    "message": "확인하려면 확장 기능 ID {featureId}을(를) 입력하세요.",
-    "sourceHash": "3e8fe8a010c78621"
-  },
-  "featurePage.terraform.confirmTypeMismatch": {
-    "message": "입력한 텍스트가 확장 기능 ID와 일치하지 않습니다.",
-    "sourceHash": "4ff0c9e829ec7ac4"
-  },
-  "featurePage.terraform.conflictBody": {
-    "message": "이 확장 기능의 다른 실행이 아직 끝나지 않아 새 실행이 시작되지 않았습니다. 진행 상황은 아래에 표시됩니다.",
-    "sourceHash": "25f04094712b5e04"
-  },
-  "featurePage.terraform.conflictHeader": {
-    "message": "이미 실행이 진행 중입니다",
-    "sourceHash": "cd96c5b33e42063d"
+    "message": "{action, select, install {이 호스트는 Terraform으로 배포되었으므로 {name}은(는) Terraform 모듈로 설치됩니다.} update {이 호스트는 Terraform으로 배포되었으므로 {name}은(는) Terraform 모듈로 업데이트됩니다.} other {이 호스트는 Terraform으로 배포되었으므로 {name}은(는) Terraform 모듈을 삭제하여 제거됩니다.}} 이 대화 상자의 어떤 작업도 AWS 계정을 변경하지 않습니다. 아래 구성을 자체 Terraform 파이프라인에서 적용하세요.",
+    "sourceHash": "d43ea13d4e9ffc51"
   },
   "featurePage.terraform.copied": {
     "message": "복사됨",
@@ -15183,18 +15135,6 @@
     "message": "{file} 다운로드",
     "sourceHash": "e34a9798b5c342ef"
   },
-  "featurePage.terraform.extensionLabel": {
-    "message": "확장 기능",
-    "sourceHash": "395aeb955e2ed7fc"
-  },
-  "featurePage.terraform.failedBody": {
-    "message": "위 로그에 이유가 나와 있습니다. 자체 파이프라인에서 구성을 적용할 수도 있습니다.",
-    "sourceHash": "e120f19a082830c8"
-  },
-  "featurePage.terraform.failedHeader": {
-    "message": "실행 실패",
-    "sourceHash": "8bf8a07ead651105"
-  },
   "featurePage.terraform.filesDescription": {
     "message": "이 파일들을 별도의 디렉터리에 저장하세요. 이 파일들이 함께 이 작업의 Terraform 루트 구성이 됩니다.",
     "sourceHash": "b9dd5719400dbc65"
@@ -15202,10 +15142,6 @@
   "featurePage.terraform.filesHeader": {
     "message": "파일",
     "sourceHash": "abc7e9892806b047"
-  },
-  "featurePage.terraform.finishedAt": {
-    "message": "완료 시간",
-    "sourceHash": "7804f7a79a9eee32"
   },
   "featurePage.terraform.installButton": {
     "message": "Terraform으로 설치",
@@ -15227,18 +15163,6 @@
     "message": "Terraform 구성 로드 중",
     "sourceHash": "7188eefafa40a0c3"
   },
-  "featurePage.terraform.logAriaLabel": {
-    "message": "실행 로그",
-    "sourceHash": "22ae6e9aa73ddd8e"
-  },
-  "featurePage.terraform.logEmpty": {
-    "message": "아직 로그 출력이 없습니다.",
-    "sourceHash": "f164850854d0d838"
-  },
-  "featurePage.terraform.logHeader": {
-    "message": "로그",
-    "sourceHash": "21e49eb2b299c9f7"
-  },
   "featurePage.terraform.moduleSha256": {
     "message": "모듈 SHA-256",
     "sourceHash": "d5f8cb09b725f6ac"
@@ -15251,69 +15175,9 @@
     "message": "서버가 이 작업에 대한 파일을 반환하지 않았습니다. 아래의 명령과 동등한 명령줄을 사용하세요.",
     "sourceHash": "f5738b8bc07a2ccf"
   },
-  "featurePage.terraform.readError": {
-    "message": "실행 진행 상황을 읽을 수 없습니다: {error}. 다시 시도하는 중입니다.",
-    "sourceHash": "905232ac95018177"
-  },
-  "featurePage.terraform.readErrorHeader": {
-    "message": "진행 상황 업데이트 안 됨",
-    "sourceHash": "1f1d955dd35f6d52"
-  },
   "featurePage.terraform.retry": {
     "message": "다시 시도",
     "sourceHash": "942087cc2d41e013"
-  },
-  "featurePage.terraform.runId": {
-    "message": "실행 ID",
-    "sourceHash": "26d3e7aaace43436"
-  },
-  "featurePage.terraform.runIntro": {
-    "message": "{action, select, install {여기에서 {name}을(를) 설치하세요. 이 호스트가 다른 탭의 구성으로 Terraform을 실행합니다.} update {여기에서 {name}을(를) 업데이트하세요. 이 호스트가 다른 탭의 구성으로 Terraform을 실행합니다.} other {여기에서 {name}을(를) 제거하세요. 이 호스트가 다른 탭의 구성으로 Terraform을 실행합니다.}}",
-    "sourceHash": "769cd6682541d185"
-  },
-  "featurePage.terraform.runTab": {
-    "message": "이 계정에서 실행",
-    "sourceHash": "4eada516225a1301"
-  },
-  "featurePage.terraform.runnerOff": {
-    "message": "이 호스트에서 확장 기능 Terraform 실행기가 꺼져 있으므로 자체 파이프라인에서만 구성을 적용할 수 있습니다.",
-    "sourceHash": "b26167103aa6214f"
-  },
-  "featurePage.terraform.runningNote": {
-    "message": "이 창을 닫아도 실행은 중지되지 않습니다. 실행을 계속 확인하려면 창을 다시 여세요.",
-    "sourceHash": "161f49c61f9f6a68"
-  },
-  "featurePage.terraform.startAnother": {
-    "message": "다른 실행 시작",
-    "sourceHash": "a3dbfd9d6e85f1b7"
-  },
-  "featurePage.terraform.startButton": {
-    "message": "{action, select, install {이 계정에 설치} update {이 계정에서 업데이트} other {이 계정에서 제거}}",
-    "sourceHash": "71db7a97375a4cde"
-  },
-  "featurePage.terraform.startError": {
-    "message": "실행을 시작할 수 없음",
-    "sourceHash": "dd9cac14d44bc1ad"
-  },
-  "featurePage.terraform.startedAt": {
-    "message": "시작 시간",
-    "sourceHash": "ecbc89cd37a03734"
-  },
-  "featurePage.terraform.startedBy": {
-    "message": "시작한 사용자",
-    "sourceHash": "0eb0a4c8e7d79d1d"
-  },
-  "featurePage.terraform.status": {
-    "message": "{status, select, PENDING {대기 중} RUNNING {실행 중} SUCCEEDED {성공} FAILED {실패} other {{status}}}",
-    "sourceHash": "03c47ddceafd139f"
-  },
-  "featurePage.terraform.statusLabel": {
-    "message": "상태",
-    "sourceHash": "920e413c7d411b61"
-  },
-  "featurePage.terraform.succeeded": {
-    "message": "{action, select, install {{name}이(가) 설치되었습니다.} update {{name}이(가) 업데이트되었습니다.} other {{name}이(가) 제거되었습니다.}} 확장 기능 목록을 새로 고쳤습니다.",
-    "sourceHash": "30d539b0b564e921"
   },
   "featurePage.terraform.title": {
     "message": "{action, select, install {Terraform으로 {name} 설치} update {Terraform으로 {name} 업데이트} other {Terraform으로 {name} 제거}}",
@@ -21487,6 +21351,42 @@
     "message": "정책 규칙 검증 후, 모든 조건을 충족하는 첫 번째 활성 라우팅 규칙이 문서의 검토 여부와 대기열을 결정합니다. 라우팅 규칙은 표시된 순서대로 평가됩니다.",
     "sourceHash": "7dcd0007991196a7"
   },
+  "routing.layout.dragCancel": {
+    "message": "라우팅 규칙 {id}의 이동을 취소했습니다. {total}개 중 {position}번째 위치에 그대로 있습니다.",
+    "sourceHash": "e995d1389a10e91f"
+  },
+  "routing.layout.dragEndMoved": {
+    "message": "라우팅 규칙 {id}을(를) 놓았습니다. 이제 {total}개 중 {position}번째 위치에 있습니다.",
+    "sourceHash": "df3a4170b5185ac0"
+  },
+  "routing.layout.dragEndNothing": {
+    "message": "라우팅 규칙 {id}을(를) 목록 밖에 놓았습니다. {total}개 중 {position}번째 위치에 그대로 있습니다.",
+    "sourceHash": "0fa86150c273352b"
+  },
+  "routing.layout.dragEndUnmoved": {
+    "message": "라우팅 규칙 {id}을(를) 원래 위치인 {total}개 중 {position}번째 위치에 놓았습니다. 아무것도 이동하지 않았습니다.",
+    "sourceHash": "4616fd2e4cfcdabe"
+  },
+  "routing.layout.dragInstructions": {
+    "message": "라우팅 규칙을 선택하려면 스페이스 키 또는 Enter 키를 누르세요. 선택한 상태에서 위쪽 및 아래쪽 화살표 키를 눌러 이동한 후, 스페이스 키 또는 Enter 키를 눌러 놓거나 Esc 키를 눌러 취소하세요. 각 규칙의 메뉴에도 위로 이동과 아래로 이동이 있습니다.",
+    "sourceHash": "9e340c06af4d2710"
+  },
+  "routing.layout.dragOver": {
+    "message": "라우팅 규칙 {id}이(가) {total}개 중 {position}번째 위치 위에 있습니다. 여기에 놓으면 해당 위치로 이동합니다.",
+    "sourceHash": "efa1228a76c43bb3"
+  },
+  "routing.layout.dragOverNothing": {
+    "message": "라우팅 규칙 {id}이(가) 놓을 수 있는 위치 위에 있지 않습니다.",
+    "sourceHash": "51ae1e8b6a464b64"
+  },
+  "routing.layout.dragOverSelf": {
+    "message": "라우팅 규칙 {id}이(가) 원래 위치인 {total}개 중 {position}번째 위치 위에 있습니다. 여기에 놓으면 아무것도 이동하지 않습니다.",
+    "sourceHash": "bc525c9f1ec0549e"
+  },
+  "routing.layout.dragStart": {
+    "message": "라우팅 규칙 {id}을(를) 선택했습니다. 현재 위치는 {total}개 중 {position}번째입니다.",
+    "sourceHash": "23def280f5b7da49"
+  },
   "routing.layout.duplicate": {
     "message": "복제",
     "sourceHash": "02cdaabfca805d6a"
@@ -21618,6 +21518,10 @@
   "routing.layout.restoreBuiltInNone": {
     "message": "테이블에 모든 기본 제공 라우팅 규칙이 있습니다.",
     "sourceHash": "3be92bc32842128c"
+  },
+  "routing.layout.roleDescription": {
+    "message": "순서를 변경할 수 있는 라우팅 규칙",
+    "sourceHash": "df537d8f7b93c25d"
   },
   "routing.layout.ruleLimit": {
     "message": "테이블에는 라우팅 규칙을 최대 {max, number}개까지 둘 수 있습니다.",

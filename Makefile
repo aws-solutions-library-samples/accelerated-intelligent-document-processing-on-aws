@@ -1567,19 +1567,19 @@ endif
 # deny bites; then re-plans under the same deny (must be empty), checks no label
 # stack exists, processes samples/lending_package.pdf, installs, re-plans,
 # updates and uninstalls the sample extension with idp-feature-cli deploy
-# --terraform under the same deny, installs and uninstalls it with the extension
-# Terraform runner through the web UI's API, and fails if CloudTrail recorded any
-# CloudFormation or Cloud Control call by those sessions, the runner's roles or
-# the deployment's roles. A role-chained session lasts one hour, so the apply must
-# finish inside it. Needs cloudtrail:LookupEvents, a deploy role that may create
-# ECS clusters and task definitions, and a default VPC. Budget about two hours.
+# --terraform under the same deny, checks the retired runner's two API operations
+# refuse, installs and uninstalls it again with --terraform-state runner in the
+# state bucket the host keeps, and fails if CloudTrail recorded any
+# CloudFormation or Cloud Control call by those sessions or the deployment's
+# roles. A role-chained session lasts one hour, so the apply must finish inside
+# it. Needs cloudtrail:LookupEvents. Budget about two hours.
 # STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
 # Tears down on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1
 # continues a stopped or failed run from WORK_DIR. See docs/testing.md and
 # docs/terraform.md ("What still uses CloudFormation").
 # A MODULE_URL naming the headless module (idp-terraform-headless-<version>.zip,
 # which every release publishes) tests that module the same way, without the
-# extension and runner phases: the headless module has no web UI, Cognito or
+# extension phases: the headless module has no web UI, Cognito or
 # feature platform. That run is the headless module's apply test.
 #   make stacktest-terraform-no-cloudformation \
 #       MODULE_URL=https://.../idp-terraform-<version>.zip [STACK_NAME=nocfn1]
@@ -1597,7 +1597,7 @@ _TFNOCFN_ARGS = --module-url $(MODULE_URL) \
 	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
 	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
 
-stacktest-terraform-no-cloudformation: ## Deploy the Terraform module (standard or headless) with every cloudformation: action denied, process a document, install and uninstall an extension with the CLI and the runner (standard only), check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
+stacktest-terraform-no-cloudformation: ## Deploy the Terraform module (standard or headless) with every cloudformation: action denied, process a document, install and uninstall an extension with the CLI, locally and in the runner's kept state (standard only), check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
 ifndef MODULE_URL
 	$(error MODULE_URL is not set. Usage: make stacktest-terraform-no-cloudformation MODULE_URL=<zip url> [STACK_NAME=<stack>] [DEPLOY_ROLE_ARN=<role arn>])
 endif
@@ -1817,6 +1817,18 @@ ui-i18n-extract: ## Re-extract the UI's English message catalog into src/ui/src/
 ui-i18n-config-schema: ## Re-write the configuration editor's schema text as UI messages (src/ui/src/components/configuration-layout/config-schema-messages.generated.ts), then run make ui-i18n-extract (issue #3061)
 	@echo "Writing the configuration schema's text as UI messages..."
 	$(UI_DEPS_LOCK) '$(NPM_CI) && node scripts/i18n/config-schema-messages.mjs'
+
+# The bundled extensions' own text is declared with defineMessages in the files of
+# feature-platform/<extension>/feature-ui/src that render it. Their pages are bundles of their own
+# and cannot read the UI's catalogs, so this
+# writes the messages into src/ui/src/i18n/extension-messages.generated.ts, which the extraction
+# reads (they are then translated and checked like the UI's own), and each extension's messages
+# with their translations into its feature-ui/src/i18n.generated.ts, which its bundle carries.
+# Run it after changing an extension's messages and after translating them; the UI test suite
+# fails when either file is out of date (issue #2267).
+ui-i18n-extensions: ## Write the bundled extensions' messages for the extraction and, with their translations, into each extension's feature-ui/src/i18n.generated.ts, then re-extract en.json (issue #2267)
+	@echo "Writing the bundled extensions' messages..."
+	$(UI_DEPS_LOCK) '$(NPM_CI) && node scripts/i18n/extension-messages.mjs && npm run i18n:extract'
 
 # ADVISORY BY DESIGN (decision D17 of #1770): this target never fails, so it is
 # not a prerequisite of `lint` or `fastlint`, is not in the `lint-cicd` recipe, and

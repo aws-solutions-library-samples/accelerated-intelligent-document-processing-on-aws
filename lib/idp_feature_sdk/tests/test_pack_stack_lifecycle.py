@@ -1369,3 +1369,28 @@ def test_no_service_role_is_sent_when_none_is_given(aws_env) -> None:
         cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
     )
     assert "RoleARN" not in cfn.created[0]
+
+
+@pytest.mark.parametrize(
+    "third_party_sources, passed", [(None, False), (True, False), (False, True)]
+)
+def test_the_accelerator_publish_turns_the_third_party_sources_off_only_when_asked(
+    tmp_path, monkeypatch, third_party_sources, passed
+) -> None:
+    """`deploy-pack --no-third-party-sources` reaches the accelerator publish it runs; the
+    default leaves the bundle on, as `idp-cli publish` does."""
+    (tmp_path / "publish.py").write_text("# host\n", encoding="utf-8")
+    recorded: list = []
+    monkeypatch.setattr(
+        "idp_feature_sdk.pack.subprocess.run",
+        lambda cmd, cwd=None, check=None: recorded.append(cmd),
+    )
+    publish_host_accelerator(
+        source_dir=tmp_path,
+        artifacts_bucket="idp-artifacts-us-east-1",
+        artifacts_prefix="host",
+        region="us-east-1",
+        console=_console(),
+        third_party_sources=third_party_sources,
+    )
+    assert ("--no-third-party-sources" in recorded[0]) is passed

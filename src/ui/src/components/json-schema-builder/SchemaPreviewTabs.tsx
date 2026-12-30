@@ -1,9 +1,172 @@
 import React, { useState, useMemo } from 'react';
 import { Box, Tabs, SpaceBetween, Alert, Container, Header } from '@cloudscape-design/components';
 import Editor from '@monaco-editor/react';
+import { FormattedMessage, defineMessages, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import { X_AWS_IDP_DOCUMENT_TYPE } from '../../constants/schemaConstants';
 import SchemaDiagram from './SchemaDiagram';
 import { resolveAttributeType } from './utils/schemaHelpers';
+
+const messages = defineMessages<{
+  totalAttributes: { readonly count: number; readonly strong: MessageTag };
+  requiredAttributes: { readonly count: number; readonly strong: MessageTag };
+  optionalAttributes: { readonly count: number; readonly strong: MessageTag };
+  typeString: { readonly count: number; readonly strong: MessageTag };
+  typeNumber: { readonly count: number; readonly strong: MessageTag };
+  typeBoolean: { readonly count: number; readonly strong: MessageTag };
+  typeObject: { readonly count: number; readonly strong: MessageTag };
+  typeArray: { readonly count: number; readonly strong: MessageTag };
+  withConstraints: { readonly count: number; readonly strong: MessageTag };
+  withComposition: { readonly count: number; readonly strong: MessageTag };
+  withConditionals: { readonly count: number; readonly strong: MessageTag };
+  overviewHeader: NoMessageValues;
+  typeHeader: NoMessageValues;
+  advancedHeader: NoMessageValues;
+  jsonSchemaTab: NoMessageValues;
+  editorLoading: NoMessageValues;
+  draftNote: NoMessageValues;
+  diagramTab: NoMessageValues;
+  statsTab: NoMessageValues;
+  schemaTabLabel: { readonly number: number };
+  schemaForType: { readonly name: string };
+  includesDefs: { readonly count: number };
+  statsNote: { readonly name: string };
+}>({
+  totalAttributes: {
+    id: 'schemaBuilder.preview.totalAttributes',
+    defaultMessage: 'Total Attributes: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Attribute Overview: how many attributes the selected class has. {count} is that number, shown in bold.',
+  },
+  requiredAttributes: {
+    id: 'schemaBuilder.preview.requiredAttributes',
+    defaultMessage: 'Required Attributes: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Attribute Overview: how many of the attributes of the selected class are required. {count} is that number, shown in bold.',
+  },
+  optionalAttributes: {
+    id: 'schemaBuilder.preview.optionalAttributes',
+    defaultMessage: 'Optional Attributes: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Attribute Overview: how many of the attributes of the selected class are optional. {count} is that number, shown in bold.',
+  },
+  typeString: {
+    id: 'schemaBuilder.preview.typeString',
+    defaultMessage: 'String: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are of type string. {count} is that number, shown in bold.',
+  },
+  typeNumber: {
+    id: 'schemaBuilder.preview.typeNumber',
+    defaultMessage: 'Number/Integer: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are numbers (number or integer). {count} is that number, shown in bold.',
+  },
+  typeBoolean: {
+    id: 'schemaBuilder.preview.typeBoolean',
+    defaultMessage: 'Boolean: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are of type boolean. {count} is that number, shown in bold.',
+  },
+  typeObject: {
+    id: 'schemaBuilder.preview.typeObject',
+    defaultMessage: 'Object: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are objects. {count} is that number, shown in bold.',
+  },
+  typeArray: {
+    id: 'schemaBuilder.preview.typeArray',
+    defaultMessage: 'Array: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Type Distribution: how many attributes of the selected class are lists (arrays). {count} is that number, shown in bold.',
+  },
+  withConstraints: {
+    id: 'schemaBuilder.preview.withConstraints',
+    defaultMessage: 'Attributes with Constraints: <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Advanced Features: how many attributes of the selected class have constraints such as a pattern, a length or a range. {count} is that number, shown in bold.',
+  },
+  withComposition: {
+    id: 'schemaBuilder.preview.withComposition',
+    defaultMessage: 'Attributes with Composition (oneOf/anyOf/allOf): <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Advanced Features: how many attributes of the selected class use a composition keyword. oneOf, anyOf and allOf are JSON Schema keywords and stay as they are. {count} is the number, shown in bold.',
+  },
+  withConditionals: {
+    id: 'schemaBuilder.preview.withConditionals',
+    defaultMessage: 'Attributes with Conditionals (if/then/else): <strong>{count, number}</strong>',
+    description:
+      'Line of the Statistics tab of the schema builder preview, under Advanced Features: how many attributes of the selected class have a condition. if, then and else are JSON Schema keywords and stay as they are. {count} is the number, shown in bold.',
+  },
+  overviewHeader: {
+    id: 'schemaBuilder.preview.overviewHeader',
+    defaultMessage: 'Attribute Overview',
+    description: 'Heading of the first box of the Statistics tab of the schema builder preview.',
+  },
+  typeHeader: {
+    id: 'schemaBuilder.preview.typeHeader',
+    defaultMessage: 'Type Distribution',
+    description:
+      'Heading of the second box of the Statistics tab of the schema builder preview: how many attributes there are of each type.',
+  },
+  advancedHeader: {
+    id: 'schemaBuilder.preview.advancedHeader',
+    defaultMessage: 'Advanced Features',
+    description:
+      'Heading of the third box of the Statistics tab of the schema builder preview: how many attributes use constraints, composition or conditions.',
+  },
+  jsonSchemaTab: {
+    id: 'schemaBuilder.preview.jsonSchemaTab',
+    defaultMessage: 'JSON Schema',
+    description: 'Label of the tab of the schema builder preview that shows the exported JSON Schema, when there is one schema.',
+  },
+  editorLoading: {
+    id: 'schemaBuilder.preview.editorLoading',
+    defaultMessage: 'Loading...',
+    description: 'Schema builder preview, JSON Schema tab: shown in place of the JSON editor while the editor loads.',
+  },
+  draftNote: {
+    id: 'schemaBuilder.preview.draftNote',
+    defaultMessage: 'JSON Schema draft 2020-12 representation',
+    description: 'Notice above the exported JSON Schema in the schema builder preview, when there is one schema.',
+  },
+  diagramTab: {
+    id: 'schemaBuilder.preview.diagramTab',
+    defaultMessage: 'Diagram',
+    description: 'Label of the tab of the schema builder preview that shows the entity-relationship diagram of the classes.',
+  },
+  statsTab: {
+    id: 'schemaBuilder.preview.statsTab',
+    defaultMessage: 'Statistics',
+    description: 'Label of the tab of the schema builder preview that shows statistics of the selected class.',
+  },
+  schemaTabLabel: {
+    id: 'schemaBuilder.preview.schemaTabLabel',
+    defaultMessage: 'Schema {number, number}',
+    description:
+      'Label of a tab of the schema builder preview that shows the exported JSON Schema of one document type, used when the schema has no document type name or id. {number} is the position of the schema, counted from 1.',
+  },
+  schemaForType: {
+    id: 'schemaBuilder.preview.schemaForType',
+    defaultMessage: 'JSON Schema for document type: {name}',
+    description:
+      'Notice above the exported JSON Schema of one document type in the schema builder preview, when there are several schemas. {name} is the document type name or schema id, shown as stored.',
+  },
+  includesDefs: {
+    id: 'schemaBuilder.preview.includesDefs',
+    defaultMessage:
+      '{count, plural, one {This schema includes # referenced class in $defs} other {This schema includes # referenced classes in $defs}}',
+    description:
+      'Notice above the exported JSON Schema in the schema builder preview. {count} is how many classes it carries in its $defs, the JSON Schema keyword for definitions, which stays as it is.',
+  },
+  statsNote: {
+    id: 'schemaBuilder.preview.statsNote',
+    defaultMessage: 'Schema complexity and feature usage statistics (selected class: {name})',
+    description:
+      'Notice at the top of the Statistics tab of the schema builder preview. {name} is the name of the selected class, shown as stored.',
+  },
+});
+
+const bold = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
 interface SchemaClass {
   id: string;
@@ -117,59 +280,45 @@ interface SchemaStatsContentProps {
   stats: SchemaStats;
 }
 
-const SchemaStatsContent = ({ stats }: SchemaStatsContentProps): React.JSX.Element => (
-  <Box>
-    <SpaceBetween size="m">
-      <Container header={<Header variant="h3">Attribute Overview</Header>}>
-        <SpaceBetween size="s">
-          <Box>
-            Total Attributes: <strong>{stats.totalAttributes}</strong>
-          </Box>
-          <Box>
-            Required Attributes: <strong>{stats.requiredAttributes}</strong>
-          </Box>
-          <Box>
-            Optional Attributes: <strong>{stats.totalAttributes - stats.requiredAttributes}</strong>
-          </Box>
-        </SpaceBetween>
-      </Container>
+const SchemaStatsContent = ({ stats }: SchemaStatsContentProps): React.JSX.Element => {
+  const intl = useIntl();
+  const line = (message: typeof messages.totalAttributes, count: number) => (
+    <Box>
+      <FormattedMessage {...message} values={{ count, strong: bold }} />
+    </Box>
+  );
+  return (
+    <Box>
+      <SpaceBetween size="m">
+        <Container header={<Header variant="h3">{intl.formatMessage(messages.overviewHeader)}</Header>}>
+          <SpaceBetween size="s">
+            {line(messages.totalAttributes, stats.totalAttributes)}
+            {line(messages.requiredAttributes, stats.requiredAttributes)}
+            {line(messages.optionalAttributes, stats.totalAttributes - stats.requiredAttributes)}
+          </SpaceBetween>
+        </Container>
 
-      <Container header={<Header variant="h3">Type Distribution</Header>}>
-        <SpaceBetween size="s">
-          <Box>
-            String: <strong>{stats.stringAttributes}</strong>
-          </Box>
-          <Box>
-            Number/Integer: <strong>{stats.numberAttributes}</strong>
-          </Box>
-          <Box>
-            Boolean: <strong>{stats.booleanAttributes}</strong>
-          </Box>
-          <Box>
-            Object: <strong>{stats.objectAttributes}</strong>
-          </Box>
-          <Box>
-            Array: <strong>{stats.arrayAttributes}</strong>
-          </Box>
-        </SpaceBetween>
-      </Container>
+        <Container header={<Header variant="h3">{intl.formatMessage(messages.typeHeader)}</Header>}>
+          <SpaceBetween size="s">
+            {line(messages.typeString, stats.stringAttributes)}
+            {line(messages.typeNumber, stats.numberAttributes)}
+            {line(messages.typeBoolean, stats.booleanAttributes)}
+            {line(messages.typeObject, stats.objectAttributes)}
+            {line(messages.typeArray, stats.arrayAttributes)}
+          </SpaceBetween>
+        </Container>
 
-      <Container header={<Header variant="h3">Advanced Features</Header>}>
-        <SpaceBetween size="s">
-          <Box>
-            Attributes with Constraints: <strong>{stats.withConstraints}</strong>
-          </Box>
-          <Box>
-            Attributes with Composition (oneOf/anyOf/allOf): <strong>{stats.withComposition}</strong>
-          </Box>
-          <Box>
-            Attributes with Conditionals (if/then/else): <strong>{stats.withConditional}</strong>
-          </Box>
-        </SpaceBetween>
-      </Container>
-    </SpaceBetween>
-  </Box>
-);
+        <Container header={<Header variant="h3">{intl.formatMessage(messages.advancedHeader)}</Header>}>
+          <SpaceBetween size="s">
+            {line(messages.withConstraints, stats.withConstraints)}
+            {line(messages.withComposition, stats.withComposition)}
+            {line(messages.withConditionals, stats.withConditional)}
+          </SpaceBetween>
+        </Container>
+      </SpaceBetween>
+    </Box>
+  );
+};
 
 const SchemaPreviewTabs = ({
   classes,
@@ -177,6 +326,7 @@ const SchemaPreviewTabs = ({
   exportedSchemas = null,
   onSelectClass = null,
 }: SchemaPreviewTabsProps): React.JSX.Element => {
+  const intl = useIntl();
   const [activeTabId, setActiveTabId] = useState('diagram');
 
   // Memoize selected class with shallow comparison
@@ -197,22 +347,25 @@ const SchemaPreviewTabs = ({
       id: `schema-${index}`,
       label:
         schemas.length > 1
-          ? `${(schema as Record<string, unknown>)[X_AWS_IDP_DOCUMENT_TYPE] || schema.$id || `Schema ${index + 1}`}`
-          : 'JSON Schema',
+          ? `${(schema as Record<string, unknown>)[X_AWS_IDP_DOCUMENT_TYPE] || schema.$id || intl.formatMessage(messages.schemaTabLabel, { number: index + 1 })}`
+          : intl.formatMessage(messages.jsonSchemaTab),
       content: (
         <SpaceBetween size="m">
           <Alert type="info">
             {schemas.length > 1
-              ? `JSON Schema for document type: ${(schema as Record<string, unknown>)[X_AWS_IDP_DOCUMENT_TYPE] || schema.$id}`
-              : 'JSON Schema draft 2020-12 representation'}
+              ? intl.formatMessage(messages.schemaForType, {
+                  name: String((schema as Record<string, unknown>)[X_AWS_IDP_DOCUMENT_TYPE] || schema.$id),
+                })
+              : intl.formatMessage(messages.draftNote)}
             <br />
             {schema.$defs && Object.keys(schema.$defs).length > 0 && (
-              <>This schema includes {Object.keys(schema.$defs).length} referenced class(es) in $defs</>
+              <>{intl.formatMessage(messages.includesDefs, { count: Object.keys(schema.$defs).length })}</>
             )}
           </Alert>
           <Editor
             height="calc(100vh - 400px)"
             defaultLanguage="json"
+            loading={intl.formatMessage(messages.editorLoading)}
             value={JSON.stringify(schema, null, 2)}
             options={{
               readOnly: true,
@@ -226,13 +379,13 @@ const SchemaPreviewTabs = ({
         </SpaceBetween>
       ),
     }));
-  }, [schemas]);
+  }, [schemas, intl]);
 
   // The diagram is always available (it renders from `classes`); the JSON Schema
   // tabs only appear once there are exportable document-type schemas.
   const diagramTab = {
     id: 'diagram',
-    label: 'Diagram',
+    label: intl.formatMessage(messages.diagramTab),
     content: <SchemaDiagram classes={classes} selectedClassId={selectedClassId} onSelectClass={onSelectClass} />,
   };
 
@@ -244,10 +397,10 @@ const SchemaPreviewTabs = ({
       ? [
           {
             id: 'stats',
-            label: 'Statistics',
+            label: intl.formatMessage(messages.statsTab),
             content: (
               <SpaceBetween size="m">
-                <Alert type="info">Schema complexity and feature usage statistics (selected class: {selectedClass.name})</Alert>
+                <Alert type="info">{intl.formatMessage(messages.statsNote, { name: selectedClass.name })}</Alert>
                 <SchemaStatsContent stats={getSchemaStats(selectedClass, classes)} />
               </SpaceBetween>
             ),

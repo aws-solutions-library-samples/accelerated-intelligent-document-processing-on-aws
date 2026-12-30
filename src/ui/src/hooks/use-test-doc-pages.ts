@@ -17,15 +17,69 @@
  */
 
 import { useState, useEffect } from 'react';
+import { defineMessages, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../api/client-shim';
 import { getFilePresignedUrl } from '../graphql/generated';
+import { getErrorMessage } from '../utils/errorUtils';
 
 const client = generateClient();
 const logger = new ConsoleLogger('useTestDocPages');
 
 // Render width for PDF pages — large enough to read field values when zoomed.
 const PDF_RENDER_WIDTH = 1200;
+/** The canvas rendering context the pages draw into. */
+const CANVAS_CONTEXT_TYPE = '2d';
+
+const messages = defineMessages<{
+  loadFailed: { readonly error: string };
+  noPresignedUrl: NoMessageValues;
+  fetchFailed: { readonly status: number; readonly statusText: string };
+}>({
+  loadFailed: {
+    id: 'testStudio.testDocPages.loadFailed',
+    defaultMessage: 'Failed to load document preview: {error}',
+    description:
+      "Error above a test set document's page images on its ground truth edit screen, when the pages could not be loaded. {error} is the reason: one of the other messages here, or the text the browser or PDF reader gave.",
+  },
+  noPresignedUrl: {
+    id: 'testStudio.testDocPages.noPresignedUrl',
+    defaultMessage: 'No presigned URL returned by server',
+    description:
+      'The reason in "Failed to load document preview: {error}" when the server returned no download link for the document. "Presigned URL" is the S3 term for a time-limited download link.',
+  },
+  fetchFailed: {
+    id: 'testStudio.testDocPages.fetchFailed',
+    defaultMessage: 'S3 fetch failed: {status} {statusText}',
+    description:
+      'The reason in "Failed to load document preview: {error}" when downloading the document from S3 failed. {status} is the HTTP status code and {statusText} its text, as S3 sent them (for example 403 Forbidden).',
+  },
+});
+
+/**
+ * Why the pages could not be loaded, kept as data and worded while the hook renders, so the error
+ * follows the current language: the load runs in an effect that may start before the catalog arrives.
+ * `cause` is what the browser or the PDF reader threw, worded by `getErrorMessage` (its own text, as it came).
+ */
+type PagesFailure =
+  | { kind: 'noPresignedUrl' }
+  | { kind: 'fetchFailed'; status: number; statusText: string }
+  | { kind: 'other'; cause: unknown };
+
+class PagesFailureError extends Error {
+  constructor(readonly failure: PagesFailure) {
+    super(failure.kind);
+  }
+}
+
+const formatFailure = (intl: IntlShape, failure: PagesFailure): string => {
+  let error: string;
+  if (failure.kind === 'noPresignedUrl') error = intl.formatMessage(messages.noPresignedUrl);
+  else if (failure.kind === 'fetchFailed')
+    error = intl.formatMessage(messages.fetchFailed, { status: failure.status, statusText: failure.statusText });
+  else error = getErrorMessage(failure.cause, intl);
+  return intl.formatMessage(messages.loadFailed, { error });
+};
 
 export interface TestDocPage {
   Id: string;
@@ -46,7 +100,9 @@ const TIFF_EXTENSIONS = ['tif', 'tiff'];
 const useTestDocPages = (bucket: string | undefined, inputKey: string | undefined): UseTestDocPagesResult => {
   const [pages, setPages] = useState<TestDocPage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const intl = useIntl();
+  const [failure, setFailure] = useState<PagesFailure | null>(null);
+  const error = failure ? formatFailure(intl, failure) : null;
   const [previewUnavailable, setPreviewUnavailable] = useState(false);
 
   useEffect(() => {
@@ -60,7 +116,7 @@ const useTestDocPages = (bucket: string | undefined, inputKey: string | undefine
 
     const load = async () => {
       setIsLoading(true);
-      setError(null);
+      setFailure(null);
       setPreviewUnavailable(false);
       setPages([]);
 
@@ -79,7 +135,7 @@ const useTestDocPages = (bucket: string | undefined, inputKey: string | undefine
         });
         const presignedUrl = response.data?.getFilePresignedUrl?.presignedUrl;
         if (!presignedUrl) {
-          throw new Error('No presigned URL returned by server');
+          throw new PagesFailureError({ kind: 'noPresignedUrl' });
         }
         if (cancelled) return;
 
@@ -95,7 +151,7 @@ const useTestDocPages = (bucket: string | undefined, inputKey: string | undefine
 
         const fileResponse = await fetch(presignedUrl);
         if (!fileResponse.ok) {
-          throw new Error(`S3 fetch failed: ${fileResponse.status} ${fileResponse.statusText}`);
+          throw new PagesFailureError({ kind: 'fetchFailed', status: fileResponse.status, statusText: fileResponse.statusText });
         }
         const arrayBuffer = await fileResponse.arrayBuffer();
         if (cancelled) return;
@@ -115,7 +171,7 @@ const useTestDocPages = (bucket: string | undefined, inputKey: string | undefine
           const canvas = document.createElement('canvas');
           canvas.width = scaledViewport.width;
           canvas.height = scaledViewport.height;
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext(CANVAS_CONTEXT_TYPE);
           if (ctx) {
             await page.render({ canvasContext: ctx, viewport: scaledViewport }).promise;
 
@@ -137,7 +193,7 @@ const useTestDocPages = (bucket: string | undefined, inputKey: string | undefine
       } catch (err) {
         logger.error('Error rendering test document pages:', err);
         if (!cancelled) {
-          setError(`Failed to load document preview: ${(err as Error).message}`);
+          setFailure(err instanceof PagesFailureError ? err.failure : { kind: 'other', cause: err });
         }
       } finally {
         if (!cancelled) {

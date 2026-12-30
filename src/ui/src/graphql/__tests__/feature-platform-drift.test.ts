@@ -32,7 +32,6 @@ import * as ops from '../feature-platform';
 import {
   CATALOG_FEATURE_FIELDS,
   EXTENSION_TERRAFORM_CONFIGURATION_FIELDS,
-  EXTENSION_TERRAFORM_RUN_FIELDS,
   FEATURE_ENTITLEMENT_FIELDS,
   FEATURE_LAUNCH_URL_FIELDS,
   INSTALLED_FEATURE_FIELDS,
@@ -77,11 +76,9 @@ describe('feature platform operations', () => {
     expect(OPERATIONS.map(([name]) => name).sort()).toEqual([
       'CHECK_FEATURE_ENTITLEMENT',
       'GET_EXTENSION_TERRAFORM_CONFIGURATION',
-      'GET_EXTENSION_TERRAFORM_RUN',
       'GET_FEATURE_LAUNCH_URL',
       'LIST_CATALOG_FEATURES',
       'LIST_INSTALLED_FEATURES',
-      'START_EXTENSION_TERRAFORM_RUN',
       'SUBSCRIBE_FEATURE',
       'UNSUBSCRIBE_FEATURE',
     ]);
@@ -98,16 +95,8 @@ describe('feature platform types select what the operations select', () => {
     ['LIST_INSTALLED_FEATURES', INSTALLED_FEATURE_FIELDS],
     ['GET_FEATURE_LAUNCH_URL', FEATURE_LAUNCH_URL_FIELDS],
     ['GET_EXTENSION_TERRAFORM_CONFIGURATION', EXTENSION_TERRAFORM_CONFIGURATION_FIELDS],
-    ['START_EXTENSION_TERRAFORM_RUN', EXTENSION_TERRAFORM_RUN_FIELDS],
-    ['GET_EXTENSION_TERRAFORM_RUN', EXTENSION_TERRAFORM_RUN_FIELDS],
   ] as const)('%s selects exactly its type fields', (name, expected) => {
     expect(sorted(selectionOf(ops[name]).fields)).toEqual(sorted(expected));
-  });
-
-  it('activeRun selects the same fields as a run', () => {
-    const { root } = selectionOf(ops.GET_EXTENSION_TERRAFORM_CONFIGURATION);
-    const activeRun = fieldNodes(root.selectionSet).find((f) => f.name.value === 'activeRun');
-    expect(sorted(fieldNodes(activeRun?.selectionSet).map((f) => f.name.value))).toEqual(sorted(EXTENSION_TERRAFORM_RUN_FIELDS));
   });
 
   it('the entitlement operations together select exactly the entitlement fields', () => {

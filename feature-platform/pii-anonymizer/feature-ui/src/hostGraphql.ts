@@ -23,7 +23,75 @@
  * profile write rule (configuration_resolver.py): an Admin, or an Author whose
  * configuration scope covers the new profile's name. A refusal is shown as an
  * error.
+ *
+ * The page's own errors are WordedErrors (their `message` is the English, for logs; the view
+ * words them in the UI's language). The import names its file with the `.ts` extension, which plain node
+ * needs: `ui-deployer/tests/test_wizard_copy_of.py` runs this file under node, so this file and
+ * `i18n.generated.ts` hold only TypeScript that node can strip. A server's text is thrown as it was sent.
  */
+import { defineMessages, WordedError, type NoMessageValues } from './i18n.generated.ts';
+const messages = defineMessages<{
+  hostClientMissing: NoMessageValues;
+  hostEmptyResponse: NoMessageValues;
+  hostListFailed: NoMessageValues;
+  hostValueNotJson: { readonly versionName: string; readonly part: string };
+  hostValueNotObject: { readonly versionName: string; readonly part: string };
+  hostReadFailed: { readonly versionName: string };
+  hostReadEmpty: { readonly versionName: string };
+  hostSaveFailed: { readonly versionName: string };
+  hostActivateFailed: { readonly versionName: string };
+}>({
+  hostClientMissing: {
+    id: 'extensions.piiAnonymizer.host.clientMissing',
+    defaultMessage:
+      'Host API client not available (window.IdpFeatureHost.generateClient). The host UI may be older than the version that exposes it.',
+    description:
+      'Error when the web UI does not offer the calls the page needs. Keep window.IdpFeatureHost.generateClient as written (code). The host UI is the web UI the extension runs in.',
+  },
+  hostEmptyResponse: {
+    id: 'extensions.piiAnonymizer.host.emptyResponse',
+    defaultMessage: 'Empty GraphQL response',
+    description: 'Error when a call to the web UI returned nothing. GraphQL is a technology name; keep it as written.',
+  },
+  hostListFailed: {
+    id: 'extensions.piiAnonymizer.host.listFailed',
+    defaultMessage: 'Could not list configuration profiles',
+    description: 'Error when the list of configuration profiles could not be read and the web UI gave no reason.',
+  },
+  hostValueNotJson: {
+    id: 'extensions.piiAnonymizer.host.valueNotJson',
+    defaultMessage: '{versionName}: {part} is not valid JSON',
+    description:
+      'Error when part of a configuration profile could not be read. {versionName} is the profile name, such as my-base. {part} is Default or Custom, the two parts of a profile; keep both as written.',
+  },
+  hostValueNotObject: {
+    id: 'extensions.piiAnonymizer.host.valueNotObject',
+    defaultMessage: '{versionName}: {part} is not a configuration object',
+    description:
+      'Error when part of a configuration profile is not a configuration. {versionName} is the profile name, such as my-base. {part} is Default or Custom, the two parts of a profile; keep both as written.',
+  },
+  hostReadFailed: {
+    id: 'extensions.piiAnonymizer.host.readFailed',
+    defaultMessage: 'Could not read {versionName}',
+    description: 'Error when a configuration profile could not be read and the web UI gave no reason. {versionName} is the profile name, such as my-base; keep it as it is.',
+  },
+  hostReadEmpty: {
+    id: 'extensions.piiAnonymizer.host.readEmpty',
+    defaultMessage: 'Could not read {versionName}: the host returned an empty configuration',
+    description:
+      'Error when a configuration profile came back empty. {versionName} is the profile name, such as my-base; keep it as it is. The host is the web UI.',
+  },
+  hostSaveFailed: {
+    id: 'extensions.piiAnonymizer.host.saveFailed',
+    defaultMessage: 'Could not save {versionName}',
+    description: 'Error when a configuration profile could not be saved and the web UI gave no reason. {versionName} is the profile name, such as my-base__pii_stop; keep it as it is.',
+  },
+  hostActivateFailed: {
+    id: 'extensions.piiAnonymizer.host.activateFailed',
+    defaultMessage: 'Could not activate {versionName}',
+    description: 'Error when a configuration profile could not be made active and the web UI gave no reason. {versionName} is the profile name; keep it as it is.',
+  },
+});
 
 interface GraphqlClient {
   graphql: (operation: {
@@ -43,10 +111,7 @@ function getClient(): GraphqlClient {
   if (!_client) {
     const host = (window as unknown as FeatureHostWindow).IdpFeatureHost;
     if (!host?.generateClient) {
-      throw new Error(
-        'Host API client not available (window.IdpFeatureHost.generateClient). ' +
-          'The host UI may be older than the version that exposes it.',
-      );
+      throw new WordedError(messages.hostClientMissing);
     }
     _client = host.generateClient();
   }
@@ -126,7 +191,7 @@ export function graphqlErrorMessage(err: unknown): string {
 function unwrap<T>(result: unknown): T {
   const r = result as GraphQLResult<T>;
   if (r.errors?.length) throw new Error(r.errors.map((e) => e.message).join('; '));
-  if (!r.data) throw new Error('Empty GraphQL response');
+  if (!r.data) throw new WordedError(messages.hostEmptyResponse);
   return r.data;
 }
 
@@ -153,7 +218,7 @@ export async function listConfigVersions(): Promise<ConfigVersion[]> {
     };
   }>(result);
   const r = data.getConfigVersions;
-  if (!r?.success) throw new Error(r?.error?.message || 'Could not list configuration profiles');
+  if (!r?.success) throw r?.error?.message ? new Error(r.error.message) : new WordedError(messages.hostListFailed);
   return (r.versions || []).filter((v) => !!v.versionName);
 }
 
@@ -166,18 +231,18 @@ export async function listConfigVersions(): Promise<ConfigVersion[]> {
  * JSON string holding one is a failed read and throws — returning `{}` here
  * would let the wizard save an empty base as if it were the chosen profile.
  */
-function parseConfigValue(value: unknown, label: string): Record<string, unknown> {
+function parseConfigValue(value: unknown, versionName: string, part: 'Default' | 'Custom'): Record<string, unknown> {
   if (value === undefined || value === null || value === '') return {};
   let parsed: unknown = value;
   if (typeof value === 'string') {
     try {
       parsed = JSON.parse(value) as unknown;
     } catch {
-      throw new Error(`${label} is not valid JSON`);
+      throw new WordedError(messages.hostValueNotJson, { versionName, part });
     }
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${label} is not a configuration object`);
+    throw new WordedError(messages.hostValueNotObject, { versionName, part });
   }
   return parsed as Record<string, unknown>;
 }
@@ -202,13 +267,13 @@ export async function getConfig(versionName: string): Promise<Record<string, unk
     };
   }>(result);
   const r = data.getConfigVersion;
-  if (!r?.success) throw new Error(r?.error?.message || `Could not read ${versionName}`);
+  if (!r?.success) throw r?.error?.message ? new Error(r.error.message) : new WordedError(messages.hostReadFailed, { versionName });
   const config = {
-    ...parseConfigValue(r.Default, `${versionName}: Default`),
-    ...parseConfigValue(r.Custom, `${versionName}: Custom`),
+    ...parseConfigValue(r.Default, versionName, 'Default'),
+    ...parseConfigValue(r.Custom, versionName, 'Custom'),
   };
   if (Object.keys(config).length === 0) {
-    throw new Error(`Could not read ${versionName}: the host returned an empty configuration`);
+    throw new WordedError(messages.hostReadEmpty, { versionName });
   }
   return config;
 }
@@ -245,9 +310,9 @@ export async function saveConfigVersion(
     };
   }>(result);
   if (!data.updateConfiguration?.success) {
-    throw new Error(
-      data.updateConfiguration?.error?.message || `Could not save ${versionName}`,
-    );
+    throw data.updateConfiguration?.error?.message
+      ? new Error(data.updateConfiguration.error.message)
+      : new WordedError(messages.hostSaveFailed, { versionName });
   }
   return data.updateConfiguration.warnings ?? [];
 }
@@ -261,8 +326,8 @@ export async function activateVersion(versionName: string): Promise<void> {
     setActiveVersion?: { success: boolean; error?: { message?: string } };
   }>(result);
   if (!data.setActiveVersion?.success) {
-    throw new Error(
-      data.setActiveVersion?.error?.message || `Could not activate ${versionName}`,
-    );
+    throw data.setActiveVersion?.error?.message
+      ? new Error(data.setActiveVersion.error.message)
+      : new WordedError(messages.hostActivateFailed, { versionName });
   }
 }

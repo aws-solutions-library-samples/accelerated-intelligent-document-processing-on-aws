@@ -58,6 +58,9 @@ describe('the queue table', () => {
   });
 
   it('shows who each document is assigned to in a sortable Annotator column', () => {
-    expect(SOURCE).toMatch(/id: 'annotator',\s*header: 'Annotator',\s*sortingField: ANNOTATOR_SORTING_COLUMN\.sortingField/);
+    expect(SOURCE).toMatch(
+      /id: 'annotator',\s*header: intl\.formatMessage\(messages\.colAnnotator\),\s*sortingField: ANNOTATOR_SORTING_COLUMN\.sortingField/,
+    );
+    expect(SOURCE).toMatch(/colAnnotator: \{\s*id: '[^']+',\s*defaultMessage: 'Annotator',/);
   });
 });

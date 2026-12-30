@@ -36,10 +36,20 @@ def _commit_verbs() -> tuple[str, ...]:
 
 
 def _save_labels() -> list[str]:
+    # The button's label is a message; its English is in the view, which declares its own messages.
     source = VIEW.read_text()
-    match = re.search(r"\{tokenize \? '([^']+)' : '([^']+)'\}", source)
+    match = re.search(
+        r"\{text\.t\(tokenize \? messages\.(\w+) : messages\.(\w+)\)\}", source
+    )
     assert match, "the wizard's save button label was not found"
-    return [match.group(1), match.group(2)]
+    labels = []
+    for key in match.groups():
+        english = re.search(
+            rf"\b{key}: \{{\s*id: '[^']+',\s*defaultMessage: '([^']+)'", source
+        )
+        assert english, f"the English of {key} was not found in the view"
+        labels.append(english.group(1))
+    return labels
 
 
 @pytest.mark.unit

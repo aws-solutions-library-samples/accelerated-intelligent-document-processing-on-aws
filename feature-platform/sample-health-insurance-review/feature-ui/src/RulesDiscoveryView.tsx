@@ -25,6 +25,158 @@ import {
   type DiscoveryJob,
   type PolicyClass,
 } from './hostGraphql';
+import {
+  WordedError,
+  errorText,
+  defineMessages,
+  type MessageDescriptor,
+  type NoMessageValues,
+  type TagFunction,
+  type Text,
+} from './i18n.generated';
+import { messages as common } from './commonMessages';
+
+const messages = defineMessages<{
+  discoveryIntro: { readonly configVersion: string | number };
+  discoveryTitle: NoMessageValues;
+  uploadButton: NoMessageValues;
+  dropzone: NoMessageValues;
+  removeFile: { readonly position: string | number };
+  showFewer: NoMessageValues;
+  showMore: NoMessageValues;
+  errorIcon: NoMessageValues;
+  uploadConstraint: NoMessageValues;
+  startDiscovery: NoMessageValues;
+  phaseRequesting: NoMessageValues;
+  phaseUploading: NoMessageValues;
+  phaseStarted: NoMessageValues;
+  noBucket: NoMessageValues;
+  roleRequired: NoMessageValues;
+  jobsTitle: NoMessageValues;
+  jobsEmpty: NoMessageValues;
+  rulesTitle: NoMessageValues;
+  rulesReload: NoMessageValues;
+  rulesDescription: { readonly configVersion: string | number };
+  rulesEmpty: { readonly field: string | number; readonly code: TagFunction };
+  policyRules: { readonly policyType: string | number; readonly count: number };
+  unsupportedUpload: NoMessageValues;
+}>({
+  discoveryIntro: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.intro',
+    defaultMessage: 'Upload a payer policy document of your own. The host runs Rules Discovery and writes the extracted validation rules into config version "{configVersion}".',
+    description: 'Line under the title of the upload section of the Rules Discovery tab. {configVersion} is the name of a configuration version, such as my-claims-profile: keep it as it is. The host is the web UI and the system behind it. A payer is the company that pays health insurance claims. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.',
+  },
+  discoveryTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.title',
+    defaultMessage: 'Discover rules from a policy document',
+    description: 'Title of the upload section of the Rules Discovery tab.',
+  },
+  uploadButton: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.uploadButton',
+    defaultMessage: 'Choose policy PDF',
+    description: 'Button of the file upload control of the Rules Discovery tab that opens the file picker. PDF is a file format.',
+  },
+  dropzone: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.dropzone',
+    defaultMessage: 'Drop a policy PDF here',
+    description: 'Text of the area of the Rules Discovery tab where the user can drop a file. PDF is a file format.',
+  },
+  removeFile: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.removeFile',
+    defaultMessage: 'Remove file {position}',
+    description: 'Accessible label (read by a screen reader) of the button that removes a file from the file upload control of the Rules Discovery tab. {position} is the position of the file, starting at 1.',
+  },
+  showFewer: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.showFewer',
+    defaultMessage: 'Show fewer',
+    description: 'Button of the file upload control of the Rules Discovery tab that shows fewer of the chosen files.',
+  },
+  showMore: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.showMore',
+    defaultMessage: 'Show more',
+    description: 'Button of the file upload control of the Rules Discovery tab that shows more of the chosen files.',
+  },
+  errorIcon: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.errorIcon',
+    defaultMessage: 'Error',
+    description: 'Accessible label (read by a screen reader) of the error icon of the file upload control of the Rules Discovery tab.',
+  },
+  uploadConstraint: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.uploadConstraint',
+    defaultMessage: "A single PDF policy document, such as a payer's coding policy manual.",
+    description: 'Hint under the file upload control of the Rules Discovery tab. PDF is a file format. A payer is the company that pays health insurance claims.',
+  },
+  startDiscovery: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.start',
+    defaultMessage: 'Start rules discovery',
+    description: 'Button of the Rules Discovery tab that uploads the chosen document and starts the discovery of rules.',
+  },
+  phaseRequesting: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.phaseRequesting',
+    defaultMessage: 'Requesting upload…',
+    description: 'Progress text next to the Start rules discovery button, while the page asks the host for permission to upload the document.',
+  },
+  phaseUploading: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.phaseUploading',
+    defaultMessage: 'Uploading document to S3…',
+    description: 'Progress text next to the Start rules discovery button, while the document is uploaded. S3 is the name of an Amazon storage service: keep S3.',
+  },
+  phaseStarted: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.phaseStarted',
+    defaultMessage: 'Discovery job started. Refreshing…',
+    description: 'Progress text next to the Start rules discovery button, after the upload: the discovery job started and the list of jobs is loading again.',
+  },
+  noBucket: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.noBucket',
+    defaultMessage: 'No Discovery bucket available from the host.',
+    description: 'Error on the Rules Discovery tab when the host did not give the name of the storage bucket for discovery uploads. A bucket is a storage location. The host is the web UI and the system behind it.',
+  },
+  roleRequired: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.roleRequired',
+    defaultMessage: 'Rules Discovery requires the Admin or Author role. Ask an administrator to run discovery, or switch to an Admin/Author account.',
+    description: 'Error on the Rules Discovery tab when the host refused the upload because of the user role. Admin and Author are the names of user roles: use the names the web UI shows for them. Rules Discovery is a feature of the web UI: use the name the web UI uses for it.',
+  },
+  jobsTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.jobsTitle',
+    defaultMessage: 'Rules discovery jobs',
+    description: 'Title of the table of discovery jobs on the Rules Discovery tab.',
+  },
+  jobsEmpty: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.jobsEmpty',
+    defaultMessage: 'No discovery jobs yet',
+    description: 'Text of the empty table of discovery jobs on the Rules Discovery tab.',
+  },
+  rulesTitle: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.rulesTitle',
+    defaultMessage: 'Discovered rules',
+    description: 'Title of the section of the Rules Discovery tab that lists the validation rules defined in the configuration version.',
+  },
+  rulesReload: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.rulesReload',
+    defaultMessage: 'Reload',
+    description: 'Button of the Discovered rules section that reads the rules again.',
+  },
+  rulesDescription: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.rulesDescription',
+    defaultMessage: 'Validation rules currently defined in config version "{configVersion}".',
+    description: 'Line under the title of the Discovered rules section. {configVersion} is the name of a configuration version, such as my-claims-profile: keep it as it is.',
+  },
+  rulesEmpty: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.rulesEmpty',
+    defaultMessage: 'No policy classes in this config version yet. Run discovery above, or activate a config version that already defines <code>{field}</code>.',
+    description: 'Text of the Discovered rules section when the configuration version defines no policy class. {field} is the name of a configuration field, shown as code: keep it as it is, and keep the tags <code> and </code> around it. Above means the upload section above on the same tab.',
+  },
+  policyRules: {
+    id: 'extensions.sampleHealthInsuranceReview.discovery.policyRules',
+    defaultMessage: '{policyType} ({count, plural, one {# rule} other {# rules}})',
+    description: 'Heading of a policy class in the Discovered rules section. {policyType} is the name of the policy type: keep it as it is. {count} is the number of rules of the policy class, such as 5.',
+  },
+  unsupportedUpload: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.unsupportedUpload',
+    defaultMessage: 'Host returned an unsupported upload method (expected POST).',
+    description: 'Error on the Rules Discovery tab when the host asked for a kind of upload the page cannot do. POST is the name of an HTTP method: keep POST.',
+  },
+});
 
 interface RulesDiscoveryViewProps {
   /** Discovery bucket name (from the feature API's /config route). */
@@ -32,6 +184,7 @@ interface RulesDiscoveryViewProps {
   /** Config version the discovered policy classes are written into. */
   configVersion: string;
   enabled: boolean;
+  text: Text;
 }
 
 const TERMINAL_OK = new Set(['COMPLETED', 'SUCCEEDED', 'SUCCESS']);
@@ -47,11 +200,16 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
   discoveryBucket,
   configVersion,
   enabled,
+  text,
 }) => {
   const [files, setFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
-  const [phase, setPhase] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  // The step of the upload, as a message: worded at render.
+  const [phase, setPhase] = useState<MessageDescriptor<NoMessageValues> | null>(null);
+  // What went wrong: a message the page wrote, or the caught error. Worded at render.
+  const [error, setError] = useState<
+    { message: MessageDescriptor<NoMessageValues> } | { thrown: unknown } | null
+  >(null);
   const [jobs, setJobs] = useState<DiscoveryJob[]>([]);
   const [policyClasses, setPolicyClasses] = useState<PolicyClass[]>([]);
   const [loadingRules, setLoadingRules] = useState(false);
@@ -61,7 +219,7 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
     try {
       setJobs(await listRulesDiscoveryJobs());
     } catch (e) {
-      setError(graphqlErrorMessage(e));
+      setError({ thrown: e });
     }
   }, []);
 
@@ -70,7 +228,7 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
     try {
       setPolicyClasses(await getPolicyClasses(configVersion));
     } catch (e) {
-      setError(graphqlErrorMessage(e));
+      setError({ thrown: e });
     } finally {
       setLoadingRules(false);
     }
@@ -110,14 +268,14 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
   const startDiscovery = useCallback(async () => {
     if (files.length === 0) return;
     if (!discoveryBucket) {
-      setError('No Discovery bucket available from the host.');
+      setError({ message: messages.noBucket });
       return;
     }
     const file = files[0];
     setUploading(true);
     setError(null);
     try {
-      setPhase('Requesting upload…');
+      setPhase(messages.phaseRequesting);
       const upload = await uploadDiscoveryDocument({
         fileName: file.name,
         contentType: file.type || 'application/pdf',
@@ -125,11 +283,11 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
         version: configVersion,
       });
       if (upload.usePostMethod?.toLowerCase() !== 'true') {
-        throw new Error('Host returned an unsupported upload method (expected POST).');
+        throw new WordedError(messages.unsupportedUpload);
       }
-      setPhase('Uploading document to S3…');
+      setPhase(messages.phaseUploading);
       await uploadToS3(file, upload.presignedUrl);
-      setPhase('Discovery job started. Refreshing…');
+      setPhase(messages.phaseStarted);
       setFiles([]);
       await loadJobs();
     } catch (e) {
@@ -137,14 +295,12 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
       // uploadDiscoveryDocument is Admin/Author only — surface a friendly hint.
       setError(
         /unauthor|not author|forbidden|access denied/i.test(msg)
-          ? 'Rules Discovery requires the Admin or Author role. ' +
-              'Ask an administrator to run discovery, or switch to an ' +
-              'Admin/Author account.'
-          : msg,
+          ? { message: messages.roleRequired }
+          : { thrown: e },
       );
     } finally {
       setUploading(false);
-      setPhase('');
+      setPhase(null);
     }
   }, [files, discoveryBucket, configVersion, loadJobs]);
 
@@ -152,7 +308,11 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
     <SpaceBetween size="l">
       {error && (
         <Alert type="error" dismissible onDismiss={() => setError(null)}>
-          {error}
+          {'message' in error
+            ? text.t(error.message)
+            : error.thrown instanceof WordedError
+              ? errorText(text, error.thrown)
+              : graphqlErrorMessage(error.thrown)}
         </Alert>
       )}
 
@@ -160,13 +320,9 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
         header={
           <Header
             variant="h2"
-            description={
-              `Upload a payer policy document of your own. ` +
-              `The host runs Rules Discovery and writes the extracted ` +
-              `validation rules into config version "${configVersion}".`
-            }
+            description={text.t(messages.discoveryIntro, { configVersion })}
           >
-            Discover rules from a policy document
+            {text.t(messages.discoveryTitle)}
           </Header>
         }
       >
@@ -176,14 +332,14 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
             value={files}
             accept="application/pdf"
             i18nStrings={{
-              uploadButtonText: () => 'Choose policy PDF',
-              dropzoneText: () => 'Drop a policy PDF here',
-              removeFileAriaLabel: (i) => `Remove file ${i + 1}`,
-              limitShowFewer: 'Show fewer',
-              limitShowMore: 'Show more',
-              errorIconAriaLabel: 'Error',
+              uploadButtonText: () => text.t(messages.uploadButton),
+              dropzoneText: () => text.t(messages.dropzone),
+              removeFileAriaLabel: (i) => text.t(messages.removeFile, { position: i + 1 }),
+              limitShowFewer: text.t(messages.showFewer),
+              limitShowMore: text.t(messages.showMore),
+              errorIconAriaLabel: text.t(messages.errorIcon),
             }}
-            constraintText="A single PDF policy document, such as a payer's coding policy manual."
+            constraintText={text.t(messages.uploadConstraint)}
           />
           <Box>
             <Button
@@ -192,11 +348,11 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
               loading={uploading}
               disabled={!enabled || files.length === 0}
             >
-              Start rules discovery
+              {text.t(messages.startDiscovery)}
             </Button>
-            {phase && (
+            {phase !== null && (
               <Box display="inline-block" padding={{ left: 's' }}>
-                <StatusIndicator type="in-progress">{phase}</StatusIndicator>
+                <StatusIndicator type="in-progress">{text.t(phase)}</StatusIndicator>
               </Box>
             )}
           </Box>
@@ -207,10 +363,10 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
         items={jobs}
         trackBy="jobId"
         columnDefinitions={[
-          { id: 'documentKey', header: 'Document', cell: (j) => j.documentKey || j.jobId },
+          { id: 'documentKey', header: text.t(common.columnDocument), cell: (j) => j.documentKey || j.jobId },
           {
             id: 'status',
-            header: 'Status',
+            header: text.t(common.columnStatus),
             cell: (j) => (
               <StatusIndicator type={jobIndicator(j.status)}>
                 {j.statusMessage || j.status}
@@ -219,50 +375,58 @@ const RulesDiscoveryView: React.FC<RulesDiscoveryViewProps> = ({
           },
           {
             id: 'updatedAt',
-            header: 'Updated',
+            header: text.t(common.columnUpdated),
             cell: (j) =>
-              j.updatedAt ? new Date(j.updatedAt).toLocaleString() : '—',
+              j.updatedAt ? text.date(j.updatedAt) : '—',
           },
         ]}
         header={
           <Header
-            counter={`(${jobs.length})`}
+            counter={text.t(common.counter, { total: text.number(jobs.length) })}
             actions={<Button iconName="refresh" onClick={loadJobs} />}
           >
-            Rules discovery jobs
+            {text.t(messages.jobsTitle)}
           </Header>
         }
-        empty={<Box textAlign="center" padding="m">No discovery jobs yet</Box>}
+        empty={<Box textAlign="center" padding="m">
+            {text.t(messages.jobsEmpty)}
+          </Box>}
       />
 
       <Container
         header={
           <Header
             variant="h2"
-            counter={`(${policyClasses.length})`}
+            counter={text.t(common.counter, { total: text.number(policyClasses.length) })}
             actions={
               <Button iconName="refresh" onClick={loadRules} loading={loadingRules}>
-                Reload
+                {text.t(messages.rulesReload)}
               </Button>
             }
-            description={`Validation rules currently defined in config version "${configVersion}".`}
+            description={text.t(messages.rulesDescription, { configVersion })}
           >
-            Discovered rules
+            {text.t(messages.rulesTitle)}
           </Header>
         }
       >
         {policyClasses.length === 0 ? (
           <Box textAlign="center" padding="m">
-            No policy classes in this config version yet. Run discovery above,
-            or activate a config version that already defines{' '}
-            <code>policy_classes</code>.
+            {React.Children.toArray(
+              text.rich(messages.rulesEmpty, {
+                field: 'policy_classes',
+                code: (chunks, key) => <code key={key}>{chunks}</code>,
+              }),
+            )}
           </Box>
         ) : (
           <SpaceBetween size="s">
             {policyClasses.map((pc) => (
               <ExpandableSection
                 key={pc.policyType}
-                headerText={`${pc.policyType} (${pc.rules.length} rule${pc.rules.length === 1 ? '' : 's'})`}
+                headerText={text.t(messages.policyRules, {
+                  policyType: pc.policyType,
+                  count: pc.rules.length,
+                })}
               >
                 <SpaceBetween size="xs">
                   {pc.description && <Box variant="p">{pc.description}</Box>}
