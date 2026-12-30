@@ -1355,13 +1355,14 @@ once more.
 
 **What stays English.** These are not translated:
 
-- the text that is not yet in the UI's message catalog on the admin, configuration and Test
-  Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
-  item's edit page and on a test set's queue page in Review Studio. The configuration editor's
-  settings, help text and options are translated in French (Canada) and Korean; a setting the UI does not know, such as one an extension
-  adds, shows its English in every language;
-- on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
-  for dragging a page;
+- a setting the configuration editor does not know, such as one an extension adds: it shows its
+  English in every language (the editor's own settings, help text and options are translated in
+  French (Canada) and Korean);
+- in Korean, the text that is not yet in the Korean catalog on the Test Studio screens, the
+  schema editors, the Discovery page, the configuration screens and the administration screens
+  (Capacity Planning, Custom Models, Prefix Mappings, Model Limits, Pricing and User Management),
+  and the instructions and announcements a screen reader reads on the **Edit Page Grouping**
+  board: these are translated in French (Canada) and only partly in Korean;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
@@ -1370,6 +1371,9 @@ once more.
   written to you, that issues are public and that a long text was cut, are followed by their
   French on the next line (see [Feedback & Issue Reporting](#feedback--issue-reporting));
 - the prompt a suggested chat prompt sends (its label is translated);
+- in **Preview prompts**, the text the solution adds around a configured prompt, such as the
+  forced tool's description, the class list's markup and the `Expected Schema:` label, so that the
+  preview and its token count match what the model receives;
 - in Agent Chat's tool-activity block, the working text of the Code Intelligence agent and of
   external MCP agents, which send their queries to services outside the deployment; the reply
   itself, and the working text of the Analytics and Error Analyzer agents, are in the chosen
@@ -1379,18 +1383,44 @@ once more.
   because their queries go to services outside the deployment, so the answer is in English
   unless the question asks for another language. With any other agent selected as well, the
   answer is written in the chosen language;
-- CSV column headers, generated report headings and exported files' names, so that tools reading
+- CSV column headers and the words in their cells, generated report headings and exported files'
+  names, and in the files Test Studio, the document list and the configuration comparison export,
+  the row names and words such as `N/A`, `Total`, `(deleted)` and `Not set`, so that tools reading
   the exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
   fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
   the per-run detail after a Test Studio abort that could not confirm every document stopped:
   the warning's first sentence is translated, and the list of runs and reasons after it is the
   backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
-  not one of the common cases the UI words itself, such as a stray character, a cut-off file, an
-  unquoted property name or a misplaced string;
+  not one of the common cases the UI words itself (such as a stray character, a cut-off file,
+  an unquoted property name or a misplaced string), the YAML reader's own message for a YAML
+  text that does not parse in a profile's **YAML View**, or in the **YAML View** and an imported
+  YAML file on the **Pricing** and **Model Limits** pages, and the PDF reader's own reason when
+  the page previews of a PDF chosen on the **Discovery** page cannot be drawn (such as
+  `Invalid PDF structure.`). The other text the backend writes is the backend's too: the status
+  and progress messages of Discovery jobs (such as `Discovery complete. Added document class
+  'Invoice'`), the last of a Policy Discovery job's warnings when it only counts the further
+  rules (`…and 3 more rules may hold values from one document.`), the warnings it adds after
+  **Note:** when a profile is saved (such as a model not offered in the stack's Region), and the
+  result of a blueprint sync (such as `Successfully synchronized 3 document classes to the
+  Amazon Bedrock Data Automation project`), and the progress messages of a Test Set Generator job
+  (such as `55% Generating 5 synthetic document(s)`). In the extensions bundled with the solution, the
+  text their own backends and the host send is theirs too: an error with no code the page can
+  translate (such as why a ConfBench test set ingest failed) and, when a backend sends no message,
+  the HTTP status line the Sample: Document Status, PII Anonymization and health insurance review
+  pages show (such as `500 Internal Server Error`); the health insurance review sample's **Full
+  markdown summary**, which is the rule validation's own markdown, and the status of its Rules
+  Discovery jobs; and a name or sentence the page does not know, which shows as sent: a dataset tier,
+  its summary or a variant's note on the ConfBench page, or a claim status or rule result a newer
+  backend adds. Likewise the browser's own message when a page cannot reach its backend at all (such
+  as `Failed to fetch`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
   for the Inbox's message types, for the review queues, such as the **Default** queue, and for
-  the sample documents on the **Upload** page;
+  the sample documents on the **Upload Documents** page, and the names and descriptions of the
+  standard classes and their attributes in **Import Standard Class** (an imported class keeps them
+  as written), as well as the sentence the backend writes to say which configuration profile a
+  document key gets and why: the result of **Test a key** on the **Prefix Mappings** page, and the
+  notices on the **Upload Documents** page that show the same sentence;
 - the database schema the **Document Analytics** page shows when an agent read it, which mirrors
   the schema the Analytics agent is given;
 - Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
@@ -1404,17 +1434,26 @@ once more.
   Korean for a translated control (**페이지 그룹화 편집**, **저장**), and in English for a control
   whose text is not yet in the message catalog;
 - extensions that do not translate their own text, and the name and description of an extension
-  whose catalog entry has no translation for the chosen language. The extension catalog and the
+  whose catalog entry has no translation for the chosen language. The extensions bundled with the
+  solution show their own pages in French (Canada) too, from the version this release publishes:
+  an Admin updates an installed one from its page to see them. In Korean their pages show in
+  English, with Korean dates and numbers. The extension catalog and the
   side navigation list each extension under the name and description in its catalog entry, in
   the chosen language where the entry translates them; the extensions bundled with the solution
   have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
   English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
-  whose names are kept as their AWS Marketplace listings give them.
+  whose names are kept as their AWS Marketplace listings give them. On the PII Anonymization
+  pages, the mode names stay English, as the extension's guide names them: **Redact copy and
+  stop**, **Redact copy and continue** and **Tokenize and restore**, and in the Redaction Report
+  **Redact & stop** and **Redact & continue**.
   The standard controls inside an extension, such as pagination or a dialog's close button,
   follow the UI language anyway, so such an extension shows them in the chosen language around
   its English text;
 - document data, always: extracted values, document class names, configuration content and file
-  names appear as they were written.
+  names appear as they were written, and so do the rule names, reasons and policy text the health
+  insurance review sample shows, and the description the PII Anonymization wizard writes into each
+  profile it creates (such as `PII companion of invoices — processes the redacted copy (preprocessing
+  off).`).
 
 **Agent answers follow the language.** Quick Start, Agent Chat and the document chat answer in
 the chosen language, and Quick Start and Agent Chat name screens, settings and extensions as

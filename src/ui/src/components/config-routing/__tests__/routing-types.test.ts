@@ -7,8 +7,12 @@
  * profile.
  */
 
+import type { MessageFormatElement } from '@formatjs/icu-messageformat-parser';
+import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
+import { describeServerText } from '../../../hooks/utils/graphql-error';
+import { markedCatalog } from '../../../test-utils/markedCatalog';
 import catalog from '../routing-inputs.json';
 import { aggregateMessage, inputMessage } from '../RoutingConditionsEditor';
 import { OVERRIDE_KEYS } from '../routing-actions';
@@ -412,6 +416,19 @@ describe('a refusal from the server', () => {
     ["Error: classes: the description mentions Routing table 'x'"],
   ])('is not read out of %j', (saveError) => {
     expect(routingRefusal(saveError)).toBeNull();
+  });
+
+  it('is read in French too: a save words only the codes it knows', () => {
+    const fr = createIntl({
+      locale: 'fr-CA',
+      defaultLocale: 'en',
+      messages: markedCatalog() as Record<string, MessageFormatElement[]>,
+    });
+
+    expect(describeServerText('INVALID_ROUTING: x', fr)).toMatch(/⟦/);
+    for (const refusal of [REFUSAL, 'The routing section must hold a list of tables']) {
+      expect(routingRefusal(describeServerText(refusal, fr))).toBe(refusal);
+    }
   });
 
   it('names the rule it is about, when it is about one', () => {

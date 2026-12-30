@@ -193,9 +193,11 @@ options:
       call, so with the read-only label stack turned off the deployment makes no
       CloudFormation call and deploys where a service control policy denies
       cloudformation:*. Feature-platform extensions install on it as Terraform
-      modules of their own (idp-feature-cli deploy --terraform, or the configuration
-      the web UI generates), and with EnableExtensionTerraformRunner=true an Admin can
-      run the install from the web UI in an ECS Fargate task in the account.
+      modules of their own, by running the terraform or idp-feature-cli deploy
+      --terraform commands the web UI shows. The in-account extension Terraform
+      runner was removed in 0.7.1 (the product no longer bundles a Terraform
+      binary); a host that used it keeps its state bucket, managed with
+      idp-feature-cli deploy --terraform --terraform-state runner.
       From 0.7.1 idp-cli deploy --terraform keeps a new deployment's state in an
       encrypted, versioned, locked S3 bucket by default (--terraform-state local keeps
       it in the directory, and a directory an earlier deploy used keeps its backend),
@@ -557,18 +559,6 @@ aws_services:
       (ExternalImageRepositoryUri).
     if_blocked: deploy
     evidence: [template.yaml, docs/deployment.md#how-the-stack-gets-its-images]
-  - id: ecs
-    service: Amazon Elastic Container Service
-    service_prefix: ecs
-    required: feature
-    needed_by: [deployment:terraform]
-    alternative: >-
-      Leave EnableExtensionTerraformRunner false (the default). Only the opt-in
-      extension Terraform runner of a Terraform host uses it; the Terraform
-      configuration the web UI generates installs extensions from the customer's own
-      pipeline instead.
-    if_blocked: feature
-    evidence: [feature-platform/main-stack-extensions/template.yaml, docs/feature-platform.md#extensions-on-a-terraform-host]
   - id: api-gateway
     service: Amazon API Gateway
     service_prefix: apigateway

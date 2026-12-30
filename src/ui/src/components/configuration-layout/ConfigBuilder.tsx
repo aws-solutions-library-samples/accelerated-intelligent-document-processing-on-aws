@@ -605,8 +605,11 @@ const areValuesEqual = (val1: unknown, val2: unknown): boolean => {
   return false;
 };
 
+// The path key of an attribute's type setting, after the attribute's own path.
+const ATTRIBUTE_TYPE_SUFFIX = '.attributeType';
+
 // Add custom styles for compact form layout
-const customStyles = `
+const CUSTOM_STYLES = `
   .expandable-textarea {
     max-height: 250px;
     overflow-y: auto !important;
@@ -1307,12 +1310,12 @@ const ConfigBuilder = ({
           // For groupAttributes: classes[0].attributes[1].groupAttributes[0].field
           // -> classes[0].attributes[1].attributeType
           const attributeMatch = currentPath.match(/^(.+\.attributes\[\d+\])\.groupAttributes/);
-          dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+          dependencyPath = attributeMatch ? attributeMatch[1] + ATTRIBUTE_TYPE_SUFFIX : null;
         } else if (currentPath.includes('listItemTemplate.itemAttributes[')) {
           // For listItemTemplate: classes[0].attributes[1].listItemTemplate.itemAttributes[0].field
           // -> classes[0].attributes[1].attributeType
           const attributeMatch = currentPath.match(/^(.+\.attributes\[\d+\])\.listItemTemplate\.itemAttributes/);
-          dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+          dependencyPath = attributeMatch ? attributeMatch[1] + ATTRIBUTE_TYPE_SUFFIX : null;
         }
 
         if (!dependencyPath) {
@@ -1822,10 +1825,10 @@ const ConfigBuilder = ({
                             ) {
                               if (fieldPath.includes('groupAttributes[')) {
                                 const attributeMatch = fieldPath.match(/^(.+\.attributes\[\d+\])\.groupAttributes/);
-                                dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+                                dependencyPath = attributeMatch ? attributeMatch[1] + ATTRIBUTE_TYPE_SUFFIX : null;
                               } else if (fieldPath.includes('listItemTemplate.itemAttributes[')) {
                                 const attributeMatch = fieldPath.match(/^(.+\.attributes\[\d+\])\.listItemTemplate\.itemAttributes/);
-                                dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+                                dependencyPath = attributeMatch ? attributeMatch[1] + ATTRIBUTE_TYPE_SUFFIX : null;
                               }
                             } else {
                               const parentPath = fieldPath.substring(0, fieldPath.lastIndexOf('.'));
@@ -2461,7 +2464,7 @@ const ConfigBuilder = ({
 
   return (
     <ExtBox style={{ height: '70vh' }} padding="s">
-      <style>{customStyles}</style>
+      <style>{CUSTOM_STYLES}</style>
       <Tabs
         activeTabId={activeTabId}
         onChange={({ detail }) => setActiveTabId(detail.activeTabId)}

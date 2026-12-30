@@ -35,7 +35,8 @@ describe('a refused page token on the test set detail table', () => {
   it('is recognised before the generic load error', () => {
     const handler = fetchPageCatch();
     const refused = handler.indexOf('isRefusedPageToken(err)');
-    const generic = handler.indexOf('Failed to load test set documents');
+    const generic = handler.indexOf('messages.loadFailed');
+    expect(DETAIL).toMatch(/defaultMessage: 'Failed to load test set documents\. Please try again\.'/);
     expect(refused).toBeGreaterThan(-1);
     expect(generic).toBeGreaterThan(refused);
     // Only a request that carried a token can have had it refused.

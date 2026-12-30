@@ -486,16 +486,22 @@ const ConfigurationVersionsTable = ({
       header: intl.formatMessage(messages.columnCreated),
       cell: (item: ConfigVersion) => (item.createdAt ? formatDateTime(new Date(item.createdAt)) : '-'),
       sortingField: 'createdAt',
-      // 200 rather than 180: the Korean date (`2026. 12. 4. 오전 4:55:24`) is wider than the
-      // English one and was cut off at 180 by 5 px at the default font size.
-      width: 200,
+      // 226 rather than 200: the French (Canada) date (`2026-12-28 23 h 58 min 58 s`) is 184 px
+      // wide at the default 14 px font (Noto Sans digits are 8 px each, so every date is the
+      // same width) and the cell adds 19 px of padding on each side, so 200 cut it off at
+      // `05 h 38 min ...`. 184 + 38 = 222, plus 4 px to spare for a font with wider letters.
+      // The Korean date (`2026. 12. 28. 오후 11:58:58`, 171 px) and the English one
+      // (`12/28/2026, 11:58:58 PM`, 162 px) fit in it too. Before that, 200 rather than 180: the
+      // Korean date was cut off at 180 by 5 px.
+      width: 226,
     },
     {
       id: 'updatedAt',
       header: intl.formatMessage(messages.columnUpdated),
       cell: (item: ConfigVersion) => (item.updatedAt ? formatDateTime(new Date(item.updatedAt)) : '-'),
       sortingField: 'updatedAt',
-      width: 200,
+      // 226, as for `createdAt` above.
+      width: 226,
     },
     {
       id: 'history',

@@ -1,0 +1,441 @@
+{
+  "_comment": "The resources the extension Terraform runner left on a Terraform host, as this release's base (0.7.1 development, before the runner's removal) declared them, and the two conditions they hang on. scripts/tests/test_extension_runner_retirement.py requires the template to keep each one exactly so: a host that had the runner keeps every one unchanged across the upgrade. Change an entry only for a change you have checked updates the resource in place on such a host, never one that replaces or deletes it.",
+  "conditions": {
+    "IsExtensionTerraformRunner": {
+      "!And": [
+        {
+          "!Condition": "IsTerraformHost"
+        },
+        {
+          "!Equals": [
+            {
+              "!Ref": "EnableExtensionTerraformRunner"
+            },
+            "true"
+          ]
+        },
+        {
+          "!Condition": "HasConfigurationBucket"
+        }
+      ]
+    },
+    "IsExtensionTerraformRunnerWithoutBoundary": {
+      "!And": [
+        {
+          "!Condition": "IsExtensionTerraformRunner"
+        },
+        {
+          "!Not": [
+            {
+              "!Condition": "HasPermissionsBoundary"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resources": {
+    "ExtensionRoleBoundaryPolicy": {
+      "Condition": "IsExtensionTerraformRunnerWithoutBoundary",
+      "Properties": {
+        "Description": "Permissions boundary of the roles the extension Terraform runner creates.",
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "athena:*",
+                "aws-marketplace:*",
+                "bedrock:*",
+                "bedrock-agentcore:*",
+                "cloudwatch:*",
+                "comprehend:*",
+                "dynamodb:*",
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:Describe*",
+                "ec2:AssignPrivateIpAddresses",
+                "ec2:UnassignPrivateIpAddresses",
+                "ecr:*",
+                "events:PutEvents",
+                "events:Describe*",
+                "events:List*",
+                "execute-api:*",
+                "glue:*",
+                "kms:Decrypt",
+                "kms:Encrypt",
+                "kms:ReEncrypt*",
+                "kms:GenerateDataKey*",
+                "kms:DescribeKey",
+                "logs:*",
+                "s3:*",
+                "scheduler:*",
+                "secretsmanager:GetSecretValue",
+                "sns:*",
+                "sqs:*",
+                "ssm:GetParameter*",
+                "states:Describe*",
+                "states:List*",
+                "states:Get*",
+                "states:StopExecution",
+                "states:SendTask*",
+                "sts:GetCallerIdentity",
+                "tag:GetResources",
+                "textract:*",
+                "xray:*",
+                "cloudformation:Describe*",
+                "cloudformation:List*",
+                "cloudformation:Get*",
+                "iam:GetRole",
+                "iam:CreateServiceLinkedRole"
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+              "Sid": "ExtensionWorkloads"
+            },
+            {
+              "Action": "kms:CreateGrant",
+              "Condition": {
+                "Bool": {
+                  "kms:GrantIsForAWSResource": "true"
+                }
+              },
+              "Effect": "Allow",
+              "Resource": "*",
+              "Sid": "GrantsForServices"
+            },
+            {
+              "Action": [
+                "s3:DeleteBucket",
+                "s3:DeleteBucketPolicy",
+                "s3:PutBucketAcl",
+                "s3:PutBucketPolicy",
+                "s3:PutBucketPublicAccessBlock",
+                "s3:PutBucketVersioning",
+                "s3:PutBucketOwnershipControls",
+                "s3:PutBucketLogging",
+                "s3:PutEncryptionConfiguration",
+                "s3:PutLifecycleConfiguration",
+                "s3:PutReplicationConfiguration",
+                "s3:PutBucketObjectLockConfiguration",
+                "s3:PutBucketNotification",
+                "dynamodb:DeleteTable",
+                "dynamodb:UpdateTable",
+                "dynamodb:DeleteBackup",
+                "dynamodb:UpdateContinuousBackups",
+                "dynamodb:UpdateTimeToLive",
+                "dynamodb:PutResourcePolicy",
+                "dynamodb:DeleteResourcePolicy",
+                "sqs:DeleteQueue",
+                "sqs:SetQueueAttributes",
+                "sqs:AddPermission",
+                "sqs:RemovePermission",
+                "sns:DeleteTopic",
+                "sns:SetTopicAttributes",
+                "sns:AddPermission",
+                "sns:RemovePermission",
+                "logs:DeleteLogGroup",
+                "logs:PutRetentionPolicy",
+                "logs:DeleteRetentionPolicy",
+                "logs:DisassociateKmsKey"
+              ],
+              "Effect": "Deny",
+              "NotResource": [
+                {
+                  "!Sub": "arn:${AWS::Partition}:s3:::*-feature-*"
+                },
+                {
+                  "!Sub": "arn:${AWS::Partition}:s3:::*-cfnbridge-*"
+                },
+                {
+                  "!Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MainStackName}-feature-*"
+                },
+                {
+                  "!Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${MainStackName}-feature-*"
+                },
+                {
+                  "!Sub": "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${MainStackName}-feature-*"
+                },
+                {
+                  "!Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${MainStackName}-feature-*"
+                }
+              ],
+              "Sid": "NoHostResourceControl"
+            },
+            {
+              "Action": "lambda:*",
+              "Condition": {
+                "StringEquals": {
+                  "aws:ResourceTag/idp:extension-runner": {
+                    "!Ref": "MainStackName"
+                  }
+                }
+              },
+              "Effect": "Allow",
+              "Resource": {
+                "!Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-feature-*"
+              },
+              "Sid": "ExtensionFunctions"
+            },
+            {
+              "Action": "lambda:InvokeFunction",
+              "Effect": "Allow",
+              "Resource": {
+                "!Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-*"
+              },
+              "Sid": "HostInstallHooks"
+            },
+            {
+              "Action": "lambda:InvokeFunction",
+              "Condition": {
+                "StringEquals": {
+                  "aws:ResourceTag/idp:api-resolver": "true"
+                }
+              },
+              "Effect": "Deny",
+              "Resource": {
+                "!Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              },
+              "Sid": "NoApiResolverInvoke"
+            },
+            {
+              "Action": "iam:PassRole",
+              "Condition": {
+                "StringEquals": {
+                  "iam:ResourceTag/idp:extension-runner": {
+                    "!Ref": "MainStackName"
+                  }
+                }
+              },
+              "Effect": "Allow",
+              "Resource": {
+                "!Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${MainStackName}-feature-*"
+              },
+              "Sid": "PassOnlyExtensionRoles"
+            },
+            {
+              "Action": [
+                "states:StartExecution",
+                "states:StartSyncExecution"
+              ],
+              "Condition": {
+                "StringEquals": {
+                  "aws:ResourceTag/idp:extension-runner": {
+                    "!Ref": "MainStackName"
+                  }
+                }
+              },
+              "Effect": "Allow",
+              "Resource": {
+                "!Sub": "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${MainStackName}-feature-*"
+              },
+              "Sid": "ExtensionStateMachines"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "Type": "AWS::IAM::ManagedPolicy"
+    },
+    "ExtensionTerraformPermissionsBoundaryArnParameter": {
+      "Condition": "IsExtensionTerraformRunner",
+      "Properties": {
+        "Description": "The permissions boundary the extension Terraform runner puts on every extension role.",
+        "Name": {
+          "!Sub": "/idp/${MainStackName}/ExtensionTerraformPermissionsBoundaryArn"
+        },
+        "Type": "String",
+        "Value": {
+          "!If": [
+            "HasPermissionsBoundary",
+            {
+              "!Ref": "PermissionsBoundaryArn"
+            },
+            {
+              "!Ref": "ExtensionRoleBoundaryPolicy"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::SSM::Parameter"
+    },
+    "ExtensionTerraformRunsTable": {
+      "Condition": "IsExtensionTerraformRunner",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "featureId",
+            "AttributeType": "S"
+          },
+          {
+            "AttributeName": "runId",
+            "AttributeType": "S"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "KeySchema": [
+          {
+            "AttributeName": "featureId",
+            "KeyType": "HASH"
+          },
+          {
+            "AttributeName": "runId",
+            "KeyType": "RANGE"
+          }
+        ],
+        "PointInTimeRecoverySpecification": {
+          "PointInTimeRecoveryEnabled": true
+        },
+        "SSESpecification": {
+          "KMSMasterKeyId": {
+            "!If": [
+              "HasCustomerManagedEncryptionKey",
+              {
+                "!Ref": "CustomerManagedEncryptionKeyArn"
+              },
+              {
+                "!Ref": "AWS::NoValue"
+              }
+            ]
+          },
+          "SSEEnabled": true,
+          "SSEType": "KMS"
+        },
+        "TimeToLiveSpecification": {
+          "AttributeName": "expiresAt",
+          "Enabled": true
+        }
+      },
+      "Type": "AWS::DynamoDB::Table"
+    },
+    "ExtensionTerraformStateBucket": {
+      "Condition": "IsExtensionTerraformRunner",
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "BucketKeyEnabled": true,
+              "ServerSideEncryptionByDefault": {
+                "KMSMasterKeyID": {
+                  "!If": [
+                    "HasCustomerManagedEncryptionKey",
+                    {
+                      "!Ref": "CustomerManagedEncryptionKeyArn"
+                    },
+                    {
+                      "!Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                "SSEAlgorithm": {
+                  "!If": [
+                    "HasCustomerManagedEncryptionKey",
+                    "aws:kms",
+                    "AES256"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "ExpireOldStateVersions",
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 90
+              },
+              "Status": "Enabled"
+            },
+            {
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 1
+              },
+              "Id": "AbortIncompleteUploads",
+              "Status": "Enabled"
+            }
+          ]
+        },
+        "LoggingConfiguration": {
+          "!If": [
+            "HasLoggingBucket",
+            {
+              "DestinationBucketName": {
+                "!Ref": "LoggingBucketName"
+              },
+              "LogFilePrefix": "extension-terraform-state-logs/"
+            },
+            {
+              "!Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        }
+      },
+      "Type": "AWS::S3::Bucket",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "ExtensionTerraformStateBucketNameParameter": {
+      "Condition": "IsExtensionTerraformRunner",
+      "Properties": {
+        "Description": "The bucket the extension Terraform runner keeps extension state in.",
+        "Name": {
+          "!Sub": "/idp/${MainStackName}/ExtensionTerraformStateBucketName"
+        },
+        "Type": "String",
+        "Value": {
+          "!Ref": "ExtensionTerraformStateBucket"
+        }
+      },
+      "Type": "AWS::SSM::Parameter"
+    },
+    "ExtensionTerraformStateBucketPolicy": {
+      "Condition": "IsExtensionTerraformRunner",
+      "Properties": {
+        "Bucket": {
+          "!Ref": "ExtensionTerraformStateBucket"
+        },
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "s3:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              },
+              "Effect": "Deny",
+              "Principal": "*",
+              "Resource": [
+                {
+                  "!GetAtt": "ExtensionTerraformStateBucket.Arn"
+                },
+                {
+                  "!Sub": "${ExtensionTerraformStateBucket.Arn}/*"
+                }
+              ],
+              "Sid": "DenyInsecureTransport"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "Type": "AWS::S3::BucketPolicy"
+    }
+  }
+}

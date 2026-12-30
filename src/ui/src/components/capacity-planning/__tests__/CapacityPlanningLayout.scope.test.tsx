@@ -69,6 +69,13 @@ vi.mock('../../common/DateRangeModal', () => ({ default: () => null }));
 
 import CapacityPlanningLayout from '../CapacityPlanningLayout';
 
+// The page's text is react-intl messages, so every render here is under English.
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+
 const SCOPE = ['tenant-a_*'];
 
 const listAnswered = (versions: ListedVersion[]) => {
@@ -134,7 +141,7 @@ beforeEach(() => {
 describe('CapacityPlanningLayout — a scoped caller', () => {
   it('reads only the in-scope profile it selects, never default', async () => {
     scopedTo(SCOPE);
-    const { rerender } = render(<CapacityPlanningLayout />);
+    const { rerender } = render(<CapacityPlanningLayout />, { wrapper: English });
     await settle();
     expect(requestedProfiles()).toEqual([]);
 
@@ -148,7 +155,7 @@ describe('CapacityPlanningLayout — a scoped caller', () => {
   it('says plainly that the scope holds no profile instead of saying the configuration is not loaded', async () => {
     scopedTo(SCOPE);
     listAnswered([]);
-    render(<CapacityPlanningLayout />);
+    render(<CapacityPlanningLayout />, { wrapper: English });
     await settle();
 
     expect(screen.getByText('No configuration profiles in your scope')).toBeInTheDocument();
@@ -159,7 +166,7 @@ describe('CapacityPlanningLayout — a scoped caller', () => {
 
 describe('CapacityPlanningLayout — an unscoped caller', () => {
   it('reads default on arrival, then the active profile once the list answers', async () => {
-    const { rerender } = render(<CapacityPlanningLayout />);
+    const { rerender } = render(<CapacityPlanningLayout />, { wrapper: English });
     await settle();
     expect(requestedProfiles()).toEqual(['default']);
 
@@ -176,7 +183,7 @@ describe('CapacityPlanningLayout — answers that arrive out of order', () => {
   it('uses the selected profile when default, asked for first, answers last', async () => {
     const release = holdEveryRequest();
     state.role = { allowedConfigVersions: null, loading: true };
-    const { rerender } = render(<CapacityPlanningLayout />);
+    const { rerender } = render(<CapacityPlanningLayout />, { wrapper: English });
     await settle();
     listAnswered([{ versionName: 'default' }, { versionName: 'lending', isActive: true }]);
     rerender(<CapacityPlanningLayout />);
@@ -196,7 +203,7 @@ describe('CapacityPlanningLayout — answers that arrive out of order', () => {
   it('does not read default once it has selected a profile, even when the scope then reads as unrestricted', async () => {
     const release = holdEveryRequest();
     state.role = { allowedConfigVersions: null, loading: true };
-    const { rerender } = render(<CapacityPlanningLayout />);
+    const { rerender } = render(<CapacityPlanningLayout />, { wrapper: English });
     await settle();
     listAnswered([{ versionName: 'tenant-a_dev', isActive: true }]);
     rerender(<CapacityPlanningLayout />);
@@ -225,13 +232,6 @@ describe('CapacityPlanningLayout — processing mode', () => {
       },
     },
   });
-
-  // The Blueprint-mode notice is a react-intl message, so this block renders under English.
-  const English = ({ children }: { children: React.ReactNode }) => (
-    <IntlProvider locale="en" defaultLocale="en">
-      {children}
-    </IntlProvider>
-  );
 
   const renderWithProfile = async (config: Record<string, unknown>) => {
     const release = holdEveryRequest();

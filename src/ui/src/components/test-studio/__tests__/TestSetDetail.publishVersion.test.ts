@@ -146,10 +146,11 @@ describe('publishing a version from the set detail page', () => {
     // Every branch of the reason is a string, so nothing dims without explanation.
     expect(DETAIL).toMatch(/disabled=\{publishBlockedReason !== null\}/);
     const reason = DETAIL.slice(DETAIL.indexOf('const publishBlockedReason ='), DETAIL.indexOf('const hasConfidence ='));
-    expect(reason).toMatch(/isLoading\s*\n?\s*\? 'Loading this test set'/);
+    expect(reason).toMatch(/isLoading\s*\n?\s*\? intl\.formatMessage\(messages\.blockedLoading\)/);
+    expect(DETAIL).toMatch(/defaultMessage: 'Loading this test set'/);
     // FAILED is terminal, so it gets its own sentence rather than "wait".
-    expect(reason).toMatch(/setStatus === 'FAILED'/);
-    expect(reason).toMatch(/nothing settled to record/);
+    expect(reason).toMatch(/setStatus === 'FAILED'\s*\n?\s*\? intl\.formatMessage\(messages\.blockedFailed\)/);
+    expect(DETAIL).toMatch(/nothing settled to record/);
   });
 
   it('does not read a failed document load as an empty set', () => {
@@ -201,7 +202,7 @@ describe('the permission guard on publishing', () => {
     // canWrite is that pair, so the control cannot drift wider than the server.
     expect(ROLE).toMatch(/const canWrite = isAdmin \|\| isAuthor;/);
     expect(DETAIL).toMatch(/const \{ isAdmin, canWrite \} = useUserRole\(\);/);
-    const header = DETAIL.slice(DETAIL.indexOf('<Header\n                variant="h1"'), DETAIL.indexOf('Test Set: {testSetId}'));
+    const header = DETAIL.slice(DETAIL.indexOf('<Header\n                variant="h1"'), DETAIL.indexOf('{...messages.pageTitle}'));
     expect(header).toMatch(/canWrite \? \(/);
     expect(header).toMatch(/onClick=\{openPublishDialog\}/);
   });
@@ -215,7 +216,8 @@ describe('the test set table', () => {
   });
 
   it("still reports each set's version at a glance", () => {
-    expect(TEST_SETS).toMatch(/id: 'version',\n {6}header: 'Version'/);
+    expect(TEST_SETS).toMatch(/id: 'version',\n {6}header: intl\.formatMessage\(messages\.columnVersion\)/);
+    expect(TEST_SETS).toMatch(/columnVersion: \{\n\s+id: '[\w.]+',\n\s+defaultMessage: 'Version'/);
     expect(TEST_SETS).toMatch(/item\.activeReference/);
   });
 

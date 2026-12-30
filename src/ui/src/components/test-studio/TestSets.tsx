@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 import useLocaleCollection from '../../hooks/use-locale-collection';
-import type { SelectProps } from '@cloudscape-design/components';
 import {
   Container,
   Header,
@@ -28,15 +27,19 @@ import useUserRole from '../../hooks/use-user-role';
 import { deleteTestSets, getTestSets, estimateReviewEffort, getDraftLabelJob, updateTestSet } from '../../graphql/generated';
 import type { DocumentClassType } from '../../graphql/generated/schema-types';
 import { getErrorMessage } from '../../utils/errorUtils';
+import { describeServerText, extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import GenerateSyntheticDataModal from './GenerateSyntheticDataModal';
 import CreateTestSetWizard from './CreateTestSetWizard';
 import AddDocumentsModals, { type AddDocumentsMode } from './AddDocumentsModals';
-import { LabelAccuracyLegend, renderLabelAccuracy } from './TestSetDetail';
+import { LabelAccuracyLegend, labelAccuracyLegendTrigger, renderLabelAccuracy } from './TestSetDetail';
 import { testSetDetailHref, testSetAnnotateHref, testSetReviewedHref } from '../../routes/constants';
-import { EDIT_GROUND_TRUTH_LABEL } from '../common/labels';
+import { editGroundTruthMessages } from '../common/labels';
 import ReviewEffortModal from './ReviewEffortModal';
 import { useFormatters } from '../../i18n/format';
+import { compareByShownText } from '../../i18n/collate';
+import { columnWidthsKey, headerMinWidth } from './headerWidths';
+import { documentClassTypeLabel, documentClassTypeOptions } from './testSetOptions';
 import { colorTextBodySecondary, colorTextStatusInactive } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
@@ -118,12 +121,462 @@ const generationMessages = defineMessages<{
   },
 });
 
-const DOCUMENT_CLASS_TYPE_OPTIONS: SelectProps.Option[] = [
-  { label: 'Unspecified', value: '' },
-  { label: 'Single Class', value: 'SINGLE_CLASS' },
-  { label: 'Multi Class', value: 'MULTI_CLASS' },
-  { label: 'Packet Splitting', value: 'PACKET_SPLITTING' },
-];
+/** A notice: text, or a message worded when shown; `reasonFrom` is an error whose text, worded when shown, is its {reason}. */
+type Notice =
+  | string
+  | { readonly message: MessageDescriptor; readonly values?: Record<string, string | number>; readonly reasonFrom?: unknown };
+
+const messages = defineMessages<{
+  updatedNotice: { readonly name: string; readonly count: number };
+  loadFailed: { readonly reason: string };
+  loadFailedUnknown: NoMessageValues;
+  refreshFailed: { readonly reason: string };
+  noneSelected: NoMessageValues;
+  descriptionTooLong: NoMessageValues;
+  updated: { readonly name: string };
+  updateNoData: NoMessageValues;
+  updateFailed: { readonly reason: string };
+  deleted: { readonly count: number };
+  columnName: NoMessageValues;
+  columnId: NoMessageValues;
+  columnDescription: NoMessageValues;
+  columnFilePattern: NoMessageValues;
+  columnFiles: NoMessageValues;
+  columnSource: NoMessageValues;
+  sourceSynthetic: NoMessageValues;
+  sourceUploaded: NoMessageValues;
+  sourceMixed: NoMessageValues;
+  columnLabels: NoMessageValues;
+  labeling: NoMessageValues;
+  labelingFailed: NoMessageValues;
+  labelUnlabeled: NoMessageValues;
+  labelDraft: NoMessageValues;
+  labelLabeled: NoMessageValues;
+  columnVersion: NoMessageValues;
+  versionDraft: NoMessageValues;
+  versionActive: { readonly version: number };
+  versionNoRef: { readonly version: number };
+  versionBehind: { readonly version: number };
+  columnClassType: NoMessageValues;
+  columnStatus: NoMessageValues;
+  statusQueued: NoMessageValues;
+  statusCopying: NoMessageValues;
+  statusUpdating: NoMessageValues;
+  statusCompleted: NoMessageValues;
+  statusFailed: NoMessageValues;
+  updatingBadge: NoMessageValues;
+  failedWhy: NoMessageValues;
+  columnCreated: NoMessageValues;
+  pageDescription: NoMessageValues;
+  refresh: NoMessageValues;
+  browseDocuments: NoMessageValues;
+  addDocuments: NoMessageValues;
+  fromProcessed: NoMessageValues;
+  fromBucket: NoMessageValues;
+  adminsOnly: NoMessageValues;
+  fromZip: NoMessageValues;
+  editDetails: NoMessageValues;
+  delete: NoMessageValues;
+  actions: NoMessageValues;
+  createTestSet: NoMessageValues;
+  heading: { readonly count: number };
+  loading: NoMessageValues;
+  emptyTitle: NoMessageValues;
+  emptyBody: NoMessageValues;
+  editHeader: NoMessageValues;
+  cancel: NoMessageValues;
+  save: NoMessageValues;
+  editNameLabel: NoMessageValues;
+  editDescriptionLabel: NoMessageValues;
+  editDescriptionHelp: NoMessageValues;
+  editDescriptionPlaceholder: NoMessageValues;
+  editClassTypeLabel: NoMessageValues;
+  editClassTypeHelp: NoMessageValues;
+  deleteHeader: NoMessageValues;
+  deleteConfirmButton: NoMessageValues;
+  deleteQuestion: { readonly count: number };
+}>({
+  updatedNotice: {
+    id: 'testStudio.testSets.updatedNotice',
+    defaultMessage: 'Test set "{name}" updated — now {count, plural, one {# document} other {# documents}}.',
+    description:
+      'Success message on the Test Sets page when documents finished being added to a test set. {name} is the test set name; {count} is the number of documents it now holds.',
+  },
+  loadFailed: {
+    id: 'testStudio.testSets.loadFailed',
+    defaultMessage: 'Failed to load test sets: {reason}',
+    description:
+      'Error on the Test Sets page when the list could not be loaded. {reason} is the error text, usually from the server and untranslated, or the unknown-error text.',
+  },
+  loadFailedUnknown: {
+    id: 'testStudio.testSets.loadFailedUnknown',
+    defaultMessage: 'Failed to load test sets: Unknown error',
+    description: 'Error on the Test Sets page when the list could not be loaded and the failure carried no message.',
+  },
+  refreshFailed: {
+    id: 'testStudio.testSets.refreshFailed',
+    defaultMessage: 'Failed to refresh test sets: {reason}',
+    description:
+      'Error on the Test Sets page when the refresh button failed to reload the list. {reason} is the error text, usually from the server, untranslated.',
+  },
+  noneSelected: {
+    id: 'testStudio.testSets.noneSelected',
+    defaultMessage: 'No test set selected',
+    description: 'Error in the Edit Test Set dialog of the Test Sets page when the user saves with no test set selected.',
+  },
+  descriptionTooLong: {
+    id: 'testStudio.testSets.descriptionTooLong',
+    defaultMessage: 'Description cannot exceed 500 characters',
+    description:
+      'Error in the Edit Test Set dialog of the Test Sets page, and under its Description field, when the description is longer than 500 characters.',
+  },
+  updated: {
+    id: 'testStudio.testSets.updated',
+    defaultMessage: 'Successfully updated test set "{name}"',
+    description: 'Success message on the Test Sets page after the Edit Test Set dialog saved. {name} is the test set name.',
+  },
+  updateNoData: {
+    id: 'testStudio.testSets.updateNoData',
+    defaultMessage: 'Failed to update test set - no data returned',
+    description: 'Error in the Edit Test Set dialog of the Test Sets page when the server answered the save without the updated test set.',
+  },
+  updateFailed: {
+    id: 'testStudio.testSets.updateFailed',
+    defaultMessage: 'Failed to update test set: {reason}',
+    description:
+      'Error in the Edit Test Set dialog of the Test Sets page when the save failed. {reason} is the error text, usually from the server, untranslated.',
+  },
+  deleted: {
+    id: 'testStudio.testSets.deleted',
+    defaultMessage: 'Successfully deleted {count, plural, one {# test set} other {# test sets}}',
+    description: 'Success message on the Test Sets page after a delete. {count} is the number of test sets deleted (at least 1).',
+  },
+  columnName: {
+    id: 'testStudio.testSets.columnName',
+    defaultMessage: 'Test Set Name',
+    description: 'Column header of the Test Sets table: the test set name, a link to its page.',
+  },
+  columnId: {
+    id: 'testStudio.testSets.columnId',
+    defaultMessage: 'Test Set ID',
+    description: 'Column header of the Test Sets table: the test set id.',
+  },
+  columnDescription: {
+    id: 'testStudio.testSets.columnDescription',
+    defaultMessage: 'Description',
+    description: 'Column header of the Test Sets table: the test set description.',
+  },
+  columnFilePattern: {
+    id: 'testStudio.testSets.columnFilePattern',
+    defaultMessage: 'File Pattern',
+    description: 'Column header of the Test Sets table: the file pattern the set was created from, if any.',
+  },
+  columnFiles: {
+    id: 'testStudio.testSets.columnFiles',
+    defaultMessage: 'Files',
+    description: 'Column header of the Test Sets table: the number of documents in the set. Short.',
+  },
+  columnSource: {
+    id: 'testStudio.testSets.columnSource',
+    defaultMessage: 'Source',
+    description: 'Column header of the Test Sets table: where the documents came from (synthetic, uploaded, mixed).',
+  },
+  sourceSynthetic: {
+    id: 'testStudio.testSets.sourceSynthetic',
+    defaultMessage: 'Synthetic',
+    description: 'Badge in the Source column of the Test Sets table: the documents were generated. Short.',
+  },
+  sourceUploaded: {
+    id: 'testStudio.testSets.sourceUploaded',
+    defaultMessage: 'Uploaded',
+    description: 'Badge in the Source column of the Test Sets table: the documents were uploaded or picked from a bucket. Short.',
+  },
+  sourceMixed: {
+    id: 'testStudio.testSets.sourceMixed',
+    defaultMessage: 'Mixed',
+    description: 'Badge in the Source column of the Test Sets table: some documents were generated and some uploaded. Short.',
+  },
+  columnLabels: {
+    id: 'testStudio.testSets.columnLabels',
+    defaultMessage: 'Labels',
+    description: 'Column header of the Test Sets table: the state of the set’s ground-truth labels.',
+  },
+  labeling: {
+    id: 'testStudio.testSets.labeling',
+    defaultMessage: 'Labeling',
+    description: 'Status in the Labels column of the Test Sets table while a draft-labeling job runs for the set. Short.',
+  },
+  labelingFailed: {
+    id: 'testStudio.testSets.labelingFailed',
+    defaultMessage: 'Labeling failed',
+    description: 'Status in the Labels column of the Test Sets table when the set’s draft-labeling job failed. Short.',
+  },
+  labelUnlabeled: {
+    id: 'testStudio.testSets.labelUnlabeled',
+    defaultMessage: 'Unlabeled',
+    description: 'Badge in the Labels column of the Test Sets table: the set has documents without ground truth. Short.',
+  },
+  labelDraft: {
+    id: 'testStudio.testSets.labelDraft',
+    defaultMessage: 'Draft (machine)',
+    description: 'Badge in the Labels column of the Test Sets table: the labels are machine drafts not yet reviewed. Short.',
+  },
+  labelLabeled: {
+    id: 'testStudio.testSets.labelLabeled',
+    defaultMessage: 'Labeled',
+    description: 'Badge in the Labels column of the Test Sets table: every document has reviewed ground truth. Short.',
+  },
+  columnVersion: {
+    id: 'testStudio.testSets.columnVersion',
+    defaultMessage: 'Version',
+    description: 'Column header of the Test Sets table: the published version runs are scored against.',
+  },
+  versionDraft: {
+    id: 'testStudio.testSets.versionDraft',
+    defaultMessage: 'draft',
+    description: 'Value of the Version column of the Test Sets table when the set has no published version yet. Lower case in English.',
+  },
+  versionActive: {
+    id: 'testStudio.testSets.versionActive',
+    defaultMessage: 'v{version}',
+    description:
+      'Badge in the Version column of the Test Sets table: the active reference version. {version} is its number; v abbreviates version.',
+  },
+  versionNoRef: {
+    id: 'testStudio.testSets.versionNoRef',
+    defaultMessage: 'v{version} (no ref)',
+    description:
+      'Badge in the Version column of the Test Sets table when versions are published but none is the active reference. {version} is the latest version number; "ref" abbreviates reference.',
+  },
+  versionBehind: {
+    id: 'testStudio.testSets.versionBehind',
+    defaultMessage: '· latest v{version}',
+    description:
+      'Note after the version badge in the Version column of the Test Sets table when a newer version is published than the active reference. {version} is the latest version number. The middle dot separates it from the badge.',
+  },
+  columnClassType: {
+    id: 'testStudio.testSets.columnClassType',
+    defaultMessage: 'Classification Type',
+    description:
+      'Column header of the Test Sets table: the document classification type of the set (single class, multi class, packet splitting).',
+  },
+  columnStatus: {
+    id: 'testStudio.testSets.columnStatus',
+    defaultMessage: 'Status',
+    description: 'Column header of the Test Sets table: the state of the set (being copied, completed, failed, ...).',
+  },
+  statusQueued: {
+    id: 'testStudio.testSets.statusQueued',
+    defaultMessage: 'QUEUED',
+    description:
+      'Status of a test set in the Status column of the Test Sets table: waiting for its documents to be copied. Shown in capitals in English.',
+  },
+  statusCopying: {
+    id: 'testStudio.testSets.statusCopying',
+    defaultMessage: 'COPYING',
+    description:
+      'Status of a test set in the Status column of the Test Sets table: its documents are being copied in. Shown in capitals in English.',
+  },
+  statusUpdating: {
+    id: 'testStudio.testSets.statusUpdating',
+    defaultMessage: 'UPDATING',
+    description:
+      'Status of a test set in the Status column of the Test Sets table: documents are being added. Shown in capitals in English.',
+  },
+  statusCompleted: {
+    id: 'testStudio.testSets.statusCompleted',
+    defaultMessage: 'COMPLETED',
+    description: 'Status of a test set in the Status column of the Test Sets table: ready to use. Shown in capitals in English.',
+  },
+  statusFailed: {
+    id: 'testStudio.testSets.statusFailed',
+    defaultMessage: 'FAILED',
+    description:
+      'Status of a test set in the Status column of the Test Sets table: creating it failed, with no reason recorded. Shown in capitals in English.',
+  },
+  updatingBadge: {
+    id: 'testStudio.testSets.updatingBadge',
+    defaultMessage: 'Updating...',
+    description: 'Badge in the Status column of the Test Sets table while documents are being added to the set. Short.',
+  },
+  failedWhy: {
+    id: 'testStudio.testSets.failedWhy',
+    defaultMessage: 'FAILED — why?',
+    description:
+      'Status in the Status column of the Test Sets table when creating the set failed with a reason; clicking it opens the reason. FAILED is the status, in capitals in English.',
+  },
+  columnCreated: {
+    id: 'testStudio.testSets.columnCreated',
+    defaultMessage: 'Created',
+    description: 'Column header of the Test Sets table: the date the set was created.',
+  },
+  pageDescription: {
+    id: 'testStudio.testSets.pageDescription',
+    defaultMessage: 'Manage test sets for document processing',
+    description: 'Description under the "Test Sets" heading of the Test Sets page.',
+  },
+  refresh: {
+    id: 'testStudio.testSets.refresh',
+    defaultMessage: 'Refresh test set list',
+    description: 'Screen-reader label of the refresh icon button of the Test Sets page.',
+  },
+  browseDocuments: {
+    id: 'testStudio.testSets.browseDocuments',
+    defaultMessage: 'Browse documents',
+    description: 'Item of the Actions menu of the Test Sets page: opens the selected set’s page.',
+  },
+  addDocuments: {
+    id: 'testStudio.testSets.addDocuments',
+    defaultMessage: 'Add documents',
+    description: 'Item of the Actions menu of the Test Sets page that opens a submenu of ways to add documents to the selected set.',
+  },
+  fromProcessed: {
+    id: 'testStudio.testSets.fromProcessed',
+    defaultMessage: 'From processed documents',
+    description: 'Item of the "Add documents" submenu of the Test Sets page: pick documents the solution already processed.',
+  },
+  fromBucket: {
+    id: 'testStudio.testSets.fromBucket',
+    defaultMessage: 'From files in a bucket',
+    description: 'Item of the "Add documents" submenu of the Test Sets page: pick files in an S3 bucket by file pattern.',
+  },
+  adminsOnly: {
+    id: 'testStudio.testSets.adminsOnly',
+    defaultMessage: 'Administrators only',
+    description:
+      'Reason shown beside the disabled "From files in a bucket" item of the Test Sets page’s Actions menu for a user who is not an Admin.',
+  },
+  fromZip: {
+    id: 'testStudio.testSets.fromZip',
+    defaultMessage: 'From a zip upload',
+    description: 'Item of the "Add documents" submenu of the Test Sets page: upload a zip of documents.',
+  },
+  editDetails: {
+    id: 'testStudio.testSets.editDetails',
+    defaultMessage: 'Edit details',
+    description: 'Item of the Actions menu of the Test Sets page: opens the Edit Test Set dialog for the selected set.',
+  },
+  delete: {
+    id: 'testStudio.testSets.delete',
+    defaultMessage: 'Delete',
+    description: 'Item of the Actions menu of the Test Sets page: asks to delete the selected sets.',
+  },
+  actions: {
+    id: 'testStudio.testSets.actions',
+    defaultMessage: 'Actions',
+    description: 'Menu button of the Test Sets page with the actions on the selected test sets. Short.',
+  },
+  createTestSet: {
+    id: 'testStudio.testSets.createTestSet',
+    defaultMessage: 'Create test set',
+    description: 'Primary button of the Test Sets page that opens the Create test set wizard.',
+  },
+  heading: {
+    id: 'testStudio.testSets.heading',
+    defaultMessage: 'Test Sets ({count, number})',
+    description: 'Heading of the Test Sets page. {count} is the number of test sets listed.',
+  },
+  loading: {
+    id: 'testStudio.testSets.loading',
+    defaultMessage: 'Loading test sets...',
+    description: 'Text of the Test Sets table while the list loads.',
+  },
+  emptyTitle: {
+    id: 'testStudio.testSets.emptyTitle',
+    defaultMessage: 'No test sets',
+    description: 'Bold title of the empty Test Sets table.',
+  },
+  emptyBody: {
+    id: 'testStudio.testSets.emptyBody',
+    defaultMessage: 'No test sets to display.',
+    description: 'Text under the title of the empty Test Sets table.',
+  },
+  editHeader: {
+    id: 'testStudio.testSets.editHeader',
+    defaultMessage: 'Edit Test Set',
+    description: 'Heading of the Edit Test Set dialog of the Test Sets page.',
+  },
+  cancel: {
+    id: 'testStudio.testSets.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Edit Test Set and delete confirmation dialogs of the Test Sets page that closes them without a change.',
+  },
+  save: {
+    id: 'testStudio.testSets.save',
+    defaultMessage: 'Save',
+    description: 'Button of the Edit Test Set dialog of the Test Sets page that saves the changes.',
+  },
+  editNameLabel: {
+    id: 'testStudio.testSets.editNameLabel',
+    defaultMessage: 'Test Set Name',
+    description: 'Label of the read-only name field of the Edit Test Set dialog of the Test Sets page.',
+  },
+  editDescriptionLabel: {
+    id: 'testStudio.testSets.editDescriptionLabel',
+    defaultMessage: 'Description',
+    description: 'Label of the description field of the Edit Test Set dialog of the Test Sets page.',
+  },
+  editDescriptionHelp: {
+    id: 'testStudio.testSets.editDescriptionHelp',
+    defaultMessage: 'Optional description for this test set',
+    description: 'Help under the description field of the Edit Test Set dialog of the Test Sets page.',
+  },
+  editDescriptionPlaceholder: {
+    id: 'testStudio.testSets.editDescriptionPlaceholder',
+    defaultMessage: 'Test set description',
+    description: 'Placeholder of the description field of the Edit Test Set dialog of the Test Sets page.',
+  },
+  editClassTypeLabel: {
+    id: 'testStudio.testSets.editClassTypeLabel',
+    defaultMessage: 'Document Classification Type',
+    description: 'Label of the document classification type drop-down of the Edit Test Set dialog of the Test Sets page.',
+  },
+  editClassTypeHelp: {
+    id: 'testStudio.testSets.editClassTypeHelp',
+    defaultMessage: 'Specify the type of documents in this test set',
+    description: 'Help under the document classification type drop-down of the Edit Test Set dialog of the Test Sets page.',
+  },
+  deleteHeader: {
+    id: 'testStudio.testSets.deleteHeader',
+    defaultMessage: 'Confirm Delete',
+    description: 'Heading of the dialog of the Test Sets page that asks to confirm deleting the selected test sets.',
+  },
+  deleteConfirmButton: {
+    id: 'testStudio.testSets.deleteConfirmButton',
+    defaultMessage: 'Delete',
+    description: 'Button of the delete confirmation dialog of the Test Sets page that deletes the selected test sets.',
+  },
+  deleteQuestion: {
+    id: 'testStudio.testSets.deleteQuestion',
+    defaultMessage:
+      '{count, plural, one {Are you sure you want to delete the following test set?} other {Are you sure you want to delete the following test sets?}}',
+    description:
+      'Question of the delete confirmation dialog of the Test Sets page, above the list of the selected sets. {count} is how many are selected (at least 1).',
+  },
+});
+
+/** The label of a stored test-set status; one this list does not know is shown as stored. */
+const STATUS_LABELS: Record<string, MessageDescriptor> = {
+  QUEUED: messages.statusQueued,
+  COPYING: messages.statusCopying,
+  UPDATING: messages.statusUpdating,
+  COMPLETED: messages.statusCompleted,
+  FAILED: messages.statusFailed,
+};
+
+/** The label of a stored source; one this list does not know is shown as stored. */
+const SOURCE_LABELS: Record<string, MessageDescriptor> = {
+  synthetic: messages.sourceSynthetic,
+  uploaded: messages.sourceUploaded,
+  mixed: messages.sourceMixed,
+};
+
+/** The label of a stored label state; one this list does not know is shown as stored. */
+const LABEL_STATE_LABELS: Record<string, MessageDescriptor> = {
+  unlabeled: messages.labelUnlabeled,
+  draft: messages.labelDraft,
+  labeled: messages.labelLabeled,
+};
 
 interface TestSetItem {
   id: string;
@@ -183,14 +636,24 @@ const TestSets = (): React.JSX.Element => {
   const [selectedItems, setSelectedItems] = useState<TestSetItem[]>([]);
   // Importing by file pattern searches a whole bucket, so it is Admin-only.
   const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
-  const { formatDate } = useFormatters();
+  const { formatDate, formatNumber } = useFormatters();
   const [showCreateWizard, setShowCreateWizard] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
+  // A notice is text, or a message worded when shown: loadTestSets runs from polls set up
+  // at mount, whose closure holds the intl of that first render.
+  const [error, setError] = useState<Notice>('');
+  const [successMessage, setSuccessMessage] = useState<Notice>('');
+  const noticeText = (notice: Notice): string =>
+    typeof notice === 'string'
+      ? notice
+      : intl.formatMessage(
+          notice.message,
+          notice.reasonFrom === undefined ? notice.values : { ...notice.values, reason: getErrorMessage(notice.reasonFrom, intl) },
+        );
+  const classTypeChoices = documentClassTypeOptions(intl);
   // Sets seen mid-update, so a completion can be announced once when it lands.
   //
   // The outcome of the asynchronous add used to be stored on the record and rendered
@@ -212,7 +675,7 @@ const TestSets = (): React.JSX.Element => {
   const [effortSetId, setEffortSetId] = useState<string | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editDescription, setEditDescription] = useState('');
-  const [editDocumentClassType, setEditDocumentClassType] = useState(DOCUMENT_CLASS_TYPE_OPTIONS[0]);
+  const [editDocumentClassType, setEditDocumentClassType] = useState(classTypeChoices[0]);
 
   /**
    * The name a generation job is shown under. A job adopted without a set id or a
@@ -312,7 +775,7 @@ const TestSets = (): React.JSX.Element => {
         if (ts.status === 'UPDATING') {
           nowUpdating.add(ts.id);
         } else if (wasUpdating.has(ts.id) && ts.status === 'COMPLETED') {
-          setSuccessMessage(`Test set "${ts.name}" updated — now ${ts.fileCount ?? 0} document(s).`);
+          setSuccessMessage({ message: messages.updatedNotice, values: { name: ts.name, count: ts.fileCount ?? 0 } });
         }
       });
       updatingRef.current = nowUpdating;
@@ -331,7 +794,7 @@ const TestSets = (): React.JSX.Element => {
       return new Set(backendTestSets.flatMap((ts) => (ts ? [ts.id] : [])));
     } catch (err) {
       console.error('TestSets: Failed to load test sets:', err);
-      setError(`Failed to load test sets: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      setError(err instanceof Error ? { message: messages.loadFailed, reasonFrom: err } : { message: messages.loadFailedUnknown });
       return null;
     } finally {
       setInitialLoading(false);
@@ -452,7 +915,9 @@ const TestSets = (): React.JSX.Element => {
           setError(
             intl.formatMessage(generationMessages.failed, {
               name: genJobs[jobId]?.name || intl.formatMessage(generationMessages.unnamedJob),
-              reason: job.errorMessage || intl.formatMessage(generationMessages.unknownError),
+              reason: job.errorMessage
+                ? extractGraphQLErrorMessage(job.errorMessage, intl)
+                : intl.formatMessage(generationMessages.unknownError),
             }),
           );
         } else {
@@ -543,8 +1008,8 @@ const TestSets = (): React.JSX.Element => {
       setTestSets((result.data.getTestSets || []).filter((ts): ts is NonNullable<typeof ts> => ts !== null));
     } catch (err) {
       console.error('Error refreshing test sets:', err);
-      const errorMessage = getErrorMessage(err);
-      setError(`Failed to refresh test sets: ${errorMessage}`);
+      const errorMessage = getErrorMessage(err, intl);
+      setError(intl.formatMessage(messages.refreshFailed, { reason: errorMessage }));
     } finally {
       setRefreshing(false);
     }
@@ -553,13 +1018,13 @@ const TestSets = (): React.JSX.Element => {
   const handleEditTestSet = async () => {
     const selected = selectedItems[0];
     if (!selected) {
-      setError('No test set selected');
+      setError(intl.formatMessage(messages.noneSelected));
       return;
     }
 
     // Validate description
     if (editDescription && !validateDescription(editDescription.trim())) {
-      setError('Description cannot exceed 500 characters');
+      setError(intl.formatMessage(messages.descriptionTooLong));
       return;
     }
 
@@ -592,17 +1057,17 @@ const TestSets = (): React.JSX.Element => {
       if (updatedTestSet) {
         // Update the test set in the list
         setTestSets((prev) => prev.map((ts) => (ts.id === updatedTestSet.id ? updatedTestSet : ts)));
-        setSuccessMessage(`Successfully updated test set "${updatedTestSet.name}"`);
+        setSuccessMessage(intl.formatMessage(messages.updated, { name: updatedTestSet.name }));
         setError('');
         setShowEditModal(false);
         setSelectedItems([updatedTestSet]);
       } else {
-        setError('Failed to update test set - no data returned');
+        setError(intl.formatMessage(messages.updateNoData));
       }
     } catch (err) {
       console.error('Error updating test set:', err);
-      const errorMessage = getErrorMessage(err);
-      setError(`Failed to update test set: ${errorMessage}`);
+      const errorMessage = getErrorMessage(err, intl);
+      setError(intl.formatMessage(messages.updateFailed, { reason: errorMessage }));
     } finally {
       setLoading(false);
     }
@@ -620,11 +1085,11 @@ const TestSets = (): React.JSX.Element => {
       });
       setTestSets((prev) => prev.filter((testSet) => !testSetIds.includes(testSet.id)));
       setSelectedItems([]);
-      setSuccessMessage(`Successfully deleted ${deleteCount} test set${deleteCount > 1 ? 's' : ''}`);
+      setSuccessMessage(intl.formatMessage(messages.deleted, { count: deleteCount }));
       setError('');
     } catch (err) {
       console.error('Error deleting test sets:', err);
-      const reason = getErrorMessage(err);
+      const reason = getErrorMessage(err, intl);
       // The server deletes each set it can and reports only the ones it refused
       // (busy) or could not finish, so the rest are already gone. Reload rather
       // than wait for a poll, which may not be running, and count what went.
@@ -683,10 +1148,25 @@ const TestSets = (): React.JSX.Element => {
     sorting: { defaultState: { sortingColumn: { sortingComparator: compareByCreatedAt }, isDescending: true } },
   });
 
+  /** The Source column's text: a known source labeled, any other as stored. */
+  const sourceText = (item: TestSetItem): string => {
+    const source = item.source ?? '';
+    return SOURCE_LABELS[source] ? intl.formatMessage(SOURCE_LABELS[source]) : source;
+  };
+
+  /** The Labels column's text: a running or failed labeling job, else the label state, labeled or as stored. */
+  const labelsText = (item: TestSetItem): string => {
+    if (item.labelJobStatus === 'RUNNING') return intl.formatMessage(messages.labeling);
+    if (item.labelJobStatus === 'FAILED' && item.labelState !== 'labeled') return intl.formatMessage(messages.labelingFailed);
+    const state = item.labelState ?? '';
+    return LABEL_STATE_LABELS[state] ? intl.formatMessage(LABEL_STATE_LABELS[state]) : state;
+  };
+
   const columnDefinitions = [
     {
       id: 'name',
-      header: 'Test Set Name',
+      header: intl.formatMessage(messages.columnName),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnName)),
       // Linked unless the set is still being written, when the detail page would
       // read a half-copied prefix. A settled set is linked whatever its status
       // says — including FAILED, whose detail page the Actions menu already
@@ -696,88 +1176,106 @@ const TestSets = (): React.JSX.Element => {
     },
     {
       id: 'id',
-      header: 'Test Set ID',
+      header: intl.formatMessage(messages.columnId),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnId)),
       cell: (item: TestSetItem) => item.id,
       sortingField: 'id',
     },
     {
       id: 'description',
-      header: 'Description',
+      header: intl.formatMessage(messages.columnDescription),
       cell: (item: TestSetItem) => item.description || '-',
       width: 200,
-      minWidth: 120,
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnDescription)),
     },
     {
       id: 'filePattern',
-      header: 'File Pattern',
+      header: intl.formatMessage(messages.columnFilePattern),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnFilePattern)),
       cell: (item: TestSetItem) => item.filePattern,
     },
     {
       id: 'fileCount',
-      header: 'Files',
-      cell: (item: TestSetItem) => item.fileCount,
+      header: intl.formatMessage(messages.columnFiles),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnFiles)),
+      cell: (item: TestSetItem) => (item.fileCount == null ? item.fileCount : formatNumber(item.fileCount)),
     },
     {
       id: 'source',
-      header: 'Source',
+      header: intl.formatMessage(messages.columnSource),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnSource)),
       cell: (item: TestSetItem) => {
         if (!item.source) {
           return '-';
         }
         const badges: Record<string, React.JSX.Element> = {
-          synthetic: <Badge color="grey">Synthetic</Badge>,
-          uploaded: <Badge color="blue">Uploaded</Badge>,
-          mixed: <Badge color="green">Mixed</Badge>,
+          synthetic: <Badge color="grey">{sourceText(item)}</Badge>,
+          uploaded: <Badge color="blue">{sourceText(item)}</Badge>,
+          mixed: <Badge color="green">{sourceText(item)}</Badge>,
         };
         return badges[item.source] || item.source;
       },
       sortingField: 'source',
+      // Sorted by the label shown, in the UI's language.
+      sortingComparator: compareByShownText(sourceText, intl.locale, (item) => item.source ?? ''),
     },
     {
       id: 'labelState',
-      header: 'Labels',
+      header: intl.formatMessage(messages.columnLabels),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnLabels)),
       cell: (item: TestSetItem) => {
         // A running job outranks the stored labelState: it is the live one.
         if (item.labelJobStatus === 'RUNNING') {
-          return <StatusIndicator type="in-progress">Labeling</StatusIndicator>;
+          return <StatusIndicator type="in-progress">{labelsText(item)}</StatusIndicator>;
         }
         if (item.labelJobStatus === 'FAILED' && item.labelState !== 'labeled') {
-          return <StatusIndicator type="error">Labeling failed</StatusIndicator>;
+          return <StatusIndicator type="error">{labelsText(item)}</StatusIndicator>;
         }
         const badges: Record<string, React.JSX.Element> = {
-          unlabeled: <Badge color="severity-neutral">Unlabeled</Badge>,
-          draft: <Badge color="blue">Draft (machine)</Badge>,
-          labeled: <Badge color="green">Labeled</Badge>,
+          unlabeled: <Badge color="severity-neutral">{labelsText(item)}</Badge>,
+          draft: <Badge color="blue">{labelsText(item)}</Badge>,
+          labeled: <Badge color="green">{labelsText(item)}</Badge>,
         };
         // Sets predating labelState were created with ground truth, so a missing
         // value must not imply they need labeling.
         return item.labelState ? badges[item.labelState] || item.labelState : '-';
       },
       sortingField: 'labelState',
+      // Sorted by the text shown, in the UI's language.
+      sortingComparator: compareByShownText(labelsText, intl.locale, (item) => item.labelState ?? ''),
     },
     {
       id: 'qualityTier',
       // The tier names are meaningless without the scale, and the per-row popover
       // only ever explains the row you are hovering.
       header: <LabelAccuracyLegend />,
+      minWidth: headerMinWidth(intl.formatMessage(labelAccuracyLegendTrigger)),
       cell: (item: TestSetItem) => renderLabelAccuracy(tiers[item.id], item.labelState, estimating[item.id]),
     },
     {
       id: 'version',
-      header: 'Version',
+      header: intl.formatMessage(messages.columnVersion),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnVersion)),
       cell: (item: TestSetItem) => {
         if (!item.latestVersion) {
-          return <span style={{ color: colorTextStatusInactive }}>draft</span>;
+          return (
+            <span style={{ color: colorTextStatusInactive }}>
+              <FormattedMessage {...messages.versionDraft} />
+            </span>
+          );
         }
         // Shows the active reference, which is what runs score against, and notes
         // when the latest published version is ahead of it.
         const active = item.activeReference;
-        const label = active ? `v${active}` : `v${item.latestVersion} (no ref)`;
-        const behind = active && item.latestVersion > active ? ` · latest v${item.latestVersion}` : '';
+        const label = active
+          ? intl.formatMessage(messages.versionActive, { version: active })
+          : intl.formatMessage(messages.versionNoRef, { version: item.latestVersion });
+        const behind =
+          active && item.latestVersion > active ? intl.formatMessage(messages.versionBehind, { version: item.latestVersion }) : '';
         return (
           <span>
             <Badge color="blue">{label}</Badge>
-            {behind && <span style={{ color: colorTextBodySecondary, fontSize: '0.85em' }}>{behind}</span>}
+            {behind && <span style={{ color: colorTextBodySecondary, fontSize: '0.85em' }}> {behind}</span>}
           </span>
         );
       },
@@ -785,22 +1283,24 @@ const TestSets = (): React.JSX.Element => {
     },
     {
       id: 'documentClassType',
-      header: 'Classification Type',
+      header: intl.formatMessage(messages.columnClassType),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnClassType)),
       cell: (item: TestSetItem) => {
         if (!item.documentClassType) {
           return '-';
         }
         const badges: Record<string, React.JSX.Element> = {
-          SINGLE_CLASS: <Badge color="blue">Single Class</Badge>,
-          MULTI_CLASS: <Badge color="green">Multi Class</Badge>,
-          PACKET_SPLITTING: <Badge>Packet Splitting</Badge>,
+          SINGLE_CLASS: <Badge color="blue">{documentClassTypeLabel(intl, 'SINGLE_CLASS')}</Badge>,
+          MULTI_CLASS: <Badge color="green">{documentClassTypeLabel(intl, 'MULTI_CLASS')}</Badge>,
+          PACKET_SPLITTING: <Badge>{documentClassTypeLabel(intl, 'PACKET_SPLITTING')}</Badge>,
         };
         return badges[item.documentClassType] || item.documentClassType;
       },
     },
     {
       id: 'status',
-      header: 'Status',
+      header: intl.formatMessage(messages.columnStatus),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnStatus)),
       cell: (item: TestSetItem) => {
         const status = item.status || '-';
 
@@ -809,7 +1309,11 @@ const TestSets = (): React.JSX.Element => {
         }
 
         if (status === 'UPDATING') {
-          return <Badge color="blue">Updating...</Badge>;
+          return (
+            <Badge color="blue">
+              <FormattedMessage {...messages.updatingBadge} />
+            </Badge>
+          );
         }
 
         if (status === 'FAILED' && item.error) {
@@ -820,18 +1324,21 @@ const TestSets = (): React.JSX.Element => {
           // trigger leaves the indicator a plain span, so nothing is focusable and a
           // keyboard user can never reach the reason.
           return (
-            <Popover dismissButton={false} position="top" size="large" triggerType="text" content={item.error}>
-              <StatusIndicator type="error">FAILED — why?</StatusIndicator>
+            <Popover dismissButton={false} position="top" size="large" triggerType="text" content={describeServerText(item.error, intl)}>
+              <StatusIndicator type="error">
+                <FormattedMessage {...messages.failedWhy} />
+              </StatusIndicator>
             </Popover>
           );
         }
 
-        return status;
+        return STATUS_LABELS[status] ? intl.formatMessage(STATUS_LABELS[status]) : status;
       },
     },
     {
       id: 'createdAt',
-      header: 'Created',
+      header: intl.formatMessage(messages.columnCreated),
+      minWidth: headerMinWidth(intl.formatMessage(messages.columnCreated)),
       cell: (item: TestSetItem) => formatDate(new Date(item.createdAt)),
       sortingComparator: compareByCreatedAt,
     },
@@ -842,33 +1349,42 @@ const TestSets = (): React.JSX.Element => {
       header={
         <Header
           variant="h2"
-          description="Manage test sets for document processing"
+          description={intl.formatMessage(messages.pageDescription)}
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               {/* Everything that acts on the selected set belongs in the single
                   Actions menu, not as another header button. */}
-              <Button iconName="refresh" loading={refreshing} onClick={handleRefresh} ariaLabel="Refresh test set list" />
+              <Button iconName="refresh" loading={refreshing} onClick={handleRefresh} ariaLabel={intl.formatMessage(messages.refresh)} />
               <ButtonDropdown
                 disabled={selectedItems.length === 0 || loading}
                 items={[
-                  { id: 'annotate', text: EDIT_GROUND_TRUTH_LABEL, disabled: selectedItems.length !== 1 || !selectedItems[0]?.fileCount },
-                  { id: 'browse', text: 'Browse documents', disabled: selectedItems.length !== 1 },
+                  {
+                    id: 'annotate',
+                    text: intl.formatMessage(editGroundTruthMessages.label),
+                    disabled: selectedItems.length !== 1 || !selectedItems[0]?.fileCount,
+                  },
+                  { id: 'browse', text: intl.formatMessage(messages.browseDocuments), disabled: selectedItems.length !== 1 },
                   {
                     // Exactly COMPLETED here, deliberately not `!isInFlux`: this
                     // mirrors the resolver's own append guard
                     // (`_begin_test_set_append` rejects anything else), so widening
                     // it would only move the refusal to a server-side error.
                     id: 'add-docs',
-                    text: 'Add documents',
+                    text: intl.formatMessage(messages.addDocuments),
                     disabled: selectedItems.length !== 1 || selectedItems[0]?.status !== 'COMPLETED',
                     items: [
-                      { id: 'docs-processed', text: 'From processed documents' },
-                      { id: 'docs-pattern', text: 'From files in a bucket', disabled: !isAdmin, disabledReason: 'Administrators only' },
-                      { id: 'docs-upload', text: 'From a zip upload' },
+                      { id: 'docs-processed', text: intl.formatMessage(messages.fromProcessed) },
+                      {
+                        id: 'docs-pattern',
+                        text: intl.formatMessage(messages.fromBucket),
+                        disabled: !isAdmin,
+                        disabledReason: intl.formatMessage(messages.adminsOnly),
+                      },
+                      { id: 'docs-upload', text: intl.formatMessage(messages.fromZip) },
                     ],
                   },
-                  { id: 'edit', text: 'Edit details', disabled: selectedItems.length !== 1 },
-                  { id: 'delete', text: 'Delete' },
+                  { id: 'edit', text: intl.formatMessage(messages.editDetails), disabled: selectedItems.length !== 1 },
+                  { id: 'delete', text: intl.formatMessage(messages.delete) },
                 ]}
                 onItemClick={({ detail }) => {
                   const selected = selectedItems[0];
@@ -888,7 +1404,7 @@ const TestSets = (): React.JSX.Element => {
                   } else if (detail.id === 'edit' && selected) {
                     setEditDescription(selected.description || '');
                     setEditDocumentClassType(
-                      DOCUMENT_CLASS_TYPE_OPTIONS.find((opt) => opt.value === selected.documentClassType) || DOCUMENT_CLASS_TYPE_OPTIONS[0],
+                      classTypeChoices.find((opt) => opt.value === selected.documentClassType) || classTypeChoices[0],
                     );
                     setShowEditModal(true);
                   } else if (detail.id === 'delete') {
@@ -896,31 +1412,33 @@ const TestSets = (): React.JSX.Element => {
                   }
                 }}
               >
-                Actions
+                <FormattedMessage {...messages.actions} />
               </ButtonDropdown>
               <Button variant="primary" iconName="add-plus" onClick={() => setShowCreateWizard(true)}>
-                Create test set
+                <FormattedMessage {...messages.createTestSet} />
               </Button>
             </SpaceBetween>
           }
         >
-          Test Sets ({filteredTestSets.length})
+          <FormattedMessage {...messages.heading} values={{ count: filteredTestSets.length }} />
         </Header>
       }
     >
       {error && (
         <Alert type="error" dismissible onDismiss={() => setError('')}>
-          {error}
+          {noticeText(error)}
         </Alert>
       )}
 
       {successMessage && (
         <Alert type="success" dismissible onDismiss={() => setSuccessMessage('')}>
-          {successMessage}
+          {noticeText(successMessage)}
         </Alert>
       )}
 
       <Table
+        // Mounts again when a column's width changes, so a language switch takes the new language's widths.
+        key={columnWidthsKey(columnDefinitions)}
         resizableColumns
         wrapLines
         columnDefinitions={columnDefinitions}
@@ -932,13 +1450,15 @@ const TestSets = (): React.JSX.Element => {
         onSelectionChange={({ detail }) => setSelectedItems(detail.selectedItems)}
         selectionType="multi"
         loading={initialLoading}
-        loadingText="Loading test sets..."
+        loadingText={intl.formatMessage(messages.loading)}
         isItemDisabled={(item) => isInFlux(item.status)}
         empty={
           <Box textAlign="center" color="inherit">
-            <b>No test sets</b>
+            <b>
+              <FormattedMessage {...messages.emptyTitle} />
+            </b>
             <Box padding={{ bottom: 's' }} variant="p" color="inherit">
-              No test sets to display.
+              <FormattedMessage {...messages.emptyBody} />
             </Box>
           </Box>
         }
@@ -1001,7 +1521,7 @@ const TestSets = (): React.JSX.Element => {
           setShowEditModal(false);
           setError('');
         }}
-        header="Edit Test Set"
+        header={intl.formatMessage(messages.editHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
@@ -1012,40 +1532,40 @@ const TestSets = (): React.JSX.Element => {
                   setError('');
                 }}
               >
-                Cancel
+                <FormattedMessage {...messages.cancel} />
               </Button>
               <Button variant="primary" loading={loading} onClick={handleEditTestSet}>
-                Save
+                <FormattedMessage {...messages.save} />
               </Button>
             </SpaceBetween>
           </Box>
         }
       >
         <SpaceBetween size="m">
-          {error && <Alert type="error">{error}</Alert>}
+          {error && <Alert type="error">{noticeText(error)}</Alert>}
 
-          <FormField label="Test Set Name">
+          <FormField label={intl.formatMessage(messages.editNameLabel)}>
             <Input value={selectedItems[0]?.name || ''} disabled />
           </FormField>
 
           <FormField
-            label="Description"
-            description="Optional description for this test set"
-            errorText={editDescription && !validateDescription(editDescription) ? 'Description cannot exceed 500 characters' : ''}
+            label={intl.formatMessage(messages.editDescriptionLabel)}
+            description={intl.formatMessage(messages.editDescriptionHelp)}
+            errorText={editDescription && !validateDescription(editDescription) ? intl.formatMessage(messages.descriptionTooLong) : ''}
           >
             <Input
               value={editDescription}
               onChange={({ detail }) => setEditDescription(detail.value)}
-              placeholder="Test set description"
+              placeholder={intl.formatMessage(messages.editDescriptionPlaceholder)}
               invalid={!!editDescription && !validateDescription(editDescription)}
             />
           </FormField>
 
-          <FormField label="Document Classification Type" description="Specify the type of documents in this test set">
+          <FormField label={intl.formatMessage(messages.editClassTypeLabel)} description={intl.formatMessage(messages.editClassTypeHelp)}>
             <Select
-              selectedOption={editDocumentClassType}
+              selectedOption={classTypeChoices.find((opt) => opt.value === editDocumentClassType.value) ?? editDocumentClassType}
               onChange={({ detail }) => setEditDocumentClassType(detail.selectedOption)}
-              options={DOCUMENT_CLASS_TYPE_OPTIONS}
+              options={classTypeChoices}
             />
           </FormField>
         </SpaceBetween>
@@ -1054,12 +1574,12 @@ const TestSets = (): React.JSX.Element => {
       <Modal
         visible={showDeleteModal}
         onDismiss={() => setShowDeleteModal(false)}
-        header="Confirm Delete"
+        header={intl.formatMessage(messages.deleteHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setShowDeleteModal(false)}>
-                Cancel
+                <FormattedMessage {...messages.cancel} />
               </Button>
               <Button
                 variant="primary"
@@ -1069,14 +1589,16 @@ const TestSets = (): React.JSX.Element => {
                   setShowDeleteModal(false);
                 }}
               >
-                Delete
+                <FormattedMessage {...messages.deleteConfirmButton} />
               </Button>
             </SpaceBetween>
           </Box>
         }
       >
         <Box>
-          <div>Are you sure you want to delete the following test set{selectedItems.length > 1 ? 's' : ''}?</div>
+          <div>
+            <FormattedMessage {...messages.deleteQuestion} values={{ count: selectedItems.length }} />
+          </div>
           <ul style={{ marginTop: '10px' }}>
             {selectedItems.map((item) => (
               <li key={item.id}>

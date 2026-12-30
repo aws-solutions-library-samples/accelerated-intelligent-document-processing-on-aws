@@ -1,8 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-const handlePrint = (): void => {
-  const printStyles = `
+/** The stylesheet added while a Test Studio page prints: CSS, not text a user reads. */
+const PRINT_STYLES = `
     @media print {
       /* Hide all possible sidebar elements */
       .awsui-app-layout-navigation,
@@ -44,8 +44,9 @@ const handlePrint = (): void => {
     }
   `;
 
+const handlePrint = (): void => {
   const styleElement = document.createElement('style');
-  styleElement.innerHTML = printStyles;
+  styleElement.innerHTML = PRINT_STYLES;
   document.head.appendChild(styleElement);
 
   window.print();

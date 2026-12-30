@@ -62,13 +62,17 @@ General template rules are in [infrastructure.md](infrastructure.md).
   - Make whole-document changes at `postClassification` or `postRuleValidation`.
   - Register any gating `onError: fail` hook at `preprocessing`.
 - On a Terraform host (`/idp/<host>/HostDeploymentTool = terraform`), install,
-  update and uninstall extensions from the web UI as Terraform modules only:
-  the generated configuration, or the opt-in extension Terraform runner. Build
-  both from `IDPClient.terraform.host_extension_*`, which reads only modules the
-  host's catalog names and checks them against their `.sha256`, and renders the
-  same root configuration as `idp-feature-cli deploy --terraform`.
-- Keep the runner's caller input to the extension id and the action, and its task
-  role scoped to `<MainStackName>-feature-*` wherever the ARN carries the name.
+  update and uninstall extensions from the web UI as Terraform modules only: the
+  generated configuration and the commands to run. Build it from
+  `IDPClient.terraform.host_extension_*`, which reads only modules the host's
+  catalog names and checks them against their `.sha256`, and renders the same root
+  configuration as `idp-feature-cli deploy --terraform`.
+- On a host that had the extension Terraform runner (removed in 0.7.1), keep its
+  state bucket and bucket policy, `ExtensionRoleBoundaryPolicy`, the two
+  `/idp/<host>/ExtensionTerraform*` values and the `idp:extension-runner` tag, and
+  keep the generated configuration naming that bucket, so
+  `idp-feature-cli deploy --terraform --terraform-state runner` manages what the
+  runner installed.
 - Bump the `version` in `feature.yaml` whenever a feature changes.
 - For a paid extension, enforce entitlement in the extension's own runtime or on
   the seller side. Use `entitlementVerified` only to decide whether to warn.
@@ -98,7 +102,8 @@ General template rules are in [infrastructure.md](infrastructure.md).
   custom publish wrapper.
 - Hand-edit the vendored `pii-anonymizer` tree. Re-sync it through its skill.
 - Call CloudFormation from a feature-platform function on a Terraform host, or
-  add a CodeBuild project to run the extension Terraform runner.
+  run Terraform for an extension in the host's account (a task, a CodeBuild
+  project or an image that bundles a Terraform binary).
 
 ## Verify with
 - `idp-feature-cli validate ./<feature>` (which checks the host-value contract) and
@@ -111,9 +116,10 @@ General template rules are in [infrastructure.md](infrastructure.md).
   `idp-cli upgrade check --stack-name <host> --template-url <url>`
 - `terraform/translator/tests/test_extension.py` and `make terraform-check`, which
   translate every feature with `--extension` and validate and mock-plan it
-- `feature-platform/main-stack-extensions/tests/test_extension_terraform.py`,
-  `test_terraform_runner.py` and
+- `feature-platform/main-stack-extensions/tests/test_extension_terraform.py` and
   `lib/idp_sdk/tests/unit/test_extension_terraform_host.py`
+- `scripts/tests/test_extension_runner_retirement.py` and
+  `terraform/translator/tests/test_extension_runner_retirement.py`
 
 ## Sources
 - [docs/feature-platform-developer-guide.md](../../docs/feature-platform-developer-guide.md):
@@ -121,7 +127,7 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - [docs/feature-platform-developer-guide.md#terraform-hosts---terraform](../../docs/feature-platform-developer-guide.md#terraform-hosts---terraform):
   publishing and installing a feature as a Terraform module, and what translates
 - [docs/feature-platform.md#extensions-on-a-terraform-host](../../docs/feature-platform.md#extensions-on-a-terraform-host):
-  the web UI on a Terraform host, the runner and its role's scope
+  the web UI on a Terraform host and the retired runner's state
 - [docs/feature-platform.md](../../docs/feature-platform.md): architecture,
   deployment modes, pipeline hook semantics and config presets
 - [docs/architecture.md](../../docs/architecture.md): how hooks, features and

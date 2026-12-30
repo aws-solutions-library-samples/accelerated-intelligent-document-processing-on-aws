@@ -146,6 +146,41 @@ it holds these documents' rows only; one that cannot be read is left and reporte
 outside `[since, until]` are not listed, and the Athena query-result folders are
 never listed.
 
+Both functions delete through `delete_every_version(s3_client, bucket, keys)`. The
+reporting bucket is versioned, and a delete without a version id only writes a
+delete marker, leaving the rows recoverable as a noncurrent version until the
+lifecycle rule expires it (`DataRetentionInDays`). So for each key under
+`REPORTING_ROW_FOLDERS` it lists every version and delete marker of exactly that key
+(`ListObjectVersions` with the key as prefix, filtered to the key) and deletes them
+by `VersionId`. It lists everything before deleting anything, collects every refusal
+and then raises. A key outside those folders is deleted without its versions and
+logged. The caller needs `s3:ListBucketVersions` and `s3:DeleteObjectVersion`; the
+stack grants them to the Delete Tests resolver on those folders only. The writer
+uses it too, when it removes an object stored under an earlier release's name after
+writing the same rows under the current one, and holds the two actions on the
+folders of those earlier names. The metering hour migration
+(`src/lambda/metering_hour_migration`, and `scripts/migrate_metering_hour_partition.py`)
+uses it to delete each old-layout `metering/date=X/<file>.parquet` it has moved to
+`date=X/hour=HH/`, and its role holds the two actions on `metering/date=*` only,
+with an explicit deny on `metering/date=*/hour=*` (`MeteringHourMigrationFunction`
+in `template.yaml`).
+
+`keys_deleted_with_versions_left(s3_client, bucket, prefix, *, delimiter=None, stop=None)`
+returns the keys under a prefix whose latest entry is a delete marker: objects deleted
+without a version id, whose earlier versions are still recoverable. `stop` is asked
+after each listing page, and a true answer ends the listing with the keys found so far,
+which is how the metering migration keeps the listing inside its time budget.
+
+Pass these functions a client from `reporting_s3_client(region=None, *, workers=8)`,
+which retries adaptively and holds two connections per worker: `delete_every_version`
+lists each key's versions, so many workers sharing a default client meet S3's
+request-rate limit. `scripts/migrate_metering_hour_partition.py` builds one with its
+`--concurrency` and uses it for both the move and the sweep. The custom resource
+builds its own client instead, with adaptive retries capped at three attempts and short
+timeouts, because it must answer CloudFormation within its invocation. The metering
+migration passes its result to `delete_every_version` to remove the copies an
+earlier release's migration left behind.
+
 `delete_deleted_runs_objects(s3_client, bucket, run_exists, ...)` is the sweep behind
 `idp-cli clean-test-run-reporting`: it selects objects whose documents all sit under
 a folder with the run-id shape (`TEST_RUN_ID_FOLDER_PATTERN`, which the Analytics
@@ -760,11 +795,17 @@ All tables use AWS Glue partition projection to eliminate the need for `MSCK REP
 projection.enabled: "true"
 projection.date.type: "date"
 projection.date.format: "yyyy-MM-dd"
-projection.date.range: "2024-01-01,2030-12-31"
+projection.date.range: "2024-01-01,NOW+1YEARS"
 projection.date.interval: "1"
 projection.date.interval.unit: "DAYS"
 storage.location.template: "s3://bucket/path/date=${date}/"
 ```
+
+The range has no fixed end: Athena resolves `NOW` when it plans a query. The rule
+validation tables use `2020-01-01,NOW`. A `document_sections_*` table an earlier
+release created with the fixed end `2030-12-31` is updated the next time the writer
+saves a section of its class, because the writer compares the `projection.*`
+parameters it manages with the stored ones and updates the table when one differs.
 
 ### AWS Glue Crawler for Document Sections
 

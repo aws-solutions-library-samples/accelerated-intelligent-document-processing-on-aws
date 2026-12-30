@@ -20,6 +20,8 @@ import {
   Toggle,
 } from '@cloudscape-design/components';
 
+import { useFormatters } from '../../i18n/format';
+import { getErrorMessage } from '../../utils/errorUtils';
 import useConfigAttributeMappings, {
   AttributeValue,
   AttributeValueType,
@@ -223,6 +225,7 @@ const typeOf = (value: AttributeValue): ValueType =>
 
 const AttributeMappingsSection = (): React.JSX.Element => {
   const intl = useIntl();
+  const { formatNumber } = useFormatters();
   const { mappings, loading, failed, setFailed, loadMappings, saveMapping, removeMapping } = useConfigAttributeMappings();
   const [showForm, setShowForm] = useState(false);
   const [key, setKey] = useState('');
@@ -281,14 +284,14 @@ const AttributeMappingsSection = (): React.JSX.Element => {
     if (ok) loadMappings();
   }, [deleting, removeMapping, loadMappings]);
 
-  const failure = failed ? failed.message || intl.formatMessage(messages.failed) : null;
+  const failure = failed ? (failed.message ? getErrorMessage(failed, intl) : intl.formatMessage(messages.failed)) : null;
 
   return (
     <Container
       header={
         <Header
           variant="h2"
-          counter={`(${mappings.length})`}
+          counter={`(${formatNumber(mappings.length)})`}
           description={intl.formatMessage(messages.intro)}
           actions={
             <Button onClick={openCreate}>

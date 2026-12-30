@@ -15,7 +15,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { canonicalKey, prefixError, sanitizeFileName, storedPrefix, type MatchMode } from '../config-prefix-key';
+import { createIntl } from 'react-intl';
 import fixtures from './config-prefix-key.fixtures.json';
+
+// `prefixError` returns a message descriptor; the page formats it. The tests read its English.
+const intl = createIntl({ locale: 'en' });
+const prefixErrorText = (prefix: string): string | null => {
+  const refusal = prefixError(prefix);
+  return refusal ? intl.formatMessage(refusal.descriptor) : null;
+};
 
 describe('canonicalKey', () => {
   it.each(fixtures.cases as [string, string][])('canonicalizes %j to %j', (key, expected) => {
@@ -99,7 +107,7 @@ describe('prefixError', () => {
   const cases = fixtures.rejections as [string, string | null][];
 
   it.each(cases)('classifies %j the way the shared table says', (prefix, fragment) => {
-    const actual = prefixError(prefix);
+    const actual = prefixErrorText(prefix);
     if (fragment === null) {
       expect(actual).toBeNull();
     } else {
@@ -121,7 +129,7 @@ describe('prefixError', () => {
     // A deliberate asymmetry, recorded in the fixture's `serverOnlyRules`: an
     // untouched field must not show an error. Save is disabled on empty anyway, so
     // nothing can be submitted through the gap.
-    expect(prefixError('')).toBeNull();
+    expect(prefixErrorText('')).toBeNull();
     expect(Object.keys(fixtures.serverOnlyRules)).toContain('empty-prefix');
   });
 });
