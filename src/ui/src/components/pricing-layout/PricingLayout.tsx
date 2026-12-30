@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Container,
   Header,
@@ -23,6 +23,9 @@ import Editor from '@monaco-editor/react';
 
 import yaml from 'js-yaml';
 import usePricing from '../../hooks/use-pricing';
+import { getErrorMessage } from '../../utils/errorUtils';
+import { getJsonValidationError } from '../common/utilities';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import useUserRole from '../../hooks/use-user-role';
 import { defaultUnitPriceLookup, hasPricingCustomizations, pricesDiffer } from './pricing-customizations';
 import { findInvalidPrices, parsePrice } from './price-format';
@@ -41,6 +44,65 @@ const messages = defineMessages<{
   deleteDefaultUnitDisabledReason: NoMessageValues;
   restoreDefaultPrice: NoMessageValues;
   restoreDefaultPriceDisabledReason: NoMessageValues;
+  title: NoMessageValues;
+  loading: NoMessageValues;
+  loadErrorHeader: NoMessageValues;
+  retry: NoMessageValues;
+  unavailableHeader: NoMessageValues;
+  unavailableBody: NoMessageValues;
+  addModalHeader: NoMessageValues;
+  cancel: NoMessageValues;
+  add: NoMessageValues;
+  serviceNameLabel: NoMessageValues;
+  serviceNameDescription: NoMessageValues;
+  serviceNamePlaceholder: NoMessageValues;
+  unitsLabel: NoMessageValues;
+  unitsDescription: NoMessageValues;
+  unitNamePlaceholder: NoMessageValues;
+  unitNameAria: NoMessageValues;
+  unitPricePlaceholder: NoMessageValues;
+  unitPriceAria: NoMessageValues;
+  removeUnit: NoMessageValues;
+  addUnit: NoMessageValues;
+  restoreModalHeader: NoMessageValues;
+  restoreConfirm: NoMessageValues;
+  restoreBody: NoMessageValues;
+  exportModalHeader: NoMessageValues;
+  exportConfirm: NoMessageValues;
+  fileFormat: NoMessageValues;
+  fileName: NoMessageValues;
+  pageDescription: { readonly strong: MessageTag; readonly bedrockLink: MessageTag; readonly textractLink: MessageTag };
+  export: NoMessageValues;
+  import: NoMessageValues;
+  addService: NoMessageValues;
+  restoreAll: NoMessageValues;
+  save: NoMessageValues;
+  headingAdmin: NoMessageValues;
+  headingViewer: NoMessageValues;
+  syncingHeader: NoMessageValues;
+  syncingBody: NoMessageValues;
+  savedHeader: NoMessageValues;
+  savedBody: NoMessageValues;
+  saveErrorHeader: NoMessageValues;
+  importErrorHeader: NoMessageValues;
+  validationHeader: NoMessageValues;
+  noDataHeader: NoMessageValues;
+  noDataBody: NoMessageValues;
+  sectionHeader: { readonly service: string };
+  colService: NoMessageValues;
+  colUnit: NoMessageValues;
+  colPrice: NoMessageValues;
+  colActions: NoMessageValues;
+  yamlConvertFailed: NoMessageValues;
+  invalidJson: { readonly error: string };
+  invalidYaml: { readonly error: string };
+  cannotSaveValidation: NoMessageValues;
+  saveFailed: NoMessageValues;
+  restoreFailed: NoMessageValues;
+  errorDetail: { readonly error: string };
+  exportFailed: { readonly error: string };
+  invalidFileFormat: NoMessageValues;
+  importFailed: { readonly error: string };
 }>({
   invalidPrice: {
     id: 'pricing.layout.invalidPrice',
@@ -93,6 +155,371 @@ const messages = defineMessages<{
     defaultMessage: 'This unit already has its default price.',
     description: 'Tooltip on the disabled Restore default price button of a pricing row whose price equals the default.',
   },
+  title: {
+    id: 'pricing.layout.title',
+    defaultMessage: 'Pricing',
+    description: 'Heading of the Pricing page while it loads, or when it failed to load.',
+  },
+  loading: {
+    id: 'pricing.layout.loading',
+    defaultMessage: 'Loading pricing data...',
+    description: 'Text under the spinner on the Pricing page while the prices load.',
+  },
+  loadErrorHeader: {
+    id: 'pricing.layout.loadErrorHeader',
+    defaultMessage: 'Error loading pricing',
+    description: 'Header of the error alert on the Pricing page when the prices could not be loaded. The reason follows it.',
+  },
+  retry: {
+    id: 'pricing.layout.retry',
+    defaultMessage: 'Retry',
+    description: 'Button in the error alerts of the Pricing page that loads the prices again. Short.',
+  },
+  unavailableHeader: {
+    id: 'pricing.layout.unavailableHeader',
+    defaultMessage: 'Pricing not available',
+    description: 'Header of the error alert on the Pricing page when the server returned no prices.',
+  },
+  unavailableBody: {
+    id: 'pricing.layout.unavailableBody',
+    defaultMessage: 'Unable to load pricing data.',
+    description: 'Text of the error alert on the Pricing page when the server returned no prices.',
+  },
+  addModalHeader: {
+    id: 'pricing.layout.addModalHeader',
+    defaultMessage: 'Add Service/API Pricing',
+    description: 'Title of the dialog on the Pricing page that adds prices for a new service or API.',
+  },
+  cancel: {
+    id: 'pricing.layout.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes a dialog on the Pricing page (add, restore, export) without acting. Short.',
+  },
+  add: {
+    id: 'pricing.layout.add',
+    defaultMessage: 'Add',
+    description: 'Button of the Add Service/API Pricing dialog that adds the service to the table. Short.',
+  },
+  serviceNameLabel: {
+    id: 'pricing.layout.serviceNameLabel',
+    defaultMessage: 'Service/API Name',
+    description: 'Field label in the Add Service/API Pricing dialog for the name of the service or API being priced.',
+  },
+  serviceNameDescription: {
+    id: 'pricing.layout.serviceNameDescription',
+    defaultMessage: "Enter the full path (e.g., 'textract/detect_document_text' or 'bedrock/us.amazon.nova-lite-v1:0')",
+    description: 'Help text under the Service/API Name field. The two paths in quotes are examples and stay as they are.',
+  },
+  serviceNamePlaceholder: {
+    id: 'pricing.layout.serviceNamePlaceholder',
+    defaultMessage: 'service/api-name',
+    description:
+      'Placeholder of the Service/API Name field: the shape of the name, a service, a slash and an API or model. Keep the slash.',
+  },
+  unitsLabel: {
+    id: 'pricing.layout.unitsLabel',
+    defaultMessage: 'Pricing Units',
+    description: 'Field label in the Add Service/API Pricing dialog above the list of units (what is priced) and their prices.',
+  },
+  unitsDescription: {
+    id: 'pricing.layout.unitsDescription',
+    defaultMessage: 'Add unit types and their prices',
+    description: 'Help text under the Pricing Units label in the Add Service/API Pricing dialog.',
+  },
+  unitNamePlaceholder: {
+    id: 'pricing.layout.unitNamePlaceholder',
+    defaultMessage: 'Unit name (e.g., pages, inputTokens)',
+    description:
+      'Placeholder of a unit name field in the Add Service/API Pricing dialog. pages and inputTokens are the stored unit codes and stay as they are.',
+  },
+  unitNameAria: {
+    id: 'pricing.layout.unitNameAria',
+    defaultMessage: 'Unit name',
+    description: 'Screen-reader name of a unit name field in the Add Service/API Pricing dialog.',
+  },
+  unitPricePlaceholder: {
+    id: 'pricing.layout.unitPricePlaceholder',
+    defaultMessage: 'Price (e.g., 0.0015, 6.0E-8)',
+    description:
+      'Placeholder of a unit price field in the Add Service/API Pricing dialog. The numbers are examples, in the form the field accepts.',
+  },
+  unitPriceAria: {
+    id: 'pricing.layout.unitPriceAria',
+    defaultMessage: 'Unit price',
+    description: 'Screen-reader name of a unit price field in the Add Service/API Pricing dialog.',
+  },
+  removeUnit: {
+    id: 'pricing.layout.removeUnit',
+    defaultMessage: 'Remove unit',
+    description: 'Screen-reader name of the icon button that removes a unit row from the Add Service/API Pricing dialog.',
+  },
+  addUnit: {
+    id: 'pricing.layout.addUnit',
+    defaultMessage: 'Add unit',
+    description: 'Button of the Add Service/API Pricing dialog that adds another unit row. Short.',
+  },
+  restoreModalHeader: {
+    id: 'pricing.layout.restoreModalHeader',
+    defaultMessage: 'Restore All Pricing to Default',
+    description: 'Title of the confirmation dialog that restores every price to its default.',
+  },
+  restoreConfirm: {
+    id: 'pricing.layout.restoreConfirm',
+    defaultMessage: 'Restore Defaults',
+    description: 'Confirm button of the restore-to-default dialog on the Pricing page. Short.',
+  },
+  restoreBody: {
+    id: 'pricing.layout.restoreBody',
+    defaultMessage:
+      'Are you sure you want to restore all pricing values to their default settings? This will discard all custom pricing changes.',
+    description: 'Question in the restore-to-default dialog on the Pricing page.',
+  },
+  exportModalHeader: {
+    id: 'pricing.layout.exportModalHeader',
+    defaultMessage: 'Export Pricing',
+    description: 'Title of the dialog on the Pricing page that downloads the prices as a file.',
+  },
+  exportConfirm: {
+    id: 'pricing.layout.exportConfirm',
+    defaultMessage: 'Export',
+    description: 'Button of the Export Pricing dialog that downloads the file. Short.',
+  },
+  fileFormat: {
+    id: 'pricing.layout.fileFormat',
+    defaultMessage: 'File format',
+    description: 'Field label in the Export Pricing dialog for the choice between JSON and YAML.',
+  },
+  fileName: {
+    id: 'pricing.layout.fileName',
+    defaultMessage: 'File name',
+    description: 'Field label in the Export Pricing dialog for the name of the downloaded file, without its extension.',
+  },
+  pageDescription: {
+    id: 'pricing.layout.pageDescription',
+    defaultMessage:
+      'Configure pricing for AWS services used in document processing. <strong>Note:</strong> These are estimated prices and may be outdated. Always verify current pricing for the relevant service (e.g., <bedrockLink>AWS Bedrock Pricing</bedrockLink>, <textractLink>AWS Textract Pricing</textractLink>).',
+    description:
+      'Explanation under the heading of the Pricing page. <strong> shows its text in bold. <bedrockLink> and <textractLink> are links to the AWS pricing pages of Amazon Bedrock and Amazon Textract: keep each tag around the link text.',
+  },
+  export: {
+    id: 'pricing.layout.export',
+    defaultMessage: 'Export',
+    description: 'Button above the pricing tables that opens the export dialog. Short.',
+  },
+  import: {
+    id: 'pricing.layout.import',
+    defaultMessage: 'Import',
+    description: 'Button above the pricing tables (administrators) that loads the prices from a JSON or YAML file. Short.',
+  },
+  addService: {
+    id: 'pricing.layout.addService',
+    defaultMessage: 'Add Service/API',
+    description: 'Button above the pricing tables (administrators) that opens the dialog to add a service or API. Short.',
+  },
+  restoreAll: {
+    id: 'pricing.layout.restoreAll',
+    defaultMessage: 'Restore default (All)',
+    description: 'Button above the pricing tables (administrators) that restores every price to its default. Short.',
+  },
+  save: {
+    id: 'pricing.layout.save',
+    defaultMessage: 'Save changes',
+    description: 'Button above the pricing tables (administrators) that saves the prices. Short.',
+  },
+  headingAdmin: {
+    id: 'pricing.layout.headingAdmin',
+    defaultMessage: 'Pricing Configuration',
+    description: 'Heading of the Pricing page for an administrator, who can edit.',
+  },
+  headingViewer: {
+    id: 'pricing.layout.headingViewer',
+    defaultMessage: 'View Pricing',
+    description: 'Heading of the Pricing page for a user who can only read.',
+  },
+  syncingHeader: {
+    id: 'pricing.layout.syncingHeader',
+    defaultMessage: 'Syncing pricing...',
+    description: 'Header of the information alert shown while the Pricing page reloads in the background.',
+  },
+  syncingBody: {
+    id: 'pricing.layout.syncingBody',
+    defaultMessage: 'Refreshing data from server',
+    description: 'Text next to the spinner in the information alert shown while the Pricing page reloads.',
+  },
+  savedHeader: {
+    id: 'pricing.layout.savedHeader',
+    defaultMessage: 'Pricing saved successfully',
+    description: 'Header of the success alert shown after the prices are saved or restored.',
+  },
+  savedBody: {
+    id: 'pricing.layout.savedBody',
+    defaultMessage: 'Your pricing changes have been saved.',
+    description: 'Text of the success alert shown after the prices are saved or restored.',
+  },
+  saveErrorHeader: {
+    id: 'pricing.layout.saveErrorHeader',
+    defaultMessage: 'Error saving pricing',
+    description: 'Header of the error alert on the Pricing page when saving, restoring or exporting failed. The reason follows it.',
+  },
+  importErrorHeader: {
+    id: 'pricing.layout.importErrorHeader',
+    defaultMessage: 'Import error',
+    description: 'Header of the error alert on the Pricing page when importing a file failed. The reason follows it.',
+  },
+  validationHeader: {
+    id: 'pricing.layout.validationHeader',
+    defaultMessage: 'Validation errors',
+    description: 'Header of the warning alert on the Pricing page that lists why the JSON or YAML text cannot be read.',
+  },
+  noDataHeader: {
+    id: 'pricing.layout.noDataHeader',
+    defaultMessage: 'No pricing data configured',
+    description:
+      'Header of the information alert shown instead of the tables when there is no pricing, and the text of a service section that has no rows.',
+  },
+  noDataBody: {
+    id: 'pricing.layout.noDataBody',
+    defaultMessage: 'No pricing data has been loaded. Click "Add Service/API" to add pricing entries manually.',
+    description:
+      'Text of the information alert shown when there is no pricing. "Add Service/API" names the button above the tables: keep it identical to that button.',
+  },
+  sectionHeader: {
+    id: 'pricing.layout.sectionHeader',
+    defaultMessage: '{service} Pricing',
+    description:
+      'Header of a collapsible section of the Pricing page, one per service. {service} is the service name, for example Amazon Bedrock, AWS Lambda. Service names are products and stay as they are.',
+  },
+  colService: {
+    id: 'pricing.layout.colService',
+    defaultMessage: 'Service / API',
+    description: 'Column header of the pricing tables: the name of the API or model that is priced.',
+  },
+  colUnit: {
+    id: 'pricing.layout.colUnit',
+    defaultMessage: 'Unit',
+    description: 'Column header of the pricing tables: what is priced, for example input tokens or pages.',
+  },
+  colPrice: {
+    id: 'pricing.layout.colPrice',
+    defaultMessage: 'Price ($)',
+    description: 'Column header of the pricing tables: the price of one unit, in US dollars.',
+  },
+  colActions: {
+    id: 'pricing.layout.colActions',
+    defaultMessage: 'Actions',
+    description: 'Column header of the pricing tables: the restore default price and delete buttons of each row.',
+  },
+  yamlConvertFailed: {
+    id: 'pricing.layout.yamlConvertFailed',
+    defaultMessage: '# Error converting to YAML',
+    description:
+      'Text placed in the YAML editor when the prices could not be converted to YAML. It starts with # because that makes it a comment in YAML: keep the #.',
+  },
+  invalidJson: {
+    id: 'pricing.layout.invalidJson',
+    defaultMessage: 'Invalid JSON: {error}',
+    description:
+      'Item of the Validation errors alert when the JSON text cannot be read. {error} is the parser message, in English, for example "Unexpected token } in JSON at position 12".',
+  },
+  invalidYaml: {
+    id: 'pricing.layout.invalidYaml',
+    defaultMessage: 'Invalid YAML: {error}',
+    description: 'Item of the Validation errors alert when the YAML text cannot be read. {error} is the parser message, in English.',
+  },
+  cannotSaveValidation: {
+    id: 'pricing.layout.cannotSaveValidation',
+    defaultMessage: 'Cannot save: Pricing contains validation errors',
+    description: 'Error under the Error saving pricing header when the JSON or YAML text cannot be read.',
+  },
+  saveFailed: {
+    id: 'pricing.layout.saveFailed',
+    defaultMessage: 'Failed to save pricing. Please try again.',
+    description: 'Error under the Error saving pricing header when the server did not save the prices.',
+  },
+  restoreFailed: {
+    id: 'pricing.layout.restoreFailed',
+    defaultMessage: 'Failed to restore default pricing. Please try again.',
+    description: 'Error under the Error saving pricing header when the server did not restore the defaults.',
+  },
+  errorDetail: {
+    id: 'pricing.layout.errorDetail',
+    defaultMessage: 'Error: {error}',
+    description: 'Error under the Error saving pricing header. {error} is the technical message of an unexpected failure, in English.',
+  },
+  exportFailed: {
+    id: 'pricing.layout.exportFailed',
+    defaultMessage: 'Export failed: {error}',
+    description:
+      'Error under the Error saving pricing header when the export file could not be made. {error} is the technical message, in English.',
+  },
+  invalidFileFormat: {
+    id: 'pricing.layout.invalidFileFormat',
+    defaultMessage: 'Invalid pricing file format',
+    description: 'Error under the Import error header when the file does not hold pricing data.',
+  },
+  importFailed: {
+    id: 'pricing.layout.importFailed',
+    defaultMessage: 'Import failed: {error}',
+    description: 'Error under the Import error header when the file could not be read. {error} is the parser message, in English.',
+  },
+});
+
+/**
+ * What the YAML view holds when the prices cannot be written as YAML. The view words it at render
+ * (`yamlConvertFailed`), so the note is in the language chosen now, not the one it was set in.
+ */
+const YAML_CONVERT_FAILED = '\u0000yaml-convert-failed';
+
+/**
+ * A message the page keeps as data and turns into text while it renders, so it follows a
+ * language switch. A message formatted when the click happened would stay in the old language.
+ */
+interface Notice {
+  message: MessageDescriptor;
+  values?: Record<string, string | number>;
+  /** The error `{error}` shows, worded while the page renders: a JSON parser's error when `json`, else any other. */
+  cause?: unknown;
+  json?: boolean;
+}
+
+const notice = (message: MessageDescriptor, values?: Record<string, string | number>): Notice => ({ message, values });
+
+const noticeFor = (message: MessageDescriptor, cause: unknown, json = false): Notice => ({ message, cause, json });
+
+/** The AWS services the price list names: products, shown as they are in every language. */
+const serviceNameMessages = defineMessages<{
+  textract: NoMessageValues;
+  bedrock: NoMessageValues;
+  bda: NoMessageValues;
+  sagemaker: NoMessageValues;
+  lambda: NoMessageValues;
+}>({
+  textract: {
+    id: 'pricing.serviceName.textract',
+    defaultMessage: 'Amazon Textract',
+    description: 'Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+  bedrock: {
+    id: 'pricing.serviceName.bedrock',
+    defaultMessage: 'Amazon Bedrock',
+    description: 'Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+  bda: {
+    id: 'pricing.serviceName.bda',
+    defaultMessage: 'Amazon BDA',
+    description:
+      'Name of an AWS service (Amazon Bedrock Data Automation), shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+  sagemaker: {
+    id: 'pricing.serviceName.sagemaker',
+    defaultMessage: 'Amazon SageMaker',
+    description: 'Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
+  lambda: {
+    id: 'pricing.serviceName.lambda',
+    defaultMessage: 'AWS Lambda',
+    description: 'Name of an AWS service, shown in the heading of its section of the Pricing page. A product name: keep it as it is.',
+  },
 });
 
 interface PricingUnit {
@@ -109,8 +536,10 @@ interface PricingFormValues {
   pricing: PricingEntry[];
 }
 
+/** A JSON or YAML text the page could not read; `detail` is the parser's own English message. */
 interface ValidationError {
-  message: string;
+  format: 'json' | 'yaml';
+  detail: string;
 }
 
 interface PricingTableItem {
@@ -124,33 +553,31 @@ const PricingLayout = (): React.JSX.Element => {
   const { pricing, defaultPricing, loading, refreshing, error, updatePricing, fetchPricing, restoreDefaultPricing } = usePricing();
   const { isAdmin } = useUserRole();
   const intl = useIntl();
+  const showNotice = (n: Notice): string =>
+    intl.formatMessage(
+      n.message,
+      'cause' in n
+        ? { ...n.values, error: n.json ? getJsonValidationError(n.cause as Error, intl) : getErrorMessage(n.cause, intl) }
+        : n.values,
+    );
 
   const [formValues, setFormValues] = useState<PricingFormValues>({ pricing: [] });
   const [jsonContent, setJsonContent] = useState('');
   const [yamlContent, setYamlContent] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<Notice | null>(null);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
   const [viewMode, setViewMode] = useState<ViewMode>('form');
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFormat, setExportFormat] = useState('json');
   const [exportFileName, setExportFileName] = useState('pricing');
-  const [importError, setImportError] = useState<string | null>(null);
+  const [importError, setImportError] = useState<Notice | null>(null);
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
   const [newServiceName, setNewServiceName] = useState('');
   const [newServiceUnits, setNewServiceUnits] = useState<{ name: string; price: string }[]>([{ name: '', price: '' }]);
-
-  // Service display names mapping
-  const serviceDisplayNames: Record<string, string> = {
-    textract: 'Amazon Textract',
-    bedrock: 'Amazon Bedrock',
-    bda: 'Amazon BDA',
-    sagemaker: 'Amazon SageMaker',
-    lambda: 'AWS Lambda',
-  };
 
   // Service display order (Amazon services first, then AWS Lambda last, then alphabetically)
   const serviceDisplayOrder: Record<string, number> = {
@@ -165,7 +592,9 @@ const PricingLayout = (): React.JSX.Element => {
   const getServiceDisplayName = (service: string): string => {
     // Own keys only: a service name is the user's, and `constructor` or `toString`
     // would otherwise read the inherited member as a display name.
-    return Object.hasOwn(serviceDisplayNames, service) ? serviceDisplayNames[service] : service.charAt(0).toUpperCase() + service.slice(1);
+    return Object.hasOwn(serviceNameMessages, service)
+      ? intl.formatMessage(serviceNameMessages[service as keyof typeof serviceNameMessages])
+      : service.charAt(0).toUpperCase() + service.slice(1);
   };
 
   // Group pricing entries by service (extracted from name before "/")
@@ -203,7 +632,7 @@ const PricingLayout = (): React.JSX.Element => {
         setYamlContent(yamlString);
       } catch (e) {
         console.error('Error converting to YAML:', e);
-        setYamlContent('# Error converting to YAML');
+        setYamlContent(YAML_CONVERT_FAILED);
       }
     }
   }, [pricing]);
@@ -234,7 +663,7 @@ const PricingLayout = (): React.JSX.Element => {
 
       setValidationErrors([]);
     } catch (e) {
-      setValidationErrors([{ message: `Invalid JSON: ${(e as Error).message}` }]);
+      setValidationErrors([{ format: 'json', detail: (e as Error).message }]);
     }
   };
 
@@ -254,17 +683,17 @@ const PricingLayout = (): React.JSX.Element => {
 
       setValidationErrors([]);
     } catch (e) {
-      setValidationErrors([{ message: `Invalid YAML: ${(e as Error).message}` }]);
+      setValidationErrors([{ format: 'yaml', detail: (e as Error).message }]);
     }
   };
 
   const handleSave = async () => {
     if (validationErrors.length > 0) {
-      setSaveError('Cannot save: Pricing contains validation errors');
+      setSaveError(notice(messages.cannotSaveValidation));
       return;
     }
     if (invalidPrices.length > 0) {
-      setSaveError(intl.formatMessage(messages.cannotSaveInvalidPrices, { count: invalidPrices.length }));
+      setSaveError(notice(messages.cannotSaveInvalidPrices, { count: invalidPrices.length }));
       return;
     }
 
@@ -279,11 +708,11 @@ const PricingLayout = (): React.JSX.Element => {
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 3000);
       } else {
-        setSaveError('Failed to save pricing. Please try again.');
+        setSaveError(notice(messages.saveFailed));
       }
     } catch (err) {
       console.error('Save error:', err);
-      setSaveError(`Error: ${(err as Error).message}`);
+      setSaveError(noticeFor(messages.errorDetail, err));
     } finally {
       setIsSaving(false);
     }
@@ -302,11 +731,11 @@ const PricingLayout = (): React.JSX.Element => {
         setShowRestoreModal(false);
         setTimeout(() => setSaveSuccess(false), 3000);
       } else {
-        setSaveError('Failed to restore default pricing. Please try again.');
+        setSaveError(notice(messages.restoreFailed));
       }
     } catch (err) {
       console.error('Restore error:', err);
-      setSaveError(`Error: ${(err as Error).message}`);
+      setSaveError(noticeFor(messages.errorDetail, err));
     } finally {
       setIsRestoring(false);
     }
@@ -400,7 +829,7 @@ const PricingLayout = (): React.JSX.Element => {
       URL.revokeObjectURL(url);
       setShowExportModal(false);
     } catch (err) {
-      setSaveError(`Export failed: ${(err as Error).message}`);
+      setSaveError(noticeFor(messages.exportFailed, err));
     }
   };
 
@@ -427,10 +856,10 @@ const PricingLayout = (): React.JSX.Element => {
           setSaveSuccess(false);
           setSaveError(null);
         } else {
-          setImportError('Invalid pricing file format');
+          setImportError(notice(messages.invalidFileFormat));
         }
       } catch (err) {
-        setImportError(`Import failed: ${(err as Error).message}`);
+        setImportError(noticeFor(messages.importFailed, err, !(file.name.endsWith('.yaml') || file.name.endsWith('.yml'))));
       }
     };
     reader.readAsText(file);
@@ -479,7 +908,7 @@ const PricingLayout = (): React.JSX.Element => {
   // Render pricing table for a service
   const renderServiceTable = (serviceEntries: PricingEntry[]): React.JSX.Element | null => {
     if (!serviceEntries || serviceEntries.length === 0) {
-      return <Box color="text-status-inactive">No pricing data configured</Box>;
+      return <Box color="text-status-inactive">{intl.formatMessage(messages.noDataHeader)}</Box>;
     }
 
     // Flatten entries into rows: API name + each unit as a row
@@ -504,19 +933,19 @@ const PricingLayout = (): React.JSX.Element => {
         columnDefinitions={[
           {
             id: 'api',
-            header: 'Service / API',
+            header: intl.formatMessage(messages.colService),
             cell: (item) => <span>{item.displayName}</span>,
             width: 400,
           },
           {
             id: 'unit',
-            header: 'Unit',
-            cell: (item) => <span>{item.unitName}</span>,
+            header: intl.formatMessage(messages.colUnit),
+            cell: (item) => <span>{pricingUnitLabel(item.unitName, intl)}</span>,
             width: 180,
           },
           {
             id: 'price',
-            header: 'Price ($)',
+            header: intl.formatMessage(messages.colPrice),
             cell: (item) => {
               const invalid = parsePrice(item.price) === null;
               return (
@@ -536,7 +965,7 @@ const PricingLayout = (): React.JSX.Element => {
           },
           {
             id: 'actions',
-            header: 'Actions',
+            header: intl.formatMessage(messages.colActions),
             cell: (item) => {
               const defaultPrice = defaultPriceOf(item.apiName, item.unitName);
               if (defaultPrice === undefined) {
@@ -590,7 +1019,11 @@ const PricingLayout = (): React.JSX.Element => {
   // Render a service section
   const renderServiceSection = (service: string, serviceEntries: PricingEntry[]): React.JSX.Element => {
     return (
-      <ExpandableSection headerText={`${getServiceDisplayName(service)} Pricing`} defaultExpanded={false} key={service}>
+      <ExpandableSection
+        headerText={intl.formatMessage(messages.sectionHeader, { service: getServiceDisplayName(service) })}
+        defaultExpanded={false}
+        key={service}
+      >
         <Box padding="s">{renderServiceTable(serviceEntries)}</Box>
       </ExpandableSection>
     );
@@ -598,10 +1031,10 @@ const PricingLayout = (): React.JSX.Element => {
 
   if (loading) {
     return (
-      <Container header={<Header variant="h2">Pricing</Header>}>
+      <Container header={<Header variant="h2">{intl.formatMessage(messages.title)}</Header>}>
         <Box textAlign="center" padding="l">
           <Spinner size="large" />
-          <Box padding="s">Loading pricing data...</Box>
+          <Box padding="s">{intl.formatMessage(messages.loading)}</Box>
         </Box>
       </Container>
     );
@@ -609,13 +1042,13 @@ const PricingLayout = (): React.JSX.Element => {
 
   if (error) {
     return (
-      <Container header={<Header variant="h2">Pricing</Header>}>
-        <Alert type="error" header="Error loading pricing">
+      <Container header={<Header variant="h2">{intl.formatMessage(messages.title)}</Header>}>
+        <Alert type="error" header={intl.formatMessage(messages.loadErrorHeader)}>
           <SpaceBetween size="s">
             <div>{error}</div>
             <Box>
               <Button {...({ onClick: fetchPricing } as Record<string, unknown>)} variant="primary">
-                Retry
+                {intl.formatMessage(messages.retry)}
               </Button>
             </Box>
           </SpaceBetween>
@@ -626,13 +1059,13 @@ const PricingLayout = (): React.JSX.Element => {
 
   if (!pricing) {
     return (
-      <Container header={<Header variant="h2">Pricing</Header>}>
-        <Alert type="error" header="Pricing not available">
+      <Container header={<Header variant="h2">{intl.formatMessage(messages.title)}</Header>}>
+        <Alert type="error" header={intl.formatMessage(messages.unavailableHeader)}>
           <SpaceBetween size="s">
-            <div>Unable to load pricing data.</div>
+            <div>{intl.formatMessage(messages.unavailableBody)}</div>
             <Box>
               <Button {...({ onClick: fetchPricing } as Record<string, unknown>)} variant="primary">
-                Retry
+                {intl.formatMessage(messages.retry)}
               </Button>
             </Box>
           </SpaceBetween>
@@ -648,7 +1081,7 @@ const PricingLayout = (): React.JSX.Element => {
     if (orderA !== orderB) {
       return orderA - orderB;
     }
-    return a.localeCompare(b);
+    return new Intl.Collator(intl.locale).compare(a, b);
   });
 
   return (
@@ -661,7 +1094,7 @@ const PricingLayout = (): React.JSX.Element => {
           setNewServiceName('');
           setNewServiceUnits([{ name: '', price: '' }]);
         }}
-        header="Add Service/API Pricing"
+        header={intl.formatMessage(messages.addModalHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
@@ -673,7 +1106,7 @@ const PricingLayout = (): React.JSX.Element => {
                   setNewServiceUnits([{ name: '', price: '' }]);
                 }}
               >
-                Cancel
+                {intl.formatMessage(messages.cancel)}
               </Button>
               <Button
                 variant="primary"
@@ -682,7 +1115,7 @@ const PricingLayout = (): React.JSX.Element => {
                   !newServiceName.trim() || newServiceUnits.length === 0 || newServiceUnits.some((u) => newUnitPriceInvalid(u.price))
                 }
               >
-                Add
+                {intl.formatMessage(messages.add)}
               </Button>
             </SpaceBetween>
           </Box>
@@ -690,31 +1123,41 @@ const PricingLayout = (): React.JSX.Element => {
       >
         <SpaceBetween direction="vertical" size="l">
           <FormField
-            label="Service/API Name"
-            description="Enter the full path (e.g., 'textract/detect_document_text' or 'bedrock/us.amazon.nova-lite-v1:0')"
+            label={intl.formatMessage(messages.serviceNameLabel)}
+            description={intl.formatMessage(messages.serviceNameDescription)}
           >
-            <Input value={newServiceName} onChange={({ detail }) => setNewServiceName(detail.value)} placeholder="service/api-name" />
+            <Input
+              value={newServiceName}
+              onChange={({ detail }) => setNewServiceName(detail.value)}
+              placeholder={intl.formatMessage(messages.serviceNamePlaceholder)}
+            />
           </FormField>
 
-          <FormField label="Pricing Units" description="Add unit types and their prices">
+          <FormField label={intl.formatMessage(messages.unitsLabel)} description={intl.formatMessage(messages.unitsDescription)}>
             <SpaceBetween direction="vertical" size="s">
               {newServiceUnits.map((unit, index) => (
                 // eslint-disable-next-line react/no-array-index-key
                 <SpaceBetween key={index} direction="horizontal" size="xs">
-                  <Input
-                    value={unit.name}
-                    onChange={({ detail }) => handleUpdateUnit(index, 'name', detail.value)}
-                    placeholder="Unit name (e.g., pages, inputTokens)"
-                    ariaLabel="Unit name"
-                  />
+                  {/* 302 px wide: the French placeholder, « Nom de l’unité (p. ex. pages, inputTokens) », is
+                      272 px wide and the English one 237, and the field's own width gave them 177, so
+                      both were cut. 272 + 26 (the field's padding and border) = 298, plus 4 px to
+                      spare; the row still fits the dialog with the price field and its button. */}
+                  <div style={{ width: 302 }}>
+                    <Input
+                      value={unit.name}
+                      onChange={({ detail }) => handleUpdateUnit(index, 'name', detail.value)}
+                      placeholder={intl.formatMessage(messages.unitNamePlaceholder)}
+                      ariaLabel={intl.formatMessage(messages.unitNameAria)}
+                    />
+                  </div>
                   <FormField errorText={newUnitPriceInvalid(unit.price) ? intl.formatMessage(messages.invalidPrice) : undefined}>
                     <Input
                       type="text"
                       value={unit.price}
                       invalid={newUnitPriceInvalid(unit.price)}
                       onChange={({ detail }) => handleUpdateUnit(index, 'price', detail.value)}
-                      placeholder="Price (e.g., 0.0015, 6.0E-8)"
-                      ariaLabel="Unit price"
+                      placeholder={intl.formatMessage(messages.unitPricePlaceholder)}
+                      ariaLabel={intl.formatMessage(messages.unitPriceAria)}
                     />
                   </FormField>
                   <Button
@@ -722,12 +1165,12 @@ const PricingLayout = (): React.JSX.Element => {
                     iconName="remove"
                     onClick={() => handleRemoveUnit(index)}
                     disabled={newServiceUnits.length <= 1}
-                    ariaLabel="Remove unit"
+                    ariaLabel={intl.formatMessage(messages.removeUnit)}
                   />
                 </SpaceBetween>
               ))}
               <Button variant="normal" iconName="add-plus" onClick={handleAddUnit}>
-                Add unit
+                {intl.formatMessage(messages.addUnit)}
               </Button>
             </SpaceBetween>
           </FormField>
@@ -738,44 +1181,42 @@ const PricingLayout = (): React.JSX.Element => {
       <Modal
         visible={showRestoreModal}
         onDismiss={() => setShowRestoreModal(false)}
-        header="Restore All Pricing to Default"
+        header={intl.formatMessage(messages.restoreModalHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setShowRestoreModal(false)}>
-                Cancel
+                {intl.formatMessage(messages.cancel)}
               </Button>
               <Button variant="primary" onClick={handleRestoreAllDefaults} loading={isRestoring}>
-                Restore Defaults
+                {intl.formatMessage(messages.restoreConfirm)}
               </Button>
             </SpaceBetween>
           </Box>
         }
       >
-        <Box variant="span">
-          Are you sure you want to restore all pricing values to their default settings? This will discard all custom pricing changes.
-        </Box>
+        <Box variant="span">{intl.formatMessage(messages.restoreBody)}</Box>
       </Modal>
 
       <Modal
         visible={showExportModal}
         onDismiss={() => setShowExportModal(false)}
-        header="Export Pricing"
+        header={intl.formatMessage(messages.exportModalHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setShowExportModal(false)}>
-                Cancel
+                {intl.formatMessage(messages.cancel)}
               </Button>
               <Button variant="primary" onClick={handleExport}>
-                Export
+                {intl.formatMessage(messages.exportConfirm)}
               </Button>
             </SpaceBetween>
           </Box>
         }
       >
         <SpaceBetween direction="vertical" size="l">
-          <FormField label="File format">
+          <FormField label={intl.formatMessage(messages.fileFormat)}>
             <RadioGroup
               value={exportFormat}
               onChange={({ detail }) => setExportFormat(detail.value)}
@@ -785,7 +1226,7 @@ const PricingLayout = (): React.JSX.Element => {
               ]}
             />
           </FormField>
-          <FormField label="File name">
+          <FormField label={intl.formatMessage(messages.fileName)}>
             <Input value={exportFileName} onChange={({ detail }) => setExportFileName(detail.value)} placeholder="pricing" />
           </FormField>
         </SpaceBetween>
@@ -796,29 +1237,33 @@ const PricingLayout = (): React.JSX.Element => {
           <Header
             variant="h2"
             description={
-              <>
-                Configure pricing for AWS services used in document processing. <strong>Note:</strong> These are estimated prices and may be
-                outdated. Always verify current pricing for the relevant service (e.g.,{' '}
-                <a href="https://aws.amazon.com/bedrock/pricing/" target="_blank" rel="noopener noreferrer">
-                  AWS Bedrock Pricing
-                </a>
-                ,{' '}
-                <a href="https://aws.amazon.com/textract/pricing/" target="_blank" rel="noopener noreferrer">
-                  AWS Textract Pricing
-                </a>
-                ).
-              </>
+              <FormattedMessage
+                {...messages.pageDescription}
+                values={{
+                  strong: (chunks) => <strong>{chunks}</strong>,
+                  bedrockLink: (chunks) => (
+                    <a href="https://aws.amazon.com/bedrock/pricing/" target="_blank" rel="noopener noreferrer">
+                      {chunks}
+                    </a>
+                  ),
+                  textractLink: (chunks) => (
+                    <a href="https://aws.amazon.com/textract/pricing/" target="_blank" rel="noopener noreferrer">
+                      {chunks}
+                    </a>
+                  ),
+                }}
+              />
             }
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <ViewModeDropdown value={viewMode} modes={VIEW_MODES} onChange={setViewMode} />
                 <Button variant="normal" onClick={() => setShowExportModal(true)}>
-                  Export
+                  {intl.formatMessage(messages.export)}
                 </Button>
                 {isAdmin && (
                   <>
                     <Button variant="normal" onClick={() => document.getElementById('import-pricing-file')?.click()}>
-                      Import
+                      {intl.formatMessage(messages.import)}
                     </Button>
                     <input
                       id="import-pricing-file"
@@ -828,57 +1273,61 @@ const PricingLayout = (): React.JSX.Element => {
                       onChange={handleImport}
                     />
                     <Button variant="normal" onClick={() => setShowAddServiceModal(true)}>
-                      Add Service/API
+                      {intl.formatMessage(messages.addService)}
                     </Button>
                     <Button variant="normal" onClick={() => setShowRestoreModal(true)} disabled={!hasCustomizations()}>
-                      Restore default (All)
+                      {intl.formatMessage(messages.restoreAll)}
                     </Button>
                     <Button variant="primary" onClick={handleSave} loading={isSaving}>
-                      Save changes
+                      {intl.formatMessage(messages.save)}
                     </Button>
                   </>
                 )}
               </SpaceBetween>
             }
           >
-            {isAdmin ? 'Pricing Configuration' : 'View Pricing'}
+            {isAdmin ? intl.formatMessage(messages.headingAdmin) : intl.formatMessage(messages.headingViewer)}
           </Header>
         }
       >
         <Form>
           {refreshing && (
-            <Alert type="info" header="Syncing pricing...">
+            <Alert type="info" header={intl.formatMessage(messages.syncingHeader)}>
               <Box {...({ display: 'flex', alignItems: 'center' } as Record<string, unknown>)}>
                 <Spinner {...({ size: 'normal' } as Record<string, unknown>)} />
-                <Box margin={{ left: 's' }}>Refreshing data from server</Box>
+                <Box margin={{ left: 's' }}>{intl.formatMessage(messages.syncingBody)}</Box>
               </Box>
             </Alert>
           )}
 
           {saveSuccess && (
-            <Alert type="success" dismissible onDismiss={() => setSaveSuccess(false)} header="Pricing saved successfully">
-              Your pricing changes have been saved.
+            <Alert type="success" dismissible onDismiss={() => setSaveSuccess(false)} header={intl.formatMessage(messages.savedHeader)}>
+              {intl.formatMessage(messages.savedBody)}
             </Alert>
           )}
 
           {saveError && (
-            <Alert type="error" dismissible onDismiss={() => setSaveError(null)} header="Error saving pricing">
-              {saveError}
+            <Alert type="error" dismissible onDismiss={() => setSaveError(null)} header={intl.formatMessage(messages.saveErrorHeader)}>
+              {showNotice(saveError)}
             </Alert>
           )}
 
           {importError && (
-            <Alert type="error" dismissible onDismiss={() => setImportError(null)} header="Import error">
-              {importError}
+            <Alert type="error" dismissible onDismiss={() => setImportError(null)} header={intl.formatMessage(messages.importErrorHeader)}>
+              {showNotice(importError)}
             </Alert>
           )}
 
           {validationErrors.length > 0 && (
-            <Alert type="warning" header="Validation errors">
+            <Alert type="warning" header={intl.formatMessage(messages.validationHeader)}>
               <ul>
                 {validationErrors.map((e, index) => (
                   // eslint-disable-next-line react/no-array-index-key
-                  <li key={index}>{e.message}</li>
+                  <li key={index}>
+                    {intl.formatMessage(e.format === 'json' ? messages.invalidJson : messages.invalidYaml, {
+                      error: e.format === 'json' ? getJsonValidationError({ message: e.detail, toString: () => e.detail }, intl) : e.detail,
+                    })}
+                  </li>
                 ))}
               </ul>
             </Alert>
@@ -892,7 +1341,7 @@ const PricingLayout = (): React.JSX.Element => {
                   <li key={index}>
                     {intl.formatMessage(messages.invalidPriceItem, {
                       apiName: p.apiName,
-                      unitName: p.unitName,
+                      unitName: pricingUnitLabel(p.unitName, intl),
                       price: String(p.price ?? ''),
                     })}
                   </li>
@@ -906,9 +1355,9 @@ const PricingLayout = (): React.JSX.Element => {
               <SpaceBetween size="l">
                 {isAdmin && <Box color="text-body-secondary">{intl.formatMessage(messages.defaultUnitsAlwaysApply)}</Box>}
                 {services.length === 0 ? (
-                  <Alert type="info" header="No pricing data configured">
+                  <Alert type="info" header={intl.formatMessage(messages.noDataHeader)}>
                     <SpaceBetween size="s">
-                      <Box>No pricing data has been loaded. Click &quot;Add Service/API&quot; to add pricing entries manually.</Box>
+                      <Box>{intl.formatMessage(messages.noDataBody)}</Box>
                     </SpaceBetween>
                   </Alert>
                 ) : (
@@ -943,7 +1392,7 @@ const PricingLayout = (): React.JSX.Element => {
                 <Editor
                   height="70vh"
                   defaultLanguage="yaml"
-                  value={yamlContent}
+                  value={yamlContent === YAML_CONVERT_FAILED ? intl.formatMessage(messages.yamlConvertFailed) : yamlContent}
                   onChange={isAdmin ? handleYamlEditorChange : undefined}
                   options={{
                     minimap: { enabled: false },

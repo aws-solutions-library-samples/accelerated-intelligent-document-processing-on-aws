@@ -1,0 +1,94 @@
+# Modified files in this image
+
+The model files under /opt/model are not the files their licensors published.
+The build that made this image derived them from the upstream releases listed
+below. This notice states which files were changed and how, as section 4(b) of
+the Apache License 2.0 requires for modified files.
+
+Date: {{ date }}. This is the latest commit date of the pinned Hugging Face
+model revisions below, so every build from the same pins states the same date.
+
+The values below are written by the build from the pins it builds with, so they
+describe the files in this image.
+
+## Upstream sources
+
+- Base model: Qwen/Qwen3.5-2B-Base, https://huggingface.co/Qwen/Qwen3.5-2B-Base,
+  revision {{ hub.Qwen/Qwen3.5-2B-Base }}. Licence: Apache License 2.0,
+  copyright Alibaba Cloud; text in /licenses/Qwen3.5-2B-Base/LICENSE.
+- Fine-tuned model: {{ arg.MODEL }}, https://huggingface.co/{{ arg.MODEL }},
+  revision {{ arg.MODEL_REVISION }}. A LoRA adapter for the base model's text
+  decoder, a readout head and a tokenizer. Licence: Apache License 2.0; text in
+  /licenses/strands-decider-2B-qwen3.5-v1-2610/LICENSE.md. Its provenance.json
+  at that revision records the base model revision above, which is the revision
+  the build downloads.
+- Build code: strands-decider, {{ source.repository }}, commit
+  {{ source.revision }}: deploy/lambda/Dockerfile and
+  deploy/lambda/scripts/prepare_model.py. Licence: Apache License 2.0; text in
+  /licenses/strands-decider/LICENSE.
+
+## Tools the build used
+
+- llama.cpp, https://github.com/ggml-org/llama.cpp, commit
+  {{ arg.LLAMA_CPP_REV }}: convert_hf_to_gguf.py and llama-quantize. Licence:
+  MIT; text in /licenses/llama.cpp/LICENSE.
+- PyTorch {{ pip.torch }} (CPU build) and Hugging Face Transformers
+  {{ pip.transformers }}, with PEFT and huggingface_hub at the versions pip
+  resolves for the strands-decider package at the commit above.
+
+## Files under /opt/model
+
+### /opt/model/decider.gguf
+
+Licence: Apache License 2.0 (the base model and the fine-tuned model).
+
+Derived from the text decoder of Qwen/Qwen3.5-2B-Base at revision
+{{ hub.Qwen/Qwen3.5-2B-Base }} and the LoRA adapter (lora/) of {{ arg.MODEL }}
+at revision {{ arg.MODEL_REVISION }}. The build changed it as follows:
+
+1. Merged the LoRA adapter into the base model's text decoder weights
+   (PEFT merge_and_unload), with prepare_model.py.
+2. Saved the merged decoder as a float16 Transformers causal-LM checkpoint
+   (the base model is published in bfloat16), without the vision tower.
+3. Converted that checkpoint to GGUF at f16 with llama.cpp's
+   convert_hf_to_gguf.py.
+4. Quantized it to {{ arg.DECODER_PRECISION }} with llama.cpp's llama-quantize.
+
+### /opt/model/vision.gguf
+
+Licence: Apache License 2.0 (the base model).
+
+Derived from the vision tower and its projector in Qwen/Qwen3.5-2B-Base at
+revision {{ hub.Qwen/Qwen3.5-2B-Base }} (included because VISION is
+{{ arg.VISION }}). The fine-tuned model does not change these weights. The build
+converted them to a GGUF multimodal projector file at {{ arg.VISION_PRECISION }}
+with llama.cpp's convert_hf_to_gguf.py --mmproj, which changes their file format
+and numeric precision.
+
+### /opt/model/assets/head.safetensors
+
+Licence: Apache License 2.0 (the fine-tuned model).
+
+The readout head, head.safetensors of {{ arg.MODEL }} at revision
+{{ arg.MODEL_REVISION }}. The build loaded it and saved it again as float32
+tensors with prepare_model.py (strands-decider's save_assets), so the file's
+bytes differ from the published file; the weights were not trained or otherwise
+changed.
+
+### /opt/model/assets/tokenizer.json
+
+Licence: Apache License 2.0 (the fine-tuned model, which carries the base
+model's tokenizer).
+
+The tokenizer of {{ arg.MODEL }} at revision {{ arg.MODEL_REVISION }}, written
+out in the tokenizers library's JSON format by prepare_model.py. The build does
+not change its vocabulary or settings.
+
+### /opt/model/assets/head_config.json
+
+Licence: Apache License 2.0 (the fine-tuned model).
+
+Written by prepare_model.py from the head settings in the configuration of
+{{ arg.MODEL }} at revision {{ arg.MODEL_REVISION }}. It also names the served
+model after that model and the decoder precision
+({{ arg.DECODER_PRECISION }}).

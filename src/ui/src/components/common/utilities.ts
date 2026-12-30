@@ -69,7 +69,12 @@ export const getJsonValidationError = (
   if (message.includes('Unexpected token')) {
     const match = message.match(/Unexpected token (.+?) in JSON at position (\d+)/);
     if (match) {
-      const [, token, position] = match;
+      const [, captured, position] = match;
+      // Some parsers quote the token themselves ("Unexpected token '}' in JSON at position 12"), others do not
+      // ("Unexpected token } in JSON at position 12"); the message puts its own quotes around it, so a pair the
+      // token carries is dropped and each language shows one pair.
+      const quoted = captured.length >= 3 && (captured[0] === "'" || captured[0] === '"') && captured.endsWith(captured[0]);
+      const token = quoted ? captured.slice(1, -1) : captured;
       return intl.formatMessage(jsonErrorMessages.invalidCharacter, { token, position });
     }
     return intl.formatMessage(jsonErrorMessages.invalidSyntax);

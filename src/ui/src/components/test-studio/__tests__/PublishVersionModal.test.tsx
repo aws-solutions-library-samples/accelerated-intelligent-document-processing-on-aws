@@ -13,9 +13,16 @@
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it, vi } from 'vitest';
 
 import PublishVersionModal from '../PublishVersionModal';
+
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
 
 const renderModal = (overrides: Partial<React.ComponentProps<typeof PublishVersionModal>> = {}) => {
   const onConfirm = vi.fn();
@@ -31,6 +38,7 @@ const renderModal = (overrides: Partial<React.ComponentProps<typeof PublishVersi
       onConfirm={onConfirm}
       {...overrides}
     />,
+    { wrapper: English },
   );
   return { onConfirm, onDismiss, ...view };
 };
@@ -39,7 +47,7 @@ describe('PublishVersionModal', () => {
   it('names the version it is about to create and what it covers', () => {
     renderModal();
     expect(screen.getByText('Publish version 3 of bank-statements')).toBeTruthy();
-    expect(screen.getByText(/12 document\(s\)/)).toBeTruthy();
+    expect(screen.getByText(/this test set's 12 documents and/)).toBeTruthy();
   });
 
   it('claims what the backend guarantees, including the copy', () => {

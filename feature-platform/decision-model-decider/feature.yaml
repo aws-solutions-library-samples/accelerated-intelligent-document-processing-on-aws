@@ -9,7 +9,7 @@
 # docs/extensions/decision-model-decider.md.
 featureId: decision-model-decider
 displayName: "Decision Model: Strands Decider"
-version: 0.1.8
+version: 0.1.10
 description: |
   Deploy the Strands Decider, a small decision model that picks between options and
   returns a probability for each, as a Lambda function in your account. Section
@@ -27,9 +27,9 @@ translations:
       options et renvoie une probabilité pour chacune, sous forme de fonction Lambda
       dans votre compte. La classification des sections (séparation puis
       classification) et la confiance de l’extraction peuvent l’appeler au lieu d’un
-      LLM. L’image est construite à partir de versions figées du code source et du
-      modèle lors de la publication de la version; l’installation ajoute un profil
-      de configuration qui le sélectionne et laisse la configuration active
+      LLM. L’image est construite à partir de validations figées du code source et
+      du modèle lors de la publication de la version; l’installation ajoute un
+      profil de configuration qui le sélectionne et laisse la configuration active
       inchangée.
 docsUrl: extensions/decision-model-decider
 # Nothing to show in the nav until installed: the catalog page lists it.

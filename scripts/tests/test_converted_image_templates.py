@@ -241,7 +241,7 @@ def handler_problems(
 
 
 #: Directories of an image source the build never copies (python_build's code layer).
-_NOT_SHIPPED_DIRS = {"tests", "test", "__pycache__", ".pytest_cache"}
+_NOT_SHIPPED_DIRS = {"tests", "test", "manual_tests", "__pycache__", ".pytest_cache"}
 
 
 def _imports_idp_common(path: Path) -> bool:

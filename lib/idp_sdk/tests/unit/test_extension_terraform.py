@@ -909,7 +909,7 @@ def test_a_host_without_the_runner_is_refused(
         Name=f"/idp/{HOST}/ExtensionTerraformStateBucketName"
     )
     with pytest.raises(
-        IDPConfigurationError, match="has no extension Terraform runner"
+        IDPConfigurationError, match="never had the extension Terraform runner"
     ):
         _deploy_runner(tmp_path / "d", monkeypatch)
 

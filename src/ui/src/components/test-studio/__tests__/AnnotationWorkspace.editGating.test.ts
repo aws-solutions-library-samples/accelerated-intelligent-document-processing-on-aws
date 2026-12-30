@@ -51,20 +51,23 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import {
-  CLASS_LIST_UNAVAILABLE_CONSTRAINT,
-  CLASS_LIST_UNAVAILABLE_DESCRIPTION,
   NO_REVIEW_RECORD_MESSAGE,
   annotationEditFlags,
-  groundTruthAlertSuffix,
+  annotationEditMessages,
+  groundTruthAlertSuffixText,
   isClassListUnavailable,
   mayChangeClassFor,
   requireReviewObjectKey,
   saveCapabilities,
 } from '../annotation-edit-flags';
 import type { AnnotationRoles } from '../annotation-edit-flags';
+import { UiError } from '../../../hooks/utils/graphql-error';
+
+const english = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const HERE = join(__dirname, '..');
 const SOURCE = readFileSync(join(HERE, 'AnnotationWorkspace.tsx'), 'utf-8');
@@ -126,8 +129,10 @@ describe('AnnotationWorkspace edit gating', () => {
 
   it('still refuses to save a review without a review record', () => {
     // The backstop if the routing above is ever changed back.
+    expect(NO_REVIEW_RECORD_MESSAGE).toBe('This document has no review record yet — generate draft labels for the test set first.');
     expect(() => requireReviewObjectKey(AUTHORED)).toThrow(NO_REVIEW_RECORD_MESSAGE);
     expect(() => requireReviewObjectKey(null)).toThrow(NO_REVIEW_RECORD_MESSAGE);
+    expect(() => requireReviewObjectKey(null)).toThrow(UiError);
     expect(requireReviewObjectKey(WITH_REVIEW)).toBe('ts1/x.pdf');
   });
 
@@ -140,10 +145,10 @@ describe('AnnotationWorkspace edit gating', () => {
   it('only promises editing to someone who can actually save it', () => {
     // The edit screen's alert already says "correct them if needed, then
     // Complete"; the suffix tells a saver what saving does, and anyone else who can.
-    expect(groundTruthAlertSuffix(true)).toBe(
+    expect(groundTruthAlertSuffixText(english, true)).toBe(
       ' Save keeps your changes; Process Changes writes the ground truth and counts the document as reviewed.',
     );
-    const refused = groundTruthAlertSuffix(false);
+    const refused = groundTruthAlertSuffixText(english, false);
     expect(refused).toMatch(/an Admin or an Author can change it/);
     expect(refused).not.toMatch(/Saving|Complete|correct it/);
   });
@@ -240,7 +245,7 @@ describe('the Test Studio class list unavailable', () => {
   });
 
   it('says why, and who can do it instead', () => {
-    expect(CLASS_LIST_UNAVAILABLE_DESCRIPTION).toMatch(/valid classes could not be loaded/);
-    expect(CLASS_LIST_UNAVAILABLE_CONSTRAINT).toMatch(/An Admin or Author can change the class/);
+    expect(annotationEditMessages.classListUnavailableDescription.defaultMessage).toMatch(/valid classes could not be loaded/);
+    expect(annotationEditMessages.classListUnavailableConstraint.defaultMessage).toMatch(/An Admin or Author can change the class/);
   });
 });

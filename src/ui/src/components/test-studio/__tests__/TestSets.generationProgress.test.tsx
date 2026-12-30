@@ -60,6 +60,7 @@ vi.mock('../CreateTestSetWizard', () => ({
 }));
 vi.mock('../AddDocumentsModals', () => ({ default: () => null }));
 vi.mock('../TestSetDetail', () => ({
+  labelAccuracyLegendTrigger: { id: 'testStudio.testSetDetail.legendTrigger', defaultMessage: 'Est. label accuracy' },
   LabelAccuracyLegend: () => null,
   renderLabelAccuracy: () => 'no tier',
 }));

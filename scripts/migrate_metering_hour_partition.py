@@ -41,6 +41,17 @@ Safety
   copies. Deleting the source after a verified copy keeps exactly one
   physical location per row regardless of which Glue projection is
   committed. A re-run picks up any missed deletes idempotently.
+- **Every version of the original goes.** The reporting bucket is
+  versioned, so each original is deleted with every version and delete
+  marker it has (``idp_common.reporting.document_objects.delete_every_version``).
+  The identity running this needs ``s3:ListBucketVersions`` and
+  ``s3:DeleteObjectVersion`` on ``metering/date=*`` as well as
+  ``s3:GetObject``, ``s3:PutObject`` and ``s3:DeleteObject``, and
+  ``s3:ListBucketVersions`` with the prefix ``metering/`` for the sweep below.
+- **Leftovers of an earlier run go too.** An earlier migration deleted each
+  moved original without a version id, so after a clean run the script also
+  deletes every version of each old-layout key whose latest entry is a delete
+  marker (``--dry-run`` only counts them).
 - Skips writes to Athena — the projection picks up the new partitions
   automatically once objects land under the ``hour=`` subpath.
 - Parallelized with a ThreadPoolExecutor; ``--concurrency`` (default 50)
@@ -55,9 +66,30 @@ import io
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Iterator, Optional
 
 import boto3
+
+# The shared library comes from this checkout, never from an installed copy of
+# another tree; it deletes every version of an object (see _process_one).
+sys.path.insert(
+    0, str(Path(__file__).resolve().parent.parent / "lib" / "idp_common_pkg")
+)
+
+try:
+    from idp_common.reporting.document_objects import (  # noqa: E402
+        delete_every_version,
+        keys_deleted_with_versions_left,
+        reporting_s3_client,
+    )
+except ImportError:
+    print(
+        "ERROR: run this from a checkout of the repository: it needs "
+        "lib/idp_common_pkg beside it.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
 
 # pyarrow imported at module scope so a missing dep fails the OPERATOR
 # process cleanly at startup instead of being caught by
@@ -197,13 +229,16 @@ def _process_one(s3, bucket: str, key: str, dry_run: bool) -> str:
     try:
         # Copy-then-delete: after a verified copy, remove the original so
         # a rolled-back projection (that would read `date=X/` recursively)
-        # doesn't double-scan both the source and the new hour subdir.
+        # doesn't double-scan both the source and the new hour subdir. The
+        # bucket is versioned, so the original is deleted with every version
+        # and delete marker; a delete without a version id would leave the
+        # moved rows recoverable as a noncurrent version of the old key.
         s3.copy_object(
             Bucket=bucket,
             Key=target,
             CopySource={"Bucket": bucket, "Key": key},
         )
-        s3.delete_object(Bucket=bucket, Key=key)
+        delete_every_version(s3, bucket, [key], workers=1)
         print(f"  MOVED {key} -> {target}")
         return "moved"
     except Exception as e:
@@ -215,6 +250,7 @@ def migrate(
     bucket: str,
     dry_run: bool,
     concurrency: int = 50,
+    s3=None,
 ) -> tuple[int, int, int, int]:
     """Move every un-hour-partitioned metering parquet under ``bucket`` to
     its ``date=X/hour=HH/`` target — in parallel (copy-then-delete).
@@ -222,9 +258,13 @@ def migrate(
     Returns (moved, skipped, errors, unreadable). Files whose hour
     cannot be inferred are LEFT IN PLACE and reported as unreadable —
     operator must fix the underlying issue and re-run. See
-    ``_process_one`` for rationale.
+    ``_process_one`` for rationale. ``s3`` defaults to a client sized for
+    ``concurrency`` workers with adaptive retries (``reporting_s3_client``):
+    each worker now lists the versions of the file it moves, and a default
+    client meets S3's request-rate limit at this concurrency.
     """
-    s3 = boto3.client("s3")
+    if s3 is None:
+        s3 = reporting_s3_client(workers=concurrency)
     keys = list(iter_metering_parquet_keys(s3, bucket))
     moved = skipped = errors = unreadable = 0
     with ThreadPoolExecutor(max_workers=concurrency) as ex:
@@ -240,6 +280,27 @@ def migrate(
             else:
                 errors += 1
     return moved, skipped, errors, unreadable
+
+
+def sweep_leftovers(s3, bucket: str, dry_run: bool, concurrency: int = 50) -> int:
+    """Delete the versions an earlier migration left under old names.
+
+    A migration before this one deleted each moved original without a version
+    id, so its rows stay recoverable under the old ``metering/date=X/`` name
+    behind a delete marker. Every old-layout key whose latest entry is a delete
+    marker is deleted with every version; ``Delimiter="/hour="`` keeps the
+    hour-partitioned copies out of the listing. Returns how many keys it found.
+    """
+    keys = [
+        key
+        for key in keys_deleted_with_versions_left(
+            s3, bucket, "metering/", delimiter="/hour="
+        )
+        if DATE_PART_PATTERN.search(key) and not HOUR_KEY_PATTERN.search(key)
+    ]
+    if keys and not dry_run:
+        delete_every_version(s3, bucket, keys, workers=concurrency)
+    return len(keys)
 
 
 def main() -> int:
@@ -276,15 +337,39 @@ def main() -> int:
     if args.profile:
         boto3.setup_default_session(profile_name=args.profile)
 
+    # One client for both phases, sized for the workers and with adaptive
+    # retries, from the default session --profile selected above.
+    s3 = reporting_s3_client(workers=args.concurrency)
     moved, skipped, errors, unreadable = migrate(
         bucket=args.bucket,
         dry_run=args.dry_run,
         concurrency=args.concurrency,
+        s3=s3,
     )
+    swept = 0
+    sweep_problem = ""
+    if not errors and not unreadable:
+        # As in the custom resource, a sweep that cannot list or delete does not
+        # fail a migration that completed: those versions expire with the
+        # bucket's retention.
+        try:
+            swept = sweep_leftovers(s3, args.bucket, args.dry_run, args.concurrency)
+        except Exception as e:
+            sweep_problem = str(e)
     print(
         f"\nSummary: moved={moved} skipped={skipped} errors={errors} "
-        f"unreadable={unreadable}"
+        f"unreadable={unreadable} earlier-versions-deleted={swept}"
+        + (" (dry run: not deleted)" if args.dry_run else "")
     )
+    if sweep_problem:
+        print(
+            f"\nWARNING: the earlier versions of moved files were not deleted: "
+            f"{sweep_problem}. Re-run to delete them; if S3 refused access, "
+            f"grant s3:ListBucketVersions and s3:DeleteObjectVersion first. "
+            f"Otherwise they expire with the bucket's noncurrent-version "
+            f"retention, if it has one.",
+            file=sys.stderr,
+        )
     if unreadable:
         print(
             f"\nERROR: {unreadable} files could not have their hour inferred "

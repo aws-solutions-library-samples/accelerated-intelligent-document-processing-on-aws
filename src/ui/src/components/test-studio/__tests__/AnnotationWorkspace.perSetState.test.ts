@@ -25,9 +25,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
-import { draftBadgeHover, groundTruthAlertSuffix, versionBadgeText } from '../annotation-edit-flags';
+import { draftBadgeHoverText, groundTruthAlertSuffixText, versionBadgeLabel } from '../annotation-edit-flags';
+
+const english = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 const HERE = join(__dirname, '..');
 const ROUTES = readFileSync(join(HERE, '..', '..', 'routes', 'ReviewQueuesRoutes.tsx'), 'utf-8');
@@ -72,8 +75,8 @@ describe('one workspace instance per test set', () => {
 
 describe('what the reviewer sees while a transition is open', () => {
   it('explains the badge on hover: where corrections go, and what is preserved', () => {
-    expect(draftBadgeHover({ baseVersion: 1, draftVersion: 2 })).toBe('Corrections go into version v2; v1 is preserved.');
-    expect(versionBadgeText({ baseVersion: 1, draftVersion: 2 })).toBe('v1 → v2');
+    expect(draftBadgeHoverText(english, { baseVersion: 1, draftVersion: 2 })).toBe('Corrections go into version v2; v1 is preserved.');
+    expect(versionBadgeLabel(english, { baseVersion: 1, draftVersion: 2 })).toBe('v1 → v2');
   });
 });
 
@@ -81,14 +84,14 @@ describe('the authored-ground-truth alert agrees with the rest of the screen', (
   it('tells a saver what Save and Process Changes do, whether or not a version is open', () => {
     // Draft-first: the editor is editable before a version is open, so the alert says the
     // same thing in both states.
-    expect(groundTruthAlertSuffix(true)).toMatch(/^ Save keeps your changes; Process Changes writes/);
-    expect(SCREEN).toMatch(/groundTruthAlertSuffix\(editFlags\.canSaveDirectToBaseline\)/);
+    expect(groundTruthAlertSuffixText(english, true)).toMatch(/^ Save keeps your changes; Process Changes writes/);
+    expect(SCREEN).toMatch(/groundTruthAlertSuffixText\(intl, editFlags\.canSaveDirectToBaseline\)/);
   });
 
   it('no longer claims the direct save records no review', () => {
     // The direct save writes reviewed-human and counts toward progress since the
     // provenance fix; the old copy contradicted it.
-    const copy = groundTruthAlertSuffix(true);
+    const copy = groundTruthAlertSuffixText(english, true);
     expect(copy).not.toMatch(/rather than recording a review/);
     expect(copy).toMatch(/counts the document as reviewed/);
   });

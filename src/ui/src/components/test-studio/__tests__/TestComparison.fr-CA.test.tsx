@@ -87,8 +87,11 @@ describe('Compare Test Runs in French (Canada)', () => {
 
   it('labels the rows and writes its own values in French', async () => {
     await renderInFrench();
-    expect(rowCells(FR_CA['testStudio.comparison.row.context']).slice(1)).toEqual(['ctx', 'S. O.']);
-    expect(rowCells(FR_CA['testStudio.comparison.row.duration']).slice(1)).toEqual(['2 min 5 s', 'S. O.']);
+    // « S. O. », with the no-break space the glossary asks for, read from the catalog.
+    const notAvailable = FR_CA['testStudio.comparison.notAvailable'];
+    expect(notAvailable).toBe('S.\u00a0O.');
+    expect(rowCells(FR_CA['testStudio.comparison.row.context']).slice(1)).toEqual(['ctx', notAvailable]);
+    expect(rowCells(FR_CA['testStudio.comparison.row.duration']).slice(1)).toEqual(['2 min 5 s', notAvailable]);
     expect(screen.getAllByText('Métrique').length).toBeGreaterThan(0);
     expect(screen.queryByText('Files Completed')).not.toBeInTheDocument();
     expect(screen.queryByText('N/A')).not.toBeInTheDocument();
@@ -103,7 +106,10 @@ describe('Compare Test Runs in French (Canada)', () => {
 
   it('explains a metric in French when its information icon is opened', async () => {
     await renderInFrench();
-    const icon = screen.getByRole('button', { name: 'Renseignements sur la métrique Avg Accuracy' });
+    // The metric's name inside the button's label is French too.
+    const name = FR_CA['testStudio.metricInfo.ariaLabel'].replace('{metric}', FR_CA['testStudio.metricInfo.name.avgAccuracy']);
+    expect(name).toBe('Renseignements sur la métrique Exactitude moyenne');
+    const icon = screen.getByRole('button', { name });
     const popover = createWrapper(icon).findPopover();
     if (!popover) throw new Error('no popover');
     act(() => popover.findTrigger().click());
