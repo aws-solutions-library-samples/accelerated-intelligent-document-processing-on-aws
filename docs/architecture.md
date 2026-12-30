@@ -100,9 +100,10 @@ every deployment creates and which are conditional:
 | `PATTERNSTACK` | `patterns/unified/` | Always | The Step Functions state machine and every processing Lambda for both the Blueprint and Pipeline modes, plus the pattern CloudWatch dashboard |
 | `APIRESOLVERSTACK` | `nested/api-resolvers/` | Always | The API Gateway REST API and dispatcher Lambda the Web UI calls, and the resolver Lambdas behind it |
 | `MULTIDOCDISCOVERYSTACK` | `nested/multi-doc-discovery/` | Always | The discovery workflow that infers blueprints from sample documents. The resources exist in every deployment and sit idle until someone starts a discovery job |
+| `DMNENGINESTACK` | `nested/dmn-engine/` | Always, except on a headless stack | The DMN decision engine, a Java Lambda with SnapStart, which [routing tables](./review-routing.md#engines) with `engine: kie` and [workflows](./workflows-design.md) call |
 | `DOCUMENTKB` | `nested/bedrockkb/` | `Condition: ShouldCreateDocumentKnowledgeBase` | The optional Bedrock Knowledge Base and its ingestion resources |
 | `FeaturePlatformStack` | `feature-platform/main-stack-extensions/` | `Condition: IsFeaturePlatformEnabled` | The `InstalledFeatures` table and the registration/hook resolver Lambdas that third-party features call at install time |
-| `WORKFLOWSSTACK` | `nested/workflows/` | `Condition: IsWorkflowsEnabled` | The [workflows](./workflows-design.md) feature: its API, trigger, step and document-signal Lambdas, its tables, the role of the state machines it creates per workflow, and the DMN decision engine (a Java 21 Lambda) |
+| `WORKFLOWSSTACK` | `nested/workflows/` | `Condition: IsWorkflowsEnabled` | The [workflows](./workflows-design.md) feature: its API, trigger, step and document-signal Lambdas, its tables, and the role of the state machines it creates per workflow |
 
 `APIRESOLVERSTACK` was historically named `nested/appsync/` with the logical id
 `APPSYNCSTACK`, from when the Web UI talked to AWS AppSync. AppSync has since been

@@ -276,6 +276,7 @@ Key role scopes include:
   * `s3:GetObject`, `s3:PutObject` on `compressed_documents/*` in the Working bucket (the document passed between states)
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
   * `cloudwatch:PutMetricData`, limited to the stack's namespace
+  * `lambda:InvokeFunction` on the DMN engine's `live` alias only, for a [routing table](./review-routing.md#engines) that names the `kie` engine. Headless stacks have no engine and no such grant
   * `logs:CreateLogStream`, `logs:PutLogEvents`
 
 * **Apply Review Changes Role** (the first step of the run that follows a completed review, which writes the reviewer's corrections onto the section results):
@@ -334,7 +335,7 @@ Key role scopes include:
   * `dynamodb:GetItem`, `PutItem`, `Query`, `UpdateItem` on the Tracking table (`PutItem` for the document history entry each queue action records; see **Document history writers** below); `Scan`, `GetItem`, `Query` on the Configuration table; `GetItem`, `Query` on the Users table
   * `sqs:SendMessage` on the DocumentQueue (finalize runs); S3 read/write of `review/` objects in the Output bucket and writes to the Working bucket
   * `cognito-idp:ListUsersInGroup`, `ListUsers`, `AdminListGroupsForUser` on the user pool; the customer-managed key (data encryption, and sealing page tokens); `cloudwatch:PutMetricData` in the stack's namespace
-  * `lambda:InvokeFunction` on the Reprocess Document Resolver function only (`sendBackReviewItem` asks it for the run), and `s3:GetObject` on `config_revisions/*` in the Configuration bucket with `s3:ListBucket` limited to that prefix (`testRoutingTable` reads the configuration a document is pinned to). The bulk review roles below do not have these two
+  * `lambda:InvokeFunction` on the Reprocess Document Resolver function (`sendBackReviewItem` asks it for the run) and on the DMN engine's `live` alias (`testRoutingTable` evaluates a table that names the `kie` engine), and on no other function; and `s3:GetObject` on `config_revisions/*` in the Configuration bucket with `s3:ListBucket` limited to that prefix (`testRoutingTable` reads the configuration a document is pinned to). The bulk review roles below do not have these grants
 
 * **Bulk Review Resolver Role** (API resolver Lambda for `bulkSkipAllReviews`, `getBulkReviewJob`, `listBulkReviewJobs`, `cancelBulkReviewJob`, `deleteBulkReviewJob` and `sendToReview`):
   * The Review Queues Resolver's grants (the skips go through the same review queue service), including the customer-managed key for sealing the job list and job result page tokens
@@ -618,9 +619,11 @@ Key role scopes include:
   * `bedrock-agentcore:InvokeAgentRuntime`
   * `logs:*`
 
+* **DMN engine role** (the DMN engine stack, created on every stack except a headless one; see [workflows-design.md](./workflows-design.md#infrastructure)):
+  * **DMN Engine Function Role**: its own log group and X-Ray write and, with `DeployInVPC` on, AWS's `AWSLambdaVPCAccessExecutionRole` managed policy for the function's network interfaces in the VPC. The engine reads no file and calls no service.
+
 * **Workflow runtime roles** (optional workflows, `EnableWorkflows: true`; see [workflows-design.md](./workflows-design.md#infrastructure)):
   * **Workflow Steps Function Role**: `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `Query`, `ConditionCheckItem` on the cases and policies tables; `dynamodb:GetItem`, `Query` on the definitions table; the stack's customer-managed key; `lambda:InvokeFunction` on the DMN engine's `live` alias; its own log group; X-Ray write.
-  * **DMN Engine Function Role**: its own log group and X-Ray write only. The engine reads no file and calls no service.
   * **Workflow State Machine Role**, the execution role of every workflow state machine, trusted by Step Functions in the stack's account only: `lambda:InvokeFunction` on the workflow steps function only; the CloudWatch Logs log-delivery actions, which accept no resource ARN (`Resource: "*"`); X-Ray write.
   * **Workflow API Function Role**, in addition: `states:CreateStateMachine`, `DescribeStateMachine`, `UpdateStateMachine`, `TagResource` and `StartExecution` on `stateMachine:<StackName>-wf-*` only, and `iam:PassRole` on the Workflow State Machine Role only, conditioned on `iam:PassedToService` naming Step Functions. For triggers: `lambda:CreateEventSourceMapping` (`Resource: "*"`; the action accepts no resource ARN) and `DeleteEventSourceMapping`, `UpdateEventSourceMapping` on `event-source-mapping:*`, all conditioned on `lambda:FunctionArn` naming the Workflow Trigger Function; `sqs:GetQueueUrl` and `GetQueueAttributes` on the account's queues tagged `idp:workflow-source` = `true`; and `dynamodb:DeleteItem` on the definitions table's `TRIG#` items.
   * **Workflow Trigger Function Role**: `dynamodb:GetItem`, `BatchGetItem`, `Query` on the definitions table; `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `Query` on the cases table; the stack's customer-managed key; `states:StartExecution` on `stateMachine:<StackName>-wf-*` only; `s3:GetObject` on `InputBucket/workflow-intake/*` only; `sqs:ReceiveMessage`, `DeleteMessage`, `GetQueueAttributes` on the account's queues tagged `idp:workflow-source` = `true`, and `kms:Decrypt` through SQS only; its own log group; X-Ray write. See [workflows-design.md](./workflows-design.md#triggers).

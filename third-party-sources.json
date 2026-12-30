@@ -9,7 +9,7 @@
    "baseImage": "lambda-python"
   },
   "lambda-java": {
-   "title": "the AWS Lambda Java image (the workflows DMN engine)",
+   "title": "the AWS Lambda Java image (the DMN engine)",
    "noun": "image",
    "baseImage": "lambda-java"
   }

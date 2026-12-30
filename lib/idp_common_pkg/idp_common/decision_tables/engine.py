@@ -6,8 +6,9 @@
 ``evaluate`` is the one entry point. A table names its engine; ``ENGINES`` maps the
 name to an implementation, so another engine can be added without changing a
 caller. Two engines exist: ``builtin``, pure Python, deterministic, no I/O, and ``kie``
-(``kie.py``), Apache KIE Drools DMN in the workflows stack's engine Lambda, which evaluates
-every hit policy and full FEEL. Review routing uses ``builtin`` only.
+(``kie.py``), Apache KIE Drools DMN in the DMN engine stack's Lambda, which evaluates
+every hit policy and full FEEL. A FIRST table gets the same answer from both. Review
+routing uses ``builtin`` unless a routing table names ``kie``.
 """
 
 from __future__ import annotations

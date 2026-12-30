@@ -3,8 +3,9 @@
   Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
   SPDX-License-Identifier: MIT-0
 
-  The workflows DMN engine: Apache KIE Drools DMN behind a Lambda handler.
-  Built by the workflows stack's CodeBuild project (see ../../template.yaml), so
+  The DMN engine of review routing and workflows: Apache KIE Drools DMN behind a
+  Lambda handler. The publisher builds it with Maven in a pinned container and
+  packages it as a container image (see nested/dmn-engine/template.yaml), so
   publishing needs no local JDK. Locally:
     make -C nested/workflows dmn-engine (runs Maven in a JDK 21 container)
 -->

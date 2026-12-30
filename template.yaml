@@ -1369,9 +1369,9 @@ Parameters:
     AllowedValues: ['true', 'false']
     Description: >-
       Set to 'true' to create the workflows stack (nested/workflows): case-level
-      workflows that run documents, DMN decisions and people as one case, and the
-      DMN decision engine they use. 'false' (default) creates none of it and leaves
-      the rest of the stack unchanged. See docs/workflows-design.md.
+      workflows that run documents, DMN decisions and people as one case. 'false'
+      (default) creates no workflows stack and leaves the rest of the stack
+      unchanged. See docs/workflows-design.md.
 
   FeaturePlatformSimulatorEndpoint:
     Type: String
@@ -2523,10 +2523,9 @@ Resources:
       # extension still on a release that imports them has to be updated first.
       # The values are built from those names, so they do not change again.
       # DmnEngineFunctionArn (the workflows stack's export, with EnableWorkflows)
-      # changes because the DMN engine function becomes an image: a change of
-      # PackageType replaces the function, its generated name changes, and its live
-      # alias, whose ARN is the export's value, is replaced with it. No extension
-      # imports it; a stack of its owner's that does must drop the import first.
+      # changes because the DMN engine moves to DMNENGINESTACK as a new function with
+      # a fixed name, whose live alias it names. No extension imports it; a stack of
+      # its owner's that does must drop the import first.
       # An upgrade's cleanup deletes the previous pattern stack's ECRRepository, so
       # the preflight refuses a customer repository that is that one.
       ExternalImageRepositoryUri: !Ref ExternalImageRepositoryUri
@@ -2629,6 +2628,7 @@ Resources:
         - nested/api-resolvers/template.yaml
         - feature-platform/main-stack-extensions/template.yaml
         - nested/multi-doc-discovery/template.yaml
+        - nested/dmn-engine/template.yaml
         - nested/workflows/template.yaml
       ReleaseVersion: "<VERSION>"
 
@@ -4379,6 +4379,8 @@ Resources:
         OutputBucket: !Ref OutputBucket
         TrackingTable: !Ref TrackingTable
         HITLTableName: !Ref HITLTable
+        # The engine's fixed name, so this stack does not wait for DMNENGINESTACK.
+        DmnEngineFunctionArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-dmn-engine:live"
         CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         LogRetentionDays: !Ref LogRetentionDays
         LogLevel: !Ref LogLevel
@@ -4495,6 +4497,7 @@ Resources:
         ChatWithDocumentProcessorFunctionArn: !GetAtt ChatWithDocumentProcessorFunction.Arn
         AgentProcessorFunctionArn: !GetAtt AgentProcessorFunction.Arn
         TestExecutionAggregationFunctionArn: !GetAtt PATTERNSTACK.Outputs.TestExecutionAggregationFunctionArn
+        DmnEngineFunctionArn: !GetAtt DMNENGINESTACK.Outputs.DmnEngineFunctionArn
         # The pattern stack creates MLflowLoggerFunction, and its output, only when
         # EnableMLflow is true, so the GetAtt must sit behind the same condition.
         # Without this parameter the test-results resolver never invokes the logger.
@@ -18485,9 +18488,28 @@ Resources:
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
         LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
+  # --- The DMN decision engine (always created; docs/workflows-design.md) ---
+  DMNENGINESTACK:
+    Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - ImageBootstrapPreflight
+      - ImageBootstrap
+    Properties:
+      TemplateURL: ./nested/dmn-engine/.aws-sam/packaged.yaml
+      Parameters:
+        StackName: !Ref AWS::StackName
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        LogLevel: !Ref LogLevel
+        LogRetentionDays: !Ref LogRetentionDays
+        ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+        AlertsTopicArn: !Ref AlertsTopic
+        EnableXRayTracing: !Ref EnableXRayTracing
+        PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
+        LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
+
   # --- Nested stack for workflows (EnableWorkflows=true only) ---
-  # The DMN decision engine, a container image built when the release is
-  # published. See docs/workflows-design.md.
+  # See docs/workflows-design.md.
   WORKFLOWSSTACK:
     Type: AWS::CloudFormation::Stack
     Condition: IsWorkflowsEnabled
@@ -18511,8 +18533,7 @@ Resources:
           - UseExternalImageRepository
           - !Ref ExternalImageRepositoryUri
           - !GetAtt ImageRepository.RepositoryUri
-        # Where the stack's alarms notify, as this stack's own alarms do.
-        AlertsTopicArn: !Ref AlertsTopic
+        DmnEngineFunctionArn: !GetAtt DMNENGINESTACK.Outputs.DmnEngineFunctionArn
         EnableXRayTracing: !Ref EnableXRayTracing
         # Where extensions' service-role registrations live. Empty with the
         # feature platform off, leaving only Admin-registered principals.
@@ -20387,6 +20408,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-ALBHOSTINGSTACK-*/*"
                 - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APIRESOLVERSTACK-*/*"
                 - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APPSYNCSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-DMNENGINESTACK-*/*"
                 - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-DOCUMENTKB-*/*"
                 - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-FeaturePlatformStack-*/*"
                 - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-MULTIDOCDISCOVERYSTACK-*/*"
@@ -20425,6 +20447,7 @@ Resources:
                     - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-ALBHOSTINGSTACK-*/*"
                     - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APIRESOLVERSTACK-*/*"
                     - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APPSYNCSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-DMNENGINESTACK-*/*"
                     - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-DOCUMENTKB-*/*"
                     - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-FeaturePlatformStack-*/*"
                     - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-MULTIDOCDISCOVERYSTACK-*/*"
@@ -20620,6 +20643,7 @@ Resources:
       - ControlPlaneHourlyTable
       - CopyConfigurationFilesG2
       - CopySampleFilesG2
+      - DMNENGINESTACK
       - DashboardMergerFunction
       - DashboardMergerFunctionLogGroup
       - DataMartMigrationDispatcherFunction
@@ -21046,11 +21070,10 @@ Outputs:
       - !GetAtt ImageRepository.RepositoryUri
 
   DmnEngineFunctionArn:
-    Condition: IsWorkflowsEnabled
     Description: >-
-      The workflows DMN engine's live alias (EnableWorkflows=true only). Set it as
-      IDP_DMN_ENGINE_FUNCTION for a caller of idp_common.decision_tables' kie engine.
-    Value: !GetAtt WORKFLOWSSTACK.Outputs.DmnEngineFunctionArn
+      The DMN engine's live alias. Set it as IDP_DMN_ENGINE_FUNCTION for a caller of
+      idp_common.decision_tables' kie engine.
+    Value: !GetAtt DMNENGINESTACK.Outputs.DmnEngineFunctionArn
   CustomerManagedEncryptionKeyArn:
     Description: ARN of the customer-managed KMS encryption key used for S3 buckets. Needed when deploying Lambda Hook functions that read from the working bucket.
     Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]

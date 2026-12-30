@@ -1,0 +1,643 @@
+{
+  "cases" : [ {
+    "name" : "clean",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/builtin.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : {
+          "as_number" : 0
+        },
+        "in_3" : {
+          "as_number" : 0
+        },
+        "in_4" : {
+          "as_boolean" : true
+        },
+        "in_5" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : {
+            "as_number" : 0
+          },
+          "in_3" : {
+            "as_number" : 0
+          },
+          "in_4" : {
+            "as_boolean" : true
+          },
+          "in_5" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "failed-extraction",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/builtin.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : {
+          "as_number" : 1
+        },
+        "in_3" : {
+          "as_number" : 0
+        },
+        "in_4" : {
+          "as_boolean" : true
+        },
+        "in_5" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : {
+            "as_number" : 1
+          },
+          "in_3" : {
+            "as_number" : 0
+          },
+          "in_4" : {
+            "as_boolean" : true
+          },
+          "in_5" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "alerts",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/builtin.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : {
+          "as_number" : 0
+        },
+        "in_3" : {
+          "as_number" : 3
+        },
+        "in_4" : {
+          "as_boolean" : true
+        },
+        "in_5" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Fields below the confidence threshold: {confidence_alert_count}. Check the highlighted fields and correct them.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_2" ],
+        "selectedRules" : [ "rule_2" ],
+        "matchedRows" : [ 2 ],
+        "selectedRows" : [ 2 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : {
+            "as_number" : 0
+          },
+          "in_3" : {
+            "as_number" : 3
+          },
+          "in_4" : {
+            "as_boolean" : true
+          },
+          "in_5" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Fields below the confidence threshold: {confidence_alert_count}. Check the highlighted fields and correct them.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "failed-and-alerts-first-wins",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/builtin.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : {
+          "as_number" : 2
+        },
+        "in_3" : {
+          "as_number" : 3
+        },
+        "in_4" : {
+          "as_boolean" : true
+        },
+        "in_5" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1", "rule_2" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1, 2 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : {
+            "as_number" : 2
+          },
+          "in_3" : {
+            "as_number" : 3
+          },
+          "in_4" : {
+            "as_boolean" : true
+          },
+          "in_5" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "missing-required",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/builtin.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : {
+          "as_number" : 0
+        },
+        "in_3" : {
+          "as_number" : 0
+        },
+        "in_4" : {
+          "as_boolean" : true
+        },
+        "in_5" : {
+          "as_number" : 2
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Required fields with no value: {missing_required_field_count}. Fill them in from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_3" ],
+        "selectedRules" : [ "rule_3" ],
+        "matchedRows" : [ 3 ],
+        "selectedRows" : [ 3 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : {
+            "as_number" : 0
+          },
+          "in_3" : {
+            "as_number" : 0
+          },
+          "in_4" : {
+            "as_boolean" : true
+          },
+          "in_5" : {
+            "as_number" : 2
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Required fields with no value: {missing_required_field_count}. Fill them in from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "missing-but-not-routed",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/builtin.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : {
+          "as_number" : 0
+        },
+        "in_3" : {
+          "as_number" : 0
+        },
+        "in_4" : {
+          "as_boolean" : false
+        },
+        "in_5" : {
+          "as_number" : 2
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : {
+            "as_number" : 0
+          },
+          "in_3" : {
+            "as_number" : 0
+          },
+          "in_4" : {
+            "as_boolean" : false
+          },
+          "in_5" : {
+            "as_number" : 2
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "reviewed",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/builtin.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : true
+        },
+        "in_2" : {
+          "as_number" : 1
+        },
+        "in_3" : {
+          "as_number" : 3
+        },
+        "in_4" : {
+          "as_boolean" : true
+        },
+        "in_5" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : true
+          },
+          "in_2" : {
+            "as_number" : 1
+          },
+          "in_3" : {
+            "as_number" : 3
+          },
+          "in_4" : {
+            "as_boolean" : true
+          },
+          "in_5" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "nothing-read",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/builtin.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : null
+        },
+        "in_2" : {
+          "as_number" : null
+        },
+        "in_3" : {
+          "as_number" : null
+        },
+        "in_4" : {
+          "as_boolean" : null
+        },
+        "in_5" : {
+          "as_number" : null
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : null
+          },
+          "in_2" : {
+            "as_number" : null
+          },
+          "in_3" : {
+            "as_number" : null
+          },
+          "in_4" : {
+            "as_boolean" : null
+          },
+          "in_5" : {
+            "as_number" : null
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  } ]
+}

@@ -166,9 +166,8 @@ def test_the_stack_name_check_moved_into_the_preflight(resources) -> None:
     # Listed by the change that changes the export's value, and only then: listed
     # early, the refusal blocks every update of a stack with an importer for nothing.
     # The feature platform's host functions became images, which changes the three
-    # function-ARN exports. The workflows DMN engine became an image too, which
-    # replaces the function and its live alias, whose ARN DmnEngineFunctionArn
-    # exports (test_every_export_of_a_function_that_becomes_an_image_is_listed).
+    # function-ARN exports. The DMN engine moved from the workflows stack to its own
+    # as a new function with a new live alias, whose ARN DmnEngineFunctionArn exports.
     assert props["ExportsChangingThisRelease"] == [
         {"Fn::Sub": "${AWS::StackName}-RegisterFeatureFunctionArn"},
         {"Fn::Sub": "${AWS::StackName}-RegisterFeatureHooksFunctionArn"},

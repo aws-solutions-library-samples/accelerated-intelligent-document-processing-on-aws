@@ -4249,6 +4249,9 @@ STDERR:
                 "nested/multi-doc-discovery/template.yaml",
                 "src/lambda/multi_doc_discovery",
             ],
+            # The DMN engine (always created). Its Java source is an image input,
+            # which the image build keys by content, not a component input.
+            "nested/dmn-engine": ["nested/dmn-engine/template.yaml"],
             # Workflows (EnableWorkflows=true only).
             "nested/workflows": [
                 "nested/workflows/src/workflows_api",

@@ -1,0 +1,375 @@
+{
+  "cases" : [ {
+    "name" : "few-pages",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/negation.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_number" : 3
+        },
+        "in_2" : {
+          "as_string" : "A"
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "not-over-five-pages matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_number" : 3
+          },
+          "in_2" : {
+            "as_string" : "A"
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "not-over-five-pages matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "many-pages",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/negation.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_number" : 9
+        },
+        "in_2" : {
+          "as_string" : "A"
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_number" : 9
+          },
+          "in_2" : {
+            "as_string" : "A"
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "pages-as-text",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/negation.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_number" : 4
+        },
+        "in_2" : {
+          "as_string" : "A"
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "not-over-five-pages matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_number" : 4
+          },
+          "in_2" : {
+            "as_string" : "A"
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "not-over-five-pages matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "unknown-pages-stay-unknown",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/negation.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_number" : null
+        },
+        "in_2" : {
+          "as_string" : "A"
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_number" : null
+          },
+          "in_2" : {
+            "as_string" : "A"
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "unknown-pages-other-class",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/negation.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_number" : null
+        },
+        "in_2" : {
+          "as_string" : "C"
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "not-a-or-b matched",
+          "outcome" : "queue",
+          "queue" : "b"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_2" ],
+        "selectedRules" : [ "rule_2" ],
+        "matchedRows" : [ 2 ],
+        "selectedRows" : [ 2 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_number" : null
+          },
+          "in_2" : {
+            "as_string" : "C"
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "not-a-or-b matched",
+          "outcome" : "queue",
+          "queue" : "b"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "no-class-is-not-a-or-b",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/negation.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_number" : 9
+        },
+        "in_2" : {
+          "as_string" : null
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "not-a-or-b matched",
+          "outcome" : "queue",
+          "queue" : "b"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_2" ],
+        "selectedRules" : [ "rule_2" ],
+        "matchedRows" : [ 2 ],
+        "selectedRows" : [ 2 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_number" : 9
+          },
+          "in_2" : {
+            "as_string" : null
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "not-a-or-b matched",
+          "outcome" : "queue",
+          "queue" : "b"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  } ]
+}

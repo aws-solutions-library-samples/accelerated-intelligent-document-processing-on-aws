@@ -1,0 +1,339 @@
+{
+  "cases" : [ {
+    "name" : "date",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/dates.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_date" : "2024-03-01"
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "due-2024 matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_date" : "2024-03-01"
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "due-2024 matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "before",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/dates.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_date" : "2023-12-31"
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_date" : "2023-12-31"
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "date-time-keeps-its-date",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/dates.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_date" : "2024-01-01"
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "due-2024 matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_date" : "2024-01-01"
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "due-2024 matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "date-time-before",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/dates.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_date" : "2023-12-31"
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_date" : "2023-12-31"
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "not-a-date",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/dates.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_date" : null
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_date" : null
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "a-number",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/dates.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_date" : null
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_date" : null
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  } ]
+}

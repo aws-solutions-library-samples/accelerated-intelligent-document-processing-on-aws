@@ -5,10 +5,9 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
   AWS GenAI IDP Accelerator - Workflows (created only when EnableWorkflows is true).
-  The DMN decision engine: Apache KIE Drools DMN in a Java 21 Lambda with SnapStart,
-  built into a container image when the release is published (Maven runs in a
-  container, so publishing needs no JDK on the host).
-  See docs/workflows-design.md.
+  Decision steps call the DMN decision engine, which the main stack's engine stack
+  (nested/dmn-engine) creates whether workflows are on or off. See
+  docs/workflows-design.md.
 
 Parameters:
   StackName:
@@ -30,11 +29,12 @@ Parameters:
     Type: Number
     Default: 365
     Description: Retention for this stack's log groups
-  AlertsTopicArn:
+  DmnEngineFunctionArn:
     Type: String
     Description: >-
-      The main stack's AlertsTopic, which the DMN engine function's error and throttle
-      alarms notify, as the main stack's own alarms do
+      The DMN engine's live alias, from the main stack's engine stack. Decision steps
+      and rule-set compiles invoke it, and this stack exports it as
+      DmnEngineFunctionArn for extensions
   ImageRepositoryUri:
     Type: String
     Description: >-
@@ -217,156 +217,6 @@ Resources:
       Type: String
       Description: Host value WorkflowsTableName for extensions (same value as the export).
       Value: !Ref WorkflowsTable
-
-  ###########################################################################
-  # The engine function, a published SnapStart version, and the `live` alias
-  # callers invoke.
-  ###########################################################################
-  DmnEngineFunctionLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub "/${StackName}/lambda/DmnEngineFunction"
-      RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
-
-  DmnEngineFunctionRole:
-    Type: AWS::IAM::Role
-    Properties:
-      Path: /
-      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: !Sub "lambda.${AWS::URLSuffix}"
-            Action: sts:AssumeRole
-      # The engine reads no file and calls no service: its only grants are its logs
-      # and its X-Ray trace segments.
-      ManagedPolicyArns:
-        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
-        - !If
-          - DeployInVPC
-          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
-          - !Ref AWS::NoValue
-      Policies:
-        - PolicyName: Logs
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}:*"
-        # Lambda recreates a deleted log group on the function's next log delivery,
-        # with no retention and no key; denying the create keeps it deleted (#2736).
-        - PolicyName: KeepLogGroupDeleted
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Deny
-                Action: logs:CreateLogGroup
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}"
-                  - !GetAtt DmnEngineFunctionLogGroup.Arn
-
-  DmnEngineFunction:
-    Type: AWS::Lambda::Function
-    Metadata:
-      SkipBuild: True
-      IdpImage:
-        source: nested/workflows/src/dmn_engine
-        recipe: java
-    # checkov:skip=CKV_AWS_116: "Invoked synchronously; the caller records failures"
-    # checkov:skip=CKV_AWS_115: "Concurrency follows the case steps that call it"
-    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
-    Properties:
-      VpcConfig: !If
-        - DeployInVPC
-        - SubnetIds: !Ref PrivateSubnetIds
-          SecurityGroupIds:
-            - !Ref LambdaSecurityGroupId
-        - !Ref AWS::NoValue
-      Description: Workflows DMN engine (Apache KIE Drools DMN)
-      PackageType: Image
-      ImageConfig:
-        Command: ["com.amazon.idp.workflows.dmn.Handler::handleRequest"]
-      Environment:
-        Variables:
-          LOG_LEVEL: !Ref LogLevel
-      Architectures:
-        - arm64
-      MemorySize: 2048
-      Timeout: 30
-      Role: !GetAtt DmnEngineFunctionRole.Arn
-      Code:
-        ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:dmn-engine>"
-      SnapStart:
-        ApplyOn: PublishedVersions
-      TracingConfig:
-        Mode: !If [EnableXRayTracingCondition, Active, PassThrough]
-      LoggingConfig:
-        LogGroup: !Ref DmnEngineFunctionLogGroup
-
-  # A new version, with a new SnapStart snapshot, whenever the image, the tracing
-  # setting or the log level changes: the description carries all three, so
-  # changing any of them replaces the version (a version keeps the code, the
-  # tracing mode and the environment it was published with). The publisher
-  # replaces the digest token here as it does in the ImageUri.
-  DmnEngineFunctionVersion:
-    Type: AWS::Lambda::Version
-    Properties:
-      FunctionName: !Ref DmnEngineFunction
-      Description: !Sub "dmn-engine <IMAGE_DIGEST:dmn-engine>, tracing ${EnableXRayTracing}, log level ${LogLevel}"
-
-  DmnEngineFunctionAlias:
-    Type: AWS::Lambda::Alias
-    Properties:
-      FunctionName: !Ref DmnEngineFunction
-      FunctionVersion: !GetAtt DmnEngineFunctionVersion.Version
-      Name: live
-
-  # The engine answers a refused or invalid model in its response body, so a Lambda
-  # error is an exception it did not handle, a timeout or running out of memory,
-  # and fails the step that called it. Throttles mean the account's concurrency
-  # could not hold another 2,048 MB environment. Both notify the main stack's
-  # AlertsTopic, as its own alarms do.
-  DmnEngineFunctionErrorsAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmDescription: !Sub "The ${StackName} workflows DMN engine function failed an invocation (an unhandled error, a timeout or out of memory), which fails the workflow step that called it. Check the function's log group /${StackName}/lambda/DmnEngineFunction."
-      Namespace: AWS/Lambda
-      MetricName: Errors
-      Dimensions:
-        - Name: FunctionName
-          Value: !Ref DmnEngineFunction
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions:
-        - !Ref AlertsTopicArn
-
-  DmnEngineFunctionThrottlesAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmDescription: !Sub "The ${StackName} workflows DMN engine function was throttled, so a workflow step's decision could not be evaluated. Check the account's Lambda concurrency."
-      Namespace: AWS/Lambda
-      MetricName: Throttles
-      Dimensions:
-        - Name: FunctionName
-          Value: !Ref DmnEngineFunction
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions:
-        - !Ref AlertsTopicArn
 
   ###########################################################################
   # Definitions and cases (docs/workflows-design.md). Both hold customer data:
@@ -586,7 +436,7 @@ Resources:
                 Resource: !Ref CustomerManagedEncryptionKeyArn
               - Effect: Allow
                 Action: lambda:InvokeFunction
-                Resource: !Ref DmnEngineFunctionAlias
+                Resource: !Ref DmnEngineFunctionArn
               - Effect: Allow
                 Action:
                   - logs:CreateLogStream
@@ -646,7 +496,7 @@ Resources:
           WORKFLOWS_TABLE: !Ref WorkflowsTable
           POLICIES_TABLE: !Ref PoliciesTable
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTableName
-          DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
+          DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionArn
           # The workflow runtime (compileRevision, startCase): see the section below.
           STACK_NAME: !Ref StackName
           STATE_MACHINE_ARN_PREFIX: !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:"
@@ -747,7 +597,7 @@ Resources:
                 Resource: !Ref CustomerManagedEncryptionKeyArn
               - Effect: Allow
                 Action: lambda:InvokeFunction
-                Resource: !Ref DmnEngineFunctionAlias
+                Resource: !Ref DmnEngineFunctionArn
               - Effect: Allow
                 Action:
                   - logs:CreateLogStream
@@ -799,7 +649,7 @@ Resources:
           CASES_TABLE: !Ref CasesTable
           WORKFLOWS_TABLE: !Ref WorkflowsTable
           POLICIES_TABLE: !Ref PoliciesTable
-          DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionAlias
+          DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionArn
           # The StackName dimension of the workflow metrics (IDP/Workflows), which
           # are written in the embedded metric format to the function's own log
           # group: no metric grant.
@@ -1692,11 +1542,10 @@ Outputs:
     Value: !Ref PoliciesTable
     Export:
       Name: !Sub "${StackName}-PoliciesTableName"
+  # The engine is the engine stack's; the export stays here, where extensions
+  # already import it from (scripts/tests/test_cfn_export_ownership.py).
   DmnEngineFunctionArn:
     Description: ARN of the DMN engine's live alias; invoke this, not the function
-    Value: !Ref DmnEngineFunctionAlias
+    Value: !Ref DmnEngineFunctionArn
     Export:
       Name: !Sub "${StackName}-DmnEngineFunctionArn"
-  DmnEngineFunctionName:
-    Description: Name of the DMN engine function
-    Value: !Ref DmnEngineFunction

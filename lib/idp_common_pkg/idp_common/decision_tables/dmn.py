@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET  # nosec B405 - used to BUILD a tree, never to parse
 from dataclasses import dataclass, field
-from typing import Optional, Union
+from typing import Optional, Sequence, Union
 from xml.sax.saxutils import escape, quoteattr  # nosec B406 - escaping only
 
 from .models import (
@@ -359,6 +359,7 @@ def write_decision_table(
     rule_attributes: Optional[dict[str, dict[str, str]]] = None,
     namespace_prefixes: Optional[dict[str, str]] = None,
     target_namespace: str = DEFAULT_TARGET_NAMESPACE,
+    input_data: Sequence[str] = (),
 ) -> str:
     """``table`` as a DMN file: one decision holding one decision table.
 
@@ -373,6 +374,9 @@ def write_decision_table(
             attributes use.
         target_namespace: The ``namespace`` attribute of ``definitions``, which
             identifies the model to other DMN tools.
+        input_data: Names to declare as input data elements, each required by the
+            decision, which also gets its variable. A model an engine evaluates needs
+            them; a file for a modeler does without.
 
     Raises:
         DecisionTableError: an unknown version, a test DMN 1.3 cannot express, an
@@ -402,7 +406,30 @@ def write_decision_table(
             "namespace": target_namespace,
         },
     )
+    for data_name in input_data:
+        element = ET.SubElement(
+            root, q("inputData"), {"id": f"{table.id}_{data_name}", "name": data_name}
+        )
+        ET.SubElement(
+            element,
+            q("variable"),
+            {"id": f"{table.id}_{data_name}_variable", "name": data_name},
+        )
     decision = ET.SubElement(root, q("decision"), {"id": table.id, "name": name})
+    if input_data:
+        # DMN's tDecision: the variable, then the requirements, then the logic.
+        ET.SubElement(
+            decision, q("variable"), {"id": f"{table.id}_variable", "name": name}
+        )
+    for data_name in input_data:
+        requirement = ET.SubElement(
+            decision,
+            q("informationRequirement"),
+            {"id": f"{table.id}_{data_name}_requirement"},
+        )
+        ET.SubElement(
+            requirement, q("requiredInput"), {"href": f"#{table.id}_{data_name}"}
+        )
     table_element = ET.SubElement(
         decision,
         q("decisionTable"),

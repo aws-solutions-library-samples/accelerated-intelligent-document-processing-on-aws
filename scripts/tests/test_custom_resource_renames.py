@@ -81,12 +81,14 @@ NEW_IN_THIS_RELEASE = frozenset(
 )
 
 #: The main template's nested stacks, by logical id: the ones v0.5.16 to v0.6.18
-#: deploy (``FeaturePlatformStack`` from v0.6.0, ``WORKFLOWSSTACK`` from v0.6.16).
+#: deploy (``FeaturePlatformStack`` from v0.6.0, ``WORKFLOWSSTACK`` from v0.6.16), and
+#: ``DMNENGINESTACK``, added after v0.7.1 with no custom resource in it.
 #: A change here is a nested stack renamed, added or removed. A rename must not
 #: happen before the contract handles it: the old stack's handlers would read their
 #: Deletes as a stack delete and destroy what the renamed stack adopted.
 NESTED_STACKS = frozenset(
     {
+        "DMNENGINESTACK",
         "DOCUMENTKB",
         "PATTERNSTACK",
         "APIRESOLVERSTACK",

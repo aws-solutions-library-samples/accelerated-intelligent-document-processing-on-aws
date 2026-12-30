@@ -158,6 +158,7 @@ MAIN_DEPLOYMENT = [
     "patterns/unified/template.yaml",
     "nested/api-resolvers/template.yaml",
     "nested/multi-doc-discovery/template.yaml",
+    "nested/dmn-engine/template.yaml",
     "nested/workflows/template.yaml",
     "nested/bedrockkb/template.yaml",
     "feature-platform/main-stack-extensions/template.yaml",

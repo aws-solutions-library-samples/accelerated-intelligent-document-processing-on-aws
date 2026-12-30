@@ -538,9 +538,14 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # Workflows nested stack — gated on EnableWorkflows=true. Its people reach
         # it through the UI REST API (APIRESOLVERSTACK) and it reads that stack's
         # HttpApiEndpoint output, which headless mode removes, so it goes with it;
-        # EnableWorkflows defaults to 'false' in _remove_parameters.
+        # EnableWorkflows defaults to 'false' in _remove_parameters. The DMN
+        # engine's stack goes too: the engine's other callers are the routing
+        # step's review queues and testRoutingTable, which headless mode also
+        # removes, so nothing would call it. _clean_nested_stack_params drops
+        # PATTERNSTACK's engine ARN.
         self.workflows_resources: Set[str] = {
             "WORKFLOWSSTACK",
+            "DMNENGINESTACK",
         }
 
         self.discovery_resources: Set[str] = {
@@ -649,7 +654,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # ---- Outputs to remove ----
 
         self.outputs_to_remove: Set[str] = {
-            # The workflows stack's engine (WORKFLOWSSTACK is removed above).
+            # The DMN engine (DMNENGINESTACK is removed above).
             "DmnEngineFunctionArn",
             "HITLTableName",
             "ApplicationWebURL",
@@ -1384,6 +1389,10 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             # Review queues are stripped in headless; the nested stacks default
             # HITLTableName to "", which keeps routing on the legacy flow.
             "HITLTableName",
+            # The DMN engine goes with them (workflows_resources); the pattern
+            # stack defaults the ARN to "", which gives the routing step no
+            # engine and no grant to invoke one.
+            "DmnEngineFunctionArn",
         ]:
             if param in stack_params:
                 del stack_params[param]

@@ -620,3 +620,26 @@ def test_every_exemption_carries_a_reason():
         "rather than a per-member one: "
         + str(sorted({r for r in reasons if reasons.count(r) > 1}))
     )
+
+
+def _wait_seconds(retrier: dict, retries: int) -> float:
+    return sum(
+        retrier["IntervalSeconds"] * retrier["BackoffRate"] ** n for n in range(retries)
+    )
+
+
+def test_routing_step_tells_its_handler_whether_a_retry_is_left(states):
+    """The routing handler raises ``TransientError`` for an engine that could not
+    answer only while the state will retry it, and falls back on the last attempt.
+    It learns which attempt it is from the two parameters. A limit above the retrier's
+    ``MaxAttempts`` would fail the run on an exhausted ladder. The run holds a
+    concurrency slot while it waits, so the limit also keeps the wait to minutes: the
+    retrier's own ladder takes hours."""
+    st = _find_state(states, "RoutingStep")
+    params = st["Parameters"]
+    assert params.get("retry_count.$") == "$$.State.RetryCount"
+    [retrier] = [r for r in st["Retry"] if "TransientError" in r["ErrorEquals"]]
+    limit = params.get("transient_retry_limit")
+    assert isinstance(limit, int) and 0 < limit <= retrier["MaxAttempts"]
+    # docs/review-routing.md says about 11 minutes.
+    assert 600 < _wait_seconds(retrier, limit) < 720

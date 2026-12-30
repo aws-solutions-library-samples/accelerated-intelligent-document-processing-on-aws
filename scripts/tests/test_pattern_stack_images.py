@@ -41,11 +41,12 @@ pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
 
-#: The four stacks, by the logical id the root deploys each one as.
+#: The nested stacks, by the logical id the root deploys each one as.
 STACKS = {
     "PATTERNSTACK": "patterns/unified/template.yaml",
     "DOCUMENTKB": "nested/bedrockkb/template.yaml",
     "MULTIDOCDISCOVERYSTACK": "nested/multi-doc-discovery/template.yaml",
+    "DMNENGINESTACK": "nested/dmn-engine/template.yaml",
     "WORKFLOWSSTACK": "nested/workflows/template.yaml",
 }
 
@@ -318,9 +319,15 @@ def test_the_unified_pull_policy_names_only_the_stacks_repository() -> None:
 def test_the_dmn_engine_version_follows_its_image() -> None:
     """A SnapStart version is published once; it follows a new image only if the
     version resource's properties change with the digest."""
-    resources = _resources(STACKS["WORKFLOWSSTACK"])
+    resources = _resources(STACKS["DMNENGINESTACK"])
     engine = resources["DmnEngineFunction"]
-    assert engine["Properties"]["SnapStart"] == {"ApplyOn": "PublishedVersions"}
+    assert engine["Properties"]["SnapStart"] == {
+        "Fn::If": [
+            "HasSnapStart",
+            {"ApplyOn": "PublishedVersions"},
+            {"Fn::Ref": "AWS::NoValue"},
+        ]
+    }
     token = _sub_text(_image_uri(engine)).split("@", 1)[1]
     description = _sub_text(
         resources["DmnEngineFunctionVersion"]["Properties"]["Description"]

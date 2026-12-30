@@ -40,6 +40,30 @@ class UnknownEngine(DecisionTableError):
     """An engine name that is not registered. The message names it."""
 
 
+class EngineError(DecisionTableError):
+    """An engine could not answer for a table: it is not configured, it could not be
+    called, it refused the request, or the table did not evaluate.
+
+    ``engine`` names the engine and ``code`` says why, so a caller can tell an engine
+    that failed from a table or a context that cannot be evaluated.
+
+    ``retry_later`` is the engine's verdict on whether the same call can succeed in a
+    moment: the call never reached the engine, or the engine's execution environment
+    failed. A refusal, a table that did not evaluate and an engine that is not
+    configured are never ``retry_later``. The attribute is the one
+    ``idp_common.utils.transient_errors`` reads (``RETRY_VERDICT_ATTRIBUTE``), so the
+    shared classifier agrees with it.
+    """
+
+    def __init__(
+        self, message: str, *, engine: str, code: str, retry_later: bool = False
+    ) -> None:
+        super().__init__(message)
+        self.engine = engine
+        self.code = code
+        self.retry_later = retry_later
+
+
 class TableInput(BaseModel):
     """An input column."""
 

@@ -1,0 +1,4307 @@
+{
+  "cases" : [ {
+    "name" : "quiet",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "po-backed-without-po",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "PO-backed"
+        } ],
+        "in_3" : {
+          "as_boolean" : false
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "This invoice is {field_value:Scenario-Invoice:InvoiceType}, but the document has no purchase order. Check the purchase order before you complete the review.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "PO-backed"
+          } ],
+          "in_3" : {
+            "as_boolean" : false
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "This invoice is {field_value:Scenario-Invoice:InvoiceType}, but the document has no purchase order. Check the purchase order before you complete the review.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "po-backed-with-po",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "PO-backed"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "PO-backed"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "po-backed-in-a-later-section",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        }, {
+          "as_string" : "PO-backed"
+        } ],
+        "in_3" : {
+          "as_boolean" : false
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "This invoice is {field_value:Scenario-Invoice:InvoiceType}, but the document has no purchase order. Check the purchase order before you complete the review.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          }, {
+            "as_string" : "PO-backed"
+          } ],
+          "in_3" : {
+            "as_boolean" : false
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "This invoice is {field_value:Scenario-Invoice:InvoiceType}, but the document has no purchase order. Check the purchase order before you complete the review.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "net-amount-fails",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "fail"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The net amount due {field_value:Scenario-Invoice:NetAmountDue} is not the gross total {field_value:Scenario-Invoice:GrossTotal} minus the discount {field_value:Scenario-Invoice:Discount}. Correct the amount that is wrong.",
+          "outcome" : "queue",
+          "queue" : "compliance"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_2" ],
+        "selectedRules" : [ "rule_2" ],
+        "matchedRows" : [ 2 ],
+        "selectedRows" : [ 2 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "fail"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The net amount due {field_value:Scenario-Invoice:NetAmountDue} is not the gross total {field_value:Scenario-Invoice:GrossTotal} minus the discount {field_value:Scenario-Invoice:Discount}. Correct the amount that is wrong.",
+          "outcome" : "queue",
+          "queue" : "compliance"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "net-amount-not-found",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "not_found"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "not_found"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "net-amount-no-summary",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : null
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : null
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "vendor-not-approved",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "Unknown Vendor LLC"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_3" ],
+        "selectedRules" : [ "rule_3" ],
+        "matchedRows" : [ 3 ],
+        "selectedRows" : [ 3 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "Unknown Vendor LLC"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "vendor-one-of-two-not-approved",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "Example Print Services"
+        }, {
+          "as_string" : "Unknown Vendor LLC"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_3" ],
+        "selectedRules" : [ "rule_3" ],
+        "matchedRows" : [ 3 ],
+        "selectedRows" : [ 3 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "Example Print Services"
+          }, {
+            "as_string" : "Unknown Vendor LLC"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "vendor-none-extracted",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "vendor-a-number",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : null
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_3" ],
+        "selectedRules" : [ "rule_3" ],
+        "matchedRows" : [ 3 ],
+        "selectedRows" : [ 3 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : null
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "vendor-case-differs",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "anycompany office supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_3" ],
+        "selectedRules" : [ "rule_3" ],
+        "matchedRows" : [ 3 ],
+        "selectedRows" : [ 3 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "anycompany office supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "payment-terms-missing",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : true
+        },
+        "in_7" : {
+          "as_number" : 0
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Invoice {field_value:Scenario-Invoice:InvoiceNumber} has no payment terms. Add the terms from the supplier agreement.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_4" ],
+        "selectedRules" : [ "rule_4" ],
+        "matchedRows" : [ 4 ],
+        "selectedRows" : [ 4 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : true
+          },
+          "in_7" : {
+            "as_number" : 0
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Invoice {field_value:Scenario-Invoice:InvoiceNumber} has no payment terms. Add the terms from the supplier agreement.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "payment-terms-present",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : true
+        },
+        "in_7" : {
+          "as_number" : 2
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : true
+          },
+          "in_7" : {
+            "as_number" : 2
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "bank-check",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        }, {
+          "as_string" : "Bank-checks"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Section classes: {section_classes}. Check the bank check against the application.",
+          "outcome" : "queue",
+          "queue" : "specialist"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_5" ],
+        "selectedRules" : [ "rule_5" ],
+        "matchedRows" : [ 5 ],
+        "selectedRows" : [ 5 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          }, {
+            "as_string" : "Bank-checks"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Section classes: {section_classes}. Check the bank check against the application.",
+          "outcome" : "queue",
+          "queue" : "specialist"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "bank-check-reviewed",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : true
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Bank-checks"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : true
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Bank-checks"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "failed-policy-rules",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 2
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Failed policy rules: {failed_policy_rule_count}. Check each failed policy rule against the pages it cites.",
+          "outcome" : "queue",
+          "queue" : "compliance"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_6" ],
+        "selectedRules" : [ "rule_6" ],
+        "matchedRows" : [ 6 ],
+        "selectedRows" : [ 6 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 2
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Failed policy rules: {failed_policy_rule_count}. Check each failed policy rule against the pages it cites.",
+          "outcome" : "queue",
+          "queue" : "compliance"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "high-value",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 1500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_7" ],
+        "selectedRules" : [ "rule_7" ],
+        "matchedRows" : [ 7 ],
+        "selectedRows" : [ 7 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 1500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "high-value-numeric-text",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 1500.75
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_7" ],
+        "selectedRules" : [ "rule_7" ],
+        "matchedRows" : [ 7 ],
+        "selectedRows" : [ 7 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 1500.75
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "high-value-float",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 1000.5
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_7" ],
+        "selectedRules" : [ "rule_7" ],
+        "matchedRows" : [ 7 ],
+        "selectedRows" : [ 7 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 1000.5
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "high-value-grouped-text",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : null
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : null
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "high-value-at-the-limit",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 1000
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 1000
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "high-value-in-one-of-two",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 200
+        }, {
+          "as_number" : 2500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_7" ],
+        "selectedRules" : [ "rule_7" ],
+        "matchedRows" : [ 7 ],
+        "selectedRows" : [ 7 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 200
+          }, {
+            "as_number" : 2500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "high-value-not-a-number",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : null
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : null
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "w2",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "W2"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Section classes: {section_classes}. Check the wages and the tax withheld on the W-2.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_8" ],
+        "selectedRules" : [ "rule_8" ],
+        "matchedRows" : [ 8 ],
+        "selectedRows" : [ 8 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "W2"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Section classes: {section_classes}. Check the wages and the tax withheld on the W-2.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "bank-check-before-w2",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "W2"
+        }, {
+          "as_string" : "Bank-checks"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Section classes: {section_classes}. Check the bank check against the application.",
+          "outcome" : "queue",
+          "queue" : "specialist"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_5", "rule_8" ],
+        "selectedRules" : [ "rule_5" ],
+        "matchedRows" : [ 5, 8 ],
+        "selectedRows" : [ 5 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "W2"
+          }, {
+            "as_string" : "Bank-checks"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Section classes: {section_classes}. Check the bank check against the application.",
+          "outcome" : "queue",
+          "queue" : "specialist"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "extraction-failed",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 1
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_9" ],
+        "selectedRules" : [ "rule_9" ],
+        "matchedRows" : [ 9 ],
+        "selectedRows" : [ 9 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 1
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "alerts",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 4
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Fields below the confidence threshold: {confidence_alert_count}. Check the highlighted fields and correct them.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_10" ],
+        "selectedRules" : [ "rule_10" ],
+        "matchedRows" : [ 10 ],
+        "selectedRows" : [ 10 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 4
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Fields below the confidence threshold: {confidence_alert_count}. Check the highlighted fields and correct them.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "missing-required",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 0
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 1
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Required fields with no value: {missing_required_field_count}. Fill them in from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_11" ],
+        "selectedRules" : [ "rule_11" ],
+        "matchedRows" : [ 11 ],
+        "selectedRows" : [ 11 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 0
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 1
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Required fields with no value: {missing_required_field_count}. Fill them in from the document.",
+          "outcome" : "queue",
+          "queue" : "default"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "several-problems-first-wins",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : false
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "fail"
+        },
+        "in_5" : [ {
+          "as_string" : "AnyCompany Office Supplies"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 5000
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 2
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The net amount due {field_value:Scenario-Invoice:NetAmountDue} is not the gross total {field_value:Scenario-Invoice:GrossTotal} minus the discount {field_value:Scenario-Invoice:Discount}. Correct the amount that is wrong.",
+          "outcome" : "queue",
+          "queue" : "compliance"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_2", "rule_7", "rule_10" ],
+        "selectedRules" : [ "rule_2" ],
+        "matchedRows" : [ 2, 7, 10 ],
+        "selectedRows" : [ 2 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : false
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "fail"
+          },
+          "in_5" : [ {
+            "as_string" : "AnyCompany Office Supplies"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 5000
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 2
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "The net amount due {field_value:Scenario-Invoice:NetAmountDue} is not the gross total {field_value:Scenario-Invoice:GrossTotal} minus the discount {field_value:Scenario-Invoice:Discount}. Correct the amount that is wrong.",
+          "outcome" : "queue",
+          "queue" : "compliance"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "reviewed-but-vendor-still-wrong",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : true
+        },
+        "in_2" : [ {
+          "as_string" : "Standard"
+        } ],
+        "in_3" : {
+          "as_boolean" : true
+        },
+        "in_4" : {
+          "as_string" : "pass"
+        },
+        "in_5" : [ {
+          "as_string" : "Unknown Vendor LLC"
+        } ],
+        "in_6" : {
+          "as_boolean" : false
+        },
+        "in_7" : {
+          "as_number" : 1
+        },
+        "in_8" : [ {
+          "as_string" : "Invoice"
+        } ],
+        "in_9" : {
+          "as_number" : 0
+        },
+        "in_10" : [ {
+          "as_number" : 500
+        } ],
+        "in_11" : {
+          "as_number" : 0
+        },
+        "in_12" : {
+          "as_number" : 2
+        },
+        "in_13" : {
+          "as_boolean" : true
+        },
+        "in_14" : {
+          "as_number" : 0
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_3" ],
+        "selectedRules" : [ "rule_3" ],
+        "matchedRows" : [ 3 ],
+        "selectedRows" : [ 3 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : true
+          },
+          "in_2" : [ {
+            "as_string" : "Standard"
+          } ],
+          "in_3" : {
+            "as_boolean" : true
+          },
+          "in_4" : {
+            "as_string" : "pass"
+          },
+          "in_5" : [ {
+            "as_string" : "Unknown Vendor LLC"
+          } ],
+          "in_6" : {
+            "as_boolean" : false
+          },
+          "in_7" : {
+            "as_number" : 1
+          },
+          "in_8" : [ {
+            "as_string" : "Invoice"
+          } ],
+          "in_9" : {
+            "as_number" : 0
+          },
+          "in_10" : [ {
+            "as_number" : 500
+          } ],
+          "in_11" : {
+            "as_number" : 0
+          },
+          "in_12" : {
+            "as_number" : 2
+          },
+          "in_13" : {
+            "as_boolean" : true
+          },
+          "in_14" : {
+            "as_number" : 0
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "nothing-read",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/showcase.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : {
+          "as_boolean" : null
+        },
+        "in_2" : [ {
+          "as_string" : null
+        } ],
+        "in_3" : {
+          "as_boolean" : null
+        },
+        "in_4" : {
+          "as_string" : null
+        },
+        "in_5" : [ {
+          "as_string" : null
+        } ],
+        "in_6" : {
+          "as_boolean" : null
+        },
+        "in_7" : {
+          "as_number" : null
+        },
+        "in_8" : [ {
+          "as_string" : null
+        } ],
+        "in_9" : {
+          "as_number" : null
+        },
+        "in_10" : [ {
+          "as_number" : null
+        } ],
+        "in_11" : {
+          "as_number" : null
+        },
+        "in_12" : {
+          "as_number" : null
+        },
+        "in_13" : {
+          "as_boolean" : null
+        },
+        "in_14" : {
+          "as_number" : null
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_3" ],
+        "selectedRules" : [ "rule_3" ],
+        "matchedRows" : [ 3 ],
+        "selectedRows" : [ 3 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : {
+            "as_boolean" : null
+          },
+          "in_2" : [ {
+            "as_string" : null
+          } ],
+          "in_3" : {
+            "as_boolean" : null
+          },
+          "in_4" : {
+            "as_string" : null
+          },
+          "in_5" : [ {
+            "as_string" : null
+          } ],
+          "in_6" : {
+            "as_boolean" : null
+          },
+          "in_7" : {
+            "as_number" : null
+          },
+          "in_8" : [ {
+            "as_string" : null
+          } ],
+          "in_9" : {
+            "as_number" : null
+          },
+          "in_10" : [ {
+            "as_number" : null
+          } ],
+          "in_11" : {
+            "as_number" : null
+          },
+          "in_12" : {
+            "as_number" : null
+          },
+          "in_13" : {
+            "as_boolean" : null
+          },
+          "in_14" : {
+            "as_number" : null
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name.",
+          "outcome" : "queue",
+          "queue" : "approvals"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  } ]
+}

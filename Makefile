@@ -1080,11 +1080,10 @@ test-circuit-breaker: ## Run only circuit breaker tests
 	    src/lambda/queue_processor/test_check_circuit_breaker.py \
 	    src/lambda/workflow_tracker/test_notify_circuit_breaker.py
 
-# The workflows DMN engine (Java): compile, run its JUnit suite (golden answers
-# included) and build the jar, the same `mvn -B -q package` the workflows stack's
-# CodeBuild project runs during deployment. A failure here is a stack that rolls
-# back on create or update with EnableWorkflows=true, so both CIs run it on every
-# change, including Dependabot's Maven bumps. GitLab runs it in a JDK 21 Maven
+# The DMN engine (Java): compile, run its JUnit suite (golden answers included) and
+# build the jar. The publish builds the same project into the engine's container
+# image, which every stack deploys, so both CIs run this on every change, including
+# Dependabot's Maven bumps. GitLab runs it in a JDK 21 Maven
 # image; GitHub runs it on the runner with Corretto 21 from actions/setup-java and
 # the runner's Maven, and checks for `mvn` first rather than reach the fallback
 # (#2939). Without `mvn` on the PATH it falls back to the container form in
@@ -1092,7 +1091,7 @@ test-circuit-breaker: ## Run only circuit breaker tests
 # at a cached local repository (CI sets it).
 DMN_ENGINE_MAVEN_REPO ?=
 .PHONY: dmn-engine-test
-dmn-engine-test: ## Build and test the workflows DMN engine (Maven + JDK 21, or Docker)
+dmn-engine-test: ## Build and test the DMN engine (Maven + JDK 21, or Docker)
 	@if command -v mvn >/dev/null 2>&1; then \
 		cd nested/workflows/src/dmn_engine && mvn -B -q $(if $(DMN_ENGINE_MAVEN_REPO),-Dmaven.repo.local=$(DMN_ENGINE_MAVEN_REPO),) package; \
 	else \

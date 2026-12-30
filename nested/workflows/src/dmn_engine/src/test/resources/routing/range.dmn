@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" xmlns:dmndi="https://www.omg.org/spec/DMN/20230324/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" id="definitions_decision" name="decision" namespace="urn:aws:idp:decision-tables:1">
+  <inputData id="decision_in_1" name="in_1">
+    <variable id="decision_in_1_variable" name="in_1"/>
+  </inputData>
+  <decision id="decision" name="decision">
+    <variable id="decision_variable" name="decision"/>
+    <informationRequirement id="decision_in_1_requirement">
+      <requiredInput href="#decision_in_1"/>
+    </informationRequirement>
+    <decisionTable id="decision_table" hitPolicy="FIRST">
+      <input id="input_1" label="Field value: Edge:Amount (any)">
+        <inputExpression id="input_1_expression">
+          <text>in_1</text>
+        </inputExpression>
+      </input>
+      <output id="output_outcome" name="outcome" typeRef="string">
+        <defaultOutputEntry>
+          <text>"no_review"</text>
+        </defaultOutputEntry>
+      </output>
+      <output id="output_queue" name="queue" typeRef="string">
+        <defaultOutputEntry>
+          <text>""</text>
+        </defaultOutputEntry>
+      </output>
+      <output id="output_reason" name="reason" typeRef="string">
+        <defaultOutputEntry>
+          <text>"nothing matched"</text>
+        </defaultOutputEntry>
+      </output>
+      <rule id="rule_1">
+        <description>in-range</description>
+        <inputEntry id="rule_1_in_1">
+          <text>some item in ? satisfies ((item.as_number &gt;= 100 and item.as_number &lt; 200) = true)</text>
+        </inputEntry>
+        <outputEntry id="rule_1_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_1_out_2">
+          <text>"a"</text>
+        </outputEntry>
+        <outputEntry id="rule_1_out_3">
+          <text>"in-range matched"</text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="diagram_decision">
+      <dmndi:DMNShape id="shape_decision" dmnElementRef="decision">
+        <dc:Bounds height="80" width="180" x="160" y="100"/>
+      </dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>

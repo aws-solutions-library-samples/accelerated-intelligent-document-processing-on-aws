@@ -1,0 +1,267 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  AWS GenAI IDP Accelerator - DMN decision engine: Apache KIE Drools DMN in a Java 21
+  Lambda with SnapStart, built into a container image when the release is published
+  (Maven runs in a container, so publishing needs no JDK on the host). Review routing
+  tables that name the kie engine and the workflows stack (EnableWorkflows) both call
+  it. See docs/workflows-design.md.
+
+Parameters:
+  StackName:
+    Type: String
+    Description: Name of the main stack
+  CustomerManagedEncryptionKeyArn:
+    Type: String
+    Description: The main stack's customer managed KMS key
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    Description: Optional IAM permissions boundary ARN
+  LogLevel:
+    Type: String
+    Default: WARN
+    AllowedValues: [DEBUG, INFO, WARN, ERROR, CRITICAL]
+    Description: Log level for the engine function
+  LogRetentionDays:
+    Type: Number
+    Default: 365
+    Description: Retention for this stack's log group
+  AlertsTopicArn:
+    Type: String
+    Description: >-
+      The main stack's AlertsTopic, which the engine function's error and throttle
+      alarms notify, as the main stack's own alarms do
+  ImageRepositoryUri:
+    Type: String
+    Description: >-
+      The ECR repository the root stack's image bootstrap fills with this
+      release's function images (or the customer repository given as the root's
+      ExternalImageRepositoryUri). Every function pulls its image from it by
+      digest.
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*$"
+    ConstraintDescription: >-
+      Must be an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
+  EnableXRayTracing:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Trace the engine function with X-Ray
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs for the Lambda functions' VpcConfig. Passed by the
+      parent stack only with DeployInVPC=true.
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the Lambda functions' VpcConfig. Passed by
+      the parent stack only with DeployInVPC=true; it also decides the
+      DeployInVPC condition of this stack.
+
+Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
+  # Lambda has SnapStart in every commercial Region except Asia Pacific (New Zealand)
+  # and Asia Pacific (Taipei)
+  # (https://docs.aws.amazon.com/lambda/latest/dg/snapstart.html#snapstart-supported-regions).
+  # Asking for it there fails the function, and this stack is part of every deployment
+  # that has review queues, so there the engine runs without it.
+  HasSnapStart: !Not
+    - !Or
+      - !Equals [!Ref AWS::Region, ap-southeast-6]
+      - !Equals [!Ref AWS::Region, ap-east-2]
+  EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
+
+Resources:
+  DmnEngineFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      # Named after this stack, not the main one. Releases before this stack existed
+      # had the engine in the workflows stack, whose group is named
+      # /<main stack>/lambda/DmnEngineFunction and is deleted only at the end of the
+      # update that creates this one, so that name is still taken here.
+      LogGroupName: !Sub "/${AWS::StackName}/lambda/DmnEngineFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+
+  DmnEngineFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Path: /
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
+      # The engine reads no file and calls no service: its only grants are its logs
+      # and its X-Ray trace segments.
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
+      Policies:
+        - PolicyName: Logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next log delivery,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}"
+                  - !GetAtt DmnEngineFunctionLogGroup.Arn
+
+  DmnEngineFunction:
+    Type: AWS::Lambda::Function
+    Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/workflows/src/dmn_engine
+        recipe: java
+      # cfn-lint 1.51.0's E2530 lists the commercial Regions that have SnapStart and
+      # no GovCloud Region, so a publish to us-gov-* (which lints this template in
+      # the publish Region) fails on this function. Java SnapStart is available in
+      # both GovCloud Regions: "Lambda SnapStart is now available in the AWS GovCloud
+      # (US-East) and AWS GovCloud (US-West) Regions" (September 26, 2024,
+      # https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/history.html), and
+      # the GovCloud Lambda page excludes only SnapStart for Python and .NET
+      # (https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/govcloud-lambda.html).
+      # Suppressed on this resource only, and registered in
+      # scripts/tests/gate_exemptions.json; scripts/tests/test_snapstart_lint_suppression.py
+      # fails when it no longer hides a finding or when the function stops being Java.
+      cfn-lint:
+        config:
+          ignore_checks:
+            - E2530
+    # checkov:skip=CKV_AWS_116: "Invoked synchronously; the caller records failures"
+    # checkov:skip=CKV_AWS_115: "Concurrency follows the routing steps and case steps that call it"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
+    Properties:
+      # Named, so the main stack can build the live alias's ARN from the name and
+      # give it to the pattern stack without making that stack wait for this one.
+      FunctionName: !Sub "${StackName}-dmn-engine"
+      # The document values a routing table reads reach this function, so with
+      # DeployInVPC on it runs in the VPC, as the pattern stack's functions do.
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
+      Description: DMN engine for routing tables and workflows (Apache KIE Drools DMN)
+      PackageType: Image
+      ImageConfig:
+        Command: ["com.amazon.idp.workflows.dmn.Handler::handleRequest"]
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+      Architectures:
+        - arm64
+      MemorySize: 2048
+      Timeout: 30
+      Role: !GetAtt DmnEngineFunctionRole.Arn
+      Code:
+        ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:dmn-engine>"
+      SnapStart: !If
+        - HasSnapStart
+        - ApplyOn: PublishedVersions
+        - !Ref AWS::NoValue
+      TracingConfig:
+        Mode: !If [EnableXRayTracingCondition, Active, PassThrough]
+      LoggingConfig:
+        LogGroup: !Ref DmnEngineFunctionLogGroup
+
+  # A new version, with a new SnapStart snapshot, whenever the image, the tracing
+  # setting, the log level or the security group changes: the description carries
+  # them, so changing any of them replaces the version (a version keeps the code and
+  # the configuration it was published with). Each is a setting of the function too:
+  # Lambda refuses to publish a version of an unchanged function (AlreadyExists), so
+  # name nothing here that the function does not use. The security group stands for
+  # the VPC. A change of subnets alone keeps the published version's subnets until
+  # the next replacement, because the list can exceed the description's 256
+  # characters. The publisher replaces the digest token here as it does in the
+  # ImageUri.
+  DmnEngineFunctionVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref DmnEngineFunction
+      Description: !Sub "dmn-engine <IMAGE_DIGEST:dmn-engine>, tracing ${EnableXRayTracing}, log level ${LogLevel}, security group (${LambdaSecurityGroupId})"
+
+  DmnEngineFunctionAlias:
+    Type: AWS::Lambda::Alias
+    Properties:
+      FunctionName: !Ref DmnEngineFunction
+      FunctionVersion: !GetAtt DmnEngineFunctionVersion.Version
+      Name: live
+
+  # The engine answers a refused or invalid model in its response body, so a Lambda
+  # error is an exception it did not handle, a timeout or running out of memory.
+  # Throttles mean the account's concurrency could not hold another 2,048 MB
+  # environment. Either way the caller's decision is not evaluated: a routing step
+  # places the document in the Default queue, and a workflow step fails. Both notify
+  # the main stack's AlertsTopic, as its own alarms do.
+  DmnEngineFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "The ${StackName} DMN engine function failed an invocation (an unhandled error, a timeout or out of memory). A routing step that called it placed its document in the Default queue; a workflow step that called it failed. Check the function's log group ${DmnEngineFunctionLogGroup}."
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DmnEngineFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopicArn
+
+  DmnEngineFunctionThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: !Sub "The ${StackName} DMN engine function was throttled, so a routing table or a workflow step's decision could not be evaluated. Check the account's Lambda concurrency."
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DmnEngineFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopicArn
+
+Outputs:
+  DmnEngineFunctionArn:
+    Description: ARN of the DMN engine's live alias; invoke this, not the function
+    Value: !Ref DmnEngineFunctionAlias
+  DmnEngineFunctionName:
+    Description: Name of the DMN engine function
+    Value: !Ref DmnEngineFunction

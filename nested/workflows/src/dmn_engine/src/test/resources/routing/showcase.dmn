@@ -1,0 +1,778 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" xmlns:dmndi="https://www.omg.org/spec/DMN/20230324/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" id="definitions_decision" name="decision" namespace="urn:aws:idp:decision-tables:1">
+  <inputData id="decision_in_1" name="in_1">
+    <variable id="decision_in_1_variable" name="in_1"/>
+  </inputData>
+  <inputData id="decision_in_2" name="in_2">
+    <variable id="decision_in_2_variable" name="in_2"/>
+  </inputData>
+  <inputData id="decision_in_3" name="in_3">
+    <variable id="decision_in_3_variable" name="in_3"/>
+  </inputData>
+  <inputData id="decision_in_4" name="in_4">
+    <variable id="decision_in_4_variable" name="in_4"/>
+  </inputData>
+  <inputData id="decision_in_5" name="in_5">
+    <variable id="decision_in_5_variable" name="in_5"/>
+  </inputData>
+  <inputData id="decision_in_6" name="in_6">
+    <variable id="decision_in_6_variable" name="in_6"/>
+  </inputData>
+  <inputData id="decision_in_7" name="in_7">
+    <variable id="decision_in_7_variable" name="in_7"/>
+  </inputData>
+  <inputData id="decision_in_8" name="in_8">
+    <variable id="decision_in_8_variable" name="in_8"/>
+  </inputData>
+  <inputData id="decision_in_9" name="in_9">
+    <variable id="decision_in_9_variable" name="in_9"/>
+  </inputData>
+  <inputData id="decision_in_10" name="in_10">
+    <variable id="decision_in_10_variable" name="in_10"/>
+  </inputData>
+  <inputData id="decision_in_11" name="in_11">
+    <variable id="decision_in_11_variable" name="in_11"/>
+  </inputData>
+  <inputData id="decision_in_12" name="in_12">
+    <variable id="decision_in_12_variable" name="in_12"/>
+  </inputData>
+  <inputData id="decision_in_13" name="in_13">
+    <variable id="decision_in_13_variable" name="in_13"/>
+  </inputData>
+  <inputData id="decision_in_14" name="in_14">
+    <variable id="decision_in_14_variable" name="in_14"/>
+  </inputData>
+  <decision id="decision" name="decision">
+    <variable id="decision_variable" name="decision"/>
+    <informationRequirement id="decision_in_1_requirement">
+      <requiredInput href="#decision_in_1"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_2_requirement">
+      <requiredInput href="#decision_in_2"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_3_requirement">
+      <requiredInput href="#decision_in_3"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_4_requirement">
+      <requiredInput href="#decision_in_4"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_5_requirement">
+      <requiredInput href="#decision_in_5"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_6_requirement">
+      <requiredInput href="#decision_in_6"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_7_requirement">
+      <requiredInput href="#decision_in_7"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_8_requirement">
+      <requiredInput href="#decision_in_8"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_9_requirement">
+      <requiredInput href="#decision_in_9"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_10_requirement">
+      <requiredInput href="#decision_in_10"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_11_requirement">
+      <requiredInput href="#decision_in_11"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_12_requirement">
+      <requiredInput href="#decision_in_12"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_13_requirement">
+      <requiredInput href="#decision_in_13"/>
+    </informationRequirement>
+    <informationRequirement id="decision_in_14_requirement">
+      <requiredInput href="#decision_in_14"/>
+    </informationRequirement>
+    <decisionTable id="decision_table" hitPolicy="FIRST">
+      <input id="input_1" label="Reviewed">
+        <inputExpression id="input_1_expression">
+          <text>in_1</text>
+        </inputExpression>
+      </input>
+      <input id="input_2" label="Field value: Scenario-Invoice:InvoiceType (any)">
+        <inputExpression id="input_2_expression">
+          <text>in_2</text>
+        </inputExpression>
+      </input>
+      <input id="input_3" label="Class is present: Scenario-Purchase-Order">
+        <inputExpression id="input_3_expression">
+          <text>in_3</text>
+        </inputExpression>
+      </input>
+      <input id="input_4" label="Policy rule verdict: scenario_invoice_checks.net_amount_matches">
+        <inputExpression id="input_4_expression">
+          <text>in_4</text>
+        </inputExpression>
+      </input>
+      <input id="input_5" label="Field value: Scenario-Invoice:Vendor (any)">
+        <inputExpression id="input_5_expression">
+          <text>in_5</text>
+        </inputExpression>
+      </input>
+      <input id="input_6" label="Class is present: Scenario-Invoice">
+        <inputExpression id="input_6_expression">
+          <text>in_6</text>
+        </inputExpression>
+      </input>
+      <input id="input_7" label="Field value: Scenario-Invoice:PaymentTerms (count)">
+        <inputExpression id="input_7_expression">
+          <text>in_7</text>
+        </inputExpression>
+      </input>
+      <input id="input_8" label="Section classes (any)">
+        <inputExpression id="input_8_expression">
+          <text>in_8</text>
+        </inputExpression>
+      </input>
+      <input id="input_9" label="Failed policy rule count">
+        <inputExpression id="input_9_expression">
+          <text>in_9</text>
+        </inputExpression>
+      </input>
+      <input id="input_10" label="Field value: Invoice:GrossTotal (any)">
+        <inputExpression id="input_10_expression">
+          <text>in_10</text>
+        </inputExpression>
+      </input>
+      <input id="input_11" label="Failed extraction count">
+        <inputExpression id="input_11_expression">
+          <text>in_11</text>
+        </inputExpression>
+      </input>
+      <input id="input_12" label="Confidence alert count">
+        <inputExpression id="input_12_expression">
+          <text>in_12</text>
+        </inputExpression>
+      </input>
+      <input id="input_13" label="Route missing required fields (setting)">
+        <inputExpression id="input_13_expression">
+          <text>in_13</text>
+        </inputExpression>
+      </input>
+      <input id="input_14" label="Missing required field count">
+        <inputExpression id="input_14_expression">
+          <text>in_14</text>
+        </inputExpression>
+      </input>
+      <output id="output_outcome" name="outcome" typeRef="string">
+        <defaultOutputEntry>
+          <text>"no_review"</text>
+        </defaultOutputEntry>
+      </output>
+      <output id="output_queue" name="queue" typeRef="string">
+        <defaultOutputEntry>
+          <text>""</text>
+        </defaultOutputEntry>
+      </output>
+      <output id="output_reason" name="reason" typeRef="string">
+        <defaultOutputEntry>
+          <text>""</text>
+        </defaultOutputEntry>
+      </output>
+      <rule id="rule_1">
+        <description>PO-backed invoice with no purchase order</description>
+        <inputEntry id="rule_1_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_2">
+          <text>some item in ? satisfies ((item.as_string = "PO-backed") = true)</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_3">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_1_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_1_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_1_out_2">
+          <text>"approvals"</text>
+        </outputEntry>
+        <outputEntry id="rule_1_out_3">
+          <text>"This invoice is {field_value:Scenario-Invoice:InvoiceType}, but the document has no purchase order. Check the purchase order before you complete the review."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_2">
+        <description>Net amount does not add up</description>
+        <inputEntry id="rule_2_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_4">
+          <text>(?.as_string = "fail") = true</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_2_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_2_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_2_out_2">
+          <text>"compliance"</text>
+        </outputEntry>
+        <outputEntry id="rule_2_out_3">
+          <text>"The net amount due {field_value:Scenario-Invoice:NetAmountDue} is not the gross total {field_value:Scenario-Invoice:GrossTotal} minus the discount {field_value:Scenario-Invoice:Discount}. Correct the amount that is wrong."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_3">
+        <description>Vendor not on the approved list</description>
+        <inputEntry id="rule_3_in_1">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_5">
+          <text>some item in ? satisfies ((not((item.as_string = "AnyCompany Office Supplies") or (item.as_string = "Example Print Services"))) = true)</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_3_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_3_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_3_out_2">
+          <text>"approvals"</text>
+        </outputEntry>
+        <outputEntry id="rule_3_out_3">
+          <text>"Vendor {field_value:Scenario-Invoice:Vendor} is not on the approved vendor list ({condition_1.value}). Enter the vendor's registered name."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_4">
+        <description>Payment terms missing</description>
+        <inputEntry id="rule_4_in_1">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_6">
+          <text>(?.as_boolean = true) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_7">
+          <text>(?.as_number = 0) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_4_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_4_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_4_out_2">
+          <text>"default"</text>
+        </outputEntry>
+        <outputEntry id="rule_4_out_3">
+          <text>"Invoice {field_value:Scenario-Invoice:InvoiceNumber} has no payment terms. Add the terms from the supplier agreement."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_5">
+        <description>Packages with a bank check</description>
+        <inputEntry id="rule_5_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_8">
+          <text>some item in ? satisfies ((item.as_string = "Bank-checks") = true)</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_5_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_5_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_5_out_2">
+          <text>"specialist"</text>
+        </outputEntry>
+        <outputEntry id="rule_5_out_3">
+          <text>"Section classes: {section_classes}. Check the bank check against the application."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_6">
+        <description>Failed policy rules</description>
+        <inputEntry id="rule_6_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_9">
+          <text>(?.as_number &gt; 0) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_6_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_6_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_6_out_2">
+          <text>"compliance"</text>
+        </outputEntry>
+        <outputEntry id="rule_6_out_3">
+          <text>"Failed policy rules: {failed_policy_rule_count}. Check each failed policy rule against the pages it cites."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_7">
+        <description>Invoices over 1000</description>
+        <inputEntry id="rule_7_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_10">
+          <text>some item in ? satisfies ((item.as_number &gt; 1000) = true)</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_7_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_7_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_7_out_2">
+          <text>"approvals"</text>
+        </outputEntry>
+        <outputEntry id="rule_7_out_3">
+          <text>"The gross total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the amount before the invoice is approved."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_8">
+        <description>W-2 forms</description>
+        <inputEntry id="rule_8_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_8">
+          <text>some item in ? satisfies ((item.as_string = "W2") = true)</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_8_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_8_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_8_out_2">
+          <text>"default"</text>
+        </outputEntry>
+        <outputEntry id="rule_8_out_3">
+          <text>"Section classes: {section_classes}. Check the wages and the tax withheld on the W-2."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_9">
+        <description>Failed extractions</description>
+        <inputEntry id="rule_9_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_11">
+          <text>(?.as_number &gt; 0) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_9_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_9_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_9_out_2">
+          <text>"default"</text>
+        </outputEntry>
+        <outputEntry id="rule_9_out_3">
+          <text>"Sections whose extraction failed: {extraction_failed_count}. They have no extracted values: enter them from the document."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_10">
+        <description>Confidence alerts</description>
+        <inputEntry id="rule_10_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_12">
+          <text>(?.as_number &gt; 0) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_13">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_10_in_14">
+          <text>-</text>
+        </inputEntry>
+        <outputEntry id="rule_10_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_10_out_2">
+          <text>"default"</text>
+        </outputEntry>
+        <outputEntry id="rule_10_out_3">
+          <text>"Fields below the confidence threshold: {confidence_alert_count}. Check the highlighted fields and correct them."</text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_11">
+        <description>Missing required fields</description>
+        <inputEntry id="rule_11_in_1">
+          <text>(?.as_boolean = false) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_2">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_3">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_4">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_5">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_6">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_7">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_8">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_9">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_10">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_11">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_12">
+          <text>-</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_13">
+          <text>(?.as_boolean = true) = true</text>
+        </inputEntry>
+        <inputEntry id="rule_11_in_14">
+          <text>(?.as_number &gt; 0) = true</text>
+        </inputEntry>
+        <outputEntry id="rule_11_out_1">
+          <text>"queue"</text>
+        </outputEntry>
+        <outputEntry id="rule_11_out_2">
+          <text>"default"</text>
+        </outputEntry>
+        <outputEntry id="rule_11_out_3">
+          <text>"Required fields with no value: {missing_required_field_count}. Fill them in from the document."</text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="diagram_decision">
+      <dmndi:DMNShape id="shape_decision" dmnElementRef="decision">
+        <dc:Bounds height="80" width="180" x="160" y="100"/>
+      </dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>

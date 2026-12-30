@@ -27,6 +27,7 @@ SPDX-License-Identifier: MIT-0
 - [Warnings](#warnings)
 - [Testing a table](#testing-a-table)
 - [DMN XML export and import](#dmn-xml-export-and-import)
+- [Engines](#engines)
 - [Limits](#limits)
 - [Policy rule verdicts in routing rules](#policy-rule-verdicts-in-routing-rules)
 - [The showcase preset](#the-showcase-preset)
@@ -924,6 +925,57 @@ Item definitions, input data, allowed-value lists, diagram information and other
 vendors' attributes are ignored. The DMN reader is checked against the decision
 tables of the DMN Technology Compatibility Kit that use the supported features.
 
+## Engines
+
+A routing table's `engine` says what evaluates it.
+
+| `engine` | What evaluates the table |
+|---|---|
+| `builtin` (the default) | The Review Routing step itself, in Python |
+| `kie` | The DMN engine, Apache KIE Drools DMN in a Java Lambda with SnapStart |
+
+To use the DMN engine, set `engine: kie` on the table in the profile's YAML. The
+Routing Rules tab keeps the value when you edit the table. The engine is part of
+the stack whether or not `EnableWorkflows` is on, so no stack setting is needed. A
+headless stack has no review queues and no engine. In Asia Pacific (New Zealand) and
+Asia Pacific (Taipei), where Lambda has no SnapStart, the engine runs without it, so
+the first call after a quiet spell takes longer.
+
+The two engines route a document alike. The DMN engine reads a value as `builtin`
+does: a numeric text such as `"1500.75"` as its number, an ISO date-time as its
+date, a decimal number as the digits the document wrote, and a value of another
+type than the test's as no match. The
+[tests](#tests), `any`, `all` and `count` mean the same on both. A test of the
+table on a document (**Test on a document**) uses the table's engine, as a run
+does.
+
+With `kie`, the routing step calls the engine's Lambda once per document. When the
+engine cannot answer for a moment, the step is retried first: the call to the
+engine's Lambda failed, or the Lambda's execution environment did (the **Retried**
+column below). The Review Routing step then raises `TransientError`, and the state
+machine runs it again: up to 5 times, waiting 10 seconds and then 2.5 times longer
+each time, about 11 minutes in all. The document keeps its place among the
+documents being processed at the same time while it waits.
+
+When the engine still cannot answer on the step's last attempt, or when it answered
+with a refusal or an error of its own, the document goes to the Default queue with
+the reason `evaluation_error`, as it does for a table that cannot be evaluated. On
+the run after a completed review, the document continues instead, so it isn't held
+for a second review because the table could not be read. The log line carries
+`cause=engine` and a `code`, and the `RoutingEngineErrors` metric counts it on every
+attempt (see [Logs and metrics](#logs-and-metrics)):
+
+| `code` | Meaning | Retried |
+|---|---|---|
+| `NOT_CONFIGURED` | The routing function has no engine to call (`IDP_DMN_ENGINE_FUNCTION` is not set) | No |
+| `INVOKE_FAILED` | The call to the engine's Lambda failed | When the cause passes by itself: throttled, timed out, a dropped connection, or a function a stack update is still creating. Not for a missing permission, a KMS key Lambda can't use, or a request that is invalid or too large |
+| `ENGINE_ERROR` | The engine's Lambda failed: an unhandled error, a timeout or out of memory | Only when its execution environment failed (an `errorType` starting `Runtime.`, such as a process that exited) |
+| `MODEL_REFUSED`, `COMPILE_FAILED`, `BAD_REQUEST` | The engine refused the table | No |
+| `EVALUATION_FAILED` | The engine compiled the table and did not evaluate it | No |
+
+The engine's own alarms, on its Lambda's errors and throttles, notify the stack's
+alerts topic.
+
 ## Limits
 
 Checked when a profile is saved:
@@ -944,9 +996,10 @@ Checked when a profile is saved:
 | Placeholders in a reason | 10 |
 | The `routing` section | 64 KB |
 
-The table's `stage` is `after_policy_rule_validation`, its hit policy `FIRST`
-and its engine `builtin`; other values are refused. A reason on an outcome that
-names no review queue is refused, since nobody would read it.
+The table's `stage` is `after_policy_rule_validation` and its hit policy `FIRST`;
+other values are refused. Its engine is `builtin` or `kie` (see [Engines](#engines)).
+A reason on an outcome that names no review queue is refused, since nobody would
+read it.
 
 A `run_from` action is refused when:
 
@@ -1057,7 +1110,7 @@ routing:
     - id: review-routing
       stage: after_policy_rule_validation
       hit_policy: FIRST
-      engine: builtin
+      engine: builtin                # builtin | kie; see Engines
       rules:
         - id: approvals-high-value
           label: Invoices over 1000
@@ -1173,7 +1226,7 @@ event=routing_decision decision=hold reason=rule rule=approvals-high-value queue
 | `review_rejected` | `rejected` | The run follows a rejected review |
 | `unplanned_finalize` | `continue` | The run follows a completed review and carries no run plan |
 | `placement_limit` | `continue` | The document reached **Maximum placements in a row** |
-| `evaluation_error` | `hold` or `continue` | The table or the document's results could not be evaluated |
+| `evaluation_error` | `hold` or `continue` | The table or the document's results could not be evaluated, or the table's engine could not answer |
 | `rerun_unavailable` | `hold` | A `run_from` outcome named a profile or overrides the document can't run again with |
 
 A `rerun` line also names the step and the profile (`start_at=`, `profile=`). With
@@ -1182,6 +1235,14 @@ A `run_from` outcome the step refuses is also logged at `WARNING`, as
 `event=routing_rerun_refused` with the table, the rule, the step, the profile and the override keys.
 The workflow tracker logs a routing record whose run wasn't queued as
 `event=routing_rerun_not_run` with the reason, at `WARNING`.
+
+A table that could not be evaluated is logged as `event=routing_evaluation_failed`
+with the table and the error. When its engine could not answer, the line carries
+`cause=engine`, `engine` and `code` (see [Engines](#engines)), and `error_hash`, a
+digest of the engine's message, in place of the message: an engine's message can
+quote a value the table read. Two lines with the same `error_hash` report the same
+failure. `retry=true` says the step raised for the state machine to retry it, and
+`retry=false` that the document went to the Default queue or continued.
 
 `reason_source` says where a held document's reason for the reviewer came from:
 `admin` or `fallback`. The reason itself is never logged. A reason that could not
@@ -1196,5 +1257,6 @@ rule's id and the kind of error.
 | `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read) |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |
+| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A table's engine could not answer, counted on every attempt: the step was retried, or the document went to the Default queue or continued. `Code` says why (see [Engines](#engines)) |
 
 The metrics are in the stack's own namespace; see [Monitoring](./monitoring.md#review-routing).

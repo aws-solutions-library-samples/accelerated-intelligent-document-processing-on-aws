@@ -132,6 +132,7 @@ LOG_GROUP_FUNCTION_SUFFIXES = frozenset(
         "agentcore-mcp-handler",
         "blueprint-optimization",
         "fp-apply-feature-config-preset",
+        "dmn-engine",
         "fp-register-feature",
         "fp-register-feature-hooks",
         "http-api-dispatcher",
