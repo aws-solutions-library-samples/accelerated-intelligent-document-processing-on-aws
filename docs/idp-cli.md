@@ -1131,7 +1131,7 @@ ended. That is more than the buckets. The retained resources encrypted with it a
 | `ConfigurationBucket`, `TestSetBucket`, `WebUIBucket` | `template.yaml` | `Retain` | yes |
 | The other data buckets: `InputBucket`, `OutputBucket`, `WorkingBucket`, `DiscoveryBucket`, `ReportingBucket`, `EvaluationBaselineBucket`, `MCPContentBucket`, `FinetuningDataBucket` (see [S3 Bucket Behavior](#delete)) | `template.yaml` | `RetainExceptOnCreate` | yes |
 | `InstalledFeaturesTable` (DynamoDB) | the `FeaturePlatformStack` nested stack (`feature-platform/main-stack-extensions/template.yaml`) | `Retain` | yes |
-| `ExtensionTerraformStateBucket`, on a Terraform deployment with `EnableExtensionTerraformRunner=true` (the state of the extensions the runner, removed in 0.7.1, installed) | the `FeaturePlatformStack` nested stack | `Retain` | yes |
+| `ExtensionTerraformStateBucket`, on a Terraform deployment with `EnableExtensionTerraformRunner=true` (the state of the extensions the runner, removed in 0.7.1, installed) | the `FeaturePlatformStack` nested stack | `Retain` | no: `--force-delete-all` is refused with `--terraform`, and `delete --terraform` keeps retained resources |
 | `WorkflowsTable`, `CasesTable`, `PoliciesTable` (DynamoDB), when the workflows stack is enabled | the `WORKFLOWSSTACK` nested stack (`nested/workflows/template.yaml`) | `RetainExceptOnCreate` | yes |
 | An installed PII anonymizer's `RestrictedBucket` | the extension's own stack, which encrypts it with the host's key | `Retain`, when the extension's stack is deleted | no; it belongs to the extension's stack |
 
@@ -1153,8 +1153,11 @@ printed with these steps instead. The check calls `dynamodb:ListTables`,
 `kms:DescribeKey`; what a missing permission keeps it from reading is listed under
 "Not checked", and the command is then not printed. The
 `remove-deleted-stack-resources` sweep does not remove an `ExtensionTerraformStateBucket`,
-because CloudFormation shortens a nested stack's bucket names unpredictably; delete it
-yourself when `delete` names it.
+because CloudFormation shortens a nested stack's bucket names unpredictably. Keep it
+while any extension the runner installed is still deployed: it holds their Terraform
+state, which `idp-feature-cli deploy --terraform --terraform-state runner` reads to
+update or uninstall them. Delete it yourself only after those extensions are
+uninstalled.
 
 Its alias, `alias/<stack-name>-customer-encryption-key`, is deleted with the stack, so
 a new stack with the same name creates its own key and alias. The key's description
