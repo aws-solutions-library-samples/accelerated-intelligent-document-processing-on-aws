@@ -222,8 +222,12 @@ PACKAGE_MANAGER = (
 )
 
 
-def _layer_entries(store_dir: Path, record: dict) -> list[dict[str, bytes | None]]:
-    """``{path: bytes, or None for a non-file}`` of each layer of ``record``, in order."""
+def _layer_entries(
+    store_dir: Path, record: dict, wanted: frozenset = frozenset()
+) -> list[dict[str, bytes | None]]:
+    """``{path: bytes or None}`` of each layer of ``record``, in order: the bytes of
+    the files named in ``wanted``, and None for every other entry, whose presence is
+    all the checks read (a whole layer's bytes are never held)."""
     import gzip
     import tarfile
 
@@ -238,7 +242,11 @@ def _layer_entries(store_dir: Path, record: dict) -> list[dict[str, bytes | None
                 while name.startswith("./"):
                     name = name[2:]
                 name = name.rstrip("/")
-                handle = tar.extractfile(member) if member.isfile() else None
+                handle = (
+                    tar.extractfile(member)
+                    if member.isfile() and name in wanted
+                    else None
+                )
                 entries[name] = handle.read() if handle else None
         layers.append(entries)
     return layers
@@ -268,15 +276,20 @@ def notice_findings(store_dir: Path, records: list) -> list[str]:
     bases = {ref.digest: name for name, ref in load_lock(REPO_ROOT).items()}
     found: list[str] = []
     for record in records:
-        layers = _layer_entries(store_dir, record)
+        group = spec.group_for_base(bases.get(record.get("baseImage")))
+        expected = (
+            sources_spec.image_files(spec, group, REPO_ROOT)
+            if group is not None
+            else {}
+        )
+        layers = _layer_entries(store_dir, record, frozenset(expected))
         merged: dict[str, bytes | None] = {}
         for entries in layers:
             merged.update(entries)
-        group = spec.group_for_base(bases.get(record.get("baseImage")))
         if group is None:
             found.append(f"{record['key']}: its base is the base of no group")
         else:
-            for name, data in sources_spec.image_files(spec, group, REPO_ROOT).items():
+            for name, data in expected.items():
                 if merged.get(name) != data:
                     found.append(f"{record['key']}: /{name} is missing or differs")
         owner = next((i for i, e in enumerate(layers) if PACKAGE_MANAGER[0] in e), None)
