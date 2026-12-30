@@ -2,13 +2,12 @@
 # SPDX-License-Identifier: MIT-0
 """Write the third-party notice into a release that was published without one.
 
-:func:`backfill_notice` is the library entry point for a backfill: a command that
-rebuilds a published release's image layout from its bucket and uploads its
-third-party sources calls it afterwards with what it rebuilt. That command, the SDK
-publisher's compliance backfill, is added with the release's third-party sources;
-until it is, call this from Python with a report whose ``version`` and ``targets``
-(each with ``label``, ``prefix_and_version``, ``layout`` and ``lockfiles``) describe
-the release, dry run first. For each target (the release, and
+:func:`backfill_notice` is the notice half of a backfill:
+``PublishOperation.backfill_compliance`` (``idp-cli backfill-compliance``) calls it
+with the report ``idp_sdk._core.sources.backfill.backfill`` rebuilt from the
+release's bucket, whose ``version`` and ``targets`` (each with ``label``,
+``prefix_and_version``, ``layout`` and ``lockfiles``) describe the release, after
+that plan has checked every key the run writes. For each target (the release, and
 each extension published with it) this generates the notice from that layout, the
 UI lockfiles of the release's tag, and writes
 ``THIRD-PARTY-LICENSES.txt`` and ``third-party-inventory.json`` under the target's
@@ -93,8 +92,14 @@ def backfill_notice(
     log: Callable[[str], None] = print,
     repo_root: Path = Path("."),
     acl: str | None = "public-read",
+    existing_keys: list | None = None,
 ) -> str:
-    """Write each target's notice; one sentence saying what was (or would be) written."""
+    """Write each target's notice; one sentence saying what was (or would be) written.
+
+    ``existing_keys``: the notice keys a caller's plan already found in the bucket
+    (the backfill's anonymous check), used instead of checking again, so that a dry
+    run with no signed client reports the same conflicts as the plan.
+    """
     planned: list[tuple[str, bytes, str]] = []
     for target in report.targets:
         prefix = str(target.prefix_and_version).strip("/")
@@ -122,8 +127,11 @@ def backfill_notice(
         )
     # The same existence check in a dry run as in a real one, so the plan and the
     # run agree (a dry run with no client cannot look, and says so).
+    checked = existing_keys is not None or s3 is not None
     existing = (
-        [key for key, _, _ in planned if _exists(s3, bucket, key)]
+        list(existing_keys)
+        if existing_keys is not None
+        else [key for key, _, _ in planned if _exists(s3, bucket, key)]
         if s3 is not None
         else []
     )
@@ -137,7 +145,7 @@ def backfill_notice(
             f"Would write {len(planned)} new objects ({NOTICE_FILE} and {INVENTORY_FILE} "
             f"for {len(report.targets)} targets) to s3://{bucket}"
             + (f", each {acl}" if acl else ", with no object ACL")
-            + ("" if s3 is not None else " (existing keys not checked: no client)")
+            + ("" if checked else " (existing keys not checked: no client)")
             + "."
         )
     if existing:

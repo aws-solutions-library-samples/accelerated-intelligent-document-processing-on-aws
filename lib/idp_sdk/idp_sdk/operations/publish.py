@@ -236,6 +236,9 @@ def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> 
         return backfill_notice(
             report, dry_run=dry_run, s3=s3, bucket=bucket, log=log or (lambda _m: None),
             repo_root=str(repo_root),
+            # The plan already checked the notice keys (anonymously, in a dry run),
+            # so the sentence reports the same conflicts the plan does.
+            existing_keys=[k for t in report.targets for k in t.notice_conflicts],
         )  # fmt: skip
     except Exception as error:  # noqa: BLE001 - the generator's BackfillError
         raise IDPStackError(

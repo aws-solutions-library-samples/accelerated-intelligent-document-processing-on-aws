@@ -405,6 +405,9 @@ def test_the_operation_finds_the_release_in_the_changelog_or_refuses(
         _operation().backfill_compliance(VERSION, REGION, source_dir=str(checkout))
 
 
+_EMPTY_REPORT = __import__("types").SimpleNamespace(targets=[])
+
+
 def test_the_notice_hook_is_called_and_its_errors_reported(monkeypatch):
     import sys
     import types
@@ -422,7 +425,7 @@ def test_the_notice_hook_is_called_and_its_errors_reported(monkeypatch):
     module.backfill_notice = hook  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "idp_sdk._core.third_party", module)
     assert (
-        _backfill_notice("report", True, None, "b", None, "/repo")
+        _backfill_notice(_EMPTY_REPORT, True, None, "b", None, "/repo")
         == "2 notices planned"
     )
     assert calls[0]["dry_run"] is True and calls[0]["repo_root"] == "/repo"
@@ -432,7 +435,7 @@ def test_the_notice_hook_is_called_and_its_errors_reported(monkeypatch):
 
     module.backfill_notice = broken  # type: ignore[attr-defined]
     with pytest.raises(IDPStackError, match="third-party notice failed"):
-        _backfill_notice("report", True, None, "b", None, "/repo")
+        _backfill_notice(_EMPTY_REPORT, True, None, "b", None, "/repo")
 
 
 def test_a_key_of_the_same_size_without_a_recorded_sha256_is_a_conflict(
@@ -548,3 +551,26 @@ def test_an_existing_notice_key_stops_the_run_before_anything_is_written(
     with pytest.raises(SourcesError, match="nothing was uploaded"):
         _run(release, checkout, tmp_path, dry_run=False)
     assert _keys(release) == before  # no source file either
+
+
+def test_a_dry_run_notice_line_reports_the_conflicts_the_plan_found(
+    release, checkout, tmp_path, monkeypatch
+):
+    from idp_sdk._core.sources import collect
+
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    key = f"{PREFIX}/{VERSION}/THIRD-PARTY-LICENSES.txt"
+    release.put_object(Bucket=BUCKET, Key=key, Body=b"x")
+    result = _operation().backfill_compliance(
+        VERSION,
+        REGION,
+        source_dir=str(checkout),
+        bucket=BUCKET,
+        prefix=PREFIX,
+        cache_dir=str(tmp_path / "cache"),
+    )
+    assert result.targets[0].notice_conflicts == [key]
+    assert result.notice is not None
+    assert result.notice.startswith("Would write nothing") and key in result.notice
+    assert "not checked" not in result.notice
