@@ -172,6 +172,7 @@ from .models import (
     TerraformMigrationStepResult,
     TestComparisonResult,
     TestRunResult,
+    ThirdPartySourcesResult,
     UseAsBaselineResult,
     classify_document_state,
 )
@@ -215,6 +216,7 @@ __all__ = [
     # Publish models
     "ImagePushResult",
     "PublishResult",
+    "ThirdPartySourcesResult",
     "TemplateTransformResult",
     # Stack models
     "StackDeploymentResult",

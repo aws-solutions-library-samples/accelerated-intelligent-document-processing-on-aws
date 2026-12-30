@@ -2039,6 +2039,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `lambda_python_base_image`, `lambda_java_base_image`, `maven_image`, `lambda_adapter_image`, `buildkit_image` (str, optional): Replace one of the container images pinned in `images/base-images.lock.json`, as `<ref>@sha256:<digest>` (a base, Maven or adapter image without a digest is pinned by asking the registry; a BuildKit image without one is used as given). Default: `None` (the environment variable, else the pin).
 - `registry_mirrors` (list of str, optional): `PREFIX=REPLACEMENT` rewrites applied to every container image reference, keeping its digest. Default: `None` (`IDP_REGISTRY_MIRRORS`, comma-separated). The table of flags and variables is in [Dependency Mirroring](./dependency-mirroring.md#publish-flags-for-mirrors-and-registries).
 - `remote_arm64_builder` (str, optional): `"auto"`, `"always"` or `"never"`: where an image whose build steps run arm64 code is built. `auto` builds it locally on an arm64 host, locally under QEMU when its `image.json` declares it `qemuSafe`, and otherwise in an AWS CodeBuild arm64 build in the publishing account; `always` uses CodeBuild on any host; `never` fails the publish where CodeBuild would be needed. Another value raises `IDPValidationError`. Default: `None` (`IDP_REMOTE_ARM64_BUILDER`, else `auto`). See [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
+- `third_party_sources` (bool, optional): Whether to check the images against `third-party-sources.json` and publish the source of their third-party components under `<prefix>/<version>/sources/` (see [Deployment](./deployment.md#third-party-sources)). Default: `None`, which does; `False` is for a developer publish. The publish fails, naming the image, when an image holds a component the spec does not list or lacks its licence files
 
 **Returns:** `PublishResult` with:
 - `success` (bool)
@@ -2052,6 +2053,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `terraform_module_url`, `terraform_module_sha256`, `terraform_pointer_url`, `terraform_versions_index_url` (str, optional): The Terraform module zip's HTTPS URL, its SHA-256, the latest-pointer URL and the [versions index](./terraform.md#the-versions-index) URL (only when `terraform=True`)
 - `terraform_variant_modules` (dict): Variant name (`headless`, `govcloud`) to `{"moduleUrl", "sha256", "pointerUrl", "versionsIndexUrl", "version"}`, for the variant modules published with `terraform=True`
 - `image_push` (`ImagePushResult`, optional): What `ecr_repository` pushed (see [`publish.push_images()`](#publishpush_images))
+- `third_party_sources` (`ThirdPartySourcesResult`, optional): What the publish uploaded under `<prefix>/<version>/sources/`: `manifest_key`, `packages`, `files_uploaded`, `bytes_total`, `bytes_uploaded` and `manifest_written`. `None` when the step was off or no image holds a listed component
 - `image_layout` (`ImageLayoutResult`, optional): What the publish uploaded under `<prefix>/<version>/images/`: `manifest_key` and `manifest_sha256` (the published `images.json`, which the stack's `ImageBootstrap` names), `images`, `blobs_total`, `blobs_uploaded`, `bytes_total`, `bytes_uploaded`, `manifest_uploaded` (whether `images.json` changed), and `manifests_only` (true with `ecr_repository`). A second publish of the same checkout reports `blobs_uploaded` 0 and `manifest_uploaded` false. `None` when the publish built no image
 - `extensions_left_out` (list of str): Bundled extensions not published, because an image of theirs was left out with `IDP_SKIP_DOCKERFILE_IMAGES=1`; they are not in the catalog and their templates were not uploaded
 - `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs before any template is uploaded, so no template of that publish was published
@@ -2225,6 +2227,32 @@ result = client.publish.push_images(
 )
 print(result.verified, result.images["api-handler"])
 ```
+
+### publish.third_party_sources()
+
+Check an image layout against `third-party-sources.json` and upload the sources its images hold: the step `publish.build()` runs, for a caller that builds its own layout. `idp-feature-cli publish` calls it for every extension with images. See [Third-party sources](./deployment.md#third-party-sources).
+
+```python
+result = client.publish.third_party_sources(
+    s3_client, "my-bucket", "extensions/my-extension/1.0.0",
+    project_dir="/path/to/idp-checkout",
+    layout_dir=".aws-sam/images/oci",
+    cache_dir=".aws-sam/sources",
+    version="1.0.0",
+)
+print(result.manifest_key, result.files_uploaded)
+```
+
+**Parameters:**
+- `s3`, `bucket`, `prefix_and_version`: Where to upload; the files go under `<prefix_and_version>/sources/`
+- `project_dir` (str): The checkout whose `third-party-sources.json` and `images/base-images.lock.json` the images are checked against
+- `layout_dir` (str): The OCI image layout to read
+- `cache_dir` (str): Where layer scans and downloads are cached
+- `version` (str): The version recorded in `SOURCES-MANIFEST.json`
+
+**Returns:** `ThirdPartySourcesResult` (see `publish.build()`), or `None` when no image holds a listed component.
+
+**Raises:** `IDPStackError` naming each image that fails the check, or a source that cannot be fetched or differs from a file already published; nothing is uploaded when the check fails.
 
 ### Deploying a Headless Stack Programmatically
 
