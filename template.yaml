@@ -8143,73 +8143,35 @@ Resources:
       MemorySize: 512
       Timeout: 900
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
-      # Pin to 1 concurrent execution so a scheduled invocation racing with
-      # an async retry cannot both pass the pre-INSERT idempotency check
-      # (SELECT ... LIMIT 1) and double-write metering_hourly rows.
+      # Reserve 12 concurrent executions. The number is sized, not a default:
+      #   - The migration state machine runs MigrateChunks with MaxConcurrency=8,
+      #     so 8 slots for chunks, 3 for the scheduled crons (:05 hourly, :15
+      #     daily, :35 reconciler) and 1 spare. With fewer, chunks fail with
+      #     Lambda.TooManyRequestsException when a cron fires mid-migration, and
+      #     their Retry cannot outwait a 5-15 minute invocation.
+      #   - 8 chunks x 2 arms is 16 concurrent Athena queries, which leaves 4 of
+      #     Athena's default 20 per workgroup for the crons. Raise MaxConcurrency
+      #     and this together, and check that quota first.
       #
-      # This is LOAD-BEARING, not belt-and-braces - do not remove it without
-      # replacing the guarantee. Reserved concurrency itself is free (only
-      # PROVISIONED concurrency is billed), so there is no cost argument for
-      # dropping it. What it covers that nothing else does:
+      # Reserved concurrency is free (only PROVISIONED concurrency is billed), so
+      # cost is no reason to remove it.
       #
-      # 1. The Athena `ClientRequestToken` dedup in `_run_athena` protects the
-      #    four INSERT-INTO tables, EXCEPT on the cached-failure restart path,
-      #    which appends a wall-clock-second salt (`-r<unix seconds>`). Two
-      #    concurrent restarts landing in different seconds get different
-      #    tokens and would both write. The salt cannot be made
-      #    invocation-stable: it must DIFFER across sequential retries (that is
-      #    what breaks Athena's cached-failure lock) while being the SAME for
-      #    concurrent duplicates of one attempt. See the `fresh_salt` comment
-      #    in src/lambda/data_mart_rollup/index.py.
-      # 2. It serializes the 00:05 hourly against the 00:15 daily. The hourly's
-      #    900s timeout makes that overlap reachable, and a daily reading a
-      #    half-written hour 23 trips `_require_hourly_matches_raw_metering`.
+      # Duplicate writes are prevented in the code, not by this number. Athena's
+      # `ClientRequestToken` in `_run_athena` covers the four INSERT-INTO tables,
+      # except on the cached-failure restart path, whose salt must differ between
+      # retries (see `fresh_salt` in src/lambda/data_mart_rollup/index.py). There
+      # ``_partition_already_written`` probes for the first writer's parquet before
+      # the INSERT. What is left is two concurrent invocations of one partition
+      # both restarting before the first one's S3 write lands. Neither the state
+      # machine (its retries are sequential) nor the crons (one invocation per
+      # partition) does that; ``MaximumEventAgeInSeconds`` below bounds the async
+      # retries that could. The two parquet tables write a fixed key per
+      # partition, so a second writer overwrites.
       #
-      # (The two parquet tables can't double-count regardless - both write a
-      # fixed `data.parquet` key per partition, so a second writer overwrites
-      # rather than appending.)
-      #
-      # Deploy-time caveat: Lambda rejects a reservation that would drop the
-      # ACCOUNT's unreserved concurrency below 100, so on an account already
-      # carrying heavy reservations this makes stack update fail with
-      # "decreases account's UnreservedConcurrentExecution below its minimum
-      # value of [100]". Raise the account concurrency limit rather than
-      # removing this property.
-      #
-      # Sized against two competing loads. First, the migration state
-      #   machine's 720 chunks contend for the same Lambda slot as the
-      #   three scheduled crons (:05 hourly, :15 daily, :35 reconciler);
-      #   a reservation of 1 caused SFN chunk tasks to hit
-      #   Lambda.TooManyRequestsException whenever a scheduled invocation
-      #   fired mid-migration, and even the state machine's generous
-      #   Retry couldn't outwait a 5-15 min competing invocation.
-      # Second, the state machine now runs MigrateChunks with
-      #   MaxConcurrency=8 to complete a real-volume 720-hour migration
-      #   in ~20 min instead of ~2 h. 8 parallel chunks x 1 Lambda slot
-      #   each + 3 scheduled crons + 1 headroom slot = 12. Chosen to
-      #   stay well under Athena's default 20 DML-concurrency per
-      #   workgroup (8 chunks x 2 arms = 16 concurrent Athena queries,
-      #   leaves 4 for the routine crons).
-      #
-      # How the residual fresh-salt race from (1) is closed at =12:
-      # the HeadObject-skip in each rollup arm (``_partition_already_written``)
-      # fires BEFORE the Athena INSERT is issued. Once the first writer's
-      # parquet lands, a concurrent second writer's HeadObject probe hits
-      # HTTP 200 and short-circuits, so the fresh-salt branch never runs.
-      # The narrow remaining window is [first writer's Athena SUCCEEDED ->
-      # first writer's S3 PutObject ACKed] where the second's HeadObject
-      # can still 404 - bounded by S3 write latency (~tens of ms) and
-      # only reachable when TWO concurrent invocations both HIT the
-      # cached-failure branch for the same partition, which itself
-      # requires each to have observed a prior FAILED QueryExecutionId
-      # against the same idempotency key. That state does not arise in
-      # the state machine (per-chunk retries are sequential inside SFN
-      # Retry, not concurrent) or on the routine cron path (each cron
-      # is a single invocation for its (table_name, partition) tuple).
-      # It could arise only if Lambda async retries of a hard-timed-out
-      # invocation overlapped in wall time - the scheduled invokes are
-      # protected by ``MaximumEventAgeInSeconds: 3600`` below, and the
-      # SFN chunks use SFN Retry not Lambda async.
+      # Deploy-time caveat: Lambda rejects a reservation that would take the
+      # ACCOUNT's unreserved concurrency below 100 ("decreases account's
+      # UnreservedConcurrentExecution below its minimum value of [100]"). Raise the
+      # account's concurrency limit rather than removing this property.
       ReservedConcurrentExecutions: 12
       # Async failures (Athena down for all 3 async retries) land in the
       # DLQ so an operator sees the data-hole instead of the hour silently
@@ -12321,60 +12283,34 @@ Resources:
       OKActions:
         - !Ref AlertsTopic
 
-  # "Queue not draining" cannot be alarmed on queue DEPTH, and it cannot be
-  # alarmed on message AGE alone either.
+  # This alarm is message age AND no progress: the oldest message is older than
+  # the threshold and no message was deleted in the period. Neither depth nor
+  # age works alone. QueueProcessor refuses a message by letting its visibility
+  # timeout lapse while MaxConcurrentWorkflows is reached, so a healthy stack
+  # can hold thousands of messages. A refused message is never re-sent, so
+  # ApproximateAgeOfOldestMessage counts from the ORIGINAL send and climbs
+  # while concurrency is saturated.
   #
-  # Depth is out because waiting is the design: QueueProcessor gates on the
-  # DynamoDB concurrency counter and REFUSES a message by letting its 30s
-  # visibility timeout lapse, so a bulk upload against MaxConcurrentWorkflows
-  # legitimately parks thousands of messages in the queue.
+  # SIX periods (30 minutes), longer than the other alarms here, because a
+  # message leaves DocumentQueue only when a workflow slot frees up. A healthy
+  # stack can delete nothing for as long as its slowest document takes, and a
+  # shorter window would page on ordinary large packets.
   #
-  # Age alone is out for the same reason, and more sharply than it first looks:
-  # because a refused message is never deleted and re-sent,
-  # ApproximateAgeOfOldestMessage measures time since the ORIGINAL send and
-  # therefore climbs monotonically for as long as concurrency stays saturated.
-  # A healthy stack draining a large batch will pass any fixed age threshold.
+  # Two causes other than a stuck consumer also trip it:
+  #   - A circuit-breaker pause, left in on purpose: an OPEN processor extends
+  #     visibility without deleting (queue_processor/index.py
+  #     extend_visibility_for_outage), and documents do pile up then. Correlate
+  #     with BedrockServiceOutageAlarm on the same topic. The breaker is off by
+  #     default.
+  #   - A sustained failure to READ the breaker's state (check_circuit_breaker,
+  #     ERROR_TRANSIENT). BedrockServiceOutageAlarm stays clear; the
+  #     CircuitBreakerCheckFailed metric tells it apart, and AlarmDescription
+  #     names it.
   #
-  # So the alarm is age AND no progress: the oldest message is older than the
-  # threshold *and* not a single message was deleted in the period. Deep but
-  # draining stays OK at any depth; a wedged consumer (processor not polling, a
-  # leaked concurrency counter, a poison message re-received forever) fires.
-  #
-  # SIX periods (30 minutes), not the two or three used elsewhere in this file,
-  # because a message leaves DocumentQueue only when a workflow slot frees up:
-  # with concurrency saturated by long-running documents, a healthy stack can
-  # legitimately delete nothing for as long as its slowest document takes. A
-  # shorter window would page on ordinary large-packet processing, and an alarm
-  # that cries wolf gets muted, which costs more than the detection latency.
-  # Thirty minutes of *zero* dequeues is the point where "slow" and "stuck" stop
-  # being distinguishable from outside, and is worth an operator's attention
-  # either way: at that point it is either a wedge or a capacity shortfall.
-  #
-  # NOT designed out, and deliberately so: a circuit-breaker pause trips this
-  # too. A processor in the OPEN state pushes visibility out to
-  # CircuitBreakerRecoveryTimeoutSeconds WITHOUT deleting the message
-  # (queue_processor/index.py extend_visibility_for_outage), so age climbs and
-  # deletions stay at zero - both conditions hold. Suppressing that would mean
-  # muting the queue signal for the duration of a Bedrock outage, which is
-  # exactly when documents pile up; correlating with BedrockServiceOutageAlarm on
-  # the same topic is the cheaper answer, and only applies at all when the
-  # circuit breaker is enabled (it defaults to off).
-  #
-  # One more cause with the same signature, and the correlation above does NOT
-  # separate it: a sustained failure to READ the breaker's state also refuses
-  # admission without deleting messages (queue_processor/index.py
-  # check_circuit_breaker, ERROR_TRANSIENT), and it emits no Bedrock error
-  # metrics, so BedrockServiceOutageAlarm stays CLEAR and the runbook above reads
-  # it as a wedge. The CircuitBreakerCheckFailed metric is what distinguishes it,
-  # and the AlarmDescription names it.
-  #
-  # FILL(m2, 0) is load-bearing, not defensive. SQS publishes
-  # NumberOfMessagesDeleted only when deletions occur, so the totally stalled
-  # case - the one this alarm exists for - produces NO datapoint. Without FILL
-  # the expression would evaluate to missing exactly then, and
-  # TreatMissingData: notBreaching would read that silence as healthy: an alarm
-  # that is guaranteed to stay OK during the incident it was written for. See
-  # test_cloudwatch_alarms.py for the earlier, closely-related #746 bug.
+  # FILL(m2, 0) is required. SQS publishes NumberOfMessagesDeleted only when
+  # deletions occur, so a fully stalled queue has no datapoint. Without FILL the
+  # expression is missing exactly then, and TreatMissingData: notBreaching would
+  # keep the alarm OK. See test_cloudwatch_alarms.py for the related #746.
   DocumentQueueStalledAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -15827,89 +15763,41 @@ Resources:
           MEDIUM_COMPLEXITY_MULTIPLIER: "1.5"
           # Token calculation
           MIN_TOKENS_PER_REQUEST: "500"
-          # Bedrock model quota codes (TPM and RPM).
+          # Bedrock model quota codes (TPM and RPM), read by calculate_capacity.
           #
-          # Warning: A step model missing from BOTH maps is a hard failure, not a
-          # degraded estimate: calculate_capacity raises
-          # ValueError("TPM quota not available for model ...") for any configured
-          # model _lookup_quota misses, so Capacity Planning errors out rather than
-          # omitting a row. The maps are an incomplete subset of the picklists
-          # (Opus 5, Opus 5.5, Sonnet 4.6, Fable 5, Haiku 5.5, every openai.gpt-5.x
-          # id and every eu. id other than claude-sonnet-5-5 are absent), so that
-          # failure is reachable today
-          # for models other than the ones listed here - tracked separately rather
-          # than closed here.
+          # Warning: a step model missing from BOTH maps is an error, not a missing
+          # row: _lookup_quota misses and calculate_capacity raises
+          # ValueError("TPM quota not available for model ..."). The maps cover only
+          # part of the picklists, so this can happen today (Opus 5, Opus 5.5,
+          # Sonnet 4.6, Fable 5, Haiku 5.5, the openai.gpt-5.x ids, and the eu. ids
+          # other than claude-sonnet-5-5).
           #
-          # `eu.anthropic.claude-sonnet-5-5` IS present, and that is not a stand-in:
-          # Service Quotas codes are global identifiers whose VALUE is per-region, and
-          # L-94A31E46 "Cross-region model inference tokens per minute for Anthropic
-          # Claude Sonnet 5.5" is the same code in us-east-1, eu-west-1 and
-          # eu-central-1 (checked in all three on 2026-10-14), each returning that
-          # region's own limit. The name says "Cross-region" without naming a geo -
-          # the geo is whichever one the caller's region belongs to - and
-          # calculate_capacity builds its client as `boto3.client("service-quotas")`
-          # with no region override, so an EU stack's Lambda reads the EU value. This
-          # closes the eu. gap for THIS model only; the other absent ids above still
-          # need their own codes looked up. One consequence for a reader of the
-          # Capacity Planning tables: because the two keys carry the same code, the
-          # us. and eu. Sonnet 5.5 rows display the SAME number in any single-Region
-          # stack. That is the quota the Region actually has, not two measurements
-          # that happen to agree.
+          # Warning: the RPM builder (generate_rpm_quota_codes) matches by substring,
+          # and "us.anthropic.claude-sonnet-5" is a substring of both
+          # "us.anthropic.claude-sonnet-5-5" and "us.anthropic.claude-sonnet-5-6".
+          # Without their own entries those models silently get SONNET 5's code, so
+          # keep both in the RPM map.
           #
-          # Warning: Claude Sonnet 5.5 is in BOTH maps on purpose, and it is the one id
-          # where omitting it from the RPM map is WORSE than it looks. The RPM
-          # builder matches with `clean_mapping_key in clean_model_id`
-          # (generate_rpm_quota_codes), and "us.anthropic.claude-sonnet-5" is a
-          # substring of "us.anthropic.claude-sonnet-5-5" - so an absent Sonnet 5.5
-          # entry silently binds it to SONNET 5's quota code instead of raising, the
-          # way Haiku 5.5 (which has no substring parent) correctly does. An
-          # explicit entry is what stops a different model's number being used.
+          # Warning: a code must resolve in EVERY Region the stack is deployed to. One
+          # that does not drops that model's steps from the quota table with a "Quota
+          # not read" warning (#2024). A model AWS publishes no quota for maps to
+          # null, which reports the same warning without a lookup:
+          #   - Opus 4.1: no quota listed in us-west-2 or us-east-1 (2026-11-15).
+          #   - Sonnet 5.6 and Opus 5.6: none listed in us-east-1 or us-west-2 on
+          #     launch day (2026-12-21). Replace the nulls once codes exist.
           #
-          # Warning: A code added here must resolve in EVERY Region the stack is deployed
-          # to. get_simple_quotas reads only the models the selected profile's
-          # steps call, and a code Service Quotas will not return there drops that
-          # model's steps from the quota table with a "Quota not read" warning
-          # naming the model and code - so a dead code costs a profile using that
-          # model its quota analysis rather than failing every profile (#2024).
-          # A model AWS publishes no quota for maps to null, which reports the
-          # same warning without a lookup. Opus 4.1 is that case: neither of its
-          # former codes (L-BD85BFCD, L-7EC72A47) nor any Opus 4.1 quota is listed
-          # by list-service-quotas in us-west-2 or us-east-1 (2026-11-15). The
-          # two Sonnet 5.5 codes were therefore checked in more than the one Region
-          # they were read from - both resolve, at 6,000,000, in us-east-1,
-          # us-west-2, eu-west-1, eu-central-1, eu-west-2, ap-southeast-2 and
-          # ca-central-1 (2026-10-14). ca-west-1 is UNMEASURED: this account cannot
-          # reach it, and the same call fails identically there for the pre-existing
-          # Sonnet 5 code L-D4FBCF4E, so nothing about these rows is special to it.
-          # That gap sits inside one the repository already records rather than
-          # beside it: docs/canada-region-model-support.md states that ca-west-1 gets
-          # ca-central-1's handling and has not been validated, and lists four
-          # picklist ids that a live check on 2026-10-13 found uncallable there. A
-          # ca-west-1 deployment is the configuration to verify these codes from.
+          # Quota codes are global and their VALUE is per Region. The client has no
+          # Region override, so the us. and eu. Sonnet 5.5 ids share L-94A31E46 and
+          # show the same number, the quota of the stack's own Region.
           #
-          # TPM codes read live from Service Quotas in us-east-1 on 2026-10-14:
-          # L-94A31E46 "Cross-region model inference tokens per minute for Anthropic
-          # Claude Sonnet 5.5" and L-31AB82D0 for the global. profile, both
-          # defaulting to 6,000,000 - the same default as Sonnet 5's pair.
-          # AWS publishes NO requests-per-minute quota for Claude Sonnet 5.5, and
-          # none for Sonnet 5 either, which is why the Sonnet 5 row in the RPM map
-          # carries a tokens-per-minute code. Sonnet 5.5 follows that existing
-          # convention rather than inventing a second one; the value is as
-          # approximate as Sonnet 5's and is now at least attributed to the right
-          # model. Warning: So when reading Capacity Planning output: the RPM figure for
-          # EITHER Sonnet is derived from a tokens-per-minute quota and is
-          # approximate for both. The TPM figures are exact.
+          # Sonnet 5.5's codes (L-94A31E46, and L-31AB82D0 for global.) resolved, at
+          # 6,000,000, in us-east-1, us-west-2, eu-west-1, eu-central-1, eu-west-2,
+          # ap-southeast-2 and ca-central-1 (2026-10-14). ca-west-1 is unmeasured; see
+          # docs/canada-region-model-support.md.
           #
-          # Claude Sonnet 5.6 and Claude Opus 5.6 (us. and global.) map to null in
-          # BOTH maps. On their launch day (2026-12-21) list-service-quotas in
-          # us-east-1 and us-west-2 listed no quota naming either model, while it did
-          # list the GPT-5.6 and Sonnet 5.5 ones, so there is no code to read and a
-          # null reports the "Quota not read" warning without a lookup. The entries
-          # are needed rather than optional: "us.anthropic.claude-sonnet-5" is a
-          # substring of "us.anthropic.claude-sonnet-5-6", so without an exact entry
-          # the RPM builder would silently bind Sonnet 5.6 to SONNET 5's code, the
-          # trap described for Sonnet 5.5 above. Replace the nulls with real codes
-          # once Service Quotas publishes them.
+          # AWS publishes no requests-per-minute quota for Sonnet 5 or Sonnet 5.5, so
+          # their RPM entries carry the tokens-per-minute code: their RPM figures in
+          # Capacity Planning are approximate, and their TPM figures are exact.
           BEDROCK_MODEL_QUOTA_CODES: '{"us.anthropic.claude-sonnet-5":"L-D4FBCF4E","global.anthropic.claude-sonnet-5":"L-DD84E5CA","us.anthropic.claude-sonnet-5-5":"L-94A31E46","eu.anthropic.claude-sonnet-5-5":"L-94A31E46","global.anthropic.claude-sonnet-5-5":"L-31AB82D0","us.anthropic.claude-sonnet-5-6":null,"global.anthropic.claude-sonnet-5-6":null,"us.anthropic.claude-opus-5-6":null,"global.anthropic.claude-opus-5-6":null,"us.amazon.nova-lite-v1:0":"L-7C42E72A","us.amazon.nova-pro-v1:0":"L-C0326783","us.amazon.nova-2-lite-v1:0":"L-C6F5908D","global.amazon.nova-2-lite-v1:0":"L-C6F5908D","us.anthropic.claude-haiku-4-5-20251001-v1:0":"L-58BE175A","us.anthropic.claude-sonnet-4-5-20250929-v1:0":"L-F4DDD3EB","us.anthropic.claude-opus-4-1-20250805-v1:0":null,"us.anthropic.claude-opus-4-5-20251101-v1:0":"L-7007E9C9","global.anthropic.claude-haiku-4-5-20251001-v1:0":"L-58BE175A","global.anthropic.claude-sonnet-4-5-20250929-v1:0":"L-F4DDD3EB","global.anthropic.claude-opus-4-5-20251101-v1:0":"L-7007E9C9"}'
           BEDROCK_MODEL_RPM_QUOTA_CODES: '{"us.anthropic.claude-sonnet-5":"L-D4FBCF4E","global.anthropic.claude-sonnet-5":"L-DD84E5CA","us.anthropic.claude-sonnet-5-5":"L-94A31E46","eu.anthropic.claude-sonnet-5-5":"L-94A31E46","global.anthropic.claude-sonnet-5-5":"L-31AB82D0","us.anthropic.claude-sonnet-5-6":null,"global.anthropic.claude-sonnet-5-6":null,"us.anthropic.claude-opus-5-6":null,"global.anthropic.claude-opus-5-6":null,"us.amazon.nova-lite-v1:0":"L-89F8391A","us.amazon.nova-pro-v1:0":"L-ED46B8C5","us.amazon.nova-2-lite-v1:0":"L-F06F1187","global.amazon.nova-2-lite-v1:0":"L-F06F1187","us.anthropic.claude-haiku-4-5-20251001-v1:0":"L-CCA5DF70","us.anthropic.claude-sonnet-4-5-20250929-v1:0":"L-4A6BFAB1","us.anthropic.claude-opus-4-1-20250805-v1:0":null,"us.anthropic.claude-opus-4-5-20251101-v1:0":"L-27989F42","global.anthropic.claude-haiku-4-5-20251001-v1:0":"L-CCA5DF70","global.anthropic.claude-sonnet-4-5-20250929-v1:0":"L-4A6BFAB1","global.anthropic.claude-opus-4-5-20251101-v1:0":"L-27989F42"}'
       Policies:
@@ -17447,66 +17335,34 @@ Resources:
                   - lambda:InvokeFunction
                   - lambda:InvokeFunctionUrl
                 Resource: !GetAtt ChatStreamProcessorFunction.Arn
-        # Warning: **The browser gets no S3 grant, and that is the point.** There is
-        # deliberately no `S3` policy on this role. Do not add one back without
-        # reading the next four paragraphs; `scripts/tests/test_browser_s3_grants.py`
-        # fails if an S3 statement appears here under any policy name.
+        # Warning: the browser gets no S3 grant, on purpose. Do not add an `S3`
+        # policy to this role; `scripts/tests/test_browser_s3_grants.py` fails on an
+        # S3 statement here under any policy name.
         #
-        # Every authenticated user assumes this one role - `CognitoIdentityPoolSetRole`
-        # declares no `RoleMappings`, so Cognito group membership plays no part in
-        # which role is assumed. Anything this role could read would therefore be
-        # readable by every signed-in user irrespective of group, including one in no
-        # group at all, with no resolver in the path - so with no group check, no
-        # per-document check and no per-user scope check available to apply to it.
-        # That is why the policy, and not the API surface, was the boundary for
-        # everything it named.
+        # Each authenticated user assumes this one role: `CognitoIdentityPoolSetRole`
+        # declares no `RoleMappings`, so group membership plays no part. Anything it
+        # could read, any signed-in user could read, including one in no group, with
+        # no resolver in the path to check group, document or profile scope.
+        #   - The Input and Output buckets hold the source documents and their
+        #     extracted output, page images and OCR text (#1033). The UI asks
+        #     `getFileContents`, `getFilePresignedUrl` or `getFilePresignedUrls`
+        #     instead. Those apply the dispatcher's group floor, the resolver's
+        #     bucket allow-list, `key_scope` (the per-user check on the key) and
+        #     `document_scope` (the document's `ConfigVersion` against the caller's
+        #     `allowedConfigVersions`).
+        #   - The Configuration bucket holds each profile's revision history
+        #     (`config_revisions/<profile>/<nnnnnn>.json.gz`), prompts and few-shot
+        #     examples included. Which profiles a user may see is per user, which no
+        #     grant on a shared role can express. `getSampleDocumentUrl`,
+        #     `getConfigurationLibraryFile` and `getConfigVersion` serve its content
+        #     within the caller's scope.
         #
-        # It named the Input and Output buckets until the document read path moved
-        # behind a resolver
-        # ([#1033](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1033)).
-        # Those two buckets hold every uploaded source document and every document's
-        # extracted output, page images and OCR text, so `s3:GetObject` on them was
-        # "read any document's bytes by key, as any signed-in account" - measured end
-        # to end against a live stack, not inferred. The UI now asks
-        # `getFilePresignedUrl` and `getFilePresignedUrls` for its URLs instead, which
-        # puts three server-side controls in front of every document byte: the
-        # dispatcher's field-level group floor, the resolver's bucket allow-list, and
-        # `document_scope`, which matches the owning document's `ConfigVersion`
-        # against the caller's `allowedConfigVersions`. The batch field exists so that
-        # costs one resolver call per document view rather than one per page.
+        # It is the missing grant that protects these, not the missing call site: the
+        # bucket names are in the settings the UI reads from Parameter Store, and the
+        # user holds the credentials.
         #
-        # It does NOT name the Configuration bucket, and must not. That bucket holds
-        # `config_revisions/<profile>/<nnnnnn>.json.gz` - every configuration
-        # profile's full revision history, prompts and few-shot examples included -
-        # and which profiles a user may see is their `allowedConfigVersions`, a
-        # per-user boundary no IAM grant on this shared role can express. While it was
-        # named here the grant still carried `s3:ListBucket`, so the profile names did
-        # not have to be known in advance either.
-        #
-        # Warning: What keeps all of this closed is the absence of the grant, not the
-        # absence of a call site. The browser holds no S3 API client at all (its only
-        # S3 dependency is `@aws-sdk/s3-request-presigner`, which signs a GET), but the
-        # bucket names ARE available to it - they are keys of the settings blob the UI
-        # fetches from Parameter Store with these same credentials - and the signed-in
-        # user holds the credentials and can call whatever the role allows. A grant
-        # here is reachable whether or not anything in `src/ui` reaches for it.
-        #
-        # The Configuration-bucket content the UI displays - bundled samples under
-        # `samples/`, the config library, profile bodies - is served by
-        # `getSampleDocumentUrl`, `getConfigurationLibraryFile` and
-        # `getConfigVersion`, each of which applies the caller's scope. Everything
-        # else goes through `getFileContents` / `getFilePresignedUrl` /
-        # `getFilePresignedUrls`, where `key_scope` enforces the per-user axis on the
-        # key and `document_scope` the per-document one.
-        #
-        # The KMS statement went with the S3 one. It granted `kms:Decrypt` and four
-        # siblings on the stack's CMK, and its only purpose was to let a
-        # client-presigned GET decrypt an SSE-KMS object: the browser has no KMS
-        # client, no write path (this role was never granted `s3:PutObject`), and the
-        # one other thing it reads with these credentials - `SettingsParameter` - is a
-        # plain `AWS::SSM::Parameter` of `Type: String`, not a SecureString, so it
-        # needs no key. Presigned URLs minted by the resolver are decrypted under the
-        # RESOLVER's role, which holds its own grant on the same key.
+        # No KMS grant is needed either. `SettingsParameter` is a plain String
+        # parameter, and a presigned URL is decrypted under the resolver's role.
         - PolicyName: ParameterStore
           PolicyDocument:
             Version: 2012-10-17
@@ -18924,101 +18780,51 @@ Resources:
         SecurityHeadersConfig:
           ContentSecurityPolicy:
             Override: true
-            # Tightened CSP:
-            #   - object-src: was 'self' blob: data: https:; now 'none'
-            #     (we don't embed <object>/<embed>/<applet>; strips a class
-            #     of plugin-execution XSS).
-            #   - connect-src: was `https:` (any https origin). Tightened to
-            #     AWS service hostnames so exfiltration to an arbitrary
-            #     attacker-controlled https:// origin is blocked. Realtime
-            #     subscriptions (wss) and localhost:* (dev) retained. The
-            #     `amplify://` and `blob:` schemes are not used.
-            #   - script-src 'self' only. The Monaco editor that
-            #     `@monaco-editor/react` loads is served from this origin: the
-            #     UI build copies the installed monaco-editor package's min/vs
-            #     directory to monaco/<version>/vs/ beside index.html
-            #     (src/ui/scripts/vite-plugin-monaco-assets.mjs) and
-            #     src/ui/src/monaco-loader-config.ts points the loader there,
-            #     so no third-party script source is needed (and an `https:`
-            #     source, which would admit script from any origin, stays out).
-            #   - default-src 'self' covers every fetch directive not listed
-            #     here (manifest-src, child-src, prefetch).
-            #   - worker-src 'self' blob:: Monaco's AMD entry
-            #     (monaco/<version>/vs/editor/editor.main.js) sets
-            #     MonacoEnvironment.getWorker, which wraps each language worker's
-            #     URL in a `blob:` URL (URL.createObjectURL of a one-line
-            #     `importScripts(<url>)`) and starts the Worker from that. Without
-            #     worker-src the directive falls back to script-src, which has no
-            #     blob:, so the JSON/YAML views lost their workers and ran that
-            #     code on the main thread. A blob: worker inherits this policy,
-            #     so its importScripts is still held to script-src 'self'. 'self'
-            #     keeps the pdf.js worker, a bundled same-origin asset.
-            #   - style-src: 'self' (Monaco's stylesheet is served from
-            #     monaco/<version>/vs/ like the rest of the editor).
-            #   - font-src 'self' data:: Cloudscape's and Monaco's fonts are
-            #     data: URLs inside their CSS; nothing loads a font file from
-            #     another origin.
-            #   - media-src 'self': the UI has no <video>/<audio> element.
-            #   - frame-src 'self' data: https://*.amazonaws.com: the file viewer
-            #     frames presigned S3 URLs (PDFs and other binaries) and data:
-            #     URLs (sanitized HTML/text). Without it frame-src would fall
-            #     back to default-src 'self' and blank those viewers.
-            #   - script-src carries neither 'unsafe-inline' nor 'unsafe-eval'.
-            #     The built index.html has no inline script (Vite emits one
-            #     external module entry), and nothing the app runs needs string
-            #     evaluation: Monaco's loader and editor arrive as <script src>
-            #     from monaco/<version>/vs/ on this origin, and its worker loader probes for
-            #     eval and falls back to importScripts; pdf.js would fall back to
-            #     its interpreter too, and every getDocument call passes
-            #     isEvalSupported: false so it does not probe; the class schema
-            #     check in useSchemaValidation is plain code rather than an
-            #     Ajv-compiled validator, because Ajv compiles with new Function
-            #     (its test runs the hook with Function and eval refused).
-            #   - style-src keeps 'unsafe-inline': Monaco adds <style> elements
-            #     for its themes and decorations at runtime, and the markdown
-            #     print view writes an inline <style>; neither takes a nonce.
-            #   - KEEP IN SYNC with the APIGateway-hosting copy of this policy in
+            # The policy, directive by directive:
+            #   - default-src 'self' covers each fetch directive not listed here
+            #     (manifest-src, child-src, prefetch).
+            #   - object-src 'none': the UI embeds no <object>, <embed> or <applet>.
+            #   - connect-src names AWS hosts, not `https:`, so a page cannot send
+            #     data to an arbitrary origin. wss and localhost:* (development)
+            #     stay. https://*.on.aws is the chat streaming Lambda Function URL
+            #     (<id>.lambda-url.<region>.on.aws).
+            #   - A CSP wildcard is valid only as the LEFTMOST label, where it
+            #     matches any subdomain depth. The browser discards a source such
+            #     as *.lambda-url.*.on.aws or cognito-idp.*, so do not add one.
+            #     *.amazonaws.com covers the AWS service hosts.
+            #   - script-src 'self' only, with no 'unsafe-inline', 'unsafe-eval' or
+            #     third-party source. index.html has no inline script. Monaco is
+            #     served from monaco/<version>/vs/ on this origin
+            #     (src/ui/scripts/vite-plugin-monaco-assets.mjs,
+            #     src/ui/src/monaco-loader-config.ts) and falls back to
+            #     importScripts without eval. Each pdf.js getDocument call passes
+            #     isEvalSupported: false. useSchemaValidation is plain code because
+            #     Ajv compiles with new Function.
+            #   - worker-src 'self' blob:: Monaco starts its language workers from a
+            #     blob: URL. Without this the JSON/YAML views run that code on the
+            #     main thread. A blob: worker inherits this policy, so its
+            #     importScripts is still held to script-src. 'self' is for the
+            #     pdf.js worker.
+            #   - style-src keeps 'unsafe-inline': Monaco adds <style> elements at
+            #     runtime and the markdown print view writes one; neither takes a
+            #     nonce.
+            #   - font-src 'self' data:: the Cloudscape and Monaco fonts are data:
+            #     URLs inside their CSS.
+            #   - media-src 'self': the UI has no <video> or <audio> element.
+            #   - frame-src: the file viewer frames presigned S3 URLs and data: URLs.
+            #     Without it those viewers are blank.
+            #   - img-src: an <img> is a presigned S3 URL, a data: URL or a blob:
+            #     URL. The UI holds rendered markdown to this deployment's buckets
+            #     (src/ui/src/components/common/safe-markdown-policy.ts).
+            #   - amazonaws.com is a literal, not ${AWS::URLSuffix}, because the
+            #     APIGateway copy is a Mappings value, where no intrinsic works. It
+            #     is the endpoint suffix in the commercial and GovCloud partitions.
+            #   - KEEP IN SYNC with the APIGateway-hosting copy in
             #     nested/api-resolvers/template.yaml (Mappings -> WebUiSecurity ->
-            #     ContentSecurityPolicy), which serves the SPA when there is no
-            #     CloudFront distribution (GovCloud / private-network). The only
-            #     intended difference is `frame-ancestors`: 'self' here (matching
-            #     FrameOptions SAMEORIGIN below) vs 'none' there (matching that
-            #     mode's X-Frame-Options: DENY).
-            #     scripts/tests/test_csp_policies_in_sync.py enforces this - it
-            #     compares the two policies directive-by-directive, so editing
-            #     one alone fails the build instead of quietly leaving GovCloud
-            #     deployments a directive short.
-            #   - img-src 'self' data: blob: https://*.amazonaws.com: every <img>
-            #     the UI renders is a presigned S3 URL (page images, thumbnails,
-            #     test-set previews), a data: URL or a blob: URL. The display
-            #     presigner (get_file_contents_resolver) signs virtual-hosted
-            #     regional S3 hosts; the upload presigners use path style or the
-            #     S3 interface endpoint. All are under amazonaws.com, which is the
-            #     endpoint suffix in the commercial and GovCloud partitions alike.
-            #     The host is a literal rather than ${AWS::URLSuffix} because the
-            #     APIGateway copy of this policy is a Mappings value, where no
-            #     intrinsic can be used, and the two copies must stay identical.
-            #     Rendered markdown is held to this deployment's own buckets by
-            #     the UI itself (src/ui/src/components/common/safe-markdown-policy.ts).
-            #   - connect-src: includes https://*.on.aws for the chat streaming
-            #     Lambda Function URL (RESPONSE_STREAM), whose host is
-            #     <id>.lambda-url.<region>.on.aws. CSP host-source only permits a
-            #     wildcard as the LEFTMOST label (a middle wildcard like
-            #     *.lambda-url.*.on.aws is invalid and the whole source is
-            #     discarded), so we use the region-agnostic *.on.aws - the *.
-            #     prefix matches any subdomain depth. Without this the browser
-            #     blocks the streamed fetch ("Failed to fetch").
-            #   - The same leftmost-wildcard rule previously invalidated SEVEN
-            #     other sources in this very list - cognito-idp.*, cognito-
-            #     identity.*, *.appsync-api.*, *.execute-api.*, *.s3.*,
-            #     wss://*.appsync-realtime-api.*, wss://*.execute-api.* - each
-            #     silently discarded by the browser with "contains an invalid
-            #     source ... It will be ignored", 7 console errors on every page
-            #     load. They were also redundant: *.amazonaws.com and
-            #     wss://*.amazonaws.com already cover every one of those hosts at
-            #     any subdomain depth, which is why the app worked throughout.
-            #     Removed rather than corrected, so the policy says what it does.
-            #     Do not re-add a host with a wildcard anywhere but the front.
+            #     ContentSecurityPolicy). The only intended difference is
+            #     `frame-ancestors`: 'self' here (as FrameOptions SAMEORIGIN below),
+            #     'none' there (as its X-Frame-Options: DENY).
+            #     scripts/tests/test_csp_policies_in_sync.py compares the two.
             ContentSecurityPolicy: "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
 
           StrictTransportSecurity:
