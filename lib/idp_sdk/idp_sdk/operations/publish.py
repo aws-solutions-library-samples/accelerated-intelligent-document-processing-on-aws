@@ -974,6 +974,7 @@ class PublishOperation:
                     first_party_licence_file_declared,
                     images.checkout,
                 ),
+                first_party_licence_root=Path(project_dir) if project_dir else None,
             )
         except third_party.publishing.NoticeError as e:
             raise IDPValidationError(str(e)) from None
@@ -1033,8 +1034,11 @@ class PublishOperation:
         MIT-0), and ``first_party_address`` is where the extension is published (none
         by default). A licence file in the images byte-identical to
         ``first_party_licence_file`` (the extension's own ``LICENSE``) is first-party,
-        not a component; :meth:`add_extension_image_notices` takes the same argument. Every blocker is passed to ``log``; in strict mode one is
-        refused. Upload the result with :meth:`upload_third_party_notice`.
+        not a component; :meth:`add_extension_image_notices` takes the same argument.
+        ``first_party_licence_file_declared`` says whether ``feature.yaml`` names the
+        file (``licenseFile``); a default ``LICENSE`` with a standard licence text is
+        not used. Every blocker is passed to ``log``; in strict mode one is refused.
+        Upload the result with :meth:`upload_third_party_notice`.
 
         Raises:
             IDPValidationError: the notice has a blocker under strict mode, holds a
@@ -1056,6 +1060,7 @@ class PublishOperation:
                         first_party_licence_file_declared,
                         images.checkout,
                     ),
+                    first_party_licence_root=Path(project_dir) if project_dir else None,
                 )
                 if images is not None
                 else None

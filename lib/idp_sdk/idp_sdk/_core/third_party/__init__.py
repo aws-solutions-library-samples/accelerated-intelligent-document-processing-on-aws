@@ -256,8 +256,7 @@ def first_party_licence_sha256(path: Path, repo_root: Path) -> str:
             f"the declared first-party licence file {path} holds a standard licence text"
             + (f" ({named})" if named else "")
             + "; licenseFile is for the extension's own licence, which third-party "
-            "components do not carry. Remove licenseFile (or the default LICENSE) "
-            "from feature.yaml"
+            "components do not carry. Remove licenseFile from feature.yaml"
         )
     return hashlib.sha256(raw).hexdigest()
 
@@ -317,6 +316,7 @@ def scan_images(
     maven_repositories: Iterable[Path] = (),
     reference_archives: Iterable[Path] = (),
     first_party_licence_files: Iterable[Path] = (),
+    first_party_licence_root: Path | None = None,
     workers: int = 4,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImagesFound | None:
@@ -334,6 +334,13 @@ def scan_images(
     if not manifest.is_file():
         return None
     records = json.loads(manifest.read_text(encoding="utf-8")).get("images") or []
+    # {SHA-256: the declared file, relative to first_party_licence_root}
+    declared = {
+        first_party_licence_sha256(Path(path), Path(repo_root)): _relative(
+            Path(path), first_party_licence_root
+        )
+        for path in first_party_licence_files
+    }
     found = images.inventory(
         Path(layout_dir),
         first_party_python=first_party_names,
@@ -342,16 +349,26 @@ def scan_images(
         reference_archives=reference_archives,
         known_executables=known_executables(repo_root),
         first_party_maven_groups=first_party_maven_groups(repo_root, records),
-        first_party_licence_sha256=[
-            first_party_licence_sha256(Path(path), Path(repo_root))
-            for path in first_party_licence_files
-        ],
+        first_party_licence_sha256=list(declared),
         workers=workers,
         log=log,
     )
+    for claim in found.first_party_licence_claims:
+        claim["declaredFile"] = declared.get(claim["sha256"], "")
     return ImagesFound(
         found, hashlib.sha256(manifest.read_bytes()).hexdigest(), found.first_party
     )
+
+
+def _relative(path: Path, root: Path | None) -> str:
+    """``path`` relative to ``root`` when it is inside it, else its name: the
+    inventory never records a local absolute path."""
+    if root is not None:
+        try:
+            return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            pass
+    return Path(path).name
 
 
 def scan_built_images(
@@ -361,6 +378,7 @@ def scan_built_images(
     repo_root: Path,
     project_roots: Iterable[Path] = (),
     first_party_licence_files: Iterable[Path] = (),
+    first_party_licence_root: Path | None = None,
     workers: int | None = None,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImagesFound | None:
@@ -382,6 +400,7 @@ def scan_built_images(
         maven_repositories=[cache / "maven-repository"],
         reference_archives=sorted((cache / "terraform" / "archives").glob("*/*.zip")),
         first_party_licence_files=first_party_licence_files,
+        first_party_licence_root=first_party_licence_root,
         workers=workers or min(8, os.cpu_count() or 4),
         log=log,
     )
@@ -469,6 +488,7 @@ def release_notice(
             for paths in (found.first_party_licence_files.values() if found else [])
             for path in paths
         ],
+        first_party_licence_claims=found.first_party_licence_claims if found else [],
         product=product,
         first_party_licence=first_party_licence,
         first_party_address=first_party_address,

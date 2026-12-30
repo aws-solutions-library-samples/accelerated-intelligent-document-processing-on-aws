@@ -2516,6 +2516,15 @@ def test_a_licence_file_identical_to_the_declared_one_is_first_party(tmp_path):
     assert found.inventory.first_party_licence_files == {
         "optimizer": ["/app/skills/LICENSE"]
     }
+    # The machine-readable inventory records what was claimed, where, and why.
+    assert json.loads(built.json())["firstPartyLicenceFiles"] == [
+        {
+            "image": "optimizer",
+            "path": "/app/skills/LICENSE",
+            "sha256": hashlib.sha256(OWN_LICENCE).hexdigest(),
+            "declaredFile": "LICENSE",
+        }
+    ]
     first = built.text().split(f"\n\n{notice.SEPARATOR}\n\n")[0]
     assert "licensed under the AWS proprietary licence in the LICENSE file" in flat(
         first
@@ -2646,7 +2655,9 @@ def _rpm_owned_licence_layout(tmp_path, licence_bytes):
         [
             rpm_header(
                 "tool",
-                files=[("opt/tool/LICENSE", licence_bytes, rpmdb.FILE_LICENSE)],
+                # Not flagged as a licence file, so only the owned-path guard keeps
+                # it from being claimed.
+                files=[("opt/tool/LICENSE", licence_bytes, 0)],
             ),
             rpm_header(
                 "rpm",

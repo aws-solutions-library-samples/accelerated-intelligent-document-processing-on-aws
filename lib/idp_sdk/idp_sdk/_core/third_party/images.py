@@ -35,7 +35,7 @@ import tarfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import AbstractSet, Any, Callable, Iterable
 
 from . import java, layers, licences, rpmdb
 
@@ -133,6 +133,8 @@ class ImageInventory:
     #: ``{image: [path]}``: licence files byte-identical to the project's own
     #: declared licence file.
     first_party_licence_files: dict[str, list[str]] = field(default_factory=dict)
+    #: The same claims, each ``{"image", "path", "sha256"}``, for the inventory.
+    first_party_licence_claims: list[dict[str, str]] = field(default_factory=list)
     #: ``(image, what)`` for every JavaScript package manager an image holds.
     package_managers: list[tuple[str, str]] = field(default_factory=list)
     #: The text of each image's ``/usr/share/doc/idp/SOURCES.txt``, which the image
@@ -667,6 +669,7 @@ def inventory(
     first_party_found: set[str] = set()
     own_licences = set(first_party_licence_sha256)
     own_licence_files: dict[str, list[str]] = {}
+    own_licence_claims: list[dict[str, str]] = []
     package_managers: set[tuple[str, str]] = set()
     sources_lists: dict[str, str] = {}
     jar_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -940,6 +943,10 @@ def inventory(
         )
         if claimed:
             own_licence_files[image] = sorted(f"/{p}" for p in claimed)
+            own_licence_claims.extend(
+                {"image": image, "path": f"/{p}", "sha256": view.licence_sha256[p]}
+                for p in sorted(claimed)
+            )
 
     for digest, layer in sorted(scans.items()):
         if layer.get("unreadable"):
@@ -959,6 +966,7 @@ def inventory(
         unread=sorted(set(unread)),
         first_party=sorted(first_party_found),
         first_party_licence_files={k: sorted(v) for k, v in own_licence_files.items()},
+        first_party_licence_claims=own_licence_claims,
         package_managers=sorted(package_managers),
         sources_lists=sources_lists,
     )
@@ -1134,8 +1142,8 @@ def _add_loose_licence_files(
     image: str,
     view: ImageView,
     attached: set[str],
-    owned: set[str] = frozenset(),
-    own_licences: set[str] = frozenset(),
+    owned: AbstractSet[str] = frozenset(),
+    own_licences: AbstractSet[str] = frozenset(),
 ) -> set[str]:
     """Licence files no package accounts for, one component per directory.
 

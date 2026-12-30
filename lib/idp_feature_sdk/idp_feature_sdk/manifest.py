@@ -360,10 +360,6 @@ def _check_paths_exist(project: Path, manifest: FeatureManifest) -> None:
                 cwd = project / step.cwd
                 if not cwd.is_dir():
                     raise ManifestError(f"{label}[{i}].cwd directory not found: {cwd}")
-    # A declared config preset must exist on disk — the publisher uploads it
-    # verbatim, and the feature stack's ui-deployer downloads it at install
-    # to apply via applyFeatureConfigPreset. A missing file would only surface
-    # as a runtime NoSuchKey during install, so fail fast at publish time.
     # A declared licence file must exist: the publish compares licence files in the
     # images with its exact bytes.
     if manifest.licenseFile and not manifest.license:
@@ -376,6 +372,10 @@ def _check_paths_exist(project: Path, manifest: FeatureManifest) -> None:
             f"licence file not found at {project / manifest.licenseFile} "
             f"(from feature.yaml -> licenseFile)"
         )
+    # A declared config preset must exist on disk — the publisher uploads it
+    # verbatim, and the feature stack's ui-deployer downloads it at install
+    # to apply via applyFeatureConfigPreset. A missing file would only surface
+    # as a runtime NoSuchKey during install, so fail fast at publish time.
     if manifest.configPreset:
         preset = project / manifest.configPreset.path
         if not preset.is_file():

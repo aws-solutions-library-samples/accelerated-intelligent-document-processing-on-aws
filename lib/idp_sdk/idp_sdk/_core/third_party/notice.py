@@ -189,6 +189,8 @@ class Notice:
     first_party: list[str]
     #: Paths of licence files byte-identical to the project's declared licence file.
     first_party_licence_files: list[str] = field(default_factory=list)
+    #: Each claim: ``{"image", "path", "sha256", "declaredFile"}``.
+    first_party_licence_claims: list[dict[str, str]] = field(default_factory=list)
     referred: list[Component] = field(default_factory=list)
     all_images: list[str] = field(default_factory=list)
     product: str = PRODUCT
@@ -274,8 +276,13 @@ class Notice:
                 else ""
             )
             + (
-                " Its licence file, byte-identical to the one in its source "
-                "repository, is at "
+                (
+                    " Its licence file, byte-identical to the one in its source "
+                    "repository, is at "
+                    if len(self.first_party_licence_files) == 1
+                    else " Copies of its licence file, byte-identical to the one in its "
+                    "source repository, are at "
+                )
                 + ", ".join(self.first_party_licence_files)
                 + " in this file's artifacts."
                 if self.first_party_licence_files
@@ -385,6 +392,9 @@ class Notice:
                 "webUiBundle": self.web_ui_bundle,
             },
             "firstPartyPackages": self.first_party,
+            # Licence files claimed as the project's own: where each is, its
+            # SHA-256, and the declared file whose bytes it matches exactly.
+            "firstPartyLicenceFiles": self.first_party_licence_claims,
             "distributionChecks": [
                 {
                     "image": c.image,
@@ -557,6 +567,7 @@ def build(
     unread: Iterable[str] = (),
     first_party: Iterable[str] = (),
     first_party_licence_files: Iterable[str] = (),
+    first_party_licence_claims: Iterable[dict[str, str]] = (),
     product: str = PRODUCT,
     first_party_licence: str | None = None,
     first_party_address: str = "",
@@ -624,6 +635,10 @@ def build(
         unread=sorted(set(unread)),
         first_party=sorted(set(first_party)),
         first_party_licence_files=sorted(set(first_party_licence_files)),
+        first_party_licence_claims=sorted(
+            (dict(c) for c in first_party_licence_claims),
+            key=lambda c: (c.get("image", ""), c.get("path", "")),
+        ),
         referred=referred,
         all_images=all_images,
         product=product,

@@ -852,6 +852,14 @@ def test_an_extension_s_own_licence_file_in_its_image_is_first_party(
     inventory = json.loads(objects[f"{BASE}/{VERSION}/third-party-inventory.json"])
     assert not [c for c in inventory["components"] if "/var/task/skills" in c["name"]]
     assert not [b for b in inventory["blockers"] if "/var/task/skills" in b["name"]]
+    (claim,) = inventory["firstPartyLicenceFiles"]
+    assert claim["path"] == "/var/task/skills/LICENSE"
+    assert claim["image"] == "demo-feature/api"
+    assert claim["sha256"] == hashlib.sha256(OWN_LICENCE).hexdigest()
+    # Relative to the extension's directory: no local path is published.
+    assert claim["declaredFile"] == (
+        "legal/OWN-LICENSE" if declared == "licenseFile" else "LICENSE"
+    )
     text = " ".join(_image_notice(objects).split())
     assert (
         "licensed under the proprietary licence in this extension's LICENSE file"
