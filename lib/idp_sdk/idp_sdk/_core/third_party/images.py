@@ -795,10 +795,6 @@ def inventory(
             )
         _add_vendored_libraries(collector, image, vendored, wheel_texts)
         _add_runtimes(collector, image, view, attached)
-        for path, raw_sha256 in view.licence_sha256.items():
-            if raw_sha256 in own_licences and path in view.licence_files:
-                attached.add(path)
-                own_licence_files.setdefault(image, []).append(f"/{path}")
         _add_licence_directories(collector, image, view, attached)
 
         rpm_packages = [rpm_by_name[k] for k in sorted(rpm_by_name)]
@@ -939,7 +935,11 @@ def inventory(
             view,
             modifications(view, collector.texts),
         )
-        _add_loose_licence_files(collector, image, view, attached)
+        claimed = _add_loose_licence_files(
+            collector, image, view, attached, owned, own_licences
+        )
+        if claimed:
+            own_licence_files[image] = sorted(f"/{p}" for p in claimed)
 
     for digest, layer in sorted(scans.items()):
         if layer.get("unreadable"):
@@ -1110,8 +1110,6 @@ def _add_licence_directories(
     """Each ``/licenses/<name>/`` directory the image build adds is one component."""
     groups: dict[str, dict[str, str]] = {}
     for path, digest in view.licence_files.items():
-        if path in attached:
-            continue
         parts = path.split("/")
         if parts[0] == "licenses" and len(parts) >= 3:
             groups.setdefault(parts[1], {})[path] = digest
@@ -1132,10 +1130,24 @@ def _add_licence_directories(
 
 
 def _add_loose_licence_files(
-    collector: _Collector, image: str, view: ImageView, attached: set[str]
-) -> None:
-    """Licence files no package accounts for, one component per directory."""
+    collector: _Collector,
+    image: str,
+    view: ImageView,
+    attached: set[str],
+    owned: set[str] = frozenset(),
+    own_licences: set[str] = frozenset(),
+) -> set[str]:
+    """Licence files no package accounts for, one component per directory.
+
+    Only here can a file be claimed as the project's own (``own_licences``, the
+    SHA-256 of a declared first-party licence file's bytes): a file that belongs to
+    a package, a wheel, an npm package, a jar, an rpm or dpkg package, a vendored
+    library or a ``/licenses/`` directory never reaches this point, so a component
+    the inventory identified is never removed or re-attributed. Returns the paths
+    claimed.
+    """
     groups: dict[str, dict[str, str]] = {}
+    claimed: set[str] = set()
     for path, digest in view.licence_files.items():
         if path in attached or path.startswith(_OWNED_LICENCE_ROOTS):
             continue
@@ -1143,7 +1155,11 @@ def _add_loose_licence_files(
             _SITE_PACKAGES.search(path)
             or "/node_modules/" in f"/{path}"
             or ".dist-info/" in path
+            or merged_usr(path) in owned
         ):
+            continue
+        if view.licence_sha256.get(path) in own_licences:
+            claimed.add(path)
             continue
         groups.setdefault(path.rsplit("/", 1)[0] if "/" in path else "", {})[path] = (
             digest
@@ -1162,6 +1178,7 @@ def _add_loose_licence_files(
             ),
             set(files.values()),
         )
+    return claimed
 
 
 def finalise_declared(inventory_: ImageInventory) -> None:

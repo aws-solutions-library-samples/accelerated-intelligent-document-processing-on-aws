@@ -5,6 +5,9 @@
   "description": "feature.yaml — the declaration every installable IDP feature ships with.",
   "type": "object",
   "required": ["featureId", "displayName", "version", "template", "ui"],
+  "dependentRequired": {
+    "licenseFile": ["license"]
+  },
   "additionalProperties": false,
   "properties": {
     "featureId": {

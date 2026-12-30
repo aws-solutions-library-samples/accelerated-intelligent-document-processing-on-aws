@@ -366,6 +366,11 @@ def _check_paths_exist(project: Path, manifest: FeatureManifest) -> None:
     # as a runtime NoSuchKey during install, so fail fast at publish time.
     # A declared licence file must exist: the publish compares licence files in the
     # images with its exact bytes.
+    if manifest.licenseFile and not manifest.license:
+        raise ManifestError(
+            "feature.yaml sets licenseFile without license: the licence file is "
+            "attributed under the licence that license states, so set both"
+        )
     if manifest.licenseFile and not (project / manifest.licenseFile).is_file():
         raise ManifestError(
             f"licence file not found at {project / manifest.licenseFile} "

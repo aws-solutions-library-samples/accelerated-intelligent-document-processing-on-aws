@@ -864,7 +864,10 @@ def test_a_declared_licence_file_that_does_not_exist_is_refused(demo_feature_pro
     from idp_feature_sdk.manifest import ManifestError, load_manifest
 
     manifest = demo_feature_project / "feature.yaml"
-    manifest.write_text(manifest.read_text() + "\nlicenseFile: MISSING-LICENSE\n")
+    manifest.write_text(
+        manifest.read_text()
+        + "\nlicense: the proprietary licence\nlicenseFile: MISSING-LICENSE\n"
+    )
     with pytest.raises(ManifestError, match="licence file not found"):
         load_manifest(demo_feature_project)
     manifest.write_text(
@@ -873,4 +876,14 @@ def test_a_declared_licence_file_that_does_not_exist_is_refused(demo_feature_pro
         )
     )
     with pytest.raises(ManifestError):
+        load_manifest(demo_feature_project)
+
+
+def test_a_licence_file_without_a_licence_is_refused(demo_feature_project):
+    from idp_feature_sdk.manifest import ManifestError, load_manifest
+
+    (demo_feature_project / "LICENSE").write_bytes(OWN_LICENCE)
+    manifest = demo_feature_project / "feature.yaml"
+    manifest.write_text(manifest.read_text() + "\nlicenseFile: LICENSE\n")
+    with pytest.raises(ManifestError, match="license"):
         load_manifest(demo_feature_project)

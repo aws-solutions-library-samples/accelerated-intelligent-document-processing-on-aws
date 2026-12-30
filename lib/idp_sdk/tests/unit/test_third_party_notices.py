@@ -2550,3 +2550,91 @@ def test_with_no_declared_licence_file_nothing_changes(tmp_path):
         e for e in built.blockers if e.component.name == "licence files in /app/skills"
     ]
     assert "Its licence file" not in built.text()
+
+
+def test_a_stock_text_shared_with_a_dependency_keeps_the_dependency_attributed(
+    tmp_path,
+):
+    site = "var/task"
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "ext",
+        out.blob(
+            _tar_layer(
+                {
+                    f"{site}/dep-1.0.dist-info/METADATA": metadata(
+                        "dep", "1.0", "License-Expression: MIT"
+                    ),
+                    f"{site}/dep-1.0.dist-info/licenses/LICENSE": MIT_TEXT.encode(),
+                    "licenses/tool/LICENSE": MIT_TEXT.encode(),
+                    "app/LICENSE": MIT_TEXT.encode(),
+                }
+            )
+        ),
+    )
+    found = images.inventory(
+        out.write(),
+        cache_dir=tmp_path / "cache",
+        first_party_licence_sha256=[hashlib.sha256(MIT_TEXT.encode()).hexdigest()],
+        workers=1,
+    )
+    dep = _by_name(found, "dep")
+    assert {found.texts[d] for d in dep.texts} == {MIT_TEXT}  # still its own text
+    assert _by_name(found, "tool").texts  # a /licenses/ directory is not claimed
+    # Only the loose file no package owns can match.
+    assert found.first_party_licence_files == {"ext": ["/app/LICENSE"]}
+
+
+def test_declaring_a_stock_licence_text_as_first_party_is_refused(tmp_path):
+    for name, text in (("MIT", MIT_TEXT), ("Apache-2.0", APACHE_TEXT)):
+        declared = tmp_path / f"{name}-LICENSE"
+        declared.write_text(text)
+        with pytest.raises(
+            publishing.NoticeError, match=rf"holds a standard licence text \({name}\)"
+        ):
+            third_party.scan_images(
+                _skills_layout(tmp_path / name, text.encode()),
+                cache_dir=tmp_path / "cache",
+                first_party_licence_files=[declared],
+                workers=1,
+            )
+    # A text the registries hold is refused even when no rule names it.
+    repo = Path(__file__).resolve().parents[4]
+    spdx = repo / "src" / "ui" / "notices" / "spdx" / "ISC.txt"
+    with pytest.raises(publishing.NoticeError, match="holds a standard licence text"):
+        third_party.first_party_licence_sha256(spdx, repo)
+
+
+def test_the_extension_operations_refuse_a_stock_first_party_licence(tmp_path):
+    from types import SimpleNamespace
+
+    from idp_sdk import IDPClient
+    from idp_sdk.exceptions import IDPValidationError
+
+    layout = _manifest_layout(tmp_path)
+    declared = tmp_path / "LICENSE"
+    declared.write_text(MIT_TEXT)
+    images_ = SimpleNamespace(
+        layout_dir=str(layout),
+        work_dir=str(tmp_path / "work"),
+        checkout=str(Path(__file__).resolve().parents[4]),
+        digests={},
+    )
+    operations = IDPClient(region="us-east-1").publish
+    with pytest.raises(IDPValidationError, match="holds a standard licence text"):
+        operations.add_extension_image_notices(
+            images_,
+            version="1.0.0",
+            product="Demo extension",
+            first_party_licence_file=str(declared),
+        )
+    with pytest.raises(IDPValidationError, match="holds a standard licence text"):
+        operations.extension_third_party_notice(
+            images=images_,
+            ui_project=str(tmp_path),
+            ui_bundle="demo ui-bundle.js",
+            version="1.0.0",
+            product="Demo extension",
+            log=lambda _l: None,
+            first_party_licence_file=str(declared),
+        )

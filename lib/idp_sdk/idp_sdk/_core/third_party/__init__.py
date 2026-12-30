@@ -233,6 +233,56 @@ def project_package_names(*roots: Path) -> list[str]:
     return sorted(names)
 
 
+def first_party_licence_sha256(path: Path, repo_root: Path) -> str:
+    """The SHA-256 of a declared first-party licence file, after refusing a stock text.
+
+    The rule is for a project's own (proprietary) licence text. A standard licence
+    (MIT, Apache-2.0, BSD and the rest, by its title or wording, or any text the
+    licence registries hold) is what third-party components carry too, so it is
+    refused rather than allowed to claim their files.
+
+    Raises:
+        publishing.NoticeError: the file is missing or holds a standard licence.
+    """
+    try:
+        raw = Path(path).read_bytes()
+    except OSError as error:
+        raise publishing.NoticeError(
+            f"the declared first-party licence file {path} cannot be read: {error}"
+        ) from None
+    text = raw.decode("utf-8", "replace")
+    named = licences.identify_text(text)
+    flat = " ".join(text.split())
+    standard = {" ".join(t.split()) for t in _standard_licence_texts(Path(repo_root))}
+    if named or flat in standard:
+        raise publishing.NoticeError(
+            f"the declared first-party licence file {path} holds a standard licence text"
+            + (f" ({named})" if named else "")
+            + "; licenseFile is for the extension's own licence, which third-party "
+            "components do not carry. Remove licenseFile (or the default LICENSE) "
+            "from feature.yaml"
+        )
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _standard_licence_texts(repo_root: Path) -> list[str]:
+    """The licence texts the registries hold: the SPDX texts the web UI build uses
+    and every file of both upstream licence registries."""
+    from . import upstream_licences
+
+    texts = [
+        p.read_text(encoding="utf-8", errors="replace")
+        for p in sorted((repo_root / "src" / "ui" / "notices" / "spdx").glob("*.txt"))
+    ]
+    for directory in (
+        upstream_licences.IMAGES_REGISTRY,
+        repo_root / "src" / "ui" / "notices" / "upstream",
+    ):
+        for entry in upstream_licences.load(directory).values():
+            texts.extend(text for _source, text in entry.files)
+    return texts
+
+
 def scan_images(
     layout_dir: Path,
     *,
@@ -268,7 +318,7 @@ def scan_images(
         known_executables=known_executables(repo_root),
         first_party_maven_groups=first_party_maven_groups(repo_root, records),
         first_party_licence_sha256=[
-            hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            first_party_licence_sha256(Path(path), Path(repo_root))
             for path in first_party_licence_files
         ],
         workers=workers,

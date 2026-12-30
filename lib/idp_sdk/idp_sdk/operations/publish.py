@@ -945,15 +945,18 @@ class PublishOperation:
         """
         from idp_sdk._core import image_publish, third_party
 
-        found = third_party.scan_built_images(
-            images.layout_dir,
-            images.work_dir,
-            repo_root=images.checkout,
-            project_roots=[Path(project_dir)] if project_dir else [],
-            first_party_licence_files=(
-                [Path(first_party_licence_file)] if first_party_licence_file else []
-            ),
-        )
+        try:
+            found = third_party.scan_built_images(
+                images.layout_dir,
+                images.work_dir,
+                repo_root=images.checkout,
+                project_roots=[Path(project_dir)] if project_dir else [],
+                first_party_licence_files=(
+                    [Path(first_party_licence_file)] if first_party_licence_file else []
+                ),
+            )
+        except third_party.publishing.NoticeError as e:
+            raise IDPValidationError(str(e)) from None
         if found is None:
             return {}
         try:
