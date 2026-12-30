@@ -25,6 +25,8 @@ import pytest
 pytestmark = pytest.mark.unit
 
 DISCOVERY_BUCKET = "discovery-bucket"
+OWNER_SUB = "11111111-2222-3333-4444-555555555555"
+OWN_ROOT = f"discovery-uploads/{OWNER_SUB}/"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -43,40 +45,82 @@ def index(monkeypatch):
 class TestTheUploadTargetIsConstrained:
     def test_a_legitimate_upload_still_succeeds(self, index):
         key, presigned = index.create_s3_signed_post_url(
-            DISCOVERY_BUCKET, "application/pdf", "scan.pdf", "document", ""
+            DISCOVERY_BUCKET,
+            "application/pdf",
+            "scan.pdf",
+            "document",
+            "",
+            owner_sub=OWNER_SUB,
         )
 
-        assert key.startswith("document/")
+        assert key.startswith(OWN_ROOT + "document/")
         assert key.endswith("_scan.pdf")
         assert presigned
 
     def test_an_upload_under_a_caller_prefix_still_succeeds(self, index):
         key, _ = index.create_s3_signed_post_url(
-            DISCOVERY_BUCKET, "application/pdf", "scan.pdf", "document", "batch-1"
+            DISCOVERY_BUCKET,
+            "application/pdf",
+            "scan.pdf",
+            "document",
+            "batch-1",
+            owner_sub=OWNER_SUB,
         )
 
-        assert key.startswith("batch-1/document/")
+        assert key.startswith(OWN_ROOT + "batch-1/document/")
 
     def test_a_bucket_outside_the_deployment_is_refused(self, index):
         with pytest.raises(PermissionError) as excinfo:
             index.create_s3_signed_post_url(
-                "someone-elses-bucket", "application/pdf", "x.pdf", "document", ""
+                "someone-elses-bucket",
+                "application/pdf",
+                "x.pdf",
+                "document",
+                "",
+                owner_sub=OWNER_SUB,
             )
 
         assert str(excinfo.value).startswith("Unauthorized")
         assert "someone-elses-bucket" not in str(excinfo.value)
 
-    def test_a_write_once_prefix_is_refused(self, index):
-        with pytest.raises(PermissionError) as excinfo:
+    def test_a_write_once_prefix_names_only_a_folder_in_the_callers_area(self, index):
+        """The caller's prefix is a folder under the uploader's own area, so it can
+        no longer spell a write-once store's key; the write-once rule still runs on
+        the key that is built."""
+        key, _ = index.create_s3_signed_post_url(
+            DISCOVERY_BUCKET,
+            "application/gzip",
+            "000001.json.gz",
+            "x",
+            "config_revisions/default",
+            owner_sub=OWNER_SUB,
+        )
+
+        assert key.startswith(OWN_ROOT + "config_revisions/default/x/")
+        assert index.s3_targets.write_once_reason(key) is None
+
+    @pytest.mark.parametrize("owner_sub", ["", None, "a/b", "../x", "x" * 129])
+    def test_a_key_is_never_built_without_a_usable_owner(
+        self, index, monkeypatch, owner_sub
+    ):
+        minted = []
+        monkeypatch.setattr(
+            index.s3_client,
+            "generate_presigned_post",
+            lambda **kw: minted.append(kw) or {},
+        )
+
+        with pytest.raises(PermissionError):
             index.create_s3_signed_post_url(
                 DISCOVERY_BUCKET,
-                "application/gzip",
-                "000001.json.gz",
-                "x",
-                "config_revisions/default",
+                "application/pdf",
+                "x.pdf",
+                "document",
+                "",
+                owner_sub=owner_sub,
             )
 
-        assert str(excinfo.value).startswith("Unauthorized")
+        assert minted == []
 
     def test_no_presigned_url_is_minted_for_a_refused_target(self, index, monkeypatch):
         """The refusal must precede the mint, or the capability already exists."""
@@ -89,7 +133,12 @@ class TestTheUploadTargetIsConstrained:
 
         with pytest.raises(PermissionError):
             index.create_s3_signed_post_url(
-                "someone-elses-bucket", "application/pdf", "x.pdf", "document", ""
+                "someone-elses-bucket",
+                "application/pdf",
+                "x.pdf",
+                "document",
+                "",
+                owner_sub=OWNER_SUB,
             )
 
         assert minted == []
@@ -109,7 +158,12 @@ class TestTheUploadTargetIsConstrained:
 
         with pytest.raises(PermissionError) as excinfo:
             index.create_s3_signed_post_url(
-                "config-bucket", "application/pdf", "x.pdf", "document", prefix
+                "config-bucket",
+                "application/pdf",
+                "x.pdf",
+                "document",
+                prefix,
+                owner_sub=OWNER_SUB,
             )
 
         assert str(excinfo.value).startswith("Unauthorized")
@@ -118,19 +172,34 @@ class TestTheUploadTargetIsConstrained:
     def test_a_file_name_that_is_a_path_is_refused(self, index, file_name):
         with pytest.raises(ValueError):
             index.create_s3_signed_post_url(
-                DISCOVERY_BUCKET, "application/pdf", file_name, "document", ""
+                DISCOVERY_BUCKET,
+                "application/pdf",
+                file_name,
+                "document",
+                "",
+                owner_sub=OWNER_SUB,
             )
 
     def test_a_parent_segment_in_the_prefix_is_refused(self, index):
         with pytest.raises(ValueError):
             index.create_s3_signed_post_url(
-                DISCOVERY_BUCKET, "application/pdf", "x.pdf", "document", "a/../b"
+                DISCOVERY_BUCKET,
+                "application/pdf",
+                "x.pdf",
+                "document",
+                "a/../b",
+                owner_sub=OWNER_SUB,
             )
 
     def test_a_content_type_that_is_not_one_media_type_is_refused(self, index):
         with pytest.raises(ValueError):
             index.create_s3_signed_post_url(
-                DISCOVERY_BUCKET, "text/html,", "x.pdf", "document", ""
+                DISCOVERY_BUCKET,
+                "text/html,",
+                "x.pdf",
+                "document",
+                "",
+                owner_sub=OWNER_SUB,
             )
 
     @pytest.mark.parametrize(
@@ -140,7 +209,12 @@ class TestTheUploadTargetIsConstrained:
         self, index, content_type
     ):
         _key, post = index.create_s3_signed_post_url(
-            DISCOVERY_BUCKET, content_type, "x.pdf", "document", ""
+            DISCOVERY_BUCKET,
+            content_type,
+            "x.pdf",
+            "document",
+            "",
+            owner_sub=OWNER_SUB,
         )
 
         assert post["fields"]["Content-Type"] == "application/octet-stream"
@@ -241,5 +315,10 @@ class TestTheAllowListFailsClosed:
 
         with pytest.raises(PermissionError, match="not configured"):
             module.create_s3_signed_post_url(
-                "any-bucket", "application/pdf", "x.pdf", "document", ""
+                "any-bucket",
+                "application/pdf",
+                "x.pdf",
+                "document",
+                "",
+                owner_sub=OWNER_SUB,
             )

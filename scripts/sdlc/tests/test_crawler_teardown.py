@@ -38,6 +38,10 @@ from botocore.stub import Stubber
 from test_iam_trust_policy_partitions import load_template
 from test_stale_bucket_reaper import _as_list, _runs_as_role, _statements_for_role
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
@@ -479,7 +483,7 @@ def test_the_only_product_crawler_is_the_idp_stacks_own():
     extension, say) is not, unless the path that deletes that stack stops its
     crawlers: this fails so that the author decides."""
 
-    class Loader(yaml.SafeLoader):
+    class Loader(_YamlLoaderBase):
         pass
 
     Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
@@ -534,6 +538,62 @@ def test_each_teardown_role_may_read_and_stop_its_crawlers(
     assert granted, f"{role} does not grant {action}"
     assert all(r.endswith(scope) for s in granted for r in _resources(s)), (
         f"{action} is granted beyond {scope}"
+    )
+
+
+#: Each teardown role, and the schedule scope it gets for the knowledge base
+#: quiesce `idp-cli delete` runs before the delete (idp_sdk._core.kb_ingestion).
+QUIESCE_ROLES = [
+    ("codepipeline-s3.yml", "CodeBuildRole", ":schedule/default/idp-*"),
+    (
+        "govcloud-runner.yml",
+        "RunnerRole",
+        ":schedule/default/idp-????-??????-govcloud*",
+    ),
+]
+
+
+@pytest.mark.parametrize(("template_name", "role", "scope"), QUIESCE_ROLES)
+def test_each_teardown_role_may_quiesce_knowledge_base_ingestion(
+    template_name, role, scope
+):
+    """The delete disables the ingestion schedules (GetSchedule, UpdateSchedule,
+    which passes the schedule's role again) and stops the running jobs; without the
+    grants each step is refused, logged, and the delete races the schedule again."""
+    statements = [
+        s
+        for s in _statements_for_role(load_template(CFN_DIR / template_name), role)
+        if s.get("Effect") == "Allow"
+    ]
+
+    def _resources(statement):
+        return [
+            r if isinstance(r, str) else str(r.get("Fn::Sub"))
+            for r in _as_list(statement.get("Resource"))
+        ]
+
+    def _granting(action):
+        return [
+            s
+            for s in statements
+            if action.lower() in {a.lower() for a in _as_list(s.get("Action"))}
+        ]
+
+    for action in ("scheduler:GetSchedule", "scheduler:UpdateSchedule"):
+        granted = _granting(action)
+        assert granted, f"{role} does not grant {action}"
+        assert all(r.endswith(scope) for s in granted for r in _resources(s)), (
+            f"{action} is granted beyond {scope}"
+        )
+    for action in ("bedrock:ListIngestionJobs", "bedrock:StopIngestionJob"):
+        assert _granting(action), f"{role} does not grant {action}"
+    passed_to = set()
+    for s in _granting("iam:PassRole"):
+        cond = (s.get("Condition") or {}).get("StringEquals") or {}
+        for v in _as_list(cond.get("iam:PassedToService")):
+            passed_to.add(v if isinstance(v, str) else str(v.get("Fn::Sub")))
+    assert "scheduler.${AWS::URLSuffix}" in passed_to, (
+        f"{role} cannot pass a role to EventBridge Scheduler"
     )
 
 
@@ -774,3 +834,52 @@ def test_the_upgrade_drivers_destroy_stops_crawlers_first(tmp_path, monkeypatch)
     monkeypatch.setattr(run, "idp_cli", lambda *a, **k: order.append("delete"))
     run.phase_destroy()
     assert order == [("stop", "tfup1", state), "delete"]
+
+
+#: The teardown role whose ec2:DeleteNetworkInterface is held to network
+#: interface ARNs. The commercial CodeBuild role's grant is on '*' with its own
+#: reason in codepipeline-s3.yml (its test VPC is a throwaway stack), so it is
+#: not listed here.
+ENI_SWEEP_ROLES = [
+    ("govcloud-runner.yml", "RunnerRole"),
+]
+
+
+@pytest.mark.parametrize(("template_name", "role"), ENI_SWEEP_ROLES)
+def test_the_govcloud_teardown_role_may_sweep_lambda_interfaces(template_name, role):
+    """The teardown's Lambda network interface sweep lists the interfaces named for
+    the stack's functions and deletes the detached ones. Without both grants it
+    only warned in GovCloud. The delete is bounded to network interfaces of this
+    account and Region, with partition-safe ARNs."""
+    statements = [
+        s
+        for s in _statements_for_role(load_template(CFN_DIR / template_name), role)
+        if s.get("Effect") == "Allow"
+    ]
+
+    def _granting(action):
+        return [
+            s
+            for s in statements
+            if action.lower() in {a.lower() for a in _as_list(s.get("Action"))}
+        ]
+
+    describe = _granting("ec2:DescribeNetworkInterfaces")
+    assert describe, f"{role} does not grant ec2:DescribeNetworkInterfaces"
+    assert all(
+        (s.get("Condition") or {}).get("StringEquals", {}).get("aws:RequestedRegion")
+        for s in describe
+    ), "ec2:DescribeNetworkInterfaces is not bounded to the Region"
+
+    delete = _granting("ec2:DeleteNetworkInterface")
+    assert delete, f"{role} does not grant ec2:DeleteNetworkInterface"
+    for s in delete:
+        resources = [
+            r if isinstance(r, str) else str(r.get("Fn::Sub"))
+            for r in _as_list(s.get("Resource"))
+        ]
+        assert resources == [
+            "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}"
+            ":network-interface/*"
+        ], resources
+        assert len(_as_list(s.get("Action"))) == 1, "keep the delete on its own"

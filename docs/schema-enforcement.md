@@ -1,5 +1,6 @@
 ---
 title: "Schema Enforcement"
+description: "Make the extraction reply match the document schema: Bedrock structured outputs or a forced tool call"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -19,6 +20,10 @@ make the reply itself match the schema:
 Both are under **Configuration → Extraction**, shown when Extraction mode is Simple. Where structured outputs applies, it
 replaces the forced tool for that request. Where it can't apply, the section runs
 exactly as it would with structured outputs off.
+
+Classification's packet calls have their own setting for the same two
+mechanisms, `packet.schema_enforcement`, described in
+[Schema enforcement for packet calls](classification.md#schema-enforcement-for-packet-calls).
 
 ## Should I turn it on?
 

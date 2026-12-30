@@ -1,5 +1,6 @@
 ---
 title: "Feature Platform — Developer Guide"
+description: "How to build an extension and add it to the catalog"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -31,14 +32,17 @@ Authoring the *feature itself* (manifest + UI bundle + CFN template) is
 differs. Build and test as an OSS extension first; the Marketplace path layers
 on entitlement + a per-Region seller bucket later.
 
-### Marketplace catalog schema (1.1)
+### Marketplace catalog schema (1.2)
 
 ```yaml
-schemaVersion: "1.1"
+schemaVersion: "1.2"
 features:
   - featureId: idp-auto-optimizer
     displayName: "Auto Optimizer"
     description: "…"
+    translations:                             # schema 1.2, optional
+      fr-CA:
+        description: "…"
     productCode: "q0k0s3zuuga46hle6fecx547"   # seller-side GetEntitlements
     productId: "prod-a5ee62vs2xa72"           # buyer-side Agreement API
     marketplaceListingUrl: "https://aws.amazon.com/marketplace/pp/prodview-…"
@@ -81,6 +85,11 @@ Legacy schema 1.0 (flat `sellerBucket` + `sellerBucketRegion` + `templateKey`) i
 still accepted as a deprecated single-Region fallback, and is honored **only for
 its own declared Region**. Prefer `regions`.
 
+Schema 1.2 adds the optional `translations` map to every catalog entry, open-source
+and Marketplace alike; see
+[Translating the catalog name and description](#translating-the-catalog-name-and-description).
+It is additive, like 1.1: a host older than 1.2 ignores the map and shows the English.
+
 ## 1. Scaffold
 
 ```bash
@@ -101,7 +110,7 @@ my-feature/
 ├── feature-ui/          # React UMD bundle rendered inside the host UI
 │   └── src/{entry.tsx, App.tsx}
 └── ui-deployer/         # custom resource: copies the UI bundle into the host
-                         # WebUIBucket and registers the feature on Create/Delete
+                         # WebUIBucket and registers the feature on Create/Update
 ```
 
 ## 2. Implement the host contract
@@ -115,10 +124,12 @@ Cloudscape, aws-amplify, react-router-dom) so the bundle shares the host's React
 instance:
 
 ```ts
-window.IdpFeatures.register('my-feature', {
+// __FEATURE_ID__, __FEATURE_VERSION__ and __FEATURE_DISPLAY_NAME__ are injected by
+// vite.config.ts from feature.yaml at build time; do not hand-edit them.
+window.IdpFeatures.register(__FEATURE_ID__, {
   Component: App,        // receives FeatureContext as props
-  version: '0.1.0',      // must match feature.yaml -> version
-  displayName: 'My Feature',
+  version: __FEATURE_VERSION__,
+  displayName: __FEATURE_DISPLAY_NAME__,
 });
 ```
 
@@ -155,7 +166,16 @@ creates an HTTP API + Lambda and outputs the endpoint. The ui-deployer writes it
 to `InstalledFeatures.featureApiEndpoint`, and the host passes it to your UI as
 `FeatureContext.featureApiEndpoint`. Authorize the API against the main stack's
 Cognito User Pool (the host value `UserPoolId`, below); the UI gets a fresh token
-via `context.getAuthToken()`.
+via `context.getAuthToken()`. Give the API's stage an access log: every extension with a backend API
+in this repository sets `AccessLogSettings` on its `AWS::Serverless::HttpApi`, sending
+one line per request (never a body) to a log group of its own,
+`/<stack name>/apigateway/FeatureApi`, encrypted with the host value
+`CustomerManagedEncryptionKeyArn` and kept as long as the template's other log
+groups. The Terraform module translated from the template carries the same setting.
+Turning on an HTTP API stage's access log needs the CloudWatch Logs delivery
+permissions API Gateway documents (`logs:CreateLogDelivery`,
+`logs:PutResourcePolicy`, `logs:DescribeResourcePolicies` and the other delivery
+actions) for whoever installs the extension.
 
 **Host values** — the host publishes the values an extension needs, such as its
 User Pool, its bucket names and its encryption key, as String parameters in AWS
@@ -175,7 +195,11 @@ names, which form version 1 of the contract, are `HOST_VALUE_NAMES` in
 | Names | Present |
 | --- | --- |
 | `UserPoolId`, `UserPoolClientId`, `CustomerManagedEncryptionKeyArn`, `WebUIBucketName`, `TrackingTableName`, `TrackingTableArn`, `ConfigurationTableName`, `ConfigurationTableArn`, `ConfigurationBucketName`, `InputBucketName`, `OutputBucketName`, `WorkingBucketName`, `DiscoveryBucketName`, `TestSetBucketName`, `UsersTableName`, `UsersTableArn` | On every host with the Feature Platform |
+| `EvaluationBaselineBucketName` | On every host with the Feature Platform, from 0.7.1 (contract revision 2) |
+| `LoggingBucketName` (the host's access-log bucket) | On every host with the Feature Platform that has a logging bucket, from 0.7.1 (contract revision 4) |
 | `ReportingBucketName`, `ReportingBucketArn` | When the host has a reporting bucket |
+| `ReportingBucketKmsKeyArn` (the KMS key that encrypts the reporting bucket's objects: the host's own key for the bucket it creates, or the host's `ReportingBucketKmsKeyArn` parameter for an existing bucket) | When the host knows the reporting bucket's key, from 0.7.1 (contract revision 6): not on a host given an existing bucket without `ReportingBucketKmsKeyArn` |
+| `TrackingIndexBackfillStateMachineArn` (the state machine that backfills the tracking table's `TypeDateIndex` after an upgrade; see [Listing Test Studio runs](#listing-test-studio-runs)) | On every host with the Feature Platform, from 0.7.1 (contract revision 6) |
 | `ApplicationWebUrl` (the web UI's URL, ending in `/`), `HostVersion` (the host's release, such as `0.7.0`), `HttpApiFieldFunctionMapParameterName` (the name of the parameter holding the host API's resolver routing map; the map's keys are not part of the contract) | On every host with the Feature Platform; for extensions to read at run time |
 | `WorkflowsApiUrl`, `WorkflowsIamApiUrl`, `WorkflowsIamApiId`, `WorkflowsTableName`, `CasesTableName`, `PoliciesTableName` | When the host is deployed with `EnableWorkflows=true` |
 
@@ -316,9 +340,106 @@ The names are append-only within contract version 1: a later host release does n
 remove or rename one. CloudFormation refuses to delete an export another stack
 imports, and it does not refuse deleting a parameter, so this rule is what stands in
 for that. `scripts/tests/test_feature_stack_host_contract.py` compares the host's
-set with the previous release's. The previous release, 0.6.18, published none, so
-until a release that publishes the set has been tagged that comparison has nothing
-to compare against and passes by construction.
+set with a pinned earlier release's. That pin is still 0.6.18, which published
+none, so the comparison has nothing to compare against and passes by construction
+until the pin moves to 0.7.0, the first release that publishes the set.
+
+#### Contract revisions and the client values
+
+Within contract version 1 the contract grows by **revisions**. A revision adds
+names and never removes or renames one, so it leaves `ContractVersion` at `1`: an
+`idp-feature-cli` refuses a host whose `ContractVersion` is not the one it reads,
+so raising it would stop every earlier `idp-feature-cli` from installing on the
+host. A host publishes its revision as `/idp/<MainStackName>/ContractRevision`, and
+a host that does not publish it is revision 1.
+
+| Revision | Published by | Adds |
+| --- | --- | --- |
+| 1 | 0.7.0 | the host values above, `ContractVersion` and `HostDeploymentTool` |
+| 2 | 0.7.1 | `ContractRevision`, the host value `EvaluationBaselineBucketName` (with its `<MainStackName>-EvaluationBaselineBucketName` export), and the client values `StateMachineArn`, `LookupFunctionName`, `DocumentQueueUrl` and `HITLTableName` |
+| 3 | 0.7.1 | the client values the config, Test Studio, chat, attributes and tenancy commands read: `TestRunnerFunctionName`, `TestSetResolverFunctionName`, `TestResultsResolverFunctionArn`, `AbortTestRunsResolverFunctionArn`, `ReprocessDocumentResolverFunctionArn`, `ReviewQueuesResolverFunctionArn`, `HttpApiEndpoint`, `IdHelperChatMemoryTableName`, `ReportingDatabaseName`, `TenantIsolationMode`, `TenantGrantSource` and `AllowedSignUpEmailDomain`, published by the API resolver nested stack |
+| 4 | 0.7.1 | the host value `LoggingBucketName` (with its `<MainStackName>-LoggingBucketName` export), where an extension's custom-resource bridge bucket logs its access on a Terraform install (see [The bridge bucket's access log](#the-bridge-buckets-access-log)) |
+| 5 | 0.7.1 | `FeaturePlatformSimulatorControlEndpoint`, the marketplace simulator's IAM-authorized control endpoint, published only when the stack parameter of that name is set (`SIMULATOR_CONTROL_ENDPOINT_NAME` in `host_values.py`). Like `HostDeploymentTool` it has no export and no extension reads it; `idp-feature-cli` does |
+| 6 | 0.7.1 | the host value `ReportingBucketKmsKeyArn` (with its `<MainStackName>-ReportingBucketKmsKeyArn` export), the key an extension that reads the reporting bucket's objects, or writes Athena query results there, grants itself `kms:Decrypt` and `kms:GenerateDataKey` on (see [Reading reporting data](#reading-reporting-data)), and the host value `TrackingIndexBackfillStateMachineArn` (with its `<MainStackName>-TrackingIndexBackfillStateMachineArn` export), which an extension that lists Test Studio runs needs (see [Listing Test Studio runs](#listing-test-studio-runs)) |
+| 7 | 0.7.1 | the client value `DataRetentionInDays`, the host's retention period in days, which `idp-cli chat` and the SDK's chat keep the conversation memory they write for, published by the API resolver nested stack |
+
+The client values (`CLIENT_VALUE_NAMES` in `host_values.py`) are what `idp-cli` and
+the SDK need, together with some of the host values, to address a host by its name
+without CloudFormation. They are published on every host with the Feature Platform,
+by the CloudFormation template and the Terraform module alike, with one exception:
+`AllowedSignUpEmailDomain` is published only when the stack parameter is not empty,
+because a Parameter Store value cannot be, and a reader of revision 3 reads its
+absence as an empty list.
+They are not host values: they have no export, so an extension template cannot read
+them through the pair, and `idp-feature-cli validate` refuses a template that names
+one. See [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment)
+for how they are read.
+
+Compatibility rule: a reader that needs a name added in revision *N* checks that
+`ContractRevision` is *N* or later, reads the names it needs, and treats an older
+revision, another `ContractVersion`, or any missing name as "this host does not
+publish what I need", falling back whole to the source it used before the revision
+existed. A host of an earlier release therefore keeps working with a later client,
+and a later host with an earlier client, which ignores names it does not know. An
+extension that reads `EvaluationBaselineBucketName` needs a 0.7.1 or later host: an
+earlier one has neither the parameter nor the export, so the extension's stack
+fails to create there.
+
+#### Reading reporting data
+
+An extension that reads the reporting bucket's Parquet data, directly or through
+Athena, reads the host values `ReportingBucketName` and `ReportingBucketArn` for
+its S3 grant, and `ReportingBucketKmsKeyArn` for its key grant. Athena reads the
+data and writes a query's results with the caller's credentials, so a function that
+queries the bucket needs `kms:Decrypt` and `kms:GenerateDataKey` on that key.
+Scope the grant to Amazon S3 (`kms:ViaService` `s3.<Region>.<URLSuffix>`), as the
+host does for its own functions on an existing bucket's key. Without that grant a
+query against a bucket encrypted with a key the function cannot use is refused. `ReportingBucketKmsKeyArn` is
+published from contract revision 6, so an extension that reads it needs a host of
+that revision or later (0.7.1); on an earlier host its stack fails to create. It is
+also absent from a host given an existing reporting bucket without
+`ReportingBucketKmsKeyArn`, because that host does not know the bucket's key (the
+bucket may use SSE-S3 and need none). An installer that has to decide reads
+`ContractRevision` first, as `published_reporting_bucket_kms_key` in
+`host_values.py` does, and reads an absent value as "no key to grant". No
+extension in this repository reads the reporting bucket.
+
+#### Listing Test Studio runs
+
+An extension that leaves Test Studio runs out of what it reads calls
+`studio_run_submissions()` in `idp_common.agents.common.caller_context`. It refuses
+unless the function's environment sets `TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`
+to the host's tracking-index backfill state machine, because until that state
+machine's newest run after an upgrade has succeeded the tracking table's
+`TypeDateIndex` can be incomplete. Set the variable from the host value
+`TrackingIndexBackfillStateMachineArn`, and give the function's role
+`states:ListExecutions` on that ARN and `dynamodb:Query` on
+`<TrackingTableArn>/index/TypeDateIndex`, the index it reads the runs from, with
+`TRACKING_TABLE_NAME` set from `TrackingTableName` (see
+[Features that check the caller or use the analytics tools](#features-that-check-the-caller-or-use-the-analytics-tools)). The
+value is published from contract revision 6, so an extension that reads it needs a
+host of that revision or later (0.7.1); an installer that has to decide reads
+`ContractRevision` first, as `published_tracking_index_backfill` in
+`host_values.py` does.
+
+#### The bridge bucket's access log
+
+An extension's Terraform module holds a bucket its CloudFormation stack does not:
+the custom-resource bridge's (`aws_s3_bucket.cfn_bridge`), which the translator adds
+to run the template's custom resources. It logs its access where the template's own
+buckets log, and in a template whose buckets log nowhere, which is every in-tree
+extension but `pii-anonymizer`, to the host's logging bucket, under
+`cfn-bridge-logs/<stack name>/`. The module takes that bucket as the variable
+`cfn_bridge_access_log_bucket` (named in its manifest as
+`bridgeAccessLogBucketVariable`, default null). `idp-feature-cli deploy --terraform`
+reads `ContractRevision` and, from a host of revision 4 or later, the host value
+`LoggingBucketName`, with the same `ssm:GetParameter` it reads the contract version
+with, and passes it; the configuration a host's web UI shows passes the host's own
+bucket. **A host of an earlier revision (0.7.0, or a
+0.7.1 build before revision 4) publishes no logging bucket, so the extension still
+installs there, and its bridge bucket keeps no access log;** the command says so. A
+read that fails for any other reason stops the install, because an unreadable value
+is not an absent one. A configuration run by hand sets the variable itself.
 
 ### When a host update changes a host value
 
@@ -421,6 +542,23 @@ Store first, which replaces nothing while the values are equal:
 `idp-cli upgrade reapply-extensions --stack-name <host> --extension <feature id>
 --host-value-source ssm`.
 
+**Extensions still on `exports` are switched to Parameter Store.** When the host
+publishes `/idp/<host>/ContractVersion`, the re-apply after `idp-cli deploy --wait`
+and `idp-cli upgrade reapply-extensions` without
+`--extension` also apply every CloudFormation-installed extension that runs with
+`HostValueSource=exports` again with `ssm`, its template and other parameters
+unchanged, so it stops importing the host's exports. With equal values that replaces
+nothing. A switch that fails, for example because the service role the extension was
+installed with lacks `ssm:GetParameters`, is reported as skipped rather than failed:
+the extension keeps reading the exports, and the message names the command to switch it
+once the cause is fixed. An extension whose template declares no `HostValueSource` (a
+release before 0.7.0) is left alone. `reapply-extensions --keep-exports` (SDK:
+`reapply_extensions(switch_to_ssm=False)`) leaves them all on `exports`, and
+`--extension <feature id>` re-applies only what it names, switching it only with
+`--host-value-source ssm`. The switch happens after the update, so it does not lift the
+refusal above for an update that changes an export an extension imports; switch that
+extension first.
+
 **After an update `idp-cli` did not make** (the CloudFormation console, which the
 web UI's **Update** link opens), nothing is predicted or re-applied. The link warns
 an Admin which extensions read host values (or that they could not be read) and is
@@ -503,8 +641,13 @@ extensions before deleting the host.
 
 **Registration** — `template.yaml` must include the `RegisterFeature` custom
 resource (provided by the scaffold's `ui-deployer/`) that invokes the host's
-`registerFeature` Lambda directly on Create/Update and unregisters on Delete.
-Without it the feature never appears in the nav.
+`registerFeature` Lambda directly on Create/Update. It unregisters the feature on a
+Delete only when the stack is deleted (or the Terraform bridge destroys it) or a
+later update removes the resource: a rename keeps the registration, and an update's
+rollback keeps the version it returns to registered (the contract in
+`lib/idp_common_pkg/idp_common/cfn/README.md`). Each unregister names its version,
+so the host ignores a stale one. Without the resource the feature never appears in
+the nav.
 
 The deployer finds the host's three install-time functions when it runs, with
 `idp_common.cfn.host_functions`, and the template imports none of their ARNs.
@@ -633,6 +776,9 @@ deployment:
 | `advisory` | The live check was **attempted and failed** (missing `aws-marketplace:SearchAgreements`, or the API is unavailable in the Region) and access was allowed rather than locking out a possibly-paying customer | ✗ |
 | `auto` | Subscription checks are switched **off** stack-wide | ✗ |
 | `none` | No `productCode` registered — state is `NONE`, access denied | ✗ |
+
+`entitlementSource` is always one of these six values. A value the host's API
+returns that is not in the table reaches your extension as `none`.
 
 There is no separate source for "pre-release": a `Limited`-visibility Marketplace
 listing is still a real listing and reports `marketplace-live`. `simulated` means a
@@ -875,9 +1021,8 @@ for setting the parameters.
 ### Optional: follow the web UI's language
 
 The host passes the web UI's language as `FeatureContext.locale`, a BCP 47 tag:
-`en`, `fr-CA` once French is enabled on the stack, or `en-XA` on test builds
-with the pseudo-locale. It is always one of the languages the stack offers,
-resolved by the host from the user's choice and the browser, never read from
+`en`, `fr-CA`, `ko`, or `en-XA` on test builds with the pseudo-locale. It is
+always one of the languages the stack offers, resolved by the host from the user's choice and the browser, never read from
 the URL. When the user switches language, the host re-renders your component
 with the new value; it does not remount it, so your component keeps its state.
 
@@ -885,7 +1030,8 @@ An extension that ignores `locale` keeps working and stays English. The
 built-in labels of Cloudscape components inside it (a table's pagination
 labels, a modal's close button) follow the host language anyway, because
 extensions share the host's Cloudscape. Your extension's `displayName` and
-`description` come from `feature.yaml` and stay English.
+`description` come from its catalog entry, and are translated there: see
+[Translating the catalog name and description](#translating-the-catalog-name-and-description).
 
 To translate your own text:
 
@@ -904,6 +1050,7 @@ To translate your own text:
 const messages: Record<string, { title: string; refresh: string }> = {
   en: { title: 'My Feature', refresh: 'Refresh' },
   'fr-CA': { title: 'Ma fonctionnalité', refresh: 'Actualiser' },
+  ko: { title: '내 기능', refresh: '새로 고침' },
 };
 
 const App: React.FC<FeatureContext> = ({ locale = 'en' }) => {
@@ -915,6 +1062,12 @@ const App: React.FC<FeatureContext> = ({ locale = 'en' }) => {
 A library such as react-intl works too, if you bundle it; the host's message
 catalogs are not available to extensions. Treat `locale` like any other prop:
 never build HTML or a URL from it.
+
+The extensions bundled with the solution declare their English as the web UI does,
+with `defineMessages` in the file that shows it, and are translated with the web UI's
+catalogs, which write each bundle its own translations (`make ui-i18n-extensions`, see the
+[i18n README](../src/ui/src/i18n/README.md#the-bundled-extensions-text)), so their
+code differs from the example above.
 
 ### Optional: pipeline hooks
 
@@ -1079,15 +1232,19 @@ because the dispatcher is deliberately packaged boto3-only and cannot import
 `idp_common`). Every hook state in `patterns/unified/statemachine/workflow.asl.json`
 catches that error name **before** its `States.ALL` catcher and routes to a
 terminal Fail state — `PreprocessingHookFailed`, `PostStepHookFailed`, or, inside
-the `ProcessSections` Map, `PostExtractionHookFailed`. The execution ends FAILED
-and no later step runs.
+the section Map, `PostExtractionHookFailed`. The execution ends FAILED and no later
+step runs. A document of more than 30 sections runs its sections as child executions
+of `ProcessSectionsDistributed`, where the same hook state is `PostChildExtractionHook`
+and its Fail states `PostChildExtractionHookFailed` and
+`PostChildExtractionHookUnconfirmedFailed`; the section's child execution fails there,
+and the document's execution then fails as `ProcessSectionsFailed`.
 
 Any other dispatcher fault (a timeout, a crash, or a configuration row the
 dispatcher could not read) falls to `States.ALL`. At the post-step points that
 catcher routes to a **policy check**: a second, cheap dispatcher call
 (`policyCheck: true`) that invokes no hook and only reads whether any enabled hook
 at that point declares `onError: fail`. If one does, nothing says the gate ran, so
-the execution ends at `PostStepHookUnconfirmedFailed` (inside the Map,
+the execution ends at `PostStepHookUnconfirmedFailed` (inside the section Map,
 `PostExtractionHookUnconfirmedFailed`) with error `HookFailClosed`. If none does, the
 document continues unmodified through the point's `Apply<Point>HookDocument` state,
 so a fault in a hook that only observes does not discard an otherwise-good
@@ -1143,8 +1300,10 @@ it runs in both modes; the BDA branch (`CheckExistingBdaData`) reaches only
 `PostRuleValidationHook`, `PostSummarizationHook` and `PostprocessingHook`; the
 Pipeline branch (`OCRStep`) additionally reaches `PostOcrHook`,
 `PostClassificationHook` and — inside the `ProcessSections` Map —
-`PostExtractionHook`. In Blueprint mode there is no state to invoke the dispatcher for
-those three points, so nothing raises `HookFatalError` and no catcher fires.
+`PostExtractionHook`, which for a document of more than 30 sections is
+`PostChildExtractionHook` inside `ProcessSectionsDistributed`. In Blueprint mode
+there is no state to invoke the dispatcher for those three points, so nothing raises
+`HookFatalError` and no catcher fires.
 
 Because nothing runs at those points, nothing there can report the problem
 either, so the host does it from the places that do run. Both hook-install paths
@@ -1177,7 +1336,11 @@ The failing hook's `featureId` and the underlying error are on the
 post-step points, `PostStepHookFailed` and `PostExtractionHookFailed` build their
 `cause` with `CausePath`/`States.Format` from the dispatcher's own message, which
 is `Pipeline hook <featureId> at <point> failed and onError=fail: <error>`, so
-the `ExecutionFailed` event names the hook directly. `PreprocessingHookFailed`
+the `ExecutionFailed` event names the hook directly. For `postExtraction` in a
+document of more than 30 sections that event is on the section's child execution:
+the document's own `ExecutionFailed` event reports `ProcessSectionsFailed`, and the
+child is reached through the Map Run on the `ProcessSectionsDistributed` entry of its
+history. The web UI's flow view and the Error Analyzer read that child for you. `PreprocessingHookFailed`
 keeps a static `cause`: it is reached by a `States.ALL` catcher, whose error
 output is not guaranteed to carry a `Cause` to interpolate, and `preprocessing`
 holds exactly one hook so the identity is never ambiguous. For that point, read
@@ -1353,6 +1516,10 @@ authorizer delivers `cognito:groups` as one bracketed, space-separated string,
 with `idp_common.document_scope.caller_groups(claims)`, which accepts that form, a
 list and the REST API's comma-joined form, and matches names exactly. A string that
 opens or closes a bracket without being well formed yields no groups.
+A backend whose image does not install `idp_common` reads the claim with a
+byte-identical copy of `lib/idp_common_pkg/idp_common/cognito_groups.py` committed
+beside its handler (`from cognito_groups import groups_from_claim`), as the sample
+extensions do, rather than parsing it by hand.
 
 The agent tools in `idp_common.agents` that read documents, log lines or reporting
 rows on a user's behalf apply that user's limits themselves, and refuse every call
@@ -1399,8 +1566,10 @@ access of the tools you use:
   Annotator), `run_athena_query` also leaves out the rows of Test Studio runs,
   which needs `dynamodb:Query` on the tracking table's `TypeDateIndex`
   (`TRACKING_TABLE_NAME`) and `states:ListExecutions` on the host's tracking-index
-  backfill state machine (`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`, which is not
-  a host value). Without them those callers' queries are refused.
+  backfill state machine (`TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN`, from the host
+  value `TrackingIndexBackfillStateMachineArn`; see
+  [Listing Test Studio runs](#listing-test-studio-runs)). Without them those
+  callers' queries are refused.
 
 See [Agent tools answer as the caller](../lib/idp_common_pkg/idp_common/agents/README.md#agent-tools-answer-as-the-caller)
 for what each check applies.
@@ -1485,7 +1654,7 @@ features:
         templateKey: "extensions/my-feature/template.yaml"
 ```
 
-See [Marketplace catalog schema (1.1)](#marketplace-catalog-schema-11) for the
+See [Marketplace catalog schema (1.2)](#marketplace-catalog-schema-12) for the
 four rules the host relies on. In short:
 
 `templateKey` is **version-free**: each publish overwrites
@@ -1520,13 +1689,73 @@ for update badges via a signed request.
 ### Nav visibility before install (`showInNav`)
 
 A catalog feature that is **not yet installed** gets its own entry in the
-**Extensions** side nav (with an Install or Subscribe badge) by default. Set
+**Extensions** side nav by default, with a badge. An Admin sees **Install** where
+the extension's page offers an install button: an open-source extension the host
+can install. Everyone else, and an Admin looking at an AWS Marketplace extension
+(whose page asks for a subscription until its per-extension check says the
+subscription is active) or at a release the host cannot install, sees **Not
+installed**. Set
 `showInNav: false` — in `feature.yaml` for OSS features, or on the entry in
 `extensions-marketplace.yaml` for marketplace features — to keep it off the
 nav until it's installed; it stays discoverable on the **Browse catalog** page
 (`/features`). The two bundled reference samples set `showInNav: false` so
 fresh deployments don't advertise them in the nav. Installed features always
 get a nav entry regardless of this flag.
+
+### Translating the catalog name and description
+
+The extension catalog (**Extensions → Browse catalog**), the side navigation, and
+the extension's page and help panel before it is installed show the
+`displayName` and `description` from its catalog entry, so your extension's own
+bundle cannot translate them (see [Optional: follow the web UI's language](#optional-follow-the-web-uis-language) for the text
+inside your page). Give them in other languages with an optional `translations`
+map, keyed by the language tag the web UI uses (`fr-CA`, `ko`), each with
+`displayName`, `description` or both. In `feature.yaml` for an open-source
+extension:
+
+```yaml
+displayName: "Test Set Generator"
+description: |
+  Generate labeled synthetic document test sets ...
+translations:
+  fr-CA:
+    displayName: "Générateur de jeux de tests"
+    description: |
+      Générez des jeux de tests de documents synthétiques étiquetés ...
+```
+
+and the same `translations` map on the entry in `extensions-marketplace.yaml` for a
+Marketplace extension. `idp-cli publish` copies it into the catalog entry (catalog
+schema 1.2), and the host's `listCatalogFeatures` returns it as `translations`, a
+list of `{ locale, displayName, description }`.
+
+How the UI uses it:
+
+- In French (Canada) it shows the `fr-CA` translation, else a bare `fr` one, else
+  another `fr-*` one; a field the chosen translation lacks stays English. In English,
+  and in a language you give no translation for, it shows the English.
+- A translated name is shown for an installed extension too, in place of the English
+  name its `RegisterFeature` custom resource registered, including as the title of the
+  side-navigation section an extension declares with `nav`. Without one, the registered
+  name is shown, as before.
+- A host older than this release ignores the map and shows the English, so a release
+  with translations installs on it unchanged.
+
+The rules `idp-feature-cli validate` and `idp-cli publish` apply: a key is a language
+tag (a lowercase language subtag, then optional subtags such as `-CA`); English tags
+(`en`, `en-*`) are refused, because the English is the top-level text; only
+`displayName` (at most 120 characters) and `description` (at most 1,500, half as much
+again as the English limit, since a translation runs longer) are accepted; surrounding
+whitespace is trimmed and an empty field is dropped. In `extensions-marketplace.yaml`,
+which no schema checks, `idp-cli publish` stops on a malformed map rather than writing
+a catalog without it. Write the French by the web UI's French (Canada) rules and
+glossary (`src/ui/src/i18n/glossary.fr-CA.csv`): Quebec usage, `vous`, sentence case,
+`’` and `« »`, and a no-break space before a colon. Keep a product name as it is, as
+**PII Anonymization** does.
+
+The text reaches users with the next publish of the catalog (for a bundled extension,
+the next `idp-cli publish` of the host). Bump the extension's `version` when you add or
+change translations, as for any other change to `feature.yaml`.
 
 ### Feature documentation (the "Learn more" link)
 
@@ -1553,6 +1782,38 @@ idp-feature-cli build ./my-feature                     # build + validate the UM
 idp-feature-cli publish ./my-feature \                 # images + sam package + upload + latest.json + Launch URL
     --bucket-basename <bucket> --region us-east-1        # region appended automatically (matches `idp-cli publish`)
 ```
+
+The bucket is created before anything is written to it if it does not exist yet,
+with S3 Block Public Access on and the `EnforceSSLOnly` policy. A bucket that
+already exists is used as it is.
+
+`--public` makes the extension readable without credentials through one bucket
+policy statement, `Principal: "*"` and `s3:GetObject` on
+`[<prefix>/]extensions/<featureId>/*` and nothing wider, so publishing one
+extension never makes another in the same bucket public. No object ACL is written:
+buckets created with S3's default Object Ownership (`BucketOwnerEnforced`) refuse
+them. On a bucket the publish creates, `--public` turns off only the two Block
+Public Access settings a public policy needs (`BlockPublicPolicy` and
+`RestrictPublicBuckets`), and object ACLs stay blocked. This account's default
+artifacts bucket (no `--bucket-basename`) gets the same two settings turned off even
+when it already exists, plus a `host/*` read statement for the host accelerator that
+`deploy-pack --from-code` publishes there. On a `--bucket-basename` bucket that already
+exists, Block Public Access is never changed, because that would also give effect to
+any other public statement in its policy: if either of those two settings is on, the
+publish stops before uploading anything and names them, and you turn them off on that
+bucket yourself or publish to a new bucket. The grant persists: a later publish
+of the same extension without `--public` leaves its `IdpPublicRead<hash>` statement
+in place, so that version is readable too. To make the prefix private again, remove
+that statement from the bucket policy, and, on this account's default artifacts
+bucket, also the `PackPublicArtifactsRead` statement if an earlier release wrote it
+with `extensions/*` among its resources: that statement grants read on every
+extension in the bucket and is kept as it is, so that artifacts already published
+under it stay readable. After uploading, the publish requests the
+template with no credentials and stops before moving `latest.json` if that request is
+refused, which is how account-level Block Public Access shows up. The grant needs
+`s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicy` and `s3:PutBucketPolicy` on the
+bucket, and on a bucket the publish creates or this account's default bucket also
+`s3:PutBucketPublicAccessBlock`; `s3:PutObjectAcl` is no longer used.
 
 - **OSS**: artifacts ride along with the accelerator's normal `idp-cli publish`;
   the catalog is regenerated and deployed into the host's ConfigurationBucket on
@@ -1595,8 +1856,9 @@ The extension stack's `ImageBootstrap` then copies its images from there into it
 own `ImageRepository`, exactly as for a bundled extension. Its role's read grant
 is written as `<bucket>/<extension base>/*/images/*`, so it covers this version's
 layout and every earlier version's, which an update reads to keep the previous
-images for a rollback. With `--public` the layout is made public-read along with
-the other artifacts, so a stack in another account can copy it.
+images for a rollback. With `--public` the layout is readable without credentials
+along with the other artifacts, since it sits under the extension's prefix, so a stack
+in another account can copy it.
 
 What this needs:
 
@@ -1632,6 +1894,7 @@ environment variable when it is not given:
 |---|---|
 | `--platform-checkout PATH` | The accelerator checkout to build with. Default: `IDP_PLATFORM_CHECKOUT`, then the nearest checkout at or above the project. A named directory that is not a checkout is refused, rather than replaced by the one the search would find |
 | `--remote-arm64-builder auto\|always\|never` | Where a `dockerfile`-recipe image (one whose Dockerfile runs arm64 build steps) is built when this host cannot run them: in an AWS CodeBuild arm64 build in the publishing account, staged in the publish bucket (`auto`, the default, or `IDP_REMOTE_ARM64_BUILDER`), always there, or never. See [Images whose build runs arm64 code](deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder) |
+| `--third-party-sources` / `--no-third-party-sources` | Check the extension's images against the platform checkout's `third-party-sources.json` and publish the source of their third-party components under `<extension base>/<version>/sources/` with `SOURCES-MANIFEST.json`, the same step `idp-cli publish` runs ([Third-party sources](deployment.md#third-party-sources)). Default: on; `--no-third-party-sources` is for a developer publish. The publish fails, naming the image, when an image holds a component the spec does not list or lacks its licence files |
 | `--python-index-url`, `--python-extra-index-url`, `--npm-registry`, `--node-mirror`, `--maven-mirror-url` | Package mirrors. `--npm-registry` also applies to the extension's own UI build |
 | `--lambda-python-base-image`, `--lambda-java-base-image`, `--maven-image`, `--lambda-adapter-image`, `--buildkit-image`, `--registry-mirror PREFIX=REPLACEMENT` | Image overrides and registry mirrors. See [Dependency mirroring](dependency-mirroring.md) |
 
@@ -1641,6 +1904,77 @@ be published at all, because its template would keep a digest token, so `publish
 refuses it before building or uploading anything. `publish-pack`,
 `deploy --from-code` and `deploy-pack --from-code` take the same flags. All four
 need the checkout's `idp_sdk`.
+
+### The extension's third-party notice
+
+An extension's third-party software is attributed the way the accelerator's is (see
+[Third-party notices](deployment.md#third-party-notices)), in the same format:
+
+```
+THIRD-PARTY-LICENSES.txt                        beside ui-bundle.js, written by the UI build
+/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt     in each of the extension's images, written by the publish
+<extension base>/<version>/THIRD-PARTY-LICENSES.txt   the UI build's file, uploaded beside ui-bundle.js
+<extension base>/<version>/third-party-inventory.json the images' and the UI's components, machine-readable
+```
+
+The UI build writes its file with the accelerator's Vite plugin, and records the
+bundle's module graph with a second one. Add both to the extension's
+`vite.config.ts`, as the bundled extensions do:
+
+```ts
+import moduleGraph from '<accelerator checkout>/src/ui/scripts/vite-plugin-module-graph.mjs';
+import thirdPartyNotices, { extensionHeader } from '<accelerator checkout>/src/ui/scripts/third-party-notices.mjs';
+// ...
+plugins: [
+  react({ jsxRuntime: 'classic' }),
+  moduleGraph(),
+  thirdPartyNotices({ header: extensionHeader(manifest.displayName), allowEmpty: true }),
+],
+```
+
+The file's header is `The <display name> extension web UI includes the following
+third-party software/licensing:`. `allowEmpty` lets a bundle whose libraries all come
+from the host write the header alone. The build stops on a bundled package that
+declares no licence, whose licence is AGPL, or whose choice of licences the plugin's
+`ELECTIONS` does not settle. The publish sets `IDP_UI_MODULE_GRAPH` for the build, so
+`third-party-inventory.json` lists exactly the packages whose code is in
+`ui-bundle.js`; a UI build that records no graph is listed from its
+`package-lock.json` instead, with the missing graph as a blocker, and a UI build that
+writes no `THIRD-PARTY-LICENSES.txt` is a blocker too (the publish then uploads the
+file it renders itself in its place). `ui-bundle.js` is uploaded as the build wrote it.
+
+The images are read from the layout the publish just built, and each gets its file as
+a last layer before the layout is uploaded, so the digests the template names include
+it. The files say the extension's own code is under the accelerator's MIT-0 licence
+unless `feature.yaml` says otherwise:
+
+```yaml
+license: the proprietary licence in this extension's LICENSE file
+licenseFile: LICENSE   # optional; the default when `license` is set and LICENSE exists
+```
+
+A licence file in the extension's images whose bytes are identical to `licenseFile`
+(relative to the extension's directory) is the extension's own: the notice names it
+under `license` and does not list it as a third-party component. Only identical bytes
+count, so a copy with a single byte or a line ending changed is still a blocker. Only a
+licence file that no package, wheel, npm package, jar, rpm or dpkg package, vendored
+library or `/licenses/` directory owns can match, so a dependency that carries the
+same text keeps its attribution. `licenseFile` needs `license`. The rule is for the
+extension's own licence: a `licenseFile` holding a standard licence text (MIT,
+Apache-2.0 and the like) is refused, and a default `LICENSE` holding one turns the rule
+off, so the publish lists every licence file as it would without it.
+
+The extension's own Python packages (every `pyproject.toml` in the project, and any
+`idp-` or `idp_` package) are first-party and not listed. An AGPL component or a
+JavaScript package manager (npm, npx, corepack, yarn or pnpm) in an image fails the
+publish whatever the settings.
+
+`--third-party-notice off` (or `IDP_THIRD_PARTY_NOTICE=off`, the setting `idp-cli
+publish` reads too) leaves the image files and the inventory out. Strict mode
+(`IDP_THIRD_PARTY_NOTICE_STRICT=1`, and the default for `--public`; set it to `0` to
+report blockers without failing) refuses a publish whose notice has a blocker (or
+anything it could not read) before the images, the template and the UI bundle are
+uploaded; the code zips `sam package` uploaded are already in the bucket.
 
 ### Out-of-tree extensions (a repository of their own)
 
@@ -1707,7 +2041,15 @@ A `dockerfile`-recipe image's `image.json` follows the same rule:
   "${IDP_PLATFORM_CHECKOUT}/template.yaml"}`), so an image can take a single file
   without making the whole checkout a context. In a checkout that is a git
   repository, a file git ignores is refused; a checkout without git (an unpacked
-  archive) has no ignore rules to apply.
+  archive) has no ignore rules to apply;
+- an `addFiles` entry's `template` is a file in the `image.json`'s own directory
+  that the publish writes into the image with each `{{ name }}` replaced by a pin:
+  `date` (the latest commit date of the `huggingFaceModels` revisions, from the
+  Hub), `source.repository`, `source.revision`, `hub.<model>`, `arg.<NAME>` (from
+  `buildArgs`, else the Dockerfile's `ARG` default) and `pip.<package>` (the
+  version the Dockerfile pins with `==`). A name the descriptor or the Dockerfile
+  cannot supply is refused. The Strands Decider uses one for its
+  `/licenses/MODIFICATIONS.md`.
 
 The remote arm64 builder receives the same staged contexts, the checkout's among
 them, so an image whose build runs arm64 code builds remotely from an x86_64 host
@@ -2144,9 +2486,10 @@ the names it kept. A directory written before that record keeps the values in it
 `terraform.tfvars`. It then runs `terraform
 init`, `plan` and `apply`, and refuses a plan that deletes or replaces a resource
 holding data (`--terraform-allow-replace-stateful` applies it). The state is
-`terraform.tfstate` in that directory, or an object in a bucket you own with
+`terraform.tfstate` in that directory, an object in a bucket you own with
 `--terraform-state s3://<bucket>/<key>` (and `--terraform-lock-table <table>` to
-lock it); either way it is apart from the host's. `--terraform-bin tofu` runs
+lock it), or, with `--terraform-state runner`, where the host's extension Terraform
+runner (removed in 0.7.1) kept it (below); in every case it is apart from the host's. `--terraform-bin tofu` runs
 OpenTofu. `--role-arn` is refused, because there is no CloudFormation service role
 to use: the deploying identity creates the extension's resources itself, so it
 needs what a CloudFormation service role would, plus `ssm:GetParameter` on
@@ -2167,9 +2510,82 @@ The wrapper template itself is not used, so its own parameters do not apply, and
 and keeps the previous value of each parameter it is not given, as `idp-cli deploy
 --terraform` does.
 
-The record lives in the root configuration directory, so the values are kept only
-by deploys from that directory. The host's web UI runner (`EnableExtensionTerraformRunner`)
-does not read it: an extension it updates gets only the parameters the UI passes.
+**Managing an extension in the runner's state (`--terraform-state runner`).** The
+extension Terraform runner, an ECS Fargate task that a host deployed with
+`EnableExtensionTerraformRunner=true` ran from its web UI, was removed in 0.7.1; the
+product no longer bundles a Terraform binary. Such a host keeps the runner's state
+bucket and publishes it as `/idp/<host>/ExtensionTerraformStateBucketName`, and
+`--terraform-state runner` is how an extension the runner installed is updated and
+uninstalled now. With it the command keeps the extension's state where the runner
+kept it: `s3://<that bucket>/extensions/<host>-feature-<id>/terraform.tfstate`, with
+S3-native locking and the host's `CustomerManagedEncryptionKeyArn` as `kms_key_id`.
+It tags every resource `idp:extension-runner=<host>`, as the runner did, so a plan
+does not remove the tag from what the runner created, and after an apply it writes
+the module it applied beside the state (`installed-module.zip`, with its sha256 and
+`FeatureBucket` as metadata), which its next update reads for the plan guard and its
+uninstall reads to destroy with. The web UI's generated configuration and command use
+the same location, so a pipeline and this command can each update or uninstall what
+the other, or the runner, installed. Prefer the command for an extension the runner
+installed: a plain `terraform apply` of the generated configuration does not update
+`installed-module.zip`.
+
+- A directory that holds a state of its own (a local `terraform.tfstate`, or a
+  `backend.tf` naming another location) has it moved to the runner's location with
+  `terraform init -migrate-state -force-copy` on its next deploy, and a local file
+  left behind is renamed `terraform.tfstate.before-move`. Only `--terraform-state
+  runner` moves a state, because only it first checks that the destination holds
+  none: with `--terraform-state s3://<bucket>/<key>` naming a location other than the
+  directory's, `terraform init` refuses the changed backend as Terraform itself does,
+  and the state stays where it is until you move it.
+- A deploy is refused when both the directory and the runner's location hold a state,
+  so neither is copied over the other.
+- The extension's roles get the permissions boundary the runner put on every role it
+  created, which the host publishes as `/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`
+  (the host's `PermissionsBoundaryArn`, or, when it has none,
+  `ExtensionRoleBoundaryPolicy`, which the host keeps). The deploy needs no
+  `--permissions-boundary-arn` for that; one that names a different ARN is refused,
+  because it would replace the boundary on roles the runner made. A host that
+  publishes the state bucket but not the boundary is refused too, rather than letting
+  the plan remove the boundary from those roles.
+- A deploy from a new directory against a runner state updates it, with the recorded
+  module installed first so the plan guards what it protects.
+- A deploy that finds no state in either place, for an extension the host's
+  registration already lists, is refused: it was installed with CloudFormation or from
+  another directory, and a new plan would install it a second time. This reads the
+  host's own parameter
+  `arn:<partition>:ssm:<region>:<account>:parameter/<host>/feature-platform/installed-features-table`
+  (`ssm:GetParameter`; it is outside the `/idp/<host>/` contract) and the table it names
+  (`dynamodb:GetItem`), and is refused, not guessed, when either cannot be read; the
+  refusal prints the parameter's ARN.
+- `--destroy --terraform-state runner` destroys a runner state from any directory,
+  writing the configuration from the recorded module when the directory holds none,
+  and removes the record, the emptied state and its lock file; in a directory that
+  still holds its own state it destroys that one there.
+- A runner state with no managed resources in it (one an uninstall emptied) counts as
+  no state in each of these decisions, and one that cannot be read as a Terraform
+  state is refused rather than read as empty.
+
+The identity running it needs, beyond what the install needs: Terraform or OpenTofu
+1.10 or later (for `use_lockfile`); `ssm:GetParameter` on
+`arn:<partition>:ssm:<region>:<account>:parameter/idp/<host>/ExtensionTerraformStateBucketName`,
+`.../parameter/idp/<host>/ExtensionTerraformPermissionsBoundaryArn` and
+`.../parameter/idp/<host>/CustomerManagedEncryptionKeyArn` (all inside the
+`parameter/idp/<host>/*` grant the install already needs); `s3:GetObject`, `s3:PutObject`,
+`s3:DeleteObject` and `s3:ListBucket` on the runner's bucket under
+`extensions/<host>-feature-<id>/` (the state, its `.tflock` lock file and the module
+record); `kms:Encrypt`, `kms:Decrypt` and `kms:GenerateDataKey` on the host's key; and, for the
+check that an extension with no state is not already installed, `ssm:GetParameter` on
+`arn:<partition>:ssm:<region>:<account>:parameter/<host>/feature-platform/installed-features-table`
+(outside the `parameter/idp/<host>/*` grant) and `dynamodb:GetItem` on the table it names.
+When that check runs and either cannot be read, the deploy is refused rather than
+guessed.
+A host that does not publish the state bucket (one deployed with
+`EnableExtensionTerraformRunner=false`) refuses `--terraform-state runner`, naming the
+parameter.
+
+The parameter record, `idp-cli-parameters.json`, lives in the root configuration
+directory, so the values are kept only
+by deploys from that directory.
 
 **What translates.** Every extension in this repository translates: the
 `--extension` translation of each `feature-platform/*/` directory holding
@@ -2236,15 +2652,19 @@ those calls.
 - On a Terraform host the web UI does not use CloudFormation either. It shows the
   root configuration this command writes, with the module block pointing at the
   published zip and its sha256 (`?checksum=sha256:<hex>`) instead of a local copy,
-  for a pipeline of your own, and, with `EnableExtensionTerraformRunner=true`, it
-  can apply that module in the account with the extension Terraform runner (see
+  for a pipeline of your own, with the `terraform` commands and this command filled
+  in (see
   [Extensions on a Terraform host](feature-platform.md#extensions-on-a-terraform-host)).
-  Both are generated by `IDPClient.terraform.host_extension_configuration` and
-  `host_extension_apply` (`lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py`),
-  from the same renderer as `deploy --terraform`. The runner keeps its state in the
-  host's own bucket, so an extension the runner installed is updated and
-  uninstalled by the runner, and one installed with `deploy --terraform` by the
-  command, against its own state. `--terraform-use-lockfile` locks an S3
+  It is generated by `IDPClient.terraform.host_extension_configuration`
+  (`lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py`), from the same renderer
+  as `deploy --terraform`. The SDK still has the methods the extension Terraform
+  runner applied a module with (`host_extension_apply`, `host_extension_destroy`,
+  `host_extension_refusal_command` and `host_extension_state_holds_resources`), but
+  nothing in the product calls them since the runner was removed in 0.7.1. On a host
+  that had the runner, the configuration and this command with `--terraform-state
+  runner` manage an extension in the state the runner kept (see **Managing an
+  extension in the runner's state** under
+  [Terraform hosts](#terraform-hosts---terraform) above). `--terraform-use-lockfile` locks an S3
   `--terraform-state` with S3-native locking instead of a table.
 
 How the catalog reaches the host: `idp-cli publish` writes a single
@@ -2276,6 +2696,37 @@ to exercise the Subscribe → Install → Active flow without a real listing:
 
 With `FeaturePlatformSubscriptionMode=auto` OSS features skip the subscription
 step entirely and go straight to **Install**.
+
+### Seeding a simulator with an IAM-authorized control endpoint
+
+A simulator may serve `/admin/*` and `/buyer/*` only through a Lambda function URL
+with `AuthType: AWS_IAM`, its **control endpoint**, and refuse them on its public
+endpoint with HTTP 403 and `{"__type": "ControlPlaneNotServedHere"}`.
+`idp-feature-cli` signs its simulator calls for such an endpoint with SigV4 for
+service `lambda`, in the Region the URL names, using the AWS credentials it runs
+with (the usual environment, profile and role chain):
+
+- `deploy --from-code` seeds the feature's product through the control endpoint
+  named by `IDP_SIMULATOR_CONTROL_ENDPOINT`, or else by the host's
+  `FeaturePlatformSimulatorControlEndpoint` parameter, or else by the host's
+  `/idp/<host>/FeaturePlatformSimulatorControlEndpoint` value (contract revision
+  5, read with `ssm:GetParameter`; a read that is refused counts as unset). With
+  none of them set it calls
+  `FeaturePlatformSimulatorEndpoint` unsigned, as before, and when that endpoint
+  refuses with `ControlPlaneNotServedHere` it prints which of the two to set.
+- `publish --register-with-simulator <url>` signs when `<url>` is a function URL,
+  so pass the control endpoint there. A local simulator URL is called unsigned.
+
+Only an `https` Lambda function URL is ever signed; a control endpoint that is
+anything else (a local simulator) is called unsigned, with a line saying so. The
+calling identity needs `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` on
+the function behind the URL. A signed call that is refused (HTTP 403) prints that
+requirement; missing credentials skip the seed with a message, and neither fails
+the deploy. The signer (`idp_feature_sdk.simulator_auth`) logs no header,
+signature or credential, and drops the DEBUG records of botocore's `botocore.auth` logger while
+it signs, because at DEBUG that logger writes the canonical request, session token
+included. The host's own Unsubscribe call uses the same signer; see
+[A simulator with an IAM-authorized control endpoint](feature-platform.md#a-simulator-with-an-iam-authorized-control-endpoint).
 
 ### Simulator fidelity contract
 

@@ -632,6 +632,19 @@ def serialize_issue_list(issues: List[ProcessingIssue]) -> List[Dict[str, Any]]:
         }
         if issue.root_cause:
             issue_item["rootCause"] = issue.root_cause
+        # The GraphQL `lowerBound` field: the issue's count is "at least N" (a
+        # sharded section's multi-instance probe, #772). Lifted out of `details`
+        # because the API does not expose that blob, and the web UI's record-count
+        # badge has to say "at least" where the issue's message does.
+        if (issue.details or {}).get("lower_bound") is True:
+            issue_item["lowerBound"] = True
+        # The GraphQL `extractedCount` field: how many records extraction returned
+        # for an issue that reports records missing (#753). Lifted out of
+        # `details` for the same reason, so the badge's popover can say "2 of 4"
+        # rather than assuming only the first record was extracted.
+        extracted = (issue.details or {}).get("extracted_instance_count")
+        if isinstance(extracted, int) and not isinstance(extracted, bool):
+            issue_item["extractedCount"] = extracted
         if issue.details:
             issue_item["details"] = json.dumps(issue.details, default=str)
         issues_data.append(issue_item)

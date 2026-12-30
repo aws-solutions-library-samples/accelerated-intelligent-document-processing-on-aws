@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from idp_sdk._core.call_scope import isolated_calls
 from idp_sdk._core.naming import resolve_config_profile
 from idp_sdk.exceptions import IDPConfigurationError
 from idp_sdk.models.discovery import (
@@ -23,6 +24,7 @@ from idp_sdk.models.discovery import (
 logger = logging.getLogger(__name__)
 
 
+@isolated_calls
 class DiscoveryOperation:
     """Document class discovery operations.
 
@@ -300,7 +302,8 @@ class DiscoveryOperation:
             discovery = ClassesDiscovery(
                 input_bucket="local",
                 input_prefix=doc_path.name,
-                region=self._client._region,
+                # The Region the stack was found in, not the shell's AWS_REGION.
+                region=self._client.config._resolved_region(),
                 lambda_hook_staging_bucket=self._hook_staging_bucket(stack_name),
             )
 
@@ -481,7 +484,9 @@ class DiscoveryOperation:
                 discovery = ClassesDiscovery(
                     input_bucket="local",
                     input_prefix=doc_path.name,
-                    region=self._client._region,
+                    # The Region the stack was found in, not the shell's
+                    # AWS_REGION.
+                    region=self._client.config._resolved_region(),
                     version=config_version,
                     lambda_hook_staging_bucket=staging_bucket,
                 )
@@ -495,7 +500,7 @@ class DiscoveryOperation:
                 discovery = ClassesDiscovery(
                     input_bucket="local",
                     input_prefix=doc_path.name,
-                    region=self._client._region,
+                    region=self._client.config._resolved_region(),
                     version=None,
                     lambda_hook_staging_bucket=staging_bucket,
                 )
@@ -839,7 +844,8 @@ class DiscoveryOperation:
         # into. A per-call `region` that differs from the client's gets a client
         # of its own, so the stack is looked up where the models are called. A
         # Region resolved from `AWS_REGION` alone needs no such client: the
-        # configuration bridge hands it to the lookup.
+        # configuration operations resolve it the same way for the lookup and
+        # bind it for the call (`ConfigOperation._configure_config_env`).
         client = self._client
         try:
             resolved_region = self._require_region_of(region or client._region)
@@ -1049,7 +1055,8 @@ class DiscoveryOperation:
         save with no `CONFIGURATION_BUCKET` cannot record that profile's revision:
         for a profile that already has history it is refused, and for a new one it
         is saved with no history (#1778). Delegates to the config operations, which
-        own the lookup of both and the region bridge.
+        own the lookup of both and bind them, with the Region, for the current
+        call only (never in ``os.environ``).
         """
         return self._client.config._configure_config_env(stack_name)
 

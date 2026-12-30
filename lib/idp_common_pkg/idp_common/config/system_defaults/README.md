@@ -231,6 +231,31 @@ policy rule validation on or off, or replace a profile's routing rules with the
 built-in table. The header comment lists the sections the file
 copies, switches off and leaves out.
 
+A Blueprint-mode template (`pattern="pattern-1"`) also writes
+`use_aws_blueprints: true`. `pattern_for_config(config)` is the one reading of that
+flag into a pattern, and the readers that are not given a pattern use it: the SDK's
+`config.validate` (so `idp-cli config-validate`) and `config.upload` validation, the
+`deploy --custom-config` merge, the stack's
+`UpdateConfiguration` custom resource (through its `detect_pattern_from_config`
+wrapper), and
+`get_minimal_config` below. `validate_config` itself merges over the pattern its
+caller passes. The flag also lands in the stored profile, which is what the pipeline
+branches on, so without it the template was stored as Pipeline mode. A Pipeline-mode
+template leaves the flag out, so uploading it over a Blueprint-mode profile keeps that
+profile's mode.
+
+`get_minimal_config(config, pattern=None)` is the reverse direction, what
+`idp-cli config-download --format minimal` writes: the values of `config` that differ
+from the defaults its mode selects (or `pattern` names). It always keeps the keys that
+say which defaults the rest is a diff against: `use_aws_blueprints` as a bool (a
+source holding only `use_bda` is written with the current name), `blueprint_service`
+in Blueprint mode, and every value the two roots hold differently, derived from the
+two files (today `notes` besides the flag). Without them a Blueprint-mode file
+uploaded over the stack's Pipeline-mode default profile became a Pipeline-mode
+profile ([#2905](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2905)).
+Any other value equal to the defaults takes the value of whatever the file is merged
+over, so the full configuration is the exact copy.
+
 ## Example: Minimal User Config
 
 Users only need to specify what differs from defaults:

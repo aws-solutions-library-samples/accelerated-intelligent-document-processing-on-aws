@@ -11,6 +11,19 @@ import MarkdownViewer from '../document-viewer/MarkdownViewer';
 import PageImageViewer from '../common/PageImageViewer';
 import { getFileContents, uploadDocument } from '../../graphql/generated';
 import { displayImageUri } from '../common/page-image-uri';
+import { getErrorMessage } from '../../utils/errorUtils';
+import {
+  colorBackgroundCellShaded,
+  colorBackgroundContainerContent,
+  colorBackgroundItemSelected,
+  colorBorderDividerSecondary,
+  colorBorderItemSelected,
+  colorTextEmpty,
+  colorTextStatusError,
+  colorTextStatusInactive,
+  colorTextStatusSuccess,
+  colorTextStatusWarning,
+} from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 const logger = new ConsoleLogger('PageTextEditorModal');
@@ -22,6 +35,11 @@ const CONFIDENCE_HIGH = 90;
 const CONFIDENCE_MEDIUM = 70;
 
 const messages = defineMessages<{
+  noFileResponse: NoMessageValues;
+  binaryContent: NoMessageValues;
+  invalidS3Uri: NoMessageValues;
+  putMethodUnsupported: NoMessageValues;
+  uploadFailed: { readonly error: string };
   loadFailed: { readonly error: string };
   saveFailed: { readonly page: string; readonly error: string };
   restored: { readonly page: string };
@@ -58,6 +76,35 @@ const messages = defineMessages<{
   renderedReadOnly: NoMessageValues;
   markdownNote: NoMessageValues;
 }>({
+  noFileResponse: {
+    id: 'documents.pageText.noFileResponse',
+    defaultMessage: 'No response from getFileContents',
+    description:
+      'Error in the page text dialog, after "Failed to load page content:", when the server returned nothing for the page\'s text file. getFileContents is the name of the server call.',
+  },
+  binaryContent: {
+    id: 'documents.pageText.binaryContent',
+    defaultMessage: 'Text file contains binary content',
+    description: 'Error in the page text dialog, after "Failed to load page content:", when the page\'s text file is not text.',
+  },
+  invalidS3Uri: {
+    id: 'documents.pageText.invalidS3Uri',
+    defaultMessage: 'Invalid S3 URI format',
+    description:
+      'Error in the page text dialog, after the save failed, when the address of the page text file (an S3 URI such as s3://bucket/key) is malformed.',
+  },
+  putMethodUnsupported: {
+    id: 'documents.pageText.putMethodUnsupported',
+    defaultMessage: 'Server returned PUT method which is not supported',
+    description:
+      'Error in the page text dialog, after the save failed, when the server asks for an upload method (PUT) that this dialog does not support. PUT is an HTTP method name.',
+  },
+  uploadFailed: {
+    id: 'documents.pageText.uploadFailed',
+    defaultMessage: 'Upload failed: {error}',
+    description:
+      "Error in the page text dialog, after the save failed, when storing the file was refused. {error} is the storage service's own response text, in English.",
+  },
   loadFailed: {
     id: 'documents.pageText.loadFailed',
     defaultMessage: 'Failed to load page content: {error}',
@@ -380,10 +427,10 @@ interface Unfinished {
  * Lines without confidence are drawn neutral.
  */
 const confidenceColor = (confidence: number | null | undefined): string => {
-  if (confidence === null || confidence === undefined) return '#888';
-  if (confidence >= CONFIDENCE_HIGH) return '#2ca02c';
-  if (confidence >= CONFIDENCE_MEDIUM) return '#ff7f0e';
-  return '#d62728';
+  if (confidence === null || confidence === undefined) return colorTextStatusInactive;
+  if (confidence >= CONFIDENCE_HIGH) return colorTextStatusSuccess;
+  if (confidence >= CONFIDENCE_MEDIUM) return colorTextStatusWarning;
+  return colorTextStatusError;
 };
 
 /**
@@ -533,10 +580,10 @@ const PageTextEditorModal = ({
 
       const textResult = textResponse.data?.getFileContents;
       if (!textResult) {
-        throw new Error('No response from getFileContents');
+        throw new Error(intl.formatMessage(messages.noFileResponse));
       }
       if (textResult.isBinary) {
-        throw new Error('Text file contains binary content');
+        throw new Error(intl.formatMessage(messages.binaryContent));
       }
 
       // Extract plain text from JSON wrapper
@@ -580,8 +627,9 @@ const PageTextEditorModal = ({
       }
     } catch (err) {
       logger.error('Error fetching content:', err);
-      // String(), as the template literal did: the API client rejects with a plain `{ errors }` object, which has no message.
-      setError(intl.formatMessage(messages.loadFailed, { error: String((err as Error).message) }));
+      // The API client rejects with a plain `{ errors }` object: getErrorMessage reads its text, and words a UiError
+      // and the server's codes in the UI's language.
+      setError(intl.formatMessage(messages.loadFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setIsLoading(false);
     }
@@ -604,7 +652,7 @@ const PageTextEditorModal = ({
       logger.info('Saved text content to:', savedUri);
     } catch (err) {
       logger.error('Error saving content:', err);
-      setError(intl.formatMessage(messages.saveFailed, { page: id, error: String((err as Error).message) }));
+      setError(intl.formatMessage(messages.saveFailed, { page: id, error: getErrorMessage(err, intl) }));
       setIsSaving(false);
       return;
     }
@@ -615,7 +663,7 @@ const PageTextEditorModal = ({
       await onSave?.({ pageId: id, textUri: savedUri });
     } catch (err) {
       logger.error('Saved the page text, but the follow-up failed:', err);
-      setUnfinished({ page: { pageId: id, textUri: savedUri }, originalText, message: (err as Error).message });
+      setUnfinished({ page: { pageId: id, textUri: savedUri }, originalText, message: getErrorMessage(err, intl) });
       setIsSaving(false);
       return;
     }
@@ -632,7 +680,7 @@ const PageTextEditorModal = ({
       setUnfinished(null);
       handleCloseModal();
     } catch (err) {
-      setUnfinished({ ...unfinished, message: (err as Error).message, restoreError: undefined });
+      setUnfinished({ ...unfinished, message: getErrorMessage(err, intl), restoreError: undefined });
     } finally {
       setIsRetrying(false);
     }
@@ -649,7 +697,7 @@ const PageTextEditorModal = ({
       setRestored(intl.formatMessage(messages.restored, { page: unfinished.page.pageId }));
       setUnfinished(null);
     } catch (err) {
-      setUnfinished({ ...unfinished, restoreError: intl.formatMessage(messages.restoreFailed, { error: String((err as Error).message) }) });
+      setUnfinished({ ...unfinished, restoreError: intl.formatMessage(messages.restoreFailed, { error: getErrorMessage(err, intl) }) });
     } finally {
       setIsRetrying(false);
     }
@@ -659,7 +707,7 @@ const PageTextEditorModal = ({
     // Parse S3 URI to get bucket and key
     const match = s3Uri.match(/^s3:\/\/([^/]+)\/(.+)$/);
     if (!match) {
-      throw new Error('Invalid S3 URI format');
+      throw new Error(intl.formatMessage(messages.invalidS3Uri));
     }
 
     const [, bucket, fullPath] = match;
@@ -681,7 +729,7 @@ const PageTextEditorModal = ({
     const usePost = usePostMethod?.toLowerCase() === 'true';
 
     if (!usePost) {
-      throw new Error('Server returned PUT method which is not supported');
+      throw new Error(intl.formatMessage(messages.putMethodUnsupported));
     }
 
     // Parse presigned POST data
@@ -704,8 +752,9 @@ const PageTextEditorModal = ({
     });
 
     if (!uploadResponse.ok) {
+      // Stands where the storage service's own English response text goes, so it stays English.
       const errorText = await uploadResponse.text().catch(() => 'Could not read error response');
-      throw new Error(`Upload failed: ${errorText}`);
+      throw new Error(intl.formatMessage(messages.uploadFailed, { error: errorText }));
     }
 
     return s3Uri; // Return the same URI (content updated in place)
@@ -930,10 +979,10 @@ const PageTextEditorModal = ({
                     )}
                     <div
                       style={{
-                        border: '1px solid #e9ebed',
+                        border: `1px solid ${colorBorderDividerSecondary}`,
                         height: EDITOR_HEIGHT,
                         overflow: 'auto',
-                        backgroundColor: '#fff',
+                        backgroundColor: colorBackgroundContainerContent,
                       }}
                     >
                       {lines.length === 0 && signatures.length === 0 ? (
@@ -967,15 +1016,15 @@ const PageTextEditorModal = ({
                                 alignItems: 'center',
                                 gap: '8px',
                                 padding: '4px 8px',
-                                borderBottom: '1px solid #f2f3f3',
+                                borderBottom: `1px solid ${colorBorderDividerSecondary}`,
                                 cursor: canHighlight ? 'pointer' : 'default',
-                                backgroundColor: isSelected ? '#f0f7ff' : 'transparent',
-                                borderLeft: isSelected ? '3px solid #0972d3' : '3px solid transparent',
+                                backgroundColor: isSelected ? colorBackgroundItemSelected : 'transparent',
+                                borderLeft: isSelected ? `3px solid ${colorBorderItemSelected}` : '3px solid transparent',
                               }}
                             >
                               <span style={{ fontSize: '13px', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>
                                 {line.text || (
-                                  <em style={{ color: '#888' }}>
+                                  <em style={{ color: colorTextEmpty }}>
                                     <FormattedMessage {...messages.emptyLine} />
                                   </em>
                                 )}
@@ -1023,10 +1072,10 @@ const PageTextEditorModal = ({
                                   alignItems: 'center',
                                   gap: '8px',
                                   padding: '4px 8px',
-                                  borderBottom: '1px solid #f2f3f3',
+                                  borderBottom: `1px solid ${colorBorderDividerSecondary}`,
                                   cursor: canHighlight ? 'pointer' : 'default',
-                                  backgroundColor: isSelected ? '#f0f7ff' : 'transparent',
-                                  borderLeft: isSelected ? '3px solid #0972d3' : '3px solid transparent',
+                                  backgroundColor: isSelected ? colorBackgroundItemSelected : 'transparent',
+                                  borderLeft: isSelected ? `3px solid ${colorBorderItemSelected}` : '3px solid transparent',
                                 }}
                               >
                                 <span style={{ fontSize: '13px' }}>
@@ -1075,7 +1124,7 @@ const PageTextEditorModal = ({
                       <FormattedMessage {...messages.markdownNote} />
                     </Box>
                     {markdownSubMode === 'raw' ? (
-                      <div style={{ border: '1px solid #e9ebed', height: EDITOR_HEIGHT }}>
+                      <div style={{ border: `1px solid ${colorBorderDividerSecondary}`, height: EDITOR_HEIGHT }}>
                         <Editor
                           key="editor-markdown"
                           height={EDITOR_HEIGHT}
@@ -1097,11 +1146,11 @@ const PageTextEditorModal = ({
                     ) : (
                       <div
                         style={{
-                          border: '1px solid #e9ebed',
+                          border: `1px solid ${colorBorderDividerSecondary}`,
                           height: EDITOR_HEIGHT,
                           overflow: 'auto',
                           padding: '16px',
-                          backgroundColor: '#fafafa',
+                          backgroundColor: colorBackgroundCellShaded,
                         }}
                         className="page-text-markdown-preview"
                       >

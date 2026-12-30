@@ -1269,6 +1269,8 @@ def main():
         MONITOR_HANDOFF_MARKER,
         "pipeline_execution_id.txt",
         CI_RUN_OPTIONS_FILE,
+        # The compact Slack body; nightly_notification re-sends it on a failed post.
+        "slack_summary.txt",
     ):
         pathlib.Path(stale).unlink(missing_ok=True)
 

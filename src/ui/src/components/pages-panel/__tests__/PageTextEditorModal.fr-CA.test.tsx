@@ -10,6 +10,7 @@ import React from 'react';
 import { screen, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useIntl } from 'react-intl';
 import { renderWithIntl } from '../../../test-utils/renderWithIntl';
 
 // One value per mocked module for every render, with the mock set of the signatures test; the
@@ -109,5 +110,56 @@ describe('the page text dialog and the Source view under en', () => {
   it('reads the loading text of the Source view in English', async () => {
     renderWithIntl(sourceView);
     expect(await screen.findByText('Loading document...')).toBeInTheDocument();
+  });
+});
+
+/**
+ * The page's text file holds binary content, so the dialog's load error shows the reason. The
+ * answer is held back until `release()`, as a dialog opened after the app loaded gets it: the
+ * error text is worded when it is thrown.
+ */
+const binaryText = () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  state.graphql.mockImplementation(({ variables }: { variables: { s3Uri: string } }) =>
+    variables.s3Uri.endsWith('result.json')
+      ? held.then(() => ({ data: { getFileContents: { content: '', isBinary: true } } }))
+      : new Promise(() => undefined),
+  );
+  return release;
+};
+
+/** Shows a French text once the catalog has arrived. */
+const CatalogProbe = (): React.JSX.Element => {
+  const intl = useIntl();
+  return <p>{intl.formatMessage({ id: 'documents.pageText.viewTitle', defaultMessage: 'View Page {page} Text' }, { page: '1' })}</p>;
+};
+
+describe('the page text load error', () => {
+  it('words its reason in French under fr-CA', async () => {
+    const release = binaryText();
+    const { rerender } = renderWithIntl(<CatalogProbe />, {
+      ...FR_CA,
+      messages: {
+        ...FR,
+        'documents.pageText.loadFailed': 'Échec du chargement du contenu de la page : {error}',
+        'documents.pageText.binaryContent': 'Le fichier texte contient des données binaires',
+      },
+    });
+    // The dialog opens once the catalog is in, as it does in the app.
+    expect(await screen.findByText('Afficher le texte de la page 1')).toBeInTheDocument();
+    rerender(dialog);
+    release();
+    expect(
+      await screen.findByText('Échec du chargement du contenu de la page : Le fichier texte contient des données binaires'),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps today’s English under en', async () => {
+    binaryText()();
+    renderWithIntl(dialog);
+    expect(await screen.findByText('Failed to load page content: Text file contains binary content')).toBeInTheDocument();
   });
 });

@@ -31,11 +31,15 @@ UPGRADE_NEUTRALISER = "UpgradeNeutraliser"
 #: template of another layout removes the wrong set without noticing: the release
 #: that made every function a container image renamed or replaced the resources the
 #: earlier transformers name, and one of those, run over it, writes a template
-#: CloudFormation refuses. A release whose template changes what a transform has to
-#: remove raises the value in ``template.yaml`` and here together;
-#: ``test_template_transform_format.py`` holds the two equal.
+#: CloudFormation refuses. A release whose template change would make a transformer
+#: of the previous value write a wrong or invalid template raises the value in
+#: ``template.yaml`` and here together; a change that only adds something the older
+#: transformer leaves in place harmlessly (an unused parameter, a condition or rule
+#: whose parameters are still declared) does not. ``test_template_transform_format.py``
+#: holds the two equal.
 TRANSFORM_FORMAT_KEY = "IdpTransformFormat"
-SUPPORTED_TRANSFORM_FORMAT = 2
+#: 3: section vector search (#2176) added resources both transforms remove.
+SUPPORTED_TRANSFORM_FORMAT = 3
 
 
 class TemplateFormatError(ValueError):
@@ -91,6 +95,78 @@ def check_transform_format(template: Dict[str, Any], variant: str) -> None:
             "idp-cli of that release, or deploy that release with --from-code "
             "from its own checkout."
         )
+
+
+#: The condition that creates section vector search's resources (#2176).
+SECTION_VECTORS_CONDITION = "ShouldCreateSectionVectors"
+#: The stack parameter that sets it.
+SECTION_VECTORS_PARAMETER = "SectionVectorSearch"
+
+
+def _collapse_section_vector_ifs(node: Any) -> Any:
+    """Each ``Fn::If [ShouldCreateSectionVectors, a, b]`` replaced by ``b``."""
+    if isinstance(node, dict):
+        branch = node.get("Fn::If")
+        if (
+            len(node) == 1
+            and isinstance(branch, list)
+            and len(branch) == 3
+            and branch[0] == SECTION_VECTORS_CONDITION
+        ):
+            return _collapse_section_vector_ifs(branch[2])
+        return {k: _collapse_section_vector_ifs(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_collapse_section_vector_ifs(v) for v in node]
+    return node
+
+
+def force_section_vectors_off(template: Dict[str, Any]) -> None:
+    """Leave section vector search (#2176) out of a transformed template.
+
+    Both transforms leave it out: headless removes the agents that search it, and
+    GovCloud has no multimodal embedding model to write it and no
+    ``AWS::S3Vectors::*`` resource types (cfn-lint's us-gov-west-1 registry), so
+    a resource left under a false condition still fails E3006 there. The
+    resources and outputs under ``ShouldCreateSectionVectors`` are removed, every
+    ``Fn::If`` on it takes its else branch, and the condition itself stays, made
+    false, for the conditions built on it. Call it before
+    ``prune_upgrade_neutraliser_ordering``, which drops the removed names from
+    the neutraliser's ordering.
+    """
+    conditions = template.get("Conditions", {})
+    if SECTION_VECTORS_CONDITION not in conditions:
+        return
+    for section in ("Resources", "Outputs"):
+        entries = template.get(section) or {}
+        for name in [
+            n
+            for n, body in entries.items()
+            if isinstance(body, dict)
+            and body.get("Condition") == SECTION_VECTORS_CONDITION
+        ]:
+            del entries[name]
+    for section in ("Resources", "Outputs"):
+        if section in template:
+            template[section] = _collapse_section_vector_ifs(template[section])
+    conditions[SECTION_VECTORS_CONDITION] = {"Fn::Equals": ["false", "true"]}
+    # The parameter now selects nothing: offering it would invite a setting that
+    # is silently ignored. The condition reads it, so it is pinned there instead.
+    parameters = template.get("Parameters") or {}
+    if SECTION_VECTORS_PARAMETER in parameters:
+        del parameters[SECTION_VECTORS_PARAMETER]
+    interface = (template.get("Metadata") or {}).get(
+        "AWS::CloudFormation::Interface"
+    ) or {}
+    interface.get("ParameterLabels", {}).pop(SECTION_VECTORS_PARAMETER, None)
+    if interface.get("ParameterGroups"):
+        for group in interface["ParameterGroups"]:
+            names = group.get("Parameters") or []
+            if SECTION_VECTORS_PARAMETER in names:
+                names.remove(SECTION_VECTORS_PARAMETER)
+        interface["ParameterGroups"] = [
+            g for g in interface["ParameterGroups"] if g.get("Parameters")
+        ]
+    logger.info(f"Removed section vector search ({SECTION_VECTORS_CONDITION})")
 
 
 def _named_in(node: Any) -> Set[str]:
@@ -557,6 +633,9 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ExternalIdPEmailMutable",
             # The web UI client's refresh-token lifetime; no client in headless
             "RefreshTokenValidityHours",
+            # How the web UI's user pool sends email (#2794); no pool in headless
+            "CognitoEmailSesIdentityArn",
+            "CognitoEmailFromAddress",
             # Public-template version-check (UI-only feature — resolver
             # removed above in self.appsync_resources). Drop the params so
             # the headless template doesn't expose unused UI configuration.
@@ -610,6 +689,10 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "CreateExternalAppClient",
             # Reads RefreshTokenValidityHours, a web UI client setting (removed below)
             "HasCustomRefreshTokenValidity",
+            # Read the user pool's email parameters (removed above); the pool was
+            # their only consumer
+            "UseSesForCognitoEmail",
+            "HasCognitoEmailFromAddress",
             # Used only by the removed VersionCheckResolverFunction (AppSync UI feature)
             "HasPublicArtifactsBucket",
             # Tests the AdminEmail parameter against the CI sentinel to suppress
@@ -635,6 +718,10 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         self.rules_to_remove: Set[str] = {
             # Asserts ExternalIdPGroupAttributeName, removed with the IdP parameters
             "TenantGrantFromIdpClaimNeedsGroupAttribute",
+            # Reads the user pool's email parameters, removed with the pool. An
+            # older idp-cli leaves these parameters, conditions and rule in place
+            # harmlessly, so this needs no IdpTransformFormat change.
+            "CognitoEmailFromAddressNeedsSesIdentity",
         }
 
         # ---- Parameter groups to remove ----
@@ -912,6 +999,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         if "IsS3VectorsVectorStore" in conditions:
             conditions["IsS3VectorsVectorStore"] = {"Fn::Equals": ["false", "true"]}
             logger.info("Forced IsS3VectorsVectorStore to always False")
+        force_section_vectors_off(template)
 
         removed: List[str] = []
         for condition_name in list(conditions.keys()):
@@ -1776,6 +1864,9 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         #     AgentChatProcessorFunction / ChatWithDocumentProcessorFunction via
         #     the UI REST API — the streaming function is not in that path.
         template = self._remove_lwa_dependent_functions(template)
+        # 3c. Section vector search (#2176): GovCloud has no AWS::S3Vectors::*
+        #     resource types and no multimodal embedding model to write it.
+        force_section_vectors_off(template)
         prune_upgrade_neutraliser_ordering(template)
         # 4. Force WebUIHosting=APIGateway.
         template = self._force_apigateway_hosting(template)

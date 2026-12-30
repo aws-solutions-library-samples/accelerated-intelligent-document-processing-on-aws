@@ -4,6 +4,8 @@ include idp_common/config/system_defaults/*.yaml
 include idp_common/config/system_defaults/*.md
 # One file per default prompt, referenced from the base-*.yaml files
 recursive-include idp_common/config/system_defaults/prompts *.txt
+# The web UI labels the chat agents name (scripts/generate_agent_ui_labels.py)
+include idp_common/ui_language/labels.json
 
 # Exclude build artifacts
 global-exclude build/*

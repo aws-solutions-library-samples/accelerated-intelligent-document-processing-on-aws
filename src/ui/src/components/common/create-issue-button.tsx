@@ -5,7 +5,7 @@ import { ButtonDropdown } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import useDeploymentContext from '../../hooks/use-deployment-context';
-import { buildBugReportUrl, buildFeatureRequestUrl } from '../../utils/github-feedback';
+import { buildBugReportUrl, buildFeatureRequestUrl, feedbackNotes } from '../../utils/github-feedback';
 
 interface CreateIssueButtonProps {
   /**
@@ -55,10 +55,11 @@ const CreateIssueButton = ({ findings, titleHint, variant = 'normal' }: CreateIs
   // Troubleshoot-agent field: this button is also rendered from the Agent
   // Companion Chat, where the answer need not be about a document failure at
   // all, so that field's heading would mislabel it.
-  const bugUrl = buildBugReportUrl(deploymentContext, titleHint ? { objectKey: titleHint } : undefined, findings);
+  const notes = feedbackNotes(intl);
+  const bugUrl = buildBugReportUrl(deploymentContext, titleHint ? { objectKey: titleHint } : undefined, findings, notes);
   // Carry the same context (e.g. the chat answer) into the feature request so
   // "Request a feature" from chat isn't empty of context either.
-  const featureUrl = buildFeatureRequestUrl(deploymentContext, findings);
+  const featureUrl = buildFeatureRequestUrl(deploymentContext, findings, notes);
 
   return (
     <ButtonDropdown

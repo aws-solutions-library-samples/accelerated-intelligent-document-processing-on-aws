@@ -214,21 +214,19 @@ def test_the_temporary_baked_files_are_removed_from_the_project(
     assert leftovers == []
 
 
-def test_make_public_tags_every_upload_public_read(
-    demo_feature_project: Path, feature_bucket: str
+def test_make_public_writes_no_object_acl(
+    demo_feature_project: Path, feature_bucket: str, public_acl
 ) -> None:
-    """A cross-account install fetches these over plain HTTPS. One artifact left
-    private is enough to fail the install — and it fails in the *installing*
-    account, which the publisher never sees."""
+    """A cross-account install fetches these over plain HTTPS, and the read
+    comes from the bucket policy's prefix grant: an object ACL is refused by
+    buckets with S3's default Object Ownership, so no upload may carry one
+    (#2980). `publish()`'s grant is tested below."""
     _run_upload(demo_feature_project, feature_bucket, make_public=True)
     s3 = boto3.client("s3", region_name="us-east-1")
-    for key in _keys(feature_bucket):
-        grants = s3.get_object_acl(Bucket=feature_bucket, Key=key)["Grants"]
-        assert any(
-            g.get("Grantee", {}).get("URI", "").endswith("AllUsers")
-            and g.get("Permission") == "READ"
-            for g in grants
-        ), key
+    keys = _keys(feature_bucket)
+    assert keys
+    for key in keys:
+        assert not public_acl(s3, feature_bucket, key), key
 
 
 def test_private_is_the_default(
@@ -572,12 +570,12 @@ def test_the_published_manifest_is_stable_byte_for_byte(
 # ---------------------------------------------------------------------------
 
 
-def test_latest_json_is_written_public_when_asked(
-    demo_feature_project: Path, feature_bucket: str
+def test_latest_json_carries_no_acl_even_when_public(
+    demo_feature_project: Path, feature_bucket: str, public_acl
 ) -> None:
     """latest.json is read anonymously by a host in another account resolving the
-    current version. Left private, the host reads a 403 and shows the feature as
-    having no published version."""
+    current version; it sits under the extension's prefix, which the bucket
+    policy grants, so it is written with no ACL (#2980)."""
     manifest = load_manifest(demo_feature_project)
     bundle_info = validate_bundle(
         demo_feature_project / manifest.ui.bundlePath, _FEATURE_ID, _VERSION
@@ -591,10 +589,7 @@ def test_latest_json_is_written_public_when_asked(
         bundle_info=bundle_info,
         make_public=True,
     )
-    grants = s3.get_object_acl(Bucket=feature_bucket, Key=f"{_BASE}/latest.json")[
-        "Grants"
-    ]
-    assert any(g.get("Grantee", {}).get("URI", "").endswith("AllUsers") for g in grants)
+    assert not public_acl(s3, feature_bucket, f"{_BASE}/latest.json")
     payload = json.loads(_get(feature_bucket, f"{_BASE}/latest.json"))
     assert payload["bundleSha256"] == bundle_info.sha256
 
@@ -980,50 +975,77 @@ def test_an_explicit_simulator_product_code_overrides_the_derived_one(
 
 
 def test_a_public_publish_reaches_the_objects_sam_package_uploaded(
-    demo_feature_project: Path, feature_bucket: str, monkeypatch
+    demo_feature_project: Path, feature_bucket: str, monkeypatch, public_read
 ) -> None:
-    """The post-upload ACL pass, exercised through `publish()` rather than by
-    calling it directly.
+    """`publish(make_public=True)` grants anonymous read on the extension's
+    prefix through the bucket policy, which covers the code and layer zips
+    `sam package` uploads under `<base>/<version>/sam-objects/` with no ACL, and
+    reaches no other extension in the bucket (#2980).
 
-    `sam package` uploads the Lambda code and layer zips itself, under
-    `<base>/<version>/sam-objects/`, and it takes no ACL flag — so the per-upload
-    ACL the publisher applies to its *own* objects never touches them. Without the
-    sweep those zips stay private, every artifact the publisher uploaded looks
-    correctly public, and the failure appears only in a *deploying* account as an
-    S3 403 when Lambda fetches the layer.
-
-    That is why this drives `publish(make_public=True)` with an already-private
-    object planted under the extension base: asserting only the publisher's own
-    uploads are public cannot distinguish a working sweep from no sweep at all.
-    (Measured: disabling the sweep in `publish()` left the whole suite green
-    before this test existed.)
+    It also checks, before `latest.json` moves, that the template answers a
+    request with no credentials; moto does not evaluate bucket policies for
+    unsigned requests, so that check is recorded here rather than run.
     """
     s3 = boto3.client("s3", region_name="us-east-1")
     layer_key = f"{_VERSION_PREFIX}sam-objects/deadbeefcafe"
     s3.put_object(Bucket=feature_bucket, Key=layer_key, Body=b"layer-zip")
+    other = "extensions/another-feature/template.yaml"
+    s3.put_object(Bucket=feature_bucket, Key=other, Body=b"private")
+    assert not public_read(s3, feature_bucket, layer_key)
 
-    def _is_public(key: str) -> bool:
-        return any(
-            g.get("Grantee", {}).get("URI", "").endswith("AllUsers")
-            and g.get("Permission") == "READ"
-            for g in s3.get_object_acl(Bucket=feature_bucket, Key=key)["Grants"]
-        )
-
-    assert not _is_public(layer_key), "the planted object must start private"
-
-    # Skip the SAM round trip; the raw source template already carries the tokens.
     monkeypatch.setattr(
         FeaturePublisher,
         "_sam_build_and_package",
         lambda self, **_kw: self.project_dir / "template.yaml",
     )
+    order: list = []
+    real_latest = FeaturePublisher._update_latest_json
+
+    def _latest(self, **kw):
+        order.append("latest.json")
+        return real_latest(self, **kw)
+
+    monkeypatch.setattr(FeaturePublisher, "_update_latest_json", _latest)
+    monkeypatch.setattr(
+        FeaturePublisher,
+        "_verify_anonymous_read",
+        lambda self, region, bucket, key: order.append(f"verify:{key}"),
+    )
     FeaturePublisher(demo_feature_project).publish(
         feature_bucket=feature_bucket, region="us-east-1", make_public=True
     )
 
-    assert _is_public(layer_key)
-    # latest.json, written by put_object rather than upload_file, is covered too.
-    assert _is_public(f"{_BASE}/latest.json")
+    assert public_read(s3, feature_bucket, layer_key)
+    assert public_read(s3, feature_bucket, f"{_BASE}/latest.json")
+    assert public_read(s3, feature_bucket, f"{_BASE}/template.yaml")
+    assert not public_read(s3, feature_bucket, other)
+    assert not public_read(s3, feature_bucket, "unrelated.txt")
+    assert order == [f"verify:{_BASE}/template.yaml", "latest.json"]
+
+
+def test_a_public_publish_that_is_not_anonymously_readable_keeps_latest_json(
+    demo_feature_project: Path, feature_bucket: str, monkeypatch
+) -> None:
+    """A grant that does not take effect (account-level Block Public Access, say)
+    fails the publish before `latest.json` points customers at the version."""
+    monkeypatch.setattr(
+        FeaturePublisher,
+        "_sam_build_and_package",
+        lambda self, **_kw: self.project_dir / "template.yaml",
+    )
+
+    class _Denied:
+        def head_object(self, **_kw):
+            raise RuntimeError("An error occurred (403) when calling HeadObject")
+
+    monkeypatch.setattr(
+        FeaturePublisher, "_anonymous_s3_client", lambda self, region: _Denied()
+    )
+    with pytest.raises(RuntimeError, match="latest.json was not moved"):
+        FeaturePublisher(demo_feature_project).publish(
+            feature_bucket=feature_bucket, region="us-east-1", make_public=True
+        )
+    assert f"{_BASE}/latest.json" not in _keys(feature_bucket)
 
 
 def test_a_private_publish_leaves_the_sam_objects_private(

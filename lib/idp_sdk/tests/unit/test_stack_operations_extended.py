@@ -105,6 +105,7 @@ class FakeDeployer:
         self.deploy_result = {}
         self.delete_result = {}
         self.cleanup_result = {}
+        self.retained_kms_keys_result = None
         self.exists_result = True
         self.parameters_result = {}
         self.status_result = None
@@ -125,9 +126,23 @@ class FakeDeployer:
         self.calls["delete_stack"] = kwargs
         return self.delete_result
 
+    def _cleanup_additional_resources(self, identifier):
+        self.calls["_cleanup_additional_resources"] = identifier
+
     def cleanup_retained_resources(self, identifier):
         self.calls["cleanup_retained_resources"] = identifier
         return self.cleanup_result
+
+    def retained_kms_keys(self, identifier):
+        self.calls["retained_kms_keys"] = identifier
+        return self.retained_kms_keys_result
+
+    def take_delete_notes(self):
+        self.calls["take_delete_notes"] = True
+        return []
+
+    def release_lambda_enis(self, stack_name, result):
+        self.calls["release_lambda_enis"] = stack_name
 
     # -- reads -------------------------------------------------------------
     def _stack_exists(self, name):
@@ -587,6 +602,41 @@ class TestDelete:
         assert "cleanup_retained_resources" not in deployer.calls
         assert result.cleanup_result is None
 
+    def test_a_completed_delete_reports_what_still_uses_the_retained_key(
+        self, deployer, aws_credentials
+    ):
+        """Without the force cleanup the retained table is kept, so the retained
+        key and what it still encrypts are read from the deleted stack by id."""
+        stack_id = "arn:aws:cloudformation:us-east-1:123456789012:stack/x/abc"
+        deployer.delete_result = {
+            "success": True,
+            "status": "DELETE_COMPLETE",
+            "stack_id": stack_id,
+        }
+        deployer.retained_kms_keys_result = {
+            "kms_keys_retained": ["k"],
+            "kms_key_users": {"k": {"users": ["DynamoDB table t"], "unchecked": []}},
+        }
+
+        result = _client().stack.delete()
+
+        assert deployer.calls["retained_kms_keys"] == stack_id
+        assert result.retained_kms_keys == deployer.retained_kms_keys_result
+
+    def test_a_forced_delete_reads_the_key_from_the_cleanup_instead(
+        self, deployer, aws_credentials
+    ):
+        deployer.delete_result = {
+            "success": True,
+            "status": "DELETE_COMPLETE",
+            "stack_id": "arn:aws:cloudformation:us-east-1:123456789012:stack/x/abc",
+        }
+
+        result = _client().stack.delete(force_delete_all=True)
+
+        assert "retained_kms_keys" not in deployer.calls
+        assert result.retained_kms_keys is None
+
     def test_wait_false_is_passed_through_when_not_forced(
         self, deployer, aws_credentials
     ):
@@ -598,6 +648,7 @@ class TestDelete:
             "stack_name": STACK_NAME,
             "empty_buckets": True,
             "wait": False,
+            "defer_eni_release": True,
         }
 
     def test_an_initiated_delete_counts_as_a_successful_initiation(
@@ -914,6 +965,53 @@ class TestMonitor:
         assert result.success is True
         assert result.status == "DELETE_COMPLETE"
         assert result.outputs == {}
+        # Never listed, so there is no id to clean up after.
+        assert "_cleanup_additional_resources" not in deployer.calls
+
+    def test_a_watched_delete_cleans_up_after_the_stack_as_a_waited_one_does(
+        self, deployer, aws_credentials, fake_clock
+    ):
+        """``idp-cli delete --wait`` after a delete that did not wait watches it
+        here; the cleanup a waited delete runs (the retained Knowledge Base roles
+        among it, #2964) runs too, for the id the stack had while it was listed."""
+        stack_id = "arn:aws:cloudformation:us-east-1:123456789012:stack/s/1"  # arn-partition-ok: test fixture
+        deployer.cfn = FakeCfn(
+            [
+                {
+                    "Stacks": [
+                        {"StackStatus": "DELETE_IN_PROGRESS", "StackId": stack_id}
+                    ]
+                },
+                _client_error("Stack with id s does not exist"),
+            ]
+        )
+
+        result = _client().stack.monitor(operation="DELETE")
+
+        assert result.success is True
+        assert deployer.calls["_cleanup_additional_resources"] == stack_id
+
+    def test_a_delete_watched_only_to_observe_cleans_up_nothing(
+        self, deployer, aws_credentials, fake_clock
+    ):
+        stack_id = "arn:aws:cloudformation:us-east-1:123456789012:stack/s/1"  # arn-partition-ok: test fixture
+        deployer.cfn = FakeCfn(
+            [
+                {
+                    "Stacks": [
+                        {"StackStatus": "DELETE_IN_PROGRESS", "StackId": stack_id}
+                    ]
+                },
+                _client_error("Stack with id s does not exist"),
+            ]
+        )
+
+        result = _client().stack.monitor(
+            operation="DELETE", clean_up_after_delete=False
+        )
+
+        assert result.success is True
+        assert "_cleanup_additional_resources" not in deployer.calls
 
     def test_a_delete_reporting_no_stacks_is_also_a_success(
         self, deployer, aws_credentials, fake_clock

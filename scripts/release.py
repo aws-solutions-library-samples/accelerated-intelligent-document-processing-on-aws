@@ -359,7 +359,18 @@ def fetch(url: str) -> str:
 
 
 def verify_artifacts(version: str) -> list[str]:
-    """Unauthenticated checks from section 5 of docs/release-runbook.md. Returns problems."""
+    """Unauthenticated checks from section 5 of docs/release-runbook.md, each of
+    :data:`ARTIFACT_CHECKS` in turn. Returns problems."""
+    problems = []
+    for _, name in ARTIFACT_CHECKS:
+        problems.extend(globals()[name](version))
+    return problems
+
+
+def template_problems(version: str) -> list[str]:
+    """Each Region's versioned and floating main template must be anonymously
+    readable, its ``idp-main-latest.json`` must name ``version``, and the
+    versioned template's Description must end with ``(v<version>)``."""
     problems = []
     for region, basename, prefix in publish_targets():
         b = base_url(region, basename, prefix)
@@ -389,7 +400,48 @@ def verify_artifacts(version: str) -> list[str]:
         say(
             f"  {region}: {'ok' if not any(p.startswith(region) for p in problems) else 'PROBLEM'}"
         )
-    problems.extend(images_manifest_problems(version))
+    return problems
+
+
+#: The Terraform modules every Region's publish writes (``--terraform`` and
+#: ``--headless`` on each line of aws-release.sh): ``None`` is the standard module,
+#: whose pointer is ``terraform/idp-terraform-latest.json``; a variant's is
+#: ``terraform/idp-terraform-<variant>-latest.json`` (``terraform_deploy.pointer_key``).
+TERRAFORM_VARIANTS = (None, "headless")
+
+
+def terraform_module_problems(version: str) -> list[str]:
+    """Each Region's standard and headless Terraform module pointers must name
+    ``version`` and a module zip in that Region's own bucket that is anonymously
+    readable, as must the versions index beside each pointer. ``idp-cli deploy
+    --terraform`` (``--headless`` for the second) reads that pointer by default."""
+    problems = []
+    for region, basename, prefix in publish_targets():
+        b = base_url(region, basename, prefix)
+        for variant in TERRAFORM_VARIANTS:
+            stem = f"idp-terraform-{variant}" if variant else "idp-terraform"
+            label = f"{region}: the {variant or 'standard'} Terraform module"
+            pointer_url = f"{b}/terraform/{stem}-latest.json"
+            try:
+                pointer = json.loads(fetch(pointer_url))
+            except Exception as e:  # noqa: BLE001 - reported, not raised
+                problems.append(f"{label}: could not read {pointer_url} ({e})")
+                continue
+            if pointer.get("version") != version:
+                problems.append(
+                    f"{label}: {stem}-latest.json names {pointer.get('version')}"
+                )
+            module_url = str(pointer.get("moduleUrl") or "")
+            expected = f"{b}/{version}/terraform/{stem}-{version}.zip"
+            if module_url != expected:
+                problems.append(
+                    f"{label}: {stem}-latest.json names {module_url or 'no module'}, "
+                    f"not {expected}"
+                )
+            for url in (expected, f"{b}/terraform/{stem}-versions.json"):
+                code = url_status(url)
+                if code != 200:
+                    problems.append(f"{label}: {url} returned {code}")
     return problems
 
 
@@ -434,6 +486,31 @@ def images_manifest_problems(version: str) -> list[str]:
     elif hashes:
         say(f"  images.json: identical in {len(hashes)} Regions")
     return problems
+
+
+#: What :func:`verify_artifacts` checks, in order: a description, which the dry run
+#: prints, and the name of the function in this module that makes the check.
+ARTIFACT_CHECKS = (
+    (
+        "every Region's versioned and floating template, latest pointer and "
+        "Description",
+        "template_problems",
+    ),
+    (
+        "every Region serves the same images.json and its content-addressed manifest",
+        "images_manifest_problems",
+    ),
+    (
+        "every Region's standard and headless Terraform module pointer, module zip "
+        "and versions index",
+        "terraform_module_problems",
+    ),
+)
+
+
+def dry_run_verify_lines() -> list[str]:
+    """What the dry run prints in place of :func:`verify_artifacts`."""
+    return [f"  (dry run: would check {text})" for text, _ in ARTIFACT_CHECKS]
 
 
 HEARTBEAT_SECONDS = 60
@@ -602,9 +679,8 @@ def phase_publish(version: str, account: str | None, assume_yes: bool) -> None:
 
     say("Verify (no credentials)")
     if DRY_RUN:
-        say(
-            "  (dry run: would check every Region's versioned and floating template, latest pointer and Description)"
-        )
+        for line in dry_run_verify_lines():
+            say(line)
     else:
         problems = verify_artifacts(version)
         if problems:
@@ -619,6 +695,11 @@ def phase_publish(version: str, account: str | None, assume_yes: bool) -> None:
         f"  Released {tag}. The solution-profile-release workflow now attaches the profile tarball."
     )
     phase_post(version)
+
+
+#: Regenerates the previous release's host snapshot
+#: (``scripts/tests/previous_host_exports.json``) from the newest release tag.
+HOST_SNAPSHOT_WRITER = "scripts/tests/test_feature_stack_host_contract.py"
 
 
 def next_dev(version: str) -> str:
@@ -659,6 +740,20 @@ def phase_post(version: str, skip_docs: bool = False, skip_bump: bool = False) -
             if r.returncode != 0:
                 raise ReleaseError(
                     f"make version V={dev} failed; fix it and rerun with PHASE=post SKIP_DOCS=1."
+                )
+        # The host-contract checks compare this cycle's extensions with the host of
+        # the release just tagged, from a snapshot of its exports and Parameter
+        # Store names that a clone without tags reads; they fail until it names
+        # this release (#2962).
+        say(f"  $ python3 {HOST_SNAPSHOT_WRITER} --write")
+        if not DRY_RUN:
+            r = subprocess.run(
+                [sys.executable, HOST_SNAPSHOT_WRITER, "--write"], cwd=ROOT
+            )
+            if r.returncode != 0:
+                raise ReleaseError(
+                    f"{HOST_SNAPSHOT_WRITER} --write failed; fix it and rerun with "
+                    "PHASE=post SKIP_DOCS=1."
                 )
         git("commit", "-a", "-m", f"Start {dev} development", mutate=True)
         for remote in REMOTES:

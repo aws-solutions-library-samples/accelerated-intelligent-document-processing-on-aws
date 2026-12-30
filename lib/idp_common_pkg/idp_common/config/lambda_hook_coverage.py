@@ -194,6 +194,19 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         ),
     ),
     HookableSetting(
+        "extraction.agentic.correction_pass.model_id",
+        "extraction.model_lambda_hook_arn",
+        "Extraction (correction pass)",
+        ("ExtractionCorrection",),
+        note=(
+            "The opt-in correction pass after a sharded section's merge runs the "
+            "agentic extraction agent once more. Set it to LambdaHook, or leave it "
+            "empty to use extraction.model; either way a LambdaHook agent reads "
+            "extraction.model_lambda_hook_arn. A Bedrock model id here is called "
+            "on Bedrock."
+        ),
+    ),
+    HookableSetting(
         "extraction.confidence.model",
         "extraction.confidence.model_lambda_hook_arn",
         "Assessment",
@@ -374,6 +387,11 @@ SCHEMA_KEYS_NOT_A_MODEL_CALL: dict[str, str] = {
         "the name of the Stickler model class the evaluator builds for a "
         "document class, not a Bedrock model"
     ),
+    "x-aws-idp-decision-model-description": (
+        "a class's text for the decision-model section labeler's choice "
+        "criterion, not a model; the decision model it is sent to is named by "
+        "section_classification.decision_model"
+    ),
 }
 
 _AGENT_REASON = (
@@ -510,6 +528,14 @@ UNCOVERED_MODEL_FEATURES: dict[str, ModelFeature] = {
             "SAGEMAKER_ENDPOINT_NAME, not Bedrock",
         ),
         ModelFeature(
+            "section_vectors",
+            "Section search embeddings (classification.section_vectors, #2176)",
+            "the stack pins one embedding model for its section vector index, "
+            "because vectors from different models cannot be compared; no "
+            "profile setting chooses the model, so there is no hook ARN to send "
+            "the call to",
+        ),
+        ModelFeature(
             "feature_platform_extensions",
             "Feature-platform extensions that call a model (PII anonymizer, data "
             "generator)",
@@ -616,6 +642,13 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         ("classification.split_then_classify.section_classification.embeddings.model",),
     ),
     ModelClientSite(
+        f"{_C}/section_vectors/__init__.py",
+        "SectionEmbedder.bedrock",
+        "BedrockClient",
+        1,
+        ("section_vectors",),
+    ),
+    ModelClientSite(
         f"{_C}/classification/service.py",
         "ClassificationService.__init__",
         "client:sagemaker-runtime",
@@ -693,6 +726,7 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         (
             "extraction.model",
             "extraction.validation.escalation_model",
+            "extraction.agentic.correction_pass.model_id",
             "discovery.rules.model",
         ),
     ),
@@ -707,6 +741,7 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         (
             "extraction.model",
             "extraction.validation.escalation_model",
+            "extraction.agentic.correction_pass.model_id",
             "discovery.rules.model",
         ),
     ),

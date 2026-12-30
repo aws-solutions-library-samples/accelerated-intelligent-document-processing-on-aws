@@ -1373,6 +1373,23 @@ aoss:*
 
 </details>
 
+<details>
+<summary><strong>Amazon S3 Vectors</strong> (<code>s3vectors</code>)</summary>
+
+**Permission Level**: Full (`*`)
+
+**Purpose**: The section search vector bucket and index, created only when `SectionVectorSearch` is `ENABLED` ([Section Search](../../docs/section-search.md)). The knowledge base's S3 Vectors store is created by its own custom-resource Lambda, not with this role.
+
+**Actions Granted**:
+```
+s3vectors:*
+```
+- `CreateVectorBucket`, `GetVectorBucket`, `DeleteVectorBucket`
+- `CreateIndex`, `GetIndex`, `DeleteIndex`
+- `TagResource`, `UntagResource`, `ListTagsForResource`
+
+</details>
+
 ---
 
 #### Networking & Content Delivery Services

@@ -1,5 +1,6 @@
 ---
 title: "OCR Image Sizing Best Practices Guide"
+description: "Optimizing image sizes for OCR processing"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

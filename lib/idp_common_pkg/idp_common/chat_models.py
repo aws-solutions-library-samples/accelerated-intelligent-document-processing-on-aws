@@ -235,6 +235,7 @@ def check_requested_chat_model_for_document(
     object_key: str,
     *,
     tracking_table: Any,
+    caller_groups: Optional[Iterable[str]],
     config_table_name: Optional[str] = None,
     region: Optional[str] = None,
 ) -> str:
@@ -244,18 +245,38 @@ def check_requested_chat_model_for_document(
     the tracking row (``tracking_table`` is a table or a zero-argument callable
     returning one), and that profile's merged configuration only when the
     requested model is not one the schema offers. A document with no tracking row
-    has no configured model, so only an offered model is accepted for it.
+    has no configured model, so only an offered model is accepted for it, and so
+    is a document withheld from a caller in ``caller_groups``
+    (``document_scope.hides_test_run_document``): the answer for it is the answer
+    for a key that tracks nothing, so the check does not say whether it exists.
+    ``caller_groups`` is ``None`` only for an invocation a transport verified no
+    caller for (an explicit null ``identity``), which the processor serves
+    without that rule too.
     """
 
     def configured() -> str:
+        from idp_common import testrun_documents
         from idp_common.config import get_config
-        from idp_common.document_scope import config_version_of_item, is_absent
+        from idp_common.document_scope import (
+            config_version_of_item,
+            hides_test_run_document,
+            is_absent,
+        )
 
         table = tracking_table() if callable(tracking_table) else tracking_table
+        names = {
+            f"#m{i}": name for i, name in enumerate(testrun_documents.MARKER_ATTRIBUTES)
+        }
         item = table.get_item(
             Key={"PK": f"doc#{object_key}", "SK": "none"},
-            ProjectionExpression="PK, ConfigVersion, ConfigurationVersion",
+            ProjectionExpression="PK, ConfigVersion, ConfigurationVersion, "
+            + ", ".join(names),
+            ExpressionAttributeNames=names,
         ).get("Item")
+        if caller_groups is not None and hides_test_run_document(
+            caller_groups, object_key, tracking_table=table, item=item
+        ):
+            return ""
         version = config_version_of_item(item)
         if is_absent(version):
             return ""

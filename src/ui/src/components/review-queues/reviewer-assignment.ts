@@ -6,6 +6,7 @@
 // with reassignReviewItem and unassigned with forceReleaseReviewItem (review-api.ts).
 // A queue is worked by the Annotators listed on it; Annotators claim its documents.
 import { generateClient } from '../../api/client-shim';
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 import {
   assignTestSetDocuments as assignTestSetDocumentsMutation,
   claimTestSetDocument as claimTestSetDocumentMutation,
@@ -43,13 +44,25 @@ export const listAnnotatorEmails = async (): Promise<string[]> => {
   return (r.data?.listAnnotators ?? []).filter((e): e is string => !!e);
 };
 
-/** Annotators a queue's items may go to: the ones listed on it (an empty list means none). */
-export const eligibleAnnotators = (
-  annotators: readonly string[],
-  queue?: Pick<ReviewQueueDefinition, 'eligibleAnnotators'> | null,
-): string[] => {
-  const eligible = new Set((queue?.eligibleAnnotators ?? []).map((e) => e.toLowerCase()));
-  return annotators.filter((e) => eligible.has(e.toLowerCase()));
+/** The most items one listAnnotators request asks about (the resolver's limit). */
+const ASSIGN_ITEMS_PER_REQUEST = 100;
+
+/**
+ * Emails of the Annotators every one of `items` can be assigned to: listed on the item's
+ * queue, with a configuration scope that includes the item's profile. The server decides,
+ * as reassignReviewItem does, so the Assign dialog offers no one it would refuse. A
+ * selection larger than one request is asked about in parts, keeping who is in every part.
+ */
+export const listEligibleAnnotatorEmails = async (items: readonly { objectKey: string; cycleId: string }[]): Promise<string[]> => {
+  let eligible: string[] | null = null;
+  for (let i = 0; i < items.length; i += ASSIGN_ITEMS_PER_REQUEST) {
+    const part = items.slice(i, i + ASSIGN_ITEMS_PER_REQUEST).map(({ objectKey, cycleId }) => ({ objectKey, cycleId }));
+    const r = await client.graphql({ query: listAnnotatorsQuery, variables: { items: part } });
+    const emails = (r.data?.listAnnotators ?? []).filter((e): e is string => !!e);
+    eligible = eligible == null ? emails : eligible.filter((e) => emails.includes(e));
+    if (eligible.length === 0) break;
+  }
+  return eligible ?? [];
 };
 
 // ------------------------------------------------------------- queue definitions
@@ -73,14 +86,14 @@ export const listReviewQueues = async (): Promise<ReviewQueueDefinition[]> => {
 export const createReviewQueue = async (input: ReviewQueueDefinitionInput): Promise<ReviewQueueDefinition> => {
   const r = await client.graphql({ query: createReviewQueueMutation, variables: { input } });
   const q = r.data?.createReviewQueue;
-  if (!q) throw new Error('createReviewQueue returned no result');
+  if (!q) throw new UiError(raisedErrorMessages.noResult, { operation: 'createReviewQueue' });
   return q;
 };
 
 export const updateReviewQueue = async (input: ReviewQueueDefinitionInput): Promise<ReviewQueueDefinition> => {
   const r = await client.graphql({ query: updateReviewQueueMutation, variables: { input } });
   const q = r.data?.updateReviewQueue;
-  if (!q) throw new Error('updateReviewQueue returned no result');
+  if (!q) throw new UiError(raisedErrorMessages.noResult, { operation: 'updateReviewQueue' });
   return q;
 };
 
@@ -128,7 +141,7 @@ export const unassignTestSetDocuments = async (testSetId: string, objectKeys: st
 export const claimTestSetDocument = async (testSetId: string, objectKey: string): Promise<TestSetDocumentAssignment> => {
   const r = await client.graphql({ query: claimTestSetDocumentMutation, variables: { testSetId, objectKey } });
   const a = r.data?.claimTestSetDocument;
-  if (!a) throw new Error('claimTestSetDocument returned no result');
+  if (!a) throw new UiError(raisedErrorMessages.noResult, { operation: 'claimTestSetDocument' });
   return a;
 };
 
@@ -151,6 +164,6 @@ export const listMyTestSetTasks = async (): Promise<TestSetTask[]> => {
 export const updateTestSetQueue = async (input: TestSetQueueSettingsInput): Promise<TestSetQueueSettings> => {
   const r = await client.graphql({ query: updateTestSetQueueMutation, variables: { input } });
   const q = r.data?.updateTestSetQueue;
-  if (!q) throw new Error('updateTestSetQueue returned no result');
+  if (!q) throw new UiError(raisedErrorMessages.noResult, { operation: 'updateTestSetQueue' });
   return q;
 };

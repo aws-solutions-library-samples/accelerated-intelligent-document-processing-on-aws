@@ -661,14 +661,17 @@ class TestBuildResponse:
 
 @pytest.mark.unit
 class TestGenerateRecommendations:
-    """_generate_recommendations: currently a fixed list."""
+    """_generate_recommendations: a fixed list, plus where to look next when the
+    failure was in a Distributed Map's child execution."""
 
     def test_recommendations_are_always_returned(self):
         assert _generate_recommendations({})
 
     def test_the_list_does_not_depend_on_the_analysis(self):
-        # Unlike the X-Ray tool's equivalent, this one ignores its argument. Pinned
-        # so that making it conditional is a deliberate, visible change rather than
+        # Unlike the X-Ray tool's equivalent, this one reads its argument only for a
+        # failure in a Distributed Map's child execution
+        # (TestAFailureInADistributedMapIsReadFromTheChild). Pinned so that making it
+        # depend on anything else is a deliberate, visible change rather than
         # something that silently alters what every failure report advises.
         assert _generate_recommendations({}) == _generate_recommendations(
             {"failure_point": {"state": "Extraction"}}
@@ -1136,15 +1139,26 @@ class TestTheMisattributionPopulationIsDerivedFromTheWorkflow:
 
         The number is the point: a state added with a catch onto a `Fail` state joins
         the population silently otherwise, and the analysis would misattribute it.
+
+        What the pinned number counts, since the section loop became a size-routed
+        pair (#2498): the top-level hooks and `InvokeDataAutomationStep`;
+        the policy steps of the post-step hook points; `ExtractionShardMap`,
+        `PostExtractionHook` and `PostExtractionHookPolicyStep` inside the INLINE
+        `ProcessSections`, and their copies `ChildExtractionShardMap`,
+        `PostChildExtractionHook` and `PostChildExtractionHookPolicyStep` inside
+        `ProcessSectionsDistributed`; and the two
+        DISTRIBUTED section Maps themselves, each caught onto its own `Fail` state.
+        The INLINE section Maps carry no catch.
         """
         catches = self._catches()
         to_fail = sorted({c["state"] for c in catches if c["target_type"] == "Fail"})
-        # 15: the nine original states plus one policy step per post-step hook
-        # point, whose catch fails the run when the policy cannot be read. Their
-        # failure is the last TaskFailed in the history, so `failing_state`
-        # attributes it to the policy step (or, on the Choice route, to the hook
-        # state whose dispatch faulted), which is where it happened.
-        assert len(to_fail) == 16, (
+        # The original nine states, one policy step per post-step hook point (whose
+        # catch fails the run when the policy cannot be read; their failure is the
+        # last TaskFailed in the history, so `failing_state` attributes it to the
+        # policy step, or, on the Choice route, to the hook state whose dispatch
+        # faulted), and the section-Map states the docstring lists, including the
+        # distributed copy of the postExtraction policy step.
+        assert len(to_fail) == 21, (
             "the set of states whose caught failure ends the execution changed; "
             f"if that is intended, update this count. Currently: {to_fail}"
         )
@@ -1609,3 +1623,146 @@ class TestEveryTypeInTheSharedVocabularyReportsItsOwnErrorText:
 
         assert set(_FAILURE_EVENTS) == set(SHARED)
         assert len(_FAILURE_EVENTS) > 5, "the vocabulary looks unwidened"
+
+
+from tests.unit import _stepfunctions_children as children  # noqa: E402
+
+
+def _analyse_with(client, cap: int = 50, pages: int | None = None):
+    """`analyze_workflow_execution` against a fake client, as the agent calls it."""
+    with (
+        patch(f"{MODULE}.boto3.client", return_value=client),
+        patch(
+            f"{MODULE}._get_execution_arn_from_document",
+            return_value=children.DOCUMENT_ARN,
+        ),
+        _fixed_timeline_cap(cap, pages),
+    ):
+        return analyze_workflow_execution("large.pdf")
+
+
+@pytest.mark.unit
+class TestAFailureInADistributedMapIsReadFromTheChild:
+    """#2498: a document past the inline section threshold runs them as children.
+
+    The document's own history then ends on `ProcessSectionsDistributed`'s
+    `MapRunFailed` and the `ProcessSectionsFailed` Fail state, and holds no event of
+    the task that failed. The tool follows the Map Run to the failed child and
+    reports its step, error, Lambda function and request id.
+    """
+
+    def test_the_failure_point_is_the_childs_step(self):
+        result = _analyse_with(children.section_failure_client())
+        point = result["timeline_analysis"]["failure_point"]
+        assert point["state"] == "ChildExtractionStep"
+        assert point["details"]["error"] == "ValueError"
+        assert point["details"]["cause"] == "refused"
+
+    def test_the_child_its_function_and_its_request_id_are_named(self):
+        result = _analyse_with(children.section_failure_client())
+        point = result["timeline_analysis"]["failure_point"]
+        assert point["execution_arn"] == children.SECTION_ARN
+        assert point["map_run_arn"] == children.SECTION_RUN
+        assert point["lambda_function"] == "IDP-ExtractionFunction"
+        assert point["request_id"] == children.SECTION_REQUEST_ID
+
+    def test_the_summary_and_recommendations_name_them(self):
+        result = _analyse_with(children.section_failure_client())
+        summary = result["analysis_summary"]
+        assert "'ChildExtractionStep'" in summary
+        assert children.SECTION_ARN in summary
+        assert "IDP-ExtractionFunction" in summary
+        assert children.SECTION_REQUEST_ID in summary
+        assert children.SECTION_ARN in result["recommendations"][0]
+        assert children.SECTION_REQUEST_ID in result["recommendations"][1]
+
+    def test_the_documents_own_reading_is_kept_beside_it(self):
+        result = _analyse_with(children.section_failure_client())
+        child = result["timeline_analysis"]["failed_child_execution"]
+        assert child["document_failure_point"]["state"] == "ProcessSectionsDistributed"
+        assert child["document_failure_point"]["details"]["error"] == (
+            "ProcessSectionsFailed"
+        )
+        assert child["depth"] == 1
+        assert "Entered state: ChildExtractionStep" in [
+            row["event"] for row in child["timeline"]
+        ]
+
+    def test_a_shard_failure_names_the_shards_task_function_and_request_id(self):
+        result = _analyse_with(children.shard_failure_client())
+        point = result["timeline_analysis"]["failure_point"]
+        assert point["state"] == "ChildShardExtractionStep"
+        assert point["details"]["error"] == "Sandbox.Timedout"
+        assert point["execution_arn"] == children.SHARD_ARN
+        assert point["lambda_function"] == "IDP-ShardExtractionFunction"
+        assert point["request_id"] == children.SHARD_REQUEST_ID
+        assert result["timeline_analysis"]["failed_child_execution"]["depth"] == 2
+
+    def test_each_child_history_read_takes_the_page_cap(self):
+        client = children.section_failure_client()
+        _analyse_with(client, pages=2)
+        assert client.history_reads(children.SECTION_ARN) == 2
+
+    def test_the_childs_timeline_takes_the_timeline_cap(self):
+        result = _analyse_with(children.section_failure_client(), cap=2)
+        child = result["timeline_analysis"]["failed_child_execution"]
+        assert len(child["timeline"]) == 2
+
+    def test_an_unreadable_child_keeps_the_document_reading_and_says_why(self):
+        client = children.section_failure_client()
+
+        def denied(**_):
+            raise RuntimeError("AccessDeniedException")
+
+        client.list_executions = denied
+        result = _analyse_with(client)
+        analysis = result["timeline_analysis"]
+        assert analysis["failure_point"]["state"] == "ProcessSectionsDistributed"
+        assert analysis["failed_child_execution"] == {
+            "map_run_arn": children.SECTION_RUN,
+            "read_error": "AccessDeniedException",
+        }
+        assert children.SECTION_RUN in result["analysis_summary"]
+        assert children.SECTION_RUN in result["recommendations"][0]
+
+    def test_a_map_run_with_no_failed_child_is_reported_as_such(self):
+        client = children.FakeStepFunctions(
+            {children.DOCUMENT_ARN: children.document_failed_in_section_map()},
+            {children.SECTION_RUN: [children.child(children.SECTION_ARN, "ABORTED")]},
+        )
+        analysis = _analyse_with(client)["timeline_analysis"]
+        assert analysis["failure_point"]["state"] == "ProcessSectionsDistributed"
+        assert analysis["failed_child_execution"]["map_run_arn"] == children.SECTION_RUN
+        assert analysis["failed_child_execution"]["read_error"]
+
+
+@pytest.mark.unit
+class TestAFailureOfItsOwnIsAnalysedAsBefore:
+    """The INLINE route, and any execution that did not fail in a Map Run."""
+
+    def test_an_inline_failure_makes_no_further_call_and_names_its_own_task(self):
+        events = children.document_failed_inline_after_recovered_shard_map()
+        client = children.FakeStepFunctions(
+            {
+                children.DOCUMENT_ARN: events,
+                children.INLINE_SHARD_ARN: children.shard_failed_in_task(),
+            },
+            {children.INLINE_SHARD_RUN: [children.child(children.INLINE_SHARD_ARN)]},
+            history_page=100,
+        )
+        result = _analyse_with(client)
+        analysis = result["timeline_analysis"]
+        assert client.list_calls() == []
+        assert "failed_child_execution" not in analysis
+        assert analysis["failure_point"]["state"] == "ExtractionStep"
+        assert "execution_arn" not in analysis["failure_point"]
+        with _fixed_timeline_cap():
+            assert analysis == _analyze_execution_timeline(events)
+
+    def test_a_succeeded_execution_is_not_followed(self):
+        client = children.section_failure_client(
+            statuses={children.DOCUMENT_ARN: "SUCCEEDED"}
+        )
+        analysis = _analyse_with(client)["timeline_analysis"]
+        assert client.list_calls() == []
+        assert "failed_child_execution" not in analysis

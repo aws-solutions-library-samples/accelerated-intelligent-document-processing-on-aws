@@ -6,10 +6,10 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import partial
 
 import pytest
-from conftest import FakeComprehend, make_page
 from pii_tokenize.detect import Span, detect_comprehend, detect_regex, merge_spans
 from pii_tokenize.detokenize import detokenize_extraction_result
 from pii_tokenize.normalize import normalize_value
@@ -29,6 +29,8 @@ from pii_tokenize.patterns import (
     validate_custom_pattern,
 )
 from pii_tokenize.vault import TOKEN_RE, TOKEN_REMNANT_RE, TokenVault
+
+from conftest import FakeComprehend, make_page
 
 pytestmark = pytest.mark.unit
 
@@ -144,6 +146,258 @@ def test_comprehend_chunks_long_text_and_keeps_offsets():
     spans = detector(text)
     assert len(fake.calls) > 1
     assert [text[s.start : s.end] for s in spans] == ["Jane Smith"]
+
+
+#: The lines Textract reads off a sample W-2, in its reading order: box labels,
+#: box values and the employee's address interleave, and Comprehend reports many
+#: of the numbers among them as addresses.
+W2_LINES = [
+    "12a See instructions for box 12",
+    "210",
+    "G",
+    "8500",
+    "April Hensley",
+    "31403 David Circles Suite 863",
+    "489",
+    "14",
+    "West Erinfort WY",
+    "45881-3334",
+    "1465.02",
+    "67588.01",
+    "15 State",
+    "DC",
+    "786-41-049",
+]
+#: What Comprehend reported as ADDRESS on that W-2 (``samples/w2/``).
+W2_ADDRESS_ENTITIES = [
+    "12",
+    "210",
+    "8500",
+    "April Hensley",
+    "31403 David Circles Suite 863",
+    "489",
+    "West Erinfort WY",
+    "45881-3334",
+    "02",
+    "67588",
+    "DC",
+    "786-41-049",
+]
+
+
+def test_comprehend_addresses_that_cannot_be_addresses_are_dropped():
+    text = "\n".join(W2_LINES)
+    detector, _ = _comprehend([(v, "ADDRESS") for v in W2_ADDRESS_ENTITIES])
+    kept = [text[s.start : s.end] for s in detector(text)]
+    # The box number, box 12 code amount, box 13/14 values, state ID number and
+    # the pieces of the amounts are gone; the name Comprehend typed as an address,
+    # the street, the city and state, the ZIP and the state code are all kept.
+    assert kept == [
+        "April Hensley",
+        "31403 David Circles Suite 863",
+        "West Erinfort WY",
+        "45881-3334",
+        "DC",
+    ]
+
+
+def test_dropping_false_addresses_keeps_box_values_out_of_the_vault():
+    page = make_page(W2_LINES)
+    detector, _ = _comprehend([(v, "ADDRESS") for v in W2_ADDRESS_ENTITIES])
+    results, vault = _run({"1": page}, [detector])
+    spellings = {r.first_spelling for r in vault.by_token.values()}
+    for value in ("210", "8500", "489", "786-41-049", "02", "67588"):
+        assert value not in spellings
+    lines = [
+        b["Text"] for b in results["1"].raw_text["Blocks"] if b["BlockType"] == "LINE"
+    ]
+    for value in ("210", "8500", "489", "1465.02", "67588.01", "786-41-049"):
+        assert value in lines
+    for value in ("April Hensley", "David Circles", "West Erinfort", "45881-3334"):
+        assert value not in _all_text(results["1"])
+
+
+@pytest.mark.parametrize(
+    "line, value, dropped",
+    [
+        ("Box 12 210", "210", True),
+        ("Amount 9061.93", "93", True),
+        ("Amount 9,061.93", "9", True),
+        ("Wages 67588.01", "67588", True),
+        ("Wages 67588.01", "67588.01", True),
+        ("State ID 786-41-049", "786-41-049", True),
+        ("Code 12a", "12", True),
+        ("ZIP 44735 here", "44735", False),
+        ("ZIP 44735-6958", "44735-6958", False),
+        ("ZIP 44735 6958", "44735 6958", False),
+        ("ZIP 19628-813", "19628-813", False),
+        ("ZIP 447356958", "447356958", False),
+        ("ZIP 144735", "44735", True),
+        ("Ottawa ON K1A 0B1", "K1A 0B1", False),
+        ("PO Box 12", "PO Box 12", False),
+        ("Suite 863", "Suite 863", False),
+        ("State DC", "DC", False),
+    ],
+)
+def test_only_a_letterless_address_that_is_not_a_whole_zip_is_dropped(
+    line, value, dropped
+):
+    detector, _ = _comprehend([(value, "ADDRESS")])
+    assert (detector(line) == []) is dropped
+
+
+@pytest.mark.parametrize(
+    "line, begin, end, dropped",
+    [
+        # "44735" and the line break after it: a whole ZIP, although the next line
+        # starts with a digit.
+        ("ZIP 44735\n9061.93", 4, 10, False),
+        # " 67588" with the space before it, out of "Wages 67588.01": still a piece.
+        ("Wages 67588.01", 5, 11, True),
+    ],
+)
+def test_whitespace_comprehend_includes_does_not_hide_a_cut_number(
+    line, begin, end, dropped
+):
+    from pii_tokenize.detect import is_implausible_address
+
+    assert is_implausible_address(line, begin, end) is dropped
+
+
+@pytest.mark.parametrize(
+    "text, value, expected",
+    [
+        # A W-2's employee and employer names, which Comprehend reports as
+        # addresses: no digit, no street or unit word, no state, no address near.
+        (
+            "e Employee's first name\n210\nApril Hensley\n13 Statutory",
+            "April Hensley",
+            "NAME",
+        ),
+        ("c Employer's name\nRichardson-Brown PLC\n3", "Richardson-Brown PLC", "NAME"),
+        ("Seth\nBailey\n13 Statutory\nRetirement", "Bailey", "NAME"),
+        # A form label with a box number is not a street line above the name.
+        (
+            "12a See instructions for box 12\n259\nLaura Russo\n13 Statutory",
+            "Laura Russo",
+            "NAME",
+        ),
+        # A state name at the start is a first name, not a state.
+        ("e Employee\nVirginia Smith\n13 Statutory", "Virginia Smith", "NAME"),
+        # A street, a unit and a PO box keep their type.
+        ("payee\nRodriguez Row\nother", "Rodriguez Row", "ADDRESS"),
+        ("payee\nKim Road\nother", "Kim Road", "ADDRESS"),
+        ("payee\nSuite B\nother", "Suite B", "ADDRESS"),
+        ("payee\nPO Box\nother", "PO Box", "ADDRESS"),
+        ("payee\nP.O. Box\nother", "P.O. Box", "ADDRESS"),
+        # A city with its state code, or ending in a state name.
+        ("payee\nWest Erinfort WY\n45881-3334", "West Erinfort WY", "ADDRESS"),
+        ("payee\nRichmond, Virginia\nother", "Richmond, Virginia", "ADDRESS"),
+        (
+            "payee\nSalt Lake City, new york\nother",
+            "Salt Lake City, new york",
+            "ADDRESS",
+        ),
+        # A city on a line of its own, with its state or ZIP below it.
+        ("12\nRobertburgh\nMA\n63545-3314", "Robertburgh", "ADDRESS"),
+        ("5305.39\nNew Joshua\nNE\n07877-3716", "New Joshua", "ADDRESS"),
+        ("Las vegas\nNV, 89123", "Las vegas", "ADDRESS"),
+        ("City\nAustin\n78701", "Austin", "ADDRESS"),
+        # A city after its street line.
+        (
+            "706 Cook Island Apt. 840\n123417.38\nRubiotown\nother",
+            "Rubiotown",
+            "ADDRESS",
+        ),
+        # Anything with a digit is the address filter's to judge, not this one.
+        ("payee\n12 Main\nother", "12 Main", "ADDRESS"),
+    ],
+)
+def test_a_comprehend_address_that_reads_as_a_name_is_typed_name(text, value, expected):
+    detector, _ = _comprehend([(value, "ADDRESS")])
+    assert [(text[s.start : s.end], s.entity_type) for s in detector(text)] == [
+        (value, expected)
+    ]
+
+
+def test_an_address_stays_an_address_when_name_is_not_a_selected_type():
+    text = "e Employee's first name\n210\nApril Hensley\n13 Statutory"
+    detector, _ = _comprehend(
+        [("April Hensley", "ADDRESS")], entity_types=["ADDRESS", "SSN"]
+    )
+    assert [s.entity_type for s in detector(text)] == ["ADDRESS"]
+    detector, _ = _comprehend(
+        [("April Hensley", "ADDRESS")], entity_types=["ADDRESS", "NAME"]
+    )
+    assert [s.entity_type for s in detector(text)] == ["NAME"]
+
+
+def test_an_address_retyped_as_a_name_stays_tokenized():
+    raw_lines = ["c Employer's name", "Richardson-Brown PLC", "3"]
+    page = make_page(raw_lines)
+    detector, _ = _comprehend([("Richardson-Brown PLC", "ADDRESS")])
+    results, vault = _run({"1": page}, [detector])
+    assert "Richardson-Brown" not in _all_text(results["1"])
+    assert [r.entity_type for r in vault.by_token.values()] == ["NAME"]
+
+
+def test_only_comprehend_addresses_are_retyped():
+    llm = lambda text: [  # noqa: E731
+        Span(text.index("April"), text.index("April") + 13, "ADDRESS", {"llm"})
+    ]
+    spans = detect_page(make_page(["x", "April Hensley", "y"])["raw_text"], [llm])
+    assert [s.entity_type for s in spans] == ["ADDRESS"]
+
+
+@pytest.mark.parametrize(
+    "text, value, dropped",
+    [
+        # Pieces of amounts Comprehend reported as phone numbers on the W-2s.
+        ("Wages\n109979.48\n8178.06", "48", True),
+        ("Wages\n109979.48\n8178.06", "8178", True),
+        ("Tips\n9955.95\n249135.1", "95", True),
+        ("Box 3\n37030.53\n2672", "37030", True),
+        # Fewer than seven digits is never a phone number.
+        ("Call 555-1234 now", "555-12", True),
+        ("Ref 123456", "123456", True),
+        # Seven digits or more on its own stays tokenized, in any shape.
+        ("Call 555-1234 now", "555-1234", False),
+        ("Call (206) 555-0100 now", "(206) 555-0100", False),
+        ("Call +1 206 555 0100 now", "+1 206 555 0100", False),
+        ("Call 206.555.0100x12 now", "206.555.0100", False),
+        ("State ID\n239-95-269\n29750.6", "239-95-269", False),
+        ("OMB No. 1545-0008", "1545-0008", False),
+        # A slice of a number that is not an amount is an unspaced phone number.
+        ("Call 2065550100 now", "5550100", False),
+        ("Call 206.555.0100 now", "555.0100", False),
+        ("Call 206-555-0100 now", "555-0100", False),
+        # An amount of seven digits or more, whole or a slice, is not a phone.
+        ("Total 12345678.90", "12345678", True),
+        ("Total 1,234,567.89", "1,234,567", True),
+        ("Total 1,234,567", "1,234,567", True),
+        ("Total 109979.48", "109979.48", True),
+    ],
+)
+def test_a_comprehend_phone_that_cannot_be_one_is_dropped(text, value, dropped):
+    detector, _ = _comprehend([(value, "PHONE")])
+    assert (detector(text) == []) is dropped
+
+
+def test_the_cents_of_an_amount_stay_readable_and_the_page_tokenizes():
+    page = make_page(["Wages", "109979.48", "8178.06", "Call 206-555-0100"])
+    detector, _ = _comprehend(
+        [("48", "PHONE"), ("8178", "PHONE"), ("206-555-0100", "PHONE")]
+    )
+    results, vault = _run({"1": page}, [detector])
+    text = _all_text(results["1"])
+    assert "109979.48" in text and "8178.06" in text
+    assert "206-555-0100" not in text
+    assert [r.first_spelling for r in vault.by_token.values()] == ["206-555-0100"]
+
+
+def test_the_address_filter_leaves_other_entity_types_alone():
+    detector, _ = _comprehend([("8500", "BANK_ACCOUNT_NUMBER"), ("8500", "ADDRESS")])
+    assert [s.entity_type for s in detector("Account 8500")] == ["BANK_ACCOUNT_NUMBER"]
 
 
 # --------------------------------------------------------------------------- patterns
@@ -759,6 +1013,60 @@ def test_a_zip_on_a_line_of_its_own_continues_the_address(lines, expected):
     assert _labels(lines) == expected
 
 
+@pytest.mark.parametrize(
+    "lines, expected",
+    [
+        # A W-2's employer block: the city line, state and ZIP after the street.
+        (
+            ["2936 Howard Radial", "West Raymond NV 44735-6958"],
+            [
+                ("ADDRESS", "2936 Howard Radial"),
+                ("CITY", "West Raymond"),
+                ("STATE", "NV"),
+                ("ZIP", "44735-6958"),
+            ],
+        ),
+        # The employee's city and state, with the ZIP on a line of its own and the
+        # street apart from them (box values between), so there is no street.
+        (
+            ["West Erinfort WY", "45881-3334"],
+            [("CITY", "West Erinfort"), ("STATE", "WY"), ("ZIP", "45881-3334")],
+        ),
+        (
+            ["123 Main St, Apt 4, Springfield IL 62704"],
+            [
+                ("ADDRESS", "123 Main St"),
+                ("ADDRESS", "Apt 4"),
+                ("CITY", "Springfield"),
+                ("STATE", "IL"),
+                ("ZIP", "62704"),
+            ],
+        ),
+        # Alone, a city, state and ZIP is still those three.
+        (
+            ["West Raymond NV 44735-6958"],
+            [("CITY", "West Raymond"), ("STATE", "NV"), ("ZIP", "44735-6958")],
+        ),
+        # Without a ZIP a lone "<words> <XX>" may be a street ending in a direction,
+        # so it stays one address.
+        (["Main Street NE"], [("ADDRESS", "Main Street NE")]),
+        # With a ZIP after it, a street ending in a direction is still a street:
+        # its last word is a street type.
+        (
+            ["Main Street NE", "89123"],
+            [("ADDRESS", "Main Street NE"), ("ZIP", "89123")],
+        ),
+        # "SE" is no state code, so this "<words> <XX>" is not a city and state.
+        (
+            ["Apt 4, Lake View SE, 30066"],
+            [("ADDRESS", "Apt 4"), ("CITY", "Lake View SE"), ("ZIP", "30066")],
+        ),
+    ],
+)
+def test_a_city_state_and_zip_part_is_typed_as_one(lines, expected):
+    assert _labels(lines) == sorted(expected)
+
+
 def test_an_address_that_ends_in_a_state_closes_its_run():
     labels = _labels(["Reno, NV", "Austin, TX"])
     assert ("STATE", "NV") in labels and ("STATE", "TX") in labels
@@ -767,3 +1075,87 @@ def test_an_address_that_ends_in_a_state_closes_its_run():
 def test_a_bare_zip_after_a_complete_address_is_not_added_to_it():
     labels = _labels(["Reno, NV 89501", "10001"])
     assert ("STATE", "NV") in labels and ("ZIP", "89501") in labels
+
+
+# ------------------------------------------------- textConfidence.json confidence column
+
+
+def _w2_page():
+    """A W-2's employer block and a local-wages box, as Textract reads them.
+
+    The header line carries a 93.0 confidence, as "c Employer's name, address, and
+    ZIP code" did on a sample W-2; Comprehend reported the "93" of the local wages
+    amount as an ADDRESS on that page. The detection filter now drops such an
+    address, so ``_w2_comprehend`` types it PIN: the span survives
+    ``is_implausible_address`` and the fixture still exercises the residual check.
+    """
+    page = make_page(
+        [
+            "c Employer's name, address, and ZIP code",
+            "Richardson-Brown PLC",
+            "2481 Howard Radial",
+            "West Raymond NV 44735-6958",
+            "18 Local wages, tips, etc.",
+            "9061.93",
+        ]
+    )
+    header = next(
+        b
+        for b in page["raw_text"]["Blocks"]
+        if b["BlockType"] == "LINE" and b["Text"].startswith("c Employer")
+    )
+    header["Confidence"] = 93.0
+    return page
+
+
+def _w2_comprehend():
+    return _comprehend(
+        [
+            ("Richardson-Brown PLC", "NAME"),
+            ("2481 Howard Radial\nWest Raymond NV 44735-6958", "ADDRESS"),
+            # Comprehend reported this "93" as an ADDRESS, which the detection
+            # filter now drops (a piece of an amount cannot be an address). The
+            # residual check must still hold for any detected value that reads
+            # like a score, so it is reported here as another entity type.
+            ("93", "PIN"),
+        ]
+    )[0]
+
+
+def test_a_value_spelled_like_a_confidence_score_does_not_fail_the_page():
+    """#2911: the confidence column is written by the tokenizer, not the document.
+
+    A detected "93" is tokenized in the page text; the "93.0" score of another line
+    is a number the rewrite writes itself, and it used to fail the residual check.
+    """
+    results, vault = _run({"1": _w2_page()}, [_w2_comprehend(), _regex()])
+    token = vault.lookup("93")
+    assert token
+    rows = results["1"].text_confidence["text"].splitlines()
+    assert "| c Employer's name, address, and ZIP code | 93.0 |" in rows
+    assert f"| 9061.{token} | 98.2 |" in rows
+    # The address is still split and tokenized in the text column.
+    for value in ("Richardson-Brown", "Howard Radial", "West Raymond", "44735-6958"):
+        assert value not in results["1"].text_confidence["text"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        # A document line that is only the value, in the text column.
+        "| 93 | 99.0 |",
+        # The value inside a line's text, followed by its score.
+        "| box 93 total | 99.0 |",
+        # A line whose own text ends in an escaped pipe and the value.
+        "| total \\| 93 | 99.0 |",
+        # Rows without a score cell, which the host never writes.
+        "| 93 |",
+        "| total \\| 93 |",
+    ],
+)
+def test_the_text_column_of_the_confidence_table_is_still_checked(row):
+    results, vault = _run({"1": _w2_page()}, [_w2_comprehend(), _regex()])
+    token = vault.lookup("93")
+    results["1"].text_confidence["text"] += "\n" + row
+    with pytest.raises(ResidualPII, match=re.escape(token)):
+        assert_no_residual(results["1"], vault_surfaces(vault))

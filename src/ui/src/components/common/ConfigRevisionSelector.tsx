@@ -63,6 +63,15 @@ interface ConfigRevisionSelectorProps {
   label?: string;
   description?: string;
   disabled?: boolean;
+  /**
+   * Offer only the profile's current configuration. Set where the signed-in user
+   * may not choose another revision of this profile: uploading or reprocessing
+   * under one is decided as restoring it is, so a user who is not an Admin may
+   * not for `default` or a stack-managed profile
+   * (ConfigurationManager.revision_run_refusal). The selector then renders
+   * nothing, as it does for a profile with no history. The server still decides.
+   */
+  currentOnly?: boolean;
 }
 
 /** Sentinel for "current" so the Select has a stable non-null option value. */
@@ -156,8 +165,15 @@ const ConfigRevisionSelector = ({
   label,
   description,
   disabled = false,
+  currentOnly = false,
 }: ConfigRevisionSelectorProps): React.JSX.Element | null => {
-  const { revisions, profileMatchesPublished, loading, error, loadRevisions } = useConfigProfileRevisions();
+  const { revisions: allRevisions, profileMatchesPublished, loading, error, loadRevisions } = useConfigProfileRevisions();
+  const revisions = useMemo(() => (currentOnly ? allRevisions.filter((r) => r.published) : allRevisions), [allRevisions, currentOnly]);
+
+  // A revision chosen before the profile became current-only is not one to send.
+  useEffect(() => {
+    if (currentOnly && value !== null) onChange(null);
+  }, [currentOnly, value]);
 
   useEffect(() => {
     if (profileName) loadRevisions(profileName);

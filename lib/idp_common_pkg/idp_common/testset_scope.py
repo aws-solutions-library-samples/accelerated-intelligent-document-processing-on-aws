@@ -27,6 +27,15 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
+# The one parser for the group claim, cognito_groups.py beside this file: in the
+# library that is idp_common.cognito_groups, and a resolver that vendors this module
+# (it carries no idp_common) vendors a byte-identical cognito_groups.py beside it,
+# where the relative import has no package and the plain one finds the copy.
+try:
+    from .cognito_groups import groups_from_claim
+except ImportError:  # pragma: no cover - only where the module is vendored
+    from cognito_groups import groups_from_claim
+
 logger = logging.getLogger(__name__)
 
 # Roles that are never test-set scoped. Admins and Authors own the test sets and
@@ -62,12 +71,13 @@ class TestSetAccessDenied(PermissionError):
 
 
 def caller_groups(event: Optional[Dict[str, Any]]) -> List[str]:
-    """Cognito groups from an AppSync-shaped event, normalized to a list."""
+    """Cognito groups from an AppSync-shaped event, in any form a transport sends.
+
+    Read with ``idp_common.cognito_groups.groups_from_claim``, so this agrees with
+    the REST adapter about every claim form, malformed ones included.
+    """
     identity = (event or {}).get("identity") or {}
-    groups = (identity.get("claims") or {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-    return list(groups)
+    return groups_from_claim((identity.get("claims") or {}).get("cognito:groups"))
 
 
 def caller_email(event: Optional[Dict[str, Any]]) -> str:

@@ -71,6 +71,49 @@ class TestSingleUser:
         assert item["MetadataJson"] == '{"a":1.5,"b":true}'
         assert item["Link"] == "/inbox"
 
+    def test_a_message_key_and_its_arguments_are_stored_and_listed(
+        self, make_service, test_type
+    ):
+        # The web UI words the key in the reader's language; title and body stay
+        # the English, for any reader that does not know the key.
+        service = make_service()
+        service.post(
+            _req(message_key="review.claimExpired", message_args={"item": "a.pdf"})
+        )
+        item = message_items(service.store, ALICE)[0]
+        assert item["MessageKey"] == "review.claimExpired"
+        assert item["MessageArgsJson"] == '{"item":"a.pdf"}'
+        (message,) = service.list_messages(ALICE).items
+        dumped = message.model_dump(by_alias=True, mode="json")
+        assert dumped["messageKey"] == "review.claimExpired"
+        assert dumped["messageArgs"] == '{"item":"a.pdf"}'
+        assert dumped["title"] == "Hello"
+
+    def test_a_message_without_a_key_lists_none(self, make_service, test_type):
+        service = make_service()
+        service.post(_req())
+        assert "MessageKey" not in message_items(service.store, ALICE)[0]
+        (message,) = service.list_messages(ALICE).items
+        assert (message.message_key, message.message_args) == (None, None)
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"message_key": "Bad Key"},
+            {"message_args": {"item": "a.pdf"}},
+            {"message_key": "review.x", "message_args": {"bad-name": "v"}},
+            {"message_key": "review.x", "message_args": {"a": "x" * 3000}},
+            {
+                "message_key": "review.x",
+                "message_args": {f"k{i}": i for i in range(21)},
+            },
+        ],
+        ids=["bad-key", "args-without-key", "bad-name", "too-large", "too-many"],
+    )
+    def test_a_malformed_message_key_or_arguments_is_refused(self, overrides):
+        with pytest.raises(ValueError):
+            _req(**overrides)
+
     def test_unregistered_type_is_refused(self, make_service):
         service = make_service()
         with pytest.raises(UnknownNotificationTypeError):

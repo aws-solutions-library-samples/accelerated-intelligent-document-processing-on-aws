@@ -769,7 +769,12 @@ def _cached_terraform_binaries() -> tuple[list[Path], Path] | None:
 
 
 def _role_fixture(
-    sleep: str, lifecycle: str, policies: list[str], version: str, forced: bool
+    sleep: str,
+    lifecycle: str,
+    policies: list[str],
+    version: str,
+    forced: bool,
+    duration: str = "0s",
 ) -> dict[str, str]:
     """A root module and a role module with the shape the role mapper emits: a
     ``create_before_destroy`` role, inline policies, the IAM-propagation sleep
@@ -801,7 +806,7 @@ resource "terraform_data" "role" {{
 }}
 {pol}
 resource "time_sleep" "{sleep}" {{
-  create_duration = "0s"
+  create_duration = "{duration}"
   triggers        = {{ policies = sha1(jsonencode([{outs}])) }}
   depends_on      = [terraform_data.role, {refs}]{life}
 }}
@@ -953,6 +958,47 @@ def test_a_later_release_removing_a_policy_has_no_cycle(tmp_path):
         )
         assert plan.returncode == 0, f"terraform {version}:\n{plan.stderr[-3000:]}"
         assert "module.m.terraform_data.pol_b will be destroyed" in plan.stdout
+
+
+def test_a_longer_role_wait_is_an_in_place_update_on_upgrade(tmp_path):
+    """An upgrade that only lengthens the role wait (0.7.0's 10 s to
+    ``ROLE_SLEEP_DURATION``) updates each sleep in place: nothing is replaced, so
+    no dependant is ordered behind a new sleep and the apply takes no time. The
+    fixture's earlier duration is 1 s so the first apply stays quick; the
+    property is about the attribute changing, not its value."""
+    cached = _cached_terraform_binaries()
+    if cached is None:
+        _no_terraform(
+            "no cached terraform binary and providers; run `make terraform-check`"
+        )
+    binaries, plugins = cached
+    from idp_tf.aws_mappers import (
+        ROLE_SLEEP_DURATION,
+        ROLE_SLEEP_LIFECYCLE,
+        role_sleep_label,
+    )
+
+    sleep = role_sleep_label("role")
+    for exe in binaries:
+        version = exe.parents[1].name
+        before = _role_fixture(
+            sleep, ROLE_SLEEP_LIFECYCLE, ["pol_a"], "1", forced=False, duration="1s"
+        )
+        after = _role_fixture(
+            sleep,
+            ROLE_SLEEP_LIFECYCLE,
+            ["pol_a"],
+            "1",
+            forced=False,
+            duration=ROLE_SLEEP_DURATION,
+        )
+        plan = _upgrade_plans_without_a_cycle(
+            exe, plugins, tmp_path / f"wait-{version}", before, after
+        )
+        assert plan.returncode == 0, f"terraform {version}:\n{plan.stderr[-3000:]}"
+        assert f"module.m.time_sleep.{sleep} will be updated in-place" in plan.stdout
+        assert "must be replaced" not in plan.stdout
+        assert "0 to add, 1 to change, 0 to destroy" in plan.stdout
 
 
 def test_moves_onto_a_counted_resource_land_on_its_instance(tmp_path):
@@ -1188,7 +1234,8 @@ def _all_mappers() -> dict:
     return all_mappers()
 
 
-#: Every mapper that ignores a difference in an argument the template sets. Each
+#: Every mapper that ignores a difference in an argument the template sets, or in
+#: one the service writes itself that the template leaves unset. Each
 #: member is registered, with its own reason, in scripts/tests/gate_exemptions.json
 #: under ``terraform/translator/idp_tf/aws_mappers.py::ignore_changes``.
 PINNED_IGNORE_CHANGES = {
@@ -3160,6 +3207,84 @@ def test_every_awscc_adoption_imports_at_an_instance_this_module_has(
     if fixture_path.name.startswith("0.6.15-"):
         # The case found live: non-vacuity for the check above.
         assert set(STACK_KEY_IMPORTS) <= {_root_relative(i.to) for i in imports}
+
+
+def _forgotten(tree: Path) -> set[str]:
+    """Every address a ``removed`` block in ``tree`` forgets, from the root
+    module and without instance keys, as the manifest's ``adoptions`` name them."""
+    out: set[str] = set()
+    for path in tree.rglob("removed.tf"):
+        parts = path.parent.relative_to(tree).parts
+        prefix = "".join(f"module.{parts[i + 1]}." for i in range(0, len(parts), 2))
+        text = path.read_text()
+        out.update(
+            prefix + a for a in re.findall(r"^removed \{\n  from = (\S+)", text, re.M)
+        )
+    return out
+
+
+def test_every_awscc_adoption_is_forgotten_by_the_module(standard):
+    """A root configuration that upgrades without ``idp-cli terraform
+    adopt-awscc`` must not destroy what an earlier release wrote with awscc:
+    each adoption's ``from`` has a ``removed`` block with ``destroy = false`` in
+    the module that holds it, so such a plan forgets the old resource instead."""
+    manifest = json.loads((standard / "idp-terraform.json").read_text())
+    adopted = {entry["from"] for entry in manifest["adoptions"] if "from" in entry}
+    assert adopted, "no adoption at all would pass vacuously"
+    missing = sorted(adopted - _forgotten(standard))
+    assert not missing, missing
+
+
+def _one_queue_template(path: Path) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "AWSTemplateFormatVersion": "2010-09-09",
+                "Resources": {"Queue": {"Type": "AWS::SQS::Queue"}},
+            }
+        )
+    )
+    return path
+
+
+def test_an_adoption_the_previous_manifest_already_forgot_is_forgotten_once(tmp_path):
+    """A carried ``forgottenAddresses`` entry naming an adoption's ``from`` gets one
+    ``removed`` block, not two (Terraform refuses a duplicate), and stays the only
+    entry ``forgottenAddresses`` records: the awscc forgets are not written there."""
+    template = _one_queue_template(tmp_path / "template.json")
+    out = tmp_path / "m"
+    assert main([str(template), "--offline", "--out", str(out)]) == 0
+    adopted = [
+        e["from"]
+        for e in json.loads((out / "idp-terraform.json").read_text())["adoptions"]
+        if "from" in e
+    ]
+    assert adopted == ["awscc_sqs_queue.queue"], adopted
+    assert (
+        re.findall(
+            r"^removed \{\n  from = (\S+)", (out / "removed.tf").read_text(), re.M
+        )
+        == adopted
+    )
+    assert (
+        json.loads((out / "idp-terraform.json").read_text())["forgottenAddresses"] == []
+    )
+
+    previous = tmp_path / "previous.json"
+    previous.write_text(
+        json.dumps({"resources": [], "forgottenAddresses": adopted, "moves": []})
+    )
+    again = tmp_path / "again"
+    argv = [str(template), "--offline", "--out", str(again)]
+    assert main([*argv, "--previous-manifest", str(previous)]) == 0
+    assert (
+        re.findall(
+            r"^removed \{\n  from = (\S+)", (again / "removed.tf").read_text(), re.M
+        )
+        == adopted
+    )
+    manifest = json.loads((again / "idp-terraform.json").read_text())
+    assert manifest["forgottenAddresses"] == adopted
 
 
 def _import_blocks(imports: list) -> str:

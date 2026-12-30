@@ -1,5 +1,6 @@
 ---
 title: "v0.6.17 → v0.6.18 Migration"
+description: "The narrowed upload, discovery, revision label, Test Studio, PII Anonymizer and Jobs API behaviour, and what to do about each"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -166,7 +167,8 @@ that `terraform plan` could report when a role lost an inline policy in the same
 Each role's IAM-propagation wait becomes a new resource, and custom resources keep
 their physical ids, so the upgrade replaces none of them.
 
-**What to do:** nothing. Expect the plan to recreate each role's 10-second wait once.
+**What to do:** nothing. Expect the plan to recreate each role's IAM-propagation wait
+once (10 seconds in 0.6.18, 20 seconds from 0.7.1).
 See
 [What keeps an upgrade from replacing a resource](./terraform.md#what-keeps-an-upgrade-from-replacing-a-resource).
 

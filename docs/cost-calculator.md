@@ -1,5 +1,6 @@
 ---
 title: "GenAI IDP Accelerator Cost Considerations"
+description: "Framework for estimating solution costs"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -39,7 +40,7 @@ follows the mode each document was processed under, not a deployment-time choice
 
 ### 3. Processing Infrastructure
 
-- **AWS Lambda**: Costs based on request count, duration, and memory usage.
+- **AWS Lambda**: Costs based on request count, duration, and memory usage. Every function in the solution runs on arm64, so the default pricing uses the arm64 `us-east-1` list prices: $0.0000133334 per GB-second (`lambda/duration`) and $0.20 per million requests (`lambda/requests`).
 - **AWS Step Functions**: Costs based on state transitions for workflow orchestration.
 - **Amazon SQS**: Costs based on message count for document queue management.
 
@@ -172,6 +173,13 @@ mode. Documents that earlier releases processed in Simple mode carry those calls
 under `Extraction-Escalation` instead, so a query over the `metering` table that
 groups escalation cost across releases should match both spellings, for example
 `context IN ('ExtractionEscalation', 'Extraction-Escalation')`.
+
+**The correction pass is a row of its own.** The calls of Advanced extraction's
+opt-in [correction pass](extraction-and-confidence.md) are metered under the
+context `ExtractionCorrection`, on the model it ran on
+(`extraction.agentic.correction_pass.model_id`, or the extraction model when that
+is empty), so its cost appears beside the Extraction row rather than inside it.
+The confidence re-score of the values it changed is metered under `Assessment`.
 
 #### Editing the pricing table
 

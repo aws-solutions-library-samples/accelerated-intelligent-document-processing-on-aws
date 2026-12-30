@@ -1,5 +1,6 @@
 ---
 title: "Lambda Hook Inference (Custom LLM Integration)"
+description: "Custom LLM integration via Lambda hooks"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -37,6 +38,18 @@ evaluation, rule validation and discovery run in both processing modes.
 Each row names the setting that selects the model and the
 `model_lambda_hook_arn` field its call reads. Set the model to `LambdaHook` and
 the ARN to your function; the ARN is used only when the model is `LambdaHook`.
+The function may be named by full ARN, ARN with an alias, bare name or
+`name:alias`, and in every form its name must start with `GENAIIDP-`. A web UI save
+that sets or changes a `model_lambda_hook_arn` to a name without the prefix is
+refused, naming the setting, rather than failing on the first document, and a save
+that creates a profile (Save as Profile, or a CLI or SDK upload to a new profile
+name) is refused while any `model_lambda_hook_arn` in it lacks the prefix, including
+one copied unchanged from another profile. A web UI
+save that sets or changes a `model_lambda_hook_arn` is also refused unless the caller
+is an Admin, because the pipeline's own roles invoke it, and the Configuration editor
+shows the field read-only to other roles; an Author may select
+`LambdaHook` as the model once an Admin has set the function (see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings)).
 
 | Step | Config Field | Hook ARN field | Description |
 |------|-------------|----------------|-------------|
@@ -46,6 +59,7 @@ the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 | **Classification** (section classification) | `classification.split_then_classify.section_classification.llm.model` | `classification.split_then_classify.section_classification.llm.model_lambda_hook_arn` | The per-section call of split-then-classify (`method: llm`) |
 | **Extraction** | `extraction.model` | `extraction.model_lambda_hook_arn` | Structured data extraction; agentic extraction sends each agent turn as a [Converse request with tools](#converse-requests-with-tools) |
 | **Extraction** (validation escalation) | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` | The re-extraction of fields that failed schema validation (`fail_action: escalate`) |
+| **Extraction** (correction pass) | `extraction.agentic.correction_pass.model_id` | `extraction.model_lambda_hook_arn` | The opt-in correction pass after a sharded section's merge; empty uses `extraction.model` |
 | **Assessment** | `extraction.confidence.model` | `extraction.confidence.model_lambda_hook_arn` | Confidence scoring |
 | **Assessment** (escalation) | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` | Re-scoring the rows the confidence model left unscored |
 | **Summarization** | `summarization.model` | `summarization.model_lambda_hook_arn` | Document summarization |
@@ -130,6 +144,7 @@ number will move to the tables above when that issue is done.
 | Blueprint mode (Bedrock Data Automation, Textract Insights) | A managed blueprint service runs OCR, classification and extraction itself | — |
 | Bedrock Data Automation OCR backend (ocr.backend bda) | Bedrock Data Automation is a managed service that runs its own models on the document | — |
 | SageMaker classification backend | Calls a SageMaker endpoint the deployment owns, not Bedrock | — |
+| Section search embeddings (classification.section_vectors, #2176) | The stack pins one embedding model for its section vector index, because vectors from different models cannot be compared; no profile setting chooses the model, so there is no hook ARN to send the call to | — |
 | Feature-platform extensions that call a model (PII anonymizer, data generator) | Separately deployed, with their own Bedrock clients and no hook setting | — |
 
 These tables are written to match one source,
@@ -211,6 +226,7 @@ Configuration page, the `updateConfiguration` API, `idp-cli config-validate`, an
 |---------|---------------|-----|
 | `use_aws_blueprints` | `true` | Blueprint mode runs OCR, classification and extraction on a managed service that calls its own models |
 | `ocr.backend` | `bda` | The Bedrock Data Automation OCR backend runs its own models on the document |
+| `classification.section_vectors.enabled` | `true` | Section search embeds each section with the stack's pinned Bedrock embedding model, which no profile setting can route through a hook |
 
 Agentic extraction, SEMANTIC evaluation and classification by embeddings are
 accepted, as long as their models are `LambdaHook`: they all have hook paths.
@@ -271,8 +287,9 @@ tokenizer the anonymizer uses in tokenize-and-restore mode holds its own
 `bedrock-runtime` client too. A hook-only profile neither checks the hook's
 arguments when it is saved nor refuses the hook while it runs, and the call does
 not go through the profile's `LambdaHook`. The anonymizer's Config Pairing wizard
-writes that model into the profile it derives in the redaction modes, and warns
-before saving when the base profile it starts from is hook-only. The data generator's feature API calls
+writes that model into the profile it derives in the redaction modes, and in
+tokenize-and-restore mode when the LLM detection method is chosen, and in those cases
+warns before saving when the base profile it starts from is hook-only. The data generator's feature API calls
 Bedrock directly when it suggests scenario themes for a test set, outside any
 profile. On a deployment that
 must not call Bedrock directly, do not install the extensions that call a model,
@@ -1045,7 +1062,7 @@ instance-hour rather than per page.
 ```bash
 cd samples/lambda-hook-inference/GENAIIDP-cohere-parse-hook
 export COHERE_API_KEY="your-api-key"
-python test_local.py ../../old_cal_license.png   # markdown + table/figure geometry
+python test_local.py ../sample-page.png   # markdown + table/figure geometry
 python test_translation.py                       # offline unit tests (no API/AWS)
 ```
 

@@ -110,6 +110,71 @@ class TestEditHistoryShape:
         assert history.details["change_count"] == 150
 
 
+def _lines(rows, **extra):
+    return {"inference_result": {"Lines": rows, **extra}}
+
+
+def _rows(count):
+    return [{"n": str(i), "amount": f"{i}.00"} for i in range(count)]
+
+
+@pytest.mark.unit
+class TestDiffFieldsByRow:
+    """A production section edit compares list rows by content (#3025), with the
+    same implementation as the Test Studio label edit history (#2994)."""
+
+    def test_removing_one_row_records_one_change(self):
+        rows = _rows(10)
+        assert diff_fields(_lines(rows), _lines(rows[:3] + rows[4:])) == {
+            "Lines[3]": {"originalValue": rows[3], "newValue": None}
+        }
+
+    def test_adding_one_row_records_one_change(self):
+        rows = _rows(10)
+        added = {"n": "new", "amount": "9.99"}
+        assert diff_fields(_lines(rows), _lines(rows[:2] + [added] + rows[2:])) == {
+            "Lines[2]": {"originalValue": None, "newValue": added}
+        }
+
+    def test_an_edit_inside_a_row_is_one_value(self):
+        rows = _rows(4)
+        after = [dict(r) for r in rows]
+        after[2]["amount"] = "7.77"
+        assert diff_fields(_lines(rows), _lines(after)) == {
+            "Lines[2].amount": {"originalValue": "2.00", "newValue": "7.77"}
+        }
+
+    def test_a_row_removed_and_another_added_at_one_index_keeps_both(self):
+        """Two gaps reach index 3 from both sides; neither row may be lost."""
+        rows = {k: {"n": k} for k in "ABCDEFP"} | {
+            f"X{i}": {"n": f"X{i}"} for i in range(1, 5)
+        }
+        before = [rows[k] for k in "ABCDEF"]
+        after = [rows["X1"], rows["X2"], rows["X3"], rows["X4"], rows["B"], rows["P"]]
+        diffs = diff_fields(_lines(before), _lines(after))
+        assert diffs["Lines[3]"] == {
+            "originalValue": rows["D"],
+            "newValue": rows["X4"],
+        }
+
+    def test_one_implementation_for_both_edit_histories(self, monkeypatch):
+        from idp_common import field_diff
+        from idp_common.review_queues.testset_labels import field_diffs
+
+        calls = []
+        real = field_diff.diff_field_values
+
+        def spy(before, after):
+            calls.append((before, after))
+            return real(before, after)
+
+        monkeypatch.setattr(field_diff, "diff_field_values", spy)
+        rows = _rows(5)
+        before, after = _lines(rows), _lines(rows[1:])
+        assert diff_fields(before, after) == field_diffs(before, after)
+        assert len(calls) == 2
+
+
 @pytest.mark.unit
 class TestSaveSectionEdits:
     def setup_method(self):
@@ -164,6 +229,26 @@ class TestSaveSectionEdits:
         assert item["Details"]["history_id"] == history[1]["historyId"]
         assert int(item["ExpiresAfter"]) == 1_900_000_000
         assert saved.history_recorded is True
+
+    def test_a_removed_row_is_one_change_on_both_sides(self):
+        rows = _rows(8)
+        body = json.dumps(_lines(rows), indent=2).encode()
+        self.s3.put_object(Bucket=OUTPUT, Key=KEY, Body=body)
+        self.s3.put_object(Bucket=BASELINE, Key=KEY, Body=body)
+        edited = json.dumps(_lines(rows[:5] + rows[6:]))
+        self._save(
+            edited,
+            base_hash=sha256_hex(body),
+            baseline_bucket=BASELINE,
+            baseline=edited,
+            baseline_base_hash=sha256_hex(body),
+        )
+        entry = json.loads(self._stored())["_editHistory"][-1]
+        removed = {"Lines[5]": {"originalValue": rows[5], "newValue": None}}
+        assert entry["predictionEdits"]["diffs"] == removed
+        assert entry["baselineEdits"]["diffs"] == removed
+        (item,) = history_items(self.table, OBJECT_KEY)
+        assert item["Details"]["change_count"] == 1
 
     def test_stale_base_hash_refused(self):
         with pytest.raises(StaleEditError, match="^STALE_EDIT"):
@@ -396,6 +481,13 @@ class TestServerEdit:
         assert entry is not None
         assert entry["predictionEdits"]["otherChangedKeys"] == ["document_class"]
         assert saved["_editHistory"][-1] == entry
+
+    def test_a_removed_row_is_one_change(self):
+        rows = _rows(6)
+        _, entry = self._edit(_lines(rows), _lines(rows[1:]))
+        assert entry is not None
+        assert entry["predictionEdits"]["changeCount"] == 1
+        assert entry["predictionEdits"]["changedFields"] == ["Lines[0]"]
 
     def test_no_change_returns_no_entry(self):
         stored = {**_result("10"), "metadata": {"pages": 1}}

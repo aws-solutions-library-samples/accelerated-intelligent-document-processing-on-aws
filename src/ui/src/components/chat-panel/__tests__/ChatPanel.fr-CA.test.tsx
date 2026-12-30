@@ -44,6 +44,7 @@ const FR = {
     'Par défaut selon le profil de configuration « {profile} ». Choisissez un modèle à contexte plus étendu si le document est très long.',
   'documents.chat.send': 'Envoyer',
   'documents.chat.status.streaming': 'Diffusion de la réponse…',
+  'documents.chat.noStreamingCredentials': 'Aucun identifiant AWS pour diffuser la réponse.',
 };
 const FR_CA = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: FR } as const;
 
@@ -97,6 +98,8 @@ describe('the document chat panel under fr-CA', () => {
     await sendMessage('What is this document about?', 'Envoyer');
 
     expect(state.streamChat).toHaveBeenCalledTimes(1);
+    // The UI's language goes with the request, so the answer is written in it.
+    expect(state.streamChat.mock.calls[0][0].body).toMatchObject({ locale: 'fr-CA' });
     expect(statusText()).toBe('Diffusion de la réponse…');
     expect(screen.getByText('Partial answer')).toBeInTheDocument();
   });
@@ -120,7 +123,37 @@ describe('the document chat panel under en', () => {
     await sendMessage('What is this document about?', 'Send');
 
     expect(state.streamChat).toHaveBeenCalledTimes(1);
+    expect(state.streamChat.mock.calls[0][0].body).toMatchObject({ locale: 'en' });
     expect(statusText()).toBe('Streaming response…');
     expect(screen.getByText('Partial answer')).toBeInTheDocument();
+  });
+});
+
+describe('the document chat panel when the session has no AWS credentials to stream with', () => {
+  const credentials = state.creds.currentCredentials;
+  beforeEach(() => {
+    (state.creds as { currentCredentials: unknown }).currentCredentials = null;
+  });
+  afterEach(() => {
+    state.creds.currentCredentials = credentials;
+  });
+
+  it('says so in French under fr-CA, and sends nothing', async () => {
+    renderWithIntl(<ChatPanel objectKey="in/a.pdf" configVersion="v2" />, FR_CA);
+    await screen.findByRole('button', { name: 'Envoyer' });
+
+    await sendMessage('What is this document about?', 'Envoyer');
+
+    expect(await screen.findByText('Aucun identifiant AWS pour diffuser la réponse.')).toBeInTheDocument();
+    expect(screen.queryByText('No AWS credentials available for streaming.')).toBeNull();
+    expect(state.streamChat).not.toHaveBeenCalled();
+  });
+
+  it("says so in today's English under en", async () => {
+    renderWithIntl(<ChatPanel objectKey="in/a.pdf" configVersion="v2" />);
+
+    await sendMessage('What is this document about?', 'Send');
+
+    expect(await screen.findByText('No AWS credentials available for streaming.')).toBeInTheDocument();
   });
 });

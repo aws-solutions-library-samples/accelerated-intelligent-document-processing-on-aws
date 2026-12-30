@@ -60,6 +60,8 @@ def bridge_tf(
     kms_key: str | None = None,
     access_log_bucket: str | None = None,
     vpc: tuple[str, str] | None = None,
+    eni_release: str | None = None,
+    access_log_optional: bool = False,
 ) -> str:
     """Bridge Lambda, its role and its response bucket.
 
@@ -90,7 +92,10 @@ def bridge_tf(
     actions; a deployer able to create the key has them. With a bucket, the
     bridge bucket's server access logs go to it under
     ``cfn-bridge-logs/<stack_name>/``. None leaves that setting off: without a
-    key the bucket is SSE-S3.
+    key the bucket is SSE-S3. ``access_log_optional`` (an extension module, whose
+    bucket is the host's logging bucket, a root variable that is null on a host
+    that does not publish it) puts a ``count`` on the logging resource, so a null
+    or empty value leaves the bridge bucket unlogged.
 
     ``vpc`` is ``Translator.bridge_vpc_config``: the ``vpc_config`` the
     template's own functions carry, and the guard it renders under. With it the
@@ -100,6 +105,11 @@ def bridge_tf(
     from SAM for a function with no ``Role``), so Lambda can create and delete
     the function's network interfaces. The function waits for the attachment:
     Lambda refuses a VPC function whose role cannot manage them.
+
+    ``eni_release`` is the address of the module's destroy-time wait for
+    Lambda's network interfaces (``Translator.eni_release``), which the bridge
+    function, when it is in the VPC, depends on like the template's functions,
+    so a destroy keeps its role until Lambda has released its interfaces.
     """
     role_lines = [f"name = {default_name('CfnBridge', 64, global_name=True)}"]
     if boundary_var:
@@ -131,9 +141,15 @@ def bridge_tf(
       sse_algorithm = "AES256"
     }"""
         bucket_key_grant = ""
+    log_count = (
+        "\n  # The host's logging bucket, when the installer passed it."
+        f'\n  count = {access_log_bucket} == null ? 0 : ({access_log_bucket} == "" ? 0 : 1)'
+        if access_log_bucket and access_log_optional
+        else ""
+    )
     access_logging = (
         f"""
-resource "aws_s3_bucket_logging" "cfn_bridge" {{
+resource "aws_s3_bucket_logging" "cfn_bridge" {{{log_count}
   bucket        = aws_s3_bucket.cfn_bridge.id
   target_bucket = {access_log_bucket}
   target_prefix = "cfn-bridge-logs/${{var.{STACK_NAME_VAR}}}/"
@@ -166,6 +182,8 @@ resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" {{
 }}
 """
         function_deps.append("aws_iam_role_policy_attachment.cfn_bridge_vpc")
+        if eni_release:
+            function_deps.append(eni_release)
     else:
         vpc_config = ""
         vpc_access = ""
@@ -366,7 +384,9 @@ def label_tf(
     location of its resource directory, which is how idp-cli and the SDK find a
     Terraform deployment's resources by --stack-name. Set to false to skip it, for
     example where the deploying role may not use CloudFormation; idp-cli then
-    cannot address this deployment.
+    finds this deployment through its Parameter Store values (/idp/<name>/), which
+    serve the commands that work on documents and, from contract revision 3, the
+    configuration, Test Studio, chat, attributes and tenancy commands.
   EOT
 }}
 
@@ -458,6 +478,13 @@ locals {{
           Version = {hcl.string(version)}
           Iac     = "terraform"
           Purpose = {hcl.string(purpose)}
+          # CloudFormation performs no update when only parameter values or
+          # outputs change ("No updates are to be performed", which the aws
+          # provider reports as success). Without this the label would keep the
+          # values of its first apply, and a later deploy would read them back
+          # as the values in effect. A hash of both makes every such change a
+          # change to this resource.
+          Settings = md5(jsonencode([local.cfn_label_parameter_values, local.cfn_label_outputs]))
         }}
       }}
     }}

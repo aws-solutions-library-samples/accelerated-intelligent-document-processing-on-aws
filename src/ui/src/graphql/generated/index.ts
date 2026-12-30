@@ -983,6 +983,7 @@ export const getChatMessages = /* GraphQL */ `
       isProcessing
       sessionId
       messageType
+      resultFormat
       toolMetadata {
         toolName
         toolUseId
@@ -1114,6 +1115,8 @@ export const getDocument = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
+          extractedCount
         }
       }
       Pages {
@@ -1216,6 +1219,8 @@ export const getDocumentVersion = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
+          extractedCount
         }
       }
       Pages {
@@ -1426,6 +1431,7 @@ export const getMyProfile = /* GraphQL */ `
       allowedTestSets
       scopeTenant
       eligibleTenants
+      configScopeDenied
     }
   }
 ` as GeneratedQuery<GetMyProfileQueryVariables, GetMyProfileQuery>;
@@ -1772,6 +1778,7 @@ export const getReviewQueueReferences = /* GraphQL */ `
         published
         ruleId
         ruleLabel
+        reviewRoutingEnabled
       }
       nextToken
     }
@@ -2050,8 +2057,8 @@ export const listAgentJobs = /* GraphQL */ `
 ` as GeneratedQuery<ListAgentJobsQueryVariables, ListAgentJobsQuery>;
 
 export const listAnnotators = /* GraphQL */ `
-  query ListAnnotators {
-    listAnnotators
+  query ListAnnotators($items: [ReviewItemRefInput!]) {
+    listAnnotators(items: $items)
   }
 ` as GeneratedQuery<ListAnnotatorsQueryVariables, ListAnnotatorsQuery>;
 
@@ -2367,6 +2374,8 @@ export const listDocumentsByDateRange = /* GraphQL */ `
             code
             message
             rootCause
+            lowerBound
+            extractedCount
           }
         }
         Pages {
@@ -2495,6 +2504,8 @@ export const listInboxMessages = /* GraphQL */ `
         read
         readAt
         metadata
+        messageKey
+        messageArgs
       }
       nextToken
       unreadCount
@@ -2840,6 +2851,7 @@ export const listUsers = /* GraphQL */ `
         allowedTestSets
         scopeSource
         scopeTenant
+        isAnnotator
       }
     }
   }
@@ -3031,6 +3043,8 @@ export const onUpdateDocument = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
+          extractedCount
         }
       }
       Pages {
@@ -3748,8 +3762,8 @@ export const selectActiveTenant = /* GraphQL */ `
 ` as GeneratedMutation<SelectActiveTenantMutationVariables, SelectActiveTenantMutation>;
 
 export const sendAgentChatMessage = /* GraphQL */ `
-  mutation SendAgentChatMessage($prompt: String!, $sessionId: String, $method: String, $enableCodeIntelligence: Boolean, $enableExternalMcpAgents: Boolean, $toolMetadata: ToolMetadataInput) {
-    sendAgentChatMessage(prompt: $prompt, sessionId: $sessionId, method: $method, enableCodeIntelligence: $enableCodeIntelligence, enableExternalMcpAgents: $enableExternalMcpAgents, toolMetadata: $toolMetadata) {
+  mutation SendAgentChatMessage($prompt: String!, $sessionId: String, $method: String, $enableCodeIntelligence: Boolean, $enableExternalMcpAgents: Boolean, $toolMetadata: ToolMetadataInput, $locale: String) {
+    sendAgentChatMessage(prompt: $prompt, sessionId: $sessionId, method: $method, enableCodeIntelligence: $enableCodeIntelligence, enableExternalMcpAgents: $enableExternalMcpAgents, toolMetadata: $toolMetadata, locale: $locale) {
       role
       content
       timestamp
@@ -3788,6 +3802,7 @@ export const sendChatDocumentMessage = /* GraphQL */ `
     $content: String
     $role: String
     $isProcessing: Boolean
+    $locale: String
   ) {
     sendChatDocumentMessage(
       sessionId: $sessionId
@@ -3800,6 +3815,7 @@ export const sendChatDocumentMessage = /* GraphQL */ `
       content: $content
       role: $role
       isProcessing: $isProcessing
+      locale: $locale
     ) {
       sessionId
       role
@@ -3948,8 +3964,8 @@ export const startTestRun = /* GraphQL */ `
 ` as GeneratedMutation<StartTestRunMutationVariables, StartTestRunMutation>;
 
 export const submitAgentQuery = /* GraphQL */ `
-  query SubmitAgentQuery($query: String!, $agentIds: [String!]!) {
-    submitAgentQuery(query: $query, agentIds: $agentIds) {
+  query SubmitAgentQuery($query: String!, $agentIds: [String!]!, $locale: String) {
+    submitAgentQuery(query: $query, agentIds: $agentIds, locale: $locale) {
       jobId
       status
       query

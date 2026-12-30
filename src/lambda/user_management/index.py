@@ -42,13 +42,18 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config.tenants import (
     GRANT_NONE,
     GRANT_TENANT,
     TenantStore,
     scope_rejection_reason,
 )
+from idp_common.config_scope import STRICT_UNSCOPED_DENY, ScopeLookupError
 from idp_common.config_scope import find_scope_row as _find_scope_row
+from idp_common.config_scope import (
+    resolve_allowed_config_versions as _resolve_allowed_config_versions,
+)
 from idp_common.config_scope import sub_pointer_key as _sub_pointer_key
 from idp_common.config_scope import user_row_key as _user_row_key
 from idp_common.user_scope import (
@@ -126,13 +131,10 @@ def _get_caller_identity(event):
     """
     identity = event.get("identity", {})
     claims = identity.get("claims", {})
-    groups = claims.get("cognito:groups", [])
+    groups = groups_from_claim(claims.get("cognito:groups"))
     username = claims.get("cognito:username", "") or claims.get("sub", "")
     email = str(claims.get(SCOPE_KEY_CLAIM) or "").strip()
     caller_sub = str(claims.get(SCOPE_SUB_CLAIM) or "").strip()
-
-    if isinstance(groups, str):
-        groups = [groups]
 
     return {
         "groups": groups,
@@ -638,10 +640,52 @@ def _row_for_caller(table, caller):
     return _find_scope_row(table, caller.get("email") or "", caller.get("sub") or "")
 
 
-def get_my_profile(event):
-    """Get the calling user's own profile including allowedConfigVersions."""
-    caller = _get_caller_identity(event)
+def _config_scope_denied(caller):
+    """Whether the server resolves this caller's configuration scope to no profile.
 
+    The answer every scope check gives: ``resolve_allowed_config_versions``, the
+    lookup the configuration resolver runs before it lets a caller create or read a
+    profile. Under ``TenantIsolationMode=Strict``, or with tenants granted by an
+    identity provider or an entitlement push, an unscoped non-admin caller resolves
+    to ``STRICT_UNSCOPED_DENY`` while their stored ``allowedConfigVersions`` is empty,
+    which the web UI would otherwise read as unrestricted. An Admin is never looked
+    up, as in every consumer. A scope that cannot be evaluated is reported denied,
+    because every consumer refuses the request then.
+    """
+    if caller.get("is_admin"):
+        return False
+    try:
+        scope = _resolve_allowed_config_versions(
+            caller.get("email") or "",
+            caller_sub=caller.get("sub") or "",
+            users_table_name=USERS_TABLE_NAME,
+            dynamodb=dynamodb,
+        )
+    except ScopeLookupError as e:
+        return _denied_for_unreadable_scope(e)
+    return bool(scope) and STRICT_UNSCOPED_DENY in scope
+
+
+def _denied_for_unreadable_scope(error):
+    """Report a scope that cannot be evaluated as denied, as every scope check does."""
+    logger.warning(f"The caller's configuration scope cannot be evaluated: {error}")
+    return True
+
+
+def get_my_profile(event):
+    """Get the calling user's own profile including allowedConfigVersions.
+
+    ``configScopeDenied`` is the scope as the server resolves it rather than as it is
+    stored (see :func:`_config_scope_denied`); every other scope field is the row's.
+    """
+    caller = _get_caller_identity(event)
+    profile = _stored_profile(caller)
+    profile["configScopeDenied"] = _config_scope_denied(caller)
+    return profile
+
+
+def _stored_profile(caller):
+    """The caller's profile from their row, or from the Cognito claims without one."""
     if not caller.get("email") and not caller.get("sub"):
         # Neither lookup key is present, so there is no way to find this caller's
         # row. Answer from the verified Cognito groups instead of putting a
@@ -772,12 +816,65 @@ def list_users(event):
         scan_kwargs["ExclusiveStartKey"] = last_key
 
     users = [user_response_from_item(item) for item in items]
+    _mark_annotator_members(users, items)
 
     # Sort by creation date (newest first)
     users.sort(key=lambda x: x.get("createdAt") or "", reverse=True)
 
     logger.info(f"Found {len(users)} users")
     return {"users": users}
+
+
+def _annotator_group_members():
+    """The Cognito subs and lower-cased emails of the Annotator group's members.
+
+    ``None`` when the group cannot be listed, so a caller can tell "nobody" from
+    "unknown".
+    """
+    subs, emails = set(), set()
+    kwargs = {"UserPoolId": USER_POOL_ID, "GroupName": ANNOTATOR_GROUP}
+    try:
+        while True:
+            response = cognito.list_users_in_group(**kwargs)
+            for member in response.get("Users", []):
+                attributes = {
+                    a.get("Name"): a.get("Value") for a in member.get("Attributes", [])
+                }
+                if attributes.get("sub"):
+                    subs.add(attributes["sub"])
+                if attributes.get("email"):
+                    emails.add(attributes["email"].lower())
+            token = response.get("NextToken")
+            if not isinstance(token, str) or not token:
+                return subs, emails
+            kwargs["NextToken"] = token
+    except Exception as e:  # noqa: BLE001 - reported as unknown, never as "no"
+        logger.warning(
+            f"Could not list the {ANNOTATOR_GROUP} group: {e}", exc_info=True
+        )
+        return None
+
+
+def _mark_annotator_members(users, items):
+    """Set ``isAnnotator`` on each listed user: whether they hold the Annotator role,
+    as their persona or through the Annotator group whatever their persona.
+
+    ``persona`` is the highest role a user holds, so a Reviewer who is also an
+    Annotator reads as a Reviewer, and the test sets they are scoped to were hidden
+    from User Management (#2896). Left out when the group cannot be listed, so the
+    page falls back to the persona, or to a scope already granted, rather than
+    reading a failure as "not an Annotator".
+    """
+    members = _annotator_group_members()
+    if members is None:
+        return
+    subs, emails = members
+    for user, item in zip(users, items):
+        # The sub when the row records one, since an address can be shared or
+        # change; the email only for a row the sub back-fill has not reached.
+        sub = str(item.get(USERS_TABLE_SUB_ATTRIBUTE) or "").strip()
+        member = sub in subs if sub else str(item.get("email", "")).lower() in emails
+        user["isAnnotator"] = item.get("persona") == "Annotator" or member
 
 
 def sync_cognito_users_to_dynamodb():

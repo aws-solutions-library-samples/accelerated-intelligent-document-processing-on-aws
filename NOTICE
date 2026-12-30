@@ -39,3 +39,10 @@ package xlsx 0.20.2 (https://sheetjs.com/), copyright SheetJS LLC, licensed
 under the Apache License, Version 2.0. Its license text (LICENSE) and its
 source and checksums (PROVENANCE.md) are beside it. It is built into the
 deployed Web UI.
+
+The deployed Web UI includes the unmodified Monaco editor, the files of the
+npm package monaco-editor (https://github.com/microsoft/monaco-editor) at the
+version pinned in src/ui/package.json, copyright Microsoft Corporation,
+licensed under the MIT License. The UI build copies the package's min/vs
+directory into monaco/<version>/vs/ and its license text (LICENSE) and
+third-party notices (ThirdPartyNotices.txt) into monaco/<version>/ beside it.

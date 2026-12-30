@@ -184,6 +184,9 @@ DEFAULT_FORM_BY_PROPERTY = {
     ): "arn",
     # A statement present only under another condition.
     ("AWS::Serverless::Function", "/Policies[]/!If[]/Statement[]/Resource"): "arn",
+    # New with section vector search (#2176), so no stack has an earlier form; the
+    # S3 Vectors API accepts only a key ARN here.
+    ("AWS::S3Vectors::VectorBucket", "/EncryptionConfiguration/KmsKeyArn"): "arn",
     (
         "AWS::Glue::SecurityConfiguration",
         "/EncryptionConfiguration/S3Encryptions[]/KmsKeyArn",
@@ -201,6 +204,14 @@ DEFAULT_FORM_BY_PROPERTY = {
     (
         "AWS::CloudFormation::Stack",
         "/Parameters/pCustomerManagedEncryptionKeyArn",
+    ): "arn",
+    # The key of the bucket the stack creates, passed to the Feature Platform stack
+    # with the existing bucket's key on the other branch (#3129). New, so no stack
+    # has an earlier form; an ARN, because it is published as the host value
+    # ReportingBucketKmsKeyArn that extensions name in a policy's Resource.
+    (
+        "AWS::CloudFormation::Stack",
+        "/Parameters/ReportingBucketKmsKeyArn/!If[]",
     ): "arn",
     # ImageRepository is new with the prebuilt images, so no stack has an earlier
     # form; the ARN is what the unified stack's repository has always been given.

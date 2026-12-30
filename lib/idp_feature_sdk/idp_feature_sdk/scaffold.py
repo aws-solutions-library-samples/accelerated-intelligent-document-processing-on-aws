@@ -4,7 +4,7 @@
 """Scaffold a new feature project from the bundled feature-template/.
 
 `idp-feature-cli init <project_dir> --feature-id <id> --display-name <name>`
-copies `subscription-features/feature-platform/feature-template/` into <project_dir> and
+copies `feature-platform/feature-template/` into <project_dir> and
 substitutes the placeholder featureId / displayName / version literals so the
 result is a valid feature ready for `idp-feature-cli build` and `publish`.
 
@@ -220,7 +220,8 @@ def scaffold_feature(options: ScaffoldOptions) -> Path:
         raise ScaffoldError(
             "feature-template/ not found. Run `idp-feature-cli init` from a "
             "checkout of the IDP repository — the scaffold lives at "
-            "subscription-features/feature-platform/feature-template/."
+            "feature-platform/feature-template/ (or, in the legacy private-repo "
+            "layout, subscription-features/feature-platform/feature-template/)."
         )
 
     project_dir = options.project_dir.resolve()

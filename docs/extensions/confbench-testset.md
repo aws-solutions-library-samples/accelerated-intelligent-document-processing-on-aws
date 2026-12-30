@@ -1,5 +1,6 @@
 ---
 title: "Test Set - ConfBench"
+description: "Deploys the ConfBench benchmark into Test Studio on demand"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

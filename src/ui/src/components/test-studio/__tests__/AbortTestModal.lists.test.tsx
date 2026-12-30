@@ -8,9 +8,16 @@
 
 import { render, screen } from '@testing-library/react';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import AbortTestModal from '../AbortTestModal';
+
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
 
 describe('the abort confirmation', () => {
   it('lists every abortable run it is given', () => {
@@ -25,6 +32,7 @@ describe('the abort confirmation', () => {
           { testRunId: 'finished-20261203-111111', testSetName: 'set', status: 'COMPLETE' },
         ]}
       />,
+      { wrapper: English },
     );
     expect(screen.getByText('loaded-20261203-101010', { exact: false })).toBeTruthy();
     expect(screen.getByText('other-range-20261101-090000', { exact: false })).toBeTruthy();

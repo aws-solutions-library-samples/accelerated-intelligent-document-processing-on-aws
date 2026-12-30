@@ -26,6 +26,7 @@ import useConfiguration from '../../hooks/use-configuration';
 import useUserRole from '../../hooks/use-user-role';
 import { DOCUMENTS_PATH, MY_TASKS_PATH, documentEditHref, parseEditOrigin } from '../../routes/constants';
 import { usesAwsBlueprints } from '../../utils/blueprint-mode';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { baselineCopyBlockedReason, copyDocumentToBaseline } from '../common/copy-to-baseline';
 import { getConfigClassOptions } from '../common/config-class-options';
 import { saveDocumentGroupingOrThrow } from '../common/document-grouping';
@@ -214,6 +215,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
     outputUri: selectedSection?.resultUri || null,
     evaluationStatus: doc?.evaluationStatus,
     reviewerOnly: adapter.reviewerOnly,
+    testRunDocument: !!doc?.isTestRunDocument,
   });
   const buildFieldLink = useCallback(
     (fieldPath: string) => `${window.location.origin}/${documentEditHref(objectKey, { field: fieldPath })}`,
@@ -248,7 +250,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
             {loadError === null || loadError === 'load-failed' ? (
               <FormattedMessage {...editScreenSharedMessages.documentCouldNotLoad} />
             ) : (
-              loadError
+              getErrorMessage(loadError, intl)
             )}{' '}
             {isAnnotatorOnly ? (
               <Link href={`#${MY_TASKS_PATH}`}>
@@ -398,7 +400,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
         canChangeClass: true,
         consequence: <FormattedMessage {...messages.regroupConsequence} values={{ b: bold, processChanges }} />,
         save: async (next) => {
-          const message = await saveDocumentGroupingOrThrow(objectKey, next);
+          const message = await saveDocumentGroupingOrThrow(objectKey, next, intl);
           await reload();
           return message;
         },

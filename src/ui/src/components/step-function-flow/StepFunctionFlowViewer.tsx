@@ -35,6 +35,8 @@ import { stepLabelMessages, stepName, stepStatusLabel } from './step-labels';
 import { useFormatters } from '../../i18n/format';
 
 import './StepFunctionFlowViewer.css';
+import { colorTextStatusError } from '@cloudscape-design/design-tokens';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 
 const client = generateClient();
 const logger = new ConsoleLogger('StepFunctionFlowViewer');
@@ -282,6 +284,9 @@ interface StepFunctionFlowViewerProps {
  */
 const MALWARE_SCAN_STEP_NAME = 'Malware Scan';
 
+/** The Step Functions state type of an ordinary step, as the execution history names it. Technical, as the real steps' types are. */
+const STATE_TYPE_TASK = 'Task';
+
 export const buildMalwareScanStep = (scan?: MalwareScanFields | null): Step | null => {
   if (!scan) return null;
   const view = getMalwareScanView(scan);
@@ -310,7 +315,7 @@ export const buildMalwareScanStep = (scan?: MalwareScanFields | null): Step | nu
 
   return {
     name: MALWARE_SCAN_STEP_NAME,
-    type: 'Task',
+    type: STATE_TYPE_TASK,
     status,
     startDate: scan.malwareScanTime,
     stopDate: scan.malwareScanTime,
@@ -606,7 +611,9 @@ const StepFunctionFlowViewer = ({
     return (
       <Modal visible={visible} onDismiss={onDismiss} header={intl.formatMessage(messages.title)} size="max">
         <Alert type="error" header={intl.formatMessage(messages.loadErrorHeader)}>
-          {String(error.message || intl.formatMessage(messages.loadErrorFallback))}
+          {error.message || Array.isArray(error.errors)
+            ? extractGraphQLErrorMessage(error, intl)
+            : intl.formatMessage(messages.loadErrorFallback)}
         </Alert>
       </Modal>
     );
@@ -711,7 +718,7 @@ const StepFunctionFlowViewer = ({
               <Alert type="error" header={intl.formatMessage(messages.executionFailed)}>
                 <SpaceBetween size="s">
                   <Box>
-                    <FaExclamationTriangle size={20} style={{ marginRight: '8px', color: '#d13212' }} />
+                    <FaExclamationTriangle size={20} style={{ marginRight: '8px', color: colorTextStatusError }} />
                     <strong>
                       <FormattedMessage {...messages.errorLabel} />
                     </strong>{' '}
@@ -815,7 +822,7 @@ const StepFunctionFlowViewer = ({
                     </div>
                     {step.error && (
                       <div className="timeline-step-error">
-                        <FaExclamationTriangle size={14} style={{ marginRight: '4px', color: '#d13212' }} />
+                        <FaExclamationTriangle size={14} style={{ marginRight: '4px', color: colorTextStatusError }} />
                         <strong>
                           <FormattedMessage {...messages.errorLabel} />
                         </strong>{' '}

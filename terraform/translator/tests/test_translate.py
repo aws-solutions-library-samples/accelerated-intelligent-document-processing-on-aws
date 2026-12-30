@@ -258,6 +258,10 @@ def test_iam_role_splits_policies_and_dependents_wait_for_them(schema):
     # in place (aws_mappers.ROLE_SLEEP_SUFFIX).
     assert 'resource "time_sleep" "r_iam" ' not in out
     assert "create_before_destroy = true" in sleep
+    # Longer than the slowest IAM propagation measured for a new role passed to
+    # Lambda (14.2 s, aws_mappers.ROLE_SLEEP_DURATION), which the provider does not
+    # retry.
+    assert 'create_duration = "20s"' in sleep
     # A function name is required by the provider and absent here.
     assert "function_name = " in fn
 
@@ -423,6 +427,42 @@ def test_a_retained_unnamed_table_gets_a_stable_suffix(schema):
     out = render(t, schema)["main.tf"]
     assert 'resource "time_static" "t_name_suffix"' in out
     assert "time_static.t_name_suffix.unix" in out
+
+
+def _role(**extra) -> dict:
+    return {
+        "Type": "AWS::IAM::Role",
+        "DeletionPolicy": "Retain",
+        "Properties": {
+            "AssumeRolePolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"Service": "lambda.amazonaws.com"},
+                        "Action": "sts:AssumeRole",
+                    }
+                ],
+            }
+        },
+        **extra,
+    }
+
+
+def test_a_role_deleted_with_the_deployment_is_not_retained(schema):
+    """``IdpDeleteWithDeployment`` marks a Retain that is for an update removing
+    the resource, not for deleting the deployment (#2964): the module destroys it,
+    while a plain Retain still keeps its resource out of the destroy."""
+    t = {
+        "Resources": {
+            "Kept": _role(),
+            "Gone": _role(Metadata={"IdpDeleteWithDeployment": True}),
+            "NotTrue": _role(Metadata={"IdpDeleteWithDeployment": "true"}),
+        }
+    }
+    tr = Translator(t, schema, mode="aws")
+    assert sorted(tr.retained) == ["Kept", "NotTrue"]
+    assert not any(".gone" in a for a in tr.retained_addresses())
 
 
 def test_generated_names_of_stateful_resources_survive_a_change_in_derivation(schema):

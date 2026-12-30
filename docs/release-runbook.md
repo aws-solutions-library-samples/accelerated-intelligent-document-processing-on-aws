@@ -1,5 +1,6 @@
 ---
 title: "Release Runbook"
+description: "How a release is built and published to S3, for publishing releases to buckets in your own account: preconditions, ordered steps, failure and recovery, post-release verification"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -25,7 +26,7 @@ that region:
 
 ```bash
 idp-cli publish --source-dir . --bucket-basename <basename> --prefix <prefix> \
-  --region <region> --public --terraform
+  --region <region> --public --terraform --headless
 ```
 
 - `--region` is the region the release is built for and published to.
@@ -47,6 +48,14 @@ idp-cli publish --source-dir . --bucket-basename <basename> --prefix <prefix> \
   too. A release version cannot be republished with a different module: the module publish is
   refused before any module object is written, but by then the CloudFormation templates under
   `<prefix>/<version>/` have already been replaced, so cut a new version instead. See [Terraform deployment](terraform.md).
+- `--headless` also generates the headless template variant (no web UI, Cognito or
+  knowledge base) and uploads it as `<prefix>/idp-headless.yaml`, and with
+  `--terraform` publishes the headless Terraform module beside the standard one:
+  `<prefix>/<version>/terraform/idp-terraform-headless-<version>.zip`, its checksum,
+  `<prefix>/terraform/idp-terraform-headless-versions.json` and the
+  `<prefix>/terraform/idp-terraform-headless-latest.json` pointer that `idp-cli deploy
+  --terraform --headless` reads. With `--public` the headless module is anonymously
+  readable; the headless CloudFormation template is not (see the note on `--public`).
 - `--clean-build` forces every component to rebuild instead of reusing cached builds.
 
 `make publish REGION=<region> BUCKET_BASENAME=<basename> PREFIX=<prefix> PUBLIC=1` is a
@@ -72,8 +81,12 @@ advertise; a region that was not published cannot be deployed.
 | `<prefix>/<VERSION>/…` | Written once per version | CloudFormation while a stack deploys: nested and pattern templates, the image layout under `images/` that each stack copies its images from, the Web UI bundle, the configuration library and samples |
 | `<prefix>/extensions/<id>/…` | Not versioned | The feature platform's extension catalog |
 
-`idp-main.yaml` and `idp-main-latest.json` are the only keys a release overwrites, so
-they are the only keys that move when you publish or roll back.
+`idp-main.yaml` and `idp-main-latest.json` are the keys a CloudFormation deployment
+follows. A release also overwrites `<prefix>/idp-headless.yaml` and, for the Terraform
+modules, `<prefix>/terraform/idp-terraform-latest.json` and
+`<prefix>/terraform/idp-terraform-headless-latest.json` and the versions index beside
+each. Those are the keys that move when you publish or roll back; everything under
+`<prefix>/<VERSION>/` is written once.
 
 `idp-cli deploy` does not take a bucket from configuration. When it is not given a
 template, it uses the URLs in `TEMPLATE_URLS` in `lib/idp_cli_pkg/idp_cli/cli.py`, which
@@ -134,6 +147,13 @@ Run the offline checks on the release commit before publishing: `make lint`,
 `make test`, `make typecheck` and `make dep-audit`, and the security scan with
 `make srt-setup` followed by `make srt-scan`. Run the scan before you build, because
 publishing adds build output to the tree.
+
+Wait, too, for a passing GovCloud test of the release candidate's commit. It is a
+manual test that only people on the GovCloud access list can start, so CI asks them
+for it in Slack once `VERSION` is stamped and pushed;
+[the GovCloud test](#first-a-passing-govcloud-test-of-the-release-candidate) under
+Step 5 describes the request and what counts as a pass. `make release` runs Steps 3
+to 7 in one command, tag included, so this has to pass before you start it.
 
 The fuller validation programme, including the tiers that deploy the published
 template, is described in [Release Validation](./release-validation/README.md) and
@@ -336,6 +356,44 @@ anything.
 
 ### Step 5 — Tag and push
 
+#### First: a passing GovCloud test of the release candidate
+
+The GovCloud deploy test is a manual job (`govcloud_deploy`) in the GitLab pipeline,
+and only a person on the GovCloud access list can start it. So that the right people
+start it on the right pipeline, the `govcloud_test_request` job posts a request to
+the CI/CD Slack channel when a pipeline needs one:
+
+- **The release candidate.** Once `VERSION` is stamped final (Step 1) and pushed to
+  `develop`, that pipeline posts **GovCloud test needed: release candidate** with the
+  reason `release candidate v<x.y.z>`, the commit and a link to the pipeline.
+- **The release.** When `make release` merges `develop` into `main` and pushes
+  `main` (its git phase, which also does Step 5's tagging), the `main` pipeline posts
+  **GovCloud test needed: release** with the reason `release v<x.y.z>`, so the
+  released commit is tested as well. GitLab runs no pipeline for the tag push, so
+  this is the one post per release. Tagging by hand as Step 5 shows pushes no `main`,
+  so it starts no such pipeline.
+
+⚠️ **`govcloud_deploy` cannot complete on its current runner.** Its image build needs
+the docker-in-docker service, which must run privileged, and the GovCloud runner is
+not privileged, so the job fails before it publishes or deploys anything and no PASS
+can arrive from the pipeline. Until the job has a privileged runner, treat the request
+as the prompt to run the same test by hand from a host with Docker and GovCloud
+credentials, `make transform-deploy-test-govcloud REGION=us-gov-west-1` (see
+`.claude/skills/transform-deploy-test/SKILL.md`), and wait for that run to pass
+instead.
+
+Before tagging, wait for a passing GovCloud test of the release candidate's commit:
+the **GovCloud integration tests (PASS)** post once the pipeline job can run, and
+the hand-run test above until then. The pass must cover the commit you release:
+the request goes out once, when `VERSION` turns final, so if `develop` has moved
+since, ask again for its head with Run pipeline on `develop` and
+`REQUEST_GOVCLOUD_TEST=true`. A FAIL is a reason to stop and fix before tagging. With `make release` that means before running it, since it tags as well
+(see [1.2](#12-validation-before-you-publish)). The request and the Slack setup it
+needs are described in
+[CI/CD Automated Test Coverage](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).
+
+#### Then: tag and push
+
 ```bash
 git tag v<x.y.z>
 git push <remote> v<x.y.z>
@@ -455,6 +513,12 @@ prevent the failures that are hardest to recover from:
   PYTHONPATH=lib/idp_common_pkg python3 -c "import yaml; from idp_common.config.models import PricingConfig; PricingConfig(**yaml.safe_load(open('config_library/pricing.yaml')))"
   ```
 
+A release whose CHANGELOG section has ⚠️ action items also gets a migration page,
+`docs/migration-v<previous>-to-v<new>.md`, linked from the section's intro and listed
+under Upgrade in the docs site's sidebar, such as
+[v0.7.0 → v0.7.1 Migration](./migration-v070-to-v071.md) and
+[v0.6.18 → v0.7.0 Migration](./migration-v0618-to-v070.md).
+
 [Troubleshooting](./troubleshooting.md) covers recovering a stack whose update or
 rollback has failed.
 
@@ -475,12 +539,14 @@ every step is run by hand, in this order:
 6. `make docs-deploy`.
 7. The live validation battery.
 
-The release script publishes only the standard template. The `--headless` and
-`--govcloud` variants are normally generated by `idp-cli deploy --headless` and
-`idp-cli deploy --govcloud` at deploy time. A publish run with `--headless` or
-`--govcloud` also uploads `<prefix>/idp-headless.yaml` or `<prefix>/idp-govcloud.yaml`,
-but without a public ACL, so other accounts cannot read them unless your bucket policy
-grants anonymous read.
+The release script publishes the standard template and, with `--headless`, the
+headless Terraform module. The CloudFormation `--headless` and `--govcloud` template
+variants are normally generated by `idp-cli deploy --headless` and `idp-cli deploy
+--govcloud` at deploy time. The release's `--headless` publish also uploads
+`<prefix>/idp-headless.yaml` (a publish with `--govcloud` would upload
+`<prefix>/idp-govcloud.yaml`), but without a public ACL, so other accounts cannot read
+it unless your bucket policy grants anonymous read; the headless Terraform module is
+public. The release does not publish the GovCloud variant.
 
 Marketplace extensions are published separately by their authors with
 `idp-feature-cli publish`, under a different prefix so the two cannot collide.
@@ -506,6 +572,9 @@ for RB in $RELEASES; do
   curl -s  "$B/$V/images/images.json" | sha256sum | sed 's/^/  images.json /'
   # The content-addressed copy the templates name; the same bytes, so the same hash.
   curl -s  "$B/idp-main_$V.yaml" | grep -m1 -o 'images/manifests/sha256-[0-9a-f]*\.json' | sed 's/^/  ManifestKey /'
+  # The two Terraform modules' pointers, the standard one and the headless one.
+  curl -s  "$B/terraform/idp-terraform-latest.json"; echo
+  curl -s  "$B/terraform/idp-terraform-headless-latest.json"; echo
 done
 ```
 
@@ -516,6 +585,10 @@ done
 - [ ] The versioned template's `Description:` line ends with `(v<VERSION>)`.
 - [ ] `images.json` under the versioned prefix has the same SHA-256 in every region
       (`scripts/release.py` checks this too, and reports a difference as a problem).
+- [ ] `idp-terraform-latest.json` and `idp-terraform-headless-latest.json` each read
+      `{"version": "<VERSION>", "moduleUrl": …}`, with the zip under that region's own
+      `<prefix>/<VERSION>/terraform/`, in every region (`scripts/release.py` checks
+      both, and that each zip and versions index is anonymously readable).
 - [ ] The template URLs in the new `CHANGELOG.md` section resolve:
       ```bash
       grep -oE "https://s3[^\`]*idp-main_$(cat VERSION)\.yaml" CHANGELOG.md \

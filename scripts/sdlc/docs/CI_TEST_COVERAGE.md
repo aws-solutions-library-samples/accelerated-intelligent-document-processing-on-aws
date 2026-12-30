@@ -31,6 +31,7 @@ its `make` target and the skill that documents how to run it.
 | AWS Continuum penetration test of a throwaway stack: manual, once per release, **no CI schedule runs it** (a run bills up to about 50 USD per task-hour, capped by `MAX_TASK_HOURS`) | `make stacktest-continuum MAX_TASK_HOURS=20 TEMPLATE_URL=… ADMIN_EMAIL=…` (`DRY_RUN=1` touches nothing; `CONFIRM=1` starts the job; `ACTION=teardown RUN_ID=…` cleans up) | `.claude/skills/run-stack-tests/SKILL.md` |
 | In-place upgrade (X→Y) test | `make stacktest-upgrade` (pointer) | `.claude/skills/test-upgrade/SKILL.md` |
 | Full offline test battery (no AWS) | `make test` | `.claude/skills/full-test-battery/SKILL.md` |
+| Review of the static CI run's wall-clock time (manual; reads real CI timings on both platforms, no AWS stack) | — *(a procedure, no target)* | `.claude/skills/ci-speed-review/SKILL.md` |
 | Package/Lambda offline suites (idp_cli, idp_sdk, idp_feature_sdk, feature-platform, seller-entitlement-service) | `make coverage-all-cicd` for every suite a coverage tree measures; `make test-packages-cicd` for the rest | — *(runs per commit in the GitHub `developer-tests` workflow)* |
 | Seller-service ownership preflight (read-only) | `make seller-entitlement-service-preflight PRODUCT_REGISTRY='{…}'` | `feature-platform/seller-entitlement-service/README.md` |
 | Seller-service **e2e** (deploy → live probe → teardown) | `make stacktest-seller` | `.claude/skills/run-stack-tests/SKILL.md` |
@@ -105,8 +106,8 @@ payload-robustness corpus covers that goal directly. See
 ## Web UI internationalization (i18n) and localization (L10N)
 
 The web UI's text goes through react-intl, with the English catalog in
-`src/ui/src/i18n/en.json` and one catalog per further locale beside it (`fr-CA.json`
-today); see [`src/ui/src/i18n/README.md`](../../../src/ui/src/i18n/README.md). What CI
+`src/ui/src/i18n/en.json` and one catalog per further locale beside it (`fr-CA.json` and
+`ko.json` today); see [`src/ui/src/i18n/README.md`](../../../src/ui/src/i18n/README.md). What CI
 checks about that is static and unit-level. Nothing that deploys a stack or drives a
 browser runs in a language other than English.
 
@@ -114,8 +115,8 @@ browser runs in a language other than English.
 |-------|------------------|---------------|
 | `make check-ui-i18n-catalog` | `en.json` differs from a fresh extraction of the messages declared in `src/ui/src`; a translation catalog the UI build would reject (an argument, plural, select or tag that does not match the English, a malformed entry, an id `en.json` no longer has) | `make lint-cicd`: `static_checks` on GitLab, "Static Checks (lint, types, scans)" on GitHub |
 | `make check-ui-string-debt` | A UI file gains a user-facing string written straight into the code instead of a message, or a file not listed in `scripts/ui_string_debt.json` carries any | `make lint-cicd`, as above |
-| UI unit tests (vitest) | Screen tests that render in `fr-CA` or the pseudo-locale `en-XA`, including that a screen loads its data once and does not fetch again when the catalog arrives or the language changes | `ui_tests` on GitLab, "UI Unit Tests" on GitHub |
-| Message-map parity tests in `scripts/tests/` (`test_*_ui_parity.py`) | A backend status, severity, issue code or similar value that the UI's message maps do not cover, in either direction | The `scripts` tree of `make coverage-all-cicd`: `unit_tests` on GitLab, "Scripts Coverage (gate suites)" on GitHub |
+| UI unit tests (vitest) | Screen tests that render in `fr-CA`, `ko` or the pseudo-locale `en-XA`, including that a screen loads its data once and does not fetch again when the catalog arrives or the language changes | `ui_tests` on GitLab, "UI Unit Tests" on GitHub |
+| Message-map parity tests in `scripts/tests/` (`test_*_ui_parity.py`) | A backend status, severity, issue code or similar value that the UI's message maps do not cover, in either direction | The `scripts` tree of `make coverage-all-cicd`: `coverage_trees` on GitLab, "Scripts Coverage (gate suites)" on GitHub |
 
 Three things are deliberately **not** gated, and nothing else covers them:
 
@@ -135,7 +136,8 @@ The translation tools are developer-only and run with the developer's own AWS
 credentials; no CI job calls any of them. `make ui-i18n-translate` drafts missing and
 stale entries with Amazon Translate, `make ui-i18n-review` and `make ui-i18n-revise`
 review, correct and refresh a catalog with a Bedrock model, and `make ai-ux-translation-review`
-looks at the signed-in UI in `fr-CA` and `en-XA` in the UX runner's confined browser.
+looks at the signed-in UI in `fr-CA` and `en-XA`, and in `ko` when named, in the UX runner's
+confined browser.
 Run them before a release, or after a batch of English changes, rather than expecting
 CI to report what they find.
 
@@ -153,15 +155,16 @@ nightly schedule or on request.
 
 | Stage | Jobs | AWS? | Cost |
 |-------|------|------|------|
-| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (`idp_common_pkg`, ~10,500 tests, + the coverage ratchet), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `dmn_engine_checks` (`make dmn-engine-test`: the workflows DMN engine's Maven build and JUnit suite, in a JDK 21 Maven image), `srt_security_review`, `dep_audit` (SCA vs OSV; only nightly and when a dependency file changes), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
+| **fast_checks** | **Parallel** jobs, each `needs: []`: `static_checks` (lint, typecheck, buildspec + CloudFormation template validation, static RBAC scan, service-role permission check, first-party dependency-confusion check), `unit_tests` (the `idp_common_pkg` suite and its coverage ratchet), `coverage_trees` (`coverage-all-cicd` for every other coverage tree, and the ratchet for those trees), `package_tests` (`test-packages-cicd`), `ui_tests` (vitest), `terraform_checks` (offline Terraform translation, then `init`/`validate` under each pinned Terraform and OpenTofu, then the tests that need a real Terraform binary, `make terraform-binary-tests`, which fail rather than skip when the cache lacks a pinned binary or provider, then the `checkov` scan diff against the CloudFormation templates, `make terraform-scan-diff`, then the offline replay of the translator over each listed release's templates, `make terraform-replay-releases`, which is why the job checks out full history), `dmn_engine_checks` (`make dmn-engine-test`: the workflows DMN engine's Maven build and JUnit suite, in a JDK 21 Maven image), `srt_security_review`, `dep_audit` (SCA vs OSV; only nightly and when a dependency file changes), `ai_mr_review` (advisory). On an MR to `develop`, also `ai_review_gate`, which waits for `ai_mr_review` and fails when the head commit has no review² | No | critical path ≈ the slowest job |
 | **deployment_validation** | IAM service-role permission pre-check | Yes (read-only) | seconds |
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **integration_tests** (`integration_marked_tests`) | The pytest `integration` marker tier⁶, `make test-integration-all`, advisory: real Bedrock, Textract and bedrock-mantle calls, no stack deployed and no resource created; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and as a manual button on a push to `develop` | Yes (Bedrock, Textract, through the job's own role) | `needs: []`, so it waits for nothing; inside a 1-hour job |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
+| **integration_tests** (`govcloud_test_request`) | Advisory: posts a "GovCloud test needed" request to Slack with a link to the pipeline, for the release candidate (a `develop` push or MR to it that changes `VERSION` to a final version), the release (the `main` push `make release` makes), or on request; only where the manual `govcloud_deploy` exists - see "GovCloud test request" below | No | `needs: []`, seconds |
 | **integration_tests** (`load_probe`) | The load probe, only on the **weekly load-probe schedule** (`IDP_RUN_LOAD_PROBE=true`): through CodeBuild, it updates the long-lived `idp-loadprobe` stack to the run's template, then probes it; that schedule runs no primary suite — see "Weekly load probe" below | Yes (updates one long-lived stack, processes documents) | under an hour, capped by an estimated-cost limit |
 | **notify** | `nightly_notification`: on a scheduled pipeline, posts the result to Slack when `integration_tests` did not | No | seconds |
 | **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, tier `p0`, in parallel shards, and every tier on the weekly full-set night), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to a dollar cap derived from its flows and to the catalogue's deadline inside a 120-minute job |
-| **ux_nightly** (`edge_sweep`) | The cross-feature edge sweep⁵: one advisory review of each edge of `scripts/tests/feature_edges.yaml` that the commits merged to `develop` since the last sweep touched, and of every edge on the weekly full sweep; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and on Run pipeline for `develop`, and only with `IDP_EDGE_SWEEP=true` | Yes (Bedrock, through the review role) | `needs: []`, so it waits for nothing; no model runs on a day that touches no edge, and its own edge cap, dollar cap and deadline fire inside a 3-hour job |
+| **ux_nightly** (`edge_sweep`) | The cross-feature edge sweep⁵: one advisory review of each edge of `scripts/tests/feature_edges.yaml` that the commits merged to `develop` since the last sweep touched, and of every edge on the weekly full sweep; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and on Run pipeline for `develop`, and only with `IDP_EDGE_SWEEP=true` | Yes (Bedrock, through the review role) | `needs: []`, so it waits for nothing; no model runs on a day that touches no edge, and its own edge cap, dollar cap and deadline fire inside a 4-hour job |
 
 **The RBAC matrix makes its real `createUser` create on the nightly only.** The
 `createUser[Admin]` cell in `scripts/test_api_rbac.py` (Step 12) can either create a
@@ -373,6 +376,23 @@ is a GitLab project setting, "Weekly Terraform VPC run (develop)", carrying both
 variables, and it runs weekly while that schedule is active. The live apply
 this variant was added after is recorded under the limitations in
 [`docs/terraform.md`](../../../docs/terraform.md).
+
+**Lambda network interfaces at teardown.** After the Terraform destroy, the teardown
+waits for Lambda to release each VPC network interface named for one of the run's
+functions and deletes it once it is `available` (`teardown_sweeps.sweep_lambda_enis`).
+The wait is `DEFAULT_ENI_WAIT_SECONDS`: the twenty minutes the Lambda Developer
+Guide gives for deleting a Hyperplane ENI, plus a polling margin. An interface still
+attached at the end that Lambda holds (interface type `lambda`, or an orphaned
+`interface` ENI that no instance holds, which is what Lambda leaves when the
+role of the function that created the interface is deleted before Lambda deletes it;
+a Terraform destroy waits `ENI_RELEASE_DURATION` before deleting the root functions'
+roles, but an interface a nested module's function created can still be orphaned,
+issue 3044) is not a teardown failure: the run records it under
+`ci-lambda-enis/` in the source bucket (`record_lambda_enis_for_later`), and the next
+run's startup sweep `cleanup_stale_lambda_enis` deletes it by its recorded id once it
+is detached, and then the record. An attached interface Lambda does not hold, or one
+the run cannot record, still fails the teardown. The CloudFormation teardowns
+(`cleanup_stack`) hand over the same way.
 
 It is the same `integration_tests` job, distinguished by the variable, as the probe
 and region runs are, so it holds the same `integration_deploy` resource group.
@@ -636,8 +656,10 @@ What the build (`scripts/sdlc/codebuild_deployment.py`) does differently:
 - **A time reserve.** Before the steps, the build reads its own CodeBuild timeout and
   refuses to start them, and tears down, unless what publish and deploy left still
   holds `TERRAFORM_SUITE_ALLOWANCE_SECONDS` for the suite plus
-  `TERRAFORM_TEARDOWN_RESERVE_SECONDS` for the destroy. Both are estimates, not
-  measurements of a Terraform run.
+  `TERRAFORM_TEARDOWN_RESERVE_SECONDS` for the destroy, plus
+  `TERRAFORM_ENI_RELEASE_SECONDS` on the weekly Terraform VPC run, whose destroy
+  waits for Lambda to release the functions' network interfaces. Both are
+  estimates, not measurements of a Terraform run.
 - **The steps** run unchanged. They address the deployment by its name, and the SDK's
   hook answers their CloudFormation resource lookups from the label stack's resource
   directory; the build installs the same hook in its own process before its first
@@ -665,7 +687,10 @@ configuration and runs the same teardown as the run's deploy role. Every stack o
 run whose state is still in the bucket afterwards, its label and `-iam` pre-stack
 included, is kept by `cleanup_stale_idp_stacks`, so a failed attempt can be retried
 by the next build; if the state listing itself fails, every Terraform-labelled run is
-kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, and each
+kept. A dead run's destroy is bounded by `TERRAFORM_REAP_TIMEOUT_SECONDS`, plus
+`TERRAFORM_REAP_VPC_EXTRA_SECONDS` for a run whose functions are in a VPC (its destroy
+waits `TERRAFORM_ENI_RELEASE_SECONDS` for Lambda to release their network interfaces
+before deleting their roles), and each
 failed reap is counted beside its state (`reap-attempts.json`). A failure is fatal
 only while the run is still worth retrying: from the `TERRAFORM_REAP_MAX_ATTEMPTS`-th
 failure on, or on a destroy that times out again after a first attempt, the build
@@ -973,8 +998,10 @@ Terraform nightly does, and passes its TFDeployRole to the driver as
 `TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS` (`create_iam_resources(...,
 extension_runner=True)`): the ECS cluster and task-definition lifecycle and
 `iam:PassRole` of the run's own roles to `ecs-tasks` only, which a host with
-`EnableExtensionTerraformRunner=true` needs and the customer service role it is
-derived from does not grant, because no CloudFormation stack creates the runner.
+`EnableExtensionTerraformRunner=true` needed while it created the extension
+Terraform runner, and which the customer service role it is derived from does not
+grant. The runner was removed in 0.7.1, so such a host creates no ECS resource and
+nothing it deploys uses these grants; they are still added.
 Each phase that runs as the denied identity (the deploy, the re-plan, every
 extension phase and the closing CloudTrail marker) calls `sts:AssumeRole` on that role from
 the build's own session with an inline session policy that allows `*` and explicitly
@@ -995,39 +1022,41 @@ destroy's providers assume the TFDeployRole without the deny
 `PermissionsBoundaryArn`, as on the upgrade run.
 
 **The extension phases.** The host is deployed with `EnableFeaturePlatform=true` and
-`EnableExtensionTerraformRunner=true`, and the bundled sample extension
-(`docs-by-status`) is installed both ways a Terraform host installs one. First with
-`idp-feature-cli deploy --terraform`, taking the `--template-url` from the command
-`getExtensionTerraformConfiguration` returns for the web UI's Terraform tab; its
-root configuration is then re-planned (it must be empty), updated (`deploy
---terraform` again into the same directory with `--log-level DEBUG`, after which the
-extension's functions must be the same functions and carry `LOG_LEVEL=DEBUG`), and
-uninstalled with `--destroy`. Then through the extension Terraform runner, the web
-UI's "Run in this account": `startExtensionTerraformRun(install)` and
-`getExtensionTerraformRun` polled until the Fargate task's run ends, which must
-SUCCEED, then the same with `uninstall`. The CLI's install is removed before the
-runner's because the runner refuses an extension installed another way. The web
-UI's API is reached as the UI reaches it: the API and the user pool from the UI's
-`runtime-config.json`, an Admin the driver creates in the pool, signed in with SRP.
-After each install `listInstalledFeatures` must list the extension as installed by
-Terraform, and after each uninstall it must not, with none of the extension's
-functions, repository, HTTP API or log groups left. On a failure the driver removes
-the extension first (`extension-teardown`: the CLI's destroy or a runner uninstall
-run) and then the host. The build deploys the host into the persistent test VPC
-(`DeployInVPC=true` and the `IDP_TEST_*` ids, `_test_vpc_params`), so the runner's
-task runs in its private subnets and reaches ECR and the other AWS APIs through the
-VPC's NAT gateway; a build without those ids is refused before the `-iam` pre-stack.
-Outside a VPC the runner would use the account's default VPC with a public IP, and
-the CI account has VPC Block Public Access in `block-ingress` mode, which drops the
-replies to traffic through an internet gateway and allows only NAT-gateway and
-egress-only paths, so the task could not pull its image (`ResourceInitializationError
-... GetAuthorizationToken ... i/o timeout`). Run by hand without the VPC parameters,
-the driver still deploys outside a VPC, which needs a default VPC whose internet
-gateway traffic is not blocked. ⚠️ So no CI run starts the runner on a host outside a
-VPC: that branch of the runner's network choice (`_network` in
-`feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py`) is
-covered by its unit tests and by a manual run of the driver in an account without
-Block Public Access, not by a schedule.
+`EnableExtensionTerraformRunner=true`. The extension Terraform runner (an ECS Fargate
+task) was removed in 0.7.1, and on a Terraform host that parameter now keeps only the
+runner's state location: its state bucket, the permissions boundary its roles
+carried, and the host values `/idp/<stack>/ExtensionTerraformStateBucketName` and
+`/idp/<stack>/ExtensionTerraformPermissionsBoundaryArn`. The bundled sample extension
+(`docs-by-status`) is installed twice. First with `idp-feature-cli deploy
+--terraform` and a local state, taking the `--template-url` from the command
+`getExtensionTerraformConfiguration` returns for the web UI's Terraform tab, which must
+carry `--terraform-state runner`; its root configuration is then re-planned (it must
+be empty), updated (`deploy --terraform` again into the same directory with
+`--log-level DEBUG`, after which the extension's functions must be the same functions
+and carry `LOG_LEVEL=DEBUG`), and uninstalled with `--destroy`. Then the runner's two
+API operations, `startExtensionTerraformRun` and `getExtensionTerraformRun`, must each
+be refused with "The extension Terraform runner was removed in 0.7.1", the extension
+must still be uninstalled with nothing of it standing, and the host's state must hold
+none of the runner's resources and still hold its state bucket (`runner-retired`).
+Last, `idp-feature-cli deploy --terraform --terraform-state runner` installs it again
+from a directory of its own: the state object
+`extensions/<stack>-feature-docs-by-status/terraform.tfstate` in the bucket the host
+value names must then hold its resources and the directory no local state of its own
+(`runner-state-deploy`), and `--destroy --terraform-state runner` must leave no state
+object, or an empty one (`runner-state-destroy`). The web UI's API is reached as the
+UI reaches it: the API and the user pool from the UI's `runtime-config.json`, an Admin
+the driver creates in the pool, signed in with SRP. After each install
+`listInstalledFeatures` must list the extension as installed by Terraform, and after
+each uninstall it must not, with none of the extension's functions, repository, HTTP
+API or log groups left. On a failure the driver removes the extension first
+(`extension-teardown`: the CLI's destroy of whichever install still stands) and then
+the host. The build deploys the host into the persistent test VPC (`DeployInVPC=true`
+and the `IDP_TEST_*` ids, `_test_vpc_params`), and a build without those ids is
+refused before the `-iam` pre-stack. The VPC was chosen for the runner's Fargate task,
+which needed the VPC's NAT gateway because the CI account has VPC Block Public Access
+in `block-ingress` mode; with the runner gone the run keeps deploying the VPC
+configuration it has been measured with. Run by hand without the VPC parameters, the
+driver deploys outside a VPC.
 
 ⚠️ **The one-hour limit.** Assuming the TFDeployRole from the build's session is role
 chaining, which AWS caps at one hour. Each denied phase assumes the role again, but
@@ -1045,18 +1074,17 @@ document whose state machine execution does not SUCCEED; an extension phase that
 fails any of the checks above; and any event from
 `cloudformation.amazonaws.com` or `cloudcontrolapi.amazonaws.com` since the run
 started that was made by a denied session (the deploy's, the re-plan's or an
-extension phase's) or by a role whose name starts with `<stack>-`. The runner's
-Fargate task role and execution role and every role an extension install creates
-(`<stack>-feature-docs-by-status-...`) fall under that second rule, and the run
-shows it rather than assuming it: the two runner roles (read from the host's state
-by resource name) and the extension's roles must be named after the deployment, and
-event history must hold, during the runner's install, an event by the task role and
-one by a role the run created, each read back with that role's name. The CloudTrail phase first waits, for at most half an hour, until event
+extension phase's) or by a role whose name starts with `<stack>-`. Every role an
+extension install creates (`<stack>-feature-docs-by-status-...`) falls under that
+second rule, and the run checks the names of the roles the local-state install
+created, read from its state; it does not require event history to return an event
+by one of them. The CloudTrail phase first waits, for at most half an hour, until event
 history holds a refused `ListStacks` and a refused Cloud Control `ListResources` from
 both the deploy-time probe and a closing probe made after everything else, and fails
 if any of the four is missing rather than reading an incomplete window, or a service
 whose events never arrived, as clean. The run covers the deploy, the re-plan, one
-document's processing and the sample extension's lifecycle by both routes; it does
+document's processing and the sample extension's lifecycle with a local state and
+with the runner's state; it does
 not drive the agents, the other features or the extension's own page and API, so a
 call made only when one of those is used is not seen. Refused calls by the deploy session fail the run as allowed ones
 do, and are also counted separately; there is no exception. With the label off,
@@ -1228,10 +1256,12 @@ them at its own `MaxConcurrentWorkflows`, which the report records.
   history's last task failure, because the workflow's catch-all `FailState` replaces
   the error on the execution itself, and judged with
   `idp_common.utils.transient_errors` plus the Step Functions error names
-  (`States.Timeout`, `Sandbox.Timedout`, `Lambda.*` service errors). A failure whose
-  cause cannot be read, or a Map-run tolerance failure whose child cause is not
-  visible from the parent, is **unclassified** and fails the run too, because it
-  cannot be shown to be non-transient;
+  (`States.Timeout`, `Sandbox.Timedout`, `Lambda.*` service errors). A failure that
+  ended in a Distributed Map's Map Run is classified by the failed child execution's
+  own last task failure, read through `idp_common.stepfunctions_history`. A failure
+  whose cause cannot be read, including one whose child execution cannot be read, is
+  **unclassified** and fails the run too, because it cannot be shown to be
+  non-transient;
 - every document settled before the deadline;
 - in every arm whose configuration asks for confidence, every section that
   extracted at least one value carries at least one confidence score.
@@ -1239,9 +1269,10 @@ them at its own `MaxConcurrentWorkflows`, which the report records.
 Documents failed for a deterministic cause are listed in the report but do not fail
 the run. **Step-level retries are reported, never asserted**: per state and per
 error name, from the same histories, as a `TREND` line in the job log and in
-`report.json`. Read them across runs; one run's figure is not a verdict. Retries
-inside one Lambda invocation (the Bedrock client's own backoff) and failures inside a
-distributed Map run's child executions are not visible to it.
+`report.json`. Read them across runs; one run's figure is not a verdict. The count
+covers the child executions of every Distributed Map run in the history as well as the
+document's own. Retries inside one Lambda invocation (the Bedrock client's own
+backoff) are not visible to it.
 
 **Caps.** The defaults are deliberately conservative, and every one is a driver
 option: 8 documents per arm, a hard cap of 40 documents (`--max-documents`), a $25
@@ -1300,6 +1331,126 @@ outside one, `make stacktest-load STACK_NAME=… DRY_RUN=1` shows the plan and
 validates the configurations without touching AWS, and the same command without
 `DRY_RUN` runs it (`LOAD_PROBE_ARGS="…"` passes driver options).
 
+### GovCloud test request
+
+The real-GovCloud `--govcloud` deploy test is three jobs on the GovCloud runners
+(`govcloud_deploy`, `govcloud_test`, `govcloud_teardown`), and `govcloud_deploy` is a
+manual button that only a person on the GovCloud access list can press: a project
+access token or a bot account is refused before the clone. The test therefore cannot
+start itself. `govcloud_test_request` tells the GovCloud testers which pipeline needs
+it: it posts to Slack, with a link to that exact pipeline, as soon as the pipeline
+starts (`needs: []`). It runs on the standard runner and declares no `environment`
+and no `AWS_CREDS_TARGET_ROLE`, so it is never vended the GovCloud role. It
+is advisory (`allow_failure: true`, and `scripts/sdlc/request_govcloud_test.py` exits
+0 whatever Slack answers) and absent from `SHARED_GATES`. The result still comes from
+`govcloud_notification`, as **GovCloud integration tests (PASS)** or **(FAIL)**, once
+teardown finishes.
+
+⚠️ **The button the request points at cannot complete today.** `govcloud_deploy`
+needs the docker-in-docker service for its image build, which must run privileged,
+and its `gov:amd64` runner is not, so it fails at the toolchain check before it
+publishes or deploys anything (see the comment on `.docker_in_docker_service` in
+`.gitlab-ci.yml`, and the `--govcloud` item under "Fast-gate additions" below). Until it has a
+privileged runner, the request is the prompt to run the same test by hand,
+`make transform-deploy-test-govcloud REGION=us-gov-west-1`, from a host with Docker
+and GovCloud credentials, and the release runbook waits for that run's pass.
+
+It asks at two points of a release, and the post's `status` and `reason` say which:
+
+| Pipeline | `status` | `reason` |
+|---|---|---|
+| A push to `develop`, or a merge request to it, that changes `VERSION` to a final `x.y.z`: the release candidate, which has to pass before it is tagged | `GovCloud test needed: release candidate` | `release candidate v1.2.3` |
+| The push to `main` that `make release` makes (it merges `develop` with `--no-ff`, then tags the merge): the release | `GovCloud test needed: release` | `release v1.2.3` |
+| `REQUEST_GOVCLOUD_TEST=true` on Run pipeline for `develop`, `main` or a merge request to `develop`, or a merge request to `develop` labelled `govcloud-test`, on any version | `GovCloud test needed: requested` | `requested via REQUEST_GOVCLOUD_TEST` or `requested via govcloud-test label` |
+
+GitLab starts no pipeline for a tag push here, because no `workflow: rules` entry
+admits one, so the `main` push is the one pipeline per release, and its commit is the
+tagged one. The GovCloud jobs exist on `main` pipelines for that reason, as manual
+buttons, like `develop`'s. A version that is not final (`.dev1`, a release candidate
+suffix) posts nothing, so the post-release `.dev1` bump on `develop` stays quiet.
+
+The job's rules, in order. The first that matches decides:
+
+1. never when `GOVCLOUD_CI_ROLE_ARN` is unset or empty (the GovCloud jobs are not
+   created either);
+2. never on a scheduled pipeline (nor are they);
+3. run when `REQUEST_GOVCLOUD_TEST == "true"` on a merge request pipeline targeting
+   `develop` or a `develop` or `main` branch pipeline. It is a per-run variable, set
+   on Run pipeline; saved as a project variable it would post on every such
+   pipeline;
+4. run on a merge request pipeline targeting `develop` whose labels include
+   `govcloud-test`;
+5. run on a merge request pipeline targeting `develop` with `changes: [VERSION]`;
+6. run on a `develop` or `main` branch pipeline from a **push** with
+   `changes: [VERSION]`;
+7. otherwise never.
+
+Every pipeline that matches 3 to 6 also has `govcloud_deploy` as a manual job, and
+`scripts/tests/test_request_govcloud_test.py` checks that over a set of pipeline
+shapes. `changes:` compares an MR's whole diff with its target on a merge request
+pipeline, and a branch push with the previous push to that branch. For any other
+pipeline source GitLab reads `changes:` as true, which is why rule 6 is limited to
+pushes. A merge request pipeline and a branch pipeline cannot both post for one push,
+because the workflow rules create no branch pipeline while the branch has an open
+merge request. Each push to a merge request that changes `VERSION` posts again,
+since each is a new commit to test. A label added to an open merge request starts no
+pipeline, so it applies from the next push or from Run pipeline on the merge request.
+
+**The payload.** A flat JSON object, every value a string, because a Slack Workflow
+Builder webhook variable is a string:
+
+| Key | Value |
+|---|---|
+| `status` | one of the three `status` lines above |
+| `version` | the contents of `VERSION` |
+| `commit` | the first 8 characters of `CI_COMMIT_SHA` |
+| `branch` | `CI_COMMIT_REF_NAME` |
+| `pipeline_url` | `CI_PIPELINE_URL`, the pipeline whose button to press |
+| `mr_url` | the merge request's URL on a merge request pipeline, otherwise an empty string |
+| `reason` | as above, followed by the merge request's title in parentheses when there is one |
+| `instructions` | while `govcloud_deploy` cannot complete on its runner, a sentence asking for the hand-run `make transform-deploy-test-govcloud REGION=us-gov-west-1` instead, then `Once it can: click ▶ on govcloud_deploy in this pipeline; the result posts here when teardown finishes` |
+
+`python3 scripts/sdlc/request_govcloud_test.py --dry-run` prints the payload and the
+variable it would post to, and posts nothing.
+
+**Setting up the Slack workflow**, once:
+
+1. In Slack, create a workflow in Workflow Builder that starts **from a webhook**.
+   Add each key in the table above as a variable of type Text.
+2. Add a step that sends a message to the CI/CD channel the GovCloud results are
+   posted to. Begin it with the people who can press the button, ideally a user group
+   such as `@idp-govcloud-testers` rather than individuals, then the `status`,
+   `reason`, `version`, `branch`, `commit`, `pipeline_url`, `mr_url` and
+   `instructions` variables.
+3. Publish the workflow and copy its webhook URL.
+4. In GitLab, **Settings → CI/CD → Variables**, add `GOVCLOUD_REQUEST_WEBHOOK_URL`
+   with that URL, **Visibility** Masked and **Protect variable** set. A protected
+   variable reaches only pipelines on protected branches and tags, so a merge request
+   pipeline from an unprotected branch does not see it and uses the fallback below,
+   which it can see only while `SLACK_WEBHOOK_URL` itself is not protected; with
+   both protected, such a pipeline posts nothing.
+5. Create a project label named `govcloud-test`, for asking on a merge request that
+   does not change `VERSION`.
+
+Without `GOVCLOUD_REQUEST_WEBHOOK_URL` the request goes to `SLACK_WEBHOOK_URL`, the
+workflow `govcloud_notification` posts results to, in that workflow's own four keys:
+`status` (the request's `status` followed by `(a request, not a result)`), `commit`,
+`job_url` (the pipeline) and `summary` (the reason, version, branch, merge request
+and instructions). That message reaches the result channel but mentions only
+whoever the result workflow mentions. With neither variable set the job prints that it
+posted nothing. Neither URL is ever printed, and neither belongs in the repository:
+keep both in CI/CD variables. (`scripts/check_account_ids.py` fails on an account id;
+nothing scans for a webhook URL.)
+
+The merge request's title, the branch name and `VERSION` are text a merge request's
+author controls. The script reduces the title and the branch to plain words before it
+posts: it removes the characters Slack reads as links and mentions (`<`, `>`, `&`,
+`@`, `|`), control, zero-width and bidirectional characters, `://` and any full stop
+that could join a domain name, so Slack finds no link, mention or bare URL, and it
+truncates the title. `VERSION` is posted only when it has a version's shape (`x.y.z`,
+optionally with a `.devN`, `rcN`, `-rc.N`, `aN` or `bN` suffix), and as `unknown`
+otherwise.
+
 ### Why fast_checks is eight jobs
 
 It was one `static_checks` job that ran lint, typecheck and every pytest suite in
@@ -1308,30 +1459,39 @@ things were wrong and both are fixed, because neither fix subsumes the other:
 
 - **`test-packages-cicd` ran every one of its pytest invocations serial,
   single-process, on a 16-vCPU runner** — 25 minutes, with `scripts/tests` alone at
-  640s for 3,858 tests and `lib/idp_sdk` at 441s for 2,663. The invocations
-  measured above 20s now run `-n auto`; the rest stay serial because a majority of
-  them finish in under a second, where xdist's worker startup makes a suite
-  *slower*.
-  `PYTEST_XDIST` in the `Makefile` carries the selection rule and how to re-derive
-  it — by timing in CI, not by counting tests, which is a poor proxy here.
+  640s for 3,858 tests and `lib/idp_sdk` at 441s for 2,663. The target now runs
+  `scripts/run_all_tests.py --ci`, which runs several suites at once within
+  `TEST_CPUS` CPUs. Only the largest suites get xdist workers, because a majority of
+  the others finish in under a second, where xdist's worker startup makes a suite
+  *slower*. `LARGE_ROOTS` in that script carries the selection rule and how to
+  re-derive it — by timing, not by counting tests, which is a poor proxy here.
+  `package_tests` sets `TEST_CPUS` to its pod's CPU limit, because a pod sees every
+  CPU of its node.
 - **The lint half waited on the test half** for no reason — they share no inputs.
   Splitting the job means the stage costs its slowest member rather than the sum.
 
-`unit_tests` is now the critical path at ~11 min, and ⚠️ **more workers will not
-shorten it.** Profiled over the whole suite the slowest single test is 2.2s and
-the top 20 together are ~35s of a 10-minute run: the cost is ~10,000 × per-test
-fixture setup, spread flat, at 62% CPU on 14 cores. It is neither CPU-bound nor
-hostage to a few slow tests. Cutting it further means sharding it across several
-*jobs*, which needs a splitter plugin and a `coverage combine` before
-`make check-coverage-debt-cicd` can read a complete report — deliberately not done
-here, since the measured gain over the current shape is ~5 minutes.
+`unit_tests` runs the `idp_common` suite and ratchets that one tree
+(`--require-tree idp_common`); `coverage_trees` measures every other tree beside it
+and ratchets them (`--require-all-trees --measured-elsewhere idp_common`, plus
+`--measured-elsewhere scripts` on GitHub, where `scripts_coverage` measures that
+tree). They used to run one after the other in `unit_tests`, and neither reads the
+other's report, so the split costs one more environment setup and takes the shorter
+of the two off the critical path (#3077). `test_coverage_debt.py` asserts, for each
+CI, that every tree is required by exactly one job and measured by at most one.
 
-⚠️ **The coverage producer costs this job a second block of time, and that is the
-price of the gate reading more than one tree.** `make coverage-all-cicd` runs before
-the ratchet in the same job, because the reports pass between the two steps through
-the workspace — splitting them would need artifacts, which is the same obstacle as
-sharding above. The trees are measured concurrently and the wall clock is **not**
-their sum: it is the slowest tree plus scheduling, so the figure to know is which
+Both CIs set `PYTEST_XDIST_AUTO_NUM_WORKERS` to the CPUs the job has in the two
+jobs that run `-n auto`, `unit_tests` and `terraform_checks` (#3075). With
+psutil installed, xdist's `-n auto` counts physical cores: that started 2 workers on
+GitHub's 4-vCPU runners, and on GitLab the node's cores, more than the pod's CPU
+limit. Which tests dominate the `idp_common` suite moves as tests are added, so
+measure it rather than quoting a figure here: `make test-cicd -C lib/idp_common_pkg
+PYTEST_ARGS=--durations=50`, or the `time` attribute of each case in the
+`test-results.xml` the job keeps as an artifact.
+
+⚠️ **The coverage producer is the price of the gate reading more than one tree.**
+`make coverage-all-cicd` runs before the ratchet in the same job, because the
+reports pass between the two steps through the workspace. The trees are measured
+concurrently and the wall clock is **not** their sum: it is the slowest tree plus scheduling, so the figure to know is which
 tree that is, and it moves — re-measure rather than quoting one here. No tree
 declares `Tree.serial` any more; `scripts` did, on a belief about xdist and
 subprocesses that was measured down, and the Lambda handler fan-outs were tried with
@@ -1345,8 +1505,8 @@ replaces compared **one** of nine trees and exited 0 over the other eight, so th
 ~11 minutes it used to cost bought a gate that could not see a loss anywhere outside
 `lib/idp_common_pkg`.
 
-The split's cost, stated plainly: the Python environment is built in four jobs
-instead of one, so the pipeline **burns more runner minutes to finish in less
+The split's cost, stated plainly: the Python environment is built in every job
+instead of once, so the pipeline **burns more runner minutes to finish in less
 wall-clock time**. Each job installs only what it needs — only `unit_tests` gets
 away without Node, and `ui_tests` skips the Python packages — which keeps that bill
 down, but it is a real trade.
@@ -1403,10 +1563,10 @@ gate).
 
 GitHub can only require job-level contexts — never individual steps — so the
 mapping from gates to contexts is decided by how the jobs are arranged.
-Thirteen of the fifteen shared gates live in `developer-tests.yml` (eight jobs), the
+Thirteen of the fifteen shared gates live in `developer-tests.yml` (nine jobs), the
 SRT scan in `security-checks.yml` (one job), and the dependency audit in the
 path-filtered `dep-audit.yml`, whose context can never be required. That is how
-fifteen gates produce nine
+fifteen gates produce ten
 requireable contexts.
 
 Splitting `developer-tests.yml` into parallel jobs **improved** this. It used
@@ -1417,20 +1577,40 @@ mark names the part of the work that broke.
 
 ⚠️ **One consequence to act on if branch protection is ever enabled:** requiring
 only the lint context is now strictly weaker than requiring the old single job was,
-because the test suites are no longer inside it. All nine contexts below have to be
+because the test suites are no longer inside it. All ten contexts below have to be
 required. `scripts/tests/test_check_branch_protection.py`'s `MUST_BE_REQUIRED`
-names all nine for that reason.
+names all ten for that reason.
 
 | Check context | Workflow / job | Covers |
 |---|---|---|
 | `Lint, Type Check, and Static Scans` | `developer-tests.yml` / `developer_tests` | `lint-cicd`, `typecheck`, `api-test-static`, first-party dep check, service-role permissions |
-| `Unit Tests (idp_common)` | `developer-tests.yml` / `unit_tests` | `test-cicd -C lib/idp_common_pkg`, `coverage-all-cicd` for every tree but `scripts`, `check-coverage-debt-cicd` with `--measured-elsewhere scripts` |
+| `Unit Tests (idp_common)` | `developer-tests.yml` / `unit_tests` | `test-cicd -C lib/idp_common_pkg`, then `check-coverage-debt --require-tree idp_common` |
+| `Coverage (package and Lambda trees)` | `developer-tests.yml` / `coverage_trees` | `coverage-all-cicd` for every tree but `idp_common` and `scripts`, then `check-coverage-debt-cicd` with `--measured-elsewhere idp_common --measured-elsewhere scripts` |
 | `Package and Lambda Test Suites` | `developer-tests.yml` / `package_tests` | `test-packages-cicd` |
 | `Scripts Coverage (gate suites)` | `developer-tests.yml` / `scripts_coverage` | `coverage-all-cicd --only scripts`, then `check-coverage-debt --require-tree scripts` |
 | `UI Unit Tests` | `developer-tests.yml` / `ui_tests` | `npx vitest run` |
 | `DMN Engine Build and Tests` | `developer-tests.yml` / `dmn_engine_checks` | `dmn-engine-test` (the workflows DMN engine's Maven build and JUnit suite) |
 | `Image Build Smoke` | `developer-tests.yml` / `images_smoke` | `images-smoke` (one arm64 image per recipe built twice with real Docker, uv and Maven; byte-identical `images.json` and unchecked-hash bytecode required) |
 | `SRT Security Review` | `security-checks.yml` / `srt_security_review` | `srt-setup`, `srt-scan` |
+
+`rerun-registry-limited-jobs.yml` produces no context on a pull request: it runs
+on `workflow_run` when a `Developer Tests` run fails, and reruns the failed jobs
+when every failed job is one that pulls from Amazon ECR Public (today only
+`Image Build Smoke`) and its log shows one of ECR Public's refusals of an anonymous pull, `Data limit exceeded` or `Rate exceeded`, never from a run's third attempt (#2939, #3039). ECR Public allows an
+unauthenticated client 500 GB a month per address, GitHub-hosted runners share
+addresses, and a rerun on a new runner is what gets past it; a fork pull request
+has no credentials to pull authenticated. `Image Build Smoke` is the job it is for,
+because the arm64 Lambda base images exist on ECR Public only.
+`DMN Engine Build and Tests` no longer pulls an image at all: it uses Amazon
+Corretto 21 from `actions/setup-java` and the runner's Maven. GitLab's runners run
+in AWS, where ECR Public transfers are not metered, so it has no counterpart.
+`Image Build Smoke` also keeps the ECR Public images in the Actions cache, as
+the storage of a local registry the build uses as its `IDP_REGISTRY_MIRRORS`
+mirror, so a run that restores an entry pulls none of them from ECR Public. An
+entry saved by a pull request is readable by that pull request only; a
+`workflow_dispatch` run of `Developer Tests` on `develop` saves one every pull
+request to `develop` can restore, and is needed again after each change to
+`images/base-images.lock.json`.
 
 Four further contexts must **not** be required, because none of them reports on
 every pull request and a required check that does not report sits pending forever
@@ -1518,12 +1698,54 @@ catches it.
 - **Somebody has to watch the nightly result.** A scheduled pipeline nobody reads
   is strictly worse than no pipeline, because it looks like coverage. Three
   channels carry it, and each has a different blind spot:
-  - **Slack** — the `integration_tests` job posts the result and the deploy
-    summary to the team channel, but only on the **scheduled** run. Needs the
-    masked `SLACK_WEBHOOK_URL` CI variable; absent, it logs one line and skips.
+  - **Slack** — the `integration_tests` job posts the result to the team
+    channel, but only on the **scheduled** run. Needs the masked
+    `SLACK_WEBHOOK_URL` CI variable; absent, it logs one line and skips.
     Three verdicts, not two: ✅ PASSED, ❌ FAILED, and **⚠️ UNVERIFIED** when the
     monitor handed off before the pipeline reached a terminal state — the job
     exits 0 in that case as well, so a green job is two different claims.
+
+    The post answers three questions and nothing else: did the run pass, if
+    not why, and briefly what ran (`scripts/sdlc/slack_compact.py`). `status` is
+    one line: the run's label, the verdict, the branch and commit, and how long
+    the job took; `job_url` is the link. `summary` is at most four lines, each
+    cut at a word, so the post fits by construction and nothing cuts it again:
+
+    ```text
+    🧱 NIGHTLY TERRAFORM RUN · ❌ FAILED · develop 6d586f5f · 61 min
+    Failed: Step 12 API RBAC — <the cause, in one sentence>
+    Ran 18 steps (17 passed) · 12 sweeps · skipped: variant probes
+    Teardown: clean
+    ```
+
+    - **`Failed:`** names a failed step, probe, sweep or phase, at most two lines
+      (a third failure onwards is named on the second line). The cause is the
+      first sentence of the failure agent's ROOT CAUSE when the summary has one,
+      cut to about 160 characters, and otherwise the failed row's own error.
+      Step 12 writes its failing matrix cells into that error
+      (`getDocument[Viewer], getDocument[Reviewer] +15 more (17 hard fail of
+      1597 checks)`, from `rbac_failure_detail` in `codebuild_deployment.py`).
+    - **`Ran`** counts the steps, probes and sweeps (or a weekly driver's
+      phases) and names only what was skipped. Nothing that passed is named.
+    - **`Teardown:`** says `clean`, `retained for inspection`, `not reached`, or
+      what was left behind, with a count of manual-destroy and kept-stack notes.
+      A passing run with a clean teardown leaves it out, so its post is the
+      status line and the `Ran` line.
+
+    A summary that is neither the consolidated table nor a weekly driver's
+    phases (a refused run, or a passing run whose summary was rebuilt from the
+    job log, which holds the narrative without the table) gives its status line
+    or its first lines. The whole summary, with the model's analysis and fix
+    guidance, stays in `deployment_summary.txt` (a job artifact), the S3 summary
+    and the failure email. The body the post sent is kept as
+    `slack_summary.txt`.
+
+    ⚠️ The four variables are a contract with the Slack workflow, and the
+    workflow's message template decides where `commit` and `job_url` appear.
+    `status` already carries the commit, so a template that also prints
+    `{{commit}}` shows it twice. The template lives in Slack, not in this
+    repository; the shape above needs only `{{status}}`, `{{job_url}}` and
+    `{{summary}}`.
 
     ⚠️ A post from `integration_tests` describes the deploy and nothing else.
     `deployment_validation` and `integration_tests` declare `needs: []`, so a red
@@ -1539,9 +1761,13 @@ catches it.
       causes. With none it stays quiet, so a green nightly gets one message.
       When the API cannot be read it posts **⚠️ OTHER CHECKS NOT READ**, so the
       deploy's post never stands unchallenged as the run's verdict.
-    - **Summary present, post failed:** it sends the summary as
-      **⚠️ RESULT NOT DELIVERED**, with any other failed jobs ahead of it so the
-      body cap trims the summary rather than them.
+    - **Summary present, post failed:** it sends the compact body the deploy's
+      post tried to send (`slack_summary.txt`, or the summary itself when that
+      file is absent, the same body built from the summary) as **⚠️ RESULT NOT
+      DELIVERED**, with any other failed jobs ahead of it. The compact body is
+      never cut: when the two do not fit, the other jobs' causes shrink to their
+      names. Only if the module cannot be imported is a raw summary sent, and
+      trimmed instead of the other jobs.
     - **No summary:** it posts **❌ NO DEPLOY RESULT**, which says plainly that
       there is no integration test result, or **❌ DEPLOY FAILED WITHOUT A
       SUMMARY** when `integration_tests` itself failed, since a stack may have
@@ -1550,7 +1776,11 @@ catches it.
     The causes come from the GitLab API (with `GITLAB_REVIEW_TOKEN`, which
     already reaches every job): the decisive lines of each failed job's log,
     meaning the dep-audit `GATING` block, pytest's `FAILED` lines and tally,
-    `make: ***`, or else the end of the script output. Without the token, or if
+    `make: ***`, or else the end of the script output, at most five lines per
+    job, each cut at a word (`slack_compact.shorten`, from the artifact
+    `integration_tests` leaves; only where that job left none, as on the
+    no-summary post, is a line cut where the limit falls), with the job's own
+    link for the rest. Without the token, or if
     the API cannot be read, the no-summary post falls back to the pipeline link
     and says why. The job declares **no `needs`** on purpose (GitLab skips a job
     whose needed job was skipped, which would bring the silence back) and posts
@@ -1683,10 +1913,14 @@ review runs. The first role's credential values stay registered with the posting
 check. A session assumed from another role's session lasts an hour at most, so
 before each review the script renews it, from the job's own credentials, when it
 would end within that review's timeout plus a margin. A renewal STS refuses stops
-the reviews that remain, each listed with the reason, and the job exits 1. A
-renewal is signed with the job's own session, so it can only succeed while that
-session is valid: a run that outlasts the session the runner gives the job still
-stops there. The UX test jobs keep the
+the reviews that remain, each listed with the reason, and the job exits 1. The
+job's own session is role-chained too and ends an hour after the runner mints it,
+so the switch and every renewal first assume `idp-sdlc-GitLab` again from that
+session (the self-assume grant the integration-test monitor uses) and sign the
+review role's renewal with the new one. A run therefore keeps valid credentials
+for as long as it renews at least once an hour. If that assume is refused, the
+script prints so and keeps the job's first session, and a run that outlasts it
+stops at the next renewal, as it did before. The UX test jobs keep the
 integration-test role and its own Bedrock grant. GitHub's OIDC session already is
 the review role and takes no assume step.
 
@@ -1700,13 +1934,17 @@ imported. A change to the reviewer takes effect once merged.
 configuration.** The argv carries `--restricted` and `--safe-mode`;
 `scripts/tests/test_ai_mr_review_session_scope.py` measures both properties on the
 pinned CLI against a scripted model on loopback (no Bedrock call), and skips where
-no CLI at the pinned version is installed. In CI it runs in GitLab `unit_tests` and
+no CLI at the pinned version is installed. In CI it runs in GitLab `coverage_trees` and
 GitHub `scripts_coverage`, which install the pinned CLI for the failure agent's
 probe below; it is not required there, so it skips rather than fails if the CLI is
 missing. The measured
 cases, with and without the flags, are in the script's docstring. The worktree also
-has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md`,
-`AGENTS.md` and `.mcp.json` removed, from the one list `AGENT_CONFIG_LOCATIONS`.
+has its `.claude/` directory (apart from the pinned skills), `CLAUDE.local.md` and
+`.mcp.json` removed, from the one list `AGENT_CONFIG_LOCATIONS`. `AGENTS.md` is in
+that list twice: pinned to the target branch's copy where it has one (the root
+`AGENTS.md` is a symlink to `CLAUDE.md`, so its pinned copy is the target branch's
+`CLAUDE.md`), and removed where it does not, so an `AGENTS.md` an MR adds is never in
+force.
 
 **The CI failure agent's session is scoped the same way.** `failure_agent.py`'s
 argv carries the same two flags plus `--strict-mcp-config` and
@@ -1719,7 +1957,7 @@ It runs only on its read-only role (unset or a failed assume skips it), in an
 allowlisted environment, and its report is redacted before it is published. Its
 CLI pin is kept equal to the review's. `scripts/sdlc/tests/test_failure_agent_session_scope.py`
 measures what the argv admits and refuses against a scripted model. GitLab
-`unit_tests` and GitHub `scripts_coverage`, the blocking jobs that run the `scripts`
+`coverage_trees` and GitHub `scripts_coverage`, the blocking jobs that run the `scripts`
 suites, install the pinned CLI and set `FAILURE_AGENT_REQUIRE_CLI=1`, which makes the
 test fail instead of skip when the CLI is missing or is not the pinned version; so a
 flag the pinned CLI rejects, or a rule that stops refusing, is a red build. Elsewhere
@@ -2097,7 +2335,7 @@ the first time a pipeline holds such a job, and creates no deployment for a
 ⚠️ **What an unscoped variable exposes.** A variable at the default scope, All (`*`),
 reaches every job of every pipeline in the project, and an MR pipeline holds other
 jobs that run `npm ci` in `src/ui` with their whole environment: `static_checks`,
-`unit_tests`, `package_tests` and `ui_tests`. An unscoped `UX_TEST_PERSONAS`
+`coverage_trees`, `package_tests` and `ui_tests`. An unscoped `UX_TEST_PERSONAS`
 therefore puts the persona's password in front of every lifecycle script of every UI
 dependency in each of them, on every MR, which no wrapper in the two UX jobs can do
 anything about. A job's own `variables:` cannot take it away either, because project
@@ -2274,24 +2512,29 @@ and absent from `test_ci_gate_parity.py`'s `SHARED_GATES`. The entry point is
   result and never counted as a regression: `digest.md` lists it under **Offered
   (unproven)**, so on its own it cannot make the night's status `❌`. A re-run that
   disagreed makes it unstable instead, in `digest.md` and on Slack alike.
-- **The Slack post.** It reads like the integration build's own: `status` is the night's
-  outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for confirmed
+- **The Slack post.** It reads like the integration build's own: `status` is one line,
+  `🧭 UX STORIES · ` and then the night's outcome from its stories (`✅ 13 of 13 passed`, `❌ 2 regressions` for confirmed
   regressions only, `⚠️ harness problem` for a harness error or an unclean audit, `⚠️ 11
   of 13 passed` when a flow did not pass and none is a confirmed regression, `⏭️ not
   run`). Once no night has been compared for four nights in a row, tonight included and
   a night with no readable digest counted as not compared, the tally says so instead of
   carrying a ✅: `⚠️ 13 of 13 passed, not compared for 4 nights`. A regression or a
   harness problem still comes first. And `summary` names develop's commit and the review
-  stack's version, then lists every flow under its catalogue title and persona with one
-  icon per outcome: confirmed regressions first, then the other flows that did not pass,
-  each saying why, then the offered (unproven) ones, marked ❔, then the passes, with
-  their steps. A night that could not be compared says why in words on a line of its
-  own, and keeps its ✅ when every story passed and the run of uncompared nights is
-  shorter than four. It closes with what tonight was compared with, how many offered
-  (unproven) results it left out of the regressions, the night's hesitations and dead
-  ends, and its spend against the night's cap. The summary is plain text, because the
+  stack's version, then lists each flow that did not pass under its catalogue title and
+  persona with one icon per outcome: confirmed regressions first, then the others, each
+  saying why, then the offered (unproven) ones, marked ❔. The passes are one count,
+  `✅ 11 passed`, given only beside a failure, since on a night with none the status
+  already counts them. `digest.md` lists the flows that did not pass and every flow's
+  steps, and, under **Permission checks that held**, each permission check that passed
+  (one whose re-run disagreed is listed under Unstable instead), with whom the task was
+  kept from and the `docs/rbac.md` row it was held to; Slack carries only their count. A night that could
+  not be compared says why in words on a line of its own, and keeps its ✅ when every
+  story passed and the run of uncompared nights is shorter than four. It closes with
+  what tonight was compared with, how many offered (unproven) results it left out of the
+  regressions, the night's hesitations and dead ends, and its spend against the night's
+  cap, one line each with no blank lines. The summary is plain text, because the
   workflow shows Slack's `<url|label>`, `*` and backticks as typed, and stays within
-  2,000 characters by folding passes into "and N more passed" before any failure is cut.
+  2,000 characters by cutting the failure list to "and N more did not pass".
   Every value is a closed one, a count, fixed text or a catalogue title reduced to
   letters, digits and plain punctuation, so nothing in it can mention a channel or carry
   a link but the job's own `job_url`.
@@ -2411,14 +2654,15 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
   `AI_REVIEW_GITLAB_ROLE_ARN` and confirms it with STS before any review, on the
   same pinned CLI and model. That session lasts an hour, so it is renewed before a
   review that would outlive it, and a renewal STS refuses stops the run, naming
-  each edge it did not reach. A renewal is signed with the job's own session, which
-  expires too, so that session bounds how long the run can review; the job runs
-  `--concurrency 3` reviews at once so more of a run fits inside it.
+  each edge it did not reach. Each renewal first renews the job's own session, which
+  is role-chained and would otherwise end an hour after the runner minted it, so
+  the run's credentials last to its deadline. The job runs `--concurrency 3`
+  reviews at once.
 - **Cost**: a day that touches no edge runs no model. Otherwise the run is bounded by
   an edge cap and a dollar cap, a per-review timeout, and a deadline that stops new
-  reviews inside the job's 3-hour timeout, so the report names every edge it did not
-  reach. The deadline is `--deadline-minutes 165`, the timeout less about 15 minutes
-  of setup; at 15 minutes a review and three at a time that admits 11 waves, 33
+  reviews inside the job's 4-hour timeout, so the report names every edge it did not
+  reach. The deadline is `--deadline-minutes 225`, the timeout less about 15 minutes
+  of setup; at 15 minutes a review and three at a time that admits 15 waves, 45
   reviews, and `test_the_deadline_fits_a_full_sweep_of_the_map` fails, naming that
   option, when the map holds more edges than that. It is a fixed number rather than
   one derived from the map, because the job's timeout is the bound either way: a
@@ -2440,16 +2684,16 @@ artifact, `edge-sweep/`, and on the schedule a Slack post summarising it.
 - **The Slack post** (`scripts/sdlc/edge_sweep_slack.py`) goes out from the
   scheduled `develop` pipeline only, never from Run pipeline or a local run, and
   only with `EDGE_SWEEP_SLACK_WEBHOOK_URL` set; otherwise the log says why nothing
-  was posted. `status` is the night's high findings (`⚠️ 4 high findings`,
-  `✅ no high findings`), led by `⚠️ stopped after 5 of 8:` and the reason when the
-  run reviewed fewer edges than it planned. `summary` names the range, says in one
-  sentence what a review checks, then lists each high finding as its connection
+  was posted. `status` is one line: `🔎 EDGE SWEEP · `, the night's high findings
+  (`⚠️ 4 high findings`, `✅ no high findings`), led by `⚠️ stopped after 5 of 8:`
+  and the reason when the run reviewed fewer edges than it planned, and how long the
+  run took. `summary` names the range, then lists each high finding as its connection
   (the edge's participants, by the map's names and the extensions' display names)
   and the first sentence of the finding, saying whether it was found tonight, was
   reviewed again tonight after an earlier finding, or is still open from an earlier
   night's review. Medium and low findings are counted, and it closes with what the
   night covered (connections touched, reviewed, still open, missed and why),
-  whether that was complete, how long it took, and its spend against the night's
+  whether that was complete, and its spend against the night's
   cap. The severity comes from each finding's `**<kind> · <severity>**` tag, which
   the skill fixes. The review texts are the ones the report keeps, and everything
   a review or the map wrote is reduced to letters, digits and plain punctuation,
@@ -2979,6 +3223,8 @@ built from `idp_common.hooks` — the documented helper pair — so the test als
 exercises the contract we publish to feature authors. **Teardown runs in a
 `finally` and is not optional**: a leftover hook ARN pointing at a deleted Lambda
 is the stale-ARN state that fails every subsequent document at a flat hook point.
+It deletes the function, its role, and the `/aws/lambda/<function>` log group
+Lambda created on the first invocation, which deleting the function leaves.
 
 **Resource naming satisfies two IAM policies at once**, which is why it is not
 simply `GENAIIDP-*`: the CI CodeBuild role scopes `iam:*` to `role/idp-*` and
@@ -3198,9 +3444,19 @@ it.
   from the probe, such as a permissions denial, fails the step rather than
   skipping it.
 
+- **Cleans up** in a `finally`: the sync's project (`<stack>-test-textract-insights`)
+  and then every blueprint it pinned, versions first, because a CloudFormation
+  stack delete removes neither and each run's six blueprints count against the
+  account's blueprint quota. `idp-cli delete --wait` removes what the stack's
+  configuration table records (#2978), but the step does not rely on how the
+  stack is later deleted: a delete made any other way, or one that fails or is
+  not waited for, leaves them. A run that dies before this point leaves
+  them to the Step 0 Textract Insights reaper.
+
 **Implementation**: `test_step18_textract_insights_blueprint_mode` in
 `scripts/sdlc/codebuild_deployment.py`; its decision logic is unit-tested in
-`scripts/sdlc/tests/test_textract_insights_steps.py`.
+`scripts/sdlc/tests/test_textract_insights_steps.py` and its cleanup in
+`scripts/sdlc/tests/test_textract_insights_cleanup.py`.
 
 ---
 
@@ -3402,8 +3658,12 @@ them to the CFN params (`DeployInVPC`, `VpcId`, `PrivateSubnetIds` /
 Because probes **reference** the VPC (never create/destroy/mutate it):
 - **No VPC quota pressure** — the account's 5-VPC limit is never approached no
   matter how many VPC variants or concurrent pipelines run.
-- **No per-run VPC churn or ENI-leak teardown failures** — the incident that
-  removed the PRIVATE/VPC variant from CI simply can't recur.
+- **No per-run VPC churn** — the incident that removed the PRIVATE/VPC variant
+  from CI, a throwaway VPC whose delete was blocked by leftover ENIs, cannot recur.
+  A deleted stack's Lambda interfaces can still be left in the persistent VPC; a
+  teardown hands the ones Lambda has not released to the next run's
+  `cleanup_stale_lambda_enis` instead of failing (see the weekly Terraform VPC
+  variant above).
 - **Fully parallel** — VPCs no longer bound concurrency, so all probes run
   at once.
 
@@ -3480,9 +3740,9 @@ SNS on failure. It has two layers:
   as a warning. Neither a skip nor a warning fails the verdict; only a failed row
   does. A step that returns a bare `{"success": True}` is listed as passed, so a
   new skip or inconclusive path must use one of those two.
-  One gap is known: an additional check inside `run_inference_test` whose
-  output file is absent is treated as optional and noted only in the build
-  log, so Steps 3, 4 and 5 can be listed as passed with such a check not run.
+  An additional check inside `run_inference_test` whose output file is absent
+  does not fail its step, but the step (3, 4, 5, 18 or 19) is listed as a
+  warning naming the check that did not run, through `inference_step_result`.
 - **An AI (Bedrock) narrative** on both pass and fail — a short PASS report, or a
   grounded root-cause analysis for an infrastructure or test failure.
 
@@ -3590,13 +3850,19 @@ run_command("idp-cli test-result --stack-name {stack} --test-run-id {id} --wait"
 ### Bedrock Ingestion Job Cleanup
 **Problem**: Discovery tests (Steps 9, 10) start Bedrock Knowledge Base ingestion jobs that take 30+ minutes. If the suite aborts at its deadline, or a failing run is torn down, cleanup can run while jobs are `IN_PROGRESS`, blocking stack deletion.
 
-**Solution**: `cancel_bedrock_ingestion_jobs()` function:
-1. Scans all stack resources for `AWS::Bedrock::DataSource`
-2. Lists ingestion jobs for each data source
-3. Stops any `IN_PROGRESS` jobs
-4. Then proceeds with stack deletion
+**Solution**: `cancel_bedrock_ingestion_jobs()` runs the SDK's
+`kb_ingestion.quiesce_stack` (the same quiesce `idp-cli delete` runs):
+1. Scans the stack and its nested stacks for `AWS::Scheduler::Schedule` and
+   `AWS::Bedrock::DataSource`
+2. Disables each schedule that starts an ingestion job, so it cannot start a new job
+   between the stop and the data source's delete
+3. Stops every running job on each data source and waits up to 15 minutes, listing
+   the jobs again on every poll so a job started during the wait is stopped too
+4. Then proceeds with stack deletion; nothing it fails at stops the delete
 
-**IAM Permissions**: `bedrock:ListIngestionJobs`, `bedrock:StopIngestionJob`
+**IAM Permissions**: `scheduler:GetSchedule`, `scheduler:UpdateSchedule`,
+`iam:PassRole` on the schedules' role, `bedrock:ListIngestionJobs`,
+`bedrock:StopIngestionJob`
 
 ### Stack Deletion
 - Cancels all Bedrock ingestion jobs
@@ -3612,10 +3878,32 @@ credentials expiring mid-cleanup) can leak them — and leaked test resources ha
 previously exhausted the account's IAM-role quota and piled up thousands of
 buckets. To stay self-healing, every run first reaps **stale** leftovers from
 prior runs — test VPCs, IDP stacks (and their IAM helper stacks), orphaned S3
-buckets, BDA blueprints and projects, and leaked IAM roles and managed
-policies — and expires diagnostics bundles past their 30-day window. All but
-the BDA reaper are **age-gated**, so a concurrent pipeline's in-flight run is
-never touched; that one is gated on its run's surviving stacks instead.
+buckets, BDA blueprints and projects, Textract Insights projects and blueprints,
+and leaked IAM roles and managed policies — and expires diagnostics bundles past
+their 30-day window. All but the BDA and Textract Insights reapers are
+**age-gated**, so a concurrent pipeline's in-flight run is never touched; those
+two are gated on their run's surviving stacks instead. A CloudFormation stack
+delete removes none of a stack's Textract Insights projects or blueprints, and
+`idp-cli delete --wait` removes them only when that delete is waited for and
+succeeds (#2978); the blueprints count against the account's blueprint quota,
+so the Textract Insights reaper is what takes those left by a run that died
+before Step 18's own teardown.
+
+**Every reaper that selects by name takes only names a test run gets.** A
+candidate must open with a run prefix, `idp-MMDD-HHMMSS` (`_IDP_RUN_PREFIX_RE`
+in `codebuild_deployment.py`), the name `generate_stack_name()` gives every
+stack the harness deploys, optionally followed by `-<suffix>`. A stack, bucket,
+role, policy, KMS key, BDA or Textract Insights resource whose name merely
+opens with `idp-` is never a candidate, whatever its age and whether or not a
+live stack owns it. The bucket reaper also sets aside the buckets `idp-cli` and
+`idp-feature-cli` keep across runs (`CLI_BUCKET_NAME_PREFIXES`): the default
+publish bucket `idp-accelerator-artifacts-<account>-<region>` and the
+`idp-cli-config-*` bucket a custom configuration is staged in. Deleting the
+publish bucket fails every concurrent publish in the account with a
+`HeadBucket` 404, which is what the bucket reaper did when it took any old
+`idp-` bucket no live run owned. `scripts/sdlc/tests/test_sweeps_reap_only_run_names.py`
+runs the bucket, stack and apigw test-VPC reapers against moto with both kinds
+of name present.
 
 **The stack reaper deletes a run's `-iam` stack only once its main stack is
 gone.** The main stack deletes through the `CFServiceRole` that the `-iam` stack
@@ -3649,32 +3937,34 @@ to delete once the main stack is gone.
 
 **One stack is left standing at any age: `idp-ux-nightly`**, the name reserved
 for a long-lived review stack that is updated in place rather than created per
-run (`SWEEP_EXEMPT_STACK_NAMES` in `codebuild_deployment.py`). The stack and
-bucket reapers would otherwise each take it in its own way. The stack reaper
-would delete it and its `-iam` pre-stack once they passed its age gate. The
-bucket reaper would empty and delete its buckets once they passed its own, even
-with the stack up, because its live-stack protection is keyed on a run's
-`idp-MMDD-HHMMSS` prefix and that name carries none. Those two are the only
-reapers that consult the set. The stack reaper skips `idp-ux-nightly` and its
+run (`SWEEP_EXEMPT_STACK_NAMES` in `codebuild_deployment.py`). No name of that
+stack carries a run prefix, so no reaper selects it. The stack and bucket
+reapers also consult the set first, as a second line behind the run-prefix
+requirement: without it a change to that pattern alone would let the stack
+reaper delete the stack and its `-iam` pre-stack once they passed its age gate,
+and the bucket reaper empty and delete its buckets, even with the stack up.
+Those two are the only reapers that consult the set. The stack reaper skips `idp-ux-nightly` and its
 pre-stack, `idp-ux-nightly-iam`, and no other stack: it asks only about
 top-level stacks, so the stack's nested stacks never reach that check, and any
-other top-level `idp-ux-nightly-*` stack is a stack of its own, reaped once it
-passes the age gate. The bucket reaper skips every bucket named
+other top-level `idp-ux-nightly-*` stack is a stack of its own, which carries
+no run prefix and so is not reaped either. The bucket reaper skips every bucket named
 `idp-ux-nightly-*` by matching the name followed by `-`, which is how
 CloudFormation names every bucket of the stack, since none of its templates
-names one. So a lookalike such as `idp-ux-nightly2` gets no such protection
-from either reaper. Each of the two sets those names aside before its age gate
+names one. So a lookalike such as `idp-ux-nightly2` is not counted as that
+stack's by either reaper; it is left standing because it carries no run
+prefix. Each of the two sets those names aside before its age gate
 and before the run-prefix protection it applies, so its log line counts them as
 not examined rather than as spared: its age gate would have kept some of them
 anyway. Those gates keep an item the listing did not date and name it, on a
 line of their own, as one whose age could not be established, so a resource of
 that stack is counted on the long-lived line rather than named on that one.
 
-The BDA, IAM-role and IAM-policy reapers do not consult the set at all. Each
-deletes only names that carry a run prefix whose run has no surviving stack,
-and `scripts/sdlc/tests/test_startup_sweep_outcomes.py` computes for every
-member that no name opening with it carries one, and measures on each of the
-three reapers that none of those names is reaped with no run live. Those names
+The BDA, Textract Insights, IAM-role, IAM-policy, KMS-key and apigw test-VPC
+reapers do not consult the set at all. Each deletes only names that carry a
+run prefix, the first five only when that run has no surviving stack, and
+`scripts/sdlc/tests/test_startup_sweep_outcomes.py` computes for every member
+that no name opening with it carries one, and measures on each of those
+reapers that none of those names is reaped with no run live. Those names
 include the stack's BDA-as-OCR project, `idp-ux-nightly_OCR_StdOutput`, its
 pre-stack's service role and, where the stack deploys a bastion host, that
 host's role, `idp-ux-nightlyBastionHost-Role`, whose name has no separator at
@@ -3684,23 +3974,17 @@ account's stacks only when a name it listed carries a run prefix, so a stack
 listing that fails reports only the run-prefixed names it left undecided, and
 nothing for a listing of that stack's names alone.
 
-Four routes can still take part of that stack:
+A stack deployed beside that stack under its default name carries no run
+prefix either, so it is not reaped: a feature extension,
+`idp-ux-nightly-feature-<id>`, the name `idp-feature-cli deploy` and a console
+install from the web UI both propose, and the endpoints stack
+`scripts/deploy-vpc-endpoints.py` deploys for a private network,
+`idp-ux-nightly-VPCEndpoints`. The apigw test-VPC reaper takes only a run's
+`<run stack>-apigw-vpc`, so it does not take an `idp-ux-nightly*-apigw-vpc`
+stack either.
 
-- The stack reaper spares two names, not a prefix, so a stack deployed beside
-  that stack under its default name is reaped once it passes that reaper's age
-  gate: a feature extension, `idp-ux-nightly-feature-<id>` — the name
-  `idp-feature-cli deploy` and a console install from the web UI both propose —
-  and the endpoints stack `scripts/deploy-vpc-endpoints.py` deploys for a
-  private network, `idp-ux-nightly-VPCEndpoints`. Give either a stack name that
-  does not start `idp-` (`--stack-name` for the first, `--endpoints-stack-name`
-  for the second). For a feature extension that has a cost:
-  `getFeatureLaunchUrl` may call `DescribeStacks` only on
-  `idp-ux-nightly-feature-*`, so the web UI's link for updating a renamed one
-  falls back to the create form, which fails for a stack that already exists;
-  `idp-feature-cli deploy --stack-name` still updates it.
-- The apigw test-VPC reaper does not consult the set, so an
-  `idp-ux-nightly*-apigw-vpc` stack is still reaped once it passes that
-  reaper's age gate. Nothing creates one for that stack.
+Two routes can still take part of that stack, or be thought to:
+
 - Its CloudFront distribution and response headers policy are not at risk
   from another run's teardown (`idp-cli delete --force-delete-all`): a teardown
   acts only on the distributions and policy its own stack's resource list
@@ -3714,21 +3998,14 @@ Four routes can still take part of that stack:
   `DEBUG`. A run's teardown and the IAM-role reaper both delete a run's copy,
   so if the setting names one, a stack running at `INFO` or `DEBUG` stops
   getting API Gateway logs once that copy is gone. CI deploys at `WARN`, which
-  creates neither. The `idp-cli-config-*` bucket that
-  `idp-cli deploy --custom-config <local file>` uploads to goes once it is older
-  than the bucket reaper's age gate. So deploy the stack through its own
-  `idp-ux-nightly-iam` pre-stack and boundary, or the shared boundary, and keep
-  any custom configuration outside an `idp-*` bucket.
+  creates neither. So deploy the stack through its own `idp-ux-nightly-iam`
+  pre-stack and boundary, or the shared boundary.
 
-Three consequences follow. Nothing reaps a leftover of that stack's own that the
-reapers spare by name — a bucket an update orphaned, or the stack or its
-pre-stack left in `DELETE_FAILED` — so one is removed by hand. A stack the stack
-reaper does take under an `idp-ux-nightly-*` name leaves behind every bucket its
-template marks `Retain` or `RetainExceptOnCreate`, empty or not, because that
-reaper deletes with a plain `DeleteStack`; those buckets are named
-`idp-ux-nightly-<x>-…`, so the bucket reaper spares them too, and any role the
-template retains carries no run prefix, so the IAM-role reaper never takes it.
-Both are removed by hand as well. And naming another stack here means changing
+Two consequences follow. Nothing reaps a leftover of that stack's own — a
+bucket an update orphaned, or the stack or its pre-stack left in
+`DELETE_FAILED` — or a stack deployed beside it under an `idp-ux-nightly-*`
+name, with the buckets and roles it retains, so each is removed by hand. And
+naming another stack here means changing
 the pinned set in `scripts/sdlc/tests/test_startup_sweep_outcomes.py` and its
 entry in `scripts/tests/gate_exemptions.json`. A reaper added to Step 0 later fails
 that same module until it either consults the set or is named there with its
@@ -3960,6 +4237,10 @@ additions.
       GitLab as three manual jobs on the GovCloud runners (`govcloud_deploy`,
       `govcloud_test`, `govcloud_teardown`), split because those runners'
       credentials last one hour and a whole run takes longer. Not a gate.
+      They exist on `develop`, `main` and MR-to-`develop` pipelines, and
+      `govcloud_test_request` asks the GovCloud testers in Slack to press
+      the button for a release candidate and for a release (see "GovCloud
+      test request").
       ⚠️ `govcloud_deploy` cannot build its container images on its current
       runner, so starting it gets a failed run: the build needs the
       docker-in-docker service, which must run privileged, and the
@@ -4003,9 +4284,18 @@ additions.
       a CSP, that `'self'` survived quoted among the `script-src` sources, that
       the header does not still begin with a leftover static-value quote (which
       would make the first directive invalid, so `script-src` would fall back to
-      `default-src 'self'` and block the Monaco loader), and that `script-src` has not regained a blanket `https:`. Both
-      mis-parse shapes return HTTP 200 with a header present, so the earlier
-      status-code-only assertion could not see them. The template-side companion
+      `default-src 'self'` and the policy in force would not be the one written),
+      that `script-src` has not regained a blanket `https:`, and that neither
+      `script-src` nor `style-src` (or `default-src`, when `style-src` is absent),
+      nor any `-elem` or `-attr` variant of either that the header sends,
+      names any source other than quoted keywords and the UI's own origin, because
+      the Web UI loads its scripts and styles, the editor bundle included, from its
+      own origin only. Both mis-parse shapes return HTTP 200 with a header
+      present, so the earlier status-code-only assertion could not see them. Run
+      against a stack deployed from 0.7.0, which still lists a
+      third-party host in both directives, the probe fails and names that host;
+      the probe checks the policy of the release it ships with, and such a stack
+      passes once it is updated. The template-side companion
       is `scripts/tests/test_csp_policies_in_sync.py`, which keeps this mode's
       policy equal to the CloudFront one.
 - [ ] **Upgrade-in-place test. (HIGH VALUE.)** Deploy the previous released

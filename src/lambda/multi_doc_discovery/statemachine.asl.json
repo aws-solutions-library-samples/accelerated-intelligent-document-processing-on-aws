@@ -264,6 +264,7 @@
           }
         },
         "UpdateExpression": "SET #s = :s, currentStep = :step, discoveredClasses = :classes, reflectionReport = :report, updatedAt = :ts",
+        "ConditionExpression": "attribute_exists(jobId)",
         "ExpressionAttributeNames": {
           "#s": "status"
         },
@@ -285,6 +286,14 @@
           }
         }
       },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException"
+          ],
+          "Next": "JobDeleted"
+        }
+      ],
       "End": true
     },
     "FailJob": {
@@ -298,6 +307,7 @@
           }
         },
         "UpdateExpression": "SET #s = :s, currentStep = :step, errorMessage = :err, updatedAt = :ts",
+        "ConditionExpression": "attribute_exists(jobId)",
         "ExpressionAttributeNames": {
           "#s": "status"
         },
@@ -316,7 +326,19 @@
           }
         }
       },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "DynamoDB.ConditionalCheckFailedException"
+          ],
+          "Next": "JobDeleted"
+        }
+      ],
       "End": true
+    },
+    "JobDeleted": {
+      "Type": "Succeed",
+      "Comment": "The job's row was deleted while it ran; its status is not written back"
     }
   }
 }

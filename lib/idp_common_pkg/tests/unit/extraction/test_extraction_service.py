@@ -1029,7 +1029,9 @@ class TestGroundShardAssessment:
             captured["page_offset"] = page_offset
             return {3: {"lines": []}}  # non-empty so grounding proceeds
 
-        def fake_ground(assess, extraction, pd, mode, schema, skip_grounded=False):
+        def fake_ground(
+            assess, extraction, pd, mode, schema, skip_grounded=False, **_bounds
+        ):
             captured["mode"] = mode
             captured["schema"] = schema
             captured["skip_grounded"] = skip_grounded

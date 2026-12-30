@@ -1,5 +1,6 @@
 ---
 title: "Terraform Deployment (Experimental)"
+description: "Experimental: deploy the generated Terraform module with Terraform or OpenTofu, or with `idp-cli deploy --terraform`"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -42,7 +43,8 @@ The generated module uses these providers:
 
 - `hashicorp/aws`, version 6, for every resource;
 - `hashicorp/time`, for the short waits that let IAM changes propagate before they are
-  used;
+  used, and for the wait a destroy makes before it deletes the roles of functions in a
+  VPC (see [Deleting a deployment whose functions are in a VPC](#deleting-a-deployment-whose-functions-are-in-a-vpc));
 - `hashicorp/random`, version 3, which generates the value of the MCP caller signing
   secret when that secret is created (see
   [Secret values in plan and apply output](#secret-values-in-plan-and-apply-output)).
@@ -699,6 +701,10 @@ module creates a bucket of its own, so setting it to an attribute that is not kn
 until apply (`reporting_bucket_name = aws_s3_bucket.analytics.id`, for a bucket
 created in the same apply) leaves the condition unknown, and `terraform plan` fails
 with `Invalid count argument` or `Invalid for_each argument`.
+`cognito_email_ses_identity_arn` is another: it decides whether the user pool's
+`email_configuration` sends through Amazon SES, so create or verify the SES identity
+in an earlier apply and pass its ARN as a value known at plan time (see
+[Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses)).
 
 The same holds for an input that only a nested module's conditions read, which is
 easier to miss because no condition in the root module names it. `log_level` and
@@ -867,13 +873,16 @@ It then runs, in that directory:
 5. `terraform apply` of exactly that saved plan. The plan file is removed afterwards,
    because it holds your settings too.
 6. After an upgrade from a module before 0.6.16 onto 0.6.16 or later, one more
-   `terraform plan`. If it would create an `aws_iam_role_policy`, the command warns,
-   naming each one, and tells you to run the same deploy again: such an upgrade can
-   finish with a role missing one of its inline policies (see
+   `terraform plan`, because such an upgrade can finish with a role missing one of
+   its inline policies (see
    [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)).
-   Nothing is applied from that plan. The deploy you run next is not an upgrade
-   across 0.6.16, so it does not check again: run `terraform plan` in the directory
-   afterwards to confirm nothing is left to create. The check needs the version of
+   If all that plan does is create `aws_iam_role_policy` resources, the command
+   logs each one and applies that saved plan, then plans once more to confirm none
+   is left to create. A plan that also changes anything else is not applied: the
+   command warns, naming each policy, and tells you to run the same deploy again.
+   The deploy you run next is not an upgrade across 0.6.16, so it does not check
+   again: run `terraform plan` in the directory afterwards to confirm nothing is
+   left to create. The check needs the version of
    the module the deployment was on, which the command reads from `.terraform/` in the
    directory or, without it, from `.idp-module/`. When an update can read neither (a
    new directory pointed at an existing state), the command warns
@@ -899,7 +908,8 @@ The options are:
 | `--terraform-bin` | `terraform` or `tofu` |
 | `--terraform-assume-role-arn ARN` | an IAM role both providers assume, written into the provider blocks of `main.tf` in each provider's own `assume_role` syntax (a block for `aws`, and an attribute for `awscc` where `main.tf` still has that provider), so the resources are created as that role instead of as you. You need `sts:AssumeRole` on it. The role needs permission to create, change and delete every resource the deployment creates, including `iam:CreateRole`/`iam:PassRole` on the roles the module creates; a module published before the module stopped using `awscc` also needs the Cloud Control actions. A new deployment names every role starting with the deployment name (`stack_name`); a deployment first applied with an earlier module keeps the names its roles were created with (Terraform's generated `terraform-<timestamp>` names among them), because an upgrade does not rename a role, so a role scoped to a name prefix must also cover those. If its role creation is conditioned on a permissions boundary, as the [CloudFormation service role](../iam-roles/cloudformation-management/README.md)'s is, pass that boundary as `PermissionsBoundaryArn` in `--parameters` so the module attaches it to every role it creates |
 | `--terraform-allow-replace-stateful` | apply even if the plan deletes or replaces a resource that holds data or that CloudFormation would retain, losing its data; without it such a plan is refused and nothing is applied. `--terraform-allow-replace-retained` is the earlier name and still works |
-| `--terraform-state local\|s3` | where Terraform keeps the state. `local`, the default, keeps it in `terraform.tfstate` in the directory. `s3` keeps it in an encrypted, versioned S3 bucket that `idp-cli` creates and locks it with a DynamoDB table; see [Keeping the state in S3](#keeping-the-state-in-s3) |
+| `--terraform-state local\|s3` | where Terraform keeps the state. `s3` keeps it in an encrypted, versioned S3 bucket that `idp-cli` creates and locks it with a DynamoDB table, and moves a local state already in the directory into it first; `local` keeps it in `terraform.tfstate` in the directory. Without the option, a new directory gets `s3` and a directory a deploy has already used keeps the backend it has; see [Keeping the state in S3](#keeping-the-state-in-s3) |
+| `--terraform-plan-only` | make and check the plan, write it as text to `idp-cli-plan.txt` in the directory (readable by you only, kept until you delete it, and naming resources and their attribute values), print what it would change, and stop. Nothing is applied, the state is put back as it was, a local state is not moved into S3, and no state bucket or lock table is created: a directory whose S3 backend does not exist yet is refused; see [Checking an upgrade before it runs](#checking-an-upgrade-before-it-runs) |
 | `--wait` | accepted as on the CloudFormation path |
 
 `--parameters` takes CloudFormation names, not Terraform variable names. The CLI maps
@@ -907,21 +917,31 @@ each one to its variable through the `idp-terraform.json` file shipped in the mo
 so `--parameters` lines you already use with CloudFormation deployments work
 unchanged.
 
-Terraform state is kept locally in that directory unless you pass
-`--terraform-state s3` or put a backend there first. With a local state, keep the
-directory: it is the only record Terraform has of what it deployed, and without it
-neither `idp-cli` nor Terraform can update or delete the deployment. To use a backend
+A new deployment keeps its Terraform state in S3 (see
+[Keeping the state in S3](#keeping-the-state-in-s3)), unless you pass
+`--terraform-state local` or put a backend of your own in the directory first. A
+deployment made with an earlier `idp-cli`, whose state is a local `terraform.tfstate`
+in the directory, keeps it there until you deploy it once with `--terraform-state s3`,
+which moves it. With a local state, keep the directory: it is the only record
+Terraform has of what it deployed, and without it neither `idp-cli` nor Terraform can
+update or delete the deployment. A first deploy, one that finds no state, of a name
+whose [label stack](#the-read-only-label-stack) already exists is refused before
+anything is planned: the deployment's state is in another directory or backend, and a
+plan here would create every resource a second time. To use a backend
 of your own, create the directory before the first deploy and put a
 `terraform { backend "..." { ... } }` block in a file of its own, such as `backend.tf`.
 `idp-cli` writes `main.tf` itself and marks it with a comment; it does not overwrite a
-`main.tf` or a `backend.tf` it did not write.
+`main.tf` or a `backend.tf` it did not write. A deploy into such a directory whose
+backend already holds the deployment's state, including a `backend "local"` whose
+`path` is not `terraform.tfstate`, runs as an update, with the checks only an update
+runs.
 
 #### Keeping the state in S3
 
-`idp-cli deploy --terraform --terraform-state s3` keeps the state in S3 instead of in
-the directory, so the deployment survives the loss of the directory and a second
-operator, whose credentials are in the same account, can deploy from another
-directory against the same state:
+`idp-cli deploy --terraform` keeps the state of a new deployment in S3 instead of in
+the directory (`--terraform-state s3` asks for it explicitly), so the deployment
+survives the loss of the directory and a second operator, whose credentials are in the
+same account, can deploy from another directory against the same state:
 
 ```bash
 idp-cli deploy --terraform --terraform-state s3 \
@@ -972,12 +992,40 @@ wrote yourself, which `idp-cli` leaves to you. The check reads `backend.tf` as
 `idp-cli` writes it, one setting per line; it does not follow an edit to that file, an
 `override.tf` or a `-backend-config` passed through `TF_CLI_ARGS_init`.
 
-Two directory changes are refused rather than carried out. A directory that already
-holds a local `terraform.tfstate` cannot be switched to `s3`, because moving an
-existing state into S3 (`terraform init -migrate-state`) is not supported yet; it is
-planned as a follow-up. And a directory whose `backend.tf` `idp-cli` wrote must keep
-being deployed with `--terraform-state s3`. A deploy from a new directory with
-`--terraform-state s3` and the same stack name uses the same bucket and state.
+**Moving a local state into S3.** Deploy the directory once with
+`--terraform-state s3`:
+
+```bash
+idp-cli deploy --terraform --terraform-state s3 \
+  --stack-name idp-tf --terraform-dir ./idp-terraform/idp-tf --region us-east-1
+```
+
+Before it stages the new module, the deploy creates or reuses the bucket and the lock
+table as above, copies the local `terraform.tfstate` to a backup file readable by you
+only under `~/.idp-cli/terraform-backups/<directory name>-<hash>/`, writes `backend.tf`,
+and runs `terraform init -migrate-state -force-copy` with the configuration the state
+was applied with. It then compares `terraform state list` against the resources the
+local state held. Only when they match does it move `terraform.tfstate` and
+`terraform.tfstate.backup` out of the directory into that backup directory, so no copy
+of the state's values stays beside your configuration, and it goes on with the deploy
+as an update. Delete the backup directory once you no longer need it. The move is
+refused, and nothing is written, when the bucket already holds a state for the name
+(copying would overwrite it), when the directory has no `main.tf`, and when `terraform
+init` recorded a backend for the directory that is configured outside `backend.tf`.
+If the migration fails, `backend.tf` is removed again and the local state is left
+where it was. `--terraform-plan-only` does not move the state: it plans against the
+local one and says the deploy would move it first. Measured on two upgraded
+deployments of about 1,800 resource instances each: the move took under a minute,
+`terraform state list` was identical before and after, the plan after it was empty,
+and the directory kept no state file. Terraform leaves the local `terraform.tfstate`
+empty after `-migrate-state`, and `state rm` and `state push` leave
+`terraform.tfstate.<timestamp>.backup` copies beside a local state; all of them are
+moved into the backup directory.
+
+A directory whose `backend.tf` `idp-cli` wrote must keep being deployed with
+`--terraform-state s3` (or without the option); moving the state back to a local file
+is refused. A deploy from a new directory with the same stack name uses the same bucket
+and state.
 
 The identity running `idp-cli` needs these permissions in addition to the deployment's
 own:
@@ -1053,7 +1101,7 @@ the deployment (`stack_name`). It is a label, not a deployment: it manages no
 resources, and Terraform is the only thing that writes to it. It exists for two
 reasons. It lets you find and cross-reference Terraform deployments of the
 accelerator, and their versions, from CloudFormation alongside CloudFormation
-deployments. And it is how `idp-cli` and the SDK find a Terraform deployment's
+deployments. And it is how `idp-cli` and the SDK look up a Terraform deployment's
 resources by `--stack-name`.
 
 The label stack has:
@@ -1067,8 +1115,10 @@ The label stack has:
 - The tags `ManagedBy=Terraform`, `ReadOnly=true`, and a `Purpose` tag saying to update
   it only with `terraform apply`.
 - One resource, an `AWS::CloudFormation::WaitConditionHandle`, which creates nothing
-  and costs nothing. Its metadata records the version and that the deployment is
-  managed by Terraform.
+  and costs nothing. Its metadata records the version, that the deployment is
+  managed by Terraform, and a hash of the parameters and outputs, so every apply that
+  changes a setting or an output also updates the stack (CloudFormation performs no
+  update when only parameter values or outputs change).
 - The deployment's settings as parameters, under their CloudFormation names
   (`AdminEmail`, `LogLevel`, and so on), with the values Terraform applied, so the
   console's Parameters tab shows them as it would for a CloudFormation stack. Each
@@ -1086,9 +1136,13 @@ The variable `enable_cfn_stack_label` controls the label. It defaults to `true`.
 it to `false` to skip the stack, for example where the deploying role may not use
 CloudFormation. With `idp-cli deploy --terraform`, pass `--terraform-no-label`, which
 writes `enable_cfn_stack_label = false` into `main.tf`; a later deploy from the same
-directory keeps it off unless you pass `--terraform-label`. Without the label, `idp-cli` and the SDK cannot address the
-deployment, and every operation on this page that takes `--stack-name` stops working
-for it.
+directory keeps it off unless you pass `--terraform-label`. Without the label,
+`idp-cli` and the SDK find the deployment through the values it publishes in
+Parameter Store instead (with the Feature Platform enabled, the default), which serves the commands that work on documents and,
+from contract revision 3, the configuration, Test Studio, chat, attributes and
+tenancy commands; `deploy`, `delete`, `upgrade`, `tenancy deploy-policies` and the
+MCP commands still need the label (see
+[Using `idp-cli` and the SDK](#using-idp-cli-and-the-sdk)).
 
 ## What still uses CloudFormation
 
@@ -1099,10 +1153,15 @@ Two optional things use CloudFormation's API:
 - **The label stack**, the module's one `aws_cloudformation_stack` resource, described
   in the previous section. It is created, updated and deleted with the credentials
   Terraform runs with, using the `cloudformation:` stack actions. Setting
-  `enable_cfn_stack_label = false` removes it, and with it the ability of `idp-cli`
-  and the SDK to address the deployment by `--stack-name`. Running `idp-cli` against
-  a deployment that has the label also needs read access to it
-  (`cloudformation:DescribeStacks`).
+  `enable_cfn_stack_label = false` removes it. `idp-cli` and the SDK still address
+  the deployment by `--stack-name` for the commands that work on documents
+  (`process`, `status`, `download-results` and the like), through the values the
+  module publishes under `/idp/<stack name>/` in Parameter Store when the Feature
+  Platform is enabled, which need
+  `ssm:GetParameters` and no CloudFormation permission; the commands that read
+  CloudFormation for anything else (`config-*`, `process --test-set`, Test Studio,
+  `chat` and others) then cannot find it. See
+  [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
 - **Feature-platform extensions installed as CloudFormation stacks** (see
   [Feature Platform](./feature-platform.md)). The module creates no CloudFormation
   exports. It does create the Parameter Store values extensions read,
@@ -1116,11 +1175,15 @@ Two optional things use CloudFormation's API:
   [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform).
   The deployment's web UI makes no CloudFormation call for an extension either: the
   module publishes `/idp/<stack name>/HostDeploymentTool = terraform`, and the
-  extension pages show the Terraform configuration and commands for your own
-  pipeline instead of a CloudFormation console link, and, with
-  `EnableExtensionTerraformRunner=true`, can apply the module in the account with an
-  ECS Fargate task; see
+  extension pages show the Terraform configuration, the `terraform` commands and the
+  equivalent `idp-feature-cli deploy --terraform` command, which you run yourself,
+  instead of a CloudFormation console link; see
   [Extensions on a Terraform host](./feature-platform.md#extensions-on-a-terraform-host).
+  The extension Terraform runner, an ECS Fargate task that applied the module from the
+  web UI on a deployment with `EnableExtensionTerraformRunner=true`, was removed in
+  0.7.1. Such a deployment keeps the runner's state bucket, and the extensions the
+  runner installed are managed with `idp-feature-cli deploy --terraform
+  --terraform-state runner`.
   Either way an extension that reads exports only is refused, which includes every
   extension of 0.6.18 or earlier. `EnableFeaturePlatform` set to `false` removes the
   platform.
@@ -1150,8 +1213,8 @@ So the module can be deployed where a service control policy denies every
 `cloudformation:` action, with the label off (`--terraform-no-label`, or
 `enable_cfn_stack_label = false`). The feature platform (`EnableFeaturePlatform`,
 which is `false` by default) can be on there too, with each extension installed by
-`idp-feature-cli deploy --terraform` or by the extension Terraform runner
-(`EnableExtensionTerraformRunner=true`):
+`idp-feature-cli deploy --terraform` or by the Terraform configuration the web UI
+generates:
 
 ```hcl
 module "idp" {
@@ -1198,12 +1261,11 @@ was empty, a document was processed, and CloudTrail recorded no CloudFormation o
 Cloud Control call by the deploying role or by any of the deployment's roles. That
 deny covered the deploying role only; a service control policy also covers the
 deployment's own roles, which the CloudTrail check stands in for. With the feature
-platform and the extension Terraform runner on (measured on a 0.7.0 development
-build, December 2026), the sample extension was installed, re-planned (empty),
-updated and uninstalled with `idp-feature-cli deploy --terraform` under the same
-deny, then installed and uninstalled by the runner from the web UI's API, and
-CloudTrail recorded no CloudFormation or Cloud Control call by any of those sessions,
-by the runner's task role, or by the roles the runner's install created.
+platform on (measured on a 0.7.0 development build, December 2026), the sample
+extension was installed, re-planned (empty), updated and uninstalled with
+`idp-feature-cli deploy --terraform` under the same deny, and CloudTrail recorded no
+CloudFormation or Cloud Control call by any of those sessions or by the roles the
+installs created.
 
 ### How this is verified
 
@@ -1218,22 +1280,36 @@ MODULE_URL=<module zip URL>` deploys the module with `idp-cli deploy --terraform
 without that policy and is refused CloudFormation and Cloud Control calls with it.
 It then checks that a plan straight after the apply is empty, that no label stack
 exists, and that a document is processed to completion. The deployment has the feature
-platform and the extension Terraform runner on (`EnableFeaturePlatform=true`,
-`EnableExtensionTerraformRunner=true`), and under the same deny the test installs the
-sample extension with `idp-feature-cli deploy --terraform`, re-plans it (the plan must
-be empty), updates it by deploying it again with a changed `LogLevel`, and uninstalls
-it; then it installs and uninstalls it with the runner, started through the web UI's
-API, and waits for each run to succeed. Last, it fails if CloudTrail recorded any
+platform on and keeps the extension Terraform runner's state location
+(`EnableFeaturePlatform=true`, `EnableExtensionTerraformRunner=true`), and under the
+same deny the test installs the sample extension with `idp-feature-cli deploy
+--terraform` and a local state, re-plans it (the plan must be empty), updates it by
+deploying it again with a changed `LogLevel`, and uninstalls it. It then checks that
+the two runner operations of the web UI's API, `startExtensionTerraformRun` and
+`getExtensionTerraformRun`, are refused with the message that the runner was removed
+in 0.7.1, and that the deployment's state holds none of the runner's resources and
+still holds its state bucket; then it installs and uninstalls the extension with
+`idp-feature-cli deploy --terraform --terraform-state runner`, checking the state
+object in that bucket after each. Last, it fails if CloudTrail recorded any
 CloudFormation or Cloud Control call by any of those sessions or by one of the
-deployment's roles, whether the call was refused or not. The runner's task and
-execution roles, and the roles an extension install creates, are named after the
-deployment, so they fall under that rule, and the test checks their names and that
-CloudTrail returned events of the task role and of a role the run created. Only the
+deployment's roles, whether the call was refused or not. The roles an extension
+install creates are named after the deployment, so they fall under that rule, and
+the test checks the names of the roles the local-state install created. Only the
 probe's own calls are expected, and the check waits until CloudTrail has delivered
 those for both services.
 
-What the live test covers is the deploy, the re-plan, the processing of one
-document and the sample extension's lifecycle by both routes, with the functions
+Given the headless module's URL (`idp-terraform-headless-<version>.zip`), the same
+test deploys that module under the same deny, re-plans it, checks that no label
+stack exists, processes the document and reads CloudTrail, then tears it down. It leaves out the
+extension phases, because the headless module has no web UI, Cognito or
+feature platform to install an extension through, and the run of `idp-cli` by stack
+name, because the Parameter Store host contract it resolves the deployment through is
+published by the feature platform's stack. Release validation runs it against
+each release's headless module.
+
+What the standard module's run covers is the deploy, the re-plan, the processing of one
+document and the sample extension's lifecycle with a local state and with the
+runner's state, with the functions
 those paths run. It does not exercise every function the deployment has: the agents,
 evaluation and reporting, the other features and the extension's own page are not
 driven, so a call one of them makes only when used is not seen. The update changes a
@@ -1252,7 +1328,17 @@ idp-cli process --stack-name idp-tf --dir ./samples/
 idp-cli config-download --stack-name idp-tf --output config.yaml
 ```
 
-This works because the [IDP SDK](./idp-sdk.md), which `idp-cli` is built on, installs
+The commands that work on documents (`process`, `status`, `download-results` and
+the like) read the deployment's buckets, queue, tables, state machine and lookup
+function from Parameter Store, under `/idp/<stack name>/`, where the module
+publishes them as a CloudFormation deployment does when the Feature Platform is
+enabled (`EnableFeaturePlatform`, the default). That needs
+`ssm:GetParameters` and no CloudFormation permission, and works with the label off;
+see [How idp-cli finds a deployment](./idp-cli.md#how-idp-cli-finds-a-deployment).
+
+The commands that look a resource up by its logical ID, such as `config-download`
+and `process --test-set`, read it from the same Parameter Store contract when the
+host publishes it (contract revision 3), and otherwise use the label stack. This works because the [IDP SDK](./idp-sdk.md), which `idp-cli` is built on, installs
 a hook on the CloudFormation clients it creates when `idp_sdk` is imported. For a
 label stack, the hook answers the resource lookups (`ListStackResources`,
 `DescribeStackResource`, `DescribeStackResources`, and `DescribeStacks` for nested
@@ -1286,10 +1372,20 @@ buckets (`cfn_bridge`, created with `force_destroy`): those hold the physical ID
 custom resource, which the resource's delete needs, and `terraform destroy` empties
 them itself after the custom resources are deleted. It then removes from Terraform state every
 resource whose CloudFormation `DeletionPolicy` keeps it (`Retain` or
-`RetainExceptOnCreate`), and then runs `terraform destroy`. Removing a resource from
+`RetainExceptOnCreate`), and then runs `terraform destroy`. Before emptying the
+buckets it stops any running Glue crawler in the state, waiting up to ten minutes,
+because a running crawler cannot be destroyed, and disables the knowledge base's
+ingestion schedules and stops any running ingestion job, waiting up to 15 minutes,
+because Bedrock refuses to delete a data source while a job runs (see [Knowledge base
+ingestion](./idp-cli.md#delete)). Like the bucket emptying, those run with the command's own credentials, not the role
+`--terraform-assume-role-arn` names for the providers, so those credentials need the
+permissions listed there. Removing a resource from
 state means Terraform forgets it without deleting it, so the resources CloudFormation
 would retain are retained here too: the logging bucket, the data buckets, the KMS key
-that encrypts them, and the other resources the templates mark that way. The command
+that encrypts them, and the other resources the templates mark that way. A resource
+the templates retain only for an update that removes it is destroyed: the two
+Knowledge Base roles, which `idp-cli delete` also removes from a CloudFormation
+deployment (see [The Knowledge Base roles](./idp-cli.md#the-knowledge-base-roles)). The command
 reports which retained resources were left, as the CloudFormation path does, naming the
 Region-wide API Gateway account setting and the KMS key for what they are rather than
 by their identifiers. For the key it also prints the `aws kms schedule-key-deletion`
@@ -1319,6 +1415,15 @@ aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/<stack_name>-"
     --query "logGroups[].logGroupName" --output text
 ```
 
+The Terraform delete does not remove the Amazon Textract Insights or Bedrock Data
+Automation projects and blueprints that the blueprint sync created for a
+Blueprint-mode profile; on a CloudFormation deployment,
+`idp-cli delete --wait` does (see [`delete`](./idp-cli.md#delete)), and a stack
+delete made any other way does not. They are named `<stack_name>-<version>` (projects)
+and `<stack_name>-<class>-<hash>` (blueprints). Delete a project before the blueprints
+it uses, and each blueprint's versions before the blueprint. Check that a name is not
+another deployment's whose `stack_name` begins with yours.
+
 If you deployed with your own root configuration, do the same steps yourself. The
 module's `idp-terraform.json` lists the retained resources in `retainedAddresses`,
 relative to the module and without instance keys. After `terraform init` the module is
@@ -1342,6 +1447,15 @@ done > remove.txt
 addrs=(); while IFS= read -r a; do addrs+=("$a"); done < remove.txt
 terraform state rm "${addrs[@]}"
 ```
+
+Keep the logging bucket in that `terraform state rm` even when you mean to delete
+everything, and delete it yourself after the destroy. Most of the deployment's other
+buckets send their S3 server access logs to it, and S3 delivers those logs some time
+after the requests, so the requests `terraform destroy` itself makes refill the
+logging bucket while the destroy runs: emptying it first and letting `terraform
+destroy` delete it fails with `BucketNotEmpty` (seen in two live teardowns on
+2026-12-23). `idp-cli delete --terraform` retains the logging bucket in the same way,
+so its destroy does not meet this.
 
 Before `terraform destroy`, empty every bucket it will delete that holds objects, or
 its deletion fails. The module's own custom-resource bridge buckets (`cfn_bridge`)
@@ -1369,6 +1483,83 @@ Buckets of your own in the same root configuration need the same treatment. Then
 `terraform destroy`. Retained resources keep running up costs (storage, mostly) until
 you delete them yourself.
 
+To delete the logging bucket once the destroy has finished and nothing writes to it
+any more: it is versioned, so empty it of every object version (the S3 console's
+**Empty** action does that), then delete it:
+
+```bash
+aws s3api delete-bucket --region us-west-2 --bucket <logging bucket name>
+```
+
+If that also fails with `BucketNotEmpty`, logs for the last requests were still being
+delivered; empty it again and repeat.
+
+### Deleting a deployment whose functions are in a VPC
+
+With `DeployInVPC` set to `true`, or with a private API whose functions use
+`LambdaSubnetIds`, a destroy takes about 25 minutes longer: it deletes the root
+module's functions, waits 25 minutes, and only then deletes their execution roles.
+
+Lambda gives the functions on the same subnets and security groups one shared
+network interface per subnet, and deletes it some time after the last of those
+functions is gone, up to 20 minutes later according to the Lambda Developer Guide.
+It deletes it with the permissions of the role of the function that created the
+interface, the one its description names (`AWS Lambda VPC ENI-<function>`). If that
+role is deleted first, the interface is left behind as an orphaned interface: type
+`interface`, status `available`. It keeps an address in the subnet and keeps the
+subnet and the security group from being deleted, and nothing removes it. In a
+destroy of the standard module with `DeployInVPC` (December 2026), Lambda started
+deleting the two interfaces 19 minutes after the last function was deleted, which
+is why the wait is 25 minutes rather than 20. In a test with two functions sharing an
+interface, deleting the creating function's role first left the interface orphaned,
+and deleting only the other function's role did not.
+
+The wait is a `time_sleep` named `lambda_eni_release` in the root module: every root
+function with a `vpc_config`, the custom-resource bridge included, depends on it,
+and it depends on those functions' roles, their managed-policy attachments and the
+inline policies that allow `ec2:DeleteNetworkInterface`. When no function is in a
+VPC it is `0s` and costs nothing, and switching `DeployInVPC` updates it in place.
+The wait is in the module, so a destroy from your own root configuration gets it as
+well. While it sleeps it holds one of Terraform's `-parallelism` slots. If a destroy
+is interrupted during the wait, run it again: the roles are still in state, and the
+second destroy waits again before deleting them.
+
+The nested modules have no wait. Everything in a nested module is destroyed before
+the root module's resources it depends on, so its roles are gone before the root's
+functions whichever way it is arranged, and the interfaces they share are released
+only after those, with the role of the root function that created them. In the
+standard module that is the image bootstrap function, the first function the module
+creates. One case is not covered: a nested module's function that creates an
+interface the root's functions also use, which can happen when the root and a nested
+module first use the same `EgressSubnetIds` at the same time. Such an interface is
+orphaned at the destroy, and is removed as described below.
+
+A deployment last applied with a module released before 0.7.1 has no wait, and its
+destroy runs with the module the deployment directory holds. Apply the current
+release first, or after the destroy delete what was left: list the deployment's
+subnets' orphaned interfaces with
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=subnet-id,Values=<subnet-1>,<subnet-2> Name=status,Values=available \
+    "Name=description,Values=AWS Lambda VPC ENI-<stack_name>-*" \
+  --query "NetworkInterfaces[?InterfaceType=='interface'].[NetworkInterfaceId,Description]" \
+  --output text
+```
+
+and delete each with `aws ec2 delete-network-interface --network-interface-id <id>`
+once at least 25 minutes have passed since the destroy and the function its
+description names no longer exists (`aws lambda get-function --function-name <name>`
+answers `ResourceNotFoundException`). An interface Lambda is still releasing has the
+same type and status for a short time, which is why the wait matters.
+
+A deployment migrated in place from `genai-idp-terraform` with a private network that
+keeps the old deployment's subnets and security group, as the migration guide's
+procedure does, uses interfaces that upstream's functions created. They carry
+upstream's function names, so the stack-name filter above does not find them; see
+[Network interfaces the new deployment shares with the old
+one](./terraform-migration.md#network-interfaces-the-new-deployment-shares-with-the-old-one).
+
 ## Upgrading
 
 To upgrade, point the module at the new release's URL and apply:
@@ -1381,6 +1572,16 @@ To upgrade, point the module at the new release's URL and apply:
    .terraform/modules/idp ...` as
    [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)
    describes, so the plan imports those resources instead of recreating them.
+   If you skip this step, the module does not destroy the resources it adopts: it
+   forgets each one (`will no longer be managed by Terraform, but will not be
+   destroyed`) and the plan creates a new resource for it, which fails on a name
+   already in use or duplicates the resource. The `awscc` resources the module does
+   not adopt, listed under
+   [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)
+   (the Lambda layer versions, earlier API Gateway deployments, and resources the
+   new release no longer has), still plan as destroys, so the plan also needs your
+   `awscc` provider block. Do not apply such a plan: run `adopt-awscc` and plan
+   again.
 4. Run `terraform plan` and read it. Replacements of stateful resources (buckets,
    tables, the user pool, keys, the knowledge base) deserve a close look before you
    apply; `jq -r '.statefulAddresses[]'
@@ -1433,6 +1634,59 @@ changed, and refuses the plan if it would delete or replace a stateful
 or retained resource (see
 [With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
 
+### Checking an upgrade before it runs
+
+`idp-cli upgrade check` reads a CloudFormation stack and a change set, so pointed at a
+Terraform deployment's label stack alone it would check nothing; it refuses that
+instead, naming the command to run. Give it the deployment's directory:
+
+```bash
+idp-cli upgrade check --stack-name idp-tf \
+  --terraform-dir ./idp-terraform/idp-tf \
+  --terraform-module-url <the new module's zip URL>
+```
+
+Without `--terraform-module-url` (or `--terraform-module-version`) it checks the
+latest published module for the Region. It runs `idp-cli deploy --terraform
+--terraform-plan-only`, which does everything a deploy does up to the apply: it
+stages the new module, adopts `awscc` resources, rewrites recorded dependencies if the
+plan reports a cycle, and runs every check of the saved plan (resources that hold data
+or that CloudFormation retains, the adoption, the host values installed extensions
+read). Then it writes the plan as text to `idp-cli-plan.txt` in the directory, readable
+by you only, prints how many resources it would create, update, replace, delete,
+import and forget, and stops. It exits 1 when the deploy would refuse the plan, naming
+why, and prints `Nothing refuses this update` otherwise.
+
+Nothing is applied. The state changes the plan needed (the adoption, a dependency
+rewrite) are undone: the state is pushed back as it was, at a higher serial, and the
+adoption files are put back. A local state is not moved into S3. The directory is left
+configured for the new module, as after a refused deploy, and the deploy you run next
+plans again from the start, so the plan file is for reading, not for `terraform
+apply`. Read it before you upgrade: replacements of the resources the check guards
+are refused anyway, but every other replacement, and each in-place update, is listed
+there.
+
+`idp-cli-plan.txt` stays in the directory until you delete it; a later plan-only run
+overwrites it, and a deploy leaves it alone. It names every resource the plan touches
+and the attribute values the plan shows for them (bucket and role names, ARNs,
+configuration values; Terraform prints a sensitive value only as `(sensitive value)`),
+so delete it once you have read it and do not commit or share it. idp-cli writes no
+`.gitignore`: if you keep the deployment directory under version control, exclude
+`idp-cli-plan.txt`, `terraform.tfstate*` and `.terraform/` yourself.
+
+A plan-only run creates no AWS resources and changes no setting of the state backend.
+When the directory's state is in S3, it plans against the state bucket and lock table
+where they are and leaves any protective setting the bucket lacks for the next deploy
+to add. It does write the state object: a dependency rewrite the plan needed, and the
+restore that undoes it, are each pushed at a higher serial, so do not run it while an
+apply of the same deployment is running elsewhere. When
+either does not exist yet, as for a new directory or a mistyped `--terraform-dir`, it
+refuses before writing anything to the directory, because there is no state in S3 to
+plan against. To plan a new deployment without creating its state backend, run
+`idp-cli deploy --terraform --terraform-plan-only --terraform-state local` in a
+directory you will not deploy from: a directory planned that way keeps a local state on
+its next deploy, as any directory a deploy has used keeps its backend.
+
 ### What an upgrade does to the module's secret values
 
 No secret value changes on an upgrade, so the MCP callers and the external identity
@@ -1463,17 +1717,45 @@ upgrade from an earlier module is an ordinary `terraform apply` of the new modul
 `idp-cli deploy --terraform` with the new module URL), with nothing to run before it,
 except from 0.6.15 or 0.6.16.
 
-⚠️ **From 0.6.15 or 0.6.16, upgrade through 0.6.18.** A Terraform deployment on either
-release cannot plan a direct upgrade to 0.7.0, because Terraform reports a dependency
-cycle ([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
-Upgrade it in this order:
+⚠️ **From 0.6.15 or 0.6.16, use `idp-cli` 0.7.1 or later, or upgrade through 0.6.18.**
+A Terraform deployment on either release cannot plan a direct upgrade with the 0.7.0
+`idp-cli` or with a root configuration of your own that has had only the first
+dependency rewrite, because Terraform reports a dependency cycle
+([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)).
+`idp-cli deploy --terraform` from 0.7.1 on upgrades it directly: its plan is refused
+twice, and the deploy rewrites the recorded dependencies each time (see below). An
+upgrade from 0.6.15 also crosses the inline-policy rename of 0.6.16, and its apply can
+remove an inline policy it has just written
+([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861));
+the deploy then applies the follow-up plan that creates it again. Run `idp-cli upgrade
+check --terraform-dir <dir>` first to read the plan. For a root configuration of your
+own, run `idp-cli terraform rewrite-dependencies --apply` and then, if the plan still
+reports the cycle, `--clear-declared --apply`; after the apply, run `terraform plan`
+and apply again if it creates an `aws_iam_role_policy`. With the 0.7.0 `idp-cli`, upgrade
+in this order instead:
 
 1. Upgrade to 0.6.18 with the 0.6.18 `idp-cli` and module.
 2. Run `terraform plan`, and run the same 0.6.18 deploy again until the plan is
    empty. From 0.6.15, one extra run is needed to restore an inline policy the first
-   apply removes
-   ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
+   apply removes.
 3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
+
+What has been measured on the direct path: a 0.6.15 and a 0.6.16 deployment, each made
+with that release's `idp-cli deploy --terraform` and module with its state local, were
+upgraded with one `idp-cli deploy --terraform` of a development build of 0.7.1 to a
+module published from the same build, with Terraform 1.17.2. On both, `idp-cli upgrade
+check --terraform-dir` first reported the plan after both rewrites and put the state
+back with every resource unchanged. On both, the deploy's plan was refused after the
+first rewrite and succeeded after the second, the apply completed, the plan after it
+was empty, every inline policy the state records existed in IAM, every user pool, app
+client, key, queue, table, Glue table, secret, parameter and topic kept its identity,
+and a document was processed. The 0.6.15 upgrade's apply removed
+`document_processing_state_machine_role_policy15`, the policy #2861 names, and the
+deploy created it again with the follow-up plan. The one bucket that went is the
+multi-document discovery stack's custom-resource bridge bucket, which this module no
+longer has, as on an upgrade from 0.6.18. Two orders the second rewrite gives up (the
+destroys of replaced old objects) cannot be seen in a plan; on these two deployments
+nothing in the apply failed for them.
 
 What the plan does, and why it is safe:
 
@@ -1585,9 +1867,36 @@ resource keeps its records. Three orders are given up for that plan, which is wh
 the rewrite waits for Terraform to refuse it: a removal that does nothing is no longer
 ordered against the kept resources it depended on; a kept resource the plan replaces
 no longer has its old object destroyed before the removed resources it depended on;
-and a kept resource the plan updates in place no longer waits for their delete. A plan without a cycle is applied with the state's records unchanged. A
-root configuration of your own does not get this: if its plan reports a cycle on such
-an upgrade, deploy through `idp-cli`.
+and a kept resource the plan updates in place no longer waits for their delete. A plan without a cycle is applied with the state's records unchanged.
+
+A state written by 0.6.15 or 0.6.16 still cycles after that rewrite
+([#2860](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2860)):
+its records tie resources the new module still declares to each other in the layouts
+later releases changed (inline policy names in 0.6.16, nested-stack moves in 0.6.17,
+index-keyed policy attachments and the IAM wait resources in 0.6.18), and the loop
+closes through the create-before-destroy replacements of the functions and the wait
+resources. When the plan is refused again, `idp-cli deploy --terraform` makes a second
+rewrite: every recorded dependency of each resource the module still declares, or
+that a `moved` block moves, is removed, and the plan is made once more. Those
+resources are then ordered by the configuration alone, as in a deployment created
+from this module; the one order given up is that of the destroys of replaced old
+objects, which their old records gave them. Removed resources keep their records, so
+their deletes still come before the destroy of what they depended on. Each rewrite
+the deploy made is printed after it. If the deploy stops before its apply, the state
+is put back as it was.
+
+A root configuration of your own gets the same rewrites on request: if its plan
+reports `Error: Cycle` on such an upgrade, run
+`idp-cli terraform rewrite-dependencies --terraform-dir <your root directory>` to see
+how many records it would remove, add `--apply` to back up the state (under
+`~/.idp-cli/terraform-backups/`, outside the root directory; delete the backup once the
+upgrade has applied) and push the rewritten one, and plan again. If the plan still
+reports the cycle, run it once more with `--clear-declared --apply`, which is the
+second rewrite, and plan again. It reads the module where `terraform init` installed
+it, so run it after `terraform init`, and after `adopt-awscc --apply` when the
+deployment held `awscc` resources: it refuses a state that still holds resources the
+module adopts. Only recorded dependencies change, and the next apply records them
+again from the configuration.
 
 What has been measured: a 0.6.18 deployment made with `idp-cli deploy --terraform`
 from the published 0.6.18 module, with MCP and the knowledge base on, holding seeded
@@ -1608,8 +1917,28 @@ CloudFormation update sends them too. The upgraded deployment was then destroyed
 checks, passed with OpenTofu 1.10.10 and 1.13.9, and with Terraform 1.7.5 on a
 deployment made with `DeployInVPC=true` in a VPC with the endpoints
 `scripts/create_vpc_endpoints.sh` creates and a supplied customer managed key
-(`CustomerManagedKmsKeyArn`), whose tables and buckets stayed on that key. A
-hand-written root configuration has not been run through this upgrade.
+(`CustomerManagedKmsKeyArn`), whose tables and buckets stayed on that key.
+
+A root configuration of your own has been run through the same upgrade (measured
+2026-12-23 on the 0.7.1.dev1 development build, Terraform 1.17.2, state in an S3
+backend). A 0.6.18 deployment made from the root configuration in
+[Your own root configuration](#your-own-root-configuration) with the published 0.6.18
+module was upgraded by the documented steps: `terraform init` on the new module,
+`idp-cli terraform adopt-awscc --apply`, `idp-cli terraform rewrite-dependencies
+--apply`, `terraform plan` and `terraform apply`. The plan was 100 to import, 559 to
+add, 208 to change and 345 to destroy, with no `Error: Cycle`; it applied in one run,
+and the plan after it was empty. Every resource the upgrade adopted kept its physical
+id; the one bucket destroyed is the custom-resource bridge bucket of the multi-document
+discovery stack, which the new module does not declare. A new document was processed.
+A second deployment made the same way and planned without `adopt-awscc` shows what
+skipping the adoption does: the plan forgets the 96 resources the adoption would have
+kept in state, still plans the destroy of the three Lambda layer versions and an API
+Gateway deployment, and is refused with `Error: Cycle`, and `rewrite-dependencies`
+refuses that state, naming the `adopt-awscc` command to run first. Run with the
+adoption, that deployment upgraded like the first. Upgrades of a 0.6.18 deployment that
+`idp-cli deploy --terraform` made, with the state in an S3 backend of its owner's and
+in a `backend "local"` with a `path` of its own, each completed with one
+`idp-cli deploy --terraform`, with the same checks.
 
 ### Upgrading from a module that used awscc
 
@@ -1747,7 +2076,13 @@ The output names every adoption. Three kinds of `awscc` resource are not adopted
 
 Destroying the layer versions and those resources goes through `awscc`, so for that
 one upgrade `idp-cli` writes an `awscc` provider block into `idp-awscc-leftovers.tf`,
-and deletes the file once no such resource is left.
+and deletes the file at the end of the deploy whose apply leaves no `awscc` resource in
+state, so the directory no longer declares the `awscc` provider once the upgrade is
+done. The file stays when the state cannot be read after the apply, or still holds an
+`awscc` resource, and the deploy's output then includes a warning that names the file,
+the reason and any remaining `awscc` addresses (the SDK returns it in
+`StackDeploymentResult.notes`). The next deploy decides again and removes the file once
+the state holds no `awscc` resource.
 
 A root configuration you wrote yourself needs the same preparation once, before the
 first `terraform plan` against the new module:
@@ -1825,10 +2160,16 @@ an upgrade between such releases replaces them. 0.7.0 builds the images when it 
 published and declares none of these resources, so an upgrade to it removes them.
 
 Each role has a `time_sleep.<role>_iam_wait` that its dependants wait on while IAM
-propagates its policies, replaced when the role's policies change. Modules up to
-0.6.17 called it `<role>_iam`. An upgrade from one of those destroys each
-`<role>_iam` and creates the `<role>_iam_wait` in its place, each a 10-second wait
-and nothing else, because replacing the old sleep in the same plan as removing a
+propagates its policies, replaced when the role's policies change. The wait is 20
+seconds: in December 2026 a new role passed to Lambda was accepted 7.5 to 10.0
+seconds after it was created over 74 trials in two Regions, and up to 14.2 seconds
+in an earlier probe. Modules up to 0.7.0 waited 10 seconds; the first apply after an
+upgrade from one of them updates every role's wait in place, which takes no time and
+replaces nothing (measured with `hashicorp/time` 0.9.0, the lowest version the module
+accepts, and 0.14.2). Modules up to 0.6.17
+called the wait `<role>_iam`. An upgrade from one of those destroys each
+`<role>_iam` and creates the `<role>_iam_wait` in its place, a wait and nothing
+else, because replacing the old sleep in the same plan as removing a
 policy it waited on is a dependency cycle Terraform refuses before applying
 anything (`Error: Cycle`). The new sleep is `create_before_destroy`, which Terraform
 then records on the role's policies, so a later release that removes a policy plans
@@ -1940,6 +2281,16 @@ the template gives. It still reports:
 - findings the CloudFormation templates fail without a recorded suppression, which
   a checkov scan of the templates reports too.
 
+`make terraform-scan-diff`, part of `make terraform-check` on every pull request,
+compares a checkov scan of each CloudFormation template with one of the module
+generated from it: the main template's module, and the module of each in-tree
+feature-platform extension (the module `idp-feature-cli publish --terraform`
+publishes), each compared with its own template. A Terraform finding the
+CloudFormation side does not have fails the gate unless
+[`scripts/terraform_scan_baseline.json`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/terraform_scan_baseline.json)
+explains it for that one resource; an extension's resources are named
+`extension:<dir>/<LogicalId>` there.
+
 Other scanners, such as Trivy, read their own suppression comments with their own
 rule identifiers. The module does not carry suppressions for them, so they report
 every finding they detect.
@@ -1960,7 +2311,8 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `F3` | bedrock-agentcore:* covers the AgentCore Gateway and gateway target lifecycle (list, get, create, update, delete); the CloudWatch Logs actions are the deletes that remove the log group and delivery resources older gateways created, and are not wildcards | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `F38` | PassRole is required to delegate the execution role to the Bedrock AgentCore Gateway service, and is scoped to the single AgentCoreGatewayExecutionRole ARN | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `W11` | CloudWatch Logs log-delivery actions (CreateLogDelivery, GetLogDelivery, UpdateLogDelivery, DeleteLogDelivery, ListLogDeliveries, PutResourcePolicy, DescribeResourcePolicies, DescribeLogGroups) accept no resource ARN; Step Functions needs them to deliver execution logs to the stack's log group | `WORKFLOWSSTACK/WorkflowStateMachineRole` |
-| cfn_nag `W11` | CloudWatch does not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction`, `PATTERNSTACK/MLflowLoggerFunction` |
+| cfn_nag `W11` | CloudWatch does not support resource-level permissions | `PATTERNSTACK/MLflowLoggerFunction` |
+| cfn_nag `W11` | CloudWatch, bedrock:ListDataAutomationProjects and textract:ListProjects do not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions | `PATTERNSTACK/BDACompletionFunction`, `PATTERNSTACK/BDAProcessResultsFunction`, `PATTERNSTACK/ClassificationFunction`, `PATTERNSTACK/InvokeBDAFunction`, `PATTERNSTACK/ProcessResultsFunction`, `PATTERNSTACK/RuleValidationFunction`, `PATTERNSTACK/RuleValidationOrchestrationFunction`, `PATTERNSTACK/RuleValidationPolicyClassificationFunction`, `PATTERNSTACK/SummarizationFunction`, `PATTERNSTACK/TestExecutionAggregationFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions, and Bedrock should support any enabled Bedrock model_id or inference profile | `PATTERNSTACK/AssessmentFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/ShardRuntimeFunction` |
 | cfn_nag `W11` | Every statement is scoped to the InputBucket, the CMK, or the GuardDuty-managed rule name prefix; no wildcard resources | `MalwareScanRole` |
@@ -2000,6 +2352,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W92` | Function does not require reserved concurrency as it scales based on demand | `APIRESOLVERSTACK/AbortTestRunsResolverFunction`, `APIRESOLVERSTACK/AbortWorkflowResolverFunction`, `APIRESOLVERSTACK/AgentChatResolverFunction`, `APIRESOLVERSTACK/AgentRequestHandlerFunction`, `APIRESOLVERSTACK/CircuitBreakerResolverFunction`, `APIRESOLVERSTACK/ConfigurationResolverFunction`, `APIRESOLVERSTACK/CopyToBaselineResolverFunction`, `APIRESOLVERSTACK/CreateDocumentResolverFunction`, `APIRESOLVERSTACK/DeleteAgentChatSessionFunction`, `APIRESOLVERSTACK/DeleteDocumentResolverFunction`, `APIRESOLVERSTACK/DeleteTestsResolverFunction`, `APIRESOLVERSTACK/DiscoveryUploadResolverFunction`, `APIRESOLVERSTACK/DocumentVersionsResolverFunction`, `APIRESOLVERSTACK/GetAgentChatMessagesFunction`, `APIRESOLVERSTACK/GetFileContentsResolverFunction`, `APIRESOLVERSTACK/GetSampleDocumentResolverFunction`, `APIRESOLVERSTACK/GetStepFunctionExecutionResolverFunction`, `APIRESOLVERSTACK/ListAgentChatSessionsFunction`, `APIRESOLVERSTACK/ListAvailableAgentsFunction`, `APIRESOLVERSTACK/ListDocumentsByDateRangeResolverFunction`, `APIRESOLVERSTACK/ProcessChangesResolverFunction`, `APIRESOLVERSTACK/QueryKnowledgeBaseResolverFunction`, `APIRESOLVERSTACK/ReprocessDocumentResolverFunction`, `APIRESOLVERSTACK/SendChatDocumentMessageResolverFunction`, `APIRESOLVERSTACK/TestResultsResolverFunction`, `APIRESOLVERSTACK/TestRunnerFunction`, `APIRESOLVERSTACK/TestSetResolverFunction`, `APIRESOLVERSTACK/UploadResolverFunction`, `APIRESOLVERSTACK/ValueProtectionResolverFunction`, `AgentChatProcessorFunction`, `AgentCoreGatewayManagerFunction`, `AgentCoreMCPHandlerFunction`, `AgentProcessorFunction`, `BlueprintOptimizationFunction`, `CalculateCapacityFunction`, `ChatStreamProcessorFunction`, `ChatWithDocumentProcessorFunction`, `CognitoUserPoolEmailDomainVerifyFunction`, `DOCUMENTKB/CreateOSSIndexLambdaFunction`, `DOCUMENTKB/GetAdjustedStackNameFunction`, `DOCUMENTKB/GetSeedUrlsFunction`, `DOCUMENTKB/S3VectorManagerFunction`, `DOCUMENTKB/StartIngestionJobFunction`, `DashboardMergerFunction`, `DiscoveryProcessorFunction`, `ExternalIdPGroupMappingFunction`, `ExtractBenchProDeployerFunction`, `FccDatasetDeployerFunction`, `GetDomainLambda`, `InitializeConcurrencyTableLambda`, `LookupFunction`, `McpCredentialManagerFunction`, `McpIdentityInterceptorFunction`, `OcrBenchmarkDeployerFunction`, `PATTERNSTACK/BDAOCRProjectFunction`, `PATTERNSTACK/EvaluationFunction`, `PATTERNSTACK/TextractInsightsOCRProjectFunction`, `PostProcessingDecompressor`, `QueueProcessor`, `QueueSender`, `ResolveOIDCClientSecretFunction`, `RvlCdipNmpDeployerFunction`, `SaveReportingDataFunctionV2`, `TestFileCopierFunction`, `TestSetBucketAutoDeleteFunction`, `TestSetBucketNotificationFunction`, `TestSetFileCopierFunction`, `UpdateConfigurationFunction`, `UpdateSettingsFunction`, `W2DatasetDeployerFunction`, `WorkflowTracker` |
 | cfn_nag `W92` | Function does not require reserved concurrency as it scales with UI polling demand | `APIRESOLVERSTACK/NotificationsResolverFunction` |
 | cfn_nag `W92` | Function does not require reserved concurrency as it scales with reviewer UI demand | `APIRESOLVERSTACK/BulkReviewResolverFunction`, `APIRESOLVERSTACK/ReviewQueuesResolverFunction` |
+| cfn_nag `W92` | Function does not require reserved concurrency; it runs once a day | `SectionVectorSweepFunction` |
 | cfn_nag `W92` | Function does not require reserved concurrency; it runs only during stack operations | `McpDefaultCredentialFunction`, `McpInterceptorAttachFunction` |
 | cfn_nag `W92` | Invoked once per document by the state machine, whose concurrency the queue processor bounds; a reserved concurrency would cap document throughput | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
 | cfn_nag `W92` | Lambda function does not need reserved concurrency | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction`, `TestSetZipExtractorFunction` |
@@ -2035,7 +2388,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | checkov `CKV_AWS_173` | Environment variables hold only resource names, log level and stack name - no sensitive data | `APIRESOLVERSTACK/BulkReviewResolverFunction`, `APIRESOLVERSTACK/BulkReviewWorkerFunction`, `APIRESOLVERSTACK/ReviewQueuesResolverFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold only the log level | `ImageBootstrapFunction`, `UpgradeNeutraliserFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold resource names and ids only | `McpCredentialManagerFunction`, `McpIdentityInterceptorFunction` |
-| checkov `CKV_AWS_173` | Environment variables hold resource names only | `APIRESOLVERSTACK/ValueProtectionResolverFunction` |
+| checkov `CKV_AWS_173` | Environment variables hold resource names only | `APIRESOLVERSTACK/ValueProtectionResolverFunction`, `SectionVectorSweepFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold table and bucket names and the log level, no secret | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
 | checkov `CKV_AWS_173` | No sensitive env vars | `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryAnalyzeFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryClusterFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryEmbedFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoverySaveFunction`, `MultiDocDiscoveryPrepareFunction` |
 | checkov `CKV_AWS_99` | Encryption is already enabled with SSE-KMS | `DocumentSectionsCrawlerSecurityConfigurationV2` |
@@ -2078,7 +2431,7 @@ CloudFormation deployment of the same version, but these things differ:
   installs beside the Terraform deployment either as a CloudFormation stack of its
   own (`idp-feature-cli deploy`) or as a Terraform module with its own root
   configuration and state (`idp-feature-cli deploy --terraform`, the configuration
-  the web UI generates, or the web UI's extension Terraform runner; see
+  the web UI generates; see
   [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform)).
   A CloudFormation deployment's web UI opens the CloudFormation console instead.
   The cost of both is reported: the rollup finds extension functions under
@@ -2088,8 +2441,11 @@ CloudFormation deployment of the same version, but these things differ:
   host value as an `aws_ssm_parameter` data source, which Terraform reads again on
   every plan, so a re-apply picks up a value the host has changed; a stack picks
   it up only on an update that submits its template again.
-- A headless or GovCloud module is published only by a publish that also produced
-  that template variant (`idp-cli publish --terraform --headless --govcloud`). If
+- Each release from 0.7.1 on publishes the headless module to each of its Regions beside the
+  standard one (`idp-cli publish --terraform --headless`), so `idp-cli deploy
+  --terraform --headless` finds `idp-terraform-headless-latest.json` in the release
+  buckets. The GovCloud module is published only by a publish that also produced
+  that template variant (`idp-cli publish --terraform --govcloud`). If
   `idp-terraform-<variant>-latest.json` is not present in your Region's bucket, that
   variant has not been published there as a module.
 - `aws cloudformation list-stack-resources --stack-name <name>` shows only the label's
@@ -2141,8 +2497,19 @@ CloudFormation deployment of the same version, but these things differ:
   applied with `DeployInVPC=true` into a VPC with private subnets, NAT egress and an
   `execute-api` interface endpoint, in `us-east-1` with Terraform: it re-planned with no
   changes, processed a sample document end to end with the pipeline's functions in the
-  VPC, and was destroyed. The headless and GovCloud modules are validated offline on
-  every pull request, but neither has been applied.
+  VPC, and was destroyed. The headless module has been applied with every
+  `cloudformation:` action denied, re-planned with no changes, processed a sample
+  document end to end and destroyed, in `us-west-2` with Terraform, by `make
+  stacktest-terraform-no-cloudformation`, which release validation runs against each
+  release's headless module. The GovCloud module is validated offline on every pull
+  request, and has been applied in a commercial Region (`us-west-2`, with Terraform,
+  the document knowledge base on OpenSearch Serverless as the module sets it): it
+  created no CloudFront resource and no Lambda function URL, served the web UI through
+  API Gateway, was updated to the commercial `lending-package-sample` preset (the
+  module's own preset names GovCloud model IDs, which a commercial Region rejects),
+  processed a sample document end to end, re-planned with no changes, and was
+  destroyed. It has not been applied in a GovCloud Region, so GovCloud service and
+  model availability are untested.
 - `terraform validate` and `plan` print deprecation warnings for `hash_key` and
   `range_key` on the DynamoDB tables. They are warnings from version 6 of the `aws`
   provider and do not affect the deployment.

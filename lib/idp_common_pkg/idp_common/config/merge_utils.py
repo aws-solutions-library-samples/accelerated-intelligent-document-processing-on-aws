@@ -15,7 +15,7 @@ import os
 import sys
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import yaml
 
@@ -278,6 +278,134 @@ def get_diff_dict(base: Dict[str, Any], modified: Dict[str, Any]) -> Dict[str, A
     # This is intentional - Custom should always be a complete config
 
     return diff
+
+
+def pattern_for_config(config: Dict[str, Any]) -> str:
+    """The system-defaults pattern a configuration's processing mode selects.
+
+    The one reading of that rule for every caller that has to pick the defaults
+    a file is merged over, validated against or diffed against. The mode comes
+    from the flag only, never inferred from other sections: an earlier sniff of
+    ``classification.classificationMethod == "bda"`` matched a value nothing
+    wrote, and was removed in config format 0.8.
+
+    Blueprint mode is ``use_aws_blueprints`` (or ``use_bda``, its former name),
+    read through ``flag_is_true`` because a YAML, DynamoDB or UI round-trip can
+    deliver it as the string ``"false"``, which plain truthiness reads as True.
+    """
+    from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+    uses_blueprints = bool(config) and flag_is_true(blueprint_mode_value(config))
+    return "pattern-1" if uses_blueprints else "pattern-2"
+
+
+def _paths_where_defaults_disagree(
+    chosen: Dict[str, Any], other: Dict[str, Any], prefix: Tuple[str, ...] = ()
+) -> List[Tuple[str, ...]]:
+    """Leaf paths both defaults sets hold with different values.
+
+    A minimal file drops every value equal to the defaults it was diffed against.
+    Where the two sets agree, that is harmless whichever set the file is later
+    read against; where they disagree, the dropped value comes back as the wrong
+    one. A path only one set holds is not listed: where the chosen set lacks it,
+    ``get_diff_dict`` keeps it already, and where the other set lacks it, listing
+    it would put whole Pipeline-mode sections (``ocr``, ``classification``) back
+    into every Pipeline-mode minimal file.
+    """
+    paths: List[Tuple[str, ...]] = []
+    for key, value in chosen.items():
+        if key not in other:
+            continue
+        path = prefix + (key,)
+        if isinstance(value, dict) and isinstance(other[key], dict):
+            paths.extend(_paths_where_defaults_disagree(value, other[key], path))
+        elif value != other[key]:
+            paths.append(path)
+    return paths
+
+
+def _get_path(config: Dict[str, Any], path: Tuple[str, ...]) -> Tuple[bool, Any]:
+    node: Any = config
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return False, None
+        node = node[key]
+    return True, node
+
+
+def _set_path(config: Dict[str, Any], path: Tuple[str, ...], value: Any) -> None:
+    node = config
+    for key in path[:-1]:
+        child = node.get(key)
+        if not isinstance(child, dict):
+            child = {}
+            node[key] = child
+        node = child
+    node[path[-1]] = deepcopy(value)
+
+
+def get_minimal_config(
+    config: Dict[str, Any], pattern: Optional[str] = None
+) -> Dict[str, Any]:
+    """The minimal form of ``config``: what differs from its mode's system defaults.
+
+    This is what ``config download --format minimal`` writes, and the file has to
+    upload back to the same configuration. A plain ``get_diff_dict`` against the
+    mode's defaults does not: Blueprint mode's defaults already set
+    ``use_aws_blueprints: true``, so the diff dropped the flag, and an upload,
+    which is merged over the stack's default profile (Pipeline mode), silently
+    switched the copy to Pipeline mode (issue #2905). So the result always carries
+    the keys that say which defaults the rest of it is a diff against:
+
+    - ``use_aws_blueprints``, as a bool, whatever the defaults hold; a source that
+      names it only as ``use_bda`` is written under the current name;
+    - ``blueprint_service`` in Blueprint mode, which picks the service it runs on;
+    - every value the two defaults sets hold differently (derived, so a key that
+      starts differing between them is covered without an edit here). It is
+      written whatever its value, so a ``notes`` the profile holds as null is
+      written as null, which an upload over an existing profile reads as
+      "restore the default".
+
+    Args:
+        config: The full configuration, as downloaded.
+        pattern: The defaults to diff against (``pattern-1`` or ``pattern-2``).
+            Defaults to the pattern ``config``'s processing mode selects. The
+            mode keys are written from ``config`` either way.
+
+    Returns:
+        A new dict; ``config`` is not modified.
+    """
+    from idp_common.config.flags import blueprint_mode_value, flag_is_true
+
+    if not config:
+        return {}
+    pattern = pattern or pattern_for_config(config)
+    defaults = load_system_defaults(pattern)
+    other = load_system_defaults("pattern-2" if pattern == "pattern-1" else "pattern-1")
+
+    diff = get_diff_dict(defaults, config)
+
+    for path in _paths_where_defaults_disagree(defaults, other):
+        present, value = _get_path(config, path)
+        if present:
+            _set_path(diff, path, value)
+
+    uses_blueprints = flag_is_true(blueprint_mode_value(config))
+    diff.pop("use_bda", None)
+    diff["use_aws_blueprints"] = uses_blueprints
+    if uses_blueprints and "blueprint_service" in config:
+        diff["blueprint_service"] = deepcopy(config["blueprint_service"])
+
+    # Keep the source's key order, so the file reads like the configuration it
+    # came from; the mode flag leads when the source only had the legacy name.
+    ordered: Dict[str, Any] = {}
+    if "use_aws_blueprints" not in config:
+        ordered["use_aws_blueprints"] = diff.pop("use_aws_blueprints")
+    for key in config:
+        if key in diff:
+            ordered[key] = diff.pop(key)
+    ordered.update(diff)
+    return ordered
 
 
 def get_system_defaults_dir() -> Path:
@@ -646,8 +774,11 @@ def template_sections(pattern: str = "pattern-2") -> List[str]:
     """The section names ``generate_config_template`` accepts for ``pattern``.
 
     A section is a top-level key of the pattern's system defaults holding a mapping
-    or a list, in the order the defaults declare them; ``notes`` and ``use_aws_blueprints`` are
-    scalars and are not sections.
+    or a list, in the order the defaults declare them. The scalar top-level keys,
+    ``notes``, ``use_aws_blueprints`` and ``blueprint_service``, are settings and
+    not sections. The list is derived by type rather than named, so a scalar the
+    defaults gain is left out without a code change; this docstring's list of
+    scalars is pinned by a test and has to be updated with it.
     """
     return [
         key
@@ -712,6 +843,8 @@ def _template_header(
         "#",
         f"# Sections copied from the system defaults: {', '.join(written)}.",
     ]
+    if pattern == "pattern-1":
+        lines.append("# Processing mode: Blueprint mode (use_aws_blueprints: true).")
     if disabled:
         lines.append(f"# Sections switched off: {', '.join(disabled)}.")
     if confidence_mode and confidence_mode != "off":
@@ -794,6 +927,14 @@ def generate_config_template(
 
     # Always include notes
     template["notes"] = "My IDP Configuration - customize as needed"
+    # A Blueprint-mode template has to say so. An upload, a deploy's custom
+    # configuration and validation all pick the defaults from that flag
+    # (`pattern_for_config`), so without it the template is read and stored as
+    # Pipeline mode, the same silent mode switch as a minimal download without
+    # the flag (#2905). A Pipeline-mode template leaves the flag out, so
+    # uploading it over a Blueprint-mode profile keeps that profile's mode.
+    if pattern == "pattern-1":
+        template["use_aws_blueprints"] = True
 
     written: List[str] = []
     empty: List[str] = []
@@ -821,7 +962,8 @@ def generate_config_template(
 
     if not written:
         # Only empty sections were requested, so the file would hold nothing but
-        # ``notes``, and uploading it would only overwrite the profile's notes.
+        # ``notes`` (and, in Blueprint mode, the mode flag), and uploading it would
+        # only overwrite the profile's notes.
         raise ValueError(
             f"Nothing to generate: {', '.join(empty)} "
             f"{'is' if len(empty) == 1 else 'are'} empty in the system defaults. "
@@ -900,6 +1042,8 @@ def validate_config(
     config: Dict[str, Any],
     pattern: str = "pattern-2",
     region: Optional[str] = None,
+    *,
+    stored_patterns: Sequence[Any] = (),
 ) -> Dict[str, Any]:
     """
     Validate a configuration against system defaults and Pydantic models.
@@ -912,6 +1056,13 @@ def validate_config(
             call (an ``eu.`` profile for ``us-east-1``) is an error; see
             ``model_region_findings``. When omitted that check does not run,
             because nothing says where the configuration will be used.
+        stored_patterns: The document name and page-content patterns the
+            profile the configuration is for, and the default profile, already
+            store (``stored_patterns.stored_pattern_values``). A pattern one of
+            them holds on the same entry under the same key is not an error,
+            as it is not refused when the profile is saved. Empty when nothing
+            says which profile the configuration is for, so every pattern is
+            checked.
 
     Returns:
         Dictionary with validation results:
@@ -1061,6 +1212,7 @@ def validate_config(
     _validate_discovery_openai(merged, result)
     _validate_multi_doc_discovery_forced_tool(merged, result)
     _validate_multi_doc_analysis_not_hook(merged, result)
+    _validate_stored_patterns(config, result, stored_patterns)
     _validate_pipeline_hook_reachability(merged, result)
     _validate_hook_only(validated, result)
 
@@ -1269,6 +1421,7 @@ _CATALOG_MODEL_FIELDS: Tuple[str, ...] = (
     "ocr.model_id",
     "extraction.model",
     "extraction.agentic.review_agent_model",
+    "extraction.agentic.correction_pass.model_id",
     "extraction.confidence.model",
     "extraction.confidence.escalation_model",
     "extraction.validation.escalation_model",
@@ -1807,6 +1960,24 @@ def _validate_multi_doc_discovery_forced_tool(
             "intermittently rather than consistently. Choose another Anthropic or Nova "
             "model."
         )
+
+
+def _validate_stored_patterns(
+    config: Any, result: Dict[str, Any], stored_patterns: Sequence[Any] = ()
+) -> None:
+    """Error for each document name or page-content pattern in ``config`` that is
+    too long or does not compile, unless ``stored_patterns`` already holds it on
+    the same entry.
+
+    The same rule refuses a profile save (``ConfigurationManager``); see
+    ``stored_patterns.pattern_refusals``.
+    """
+    from idp_common.config.stored_patterns import pattern_refusals
+
+    refusals = pattern_refusals(config, stored_patterns)
+    if refusals:
+        result["valid"] = False
+        result["errors"].extend(f"Invalid pattern: {r}" for r in refusals)
 
 
 def _validate_multi_doc_analysis_not_hook(
@@ -2508,6 +2679,7 @@ def _validate_schema_fields(
         "x-aws-idp-page-types",
         "x-aws-idp-source-page-types",
         "x-aws-idp-instance-array",
+        "x-aws-idp-row-key",
     }
 
     non_standard_fields = {}

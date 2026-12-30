@@ -15,6 +15,18 @@
  */
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import {
+  colorBackgroundCellShaded,
+  colorBackgroundStatusSuccess,
+  colorBackgroundStatusWarning,
+  colorBorderDividerDefault,
+  colorBorderStatusSuccess,
+  colorBorderStatusWarning,
+  colorTextBodyDefault,
+  colorTextBodySecondary,
+  colorTextStatusSuccess,
+  colorTextStatusWarning,
+} from '@cloudscape-design/design-tokens';
 import { stripPromptCommentsInConfig } from './promptComments';
 import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
@@ -41,6 +53,23 @@ import {
   X_AWS_IDP_EXTRACTION_TASK_PROMPT,
   X_AWS_IDP_MULTI_INSTANCE,
 } from '../../constants/schemaConstants';
+
+// Line breaks and separators of the prompt text assembled below. They are what the model
+// receives (and what the Python assembly writes), so they stay as the backend has them.
+const NEWLINE = '\n';
+const BLANK_LINE = '\n\n';
+const CLASS_LIST_DESCRIPTION_OPEN = '  \t[ ';
+const CLASS_LIST_DESCRIPTION_CLOSE = ' ]';
+// The prompt text's own words and markup. The preview shows them and the model receives them as the
+// backend writes them, so they stay English by design (docs/web-ui.md, "What stays English"). Their
+// names are not ALL-CAPS, so the string-debt gate counts them.
+const noSchemaAttributes = '(no schema)';
+const attributesOverflowOpen = ', ...(+';
+const attributesOverflowClose = ' more)';
+const classBlockOpen = '<class name="';
+const classBlockDescription = '">\n  <description>';
+const classBlockAttributes = '</description>\n  <attributes>';
+const classBlockClose = '</attributes>\n</class>';
 
 // ─── Messages ────────────────────────────────────────────────────────────────
 
@@ -150,6 +179,10 @@ const messages = defineMessages<{
     readonly strong: MessageTag;
     readonly code: MessageTag;
   };
+  settingForcedTool: NoMessageValues;
+  settingRestateSchema: NoMessageValues;
+  settingMultiInstance: NoMessageValues;
+  settingMultiInstanceDetection: NoMessageValues;
   noTaskTemplate: NoMessageValues;
   noSystemTemplate: NoMessageValues;
   substitutionHeader: NoMessageValues;
@@ -474,33 +507,57 @@ const messages = defineMessages<{
     defaultMessage: 'The real prompt differs from this preview',
     description: 'Header of the warning in the Preview prompts dialog listing the server-side changes the preview cannot show exactly.',
   },
+  settingForcedTool: {
+    id: 'configuration.promptPreview.setting.forcedTool',
+    defaultMessage: 'Schema Enforcement: Forced Tool',
+    description:
+      'The name of a setting, shown in bold in the warnings of the Preview prompts dialog: the Forced Tool section of the configuration editor (Schema Enforcement), without its "(experimental)" suffix. Use the same wording as that section heading.',
+  },
+  settingRestateSchema: {
+    id: 'configuration.promptPreview.setting.restateSchema',
+    defaultMessage: "Repeat the document schema in the agent's system prompt",
+    description:
+      "The name of a setting, shown in bold in a warning of the Preview prompts dialog: the Advanced extraction option that repeats the document schema in the agent's system prompt.",
+  },
+  settingMultiInstance: {
+    id: 'configuration.promptPreview.setting.multiInstance',
+    defaultMessage: 'Multi-instance Sections',
+    description:
+      "The name of a setting, shown in bold in a warning of the Preview prompts dialog: the document class option (in the Document Schema editor) that wraps a class in a list of instances. Use the same wording as that option's label.",
+  },
+  settingMultiInstanceDetection: {
+    id: 'configuration.promptPreview.setting.multiInstanceDetection',
+    defaultMessage: 'Multi-instance Section Detection',
+    description:
+      'The name of a setting, shown in bold in a warning of the Preview prompts dialog: the extraction option that asks the model how many instances a section holds. Use the same wording as that section heading in the configuration editor.',
+  },
   divergenceForcedTool: {
     id: 'configuration.promptPreview.divergence.forcedTool',
     defaultMessage:
       '<strong>{setting}</strong> is on, so the schema also travels as a required tool — see the <strong>Tool Schema</strong> tab, which is counted in the token total. Property names outside <code>{pattern}</code> are rewritten to a wire-safe spelling for the request and restored to exactly what you authored in the stored result, so the tab shows your names, not the sanitized ones{count, plural, =0 {} one { (# on this class)} other { (# on this class)}}.',
     description:
-      "Line of the warning in the Preview prompts dialog when Schema Enforcement: Forced Tool is on. {setting} is that setting's name as the settings form shows it and {pattern} a regular expression; neither is translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten.",
+      "Line of the warning in the Preview prompts dialog when Schema Enforcement: Forced Tool is on. {setting} is that setting's name as the settings form shows it, worded by its own message in the UI language: a noun phrase of any gender or number, or an infinitive phrase, so the sentence must not agree with it (in French, introduce it as « Le paramètre <strong>{setting}</strong> est activé »). {pattern} is a regular expression and is not translated. 'Tool Schema' names a tab below. {count} is how many property names of the selected class are rewritten.",
   },
   divergenceRestatesSchema: {
     id: 'configuration.promptPreview.divergence.restatesSchema',
     defaultMessage:
       "<strong>{setting}</strong> is on, so the agent's built-in system prompt ends with the <code>{label}</code> block, which the <strong>System Prompt</strong> tab below shows — as an <strong>approximation</strong>. The backend restates a JSON Schema generated from a Pydantic model built from this class, not the class schema itself: every field there gains a <code>title</code>, every optional field becomes an <code>anyOf</code> with <code>{nullType}</code>, and object-level descriptions are dropped. The real block is therefore substantially LARGER than the one shown (on the shipped lending presets, roughly 1.7–2.9x), so treat this as a floor on the cost of leaving the restatement on.",
     description:
-      "Line of the warning in the Preview prompts dialog in Advanced extraction mode when the class schema is repeated in the agent's system prompt. {setting} is that setting's name as the settings form shows it and {label} the block's label in the prompt; neither is translated, nor are the code terms title and anyOf or {nullType}, a JSON fragment. 'System Prompt' names a tab below. Pydantic is a product name.",
+      "Line of the warning in the Preview prompts dialog in Advanced extraction mode when the class schema is repeated in the agent's system prompt. {setting} is that setting's name as the settings form shows it, worded by its own message in the UI language: a noun phrase of any gender or number, or an infinitive phrase, so the sentence must not agree with it (in French, introduce it as « Le paramètre <strong>{setting}</strong> est activé »). {label} is the block's label in the prompt and is not translated, nor are the code terms title and anyOf or {nullType}, a JSON fragment. 'System Prompt' names a tab below. Pydantic is a product name.",
   },
   divergenceWrapped: {
     id: 'configuration.promptPreview.divergence.wrapped',
     defaultMessage:
       '<strong>{setting}</strong> is on for this class, so the schema actually sent wraps the fields below in an <code>instances[]</code> array — one entry per instance found in the section.',
     description:
-      "Line of the warning in the Preview prompts dialog when the selected class is multi-instance. {setting} is that setting's name as the schema editor shows it; it is not translated, nor is instances[].",
+      "Line of the warning in the Preview prompts dialog when the selected class is multi-instance. {setting} is that setting's name as the schema editor shows it, worded by its own message in the UI language: a noun phrase of any gender or number, so the sentence must not agree with it (in French, introduce it as « Le paramètre <strong>{setting}</strong> est activé »). instances[] is not translated.",
   },
   divergenceProbe: {
     id: 'configuration.promptPreview.divergence.probe',
     defaultMessage:
-      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. In Advanced mode it is not added when a section is split into page-range shards. It is stripped from the result and never appears in your extracted data.',
+      '<strong>{setting}</strong> is on, so one extra property (<code>{property}</code>) is added to the schema sent for every class, asking the model how many instances the pages contain. When Advanced mode splits a section into page-range shards, each shard is asked about its own pages and the section reports the largest answer as a minimum. It is stripped from the result and never appears in your extracted data.',
     description:
-      "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it and {property} a property name; neither is translated. Advanced is an extraction mode.",
+      "Line of the warning in the Preview prompts dialog when multi-instance section detection is on. {setting} is that setting's name as the settings form shows it, worded by its own message in the UI language: a noun phrase of any gender or number, so the sentence must not agree with it (in French, introduce it as « Le paramètre <strong>{setting}</strong> est activé »). {property} is a property name and is not translated. Advanced is an extraction mode.",
   },
   divergenceAuthoritative: {
     id: 'configuration.promptPreview.divergence.authoritative',
@@ -765,9 +822,9 @@ function appendBboxBlock(core: string, bboxBlock: string): string {
   const block = bboxBlock.replace(/^\n+|\n+$/g, '');
   for (const marker of BBOX_SPLICE_MARKERS) {
     const idx = core.indexOf(marker);
-    if (idx !== -1) return `${core.slice(0, idx)}${block}\n\n${core.slice(idx)}`;
+    if (idx !== -1) return core.slice(0, idx) + block + BLANK_LINE + core.slice(idx);
   }
-  return `${core.replace(/\s+$/, '')}\n\n${block}\n`;
+  return core.replace(/\s+$/, '') + BLANK_LINE + block + NEWLINE;
 }
 
 // ─── Classification prompt resolution ────────────────────────────────────────
@@ -798,9 +855,9 @@ export function appendClassConfidenceBlock(core: string, block: string, topK: nu
   const trimmed = rendered.replace(/^\n+|\n+$/g, '');
   for (const marker of CLASS_CONFIDENCE_MARKERS) {
     const idx = core.indexOf(marker);
-    if (idx !== -1) return `${core.slice(0, idx)}${trimmed}\n\n${core.slice(idx)}`;
+    if (idx !== -1) return core.slice(0, idx) + trimmed + BLANK_LINE + core.slice(idx);
   }
-  return `${core.replace(/\s+$/, '')}\n\n${trimmed}\n`;
+  return core.replace(/\s+$/, '') + BLANK_LINE + trimmed + NEWLINE;
 }
 
 /** Mirrors `resolve_top_k`: never above the class count, never below 2. */
@@ -899,7 +956,7 @@ export function applyModalityToPrompt(prompt: string, modality: Record<string, u
     const on = raw === true || raw === 'true' || raw === 1 || raw === '1';
     const present = out.includes(placeholder);
     if (on && !present) {
-      out = `${out.replace(/\s+$/, '')}\n\n<${element}>\n${placeholder}\n</${element}>\n`;
+      out = [out.replace(/\s+$/, ''), '', `<${element}>`, placeholder, `</${element}>`, ''].join(NEWLINE);
     } else if (!on && present) {
       // Removes every occurrence, as `strip_placeholder` does: each wrapped one
       // with its element when that element held nothing else (so an empty tag pair
@@ -927,9 +984,10 @@ export const EXTRACTION_TOOL_NAME = 'emit_extracted_fields';
  * The tool description sent with the toolSpec. Copied verbatim from
  * ``idp_common.extraction.forced_tool._TOOL_DESCRIPTION``: it is prompt text the
  * model reads, so showing an approximation of it would defeat the point of the
- * preview.
+ * preview. The Tool Schema tab shows it, English by design (docs/web-ui.md, "What stays
+ * English"), so its name is not ALL-CAPS and the string-debt gate counts it.
  */
-export const EXTRACTION_TOOL_DESCRIPTION =
+export const extractionToolDescription =
   "Return the extracted values as the TOP-LEVEL properties of this tool's input, " +
   'exactly as the schema declares them. Do NOT nest them under a wrapper key ' +
   "such as 'fields', 'data' or 'result'. Every value must come from the document " +
@@ -956,10 +1014,14 @@ const TOOL_PROPERTY_NAME_PATTERN = /^[a-zA-Z0-9_.-]{1,64}$/;
 const TOOL_PROPERTY_NAME_PATTERN_TEXT = TOOL_PROPERTY_NAME_PATTERN.source;
 
 /** The forced-tool section's name as the settings form shows it (its `sectionLabel` in patterns/unified/template.yaml, without "(experimental)"). */
-export const FORCED_TOOL_SETTING = 'Schema Enforcement: Forced Tool';
+export const FORCED_TOOL_SETTING = String(messages.settingForcedTool.defaultMessage);
 
-/** The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). */
-const EXPECTED_SCHEMA_LABEL = 'Expected Schema:';
+/**
+ * The label the backend prefixes to the restated schema (agentic_idp._build_system_prompt). The System
+ * Prompt tab shows it, English by design (docs/web-ui.md, "What stays English"), so its name is not
+ * ALL-CAPS and the string-debt gate counts it.
+ */
+const expectedSchemaLabel = 'Expected Schema:';
 
 /**
  * Placeholder → the icon and message of the marker shown in its place. The marker
@@ -1150,7 +1212,7 @@ function formatClassNamesAndDescriptions(classes: ClassSchema[]): string {
     .map((cls) => {
       const name = getClassId(cls);
       const description = cls.description || '';
-      return `${name}  \t[ ${description} ]`;
+      return name + CLASS_LIST_DESCRIPTION_OPEN + description + CLASS_LIST_DESCRIPTION_CLOSE;
     })
     .join('\n');
 }
@@ -1411,10 +1473,12 @@ export const classPromptConfidenceFallback = (
  * - `probe` applies to the EXTRACTION step ONLY, in BOTH modes. Simple mode adds
  *   it in `ExtractionService._build_wire_schema`; Advanced mode adds it to the
  *   transport model of the single-agent call in
- *   `ExtractionService._agentic_probe_model` (#772). Advanced does NOT add it to a
- *   section split into page-range shards, and the preview cannot know whether a
- *   section will be sharded (that depends on its page count), so the bullet says
- *   so rather than the flag being dropped. Claiming it on the confidence step
+ *   `ExtractionService._agentic_probe_model`, and to every shard's model in
+ *   `ExtractionService._agentic_shard_model` when a section is split into
+ *   page-range shards (#772). A shard counts only its own pages, so the section
+ *   reports the largest shard answer as a lower bound, and the preview cannot know
+ *   whether a section will be sharded (that depends on its size), so the bullet
+ *   says both. Claiming it on the confidence step
  *   (assessment wraps but never augments) would state something false. It applies
  *   to every class when detection is on, not just a flagged one, which is why it
  *   comes from the config rather than the class.
@@ -1639,14 +1703,14 @@ function formatClassAndAttributeNamesAndDescriptions(classes: ClassSchema[]): st
       const attrNames = getAttributeNamesForClass(cls);
       let attrsText: string;
       if (attrNames.length === 0) {
-        attrsText = '(no schema)';
+        attrsText = noSchemaAttributes;
       } else if (attrNames.length > MAX_ATTRIBUTES_PER_CLASS) {
         const overflow = attrNames.length - MAX_ATTRIBUTES_PER_CLASS;
-        attrsText = `${attrNames.slice(0, MAX_ATTRIBUTES_PER_CLASS).join(', ')}, ...(+${overflow} more)`;
+        attrsText = attrNames.slice(0, MAX_ATTRIBUTES_PER_CLASS).join(', ') + attributesOverflowOpen + overflow + attributesOverflowClose;
       } else {
         attrsText = attrNames.join(', ');
       }
-      return `<class name="${className}">\n  <description>${description}</description>\n  <attributes>${attrsText}</attributes>\n</class>`;
+      return classBlockOpen + className + classBlockDescription + description + classBlockAttributes + attrsText + classBlockClose;
     })
     .join('\n');
 }
@@ -1669,7 +1733,7 @@ function formatSchemaForPrompt(schema: ClassSchema): string {
 function toolSpecFor(schema: ClassSchema): Record<string, unknown> {
   return {
     name: EXTRACTION_TOOL_NAME,
-    description: EXTRACTION_TOOL_DESCRIPTION,
+    description: extractionToolDescription,
     inputSchema: { json: toolInputSchemaFor(schema) },
   };
 }
@@ -1721,7 +1785,7 @@ export function toolSpecWireText(schema: ClassSchema): string {
  * generator; saying what it does is.
  */
 export function expectedSchemaBlockFor(schema: ClassSchema): string {
-  return `${EXPECTED_SCHEMA_LABEL}\n${formatSchemaForPrompt(schema)}`;
+  return expectedSchemaLabel + NEWLINE + formatSchemaForPrompt(schema);
 }
 
 /**
@@ -1777,41 +1841,41 @@ function renderPrompt(template: string, configSubstitutions: Record<string, stri
 
 // ─── Styles ──────────────────────────────────────────────────────────────────
 
-const promptPreviewStyles = `
+const PROMPT_PREVIEW_STYLES = `
   .prompt-preview-content {
     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', monospace;
     font-size: 13px;
     line-height: 1.6;
     white-space: pre-wrap;
     word-wrap: break-word;
-    background-color: #fafafa;
-    border: 1px solid #e0e0e0;
+    background-color: ${colorBackgroundCellShaded};
+    border: 1px solid ${colorBorderDividerDefault};
     border-radius: 8px;
     padding: 16px;
     min-height: 200px;
     height: 50vh;
     overflow-y: auto;
     overflow-x: auto;
-    color: #1a1a1a;
+    color: ${colorTextBodyDefault};
     resize: vertical;
   }
 
   .prompt-preview-content .runtime-placeholder {
-    background-color: #fff3cd;
-    border: 1px solid #ffc107;
+    background-color: ${colorBackgroundStatusWarning};
+    border: 1px solid ${colorBorderStatusWarning};
     border-radius: 4px;
     padding: 2px 6px;
     font-style: italic;
-    color: #856404;
+    color: ${colorTextStatusWarning};
     display: inline;
   }
 
   .prompt-preview-content .config-value {
-    background-color: #d4edda;
-    border: 1px solid #28a745;
+    background-color: ${colorBackgroundStatusSuccess};
+    border: 1px solid ${colorBorderStatusSuccess};
     border-radius: 4px;
     padding: 2px 6px;
-    color: #155724;
+    color: ${colorTextStatusSuccess};
   }
 
   .prompt-stats-row {
@@ -1826,7 +1890,7 @@ const promptPreviewStyles = `
     align-items: center;
     gap: 6px;
     font-size: 13px;
-    color: #545b64;
+    color: ${colorTextBodySecondary};
   }
 `;
 
@@ -1966,7 +2030,7 @@ const PromptStats = ({
         <Badge color="green">{intl.formatMessage(messages.statTotal)}</Badge>
         <span>{tokens(totalTokens)}</span>
       </div>
-      <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: '#888' }}>
+      <div className="prompt-stat-item" style={{ marginLeft: 'auto', fontSize: '12px', color: colorTextBodySecondary }}>
         {intl.formatMessage(covers)}
       </div>
     </div>
@@ -2249,7 +2313,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
     let renderedSystem = builtInSystem ? '' : renderPrompt(sysTemplate, subs, placeholderLabels);
     if (schemaDivergence.restatesSchema && selectedClass) {
       const block = `${CONFIG_START}${expectedSchemaBlockFor(selectedClass)}${CONFIG_END}`;
-      renderedSystem = renderedSystem ? `${renderedSystem}\n\n${block}` : block;
+      renderedSystem = renderedSystem ? renderedSystem + BLANK_LINE + block : block;
     }
 
     return {
@@ -2286,7 +2350,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
 
   return (
     <SpaceBetween size="m">
-      <style>{promptPreviewStyles}</style>
+      <style>{PROMPT_PREVIEW_STYLES}</style>
 
       {/* Controls row */}
       <Container>
@@ -2444,7 +2508,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 <FormattedMessage
                   {...messages.divergenceForcedTool}
                   values={{
-                    setting: FORCED_TOOL_SETTING,
+                    setting: intl.formatMessage(messages.settingForcedTool),
                     pattern: TOOL_PROPERTY_NAME_PATTERN_TEXT,
                     count: renamedToolProperties.length,
                     strong,
@@ -2458,8 +2522,8 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 <FormattedMessage
                   {...messages.divergenceRestatesSchema}
                   values={{
-                    setting: "Repeat the document schema in the agent's system prompt",
-                    label: EXPECTED_SCHEMA_LABEL,
+                    setting: intl.formatMessage(messages.settingRestateSchema),
+                    label: expectedSchemaLabel,
                     nullType: '{"type": "null"}',
                     strong,
                     code,
@@ -2469,14 +2533,22 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
             )}
             {schemaDivergence.wrapped && (
               <span>
-                <FormattedMessage {...messages.divergenceWrapped} values={{ setting: 'Multi-instance Sections', strong, code }} />
+                <FormattedMessage
+                  {...messages.divergenceWrapped}
+                  values={{ setting: intl.formatMessage(messages.settingMultiInstance), strong, code }}
+                />
               </span>
             )}
             {schemaDivergence.probe && (
               <span>
                 <FormattedMessage
                   {...messages.divergenceProbe}
-                  values={{ setting: 'Multi-instance Section Detection', property: 'IDPDocumentInstanceCount', strong, code }}
+                  values={{
+                    setting: intl.formatMessage(messages.settingMultiInstanceDetection),
+                    property: 'IDPDocumentInstanceCount',
+                    strong,
+                    code,
+                  }}
                 />
               </span>
             )}
@@ -2495,12 +2567,26 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
               {...messages.aboutBody}
               values={{
                 green: (chunks: React.ReactNode[]) => (
-                  <span style={{ backgroundColor: '#d4edda', border: '1px solid #28a745', padding: '1px 4px', borderRadius: '3px' }}>
+                  <span
+                    style={{
+                      backgroundColor: colorBackgroundStatusSuccess,
+                      border: `1px solid ${colorBorderStatusSuccess}`,
+                      padding: '1px 4px',
+                      borderRadius: '3px',
+                    }}
+                  >
                     {chunks}
                   </span>
                 ),
                 yellow: (chunks: React.ReactNode[]) => (
-                  <span style={{ backgroundColor: '#fff3cd', border: '1px solid #ffc107', padding: '1px 4px', borderRadius: '3px' }}>
+                  <span
+                    style={{
+                      backgroundColor: colorBackgroundStatusWarning,
+                      border: `1px solid ${colorBorderStatusWarning}`,
+                      padding: '1px 4px',
+                      borderRadius: '3px',
+                    }}
+                  >
                     {chunks}
                   </span>
                 ),
@@ -2567,7 +2653,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                 )}
                 {schemaDivergence.restatesSchema && (
                   <Box variant="small" color="text-body-secondary">
-                    <FormattedMessage {...messages.systemRestated} values={{ label: EXPECTED_SCHEMA_LABEL, strong, code }} />
+                    <FormattedMessage {...messages.systemRestated} values={{ label: expectedSchemaLabel, strong, code }} />
                   </Box>
                 )}
                 {/* In Advanced mode with no restatement there is nothing the preview
@@ -2632,7 +2718,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                     variant="icon"
                   />
                 </Box>
-                <div className="prompt-preview-content" style={{ color: '#555' }}>
+                <div className="prompt-preview-content" style={{ color: colorTextBodySecondary }}>
                   {rawTaskPrompt || (
                     <Box color="text-body-secondary">
                       <span style={{ fontStyle: 'italic' }}>
@@ -2663,7 +2749,7 @@ const PromptPreview = ({ formValues }: PromptPreviewProps): React.JSX.Element =>
                     <FormattedMessage {...messages.rawSystemNotSent} />
                   </Box>
                 )}
-                <div className="prompt-preview-content" style={{ color: '#555' }}>
+                <div className="prompt-preview-content" style={{ color: colorTextBodySecondary }}>
                   {rawSystemPrompt || (
                     <Box color="text-body-secondary">
                       <span style={{ fontStyle: 'italic' }}>

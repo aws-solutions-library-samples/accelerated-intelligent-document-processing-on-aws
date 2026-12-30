@@ -45,6 +45,10 @@ import pytest
 import yaml
 from botocore import xform_name
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXTENSION = REPO_ROOT / "feature-platform" / "idp-data-generator"
 HANDLER = EXTENSION / "agentcore_runtime_lambda" / "index.py"
@@ -137,11 +141,11 @@ RESOURCE_TYPELESS = {
 CHECKED_ON_LITERAL_STAR = {"bedrock-agentcore:CreateAgentRuntimeEndpoint"}
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form tags."""
 
 
-def _tag(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> dict[str, Any]:
+def _tag(loader: Any, suffix: str, node: yaml.Node) -> dict[str, Any]:
     key = "Ref" if suffix == "Ref" else f"Fn::{suffix}"
     if isinstance(node, yaml.ScalarNode):
         return {key: loader.construct_scalar(node)}

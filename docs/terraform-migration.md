@@ -1,5 +1,6 @@
 ---
 title: "Migrating from genai-idp-terraform"
+description: "Move a deployment of the separate `awslabs/genai-idp-terraform` repository onto the built-in module in place, keeping its data and users"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -66,9 +67,9 @@ are older than an hour has only the second of them:
 | Step | Minutes |
 |---|---|
 | Plan, retention check, freeze, configuration fix | under 1 |
-| Turn the old agent-jobs time-to-live off ([step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)) | 15, waiting for DynamoDB to accept it: a table whose time-to-live was enabled less than about an hour ago refuses the change (only the test's freshly created deployment meets this) |
+| Turn the old agent-jobs time-to-live off ([step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)) | 15 in that run, counted from the first attempt, waiting for DynamoDB to accept it: a table whose time-to-live was turned on shortly before refuses the change. Only the test's freshly created deployment meets this; counted from when the time-to-live was turned on, the refusal lasted 31 minutes in the run [step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live) describes |
 | Adopt the user pool | under 1 |
-| Wait before `apply` | 61, because DynamoDB refuses the module's time-to-live setting until about an hour after the disable |
+| Wait before `apply` | 61, a fixed wait the test makes because DynamoDB refuses the module's time-to-live setting for a while after the disable |
 | `apply` (plan, check, apply) | 30 |
 | Restore the configuration, verify | 3 |
 | Detach, destroy plan, `check-destroy` | 1 |
@@ -244,17 +245,21 @@ aws dynamodb update-time-to-live --region us-west-2 --table-name "$table" \
 
 If the command prints no table, the old deployment has no agent jobs table and there
 is nothing to do. If `describe-time-to-live` reports another attribute name, use that
-one in `update-time-to-live`. Then wait **at least an hour** before step 6: turning
-time-to-live off can take up to an hour, and DynamoDB also refuses a second
-time-to-live change on a table within about an hour of the first ("Time to live has
-been modified multiple times within a fixed interval"), even once
-`describe-time-to-live` reports `DISABLED`. `apply` checks the status, and prints
+one in `update-time-to-live`. Then wait **at least an hour** before step 6. DynamoDB
+refuses a second time-to-live change on a table for a while after the first ("Time to
+live has been modified multiple times within a fixed interval"), even once
+`describe-time-to-live` reports `DISABLED`, and its documentation allows up to an hour
+for a change to be processed. The interval measured on 2026-12-23 was shorter: a table
+whose time-to-live had been turned on refused the disable, retried once a minute, until
+31 minutes later, and then accepted it. That run did not measure the interval after the
+disable, because it waited more than an hour before `apply`, so an hour is still the
+wait to plan for. `apply` checks the status, and prints
 these commands with the table's name if time-to-live is still on, but it cannot check
 that interval, so an `apply` run too soon fails part way on this table; run it again
 later.
 
-A table whose time-to-live was turned on less than about an hour ago refuses the
-disable for the same reason; wait and run `update-time-to-live` again.
+A table whose time-to-live was turned on recently refuses the disable for the same
+reason (for 31 minutes in the run above); wait and run `update-time-to-live` again.
 
 ### 2. Check what the expiry rules would delete
 
@@ -292,8 +297,13 @@ It also fails when it cannot see what it is checking:
   call whose source is not a local directory it can read. Either could put a rule on
   a kept bucket, and there is no override, because nothing names the bucket to accept.
 
-The result says what it did not check: rule filters (each rule is treated as covering
-the whole bucket, so a finding may be stricter than the rule),
+A rule whose filter names a key prefix is checked against the objects under that
+prefix only, so the module's one-day rule on `temp/lambdahook/` in the working and
+discovery buckets does not flag a deployment whose other objects are older than a day.
+A rule whose prefix is not a literal string is checked against the whole bucket.
+
+The result says what it did not check: tag and object-size filters (a rule is checked
+against every object under its prefix, so a finding may be stricter than the rule),
 `newer_noncurrent_versions`, storage-class transitions and incomplete multipart
 uploads, and the bucket's current lifecycle configuration, which the module's
 replaces.
@@ -612,11 +622,11 @@ is why the backups under [Before you start](#before-you-start) matter.
 `aws_cloudformation_stack`, because each needs a decision the command does not make
 for you: whether the network stays for the new deployment, and what the stack's
 custom resource does when it is deleted. Upstream creates these resources in three
-places, and each has a manual procedure below that you run **before**
-[step 1](#1-plan), in the old deployment's directory, so that the state `plan` reads
-no longer holds them. After that the migration is the one above, with the extra
-`--parameters` each procedure names. Supporting these shapes in the command itself is
-the next increment; the steps below are what it would automate.
+places, and each has a procedure below that you run **before** [step 1](#1-plan), in
+the old deployment's directory, so that the state `plan` reads no longer holds them.
+For MCP the command does it (`remove-mcp`); the private network and the test datasets
+are manual procedures. After that the migration is the one above, with the extra
+`--parameters` each procedure names.
 
 Run them inside the maintenance window, because each one changes the running old
 deployment, and before [step 3](#3-freeze-the-old-deployment): the MCP and
@@ -636,12 +646,14 @@ else, substitute that name. The commands that list addresses read them from the 
 state rather than assuming them.
 
 How much of each procedure has been exercised is stated in its own section, under
-"What has been tested". **None of the three has been run end to end against a live
-old deployment.** The live test has a variant for MCP
-(`make stacktest-terraform-migration VARIANT=mcp`), which has not been run yet, and one
-for MCP and both datasets (`VARIANT=mcp-datasets`), whose only run stopped at the
-upstream deploy because upstream's dataset stacks did not complete (see
-[Test datasets](#test-datasets)). Rehearse in a non-production account first.
+"What has been tested". The MCP procedure passed end to end against a live old
+deployment on 2026-12-23, and the private-network procedure, for upstream's
+`private_network` input, on 2026-12-25; the test-dataset procedure has not been run end
+to end. The live test has a variant for MCP
+(`make stacktest-terraform-migration VARIANT=mcp`) and one for MCP and both datasets
+(`VARIANT=mcp-datasets`), whose only run stopped at the upstream deploy because
+upstream's dataset stacks did not complete (see [Test datasets](#test-datasets)). It has
+no private-network variant. Rehearse in a non-production account first.
 
 The stack names below start with upstream's name prefix, which is the `prefix` you
 gave upstream followed by a random suffix (`<prefix>-<suffix>-api-...`); read the exact
@@ -658,6 +670,18 @@ resources for each:
   under `module.genai_idp_accelerator.module.vpc_endpoints[0]`
   (`aws_vpc_endpoint.interface["<service>"]`, and `s3_gateway[0]` and
   `dynamodb_gateway[0]` when you gave it route tables).
+
+  Upstream `v0.6.4-tf.0` and `v0.6.9-tf.0` do not deploy this way as released, so a
+  deployment of this shape differs from upstream in two places, and the migration
+  handles both. With upstream's default CodeBuild builds, every CodeBuild role in the
+  VPC attaches the managed policy `service-role/AWSCodeBuildVPCAccessExecutionRole`,
+  which AWS does not have, so the apply fails; local builds (`build = { lambda_local
+  = true, ui_local = true }` in the example) skip every one of them. And the
+  `version_check_resolver` function is placed in the VPC without any network-interface
+  permission on its role, so Lambda refuses to create it; a fix of your own, such as an
+  `aws_iam_role_policy_attachment` of `service-role/AWSLambdaVPCAccessExecutionRole`
+  to that role beside the module call, is in the old state like upstream's own
+  resources, and `plan` treats it the same way, by its type.
 - **Upstream's `examples/bedrock-llm-processor-vpc` configuration**, when you did not
   give it a `vpc`: it also creates the VPC itself in the example's root (`aws_vpc.main`,
   `aws_subnet.isolated`, `aws_route_table.isolated`,
@@ -702,6 +726,22 @@ from the old state prevents.
      | .attributes | [.id, .service_name, .vpc_endpoint_type] | @tsv' old-idp.tfstate
    ```
 
+   With the `private_network` input the VPC, subnets and security group are not
+   resources in the old state, because upstream did not create them. Read them from
+   the functions' network settings instead, which lists each combination with the
+   number of functions using it:
+
+   ```bash
+   jq -r '.resources[] | select(.mode == "managed" and .type == "aws_lambda_function")
+     | .instances[].attributes.vpc_config[]?
+     | [.vpc_id, (.subnet_ids | sort | join(",")), (.security_group_ids | sort | join(","))]
+     | @tsv' old-idp.tfstate | sort | uniq -c
+   ```
+
+   Every function of upstream's that is in the VPC uses the same subnets and security
+   group, so expect one line. Upstream leaves its feature-platform functions and the
+   knowledge base ingestion function outside the VPC, so they are not counted.
+
 3. Remove them from the old state, saving a copy first:
 
    ```bash
@@ -737,7 +777,9 @@ deployment needs more from it than upstream's did:
 - **Endpoints.** Upstream created only the endpoints its own functions used. Compare
   the list from step 2 with [the endpoints VPC Secured Mode
   requires](./vpc-secured-mode.md#required-vpc-endpoints): upstream's set does not
-  include `ecr.api` or `glue`, and `bedrock-data-automation-runtime` is
+  include `ecr.api`, `cloudformation` or `glue` (the three the live run below had to
+  create; compare the lists rather than relying on this one), and
+  `bedrock-data-automation-runtime` is
   needed for Blueprint mode. Create the missing ones before `apply`, for example with
   `scripts/create_vpc_endpoints.sh`, which skips the endpoints that exist.
 - **The image bootstrap's endpoints.** The deployment builds nothing: every
@@ -756,12 +798,109 @@ by the identifiers from step 2. **Never run `terraform apply` in the old directo
 after step 3 above, as after the freeze: its configuration still declares the
 endpoints, and it would try to create a second set.
 
+#### Network interfaces the new deployment shares with the old one
+
+Lambda gives all the functions in an account that use the same subnets and security
+groups one network interface per subnet, and deletes it some time after the last of
+those functions is gone, with the permissions of the role of the function that created
+it (see [Deleting a deployment whose functions are in a
+VPC](./terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)). The new
+deployment runs on the old deployment's subnets and security group, so its functions
+use the interfaces upstream's functions created and create none of their own. Those
+interfaces are named for the upstream function that created them
+(`AWS Lambda VPC ENI-<upstream function>`), which carries neither deployment's stack
+name, and the old deployment's destroy deletes that function and its role while the new
+deployment is still using them.
+
+That does not affect the new deployment while it runs: in the live run below, the new
+deployment processed a document normally after the role was gone. It matters when the
+interfaces are no longer used, which is when the new deployment is deleted or moved to
+other subnets or another security group. Lambda then cannot delete them, and they stay
+in the subnets as orphaned interfaces (type `interface`, status `available`), keeping
+their addresses and keeping the subnets and the security group from being deleted. The
+cleanup command on the [Terraform Deployment](./terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc)
+page selects interfaces by the new deployment's stack name, so it does not find these.
+List them by the security group instead:
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=group-id,Values=<security group> Name=status,Values=available \
+    "Name=description,Values=AWS Lambda VPC ENI-*" \
+  --query "NetworkInterfaces[?InterfaceType=='interface'].[NetworkInterfaceId,Description]" \
+  --output text
+```
+
+Delete each with `aws ec2 delete-network-interface --network-interface-id <id>` once at
+least 25 minutes have passed since the last function using the security group was
+deleted. That wait is the check that matters here: the function the description names
+is upstream's, deleted at the old destroy, so `aws lambda get-function --function-name
+<name>` already answers `ResourceNotFoundException` and confirms nothing. A destroy of
+a module from release 0.7.1 or later waits 25 minutes before deleting its roles, so
+that time has usually passed when it returns.
+A function of another deployment on the same security group keeps an interface
+`in-use`, so the `available` filter leaves it alone, but an interface of a deployment
+whose functions were deleted shortly before is `available` too. So before deleting one,
+check that the function its description names is one of the old deployment's, which
+are listed in the saved old state:
+
+```bash
+jq -r '.resources[] | select(.type == "aws_lambda_function")
+  | .instances[].attributes.function_name' old-idp.tfstate
+```
+
+This assumes the security group is used only by the two deployments, as the
+procedure's own steps leave it.
+
+Giving the new deployment a security group of its own would make its functions create
+their own interfaces, with their own roles, so that only the old deployment's interfaces
+would be left after its destroy. The endpoints upstream created are in upstream's
+security group, which must then accept HTTPS from the new one. That variant has not
+been tried.
+
 #### What has been tested
 
-Checked without AWS: that the old state's VPC resources are what `plan` refuses, and
-that once they are removed `plan` maps the rest of the state as it does for a
-deployment without a private network. Not measured: a live migration of an old
-deployment in a VPC, the endpoint gap, or the image bootstrap inside it.
+The procedure for upstream's `private_network` input passed end to end in a live run on
+2026-12-25 in `us-west-2`, against upstream `v0.6.9-tf.0` (`examples/unified-processor`).
+The network was a VPC created for the run, with two private subnets behind a NAT gateway
+and one security group allowing HTTPS from the VPC. Upstream was given that network
+through an override file setting `vpc_subnet_ids`, `vpc_security_group_ids` and
+`private_network` (with the private route table), and with the local builds and the
+`version_check_resolver` fix described above, because it does not deploy otherwise. It
+created 18 endpoints (16 interface endpoints with private DNS, and the S3 and DynamoDB
+gateways), and it was seeded as in the other runs: two documents processed in the VPC,
+two users, a configuration edit, an evaluation baseline and a test set.
+
+- Steps 1 to 3 above, with the commands as given, listed the 18 endpoints and nothing
+  else, and removed them from the old state, which then held no network resource.
+  `plan` with `DeployInVPC=true`, the VPC, both subnets and the security group wrote
+  them into the new configuration with the subnet list whole, and refused nothing,
+  including the `version_check_resolver` fix.
+- `scripts/create_vpc_endpoints.sh` skipped the 13 endpoints it found and created
+  `ecr.api`, `cloudformation` and `glue`.
+- The adoption plan was `22 to import, 1862 to add, 21 to change, 0 to destroy`, with
+  the agent-jobs time-to-live change accepted, and the apply took 31 minutes. All 127 of
+  the new deployment's functions ran on the kept subnets and security group, the image
+  bootstrap among them, and all 18 of upstream's endpoints were still `available`.
+- The checks of the other runs passed: both users signed in with their old passwords
+  and kept their scopes; the configuration edit and both seeded documents were there;
+  nothing in a kept bucket or table was missing; a new upload was processed once, by
+  the new deployment only; and `terraform plan` in the new directory reported no
+  changes.
+- The old deployment's destroy plan passed `check-destroy`, and the destroy removed 657
+  resources and nothing in the network: afterwards every endpoint was still `available`,
+  both users still signed in, and the seeded documents were still listed.
+- The new deployment's functions used the two interfaces upstream's
+  `idp-lookup-function` had created, and the old destroy deleted that function and its
+  role. A document uploaded after that was processed in 80 seconds. After the new
+  deployment was deleted, the interfaces stayed in use for 18 to 20 minutes, then became
+  `available`, and were still `available` 25 minutes after the delete, as described in
+  [the section above](#network-interfaces-the-new-deployment-shares-with-the-old-one).
+  They were deleted by hand, and the VPC was then deleted without error.
+
+Not measured: the `bedrock-llm-processor-vpc` example's shape (a VPC upstream created,
+with no NAT), a network without a route to the internet, a private REST API
+(`ApiGatewayVisibility=PRIVATE`), and a security group of its own for the new
+deployment.
 
 ### MCP
 
@@ -778,9 +917,10 @@ None of it holds data; it is an access path. The new deployment creates its own
 gateway, clients and resource server when `EnableMCP=true`, so the old ones are
 destroyed **before** `plan`, for two reasons:
 
-- The resource server would otherwise be kept in the adopted pool (`plan` keeps every
-  setting of the pool), and Cognito refuses a second resource server with the same
-  identifier, so the new deployment's apply would fail creating its own:
+- `plan` refuses an old state that still holds the resource server: it would
+  otherwise be kept in the adopted pool, as `plan` keeps the pool's other settings,
+  and Cognito refuses a second resource server with the same identifier, so the new
+  deployment's apply would fail creating its own:
   `idp-mcp-connector already exists in user pool <id>`.
 - The stack's custom resource deletes the gateway when the stack is deleted, and
   finds it by name. Deleting it now, while the old deployment's gateway manager
@@ -789,56 +929,90 @@ destroyed **before** `plan`, for two reasons:
 What changes for MCP users: from this step until the new deployment's apply there is
 no MCP endpoint, and afterwards the endpoint has a new URL, and the app clients have
 new client ids and secrets. Every MCP client has to be reconfigured with the new
-values (see [MCP server](./mcp-server.md)). Nothing else in the deployment is
-affected.
+values (see [MCP server](./mcp-server.md)).
 
-1. Plan the targeted destroy, and read it before applying:
+**The old web UI also stops working at this step.** The targeted destroy reaches
+outside the MCP module, because the old deployment's API depends on it: in the live
+run on 2026-12-23 against upstream `v0.6.9-tf.0` it destroyed 27 resources, 16 in
+`module.mcp_integration[0]` and 11 in `module.processing_environment_api[0]`, among
+them the API's dispatcher and configuration-resolver functions, the API Gateway stage
+and deployment, the dispatcher's field map parameter and its IAM propagation wait. So
+from this step on the old web UI has no API to call and cannot be used, until users
+move to the new deployment's web UI after its apply. Document processing does not use
+any of those resources, so uploads to the input bucket are still processed by the old
+deployment until the [freeze](#3-freeze-the-old-deployment). Plan the maintenance
+window from this step, not from the freeze.
+
+1. Run `remove-mcp` in the old deployment's directory, first without `--apply`:
 
    ```bash
-   cd old-idp
-   terraform plan -destroy -out=mcp-destroy.tfplan \
-       -target='module.genai_idp_accelerator.module.mcp_integration[0]'
-   terraform show -json mcp-destroy.tfplan | jq -r '.resource_changes[]
-     | select(.change.actions != ["no-op"]) | [(.change.actions | join(",")), .address] | @tsv'
+   idp-cli terraform migrate-from-genai-idp-terraform remove-mcp \
+       --stack-name my-idp --region us-west-2 --old-terraform-dir old-idp
    ```
 
-   A targeted destroy also destroys whatever depends on the target. Every address
-   listed must be under `module.mcp_integration[0]`, or be a function, role, policy,
-   log group, permission or API Gateway resource (types `plan` recreates anyway). If
-   it lists a bucket, a table, the user pool, a user, a group or the KMS key, stop.
-   Queues and other resources the migration recreates are allowed by the same rule,
-   but destroying one now, while the old deployment still runs, could drop work in
-   flight; upstream's MCP integration has none among its dependents.
+   It finds every `module.mcp_integration` in the old state, plans a targeted destroy
+   of it (`terraform plan -destroy -target=...`) and lists what the plan deletes, with
+   a note naming how many of those resources are outside the MCP module. A targeted
+   destroy also destroys whatever depends on its target, so the command refuses the
+   plan when it does anything but delete, or deletes anything but a resource of a type
+   the migration recreates anyway (a function, role, policy, log group, permission,
+   SSM parameter, IAM propagation wait, API Gateway resource and the like) or, inside
+   the MCP module, the gateway stack and the resource server. A bucket, a table, the
+   user pool, a user or the KMS key in the plan is refused, and so is a queue, a state
+   machine, an event rule or an event source mapping outside the MCP module, because
+   the old deployment is still processing documents at this step and destroying one
+   could drop work in flight; upstream's MCP integration has none among its
+   dependents. The note lists every address the plan deletes outside the MCP module;
+   read it, because a function the processing path shares would not be refused. If the
+   state records no id for the gateway, the command says so and the gateway has to be
+   looked up by hand (below). Without `--apply` it
+   applies nothing and removes the saved plan again.
 
-2. Apply exactly that plan, then save the state again:
+2. Run it again with `--apply`, then save the state again:
 
    ```bash
-   terraform apply mcp-destroy.tfplan
+   idp-cli terraform migrate-from-genai-idp-terraform remove-mcp \
+       --stack-name my-idp --region us-west-2 --old-terraform-dir old-idp --apply
+   cd old-idp
    terraform state pull > ../old-idp.tfstate
    cd ..
    ```
 
-   **Then check that the gateway is gone.** Upstream's gateway manager answers the
-   delete with success even when deleting the gateway failed (it logs the error and
-   reports success), so the stack reaching `DELETE_COMPLETE` does not show that the
-   gateway was deleted. The gateway is named `<prefix>-<suffix>-api-analytics-gateway`:
-
-   ```bash
-   aws bedrock-agentcore-control list-gateways --region us-west-2 \
-       --query "items[?name=='<prefix>-<suffix>-api-analytics-gateway']"
-   ```
-
-   If it is still listed, delete its targets and then the gateway
-   (`delete-gateway-target`, then `delete-gateway`). It does not collide with the new
-   deployment's gateway, which is named after the new stack, but nothing would manage
-   it.
+   With `--apply` it saves the old state to
+   `~/.idp-cli/terraform-backups/<directory>-<hash>/old-state-backup-before-remove-mcp-<time>.tfstate`,
+   outside the old directory because that is usually a git checkout and the state holds
+   secret values (the file is readable by its owner only; delete it once the migration
+   is done), plans and checks the destroy again, applies exactly that plan, and then checks that the
+   gateway and the resource server are gone. The gateway check matters because
+   upstream's gateway manager answers the delete with success even when deleting the
+   gateway failed (it logs the error and reports success), so the stack reaching
+   `DELETE_COMPLETE` does not show that the gateway was deleted. If the gateway is
+   still there the command fails and says how to delete it: its targets first
+   (`delete-gateway-target`), then the gateway (`delete-gateway`). It does not collide
+   with the new deployment's gateway, which is named after the new stack, but nothing
+   would manage it. If the resource server is still in the pool, the new deployment's
+   apply would fail, so remove it before `plan`. The lookups use the command's own
+   credentials and `--region`, so run it with credentials for the old deployment's
+   account and Region; when the gateway stack recorded in the state is elsewhere, the
+   command checks nothing and says so, because a lookup in the wrong account would
+   answer "not found" for a gateway that still exists.
 
    The stack itself ends in `DELETE_FAILED` only when the function never answered.
    Do not remove the stack from the state to get past that: it would then be left with
    a custom resource whose function the old destroy deletes.
 
+   To do the same by hand, plan
+   `terraform plan -destroy -out=mcp-destroy.tfplan
+   -target='module.genai_idp_accelerator.module.mcp_integration[0]'` in the old
+   directory, read `terraform show -json mcp-destroy.tfplan` against the rule above,
+   apply exactly that plan with `terraform apply mcp-destroy.tfplan`, and look the
+   gateway up with `aws bedrock-agentcore-control list-gateways` (it is named
+   `<prefix>-<suffix>-api-analytics-gateway`).
+
 3. Run [`plan`](#1-plan) with `--parameters "EnableMCP=true"` (together with any other
-   parameters you pass), and the rest of the migration as above.
+   parameters you pass), and the rest of the migration as above. `plan` refuses an old
+   state that still holds the MCP integration's stack or resource server, and names
+   `remove-mcp`.
 
 4. After [step 7](#7-verify-the-new-deployment), give MCP clients the new deployment's
    endpoint and credentials.
@@ -849,17 +1023,42 @@ after the migration).
 
 #### What has been tested
 
-Measured: Cognito refuses a second resource server with the identifier
+The manual procedure passed end to end in a live run on 2026-12-23 in `us-west-2`:
+upstream `v0.6.9-tf.0` (`examples/unified-processor` with `enable_mcp = true`) was
+deployed and seeded, the targeted destroy above was planned, checked and applied, and
+the migration then ran every phase with `--apply` and `EnableMCP=true`. After it the old
+gateway was gone and the new deployment's gateway was `READY`, the new deployment had
+its own `idp-mcp-connector` resource server in the adopted pool, both seeded users
+signed in with their old passwords and kept their scopes, both seeded documents were
+listed as completed, a new upload was processed once and by the new deployment only,
+and the old deployment's destroy plan passed `check-destroy` and left every adopted
+bucket and table standing. The DynamoDB time-to-live interval measured in that run is
+in [step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live).
+
+The `remove-mcp` command, which automates that destroy and its checks, passed the same
+end-to-end run on 2026-12-24 in `us-west-2`, with the same upstream release and
+configuration, used in place of the manual procedure. Without `--apply` it listed the
+27 deletions (11 of them outside the MCP module, as above), refused nothing, applied
+nothing and left no saved plan in the old directory. With `--apply` it wrote the old
+state backup (readable by its owner only) under `~/.idp-cli/terraform-backups/`,
+applied the destroy in 77 seconds and reported no finding; a separate check then found
+the gateway stack, the gateway, the `idp-mcp-connector` resource server and both MCP app
+clients gone, and no `mcp_integration` address left in the old state. The migration
+then ran every phase with `--apply` and `EnableMCP=true` (the adoption plan was
+`22 to import, 1931 to add, 21 to change, 0 to destroy`, with the agent-jobs
+time-to-live change accepted), and the checks above passed again: both users signed in
+with their old passwords and kept their scopes, the configuration edit and both seeded
+documents were there, nothing in a kept bucket or table was missing, a new upload was
+processed once and by the new deployment only, the new gateway was `READY` with its own
+resource server, `terraform plan` in the new directory reported no changes, and after
+the old deployment's destroy (which passed `check-destroy`) both users still signed in.
+Its checks are also tested offline against a reduction of the plan the first run made,
+holding one resource of each type the plan deleted inside and outside the MCP module.
+Not measured: MCP clients calling the new deployment's gateway.
+
+Also measured: Cognito refuses a second resource server with the identifier
 `idp-mcp-connector` in a pool that already has one (on a throwaway pool), which is why
-the old one must go. Upstream `v0.6.9-tf.0` with `enable_mcp = true` deploys its
-gateway stack, and destroying that stack completes (`DELETE_COMPLETE`), in a live
-deployment made by `make stacktest-terraform-migration VARIANT=mcp-datasets`; that
-status does not show the gateway itself was deleted, for the reason given in step 2. Checked
-without AWS: with the stack and the resource server removed from the old state, `plan`
-has no refusal left for them. Not measured: the targeted destroy on its own, the
-migration that follows it, and MCP clients working against the new deployment's
-gateway. The live run that would have measured them stopped earlier, at the upstream
-deploy, for the test-dataset reason below.
+the old one must go.
 
 ### Test datasets
 
@@ -1094,6 +1293,9 @@ one.
   refuses until the old setting is off, and the disable needs about an hour to settle
   before the module's setting is accepted. [Step 1a](#1a-turn-off-the-old-agent-jobs-time-to-live)
   turns it off and says how long to wait.
+- **Lambda network interfaces can be left behind** after a migration in a private
+  network, when the new deployment is deleted or moved. See [Network interfaces the
+  new deployment shares with the old one](#network-interfaces-the-new-deployment-shares-with-the-old-one).
 - **Some history does not carry over**: discovery jobs, test-set definitions,
   installed features, and the old knowledge base's index (the new knowledge base
   builds its own from the output bucket; see [step 7](#7-verify-the-new-deployment)).

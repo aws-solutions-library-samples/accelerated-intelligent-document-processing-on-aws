@@ -205,6 +205,6 @@ export class EditPageError extends Error {
   }
 }
 
-/** The text of an error the edit page shows: an EditPageError worded with `intl`, any other error's own text. */
+/** The text of an error the edit page shows: an EditPageError or a UiError worded with `intl`, any other error's own text. */
 export const editPageErrorText = (err: unknown, intl: IntlShape): string =>
-  err instanceof EditPageError ? word(err.text, intl) : getErrorMessage(err);
+  err instanceof EditPageError ? word(err.text, intl) : getErrorMessage(err, intl);

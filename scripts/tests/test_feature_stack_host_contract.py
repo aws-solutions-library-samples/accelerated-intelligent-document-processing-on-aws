@@ -46,10 +46,19 @@ sys.path.insert(0, str(REPO / "scripts"))
 import git_revisions  # noqa: E402
 import image_inventory  # noqa: E402
 
+sys.path.insert(0, str(REPO / "scripts" / "tests"))
+import release_history  # noqa: E402
+
 pytestmark = pytest.mark.unit
 
-#: The release whose host every extension template of this release must work on.
-PREVIOUS_RELEASE = "0.6.18"
+#: The release whose host every extension template of this release must work on:
+#: the newest released section of CHANGELOG.md, derived rather than written so it
+#: follows each release (``release_history``). It was once a literal, and stayed on
+#: 0.6.18 after 0.7.0 shipped, so the host-value append-only check below compared
+#: against a release that published none and passed whatever the host did (#2962).
+#: ``test_the_previous_release_is_the_newest_release_tag`` fails when it, or the
+#: snapshot below, lags the newest release tag.
+PREVIOUS_RELEASE = release_history.latest_released_version(REPO)
 PREVIOUS_HOST_EXPORTS = REPO / "scripts" / "tests" / "previous_host_exports.json"
 HOST_TEMPLATE = "feature-platform/main-stack-extensions/template.yaml"
 WORKFLOWS_TEMPLATE = "nested/workflows/template.yaml"
@@ -819,6 +828,18 @@ def test_the_released_backers_snapshot_matches_the_tags():
     )
 
 
+_OWN = {"UpgradeNeutraliserFunction", "ImageBootstrapFunction"}
+
+
+def test_no_target_is_the_neutralisers_own_or_the_image_bootstrap():
+    """Every release from 0.7.0 declares both, and the bootstrap is a live zip function,
+    which the neutraliser would read as an old copy and shim."""
+    released = fun.released_backers() or fun.snapshot()
+    assert not {d: sorted(_OWN & set(b)) for d, b in released.items() if _OWN & set(b)}
+    for template in fun.extension_templates():
+        assert not _OWN & set(fun.targets_for(template, released)), template
+
+
 from git_revisions import GitError  # noqa: E402
 from tag_repository import drop_object, tagged_repo  # noqa: E402
 
@@ -1142,6 +1163,33 @@ def tagged_host_values(release: str) -> Optional[Set[str]]:
         return None
 
 
+def tagged_contract_names(release: str) -> Optional[Set[str]]:
+    """The names under ``/idp/<host>/`` at ``v<release>`` that are not host values
+    (``ContractVersion``, the client values, ...), or None without the tag."""
+
+    def read(path: str) -> Dict[str, Any]:
+        text = subprocess.run(
+            ["git", "-C", str(REPO), "show", f"v{release}:{path}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        return image_inventory.load_text(text)
+
+    try:
+        published = set(host_value_parameters(read))
+    except subprocess.CalledProcessError:
+        return None
+    values = tagged_host_values(release)
+    return None if values is None else published - values
+
+
+def previous_contract_names() -> Set[str]:
+    data = json.loads(PREVIOUS_HOST_EXPORTS.read_text(encoding="utf-8"))
+    assert data["release"] == PREVIOUS_RELEASE
+    return set(data["contractNames"])
+
+
 def previous_host_values() -> Set[str]:
     data = json.loads(PREVIOUS_HOST_EXPORTS.read_text(encoding="utf-8"))
     assert data["release"] == PREVIOUS_RELEASE
@@ -1182,6 +1230,66 @@ def test_the_host_publishes_what_deployed_it():
     ]
     assert parameter["Default"] == "cloudformation"
     assert sorted(parameter["AllowedValues"]) == sorted(host_values.DEPLOYMENT_TOOLS)
+
+
+def test_the_host_publishes_where_its_runner_keeps_extension_state():
+    """``idp-feature-cli deploy --terraform --terraform-state runner`` reads the
+    runner's bucket from it (#2888): the runner's own bucket, published exactly
+    when the runner exists, as the runner's environment names it."""
+    entry = current_host_values()[host_values.RUNNER_STATE_BUCKET_NAME]
+    assert entry["template"] == HOST_TEMPLATE
+    assert entry["body"]["Condition"] == "IsExtensionTerraformRunner"
+    assert entry["body"]["Properties"]["Value"] in (
+        {"Ref": "ExtensionTerraformStateBucket"},
+        {"!Ref": "ExtensionTerraformStateBucket"},
+    )
+    resources = image_inventory.load_template(HOST_TEMPLATE, REPO)["Resources"]
+    assert resources["ExtensionTerraformStateBucket"]["Condition"] == (
+        "IsExtensionTerraformRunner"
+    )
+
+
+def _env(variables: Any, name: str) -> Any:
+    """``name`` from a Lambda's ``Variables`` map or a task's ``Environment`` list."""
+    if isinstance(variables, dict):
+        return variables[name]
+    return next(v["Value"] for v in variables if v["Name"] == name)
+
+
+def test_the_configuration_and_the_cli_apply_the_runners_boundary():
+    """The extension Terraform runner (removed in 0.7.1) put the host's
+    PermissionsBoundaryArn, else ExtensionRoleBoundaryPolicy, on every role an
+    extension created. ``--terraform-state runner`` reads the boundary from
+    ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`` and the generated
+    configuration gets it from the configuration Lambda's environment; a value
+    that differs from the runner's on either path plans the boundary's removal
+    from the roles the runner made."""
+    resources = image_inventory.load_template(HOST_TEMPLATE, REPO)["Resources"]
+    entry = current_host_values()[host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME]
+    assert entry["template"] == HOST_TEMPLATE
+    assert entry["body"]["Condition"] == "IsExtensionTerraformRunner"
+    published = entry["body"]["Properties"]["Value"]
+    branches = published.get("Fn::If") or published.get("!If")
+    assert branches is not None, published
+    assert branches[0] == "HasPermissionsBoundary"
+    assert branches[1] in (
+        {"Ref": "PermissionsBoundaryArn"},
+        {"!Ref": "PermissionsBoundaryArn"},
+    )
+    assert branches[2] in (
+        {"Ref": "ExtensionRoleBoundaryPolicy"},
+        {"!Ref": "ExtensionRoleBoundaryPolicy"},
+    )
+    lambda_value = _env(
+        resources["ExtensionTerraformFunction"]["Properties"]["Environment"][
+            "Variables"
+        ],
+        "PERMISSIONS_BOUNDARY_ARN",
+    )
+    branches = lambda_value.get("Fn::If") or lambda_value.get("!If")
+    assert branches is not None, lambda_value
+    assert branches[0] == "IsExtensionTerraformRunner"
+    assert branches[1] == published
 
 
 def test_register_feature_knows_what_deployed_the_host():
@@ -1291,6 +1399,10 @@ def test_the_previous_host_values_snapshot_matches_its_tag():
     tagged = tagged_host_values(PREVIOUS_RELEASE)
     if tagged is None:
         pytest.skip(f"no v{PREVIOUS_RELEASE} tag in this clone; the snapshot is used")
+    assert tagged_contract_names(PREVIOUS_RELEASE) == previous_contract_names(), (
+        f"{PREVIOUS_HOST_EXPORTS.name} differs from v{PREVIOUS_RELEASE}'s templates; "
+        "run python3 scripts/tests/test_feature_stack_host_contract.py --write"
+    )
     assert tagged == previous_host_values(), (
         f"{PREVIOUS_HOST_EXPORTS.name} differs from v{PREVIOUS_RELEASE}'s templates; "
         "run python3 scripts/tests/test_feature_stack_host_contract.py --write"
@@ -1302,15 +1414,71 @@ def test_the_host_values_are_append_only_against_the_previous_release():
 
     CloudFormation refuses to delete an export another stack imports, and does not
     refuse deleting a parameter an extension reads: this is what stands in for
-    that. While the previous release is 0.6.18, which published none, there is
-    nothing to compare against and the check passes by construction; it binds from
-    the release after the first that publishes the set.
+    that. The comparison is with what the previous release published, so it binds
+    only while that is not empty, which
+    ``test_the_previous_release_published_host_values`` holds; the contract's other
+    names are compared in
+    ``test_the_contract_names_are_append_only_against_the_previous_release``.
     """
     gone = sorted(previous_host_values() - set(host_values.HOST_VALUE_NAMES))
     assert not gone, (
         f"{gone} were published by {PREVIOUS_RELEASE} and are not now; host values "
         "are append-only within contract version "
         f"{host_values.CONTRACT_VERSION}"
+    )
+
+
+def test_the_contract_names_are_append_only_against_the_previous_release():
+    """No other name the previous release published under ``/idp/<host>/`` is gone:
+    ``ContractVersion``, ``ContractRevision`` and the client values ``idp-cli`` and
+    the SDK read (``idp_feature_sdk.host_values.CLIENT_VALUE_NAMES``) follow the same
+    rule as the host values, and a client of that release reads them."""
+    gone = sorted(previous_contract_names() - set(current_host_values()))
+    assert not gone, (
+        f"{gone} were published by {PREVIOUS_RELEASE} and are not now; the names "
+        "under /idp/<host>/ are append-only within contract version "
+        f"{host_values.CONTRACT_VERSION}"
+    )
+
+
+def test_the_previous_release_published_host_values():
+    """The append-only check above is vacuous against a release that published no
+    host value, as 0.6.18 did; every release from 0.7.0 publishes them."""
+    assert previous_host_values(), (
+        f"{PREVIOUS_HOST_EXPORTS.name} lists no host value for {PREVIOUS_RELEASE}, so "
+        "the append-only check compares against nothing"
+    )
+
+
+def test_the_previous_release_is_the_newest_release_tag():
+    """``PREVIOUS_RELEASE`` and its snapshot are the newest release tag (#2962).
+
+    The CHANGELOG is what ``PREVIOUS_RELEASE`` is read from; a release tag that is
+    newer means the CHANGELOG or the snapshot was not moved on with it, and every
+    comparison in this file would be against an older host than the one an
+    extension of this release meets. The release this checkout builds is left out,
+    so the check reads the same at a release tag. Regenerate the snapshot with
+    ``python3 scripts/tests/test_feature_stack_host_contract.py --write``, which
+    ``make release`` runs when it starts the next cycle.
+    """
+    building = release_history.building_version(REPO)
+    tags = [t[1:] for t in fun.released_tags() if t[1:] != building]
+    if not tags:
+        message = "no release tags in this clone; fetch them (git fetch --tags)"
+        if IN_CI and not OUT_OF_TREE:
+            pytest.fail(
+                f"{message}. This CI job must clone with full history and tags."
+            )
+        pytest.skip(message)
+    newest = tags[-1]
+    assert PREVIOUS_RELEASE == newest, (
+        f"the newest release tag is v{newest} and CHANGELOG.md's newest released "
+        f"section is {PREVIOUS_RELEASE}"
+    )
+    recorded = json.loads(PREVIOUS_HOST_EXPORTS.read_text(encoding="utf-8"))["release"]
+    assert recorded == newest, (
+        f"{PREVIOUS_HOST_EXPORTS.name} is for {recorded}, not v{newest}; run "
+        "python3 scripts/tests/test_feature_stack_host_contract.py --write"
     )
 
 
@@ -1423,7 +1591,7 @@ def require_release_tags() -> None:
     release tags, and with none it compares nothing and passes, which reads exactly
     like a pass on the evidence. Every CI job of this repository that runs it clones
     the full history with tags (``fetch-depth: 0`` on GitHub, ``GIT_DEPTH: 0`` and
-    ``--tags`` on GitLab's ``unit_tests``, held by
+    ``--tags`` on GitLab's ``coverage_trees``, held by
     ``test_the_two_ci_jobs_running_this_suite_clone_the_release_tags``), so there a
     tagless clone is a broken checkout, not an input to accept. An extension
     repository's run (``IDP_EXTENSION_CONTRACT_TEMPLATES`` set) checks its own
@@ -1508,14 +1676,14 @@ def _gitlab_job(name: str) -> Dict[str, Any]:
 def test_the_two_ci_jobs_running_this_suite_clone_the_release_tags():
     """The jobs that run the ``scripts`` suite clone with full history and tags.
 
-    GitLab's ``unit_tests`` runs it under ``make coverage-all-cicd`` and GitHub's
+    GitLab's ``coverage_trees`` runs it under ``make coverage-all-cicd`` and GitHub's
     ``scripts_coverage`` does on GitHub. A shallow GitLab clone fetches no release
     tag, and the name check then compared nothing (#2820); ``require_release_tags``
     now fails there instead, so these two settings are what keep it green.
     """
     import yaml  # noqa: PLC0415
 
-    variables = _gitlab_job("unit_tests").get("variables") or {}
+    variables = _gitlab_job("coverage_trees").get("variables") or {}
     assert str(variables.get("GIT_DEPTH")) == "0", variables
     flags = str(variables.get("GIT_FETCH_EXTRA_FLAGS", "")).split()
     assert "--tags" in flags, variables
@@ -1537,7 +1705,8 @@ def test_the_two_ci_jobs_running_this_suite_clone_the_release_tags():
 def _write() -> int:
     tagged = tagged_host_exports(PREVIOUS_RELEASE)
     tagged_values = tagged_host_values(PREVIOUS_RELEASE)
-    if tagged is None or tagged_values is None:
+    tagged_names = tagged_contract_names(PREVIOUS_RELEASE)
+    if tagged is None or tagged_values is None or tagged_names is None:
         print(f"no v{PREVIOUS_RELEASE} tag; fetch the tags first", file=sys.stderr)
         return 1
     PREVIOUS_HOST_EXPORTS.write_text(
@@ -1552,6 +1721,7 @@ def _write() -> int:
                 ),
                 "exports": sorted(tagged),
                 "hostValues": sorted(tagged_values),
+                "contractNames": sorted(tagged_names),
             },
             indent=2,
         )

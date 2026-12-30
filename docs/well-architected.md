@@ -1,5 +1,6 @@
 ---
 title: "AWS Well-Architected Framework Review"
+description: "What the solution implements per pillar, plus a checklist template you fill in for your own deployment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -329,9 +330,10 @@ mappings, so group membership plays no part in which role a signed-in user assum
 which is why that role, `CognitoAuthorizedRole`, is held identically by every signed-in
 user, group or no group. It grants **nothing** on the Input and Output buckets, **no**
 `s3:GetObject`, `s3:GetObjectVersion` or `s3:ListBucket` on any bucket at all, and **no**
-KMS action; its two inline policies are `lambda:InvokeFunction` on the chat-streaming
-Function URL and `ssm:GetParameter` on the UI's settings parameter, and
-`scripts/tests/test_browser_s3_grants.py` fails if an S3 statement returns to it. A
+KMS action; its two inline policies are the pair `lambda:InvokeFunctionUrl` and
+`lambda:InvokeFunction` on the chat-streaming function, and `ssm:GetParameter` on
+the UI's settings parameter, and `scripts/tests/test_browser_s3_grants.py` fails
+if an S3 statement returns to it. A
 caller refused `getFileContents` therefore cannot read the object another way: the web UI
 asks `getFileContents`, `getFilePresignedUrl` or `getFilePresignedUrls` for every document
 byte it displays, including the file viewer, the page thumbnails, the page-image viewer
@@ -367,7 +369,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the 17 templates that make up the solution, its optional
-extensions and the example IAM roles, 168 IAM policy statements are written against `Resource: "*"` — 58 in
+extensions and the example IAM roles, 161 IAM policy statements are written against `Resource: "*"` — 58 in
 `template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -413,7 +415,7 @@ justification in `scripts/security/dep_audit_allowlist.json`.
 | Do you accept that the 6 `groups: ANY` operations carrying no ownership or scope check are reachable by any authenticated user, including one in no group? They are a public version number, the two fine-tuning job reads and the three feature-platform reads — nothing derived from a document. Separately: every document read now goes through a resolver, so the question to answer is not who can reach S3 directly but **which documents an onboarded user may read**. A caller holding any group whose `allowedConfigVersions` is unset reads any document's bytes through `getFileContents` / `getFilePresignedUrl` / `getFilePresignedUrls`; one with a scope set is refused a document outside their profiles. Document ownership is not modelled, so that is the whole of the per-document boundary. Does it meet your data classification? | | | |
 | Have you restricted `WAFAllowedIPv4Ranges`, and if the API is reachable from the internet, have you added AWS Managed Rules and a rate-based rule beyond the IP allow-list? | | | |
 | Have you supplied a `PermissionsBoundaryArn`, and does your organization require one? | | | |
-| Is the 123-statement `Resource: "*"` surface acceptable under your service control policies, and have you reviewed the statements that are not forced by an account-scoped API? | | | |
+| Is the 161-statement `Resource: "*"` surface acceptable under your service control policies, and have you reviewed the statements that are not forced by an account-scoped API? | | | |
 | Have you created a Bedrock Guardrail and set `BedrockGuardrailId` / `BedrockGuardrailVersion`, or accepted running without content policy enforcement? | | | |
 | Are uploaded files scanned for malware before the pipeline reads them? `MalwareScanning` defaults to `DISABLED`, so by default any file in the input bucket is fetched by OCR, rendered to images and sent to Bedrock. Note that Bedrock Guardrails do **not** cover this — they inspect model text, not the file. If you enable it, have you decided what happens to a document GuardDuty cannot scan (`AllowUnscannableDocuments`, default fail-closed), and do you accept that the detection is signature/heuristic-based with no behavioural analysis? See [malware-scanning.md](./malware-scanning.md) | | | |
 | Have you reviewed the `CustomerManagedEncryptionKey` key policy, and do you need a key you manage outside the stack instead? | | | |
@@ -481,7 +483,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 395 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 401 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more

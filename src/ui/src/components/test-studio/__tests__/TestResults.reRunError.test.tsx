@@ -44,7 +44,8 @@ const serve = (start: () => Promise<unknown>) => {
 
 const HEADER = 'The test run could not be started';
 
-const reRunDialog = () => screen.getByText('Re-Run Test', { selector: 'h2 *, h2' }).closest('[role="dialog"]') as HTMLElement;
+const reRunDialog = (header = 'Re-Run Test') =>
+  screen.getByText(header, { selector: 'h2 *, h2' }).closest('[role="dialog"]') as HTMLElement;
 
 afterEach(() => {
   graphql.mockReset();
@@ -54,11 +55,13 @@ afterEach(() => {
 
 const openAndSubmit = async (options?: Parameters<typeof renderWithIntl>[1]) => {
   renderWithIntl(<TestResults testRunId="run-1" />, options);
-  const reRun = await screen.findByRole('button', { name: 'Re-Run' });
+  // Under a translated locale the page's own labels are translated too (#3061).
+  const text = (id: string, english: string): string => (options?.messages as Record<string, string> | undefined)?.[id] ?? english;
+  const reRun = await screen.findByRole('button', { name: text('testStudio.results.reRun.button', 'Re-Run') });
   await vi.waitFor(() => expect(reRun.getAttribute('aria-disabled')).not.toBe('true'));
   fireEvent.click(reRun);
-  const dialog = reRunDialog();
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Re-Run Test' }));
+  const dialog = reRunDialog(text('testStudio.results.reRun.header', 'Re-Run Test'));
+  fireEvent.click(within(dialog).getByRole('button', { name: text('testStudio.results.reRun.submit', 'Re-Run Test') }));
   return dialog;
 };
 

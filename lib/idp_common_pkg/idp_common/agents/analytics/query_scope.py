@@ -51,6 +51,9 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from idp_common.config_scope import STRICT_UNSCOPED_DENY, is_pattern
+from idp_common.reporting.document_objects import (
+    TEST_RUN_ID_FOLDER_PATTERN as _TEST_RUN_ID_FOLDER_PATTERN,
+)
 
 from .query_validation import QueryNotAllowedError
 
@@ -255,28 +258,56 @@ def _profile_condition(exp, column: str, scope: Sequence[str]):
     )
 
 
+#: The shape of a Test Studio run id: ``<test set name>-YYYYMMDD-HHMMSS``, the form
+#: the test runner gives every run (``_test_run_id`` in ``test_runner``;
+#: ``test_query_scope.py`` holds the two together). A run's documents are stored
+#: under ``<run id>/``, and their reporting rows keep that key after the run is
+#: deleted, when the run is no longer in the run list. So a row whose first folder
+#: has this shape is left out too, whether or not its run still exists. A folder an
+#: upload happens to give the same shape is left out with it, which only withholds.
+#: The batch ids the SDK and CLI generate end in a random suffix and do not match.
+#: Deleting a run also deletes its reporting objects
+#: (``idp_common.reporting.document_objects``, where the pattern is defined); this
+#: filter stays for rows written before that, and for any deletion that failed.
+TEST_RUN_ID_FOLDER_PATTERN = _TEST_RUN_ID_FOLDER_PATTERN
+
+
 def _test_run_condition(exp, column: str, run_ids: List[str], keys: List[str]):
-    """``column``'s document was not submitted by a Test Studio run, or ``None``
-    when the stack has none. A row with no document key is left out."""
+    """``column``'s document was not submitted by a Test Studio run. A row with no
+    document key is left out.
+
+    Three tests, each of which leaves a row out: its first folder is a listed run's
+    id, its first folder has the run-id shape (:data:`TEST_RUN_ID_FOLDER_PATTERN`,
+    which also covers a run since deleted), or its key is a listed test-run
+    document's.
+    """
     doc = exp.column(column, quoted=True)
+    has_folder = exp.GT(
+        this=exp.func("strpos", doc.copy(), exp.Literal.string("/")),
+        expression=exp.Literal.number(0),
+    )
+    first_folder = exp.func(
+        "split_part", doc.copy(), exp.Literal.string("/"), exp.Literal.number(1)
+    )
     conditions = []
     if run_ids:
         under_run = exp.and_(
-            exp.GT(
-                this=exp.func("strpos", doc.copy(), exp.Literal.string("/")),
-                expression=exp.Literal.number(0),
-            ),
-            exp.func(
-                "split_part", doc.copy(), exp.Literal.string("/"), exp.Literal.number(1)
-            ).isin(*[exp.Literal.string(r) for r in run_ids]),
+            has_folder.copy(),
+            first_folder.copy().isin(*[exp.Literal.string(r) for r in run_ids]),
         )
         conditions.append(exp.not_(exp.paren(under_run)))
+    run_shaped = exp.and_(
+        has_folder.copy(),
+        exp.RegexpLike(
+            this=first_folder.copy(),
+            expression=exp.Literal.string(TEST_RUN_ID_FOLDER_PATTERN),
+        ),
+    )
+    conditions.append(exp.not_(exp.paren(run_shaped)))
     if keys:
         conditions.append(
             exp.not_(doc.copy().isin(*[exp.Literal.string(k) for k in keys]))
         )
-    if not conditions:
-        return None
     return exp.and_(exp.Is(this=doc.copy(), expression=exp.null()).not_(), *conditions)
 
 
@@ -323,9 +354,7 @@ class _Limiter:
                     "hour partitions)."
                 )
             run_ids, keys = self._studio()
-            hidden = _test_run_condition(exp, rule.document_column, run_ids, keys)
-            if hidden is not None:
-                parts.append(hidden)
+            parts.append(_test_run_condition(exp, rule.document_column, run_ids, keys))
         if not parts:
             return None
         return exp.and_(*parts) if len(parts) > 1 else parts[0]

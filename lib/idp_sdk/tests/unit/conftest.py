@@ -141,6 +141,11 @@ class _ResolverStack:
                 self.stack_name = stack_name
                 self.region = region
 
+            def contract_values(self, names, min_revision=3, optional=()):
+                """A host that publishes no Parameter Store contract, so the
+                outputs are read from the stack (``get_nested_stack_output``)."""
+                return None
+
             def get_nested_stack_output(self, nested_stack_pattern, output_key):
                 owner.lookups.append(
                     (self.stack_name, nested_stack_pattern, output_key)

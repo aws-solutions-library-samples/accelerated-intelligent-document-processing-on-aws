@@ -150,9 +150,9 @@ def test_a_glossary_with_more_terms_than_the_bound_is_refused(
 def test_only_a_review_locale_has_a_glossary_or_a_prompt(
     tmp_path: Path, locale: str
 ) -> None:
-    with pytest.raises(translation_prompt.PromptError, match="one of fr-CA, en-XA"):
+    with pytest.raises(translation_prompt.PromptError, match="one of fr-CA, ko, en-XA"):
         translation_prompt.read_glossary(_glossary(tmp_path), locale)
-    with pytest.raises(translation_prompt.PromptError, match="one of fr-CA, en-XA"):
+    with pytest.raises(translation_prompt.PromptError, match="one of fr-CA, ko, en-XA"):
         translation_prompt.build_prompt(
             locale, base_url=BASE, flow_list=[], glossary=()
         )
@@ -276,6 +276,31 @@ def test_the_french_prompt_carries_the_glossary_the_house_style_and_every_screen
     assert kinds == list(translation_prompt.kinds_for("fr-CA"))
     assert "not_externalized" not in text
     assert f"Never open {BASE}#/logout" in text
+
+
+@pytest.mark.unit
+def test_the_korean_prompt_carries_its_glossary_its_house_style_and_the_same_kinds(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "glossary.ko.csv"
+    path.write_text(
+        "en,ko,note\nqueue,대기열,Noun; Amazon SQS Korean usage.\n", encoding="utf-8"
+    )
+    glossary = translation_prompt.read_glossary(path, "ko")
+    text = translation_prompt.build_prompt(
+        "ko", base_url=BASE, flow_list=_flows(), glossary=glossary
+    )
+    assert "Korean version (ko)" in text and "Korean localization reviewer" in text
+    assert "- queue → 대기열 (Noun; Amazon SQS Korean usage.)" in text
+    assert "## What to report on a Korean screen" in text
+    assert "Job, Jobs, Task and Tasks, which stay English on purpose" in text
+    assert "종료 시간(UTC)" in text and "문서 3개" in text
+    assert "vous, never tu" not in text and "[Ŀȧȧƞɠŭŭȧȧɠḗḗ]" not in text
+    kinds = text.split("- kind: one of ", 1)[1].split(".\n", 1)[0].split(", ")
+    assert kinds == list(translation_prompt.kinds_for("ko"))
+    assert translation_prompt.kinds_for("ko") == translation_prompt.kinds_for("fr-CA")
+    assert translation_prompt.SCREENSHOT_RE.fullmatch("ko-documents.png")
+    assert not translation_prompt.SCREENSHOT_RE.fullmatch("ko-KR-documents.png")
 
 
 @pytest.mark.unit
@@ -688,3 +713,17 @@ def test_the_summary_is_plain_data_for_the_findings_file() -> None:
     assert json.loads(json.dumps(refused)) == refused
     assert refused[0]["reason"] == _FLOW
     assert refused[0]["item"]["flow"] == "9.9"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("locale", ["fr-CA", "ko"])
+def test_the_committed_glossary_is_one_the_screen_review_reads(locale: str) -> None:
+    """The committed glossary passes read_glossary, as `make ai-ux-translation-review` reads it.
+
+    The screen review refuses a glossary with a cell over TERM_CHARS characters, or with any
+    other rule broken, before it reviews anything. This keeps the committed files within those
+    rules, so a long note fails here rather than at the start of a review run.
+    """
+    path = REPO / "src" / "ui" / "src" / "i18n" / f"glossary.{locale}.csv"
+    assert path.is_file(), f"{path} is missing"
+    assert translation_prompt.read_glossary(path, locale), f"{path} has no terms"

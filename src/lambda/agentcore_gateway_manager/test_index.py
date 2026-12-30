@@ -388,6 +388,22 @@ def test_only_the_step_is_required_to_reprocess(index):
     assert tools["reprocess"]["inputSchema"]["required"] == ["step"]
 
 
+@pytest.mark.unit
+def test_status_takes_the_documents_a_reprocess_returns(index):
+    """#3013: a reprocess creates no batch, so the status tool must take the
+    document ids its answer lists, and both descriptions must say so."""
+    tools = {tool["name"]: tool for tool in index.IDP_TOOLS_SCHEMA}
+    status = tools["status"]["inputSchema"]
+
+    assert status["properties"]["document_ids"]["type"] == "string"
+    assert "batch_id" in status["properties"]
+    # Either identifier alone is a complete call.
+    assert status["required"] == []
+    assert "document_ids" in tools["status"]["description"]
+    assert "document_ids" in tools["reprocess"]["description"]
+    assert "status tool" in tools["reprocess"]["description"]
+
+
 # --- the custom-resource contract: adoption and the Delete table ----------------------
 
 

@@ -149,6 +149,38 @@ Parameters:
       takes effect at the next fresh sign-in, so a shorter value shortens how long a
       removed grant can outlive its removal.
 
+  CognitoEmailSesIdentityArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:aws[a-z-]*:ses:[a-z0-9-]+:[0-9]{12}:identity/[^\s]+$'
+    ConstraintDescription: >-
+      Must be empty or the ARN of an Amazon SES identity,
+      arn:<partition>:ses:<region>:<account>:identity/<email address or domain>
+    Description: >-
+      (Optional) ARN of a verified Amazon SES identity (an email address or a
+      domain) in this account that Cognito sends the web UI's invitation,
+      verification and password-reset emails through, instead of Cognito's default
+      email and its low daily quota. Empty (default) keeps Cognito's default email.
+      The identity must be in a Region Cognito allows for this Region's user pools,
+      and the account must be out of the SES sandbox in that Region to email
+      unverified addresses. The principal deploying the stack needs
+      iam:CreateServiceLinkedRole the first time, for Cognito's email service-linked
+      role. See docs/deployment.md.
+
+  CognitoEmailFromAddress:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[^@<>\s]+@[^@<>\s]+$|^[^@<>\r\n]*<[^@<>\s]+@[^@<>\s]+>$'
+    ConstraintDescription: >-
+      Must be empty, an email address, or a name and address such as
+      "IDP Admin <idp@example.com>"
+    Description: >-
+      (Optional) The From address of Cognito's emails when
+      CognitoEmailSesIdentityArn is set: an address of that identity, alone or as
+      "Name <address>". Required when the identity is a domain; when it is an email
+      address and this is empty, Cognito sends from that address. Has no effect
+      without CognitoEmailSesIdentityArn, and the stack refuses it alone.
+
   # External Identity Provider (Federation)
 
   ExternalIdPType:
@@ -349,10 +381,13 @@ Parameters:
     Description: >-
       (Optional) KMS key ARN that encrypts the existing ReportingBucketName. Required when
       ReportingBucketName is provided AND that bucket is encrypted with a customer-owned KMS
-      key different from this stack's CustomerManagedEncryptionKey. The MeteringHour migration
-      Lambda needs kms:Decrypt/GenerateDataKey on this key to read historical metering parquet
-      files during upgrade. Leave blank if using the auto-created reporting bucket or if the
-      existing bucket uses SSE-S3 / a key this stack's role already accesses.
+      key different from this stack's CustomerManagedEncryptionKey. The functions that write the
+      bucket's Parquet files and the ones that query it through Athena (the analytics agent, the
+      Test Results resolver) are granted kms:Decrypt/GenerateDataKey on this key, and the
+      reporting crawler kms:Decrypt, each only through Amazon S3. The key's policy must also
+      allow this account's IAM principals to use it. Leave blank if using the
+      auto-created reporting bucket or if the existing bucket uses SSE-S3 / a key this stack's
+      role already accesses.
 
   DocumentSectionsCrawlerFrequency:
     Type: String
@@ -386,6 +421,18 @@ Parameters:
     Default: 'true'
     AllowedValues: [ 'true', 'false' ]
     Description: Offer Quick Start (prompt-based configuration bootstrap) in the web UI. When false, the UI hides it and the chat routes refuse it; idp-cli bootstrap is unaffected
+
+  SectionVectorSearch:
+    Type: String
+    Default: "DISABLED"
+    AllowedValues:
+      - "DISABLED"
+      - "ENABLED"
+    Description: >-
+      Create an Amazon S3 Vectors index for section embeddings, so the Analytics agent
+      can search processed sections by what they show. A configuration profile then
+      opts in with classification.section_vectors.enabled. Needs Bedrock model access
+      to Cohere Embed v4. Not available with the GovCloud or headless templates.
 
   # Optional Knowledge Base Configuration
   DocumentKnowledgeBase:
@@ -1311,13 +1358,10 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
     Description: >-
-      Terraform deployments only (ignored by CloudFormation). Set to 'true' to
-      create the extension Terraform runner: an ECS Fargate task that the web
-      UI's Admins can start to install, update or uninstall an extension's
-      published Terraform module in this account, with its state in a bucket
-      this deployment creates. With 'false' (default) the web UI shows the
-      Terraform configuration and commands for your own pipeline instead.
-      Needs EnableFeaturePlatform=true.
+      Retired in 0.7.1: no extension Terraform runner is created; the web UI
+      shows the Terraform commands to run. Terraform only. Where it was 'true'
+      the runner's state bucket stays, for idp-feature-cli deploy --terraform
+      --terraform-state runner; leave it as it was. Kept for one release.
 
   EnableWorkflows:
     Type: String
@@ -1343,6 +1387,31 @@ Parameters:
       by FeaturePlatformSubscriptionMode, so a simulator can back either the
       buyer-side Agreement API ('marketplace-live') or the seller-side
       Entitlement API ('marketplace').
+
+  FeaturePlatformSimulatorControlEndpoint:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^https://[a-z0-9]+\.lambda-url\.[a-z0-9-]+\.on\.aws/?$'
+    ConstraintDescription: must be empty or an https Lambda function URL.
+    Description: >-
+      (Optional) The marketplace simulator's IAM-authorized control endpoint, a
+      Lambda function URL with AuthType AWS_IAM, for a simulator that serves its
+      control routes only there. When set, the unsubscribe call goes to it,
+      SigV4-signed, and idp-feature-cli signs its simulator calls for it. Needs
+      FeaturePlatformSimulatorControlFunctionArn. Leave blank (default) to call
+      FeaturePlatformSimulatorEndpoint unsigned.
+
+  FeaturePlatformSimulatorControlFunctionArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[a-zA-Z0-9_-]{1,64}(:[a-zA-Z0-9_$-]{1,128})?$'
+    ConstraintDescription: must be empty or a Lambda function ARN.
+    Description: >-
+      (Optional) ARN of the function behind
+      FeaturePlatformSimulatorControlEndpoint, with its alias qualifier when the
+      URL is on an alias. The Feature Platform resolver role is granted
+      lambda:InvokeFunctionUrl and lambda:InvokeFunction on this ARN only.
+      Required with FeaturePlatformSimulatorControlEndpoint.
 
   FeaturePlatformSubscriptionMode:
     Type: String
@@ -1414,6 +1483,15 @@ Parameters:
   # =========================================================================
 
 Rules:
+  # The From address is an address of the SES identity Cognito sends through; with
+  # Cognito's default email it would be ignored, so a deployer setting it alone is
+  # told rather than left to find that nothing changed.
+  CognitoEmailFromAddressNeedsSesIdentity:
+    RuleCondition: !Not [ !Equals [ !Ref CognitoEmailFromAddress, "" ] ]
+    Assertions:
+      - Assert: !Not [ !Equals [ !Ref CognitoEmailSesIdentityArn, "" ] ]
+        AssertDescription: "CognitoEmailFromAddress requires CognitoEmailSesIdentityArn (the Amazon SES identity the address belongs to)."
+
   # IdpClaim grants tenants from the IdP's group/role claim, which Cognito stores in
   # custom:idp_groups only when ExternalIdPGroupAttributeName names the claim. Without
   # it no user could ever be granted a tenant.
@@ -1517,6 +1595,18 @@ Rules:
   # name carries the AWS-assigned random suffix (e.g. vpce-XXX-abcdef12.s3...)
   # which cannot be derived from the id alone, so without it presigned URLs
   # would target a non-existent host and browser uploads would NXDOMAIN.
+  SimulatorControlEndpointNeedsFunctionArn:
+    RuleCondition: !Not [ !Equals [ !Ref FeaturePlatformSimulatorControlEndpoint, "" ] ]
+    Assertions:
+      - Assert: !Not [ !Equals [ !Ref FeaturePlatformSimulatorControlFunctionArn, "" ] ]
+        AssertDescription: "FeaturePlatformSimulatorControlFunctionArn is required when FeaturePlatformSimulatorControlEndpoint is set."
+
+  SimulatorControlFunctionArnNeedsEndpoint:
+    RuleCondition: !Not [ !Equals [ !Ref FeaturePlatformSimulatorControlFunctionArn, "" ] ]
+    Assertions:
+      - Assert: !Not [ !Equals [ !Ref FeaturePlatformSimulatorControlEndpoint, "" ] ]
+        AssertDescription: "FeaturePlatformSimulatorControlEndpoint is required when FeaturePlatformSimulatorControlFunctionArn is set."
+
   S3VpcEndpointOverridePairing:
     RuleCondition: !Not [ !Equals [ !Ref S3VpcEndpointIdOverride, "" ] ]
     Assertions:
@@ -1621,6 +1711,10 @@ Conditions:
   # General rules
   ShouldAllowSignUpEmailDomain:
     !Not [ !Equals [ !Ref AllowedSignUpEmailDomain, "" ] ]
+  UseSesForCognitoEmail:
+    !Not [ !Equals [ !Ref CognitoEmailSesIdentityArn, "" ] ]
+  HasCognitoEmailFromAddress:
+    !Not [ !Equals [ !Ref CognitoEmailFromAddress, "" ] ]
   ShouldEnableGeoRestriction: !Not [ !Equals [ !Ref CloudFrontAllowedGeos, "" ] ]
   ShouldEnablePostProcessingLambdaHook:
     !Not [ !Equals [ !Ref PostProcessingLambdaHookFunctionArn, "" ] ]
@@ -1669,6 +1763,12 @@ Conditions:
     !Not [ !Equals [ !Ref PublicArtifactsBucket, "" ] ]
 
   IsS3VectorsVectorStore: !Equals [ !Ref KnowledgeBaseVectorStore, "S3_VECTORS" ]
+  # Section embeddings in their own S3 Vectors bucket (#2176).
+  ShouldCreateSectionVectors: !Equals [ !Ref SectionVectorSearch, "ENABLED" ]
+  # The stack key must let the S3 Vectors indexing service use it for either store.
+  GrantS3VectorsIndexingOnKey: !Or
+    - !Condition IsS3VectorsVectorStore
+    - !Condition ShouldCreateSectionVectors
   CreateAgentCoreLambda: !Equals [ !Ref EnableMCP, "true" ]
   CreateExternalAppClient: !Equals [ !Ref EnableMCP, "true" ]
   HasExternalIdP: !Not [ !Equals [ !Ref ExternalIdPType, "" ] ]
@@ -1801,8 +1901,10 @@ Metadata:
   # of removing the wrong resources. (An idp-cli from before this key existed does
   # not read it.) Raise it, with SUPPORTED_TRANSFORM_FORMAT in
   # lib/idp_sdk/idp_sdk/_core/template_transform.py, whenever a change to this
-  # template changes what either transform has to remove or rewrite.
-  IdpTransformFormat: 2
+  # template would make a transform written for the previous value remove the wrong
+  # set or leave an invalid template; something it would leave harmlessly (an unused
+  # parameter, a condition or rule whose parameters are still declared) needs none.
+  IdpTransformFormat: 3
   cfn-lint:
     config:
       ignore_checks:
@@ -1818,6 +1920,8 @@ Metadata:
           - TenantGrantSource
           - TenantSelection
           - RefreshTokenValidityHours
+          - CognitoEmailSesIdentityArn
+          - CognitoEmailFromAddress
       - Label:
           default: "Configuration"
         Parameters:
@@ -1843,6 +1947,10 @@ Metadata:
           - KnowledgeBaseVectorStore
           - KnowledgeBaseEmbeddingModel
           - KnowledgeBaseModelId
+      - Label:
+          default: "Section Search"
+        Parameters:
+          - SectionVectorSearch
       - Label:
           default: "Post Processing"
         Parameters:
@@ -1965,6 +2073,8 @@ Metadata:
         Parameters:
           - EnableFeaturePlatform
           - FeaturePlatformSimulatorEndpoint
+          - FeaturePlatformSimulatorControlEndpoint
+          - FeaturePlatformSimulatorControlFunctionArn
           - FeaturePlatformSubscriptionMode
           - FeaturePlatformDefaultCustomerIdentifier
           - DefaultFeatureId
@@ -2015,6 +2125,10 @@ Metadata:
         default: "Enable Feature Platform"
       FeaturePlatformSimulatorEndpoint:
         default: "Marketplace/Simulator Endpoint (optional - auto-subscribe if blank)"
+      FeaturePlatformSimulatorControlEndpoint:
+        default: "Simulator Control Endpoint (optional - IAM-authorized function URL)"
+      FeaturePlatformSimulatorControlFunctionArn:
+        default: "Simulator Control Function ARN (required with the control endpoint)"
       FeaturePlatformSubscriptionMode:
         default: "Marketplace Subscription Check (live Agreement API, or skip)"
       FeaturePlatformDefaultCustomerIdentifier:
@@ -2053,6 +2167,8 @@ Metadata:
         default: "Knowledge Base Embedding Model"
       KnowledgeBaseModelId:
         default: "Knowledge Base Model Id"
+      SectionVectorSearch:
+        default: "Section Vector Search"
       BedrockGuardrailId:
         default: "Bedrock Guardrail Id"
       BedrockGuardrailVersion:
@@ -3129,6 +3245,7 @@ Resources:
       Timeout: 900
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           LOG_LEVEL: !Ref LogLevel
@@ -3187,6 +3304,19 @@ Resources:
             TableName: !Ref IdHelperChatMemoryTable
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTable
+        # The MCP search tool runs the Analytics agent, which has search_document_sections (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -3245,6 +3375,23 @@ Resources:
             # No s3:DeleteObject: nothing this function runs deletes an object. A
             # reprocess is the reprocess resolver's work, under its own role, and
             # the MCP content bucket expires its objects by lifecycle rule.
+            #
+            # An existing ReportingBucketName encrypted with a key of its own: the
+            # Analytics agent's Athena queries read the Parquet data and the query
+            # results with this function's credentials (kms:Decrypt) and write the
+            # results under the bucket's default encryption (kms:GenerateDataKey).
+            # S3 makes both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:GetTable
@@ -4029,7 +4176,9 @@ Resources:
               Action:
                 - cognito-idp:CreateUserPoolClient
                 - cognito-idp:DeleteUserPoolClient
-                - cognito-idp:DescribeUserPoolClient
+                # The Inbox expands a group recipient through this when the
+                # function has USER_POOL_ID (scripts/tests/test_cognito_grants.py).
+                - cognito-idp:ListUsersInGroup
               Resource: !GetAtt UserPool.Arn
             - Effect: Allow
               Action:
@@ -4221,6 +4370,7 @@ Resources:
       TemplateURL: ./patterns/unified/.aws-sam/packaged.yaml
       Parameters:
         StackName: !Ref AWS::StackName
+        SectionVectorIndexArn: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, ""]
         InputBucket: !Ref InputBucket
         DiscoveryBucket: !Ref DiscoveryBucket
         DiscoveryTrackingTable: !Ref DiscoveryTrackingTable
@@ -4335,6 +4485,7 @@ Resources:
     Properties:
       TemplateURL: ./nested/api-resolvers/.aws-sam/packaged.yaml
       Parameters:
+        SectionVectorIndexArn: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, ""]
         # GraphQL API removed: the nested stack now hosts only the REST API +
         # dispatcher. The GraphQLApiId/GraphQLApiArn/GraphQLApiUrl params are no
         # longer passed (the nested template no longer declares them).
@@ -4425,8 +4576,8 @@ Resources:
           - UseCanadaKnowledgeBaseModel
           - "ca.amazon.nova-lite-v1:0"
           - !Ref KnowledgeBaseModelId
-        ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
-        ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
+        # TestResultsResolverFunction queries the reporting bucket through Athena.
+        ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
                 
         # Every function in this stack is an image ImageBootstrap has copied here.
         ImageRepositoryUri: !If
@@ -4439,6 +4590,10 @@ Resources:
         UsersTableArn: !GetAtt UsersTable.Arn
         TenantIsolationMode: !Ref TenantIsolationMode
         TenantGrantSource: !Ref TenantGrantSource
+        # Contract revision 3: the client values this nested stack publishes under
+        # /idp/<stack>/ with the Feature Platform (idp_sdk._core.stack_info).
+        PublishClientValues: !If [IsFeaturePlatformEnabled, "true", "false"]
+        AllowedSignUpEmailDomain: !Ref AllowedSignUpEmailDomain
 
         # S3 VPC endpoint URL - passed to presigner resolver Lambdas only when
         # explicitly opted in (S3PresignedUrlViaVpcEndpoint=true or BYO override).
@@ -4526,7 +4681,7 @@ Resources:
         CalculateCapacityResolverFunctionArn: !GetAtt CalculateCapacityResolverFunction.Arn
         VersionCheckResolverFunctionArn: !GetAtt VersionCheckResolverFunction.Arn
 
-        # Feature-platform UI-field resolver ARNs. The 6 UI-facing feature
+        # Feature-platform UI-field resolver ARNs. The UI-facing feature
         # fields route through this HTTP API dispatcher; their resolver Lambdas
         # live in the FeaturePlatformStack nested stack, so the ARNs flow
         # FeaturePlatformStack Outputs -> here -> dispatcher FIELD_FUNCTION_MAP.
@@ -4590,7 +4745,7 @@ Resources:
   # bucket declared in config_library/extensions-marketplace.yaml.
 
   # Ordering note: APIRESOLVERSTACK now consumes FeaturePlatformStack's resolver
-  # function ARNs (the 6 UI fields) via !GetAtt FeaturePlatformStack.Outputs.*,
+  # function ARNs (the UI-facing feature fields) via !GetAtt FeaturePlatformStack.Outputs.*,
   # which makes APIRESOLVERSTACK implicitly depend on FeaturePlatformStack. The old
   # explicit "FeaturePlatformStack DependsOn APIRESOLVERSTACK" was for attaching
   # GraphQL resolvers to the main schema; with the GraphQL API gone it is removed (and
@@ -4656,6 +4811,19 @@ Resources:
           - ShouldCreateReportingBucket
           - !Ref ReportingBucket
           - !Ref ReportingBucketName
+        # The key that encrypts the reporting bucket's objects, published as the
+        # host value ReportingBucketKmsKeyArn: this stack's key for the bucket it
+        # creates (ReportingBucket's KMSMasterKeyID), the given key for an
+        # existing bucket, and blank (not published) for an existing bucket given
+        # without one, whose key this stack does not know.
+        ReportingBucketKmsKeyArn: !If
+          - ShouldCreateReportingBucket
+          - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref ReportingBucketKmsKeyArn
+        # Published as the host value TrackingIndexBackfillStateMachineArn, the
+        # value the stack's own functions read as
+        # TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN.
+        TrackingIndexBackfillStateMachineArn: !Ref BackfillStateMachine
 
         # Region of the artifacts bucket (= this stack's region), used to build
         # the bare OSS feature template URL in getFeatureLaunchUrl.
@@ -4663,6 +4831,11 @@ Resources:
         # Simulator base URL: the buyer-console redirect target AND the endpoint
         # override for the emulated AWS Marketplace APIs. Blank = real AWS.
         SimulatorEntitlementEndpoint: !Ref FeaturePlatformSimulatorEndpoint
+        # The simulator's IAM-authorized control endpoint and its function: the
+        # unsubscribe call is signed for it, and the resolver role may invoke
+        # that one function. Blank = the unsigned call above.
+        SimulatorControlEndpoint: !Ref FeaturePlatformSimulatorControlEndpoint
+        SimulatorControlFunctionArn: !Ref FeaturePlatformSimulatorControlFunctionArn
         # The mode is passed through verbatim - it is NOT inferred from whether
         # an endpoint is set. Inferring it made the production path
         # ('marketplace-live') unreachable whenever a simulator endpoint was
@@ -4721,7 +4894,7 @@ Resources:
           - !Ref EgressSecurityGroupId
           - !Ref AWS::NoValue
         # A Terraform host's extension pages read extension modules only from
-        # where this release published them, and may start the runner.
+        # where this release published them.
         ArtifactBucketName: "<ARTIFACT_BUCKET_TOKEN>"
         LoggingBucketName: !Ref LoggingBucket
         # The version-free prefix: the catalog publishes extensions under
@@ -4729,6 +4902,18 @@ Resources:
         # release version.
         ArtifactPrefix: "<PUBLIC_ARTIFACTS_PREFIX_TOKEN>"
         EnableExtensionTerraformRunner: !Ref EnableExtensionTerraformRunner
+        # The client values the nested stack publishes under /idp/<stack>/ so
+        # idp-cli and the SDK can address this deployment through Parameter Store
+        # (idp_sdk._core.stack_info), each the value of the output StackInfo
+        # reads on the CloudFormation path.
+        StateMachineArn: !GetAtt PATTERNSTACK.Outputs.StateMachineArn
+        LookupFunctionName: !Ref LookupFunction
+        DocumentQueueUrl: !Ref DocumentQueue
+        HITLTableName: !Ref HITLTable
+        EvaluationBaselineBucketName: !If
+          - ShouldCreateEvaluationBaselineBucket
+          - !Ref EvaluationBaselineBucket
+          - !Ref EvaluationBaselineBucketName
 
   # Host values for extensions that only this template can write: the Feature
   # Platform stack cannot take the web endpoint, which APIRESOLVERSTACK serves and
@@ -5017,7 +5202,7 @@ Resources:
                   "AWS:SourceArn": !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
             - !Ref AWS::NoValue
           - !If
-            - IsS3VectorsVectorStore
+            - GrantS3VectorsIndexingOnKey
             - Sid: Allow S3 Vectors indexing service to use the key
               Effect: Allow
               Principal:
@@ -5037,6 +5222,133 @@ Resources:
     Properties:
       AliasName: !Sub "alias/${AWS::StackName}-customer-encryption-key"
       TargetKeyId: !Ref CustomerManagedEncryptionKey
+
+  ##########################################################################
+  # Section vector search (#2176): one S3 Vectors bucket and index holding an
+  # embedding of each classified section, written by the classification step
+  # when a profile sets classification.section_vectors.enabled, searched by the
+  # Analytics agent's search_document_sections tool, and deleted with the
+  # document (idp_common.section_vectors). Its own bucket rather than an index in
+  # the knowledge base's, so it exists whatever the knowledge base settings are and
+  # no knowledge-base role can delete it. Encrypted with the stack key, whose
+  # policy grants the S3 Vectors indexing service (GrantS3VectorsIndexingOnKey);
+  # a supplied key needs that grant in its own policy.
+  ##########################################################################
+  SectionVectorBucket:
+    Type: AWS::S3Vectors::VectorBucket
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      EncryptionConfiguration:
+        SseType: "aws:kms"
+        KmsKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+
+  SectionVectorIndex:
+    Type: AWS::S3Vectors::Index
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      VectorBucketArn: !GetAtt SectionVectorBucket.VectorBucketArn
+      IndexName: sections
+      DataType: float32
+      # idp_common.section_vectors.DIMENSION; BedrockClient asks Cohere Embed v4
+      # for 1,024 dimensions. Changing it replaces the index and its vectors.
+      Dimension: 1024
+      DistanceMetric: cosine
+      MetadataConfiguration:
+        # idp_common.section_vectors.NON_FILTERABLE_KEYS. The object key can be
+        # longer than the 2 KB filterable metadata allows.
+        NonFilterableMetadataKeys:
+          - document_id
+          - page_ids
+      Tags:
+        - Key: "idp:embedding"
+          Value: "cohere.embed-v4:0@1024"
+
+  SectionVectorSweepLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
+
+  # Deletes the vectors of documents past their tracking row's expiry
+  # (DataRetentionInDays), which the S3 lifecycle and DynamoDB TTL remove without
+  # passing through the delete path. A search never returns them after expiry.
+  SectionVectorSweepFunction:
+    Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
+    Condition: ShouldCreateSectionVectors
+    Metadata:
+      IdpImage:
+        source: src/lambda/section_vector_sweep
+        recipe: python
+      cfn_nag:
+        rules_to_suppress:
+          - id: W92
+            reason: "Function does not require reserved concurrency; it runs once a day"
+    # checkov:skip=CKV_AWS_116: "A failed daily sweep is repeated by the next day's run; a DLQ would add nothing"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency; it runs once a day"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold resource names only"
+    Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:section-vector-sweep>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      MemorySize: 512
+      Timeout: 900
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          SECTION_VECTOR_INDEX_ARN: !GetAtt SectionVectorIndex.IndexArn
+      LoggingConfig:
+        LogGroup: !Ref SectionVectorSweepLogGroup
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3vectors:ListVectors
+                - s3vectors:GetVectors
+                - s3vectors:DeleteVectors
+              Resource: !GetAtt SectionVectorIndex.IndexArn
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SectionVectorSweepLogGroup}"
+                - !GetAtt SectionVectorSweepLogGroup.Arn
+
+  SectionVectorSweepSchedule:
+    Type: AWS::Events::Rule
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      Description: Daily deletion of expired documents' section vectors.
+      ScheduleExpression: "cron(45 4 * * ? *)"
+      State: ENABLED
+      Targets:
+        - Id: SectionVectorSweep
+          Arn: !GetAtt SectionVectorSweepFunction.Arn
+
+  SectionVectorSweepPermission:
+    Type: AWS::Lambda::Permission
+    Condition: ShouldCreateSectionVectors
+    Properties:
+      FunctionName: !Ref SectionVectorSweepFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub "events.${AWS::URLSuffix}"
+      SourceArn: !GetAtt SectionVectorSweepSchedule.Arn
 
   ##########################################################################
   # MCP Content Bucket for base64 document processing
@@ -6619,7 +6931,7 @@ Resources:
           projection.enabled: "true"
           projection.date.type: "date"
           projection.date.format: "yyyy-MM-dd"
-          projection.date.range: "2024-01-01,2030-12-31"
+          projection.date.range: "2024-01-01,NOW+1YEARS"
           projection.date.interval: "1"
           projection.date.interval.unit: "DAYS"
           storage.location.template: !Sub
@@ -6723,7 +7035,7 @@ Resources:
           projection.enabled: "true"
           projection.date.type: "date"
           projection.date.format: "yyyy-MM-dd"
-          projection.date.range: "2024-01-01,2030-12-31"
+          projection.date.range: "2024-01-01,NOW+1YEARS"
           projection.date.interval: "1"
           projection.date.interval.unit: "DAYS"
           storage.location.template: !Sub
@@ -6817,7 +7129,7 @@ Resources:
           projection.enabled: "true"
           projection.date.type: "date"
           projection.date.format: "yyyy-MM-dd"
-          projection.date.range: "2024-01-01,2030-12-31"
+          projection.date.range: "2024-01-01,NOW+1YEARS"
           projection.date.interval: "1"
           projection.date.interval.unit: "DAYS"
           storage.location.template: !Sub
@@ -6895,7 +7207,7 @@ Resources:
           projection.enabled: "true"
           projection.date.type: "date"
           projection.date.format: "yyyy-MM-dd"
-          projection.date.range: "2024-01-01,2030-12-31"
+          projection.date.range: "2024-01-01,NOW+1YEARS"
           projection.date.interval: "1"
           projection.date.interval.unit: "DAYS"
           storage.location.template: !Sub
@@ -7304,7 +7616,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -7383,7 +7695,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -7674,6 +7986,41 @@ Resources:
                   - HasReportingBucketKmsKey
                   - !Ref ReportingBucketKmsKeyArn
                   - !Ref AWS::NoValue
+        # The bucket is versioned, so the moved original is deleted with every
+        # version and delete marker (delete_every_version: ListObjectVersions with
+        # the key as prefix, then DeleteObjects by VersionId); a delete without a
+        # version id leaves the moved rows recoverable as a noncurrent version.
+        # Only the old layout, metering/date=X/<file>.parquet: the Deny keeps the
+        # hour-partitioned copies out of reach, since an IAM * also matches "/".
+        # The listing with prefix metering/ finds the versions an earlier run
+        # left behind (_sweep_leftovers).
+        # scripts/tests/test_reporting_row_version_grants.py checks both.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucketVersions
+              Resource: !Sub
+                - "arn:${AWS::Partition}:s3:::${Bucket}"
+                - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+              Condition:
+                StringLike:
+                  "s3:prefix":
+                    - "metering/"
+                    - "metering/date=*"
+            - Effect: Allow
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/metering/date=*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+            - Effect: Deny
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/metering/date=*/hour=*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -7745,7 +8092,11 @@ Resources:
       # to rescue hour=00 files, they will need a purpose-built script
       # that lists the ``hour=00`` prefix and re-infers hour from each
       # file's own timestamp column (not shipped today).
-      MigrationVersion: "1.1-hour-partition-inference-fix"
+      #
+      # 1.2: the moved original is deleted with every version, and the
+      # versions an earlier run left under old names are deleted too
+      # (_sweep_leftovers), so an already-migrated stack runs it once.
+      MigrationVersion: "1.2-delete-every-version"
 
   ##########################################################################
   # Data Mart Rollup Lambda - hourly + daily aggregations for the IDP Monitor
@@ -8847,6 +9198,18 @@ Resources:
                   - kms:Decrypt
                   - kms:DescribeKey
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              # An existing ReportingBucketName encrypted with a key of its own:
+              # the crawler reads the Parquet objects it catalogs and writes
+              # nothing there, so kms:Decrypt only, through S3 in this Region.
+              - !If
+                - HasReportingBucketKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ReportingBucketKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+                - !Ref AWS::NoValue
 
   EvaluationBaselineBucket:
     Type: AWS::S3::Bucket
@@ -10979,6 +11342,7 @@ Resources:
         LogGroup: !Ref WorkflowTrackerLogGroup
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           LOG_LEVEL: !Ref LogLevel
           CONCURRENCY_TABLE: !Ref ConcurrencyTable
           METRIC_NAMESPACE: !Ref AWS::StackName
@@ -11016,7 +11380,24 @@ Resources:
           # Document history entries (run_finished, review finalize) are written
           # to the tracking table (Crud grant below).
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
+          # Named in each "IDP Document Status Change" event, so a consumer can
+          # tell this stack's documents from another's on the shared default bus.
+          STACK_NAME: !Ref AWS::StackName
       Policies:
+        # Deleting a superseded original deletes its section vectors (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                  - s3vectors:DeleteVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         # Review queues: item activation and finalize writes (HITLTable).
         - Statement:
             - Effect: Allow
@@ -11151,6 +11532,17 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowTrackerLogGroup}"
                 - !GetAtt WorkflowTrackerLogGroup.Arn
+        # The "IDP Document Status Change" event, published after the final
+        # status write (docs/document-status-events.md): the default bus only,
+        # and only events with this function's source. Last in the list, so the
+        # inline policies before it keep their names.
+        - Statement:
+            - Effect: Allow
+              Action: events:PutEvents
+              Resource: !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/default"
+              Condition:
+                StringEquals:
+                  "events:source": idp.workflow-tracker
 
   WorkflowTrackerLogGroup:
     Type: AWS::Logs::LogGroup
@@ -11481,7 +11873,7 @@ Resources:
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
-    # checkov:skip=CKV_AWS_116: "DLQ not required for this functions as it is called sychronously"
+    # checkov:skip=CKV_AWS_116: "DLQ not required: the workflow tracker calls this synchronously, and asynchronously only when short of time; the handler answers the failures it catches with a status code rather than an error, so those leave nothing for a DLQ, and a timeout or crash is logged by the function itself"
     Properties:
       PackageType: Image
       ImageUri: !Sub
@@ -11541,6 +11933,46 @@ Resources:
               Condition:
                 StringLike:
                   s3:prefix: config_revisions/*
+        # A document processed again after an upgrade moves its rows from the name
+        # an earlier release gave them to the current one, and the earlier object
+        # is deleted with every version (delete_every_version), so the moved rows do
+        # not stay behind as a noncurrent version that a later deletion of the
+        # document cannot reach. Only the folders whose writes carry an earlier name
+        # (each legacy_key in save_reporting_data.py; the grant test reads them).
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucketVersions
+              Resource: !Sub
+                - "arn:${AWS::Partition}:s3:::${Bucket}"
+                - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+              Condition:
+                StringLike:
+                  "s3:prefix":
+                    - "document_reviews/*"
+                    - "document_sections/*"
+                    - "metering/*"
+                    - "rule_validation_details/*"
+                    - "rule_validation_summary/*"
+            - Effect: Allow
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/document_reviews/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/document_sections/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/metering/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/rule_validation_details/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/rule_validation_summary/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
         - Statement:
             - Effect: Allow
               Action:
@@ -11561,6 +11993,21 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # An existing ReportingBucketName encrypted with a key of its own:
+            # the writer reads earlier Parquet objects (GetObject, kms:Decrypt)
+            # and writes new ones under the bucket's default encryption
+            # (PutObject, kms:GenerateDataKey). Only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:CreateTable
@@ -12653,7 +13100,7 @@ Resources:
             # Inbox producer grants (lease notices go to one user; no Cognito).
             # No USER_POOL_ID and no cognito-idp grant: a group notice is refused
             # before any Cognito call. Held to the code by
-            # scripts/tests/test_review_queue_sweeper_cognito_grants.py.
+            # scripts/tests/test_cognito_grants.py.
             - Effect: Allow
               Action:
                 - dynamodb:PutItem
@@ -14176,6 +14623,7 @@ Resources:
           - !Ref AWS::NoValue
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           QUICK_START_ENABLED: !Ref EnableQuickStartWidget
@@ -14236,6 +14684,19 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentChatProcessorLogGroup
       Policies:
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         # The agents' document, log and trace tools apply the caller's
         # configuration-profile scope (idp_common.agents.common.caller_context),
         # read from the caller's UsersTable row on either key space: the SUB#<sub>
@@ -14325,6 +14786,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -14484,6 +14961,25 @@ Resources:
                 - states:GetExecutionHistory
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}*"
+            # analyze_workflow_execution and retrieve_document_context follow a
+            # failure inside a Distributed Map (the section loop of a large
+            # document, a section's shard Map) to the child execution it happened
+            # in, listed with ListExecutions(mapRunArn=...) (#2498). The service
+            # authorization reference lists both the mapRun and the stateMachine
+            # resource types for ListExecutions without saying which a mapRunArn
+            # request is checked against, so both are granted, for the document
+            # processing state machine only: its Map Runs and the state machine.
+            # The child's history is read under
+            # the grant above, whose trailing wildcard covers the child execution
+            # ARN execution:<state machine>/<label>:<id>.
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:${StateMachineName}/*"
+                  - StateMachineName: !GetAtt PATTERNSTACK.Outputs.StateMachineName
+                - !GetAtt PATTERNSTACK.Outputs.StateMachineArn
             - Effect: Allow
               Action:
                 - xray:GetTraceSummaries
@@ -14568,6 +15064,7 @@ Resources:
       Timeout: 900
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           # The Lambda Web Adapter runs as an extension in the image and
           # starts run.sh, the image's entry point; it streams the response.
           AWS_LWA_INVOKE_MODE: response_stream
@@ -14634,6 +15131,19 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref ChatStreamProcessorLogGroup
       Policies:
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         - Statement:
             # Configuration-profile revision bodies (config_revisions/<profile>/).
             # This function saves profiles, and a save that cannot cut a revision
@@ -14713,6 +15223,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             # OpenAI GPT-5.x models are served via the bedrock-mantle endpoint.
             - Effect: Allow
@@ -14850,6 +15376,25 @@ Resources:
                 - states:GetExecutionHistory
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}*"
+            # analyze_workflow_execution and retrieve_document_context follow a
+            # failure inside a Distributed Map (the section loop of a large
+            # document, a section's shard Map) to the child execution it happened
+            # in, listed with ListExecutions(mapRunArn=...) (#2498). The service
+            # authorization reference lists both the mapRun and the stateMachine
+            # resource types for ListExecutions without saying which a mapRunArn
+            # request is checked against, so both are granted, for the document
+            # processing state machine only: its Map Runs and the state machine.
+            # The child's history is read under
+            # the grant above, whose trailing wildcard covers the child execution
+            # ARN execution:<state machine>/<label>:<id>.
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:${StateMachineName}/*"
+                  - StateMachineName: !GetAtt PATTERNSTACK.Outputs.StateMachineName
+                - !GetAtt PATTERNSTACK.Outputs.StateMachineArn
             - Effect: Allow
               Action:
                 - xray:GetTraceSummaries
@@ -14920,17 +15465,15 @@ Resources:
           - "*"
         MaxAge: 600
 
-  # Allow the authenticated Cognito Identity Pool role to invoke the Function
-  # URL (FunctionUrlAuthType=AWS_IAM requires both the resource permission here
-  # and the lambda:InvokeFunctionUrl grant on the caller's role).
+  # Resource permission for the Function URL. Its principal is the account,
+  # which delegates to the account's IAM, so the caller's identity policy decides
+  # (CognitoAuthorizedRole's ChatStreamInvoke, below, which grants both invoke
+  # actions). A role-ARN principal is not accepted here.
   ChatStreamProcessorUrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
       FunctionName: !Ref ChatStreamProcessorFunction
       Action: lambda:InvokeFunctionUrl
-      # Principal is the account: for AuthType=AWS_IAM the actual gate is the
-      # caller's IAM identity policy (CognitoAuthorizedRole's ChatStreamInvoke
-      # grant above). A role-ARN principal is not accepted here.
       Principal: !Ref AWS::AccountId
       FunctionUrlAuthType: AWS_IAM
 
@@ -15067,14 +15610,17 @@ Resources:
           AttributeType: S
         - AttributeName: SweepSK
           AttributeType: S
+        - AttributeName: QueueProfilePK
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
         - AttributeName: SK
           KeyType: RANGE
       GlobalSecondaryIndexes:
-        # Final from day one: DynamoDB rejects changes to an existing GSI's keys or
-        # projection on stack update. All four are sparse.
+        # Final once deployed: DynamoDB rejects changes to an existing GSI's keys or
+        # projection on stack update, and creates at most one GSI per table update,
+        # so an index is added one per release. All five are sparse.
         # QueueIndex: every OPEN or CLAIMED item of a queue, oldest first.
         - IndexName: QueueIndex
           KeySchema:
@@ -15093,7 +15639,7 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
-        # OwnerIndex: a reviewer's CLAIMED items (My Work), in claim order.
+        # OwnerIndex: a reviewer's CLAIMED items (Home > Tasks), in claim order.
         - IndexName: OwnerIndex
           KeySchema:
             - AttributeName: OwnerPK
@@ -15108,6 +15654,17 @@ Resources:
             - AttributeName: SweepPK
               KeyType: HASH
             - AttributeName: SweepSK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        # QueueProfileIndex: a queue's OPEN or CLAIMED items of one configuration
+        # profile, oldest first, so a caller scoped to some profiles reads only
+        # theirs. Added in 0.7.1, the only index that release adds to this table.
+        - IndexName: QueueProfileIndex
+          KeySchema:
+            - AttributeName: QueueProfilePK
+              KeyType: HASH
+            - AttributeName: QueueSK
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
@@ -15584,6 +16141,7 @@ Resources:
           - !Ref AWS::NoValue
       Environment:
         Variables:
+          SECTION_VECTOR_INDEX_ARN: !If [ShouldCreateSectionVectors, !GetAtt SectionVectorIndex.IndexArn, !Ref AWS::NoValue]
           LOG_LEVEL: !Ref LogLevel
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
@@ -15631,6 +16189,19 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentProcessorLogGroup
       Policies:
+        # The Analytics agent's search_document_sections tool (#2176).
+        - !If
+          - ShouldCreateSectionVectors
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - s3vectors:QueryVectors
+                  - s3vectors:GetVectors
+                Resource: !GetAtt SectionVectorIndex.IndexArn
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref AWS::NoValue
         # The agents' document, log and trace tools apply the caller's
         # configuration-profile scope (idp_common.agents.common.caller_context),
         # read from the caller's UsersTable row on either key space: the SUB#<sub>
@@ -15685,6 +16256,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -15844,6 +16431,25 @@ Resources:
                 - states:GetExecutionHistory
               Resource:
                 - !Sub "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}*"
+            # analyze_workflow_execution and retrieve_document_context follow a
+            # failure inside a Distributed Map (the section loop of a large
+            # document, a section's shard Map) to the child execution it happened
+            # in, listed with ListExecutions(mapRunArn=...) (#2498). The service
+            # authorization reference lists both the mapRun and the stateMachine
+            # resource types for ListExecutions without saying which a mapRunArn
+            # request is checked against, so both are granted, for the document
+            # processing state machine only: its Map Runs and the state machine.
+            # The child's history is read under
+            # the grant above, whose trailing wildcard covers the child execution
+            # ARN execution:<state machine>/<label>:<id>.
+            - Effect: Allow
+              Action:
+                - states:ListExecutions
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:mapRun:${StateMachineName}/*"
+                  - StateMachineName: !GetAtt PATTERNSTACK.Outputs.StateMachineName
+                - !GetAtt PATTERNSTACK.Outputs.StateMachineArn
             - Effect: Allow
               Action:
                 - xray:GetTraceSummaries
@@ -15989,8 +16595,21 @@ Resources:
                   - "The ApplicationWebURL is shown in the CloudFormation stack Outputs"
       AutoVerifiedAttributes:
         - email
-      EmailConfiguration:
-        EmailSendingAccount: COGNITO_DEFAULT
+      # Cognito's default email unless CognitoEmailSesIdentityArn names an SES
+      # identity (#2794). Off, the property renders exactly as before, so an
+      # existing pool sees no change. On, Cognito sends through the identity with
+      # its AWSServiceRoleForAmazonCognitoIdpEmailService service-linked role
+      # (ses:SendEmail and ses:SendRawEmail), which it creates with the deploying
+      # principal's credentials on first use; this stack grants SES nothing.
+      EmailConfiguration: !If
+        - UseSesForCognitoEmail
+        - EmailSendingAccount: DEVELOPER
+          SourceArn: !Ref CognitoEmailSesIdentityArn
+          From: !If
+            - HasCognitoEmailFromAddress
+            - !Ref CognitoEmailFromAddress
+            - !Ref AWS::NoValue
+        - EmailSendingAccount: COGNITO_DEFAULT
       EmailVerificationMessage: >-
         Please verify your email to complete account registration. Confirmation Code
         {####}.
@@ -16784,12 +17403,15 @@ Resources:
         # streaming Function URL (AuthType=AWS_IAM) under the httpapi transport.
         # This is the identity-side grant the SigV4-signed browser request needs.
         #
-        # NB: a Function URL invocation requires lambda:InvokeFunction - NOT
-        # lambda:InvokeFunctionUrl. The latter gates the FunctionUrlConfig, not
-        # the invoke; granting only InvokeFunctionUrl yields a 403
-        # AccessDeniedException at invoke time (verified against the live
-        # us-west-2 Function URL: InvokeFunctionUrl alone -> 403,
-        # InvokeFunction -> 200). InvokeFunctionUrl is kept for completeness.
+        # Both actions are required. The Lambda Developer Guide ("Control access
+        # to Lambda function URLs", AWS_IAM auth type) states that a function URL
+        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction.
+        # InvokeFunction is required: a live us-west-2 chat function URL returned
+        # 403 for InvokeFunctionUrl alone and 200 for InvokeFunction alone.
+        # InvokeFunctionUrl is required because the guide requires it, and the
+        # note at the top of that page says new function URLs require both
+        # starting in October 2025. Neither may be dropped.
+        # scripts/tests/test_function_url_invoke_grants.py holds the pair.
         - PolicyName: ChatStreamInvoke
           PolicyDocument:
             Version: 2012-10-17
@@ -18285,42 +18907,28 @@ Resources:
             #     attacker-controlled https:// origin is blocked. Realtime
             #     subscriptions (wss) and localhost:* (dev) retained. The
             #     `amplify://` and `blob:` schemes are not used.
-            #   - script-src: the blanket `https:` source is GONE (AppSec review
-            #     of v0.6.x - UI.T01: it permitted script from ANY https origin,
-            #     which defeats the directive). The only cross-origin source left
-            #     is the one host the app actually loads script from:
-            #     cdn.jsdelivr.net. `@monaco-editor/react` does NOT bundle
-            #     Monaco - its loader fetches
-            #     https://cdn.jsdelivr.net/npm/monaco-editor@<version>/min/vs at
-            #     runtime and nothing in src/ui calls `loader.config()` to point
-            #     it at a self-hosted copy, so dropping `https:` outright blanks
-            #     every Monaco editor in the UI (Configuration, Pricing, Model
-            #     limits, schema preview, page-text editor, document viewer).
-            #     Self-hosting Monaco out of the Web UI bucket would let this
-            #     last source go too; until then it is pinned to ONE origin -
-            #     and to that origin's `/npm/` prefix, which excludes
-            #     jsDelivr's `/gh/` and `/wp/` proxies (arbitrary GitHub repos
-            #     and WordPress plugins). A CSP path only prefix-matches when it
-            #     ends in `/`, and the version is chosen by
-            #     @monaco-editor/loader rather than by us, so pinning the
-            #     version too would turn a dependency bump into a blank editor.
+            #   - script-src 'self' only. The Monaco editor that
+            #     `@monaco-editor/react` loads is served from this origin: the
+            #     UI build copies the installed monaco-editor package's min/vs
+            #     directory to monaco/<version>/vs/ beside index.html
+            #     (src/ui/scripts/vite-plugin-monaco-assets.mjs) and
+            #     src/ui/src/monaco-loader-config.ts points the loader there,
+            #     so no third-party script source is needed (and an `https:`
+            #     source, which would admit script from any origin, stays out).
             #   - default-src 'self' covers every fetch directive not listed
             #     here (manifest-src, child-src, prefetch).
             #   - worker-src 'self' blob:: Monaco's AMD entry
-            #     (min/vs/editor/editor.main.js, loaded from the jsDelivr path
-            #     above) sets MonacoEnvironment.getWorker, which wraps each
-            #     language worker's jsDelivr URL in a same-origin `blob:` URL
-            #     (URL.createObjectURL of a one-line `importScripts(<url>)`) and
-            #     starts the Worker from that. Without worker-src the directive
-            #     falls back to script-src, which has no blob:, so the JSON/YAML
-            #     views lost their workers and ran that code on the main thread.
-            #     A blob: worker inherits this policy, so its importScripts of
-            #     the jsDelivr URL is still held to script-src. 'self' keeps the
-            #     pdf.js worker, a bundled same-origin asset, which script-src
-            #     'self' allowed before this directive existed.
-            #   - style-src: 'self' plus the one cross-origin stylesheet the app
-            #     loads, Monaco's editor.main.css, which the AMD loader fetched
-            #     from cdn.jsdelivr.net/npm/ above adds as a <link>.
+            #     (monaco/<version>/vs/editor/editor.main.js) sets
+            #     MonacoEnvironment.getWorker, which wraps each language worker's
+            #     URL in a `blob:` URL (URL.createObjectURL of a one-line
+            #     `importScripts(<url>)`) and starts the Worker from that. Without
+            #     worker-src the directive falls back to script-src, which has no
+            #     blob:, so the JSON/YAML views lost their workers and ran that
+            #     code on the main thread. A blob: worker inherits this policy,
+            #     so its importScripts is still held to script-src 'self'. 'self'
+            #     keeps the pdf.js worker, a bundled same-origin asset.
+            #   - style-src: 'self' (Monaco's stylesheet is served from
+            #     monaco/<version>/vs/ like the rest of the editor).
             #   - font-src 'self' data:: Cloudscape's and Monaco's fonts are
             #     data: URLs inside their CSS; nothing loads a font file from
             #     another origin.
@@ -18333,7 +18941,7 @@ Resources:
             #     The built index.html has no inline script (Vite emits one
             #     external module entry), and nothing the app runs needs string
             #     evaluation: Monaco's loader and editor arrive as <script src>
-            #     from the jsDelivr path above, and its worker loader probes for
+            #     from monaco/<version>/vs/ on this origin, and its worker loader probes for
             #     eval and falls back to importScripts; pdf.js would fall back to
             #     its interpreter too, and every getDocument call passes
             #     isEvalSupported: false so it does not probe; the class schema
@@ -18385,7 +18993,7 @@ Resources:
             #     any subdomain depth, which is why the app worked throughout.
             #     Removed rather than corrected, so the policy says what it does.
             #     Do not re-add a host with a wildcard anywhere but the front.
-            ContentSecurityPolicy: "script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
+            ContentSecurityPolicy: "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
 
           StrictTransportSecurity:
             Override: true
@@ -18621,8 +19229,16 @@ Resources:
                     - cloudfront:GetInvalidation
                   Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}"
                 - !Ref AWS::NoValue
-              - !If
-                - DeployInVPC
+        # A policy of its own, naming nothing else in the stack: a Terraform
+        # destroy keeps it until Lambda has released the function's network
+        # interfaces, which it cannot do for a policy that waits for a custom
+        # resource, as the one above does (issue 3044).
+        - !If
+          - DeployInVPC
+          - PolicyName: webui-deployer-vpc
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
                 - Effect: Allow
                   Action:
                     - ec2:CreateNetworkInterface
@@ -18632,7 +19248,7 @@ Resources:
                     - ec2:AssignPrivateIpAddresses
                     - ec2:UnassignPrivateIpAddresses
                   Resource: "*"
-                - !Ref AWS::NoValue
+          - !Ref AWS::NoValue
 
   WebUIDeployerLogGroup:
     Type: AWS::Logs::LogGroup
@@ -18847,12 +19463,15 @@ Resources:
                   dynamodb:LeadingKeys:
                     - "TenantIndex#__index"
         - Statement:
+            # Exactly the Cognito calls the handler makes (scripts/tests/
+            # test_cognito_grants.py). Group membership changes after creation are
+            # the user-sync stream's, not this function's. ListUsersInGroup reads
+            # the Annotator group's members for the user list.
             - Effect: Allow
               Action:
                 - cognito-idp:AdminCreateUser
                 - cognito-idp:AdminDeleteUser
                 - cognito-idp:AdminAddUserToGroup
-                - cognito-idp:AdminRemoveUserFromGroup
                 - cognito-idp:AdminListGroupsForUser
                 - cognito-idp:ListUsers
                 - cognito-idp:ListUsersInGroup
@@ -20036,27 +20655,14 @@ Resources:
             # REST dispatcher may invoke one (scripts/tests/test_resolver_invoke_grants.py).
             # One resolver also backs a custom resource and so is a target: the MCP
             # credential manager. No release's zip copy of it carries the resolver
-            # tag, but a stack deployed from a development build made after the tag
-            # was added and before the functions became images has one that does,
-            # and the probe this role sends it (which the shim answers) would be
-            # refused. So that logical id is left out of the tag deny, and the
-            # current image, which has the same logical id, is denied by its name
-            # below: what stays invocable is only the old copy, under its old name.
-            # The carve-out can go once no stack from those builds remains (#2783).
+            # tag, so the probe still reaches the previous release's copy, and the
+            # current image, which carries it, is denied with every other resolver.
             - Effect: Deny
               Action: lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
               Condition:
                 StringEquals:
                   "aws:ResourceTag/idp:api-resolver": "true"
-                StringNotEquals:
-                  "aws:ResourceTag/aws:cloudformation:logical-id":
-                    - McpCredentialManagerFunction
-            - Effect: Deny
-              Action: lambda:InvokeFunction
-              Resource:
-                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img"
-                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img:*"
             - Effect: Allow
               Action: lambda:GetCodeSigningConfig
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*"
@@ -20576,6 +21182,12 @@ Resources:
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerFunction, !Ref AWS::NoValue]
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerLogGroup, !Ref AWS::NoValue]
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeploymentG2, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorBucket, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorIndex, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepFunction, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepLogGroup, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepPermission, !Ref AWS::NoValue]
+        - !If [ShouldCreateSectionVectors, !Ref SectionVectorSweepSchedule, !Ref AWS::NoValue]
         - !If [UseCloudFrontHosting, !Ref SecurityHeadersPolicy, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref StagingBucket, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref StagingBucketPolicy, !Ref AWS::NoValue]
@@ -20887,6 +21499,13 @@ Outputs:
       without an Export cannot collide, and unlike the export it is readable from
       `describe-stacks` in every configuration.
     Value: !Ref TrackingTable
+  SectionVectorIndexArn:
+    Condition: ShouldCreateSectionVectors
+    Description: >-
+      ARN of the S3 Vectors index holding section embeddings (#2176). The SDK and
+      idp-cli read it to delete a document's vectors with the document.
+    Value: !GetAtt SectionVectorIndex.IndexArn
+
   HITLTableName:
     Description: >-
       Name of the DynamoDB table holding HITL review queue items, drafts, history

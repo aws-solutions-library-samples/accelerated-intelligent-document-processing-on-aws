@@ -45,6 +45,8 @@ const messages = defineMessages<{
   reextractedDocument: { readonly documentClass: string };
   reextractFailedSection: Failure;
   reextractFailedDocument: Failure;
+  reextractNoJob: NoMessageValues;
+  reextractNoReason: NoMessageValues;
   saveGroupingFailed: Failure;
   pagesMovedHeader: { readonly count: number; readonly ids: string };
   pagesMovedBody: Bold;
@@ -72,6 +74,8 @@ const messages = defineMessages<{
   emptyOtherSections: NoMessageValues;
   emptyHintPerSection: Bold;
   emptyHintSingle: Bold;
+  emptyHintPerSectionControls: Bold;
+  emptyHintSingleControls: Bold;
   emptyHintMerge: Bold;
   tiffPreview: NoMessageValues;
   regroupConsequence: Bold;
@@ -120,6 +124,18 @@ const messages = defineMessages<{
     defaultMessage: 'Could not re-extract this document: {error}',
     description:
       "Error in the section editor of a test-set item's edit page when Re-extract failed on a document with one section. {error} is why, as the request reported it, shown as is.",
+  },
+  reextractNoJob: {
+    id: 'editScreen.testSetSlots.reextractNoJob',
+    defaultMessage: 'No job returned',
+    description:
+      'Why Re-extract failed in the section editor of a test-set item\'s edit page, after "Could not re-extract this section:" or "Could not re-extract this document:": the server started no re-extraction job and gave no reason.',
+  },
+  reextractNoReason: {
+    id: 'editScreen.testSetSlots.reextractNoReason',
+    defaultMessage: 'Re-extraction failed',
+    description:
+      'Why Re-extract failed in the section editor of a test-set item\'s edit page, after "Could not re-extract this section:" or "Could not re-extract this document:": the re-extraction job failed and the server gave no reason.',
   },
   saveGroupingFailed: {
     id: 'editScreen.testSetSlots.saveGroupingFailed',
@@ -291,6 +307,20 @@ const messages = defineMessages<{
     description:
       "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class, on a document with one section. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
   },
+  emptyHintPerSectionControls: {
+    id: 'editScreen.testSetSlots.emptyHintPerSectionControls',
+    defaultMessage:
+      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, which re-extracts this section only and leaves the others as they are, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.',
+    description:
+      "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with several sections. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
+  },
+  emptyHintSingleControls: {
+    id: 'editScreen.testSetSlots.emptyHintSingleControls',
+    defaultMessage:
+      'To have the model populate it, change its class in <b>Edit Page Grouping</b> and choose <b>Re-extract</b>, or enter values by hand, with the controls below or in the <b>JSON Editor</b> tab.',
+    description:
+      "Last sentence of the notice that the open section has no field values, in the section editor of a test-set item's edit page, when the section has a class whose schema offers the Add field controls, on a document with one section. The controls below are the section editor's Add field and Add its fields buttons, under the notice. <b>…</b> marks bold text: Edit Page Grouping is a button in the section editor's header, Re-extract a button of the notice the editor then shows and JSON Editor a tab of the section editor.",
+  },
   emptyHintMerge: {
     id: 'editScreen.testSetSlots.emptyHintMerge',
     defaultMessage:
@@ -327,6 +357,17 @@ const client = generateClient();
 const logger = new ConsoleLogger('TestSetEditorSlots');
 
 const REEXTRACT_POLL_MS = 3000;
+/**
+ * The last sentence of the empty-section notice: re-extract (this section only on a
+ * document with several), or enter values by hand, naming the structure controls only
+ * where the editor offers them; merging the pages elsewhere for a section with no class.
+ */
+export const emptyHintMessage = (hasClass: boolean, perSection: boolean, structureEditable: boolean) => {
+  if (!hasClass) return messages.emptyHintMerge;
+  if (perSection) return structureEditable ? messages.emptyHintPerSectionControls : messages.emptyHintPerSection;
+  return structureEditable ? messages.emptyHintSingleControls : messages.emptyHintSingle;
+};
+
 /** Where a section's file records the class its fields were extracted under (#1816). */
 const EXTRACTED_AS_KEY = 'extractedAsClass';
 
@@ -540,7 +581,7 @@ export const useTestSetEditorSlots = ({
       logger.error('Re-grouping failed:', err);
       // Worded with this render's intl when the board's Save runs this: the board shows the
       // text of the error it catches.
-      throw new Error(intl.formatMessage(messages.saveGroupingFailed, { error: getErrorMessage(err) }));
+      throw new Error(intl.formatMessage(messages.saveGroupingFailed, { error: getErrorMessage(err, intl) }));
     }
 
     // Which sections actually changed, compared before the reload replaces the refs.
@@ -622,7 +663,7 @@ export const useTestSetEditorSlots = ({
         },
       });
       const job = started.data?.reextractTestSetDocument;
-      if (!job?.jobId) throw new Error('No job returned');
+      if (!job?.jobId) throw new Error(intl.formatMessage(messages.reextractNoJob));
 
       const deadline = Date.now() + REEXTRACT_TIMEOUT_MS;
       let status = job.status;
@@ -630,7 +671,7 @@ export const useTestSetEditorSlots = ({
         await new Promise((resolve) => setTimeout(resolve, REEXTRACT_POLL_MS));
         const polled = await client.graphql({ query: getDraftLabelJob, variables: { testSetId, jobId: job.jobId } });
         status = polled.data?.getDraftLabelJob?.status ?? status;
-        if (status === 'FAILED') throw new Error(polled.data?.getDraftLabelJob?.error || 'Re-extraction failed');
+        if (status === 'FAILED') throw new Error(polled.data?.getDraftLabelJob?.error || intl.formatMessage(messages.reextractNoReason));
       }
       if (status === 'RUNNING') {
         // Not an error: the job is still running and the harvest is idempotent.
@@ -647,7 +688,7 @@ export const useTestSetEditorSlots = ({
       setReextractNote({ kind: authored ? 'authored' : 'reextracted', sectionId, target, documentClass: documentClassType });
     } catch (err) {
       logger.error('Re-extraction failed:', err);
-      setReextractFailure({ target, error: getErrorMessage(err) });
+      setReextractFailure({ target, error: getErrorMessage(err, intl) });
     } finally {
       setIsReextracting(false);
     }
@@ -790,14 +831,7 @@ export const useTestSetEditorSlots = ({
             <FormattedMessage {...messages.emptyOtherSections} />{' '}
           </>
         )}
-        <FormattedMessage
-          {...(documentClassType && perSection
-            ? messages.emptyHintPerSection
-            : documentClassType
-              ? messages.emptyHintSingle
-              : messages.emptyHintMerge)}
-          values={{ b: bold }}
-        />
+        <FormattedMessage {...emptyHintMessage(!!documentClassType, perSection, ctx.structureEditable)} values={{ b: bold }} />
       </Alert>
     );
   };

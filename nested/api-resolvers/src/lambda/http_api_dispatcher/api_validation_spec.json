@@ -1858,7 +1858,15 @@
       ]
     },
     "listAnnotators": {
-      "args": []
+      "args": [
+        {
+          "elem_non_null": true,
+          "is_list": true,
+          "name": "items",
+          "non_null": false,
+          "type": "ReviewItemRefInput"
+        }
+      ]
     },
     "listAvailableAgents": {
       "args": []
@@ -3511,6 +3519,13 @@
           "name": "toolMetadata",
           "non_null": false,
           "type": "ToolMetadataInput"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "locale",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -3610,6 +3625,13 @@
           "name": "isProcessing",
           "non_null": false,
           "type": "Boolean"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "locale",
+          "non_null": false,
+          "type": "String"
         }
       ]
     },
@@ -3871,6 +3893,13 @@
           "is_list": true,
           "name": "agentIds",
           "non_null": true,
+          "type": "String"
+        },
+        {
+          "elem_non_null": false,
+          "is_list": false,
+          "name": "locale",
+          "non_null": false,
           "type": "String"
         }
       ]
@@ -5469,6 +5498,22 @@
         "is_list": false,
         "name": "licenseMode",
         "non_null": false,
+        "type": "String"
+      }
+    ],
+    "ReviewItemRefInput": [
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "objectKey",
+        "non_null": true,
+        "type": "String"
+      },
+      {
+        "elem_non_null": false,
+        "is_list": false,
+        "name": "cycleId",
+        "non_null": true,
         "type": "String"
       }
     ],

@@ -15,6 +15,8 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import type { ReprocessDocumentResult, ReprocessOption } from '../../graphql/generated/operation-types';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import ConfigRevisionSelector from './ConfigRevisionSelector';
+import useUserRole from '../../hooks/use-user-role';
+import { mayWriteProfile } from '../discovery/writableProfiles';
 import useConfiguration from '../../hooks/use-configuration';
 import { blueprintService, blueprintServiceName, usesAwsBlueprints } from '../../utils/blueprint-mode';
 import {
@@ -222,7 +224,9 @@ const ReprocessDocumentModal = ({
   isLoading = false,
 }: ReprocessDocumentModalProps): React.JSX.Element => {
   const intl = useIntl();
-  const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
+  // The chosen profile's name: the option shown is built from the current list on each render, so its
+  // label (« {name} (Active) ») follows a language switch.
+  const [selectedVersionName, setSelectedVersionName] = useState<string | null>(null);
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   const [startStep, setStartStep] = useState(DEFAULT_START_STEP);
   // The server's answer for the selection under the chosen profile and revision.
@@ -231,6 +235,11 @@ const ReprocessDocumentModal = ({
   // Each document's result, once a reprocess queued no run for some of them.
   const [results, setResults] = useState<readonly ReprocessDocumentResult[] | null>(null);
   const { versions, getVersionOptions } = useConfigurationVersions();
+  const versionOptions = getVersionOptions();
+  const selectedVersion: SelectProps.Option | null = selectedVersionName
+    ? (versionOptions.find((option) => option.value === selectedVersionName) ?? { value: selectedVersionName, label: selectedVersionName })
+    : null;
+  const { isAdmin } = useUserRole();
   // Blueprint mode is a property of the selected configuration profile (`use_aws_blueprints`), not of
   // the stack: every stack deploys the unified pattern. `useConfiguration` keeps the
   // previous profile's configuration while a new one loads and after a failed read,
@@ -252,7 +261,7 @@ const ReprocessDocumentModal = ({
   // Reset selected version when modal closes so it picks up the correct version next time
   useEffect(() => {
     if (!visible) {
-      setSelectedVersion(null);
+      setSelectedVersionName(null);
       setSelectedRevision(null);
       setStartStep(DEFAULT_START_STEP);
       setAnswers(null);
@@ -304,17 +313,17 @@ const ReprocessDocumentModal = ({
 
   // Set default version when modal opens: prefer document's configVersion, then active, then first scoped
   useEffect(() => {
-    if (visible && versions.length > 0 && !selectedVersion) {
-      const versionOptions = getVersionOptions();
+    if (visible && versions.length > 0 && !selectedVersionName) {
+      const options = getVersionOptions();
 
       // Try to use the document's current ConfigVersion first
       if (selectedItems.length > 0) {
         const docVersion = ((selectedItems[0] as unknown as Record<string, unknown>).configVersion ||
           (selectedItems[0] as unknown as Record<string, unknown>).ConfigVersion) as string | undefined;
         if (docVersion) {
-          const docVersionOption = versionOptions.find((option) => option.value === docVersion);
-          if (docVersionOption) {
-            setSelectedVersion(docVersionOption);
+          const docVersionOption = options.find((option) => option.value === docVersion);
+          if (docVersionOption?.value) {
+            setSelectedVersionName(docVersionOption.value);
             return;
           }
         }
@@ -323,19 +332,19 @@ const ReprocessDocumentModal = ({
       // Fallback: active version
       const activeVersion = versions.find((v) => v.isActive);
       if (activeVersion) {
-        const activeVersionOption = versionOptions.find((option) => option.value === activeVersion.versionName);
-        if (activeVersionOption) {
-          setSelectedVersion(activeVersionOption);
+        const activeVersionOption = options.find((option) => option.value === activeVersion.versionName);
+        if (activeVersionOption?.value) {
+          setSelectedVersionName(activeVersionOption.value);
           return;
         }
       }
 
       // Fallback: first available (scoped) version
-      if (versionOptions.length > 0) {
-        setSelectedVersion(versionOptions[0]);
+      if (options.length > 0 && options[0].value) {
+        setSelectedVersionName(options[0].value);
       }
     }
-  }, [visible, versions, selectedVersion, selectedItems, getVersionOptions]);
+  }, [visible, versions, selectedVersionName, selectedItems, getVersionOptions]);
 
   const count = selectedItems.length;
 
@@ -440,8 +449,8 @@ const ReprocessDocumentModal = ({
         <FormField label={intl.formatMessage(messages.profileLabel)} description={intl.formatMessage(messages.profileDescription)}>
           <Select
             selectedOption={selectedVersion}
-            onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
-            options={getVersionOptions()}
+            onChange={({ detail }) => setSelectedVersionName(detail.selectedOption.value ?? null)}
+            options={versionOptions}
             placeholder={intl.formatMessage(versions.length === 0 ? messages.profileLoading : messages.profilePlaceholder)}
             disabled={isLoading || versions.length === 0}
             loadingText={intl.formatMessage(messages.profileLoading)}
@@ -454,6 +463,12 @@ const ReprocessDocumentModal = ({
           onChange={setSelectedRevision}
           description={intl.formatMessage(messages.revisionDescription)}
           disabled={isLoading}
+          currentOnly={
+            !mayWriteProfile(
+              versions.find((v) => v.versionName === selectedVersion?.value),
+              isAdmin,
+            )
+          }
         />
 
         {optionsError ? (

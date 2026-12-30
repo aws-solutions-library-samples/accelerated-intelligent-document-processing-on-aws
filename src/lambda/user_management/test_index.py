@@ -174,6 +174,9 @@ class TestUserResponseShape:
             patch.object(index, "sync_cognito_users_to_dynamodb"),
             patch.object(index, "_get_caller_identity", return_value=caller),
             patch.object(index, "sync_user_to_cognito"),
+            patch.object(
+                index, "_annotator_group_members", return_value=(set(), set())
+            ),
         ):
             listed = index.list_users({})["users"][0]
             profile = index.get_my_profile({})
@@ -184,9 +187,113 @@ class TestUserResponseShape:
                 }
             )
 
-        assert set(listed) == set(profile) == set(updated)
+        # isAnnotator is the one field only the Admin's list carries: it is read
+        # from the Annotator group for every row at once (TestAnnotatorMembership).
+        # configScopeDenied is the one only the caller's own profile carries: the
+        # scope as the server resolves it for that caller (TestResolvedConfigScope).
+        assert set(listed) - {"isAnnotator"} == set(profile) - {"configScopeDenied"}
+        assert set(profile) - {"configScopeDenied"} == set(updated)
+        assert listed["isAnnotator"] is True  # the row's persona is Annotator
         for path in (listed, profile, updated):
             assert path["allowedTestSets"] == ["w2-synth-freelance-misclassified"]
+
+
+ADMIN_CALLER = {
+    "is_admin": True,
+    "email": "admin@example.com",
+    "username": "admin",
+    "groups": ["Admin"],
+}
+
+
+def _member(sub, email):
+    return {
+        "Username": sub,
+        "Attributes": [
+            {"Name": "sub", "Value": sub},
+            {"Name": "email", "Value": email},
+        ],
+    }
+
+
+class TestAnnotatorMembership:
+    """#2896: ``persona`` is a user's highest role, so a Reviewer who also holds
+    Annotator reads as a Reviewer, and User Management hid the test sets they are
+    scoped to. ``listUsers`` therefore reports Annotator membership itself."""
+
+    def _list(self, index, users_table, rows, pages):
+        for row in rows:
+            users_table.put_item(Item=row)
+        cognito = MagicMock()
+        cognito.list_users_in_group.side_effect = pages
+        with (
+            patch.object(index, "sync_cognito_users_to_dynamodb"),
+            patch.object(index, "_get_caller_identity", return_value=ADMIN_CALLER),
+            patch.object(index, "cognito", cognito),
+        ):
+            users = index.list_users({})["users"]
+        return {u["email"]: u for u in users}, cognito
+
+    @staticmethod
+    def _row(uid, email, persona, sub=None):
+        row = {
+            "PK": f"USER#{uid}",
+            "SK": f"USER#{uid}",
+            "userId": uid,
+            "email": email,
+            "persona": persona,
+            "createdAt": "2026-08-03T19:16:47Z",
+        }
+        if sub:
+            row["cognitoSub"] = sub
+        return row
+
+    def test_a_reviewer_in_the_annotator_group_is_reported_as_one(self, users_table):
+        index = _load_index()
+        rows = [
+            self._row("u-1", "both@example.com", "Reviewer", sub="sub-both"),
+            self._row("u-2", "reviewer@example.com", "Reviewer", sub="sub-rev"),
+            self._row("u-3", "annotator@example.com", "Annotator", sub="sub-ann"),
+            # No sub yet: matched on the address, whatever its case.
+            self._row("u-4", "Legacy@Example.com", "Reviewer"),
+        ]
+        pages = [
+            {
+                "Users": [_member("sub-both", "both@example.com")],
+                "NextToken": "page-2",
+            },
+            {"Users": [_member("sub-other", "legacy@example.com")]},
+        ]
+
+        users, cognito = self._list(index, users_table, rows, pages)
+
+        assert users["both@example.com"]["isAnnotator"] is True
+        assert users["reviewer@example.com"]["isAnnotator"] is False
+        assert users["annotator@example.com"]["isAnnotator"] is True
+        assert users["Legacy@Example.com"]["isAnnotator"] is True
+        assert cognito.list_users_in_group.call_count == 2, "the group is paginated"
+        assert cognito.list_users_in_group.call_args_list[1].kwargs["NextToken"] == (
+            "page-2"
+        )
+
+    def test_a_row_with_a_sub_is_not_matched_on_its_address(self, users_table):
+        """Another account on the same address is not this user."""
+        index = _load_index()
+        rows = [self._row("u-1", "shared@example.com", "Reviewer", sub="sub-mine")]
+        pages = [{"Users": [_member("sub-theirs", "shared@example.com")]}]
+
+        users, _ = self._list(index, users_table, rows, pages)
+
+        assert users["shared@example.com"]["isAnnotator"] is False
+
+    def test_a_group_that_cannot_be_listed_leaves_the_field_out(self, users_table):
+        """Unknown is not "no": the page then falls back to the persona."""
+        index = _load_index()
+        rows = [self._row("u-1", "both@example.com", "Reviewer", sub="sub-both")]
+
+        users, _ = self._list(index, users_table, rows, RuntimeError("denied"))
+
+        assert "isAnnotator" not in users["both@example.com"]
 
 
 class TestCreateUserResponse:
@@ -369,6 +476,76 @@ class TestOwnProfileLookupKey:
 
         assert profile["userId"] != "u-1"
         assert "allowedTestSets" not in profile
+        assert "allowedConfigVersions" not in profile
+
+
+class TestResolvedConfigScope:
+    """`getMyProfile` reports the scope as the server resolves it (#2992).
+
+    Under `TenantIsolationMode=Strict`, or with tenants granted by an identity
+    provider claim, an unscoped non-admin caller resolves to a scope no profile
+    matches while their stored `allowedConfigVersions` is empty. The web UI read
+    the stored scope as unrestricted and offered Create profile, which the server
+    then refused. `configScopeDenied` is the resolved answer.
+    """
+
+    AUTHOR_ITEM = {
+        "PK": "USER#u-2",
+        "SK": "USER#u-2",
+        "userId": "u-2",
+        "email": "author@example.com",
+        "persona": "Author",
+        "status": "active",
+    }
+
+    def _profile(self, groups="[Author]", email="author@example.com", sub=""):
+        index = _load_index()
+        claims = {"cognito:groups": groups, "email": email, "sub": sub}
+        return index.get_my_profile(
+            {"info": {"fieldName": "getMyProfile"}, "identity": {"claims": claims}}
+        )
+
+    @pytest.mark.parametrize(
+        "mode,source,stored,denied",
+        [
+            ("Strict", "Manual", None, True),
+            ("Off", "Manual", None, False),
+            ("Strict", "Manual", ["claims-*"], False),
+            ("Off", "IdpClaim", None, True),
+            ("Off", "Api", ["acme-*"], False),
+        ],
+    )
+    def test_an_author_is_reported_as_the_server_resolves_them(
+        self, users_table, mode, source, stored, denied
+    ):
+        item = dict(self.AUTHOR_ITEM)
+        if stored is not None:
+            item["allowedConfigVersions"] = stored
+        users_table.put_item(Item=item)
+        with patch.dict(
+            os.environ,
+            {"TENANT_ISOLATION_MODE": mode, "TENANT_GRANT_SOURCE": source},
+        ):
+            profile = self._profile()
+
+        assert profile["configScopeDenied"] is denied
+        # The stored scope is still reported as stored.
+        assert profile.get("allowedConfigVersions") == stored
+
+    def test_a_caller_with_no_row_is_denied_under_strict_isolation(self, users_table):
+        with patch.dict(os.environ, {"TENANT_ISOLATION_MODE": "Strict"}):
+            assert self._profile(email="nobody@example.com")["configScopeDenied"]
+        assert not self._profile(email="nobody@example.com")["configScopeDenied"]
+
+    def test_an_admin_is_never_denied(self, users_table):
+        users_table.put_item(Item=dict(self.AUTHOR_ITEM))
+        with patch.dict(os.environ, {"TENANT_ISOLATION_MODE": "Strict"}):
+            assert self._profile(groups="[Admin]")["configScopeDenied"] is False
+
+    def test_a_scope_that_cannot_be_evaluated_is_reported_denied(self, users_table):
+        """No email and no sub: every scope check refuses this caller."""
+        profile = self._profile(email="", sub="")
+        assert profile["configScopeDenied"] is True
         assert "allowedConfigVersions" not in profile
 
 

@@ -1,5 +1,6 @@
 ---
 title: "Data-mart rollup migration — operations runbook"
+description: "Operating the state machine that repopulates the per-document rollup tables"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

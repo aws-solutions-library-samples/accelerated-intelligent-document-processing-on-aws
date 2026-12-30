@@ -32,13 +32,12 @@ import { documentName } from '../review-queues/review-api';
 import { claimTestSetDocument } from '../review-queues/reviewer-assignment';
 import { testSetWorkItemId } from '../review-queues/work-item-ids';
 import {
-  DRAFT_PROMPT_BODY,
-  DRAFT_PROMPT_HEADER,
   annotationEditFlags,
-  draftBadgeHover,
-  groundTruthAlertSuffix,
+  annotationEditMessages,
+  draftBadgeHoverText,
+  groundTruthAlertSuffixText,
   mayChangeClassFor,
-  versionBadgeText,
+  versionBadgeLabel,
 } from '../test-studio/annotation-edit-flags';
 import type { EditAction, ReviewOutcomeAction } from './EditScreen';
 import { EditPageError, editPageErrorText, editScreenSharedMessages } from './edit-messages';
@@ -47,6 +46,9 @@ import { useTestSetItemEdit } from './test-set-item-edit-adapter';
 import { useTestSetEditorSlots } from './test-set-editor-slots';
 import { useLeavePath } from './use-edit-exit';
 import type { EditorSession } from './use-editor-session';
+
+/** Query piece of the link to one field of a document: technical, never shown. */
+const FIELD_QUERY = '?field=';
 
 type Name = { readonly name: string };
 type ProcessChanges = { readonly processChanges: string };
@@ -482,7 +484,8 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
   });
 
   const buildFieldLink = useCallback(
-    (fieldPath: string) => `${window.location.origin}/${testSetAnnotateHref(testSetId, objectKey)}?field=${encodeURIComponent(fieldPath)}`,
+    (fieldPath: string) =>
+      `${window.location.origin}/${testSetAnnotateHref(testSetId, objectKey)}${FIELD_QUERY}${encodeURIComponent(fieldPath)}`,
     [testSetId, objectKey],
   );
 
@@ -640,7 +643,7 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
         source: testSetBucket ? { objectKey: doc.inputKey, bucket: testSetBucket } : null,
         offerReport: true,
         // While a draft version is open: which version the corrections go into.
-        badge: draft ? { text: versionBadgeText(draft), hover: draftBadgeHover(draft) } : undefined,
+        badge: draft ? { text: versionBadgeLabel(intl, draft), hover: draftBadgeHoverText(intl, draft) } : undefined,
       },
       // One alert for the screen's notices, so the space stays given over to annotation.
       notices: [
@@ -652,7 +655,8 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
             type: 'info',
             content: (
               <>
-                <b>{DRAFT_PROMPT_HEADER}.</b> {DRAFT_PROMPT_BODY}
+                <b>{intl.formatMessage(annotationEditMessages.draftPromptHeader)}.</b>{' '}
+                {intl.formatMessage(annotationEditMessages.draftPromptBody, { processChanges })}
               </>
             ),
           },
@@ -672,12 +676,12 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
             type: 'warning',
             content: intl.formatMessage(messages.notReady),
           },
-        // The second sentence is Test Studio's groundTruthAlertSuffix, which is English.
+        // The second sentence is Test Studio's, by whether this user may save the ground truth.
         !doc.reviewObjectKey &&
           !!doc.labelSource && {
             id: 'authored',
             type: 'info',
-            content: `${intl.formatMessage(messages.authoredGroundTruth, { processChanges })}${groundTruthAlertSuffix(editFlags.canSaveDirectToBaseline)}`,
+            content: `${intl.formatMessage(messages.authoredGroundTruth, { processChanges })}${groundTruthAlertSuffixText(intl, editFlags.canSaveDirectToBaseline)}`,
           },
       ],
       bar: {
@@ -720,6 +724,8 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
             focusFieldPath: focusField,
             buildFieldLink,
             mergedConfig: config,
+            // Annotators add and remove list items and add missing fields (#1325).
+            structureEdits: true,
             defaultFilter: alertCount > 0 ? 'confidence-alerts' : 'none',
             slots: {
               headerExtras: slots.headerExtras,

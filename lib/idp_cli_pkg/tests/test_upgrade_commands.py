@@ -320,7 +320,11 @@ def test_a_failed_reapply_makes_the_deploy_exit_one():
     assert result.exit_code == 1, result.output
     assert "still hold the old values" in result.output
     flat = " ".join(result.output.split())
-    assert "reapply-extensions --stack-name S --extension sample" in flat
+    # The Region the deploy ran in is named, so the retry reads the same stack.
+    assert (
+        "idp-cli upgrade reapply-extensions --stack-name S --region us-west-2 "
+        "--extension sample" in flat
+    )
 
 
 def test_deploy_without_wait_cannot_reapply_so_it_refuses():
@@ -358,7 +362,24 @@ def test_reapply_extensions_command(client):
     )
     assert result.exit_code == 0, result.output
     client.upgrade.reapply_extensions.assert_called_once_with(
-        stack_name="S", extension_ids=None, host_value_source=None, stale=True
+        stack_name="S",
+        extension_ids=None,
+        host_value_source=None,
+        stale=True,
+        switch_to_ssm=True,
+    )
+    client.upgrade.reapply_extensions.reset_mock()
+    # --keep-exports leaves the extensions still on HostValueSource=exports (#2883).
+    result = CliRunner().invoke(
+        cli, ["upgrade", "reapply-extensions", "--stack-name", "S", "--keep-exports"]
+    )
+    assert result.exit_code == 0, result.output
+    client.upgrade.reapply_extensions.assert_called_once_with(
+        stack_name="S",
+        extension_ids=None,
+        host_value_source=None,
+        stale=True,
+        switch_to_ssm=False,
     )
     client.upgrade.reapply_extensions.reset_mock()
     result = CliRunner().invoke(
@@ -376,7 +397,11 @@ def test_reapply_extensions_command(client):
     )
     assert result.exit_code == 0, result.output
     client.upgrade.reapply_extensions.assert_called_once_with(
-        stack_name="S", extension_ids=["sample"], host_value_source="ssm", stale=False
+        stack_name="S",
+        extension_ids=["sample"],
+        host_value_source="ssm",
+        stale=False,
+        switch_to_ssm=True,
     )
     refused = CliRunner().invoke(
         cli,
@@ -449,7 +474,7 @@ def test_a_reapply_that_cannot_run_names_the_command_and_exits_one():
     flat = " ".join(result.output.split())
     assert result.exit_code == 1, result.output
     assert "The re-apply could not run (scan denied)" in flat
-    assert "reapply-extensions --stack-name S" in flat
+    assert "reapply-extensions --stack-name S --region us-west-2" in flat
 
 
 def test_a_stale_check_that_cannot_run_is_a_warning(client):

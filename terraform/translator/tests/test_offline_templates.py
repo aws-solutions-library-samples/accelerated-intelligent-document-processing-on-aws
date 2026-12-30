@@ -563,6 +563,35 @@ def test_a_permission_granted_to_a_role_survives_the_role_being_replaced(
     assert not problems, problems[:20]
 
 
+def test_every_function_url_caller_keeps_both_invoke_actions(standard_module):
+    """The Lambda guide requires lambda:InvokeFunctionUrl and lambda:InvokeFunction
+    for an AWS_IAM function URL caller. scripts/tests/test_function_url_invoke_grants.py
+    holds that in the templates; this holds it in the generated module, for every
+    statement naming the function behind an aws_lambda_function_url."""
+    checked = 0
+    problems = []
+    for module in _modules(standard_module):
+        text = _module_text(module)
+        targets = re.findall(
+            r'^resource "aws_lambda_function_url" "\w+" \{\n'
+            r"\s*function_name\s+= aws_lambda_function\.(\w+)\.function_name",
+            text,
+            re.M,
+        )
+        for target in targets:
+            for m in re.finditer(
+                r'"Action"\s+= (\[[^\]]*\]|"[^"]*")\n\s*"Resource"\s+= '
+                rf"aws_lambda_function\.{target}\.arn\n",
+                text,
+            ):
+                checked += 1
+                actions = set(re.findall(r'"(lambda:[A-Za-z*]+)"', m.group(1)))
+                if actions != {"lambda:InvokeFunction", "lambda:InvokeFunctionUrl"}:
+                    problems.append(f"{module.name}: {target}: {sorted(actions)}")
+    assert checked, "no function URL caller found in the generated module"
+    assert not problems, problems
+
+
 # ------------------------------------------------- partition independence
 @pytest.mark.parametrize("variant", [None, "headless", "govcloud"])
 def test_the_module_does_not_depend_on_the_region_sam_is_given(
@@ -688,6 +717,31 @@ def test_the_nested_vpc_condition_input_is_known_at_plan(standard_module):
         assert _attr(block, "vpc_id", '(local.c_deploy_in_vpc ? var.vpc_id : "")')
 
 
+#: A value other than the rule's literal for each rule parameter that carries an
+#: ``AllowedPattern``, which a generated ``x-<name>`` would fail, so the plan would
+#: refuse the variable instead of evaluating the rule.
+RULE_PATTERN_SAMPLES = {
+    "CognitoEmailSesIdentityArn": "arn:aws:ses:us-east-1:123456789012:identity/example.com",
+    "CognitoEmailFromAddress": "idp@example.com",
+    "FeaturePlatformSimulatorControlEndpoint": (
+        "https://abc123def456.lambda-url.us-east-1.on.aws/"
+    ),
+    "FeaturePlatformSimulatorControlFunctionArn": (
+        "arn:aws:lambda:us-east-1:123456789012:function:simulator-control"
+    ),
+}
+
+
+def _pattern_sample(name: str, pattern: str, literal: str) -> str:
+    assert name in RULE_PATTERN_SAMPLES, (
+        f"{name} has an AllowedPattern and a rule reads it: add a value matching "
+        f"{pattern!r} to RULE_PATTERN_SAMPLES"
+    )
+    sample = RULE_PATTERN_SAMPLES[name]
+    assert re.fullmatch(pattern, sample) and sample != literal, (name, sample)
+    return sample
+
+
 def _rule_cases(params: dict, rules: dict) -> list[tuple[str, dict, set]]:
     """(label, parameter values, descriptions CloudFormation would refuse with)
     for the defaults, every rule active and satisfied, and each assertion
@@ -715,8 +769,12 @@ def _rule_cases(params: dict, rules: dict) -> list[tuple[str, dict, set]]:
         allowed = params[p].get("AllowedValues")
         if want:
             env[p] = lit
+        elif allowed:
+            env[p] = next(a for a in allowed if a != lit)
+        elif "AllowedPattern" in params[p]:
+            env[p] = _pattern_sample(p, params[p]["AllowedPattern"], lit)
         else:
-            env[p] = next(a for a in allowed if a != lit) if allowed else f"x-{p}"
+            env[p] = f"x-{p}"
 
     def refused(env):
         return {
@@ -930,6 +988,53 @@ def test_nothing_but_the_switchable_label_needs_cloudformation(variant, variant_
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_the_label_resource_changes_when_its_settings_do(variant, variant_trees):
+    """CloudFormation performs no update when only a stack's parameter values or
+    outputs change, and the aws provider reports that as success, so the label
+    stack's one resource must change whenever they do. Otherwise the label keeps
+    its first apply's values, and ``idp-cli deploy --terraform`` reads them back as
+    the deployment's settings and re-applies them (measured live: an update that
+    changed ConfigurationPreset left the label on the old preset, and the next
+    deploy without --parameters planned to restore it)."""
+    label = (variant_trees(variant) / "label.tf").read_text()
+    start = label.index("TerraformDeploymentLabel = {")
+    resource = label[start : label.index("Outputs = local.cfn_label_outputs", start)]
+    metadata = resource[resource.index("Metadata = {") :]
+    hashed = re.findall(r"^\s*\w+\s*=\s*md5\(jsonencode\((.*)\)\)\s*$", metadata, re.M)
+    assert len(hashed) == 1, metadata
+    assert "local.cfn_label_parameter_values" in hashed[0], hashed
+    assert "local.cfn_label_outputs" in hashed[0], hashed
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_the_module_owns_the_whole_oss_data_access_policy(variant, variant_trees):
+    """The OpenSearch Serverless data access policy names the index custom
+    resource's role and sets its description, and nothing in it is ignored but the
+    generated name. The custom resource used to add its own session and write a
+    description at run time, which the provider then planned to clear and the
+    service refused ("No changes detected in policy or policy description"),
+    failing every apply after the first update (measured live on the GovCloud
+    module's second update, #3096)."""
+    found = []
+    for module in _modules(variant_trees(variant)):
+        text = _module_text(module)
+        marker = 'resource "aws_opensearchserverless_access_policy" '
+        start = text.find(marker)
+        while start >= 0:
+            block = text[start : text.index("\n}\n", start)]
+            if re.search(r'^\s*type\s+=\s+"data"$', block, re.M):
+                found.append(block)
+            start = text.find(marker, start + 1)
+    if not found:
+        pytest.skip(f"{variant or 'standard'} has no OSS data access policy")
+    for block in found:
+        assert re.search(r'^\s*description\s+=\s+"[^"]+"$', block, re.M), block
+        assert "aws_iam_role.open_search_lambda_execution_role" in block, block
+        ignored = re.search(r"ignore_changes = \[([^\]]*)\]", block)
+        assert ignored is None or ignored.group(1).split(", ") == ["name"], block
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
 def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
     """In every variant that has the Cognito client, the client ignores later
     changes to its URL lists and ``WebUIClientOAuthUrlsG2`` runs in every hosting
@@ -1100,3 +1205,65 @@ def test_every_custom_resource_that_answers_no_echo_is_read_from_its_source():
             if _NO_ECHO_ANSWER.search(code):
                 answering.add(kind)
     assert answering == {kind for (kind, _) in NO_ECHO_CUSTOM_READS}, answering
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_every_vpc_function_keeps_its_role_through_the_eni_release_wait(
+    variant, variant_trees
+):
+    """Issue 3044: in the root module of every variant, each function with a
+    ``vpc_config`` (the bridge included) depends on
+    ``time_sleep.lambda_eni_release``, and that wait depends on the function's
+    role and its managed-policy attachments, so a destroy deletes the function,
+    waits, and only then deletes the role Lambda deletes the network interface
+    with. A function outside the VPC does not wait, and no nested module has a
+    wait: its roles go before the root's functions whatever it does."""
+    root = variant_trees(variant)
+    problems = []
+    checked = 0
+    for module in _modules(root)[1:]:
+        if "lambda_eni_release" in _module_text(module):
+            problems.append(f"{module.name}: a nested module has a wait")
+    for module in _modules(root)[:1]:
+        text = _module_text(module)
+        blocks = re.split(r"\n(?=resource |data |module |output |variable )", text)
+        sleep = next((b for b in blocks if b.startswith(_ENI_SLEEP_HEADER)), None)
+        holds = (
+            set(DEPENDS_ON.findall(sleep)[0].replace(",", " ").split())
+            if sleep
+            else set()
+        )
+        declared = {
+            f"{t}.{n}"
+            for kind, t, n in RESOURCE_BLOCK.findall(text)
+            if kind == "resource"
+        }
+        for b in blocks:
+            m = re.match(r'resource "aws_lambda_function" "([a-z0-9_]+)"', b)
+            if not m:
+                continue
+            deps = " ".join(DEPENDS_ON.findall(b))
+            waits = "time_sleep.lambda_eni_release" in deps
+            if "vpc_config" not in b:
+                if waits:
+                    problems.append(f"{module.name}/{m.group(1)}: waits outside a VPC")
+                continue
+            checked += 1
+            if not waits:
+                problems.append(f"{module.name}/{m.group(1)}: does not wait")
+            role = re.search(r"\brole\s+= (?:one\()?aws_iam_role\.([a-z0-9_]+)", b)
+            if role is None:
+                problems.append(f"{module.name}/{m.group(1)}: role not in module")
+                continue
+            for address in (
+                f"aws_iam_role.{role.group(1)}",
+                f"aws_iam_role_policy_attachment.{role.group(1)}",
+                f"aws_iam_role_policy_attachment.{role.group(1)}_vpc",
+            ):
+                if address in declared and address not in holds:
+                    problems.append(f"{module.name}: wait does not hold {address}")
+    assert checked, "no VPC-attached function found"
+    assert not problems, problems
+
+
+_ENI_SLEEP_HEADER = 'resource "time_sleep" "lambda_eni_release"'

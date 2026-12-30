@@ -1,5 +1,6 @@
 ---
 title: "Sample: Health Insurance Review"
+description: "The use-case extension sample"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

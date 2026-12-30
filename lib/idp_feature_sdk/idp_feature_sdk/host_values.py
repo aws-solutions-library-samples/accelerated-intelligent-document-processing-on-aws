@@ -8,6 +8,14 @@ one String parameter each in AWS Systems Manager Parameter Store:
 
     /idp/<host name>/<Name>              one per name in HOST_VALUE_NAMES
     /idp/<host name>/ContractVersion     CONTRACT_VERSION
+    /idp/<host name>/ContractRevision    CONTRACT_REVISION (from revision 2)
+    /idp/<host name>/<Name>              one per name in CLIENT_VALUE_NAMES,
+                                         for idp-cli and the SDK (revisions 2
+                                         and 3)
+    /idp/<host name>/FeaturePlatformSimulatorControlEndpoint
+                                         SIMULATOR_CONTROL_ENDPOINT_NAME, for
+                                         idp-feature-cli, only when set
+                                         (revision 5)
 
 The names are the suffixes of the host's ``<host name>-<Name>`` CloudFormation
 exports, which a host keeps for compatibility. A host deployed with Terraform has
@@ -62,14 +70,25 @@ HOST_VALUE_NAMES: Tuple[str, ...] = (
     "ConfigurationTableName",
     "CustomerManagedEncryptionKeyArn",
     "DiscoveryBucketName",
+    "EvaluationBaselineBucketName",
     "HostVersion",
     "HttpApiFieldFunctionMapParameterName",
     "InputBucketName",
+    # Revision 4: the host's access-log bucket, where an extension's
+    # custom-resource bridge bucket on a Terraform install logs its access.
+    "LoggingBucketName",
     "OutputBucketName",
     "PoliciesTableName",
     "ReportingBucketArn",
+    # Revision 6: the KMS key that encrypts the reporting bucket's objects, for an
+    # extension that reads them or writes Athena query results there.
+    "ReportingBucketKmsKeyArn",
     "ReportingBucketName",
     "TestSetBucketName",
+    # Revision 6: the state machine that backfills the tracking table's index on
+    # an upgrade, for an extension that lists Test Studio runs through
+    # idp_common.agents.common.caller_context.studio_run_submissions.
+    "TrackingIndexBackfillStateMachineArn",
     "TrackingTableArn",
     "TrackingTableName",
     "UserPoolClientId",
@@ -95,8 +114,107 @@ CONTRACT_VERSION_NAME = "ContractVersion"
 #: it; read its absence as "unknown", not as either value.
 DEPLOYMENT_TOOL_NAME = "HostDeploymentTool"
 DEPLOYMENT_TOOLS = ("cloudformation", "terraform")
+#: ``/idp/<host>/ContractRevision``: which revision of contract version 1 the host
+#: publishes. A revision adds names and never removes one, so it does not change
+#: ``ContractVersion`` (an installer of an earlier release refuses any version but
+#: its own). Absent means revision 1, the set 0.7.0 publishes.
+CONTRACT_REVISION_NAME = "ContractRevision"
+#: The revision a host of this release publishes. Revision 4 adds the host value
+#: ``LoggingBucketName`` (:data:`LOGGING_BUCKET_REVISION`), revision 5
+#: :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`, and revision 6 the host values
+#: ``ReportingBucketKmsKeyArn`` (:data:`REPORTING_BUCKET_KMS_KEY_REVISION`) and
+#: ``TrackingIndexBackfillStateMachineArn``
+#: (:data:`TRACKING_INDEX_BACKFILL_REVISION`), and revision 7 the client value
+#: ``DataRetentionInDays`` (:data:`DATA_RETENTION_REVISION`).
+CONTRACT_REVISION = "7"
+#: The revision that added the host value ``LoggingBucketName``.
+LOGGING_BUCKET_REVISION = "4"
+#: ``/idp/<host>/LoggingBucketName``: the host's access-log bucket.
+LOGGING_BUCKET_NAME = "LoggingBucketName"
+#: The revision that added the host value ``ReportingBucketKmsKeyArn``.
+REPORTING_BUCKET_KMS_KEY_REVISION = "6"
+#: ``/idp/<host>/ReportingBucketKmsKeyArn``: the KMS key that encrypts the
+#: reporting bucket's objects: the host's own key for the bucket it creates, or
+#: the host's ``ReportingBucketKmsKeyArn`` parameter for an existing bucket.
+#: Not published for an existing bucket given without that parameter, whose key
+#: the host does not know (it may use SSE-S3).
+REPORTING_BUCKET_KMS_KEY_NAME = "ReportingBucketKmsKeyArn"
+#: The revision that added the host value ``TrackingIndexBackfillStateMachineArn``.
+TRACKING_INDEX_BACKFILL_REVISION = "6"
+#: ``/idp/<host>/TrackingIndexBackfillStateMachineArn``: the state machine that
+#: backfills the tracking table's ``TypeDateIndex`` after an upgrade, the value the
+#: host sets on its own functions as ``TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN``.
+#: An extension that calls ``caller_context.studio_run_submissions`` sets that
+#: variable from it, and needs ``states:ListExecutions`` on it.
+TRACKING_INDEX_BACKFILL_NAME = "TrackingIndexBackfillStateMachineArn"
+#: The revision that added the client value ``DataRetentionInDays``.
+DATA_RETENTION_REVISION = "7"
+#: The client values, published from revision 2: what ``idp-cli`` and the SDK
+#: read, with the host values ``InputBucketName``, ``OutputBucketName``,
+#: ``ConfigurationBucketName``, ``TestSetBucketName``,
+#: ``EvaluationBaselineBucketName`` (a host value from revision 2) and
+#: ``TrackingTableName``,
+#: to address a host by name without CloudFormation
+#: (``idp_sdk._core.stack_info.CONTRACT_RESOURCES``). They are not host values:
+#: they have no export, so an extension template cannot read them through the
+#: pair, and :func:`template_problems` refuses them. Append only, like the host
+#: values.
+CLIENT_VALUE_NAMES: Tuple[str, ...] = (
+    "DocumentQueueUrl",
+    "HITLTableName",
+    "LookupFunctionName",
+    "StateMachineArn",
+    # Revision 3: what the config, Test Studio, chat, attributes and tenancy
+    # commands read (issue 2963), published by the API resolver stack.
+    # AllowedSignUpEmailDomain is published only when it is not empty, because a
+    # parameter's value cannot be.
+    "AbortTestRunsResolverFunctionArn",
+    "AllowedSignUpEmailDomain",
+    "HttpApiEndpoint",
+    "IdHelperChatMemoryTableName",
+    "ReportingDatabaseName",
+    "ReprocessDocumentResolverFunctionArn",
+    "ReviewQueuesResolverFunctionArn",
+    "TenantGrantSource",
+    "TenantIsolationMode",
+    "TestResultsResolverFunctionArn",
+    "TestRunnerFunctionName",
+    "TestSetResolverFunctionName",
+    # Revision 7: the host's DataRetentionInDays, the period the SDK's chat keeps
+    # the conversation memory it writes, as the host's chat functions do.
+    # Published by the API resolver stack.
+    "DataRetentionInDays",
+)
+#: ``/idp/<host>/ExtensionTerraformStateBucketName``: the bucket the host's
+#: extension Terraform runner (removed in 0.7.1) kept each extension's state in.
+#: Published only by a Terraform host that had the runner; ``idp-feature-cli deploy
+#: --terraform --terraform-state runner`` keeps an extension's state there.
+RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
+#: ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn``: the permissions
+#: boundary the runner put on every role an extension created, published beside
+#: the state bucket. ``--terraform-state runner`` applies it too, so sharing the
+#: runner's state never removes it from those roles.
+RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
+#: ``/idp/<host>/FeaturePlatformSimulatorControlEndpoint``: the marketplace
+#: simulator's IAM-authorized control endpoint (a Lambda function URL), from the
+#: host's parameter of the same name, which ``idp-feature-cli`` signs its simulator
+#: control calls for (``idp_feature_sdk.simulator_auth``). A contract value from
+#: revision 5, like ``HostDeploymentTool``: it has no export, no extension reads
+#: it, and a host publishes it only when the parameter is set, because a Parameter
+#: Store value cannot be empty. Read its absence as "no control endpoint".
+SIMULATOR_CONTROL_ENDPOINT_NAME = "FeaturePlatformSimulatorControlEndpoint"
+#: The revision that added :data:`SIMULATOR_CONTROL_ENDPOINT_NAME`.
+SIMULATOR_CONTROL_ENDPOINT_REVISION = "5"
 #: Every name under ``/idp/<host>/`` that is not a host value.
-CONTRACT_NAMES = (CONTRACT_VERSION_NAME, DEPLOYMENT_TOOL_NAME)
+CONTRACT_NAMES = (
+    CONTRACT_VERSION_NAME,
+    DEPLOYMENT_TOOL_NAME,
+    CONTRACT_REVISION_NAME,
+    *CLIENT_VALUE_NAMES,
+    RUNNER_STATE_BUCKET_NAME,
+    RUNNER_PERMISSIONS_BOUNDARY_NAME,
+    SIMULATOR_CONTROL_ENDPOINT_NAME,
+)
 
 #: The extension template parameter that selects the source, and its values.
 SOURCE_PARAMETER = "HostValueSource"
@@ -641,6 +759,90 @@ def published_contract_version(
             "unreadable set is not read as an absent one"
         ) from exc
     return str((response.get("Parameter") or {}).get("Value") or "")
+
+
+def _read_optional(ssm: Any, name: str) -> Optional[str]:
+    """The value of the parameter ``name``, or None when it does not exist. Any
+    other error is raised as :class:`HostValueSourceError`, because an unreadable
+    value is not an absent one."""
+    try:
+        response = ssm.get_parameter(Name=name)
+    except Exception as exc:  # botocore ClientError, read by its code
+        code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+        if code == "ParameterNotFound":
+            return None
+        raise HostValueSourceError(
+            f"cannot read {name} ({code or type(exc).__name__}); the installer "
+            "reads it with ssm:GetParameter, as it reads the host's contract "
+            "version"
+        ) from exc
+    return str((response.get("Parameter") or {}).get("Value") or "") or None
+
+
+def published_contract_revision(ssm: Any, host: str) -> int:
+    """``/idp/<host>/ContractRevision`` as a number; 1 when the host does not
+    publish it (a host of 0.7.0). Raises :class:`HostValueSourceError` when it
+    cannot be read or is not a number."""
+    name = parameter_name(host, CONTRACT_REVISION_NAME)
+    value = _read_optional(ssm, name)
+    if value is None:
+        return 1
+    try:
+        return int(value)
+    except ValueError:
+        raise HostValueSourceError(f"{name} is {value!r}, not a number") from None
+
+
+def published_simulator_control_endpoint(ssm: Any, host: str) -> Optional[str]:
+    """The marketplace simulator's IAM-authorized control endpoint the host
+    publishes (:data:`SIMULATOR_CONTROL_ENDPOINT_NAME`), without a trailing slash,
+    or None when it publishes none: a host of a contract revision earlier than
+    :data:`SIMULATOR_CONTROL_ENDPOINT_REVISION`, or one whose parameter is empty.
+    Read only from a host whose ``ContractRevision`` is that revision or later.
+    Raises :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(
+        SIMULATOR_CONTROL_ENDPOINT_REVISION
+    ):
+        return None
+    value = _read_optional(ssm, parameter_name(host, SIMULATOR_CONTROL_ENDPOINT_NAME))
+    return (value or "").strip().rstrip("/") or None
+
+
+def published_logging_bucket(ssm: Any, host: str) -> Optional[str]:
+    """The host's access-log bucket (the host value ``LoggingBucketName``), or None
+    when the host does not publish it: a host of a contract revision earlier than
+    :data:`LOGGING_BUCKET_REVISION`, or one with no logging bucket. Read, as the
+    compatibility rule says, only from a host whose ``ContractRevision`` is that
+    revision or later. Raises :class:`HostValueSourceError` when either parameter
+    cannot be read."""
+    if published_contract_revision(ssm, host) < int(LOGGING_BUCKET_REVISION):
+        return None
+    return _read_optional(ssm, parameter_name(host, LOGGING_BUCKET_NAME))
+
+
+def published_reporting_bucket_kms_key(ssm: Any, host: str) -> Optional[str]:
+    """The KMS key that encrypts the host's reporting bucket (the host value
+    ``ReportingBucketKmsKeyArn``), or None when the host does not publish it: a host
+    of a contract revision earlier than :data:`REPORTING_BUCKET_KMS_KEY_REVISION`,
+    one with no reporting bucket, or one given an existing bucket without its key.
+    Read only from a host whose
+    ``ContractRevision`` is that revision or later, as the compatibility rule says.
+    Raises :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(REPORTING_BUCKET_KMS_KEY_REVISION):
+        return None
+    return _read_optional(ssm, parameter_name(host, REPORTING_BUCKET_KMS_KEY_NAME))
+
+
+def published_tracking_index_backfill(ssm: Any, host: str) -> Optional[str]:
+    """The host's tracking-index backfill state machine (the host value
+    ``TrackingIndexBackfillStateMachineArn``), or None when the host does not
+    publish it: a host of a contract revision earlier than
+    :data:`TRACKING_INDEX_BACKFILL_REVISION`, or one deployed without it. Read only
+    from a host whose ``ContractRevision`` is that revision or later. Raises
+    :class:`HostValueSourceError` when either parameter cannot be read."""
+    if published_contract_revision(ssm, host) < int(TRACKING_INDEX_BACKFILL_REVISION):
+        return None
+    return _read_optional(ssm, parameter_name(host, TRACKING_INDEX_BACKFILL_NAME))
 
 
 def published_deployment_tool(ssm: Any, host: str) -> Optional[str]:

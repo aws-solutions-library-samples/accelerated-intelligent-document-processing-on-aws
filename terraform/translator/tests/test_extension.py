@@ -286,6 +286,21 @@ def test_every_extension_translates_reading_parameter_store_only(template, tmp_p
     assert "HostValueSource" not in manifest["parameters"]
     assert {"MainStackName", "FeatureBucket"} <= set(manifest["parameters"])
     assert "UpgradeNeutraliser" not in {r["logicalId"] for r in manifest["resources"]}
+    assert not list(out.rglob("removed.tf")), "an extension forgets nothing"
+
+
+def test_an_extension_module_forgets_no_awscc_address(tmp_path):
+    """The main module forgets the old awscc address of every resource it adopts
+    (``cli.tree_adopted_awscc``); an extension module has no earlier release that
+    used awscc, so it writes no ``removed`` block for one, although its manifest
+    lists adoptions for the adoptable types it holds (here a queue)."""
+    t = tmp_path / "template.json"
+    t.write_text(json.dumps(_template({"Q": _queue(QueueName="q")})))
+    out = tmp_path / "m"
+    assert main([str(t), "--offline", "--extension", "--out", str(out)]) == 0
+    manifest = json.loads((out / "idp-terraform.json").read_text())
+    assert [e["from"] for e in manifest["adoptions"]] == ["awscc_sqs_queue.q"]
+    assert not list(out.rglob("removed.tf"))
 
 
 def test_an_unsupported_resource_type_refuses_naming_the_resource(tmp_path, capsys):
@@ -383,6 +398,26 @@ def test_an_http_api_is_named_by_its_title_and_carries_its_body_cors_and_tags():
     assert '"k" = "v"' in main_tf
     assert "api_id = aws_apigatewayv2_api.api.id" in main_tf
     assert "aws_apigatewayv2_api.api.api_endpoint" in files["outputs.tf"]
+
+
+def test_an_http_api_body_carries_the_providers_default_tags():
+    """The provider tags the API only at CreateApi and then re-imports the body,
+    which leaves the body's tags alone: without the default tags in the body, an
+    API the first apply created lacks the runner's idp:extension-runner tag and
+    the next plan adds it."""
+    files = _http_api_files(
+        tags=[{"name": "k", "x-amazon-apigateway-tag-value": "v"}],
+    )
+    main_tf = files["main.tf"]
+    assert 'data "aws_default_tags" "api" {}' in main_tf
+    body = main_tf[main_tf.index("body = jsonencode(merge(") :]
+    body = body[
+        : body.index("cors_configuration") if "cors_configuration" in body else None
+    ]
+    assert "for k, v in data.aws_default_tags.api.tags" in body
+    assert '"x-amazon-apigateway-tag-value" = v' in body
+    # A default tag the body already names is not given twice.
+    assert 'if !contains(["k"], k)' in body
 
 
 @pytest.mark.parametrize(
@@ -498,3 +533,159 @@ def test_a_dynamic_reference_inside_a_state_machine_definition_is_refused(defini
                 }
             }
         )
+
+
+def _http_api_templates() -> list[str]:
+    return [
+        t
+        for t in EXTENSIONS
+        if any(
+            isinstance(r, dict) and r.get("Type") == "AWS::Serverless::HttpApi"
+            for r in load_template(REPO / t)["Resources"].values()
+        )
+    ]
+
+
+def test_the_http_api_extension_list_is_not_empty():
+    assert len(_http_api_templates()) >= 6
+
+
+@pytest.mark.parametrize("template", _http_api_templates())
+def test_every_extension_http_api_stage_writes_an_access_log(template, tmp_path):
+    """Every extension HTTP API's stage logs its requests to a log group of the
+    template's own, encrypted with the host's key and with a retention, and the
+    Terraform module carries the same setting on its stage."""
+    resources = load_template(REPO / template)["Resources"]
+    for lid, res in resources.items():
+        if res.get("Type") != "AWS::Serverless::HttpApi":
+            continue
+        settings = (res.get("Properties") or {}).get("AccessLogSettings")
+        assert settings, f"{template}: {lid} sets no AccessLogSettings"
+        dest = settings["DestinationArn"]["Fn::GetAtt"]
+        name, attr = dest.split(".", 1) if isinstance(dest, str) else dest
+        assert attr == "Arn"
+        group = resources[name]
+        assert group["Type"] == "AWS::Logs::LogGroup"
+        props = group["Properties"]
+        assert props.get("RetentionInDays"), f"{template}: {name} has no retention"
+        kms = props.get("KmsKeyId")
+        assert kms == _pair("CustomerManagedEncryptionKeyArn"), kms
+        assert "$context.requestId" in settings["Format"]
+
+    out = tmp_path / "m"
+    assert (
+        main([str(REPO / template), "--offline", "--extension", "--out", str(out)]) == 0
+    )
+    hcl = (out / "main.tf").read_text()
+    stages = re.findall(
+        r'resource "aws_apigatewayv2_stage" "\w+" \{\n(.*?)\n\}\n', hcl, re.S
+    )
+    assert stages
+    for body in stages:
+        m = re.search(
+            r"access_log_settings \{\s*destination_arn\s*=\s*"
+            r"aws_cloudwatch_log_group\.(\w+)\.arn\n",
+            body,
+        )
+        assert m, body
+        group = re.search(
+            rf'resource "aws_cloudwatch_log_group" "{m.group(1)}" \{{\n(.*?)\n\}}\n',
+            hcl,
+            re.S,
+        )
+        assert group, m.group(1)
+        assert "kms_key_id" in group.group(1)
+        assert "retention_in_days" in group.group(1)
+
+
+def _bridge_logging(out: Path) -> str | None:
+    """The bridge's aws_s3_bucket_logging block in the module at ``out``."""
+    m = re.search(
+        r'resource "aws_s3_bucket_logging" "cfn_bridge" \{\n(.*?)\n\}\n',
+        (out / "bridge.tf").read_text(),
+        re.S,
+    )
+    return m.group(1) if m else None
+
+
+@pytest.mark.parametrize("template", EXTENSIONS)
+def test_every_extension_bridge_bucket_logs_somewhere(template, tmp_path):
+    """The bridge bucket logs where the template's buckets do, and in a template
+    whose buckets log nowhere (or that has none) to the host's logging bucket:
+    a root variable, null by default, that the installer sets from the host value
+    LoggingBucketName, named in the manifest. The logging then has a count, so a
+    host that does not publish the value (null) leaves the bucket unlogged."""
+    out = tmp_path / "m"
+    assert (
+        main([str(REPO / template), "--offline", "--extension", "--out", str(out)]) == 0
+    )
+    manifest = json.loads((out / "idp-terraform.json").read_text())
+    logging = _bridge_logging(out)
+    assert logging is not None, f"{template}: the bridge bucket logs nowhere"
+    variables = (out / "variables.tf").read_text()
+    own = any(
+        "LoggingConfiguration" in (r.get("Properties") or {})
+        for r in load_template(REPO / template)["Resources"].values()
+        if isinstance(r, dict) and r.get("Type") == "AWS::S3::Bucket"
+    )
+    if own:
+        assert manifest["bridgeAccessLogBucketVariable"] is None
+        assert "count" not in logging
+        assert 'variable "cfn_bridge_access_log_bucket"' not in variables
+    else:
+        assert manifest["bridgeAccessLogBucketVariable"] == (
+            "cfn_bridge_access_log_bucket"
+        )
+        assert "target_bucket = var.cfn_bridge_access_log_bucket" in logging
+        assert re.search(
+            r"count\s*=\s*var\.cfn_bridge_access_log_bucket == null \? 0 : "
+            r'\(var\.cfn_bridge_access_log_bucket == "" \? 0 : 1\)',
+            logging,
+        ), logging
+        block = re.search(
+            r'variable "cfn_bridge_access_log_bucket" \{\n(.*?)\n\}\n', variables, re.S
+        )
+        assert block and re.search(r"default\s*=\s*null", block.group(1))
+
+
+def test_most_extensions_read_the_hosts_logging_bucket():
+    """Only pii-anonymizer has buckets of its own that log; every other in-tree
+    extension's bridge depends on the host value."""
+    own = [
+        t
+        for t in EXTENSIONS
+        if any(
+            "LoggingConfiguration" in (r.get("Properties") or {})
+            for r in load_template(REPO / t)["Resources"].values()
+            if isinstance(r, dict) and r.get("Type") == "AWS::S3::Bucket"
+        )
+    ]
+    assert own == ["feature-platform/pii-anonymizer/template.yaml"]
+
+
+def test_the_main_module_declares_no_host_logging_variable(tmp_path):
+    """The main template's bridge logs to its own logging bucket; the root
+    variable is an extension module's only."""
+    t = tmp_path / "template.json"
+    t.write_text(json.dumps(_template({"Q": _queue(QueueName="q")})))
+    tr = Translator(expand(json.loads(t.read_text())), AwsccSchema(VENDORED_SCHEMA))
+    tr.render()
+    assert tr.bridge_access_log_bucket() is None
+    assert not tr.bridge_access_log_optional()
+    assert tr.bridge_access_log_variable() is None
+
+
+def test_an_extension_without_custom_resources_declares_no_host_logging_variable(
+    tmp_path,
+):
+    """With no custom resource there is no bridge, so the module neither declares
+    the host logging variable nor names one in its manifest: no input exists that
+    nothing reads."""
+    t = tmp_path / "template.json"
+    t.write_text(json.dumps(_template({"Q": _queue(QueueName="q")})))
+    out = tmp_path / "m"
+    assert main([str(t), "--offline", "--extension", "--out", str(out)]) == 0
+    assert not (out / "bridge.tf").exists()
+    assert "cfn_bridge_access_log_bucket" not in (out / "variables.tf").read_text()
+    manifest = json.loads((out / "idp-terraform.json").read_text())
+    assert manifest["bridgeAccessLogBucketVariable"] is None

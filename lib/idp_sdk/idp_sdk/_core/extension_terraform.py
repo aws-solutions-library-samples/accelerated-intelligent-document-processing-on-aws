@@ -420,14 +420,19 @@ def root_values(
     parameters: Dict[str, str],
     stack_name: str,
     kept: Optional[Dict[str, Any]] = None,
+    access_log_bucket: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The ``terraform.tfvars`` values of a root configuration: ``parameters``
     (CloudFormation parameter names) mapped onto the module's variables, plus
     ``stack_name``. ``kept`` (CloudFormation name -> variable value, from the
     previous deploy) supplies each parameter of the module that ``parameters``
-    does not. Refuses a module that is not an extension module or that needs a
-    value not given. Shared by :meth:`ExtensionDeployment.write` and the
-    configuration the web UI shows, so the two cannot differ."""
+    does not. ``access_log_bucket`` is the host's logging bucket (the host value
+    ``LoggingBucketName``), set on the module's bridge access-log variable when the
+    module declares one; None, as for a host that does not publish it, leaves the
+    variable at its default and the bridge bucket unlogged. Refuses a module that
+    is not an extension module or that needs a value not given. Shared by
+    :meth:`ExtensionDeployment.write` and the configuration the web UI shows, so
+    the two cannot differ."""
     if manifest.get("usesAwscc"):
         raise ExtensionTerraformError(
             "the module creates resources through the awscc provider, which this "
@@ -449,12 +454,24 @@ def root_values(
         if name in known and name not in parameters:
             values[known[name]["variable"]] = value
     values["stack_name"] = stack_name
+    bridge_log = manifest.get(tf.BRIDGE_ACCESS_LOG_KEY)
+    if bridge_log and access_log_bucket:
+        values[str(bridge_log)] = access_log_bucket
     missing = tf.missing_required(values, manifest)
     if missing:
         raise ExtensionTerraformError(
             f"the extension module needs {', '.join(missing)}"
         )
     return values
+
+
+def _backend_location(
+    text: str,
+) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """The ``bucket``, ``key`` and ``region`` a ``backend.tf`` names (each
+    ``None`` when it names none or the value cannot be read)."""
+    found = tf.backend_settings(text)
+    return found.get("bucket"), found.get("key"), found.get("region")
 
 
 @dataclass
@@ -466,14 +483,53 @@ class ExtensionDeployment:
     stack_name: str
     terraform_bin: str = "terraform"
     state: StateLocation = field(default_factory=StateLocation)
-    #: Tags the provider puts on every resource (the runner's
-    #: idp:extension-runner tag, which its role's writes require).
+    #: Tags the provider puts on every resource (the idp:extension-runner tag
+    #: the retired runner put on everything it created, under runner state).
     default_tags: Dict[str, str] = field(default_factory=dict)
     #: The CloudFormation names of the parameters :meth:`write` kept from the
     #: previous deploy (it was not given them).
     kept: List[str] = field(default_factory=list)
     _module_sha: Optional[str] = None
     _previous_manifest: Optional[Dict[str, Any]] = None
+    #: Set by a caller that has refused a destination already holding a state
+    #: (``--terraform-state runner``): only then may :meth:`write` move a state
+    #: kept elsewhere to :attr:`state`. Without it the next ``init`` is
+    #: Terraform's own, which refuses a changed backend rather than copying a
+    #: state over whatever the new location holds.
+    may_move_state: bool = False
+    #: Whether :meth:`write` changed where the directory keeps its state while
+    #: a state is kept where it was, so the next ``init`` moves it
+    #: (:meth:`moves_state`).
+    _moving: bool = False
+
+    def state_kept_elsewhere(self) -> bool:
+        """Whether the directory holds a state at a location other than
+        :attr:`state`: a local ``terraform.tfstate`` holding resources, or a
+        ``backend.tf`` naming another bucket, key or Region. The location is
+        compared, not the file's text, so the configuration the host generates
+        (the same backend under its own comment header) is not another one.
+        Read before :meth:`write`."""
+        backend_path = self.directory / "backend.tf"
+        new = self.state.backend_tf()
+        if backend_path.is_file():
+            if new is None:
+                return False
+            return _backend_location(backend_path.read_text()) != (
+                self.state.bucket,
+                self.state.key,
+                self.state.region,
+            )
+        local = self.directory / tf.LOCAL_STATE_FILE
+        if new is None or not local.is_file():
+            return False
+        try:
+            return bool(json.loads(local.read_text()).get("resources"))
+        except ValueError:
+            return True
+
+    @property
+    def moves_state(self) -> bool:
+        return self._moving
 
     def _installed_manifest(self) -> Optional[Dict[str, Any]]:
         path = self.directory / tf.LOCAL_MODULE_DIR / tf.MANIFEST_NAME
@@ -535,6 +591,7 @@ class ExtensionDeployment:
         module_data: bytes,
         module_url: str,
         parameters: Dict[str, str],
+        access_log_bucket: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Install the module and write ``main.tf``, ``terraform.tfvars``,
         ``backend.tf`` and the parameter record; returns the module's manifest.
@@ -544,7 +601,7 @@ class ExtensionDeployment:
         update keeps the previous value of every parameter it is not given
         (:meth:`previous_parameters`); :attr:`kept` names those. One the module
         no longer declares is dropped, and one new in the module takes its
-        default."""
+        default. ``access_log_bucket`` is :func:`root_values`'s."""
         manifest = tf.manifest_from_zip(module_data)
         previous = self.previous_parameters(manifest)
         known = manifest.get("parameters") or {}
@@ -556,7 +613,13 @@ class ExtensionDeployment:
                 name,
             )
         try:
-            values = root_values(manifest, parameters, self.stack_name, kept=previous)
+            values = root_values(
+                manifest,
+                parameters,
+                self.stack_name,
+                kept=previous,
+                access_log_bucket=access_log_bucket,
+            )
         except ExtensionTerraformError as exc:
             raise ExtensionTerraformError(
                 str(exc).replace("the module ", f"{module_url} ", 1)
@@ -584,6 +647,7 @@ class ExtensionDeployment:
         tf._write_parameters_file(self.directory, manifest, values)
         backend = self.state.backend_tf()
         backend_path = self.directory / "backend.tf"
+        self._moving = self.may_move_state and self.state_kept_elsewhere()
         if backend:
             backend_path.write_text(backend)
         elif backend_path.exists():
@@ -600,7 +664,7 @@ class ExtensionDeployment:
         runner = self._runner()
         try:
             upgrade = tf.needs_upgrade(self.directory, self._module_sha)
-            runner.init(upgrade=upgrade)
+            self._init(runner, upgrade)
             tf.record_module_sha256(self.directory, self._module_sha)
             runner.plan(PLAN_FILE)
             plan = runner.show_plan(PLAN_FILE)
@@ -631,7 +695,7 @@ class ExtensionDeployment:
             ) from None
         runner = self._runner()
         try:
-            runner.init()
+            self._init(runner, False)
             remove, _ = tf.retained_state_addresses(
                 manifest.get("retainedAddresses") or [], runner.state_list()
             )
@@ -641,6 +705,37 @@ class ExtensionDeployment:
         except Exception as exc:  # noqa: BLE001
             raise ExtensionTerraformError(str(exc)) from None
         return remove
+
+    def _init(self, runner: Any, upgrade: bool) -> None:
+        """``terraform init``; when :meth:`write` changed where the state is kept
+        and the caller allowed the move (:attr:`may_move_state`, which only
+        ``--terraform-state runner`` sets, after refusing a destination that
+        already holds a state), ``init -migrate-state -force-copy``, which copies
+        the state to the new location, and a local ``terraform.tfstate`` left
+        behind is renamed so it is no longer read. Any other changed location
+        gets a plain ``init``, which Terraform refuses until the state is moved."""
+        if not self._moving:
+            runner.init(upgrade=upgrade)
+            return
+        runner.check_version()
+        runner.run(
+            "init",
+            "-input=false",
+            "-migrate-state",
+            "-force-copy",
+            *(["-upgrade"] if upgrade else []),
+        )
+        local = self.directory / tf.LOCAL_STATE_FILE
+        if local.is_file():
+            local.rename(self.directory / f"{tf.LOCAL_STATE_FILE}.before-move")
+        logger.warning(
+            "Moved the extension's state to s3://%s/%s; the earlier local state, if "
+            "any, is %s",
+            self.state.bucket,
+            self.state.key,
+            self.directory / f"{tf.LOCAL_STATE_FILE}.before-move",
+        )
+        self._moving = False
 
     def outputs(self) -> Dict[str, Any]:
         try:

@@ -801,7 +801,10 @@ def test_the_recipe_rule_removes_exactly_the_python_lwa_functions(
     stamped_main_template, transformed_variant
 ):
     """Of the root template's image functions, GovCloud removes those built by the
-    ``python-lwa`` recipe and keeps every other one, with the bootstrap they share."""
+    ``python-lwa`` recipe and keeps every other one, with the bootstrap they share.
+    Section vector search's sweep is removed with the rest of that feature (#2176),
+    which GovCloud cannot deploy, and is tested in
+    ``test_template_transform_section_vectors.py``."""
     import yaml
 
     source = yaml.safe_load(stamped_main_template.read_text(encoding="utf-8"))
@@ -814,7 +817,8 @@ def test_the_recipe_rule_removes_exactly_the_python_lwa_functions(
     lwa = {name for name, recipe in images.items() if recipe == "python-lwa"}
 
     assert lwa == {"ChatStreamProcessorFunction"}
-    assert {name for name in images if name not in resources} == lwa
+    section_vectors = {"SectionVectorSweepFunction"}
+    assert {name for name in images if name not in resources} == lwa | section_vectors
     assert {"ImageBootstrap", "ImageRepository"} <= set(resources)
 
 

@@ -19,7 +19,7 @@ produced. Without it a caller must guess a number, and a wrong guess pins the ru
 to a *different* configuration while reporting the one it meant.
 """
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -162,7 +162,7 @@ class TestTheEnvironmentIdpCommonNeeds:
 
     @patch("boto3.client")
     @patch("idp_common.config.configuration_manager.ConfigurationManager")
-    def test_the_configuration_bucket_is_exported_not_just_the_table(
+    def test_the_configuration_bucket_is_bound_not_just_the_table(
         self, mock_manager_class, mock_boto3, monkeypatch
     ):
         # Revision history lives in TWO places: counters and index in DynamoDB,
@@ -186,15 +186,29 @@ class TestTheEnvironmentIdpCommonNeeds:
                 ]
             }
         ]
-        mock_manager_class.return_value.list_config_versions.return_value = []
+        from idp_common import deployment_env
+
+        seen = {}
+
+        def manager(*args, **kwargs):
+            # What a manager built inside the call reads: the stack's values,
+            # bound for the call, not anything in the process environment.
+            seen["table"] = deployment_env.getenv("CONFIGURATION_TABLE_NAME")
+            seen["bucket"] = deployment_env.getenv("CONFIGURATION_BUCKET")
+            instance = MagicMock()
+            instance.list_config_versions.return_value = []
+            return instance
+
+        mock_manager_class.side_effect = manager
 
         client = IDPClient(stack_name="test-stack")
         client.config.list()
 
         import os
 
-        assert os.environ.get("CONFIGURATION_TABLE_NAME") == "test-table"
-        assert os.environ.get("CONFIGURATION_BUCKET") == "test-bucket"
+        assert seen == {"table": "test-table", "bucket": "test-bucket"}
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
+        assert "CONFIGURATION_BUCKET" not in os.environ
 
     @patch("boto3.client")
     @patch("idp_common.config.configuration_manager.ConfigurationManager")

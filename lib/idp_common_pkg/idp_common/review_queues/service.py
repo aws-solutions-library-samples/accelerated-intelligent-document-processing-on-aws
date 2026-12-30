@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional, Sequence
@@ -26,12 +27,13 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 from idp_common.config.feature_flags import step_enabled
 from idp_common.config_scope import normalize_scope, scope_allows
 from idp_common.document_history.field_edits import EDIT_HISTORY_KEY
-from idp_common.dynamodb.client import DynamoDBTransactionCanceledError
+from idp_common.dynamodb.client import DynamoDBError, DynamoDBTransactionCanceledError
 from idp_common.dynamodb.ttl import calculate_ttl
 from idp_common.run_plan.models import RunKind, RunPlan, encode
 from idp_common.run_plan.planned import planned_run
 from idp_common.run_plan.restart import RestartDecision, decide_restart
 from idp_common.run_plan.steps import APPLY_REVIEW_CHANGES, EXTRACTION, PIPELINE
+from idp_common.testrun_documents import RunRecordLookup, may_read_test_run_documents
 
 from . import keys, status_object
 from . import notify as notify_module
@@ -149,9 +151,23 @@ COUNTER_IDLE_SECONDS = 60
 MAX_CHANGED_FIELDS = 200
 CLAIM_NEXT_ATTEMPTS = 10
 CLAIM_NEXT_TIER_PEEK = 5
+#: How many items of a queue Claim next reads per page after its first read (the
+#: peek), while it looks for candidates in the caller's scope.
+CLAIM_NEXT_SCAN_PAGE = 50
 #: The most pages of a queue Claim next reads to find its candidates, when the items
-#: it reads first are outside the caller's scope.
+#: it reads first are outside the caller's scope: the peek and then up to nine reads
+#: of ``CLAIM_NEXT_SCAN_PAGE`` items.
 CLAIM_NEXT_MAX_PAGES = 10
+#: The most pages one queue listing reads to fill a page, when the items it reads
+#: are outside the caller's scope.
+LIST_MAX_PAGES = 10
+#: How long a container trusts a queue's ``QueueProfileIndex`` ready mark before
+#: reading it again: the sweeper removes the mark when it finds an item without the
+#: key (one a release without the index wrote, after a rollback).
+PROFILE_INDEX_READY_TTL_S = 300
+#: An item the caller released (Release) this recently is offered to them by Claim next
+#: only after every other candidate, so Next item does not hand it straight back.
+RECENT_RELEASE_MS = 15 * 60_000
 #: Draft objects live in the output bucket under the document's review segment.
 DRAFT_KEY_FORMAT = "{doc}/review/drafts/{cycle}/{section}/{revision:06d}.json"
 #: A copy of a section's result as the reviewer saw it, kept when the run after
@@ -433,6 +449,13 @@ REVIEW_OWNER_EMAIL_ATTRIBUTE = "HITLReviewOwnerEmail"
 REVIEW_OWNER_ATTRIBUTES = ("HITLReviewOwner", REVIEW_OWNER_EMAIL_ATTRIBUTE)
 
 
+#: The ``withdrawn_reason`` of an item of a Test Studio run's document, which no
+#: route places any more: routing withdraws one when the document runs again, and
+#: the holder's own listings withdraw one they hold, so it does not stay counted
+#: against a claim cap that nobody without Test Studio can see it under.
+WITHDRAWN_TEST_RUN_DOCUMENT = "test_run_document"
+
+
 class ReviewQueueService:
     """Operations behind the review-queue API, the tracker and the sweeper."""
 
@@ -452,6 +475,7 @@ class ReviewQueueService:
         document_service: Any = None,
         configuration_of: Optional[Callable[[str, Optional[int]], Any]] = None,
         retention_days: int = 365,
+        tracking_table: Any = None,
     ):
         """``configuration_of(profile, revision)`` returns what
         ``run_plan.mode.resolve_processing_mode`` returns for a profile at a
@@ -460,7 +484,10 @@ class ReviewQueueService:
         ``retention_days`` is how long a case item is kept (the stack's data
         retention). ``scope_lookup(user)`` returns another user's
         ``allowedConfigVersions`` (``None`` when unrestricted) and raises when it
-        cannot be read; ``reassign`` holds the assignee to it.
+        cannot be read; ``reassign`` holds the assignee to it. ``tracking_table`` (a
+        table or a zero-argument callable returning one) is where the listings look
+        up a Test Studio run's record (:meth:`_test_run_item_filter`); without it
+        they leave nothing out on that account.
         """
         if s3 is None:
             import idp_common.s3 as s3_module
@@ -479,6 +506,11 @@ class ReviewQueueService:
         self.document_service = document_service
         self.configuration_of = configuration_of
         self.retention_days = retention_days
+        self.tracking_table = tracking_table
+        #: Queues whose ``QueueProfileIndex`` reads are usable, with when the mark
+        #: was read; re-read after ``PROFILE_INDEX_READY_TTL_S``, because the sweeper
+        #: removes a mark when it finds an item without the key.
+        self._profile_index_ready: dict[str, float] = {}
 
     # --------------------------------------------------------------- helpers
 
@@ -610,10 +642,94 @@ class ReviewQueueService:
             logger.warning("event=review_queue_defs_unavailable", exc_info=True)
             return {}
 
+    def _test_run_item_filter(
+        self, caller: CallerContext
+    ) -> Optional[Callable[[ReviewItemRecord], bool]]:
+        """For one request: whether an item belongs to a Test Studio run's document
+        the caller is not shown (``document_scope.hides_test_run_document``), or
+        ``None`` when no item can be (nothing to read, or a caller holding Admin,
+        Author or Annotator, who keeps every item with no read).
+
+        An item is judged on its document key: one projected read of the
+        ``testrun#<id>`` record per distinct first folder in the request (the
+        predicate holds that request's ``RunRecordLookup``), none for a key with no
+        folder. The tracking row's own markers are not read, because every route
+        that places an item refuses a document carrying one; the folder is what an
+        item placed before routing read it can still be told apart by. A case item
+        has no document and is never withheld.
+        """
+        if self.tracking_table is None or may_read_test_run_documents(caller.groups):
+            return None
+        from idp_common.document_scope import hides_test_run_document
+
+        table = self.tracking_table
+        lookup = RunRecordLookup(table)
+
+        def withheld(record: ReviewItemRecord) -> bool:
+            return record.subject != "case" and hides_test_run_document(
+                caller.groups,
+                record.doc_key,
+                tracking_table=table,
+                item=None,
+                run_exists=lookup,
+            )
+
+        return withheld
+
+    def _withdraw_held_test_run_items(
+        self, caller: CallerContext, owned: Sequence[ReviewItemRecord]
+    ) -> list[ReviewItemRecord]:
+        """See :meth:`_withdraw_held_test_run_items_counted`."""
+        return self._withdraw_held_test_run_items_counted(caller, owned)[0]
+
+    def _withdraw_held_test_run_items_counted(
+        self, caller: CallerContext, owned: Sequence[ReviewItemRecord]
+    ) -> tuple[list[ReviewItemRecord], int]:
+        """``owned`` (the caller's own items) less those of a Test Studio run's
+        documents the caller is not shown, each of which is withdrawn.
+
+        Such an item was placed before routing read the run's folder. Its holder
+        can no longer see it or name it, and a claim does not expire, so left alone
+        it would stay counted against their claim cap; withdrawing it releases the
+        claim, and the counter is decremented in the same conditional write
+        (:meth:`withdraw`). An item being finalized is left to finish. A failed
+        withdrawal is logged and the item is still left out. Also returns how many
+        were withdrawn.
+        """
+        withheld = self._test_run_item_filter(caller) if owned else None
+        if withheld is None:
+            return list(owned), 0
+        kept: list[ReviewItemRecord] = []
+        withdrawn = 0
+        for record in owned:
+            if not withheld(record):
+                kept.append(record)
+                continue
+            if record.state == QueueItemState.FINALIZING.value:
+                continue
+            try:
+                if self.withdraw(record.doc_key, WITHDRAWN_TEST_RUN_DOCUMENT):
+                    withdrawn += 1
+            except Exception:  # noqa: BLE001 - the listing still answers
+                logger.warning("event=review_test_run_withdraw_failed", exc_info=True)
+        return kept, withdrawn
+
+    def _release_hidden_claims(self, caller: CallerContext) -> bool:
+        """Withdraw every item the caller holds that they are not shown, as a run's
+        item; True when one was. Asked when a claim meets the cap."""
+        if self._test_run_item_filter(caller) is None:
+            return False
+        owned = self.store.all_owned(caller.reviewer_key)
+        return self._withdraw_held_test_run_items_counted(caller, owned)[1] > 0
+
     def _views(
         self, records: Sequence[ReviewItemRecord], caller: CallerContext
     ) -> list[ReviewItemView]:
-        """The items as views, each with its queue's name."""
+        """The items as views, each with its queue's name.
+
+        The listings have already left out the items of a Test Studio run's
+        documents the caller is not shown (:meth:`_test_run_item_filter`).
+        """
         if not records:
             return []
         names = self._queue_names()
@@ -734,6 +850,156 @@ class ReviewQueueService:
 
     # ------------------------------------------------------------- listing
 
+    def _profile_index_usable(self, queue: str, client: Any = None) -> bool:
+        """Whether ``QueueProfileIndex`` holds every OPEN and CLAIMED item of
+        ``queue``: the sweeper has been through the queue and marked it ready."""
+        seen = self._profile_index_ready.get(queue)
+        now = time.monotonic()
+        if seen is not None and now - seen < PROFILE_INDEX_READY_TTL_S:
+            return True
+        try:
+            if self.store.queue_profile_index_ready(queue, client=client):
+                self._profile_index_ready[queue] = now
+                return True
+        except Exception:  # noqa: BLE001 — the bounded read still answers
+            logger.warning("event=review_profile_index_state_failed", exc_info=True)
+        self._profile_index_ready.pop(queue, None)
+        return False
+
+    def _scoped_profiles(
+        self,
+        caller: CallerContext,
+        ref: QueueRef,
+        client: Any = None,
+    ) -> Optional[list[str]]:
+        """The profiles of ``ref``'s items the caller's scope admits, when the read
+        can go through ``QueueProfileIndex``; ``None`` to read the whole queue.
+
+        ``None`` for an Admin or an unscoped caller, whose reads admit every item,
+        and until the index holds every item of the queue. A caller fanning out over
+        threads passes each thread's own ``client``.
+        """
+        if caller.is_admin or not normalize_scope(caller.allowed_versions):
+            return None
+        if not self._profile_index_usable(ref.queue, client):
+            return None
+        return [
+            p
+            for p in self.store.queue_profiles(ref.queue, client=client)
+            if self._admits(caller, p)
+        ]
+
+    def _profile_index_page(
+        self,
+        ref: QueueRef,
+        profiles: Sequence[str],
+        *,
+        open_only: bool,
+        limit: int,
+        after: Optional[str],
+    ) -> tuple[list[ReviewItemRecord], Optional[str]]:
+        """``_queue_page`` through ``QueueProfileIndex``: each admitted profile's
+        partition read after ``after``, merged by ``QueueSK``."""
+        merged: list[ReviewItemRecord] = []
+        more = False
+        for profile in profiles:
+            read, has_more = self.store.query_queue_profile(
+                ref.queue, profile, open_only=open_only, limit=limit, after=after
+            )
+            merged.extend(read)
+            more = more or has_more
+        merged.sort(key=lambda r: keys.queue_sk(r.enqueued_at_ms, r.doc_key))
+        more = more or len(merged) > limit
+        taken = merged[:limit]
+        resume = (
+            keys.queue_sk(taken[-1].enqueued_at_ms, taken[-1].doc_key)
+            if more and taken
+            else None
+        )
+        return taken, resume
+
+    def _profile_index_counts(
+        self, ref: QueueRef, profiles: Sequence[str], client: Any
+    ) -> tuple[int, int, Optional[str]]:
+        """A queue's depth, unclaimed count and oldest enqueue time over the admitted
+        profiles (``QueueProfileIndex``): the count costs the caller's items, not the
+        whole queue's."""
+        depth = unclaimed = 0
+        oldest_at: Optional[str] = None
+        for profile in profiles:
+            depth += self.store.count_queue_profile(
+                ref.queue, profile, open_only=False, client=client
+            )
+            unclaimed += self.store.count_queue_profile(
+                ref.queue, profile, open_only=True, client=client
+            )
+            first, _ = self.store.query_queue_profile(
+                ref.queue, profile, open_only=False, limit=1, client=client
+            )
+            if first and (oldest_at is None or first[0].enqueued_at < oldest_at):
+                oldest_at = first[0].enqueued_at
+        return depth, unclaimed, oldest_at
+
+    def _queue_page(
+        self,
+        caller: CallerContext,
+        ref: QueueRef,
+        *,
+        open_only: bool,
+        limit: int,
+        after: Optional[str],
+        max_pages: int,
+        withheld: Optional[Callable[[ReviewItemRecord], bool]] = None,
+    ) -> tuple[list[ReviewItemRecord], Optional[str]]:
+        """Up to ``limit`` of a queue's items the caller's scope admits, oldest first,
+        strictly after the ``QueueSK`` ``after``; and the ``QueueSK`` every item up to
+        which has been read (returned or left out), or ``None`` when none is left.
+
+        A scoped caller's read goes through ``QueueProfileIndex``, one partition per
+        admitted profile, merged by ``QueueSK``: it starts at the caller's own items
+        however many items of other profiles are ahead of them. Otherwise the queue is
+        read in order, and items outside the scope (only while the index is not yet
+        usable) are read and left out, at most ``max_pages`` reads. Items
+        ``withheld`` (a Test Studio run's items the caller is not shown) are left out
+        the same way; through the index they are left out of the page read, which
+        can then be short.
+        """
+        profiles = self._scoped_profiles(caller, ref)
+        if profiles is not None:
+            try:
+                taken, resume = self._profile_index_page(
+                    ref, profiles, open_only=open_only, limit=limit, after=after
+                )
+                if withheld is not None:
+                    taken = [i for i in taken if not withheld(i)]
+                return taken, resume
+            except DynamoDBError:
+                # The index cannot be read (DynamoDB is still building it): the
+                # bounded read below answers instead.
+                logger.warning("event=review_profile_index_unreadable", exc_info=True)
+        items: list[ReviewItemRecord] = []
+        lek: Optional[dict[str, Any]] = None
+        for _ in range(max(1, max_pages)):
+            # Reading no more than the page still lacks keeps every item read
+            # either returned or outside the scope, so the token can resume
+            # after the last one read.
+            read, lek = self.store.query_queue(
+                ref,
+                open_only=open_only,
+                limit=limit - len(items),
+                after=after,
+                start_key=lek,
+            )
+            after = None
+            items.extend(
+                i
+                for i in read
+                if self._sees(caller, i) and not (withheld is not None and withheld(i))
+            )
+            if len(items) >= limit or not lek:
+                break
+        return items, (str(lek["QueueSK"]) if lek else None)
+
     def get_my_queues(
         self, caller: CallerContext, item_limit: int = 25
     ) -> MyReviewQueues:
@@ -742,11 +1008,14 @@ class ReviewQueueService:
         # item (one projected pass per queue); Admins and unscoped callers keep the
         # cheap whole-queue counts.
         scoped = not caller.is_admin and bool(normalize_scope(caller.allowed_versions))
-        owned = [
-            r
-            for r in self.store.all_owned(caller.reviewer_key)
-            if self._sees(caller, r)
-        ]
+        owned = self._withdraw_held_test_run_items(
+            caller,
+            [
+                r
+                for r in self.store.all_owned(caller.reviewer_key)
+                if self._sees(caller, r)
+            ],
+        )
         mine_by_queue: dict[str, int] = {}
         for r in owned:
             mine_by_queue[r.ref.partition] = mine_by_queue.get(r.ref.partition, 0) + 1
@@ -754,7 +1023,20 @@ class ReviewQueueService:
         def summarise(entry) -> ReviewQueueSummary:
             ref, definition, rq = entry
             client = self.store.thread_client()
-            if scoped:
+            profiles = self._scoped_profiles(caller, ref, client) if scoped else None
+            counted = None
+            if profiles is not None:
+                try:
+                    counted = self._profile_index_counts(ref, profiles, client)
+                except DynamoDBError:
+                    # Still being built: the projected pass below counts instead.
+                    logger.warning(
+                        "event=review_profile_index_unreadable", exc_info=True
+                    )
+            if counted is not None:
+                depth, unclaimed, oldest_at = counted
+                claimed = max(0, depth - unclaimed)
+            elif scoped:
                 depth = unclaimed = claimed = 0
                 oldest_at: Optional[str] = None
                 for row in self.store.queue_scope_rows(ref, client=client):
@@ -881,24 +1163,30 @@ class ReviewQueueService:
                 after = keys.position_value(
                     position, "a", keys.SORT_KEY_RE, operation=OP_LIST_QUEUE_ITEMS
                 )
-            items, lek = self.store.query_queue(
-                ref, open_only=claimable, limit=limit, after=after
+            # A scoped caller reads only the profiles its scope admits
+            # (``QueueProfileIndex``). Until that index holds every item, the items
+            # outside the scope are read and left out, a bounded number of pages, so
+            # a page can be short, or empty with a token, behind a long run of them.
+            # The token carries the sort key of the last item read, sealed, so it
+            # reveals neither.
+            items, resume = self._queue_page(
+                caller,
+                ref,
+                open_only=claimable,
+                limit=limit,
+                after=after,
+                max_pages=LIST_MAX_PAGES,
+                withheld=self._test_run_item_filter(caller),
             )
-            # A page can be short, or empty with a token: the items outside the
-            # caller's scope are read and left out. The token carries the sort key
-            # of the last item read, sealed, so it reveals neither.
             token = None
-            if lek and with_token:
+            if resume and with_token:
                 token = keys.encode_cursor(
-                    {"a": lek["QueueSK"]},
+                    {"a": resume},
                     operation=OP_LIST_QUEUE_ITEMS,
                     principal=caller.reviewer_key,
                     listing=listing,
                 )
-            return ReviewItemPage(
-                items=self._views([i for i in items if self._sees(caller, i)], caller),
-                next_token=token,
-            )
+            return ReviewItemPage(items=self._views(items, caller), next_token=token)
         frontier = None
         if cursor:
             position = keys.decode_cursor(
@@ -915,6 +1203,9 @@ class ReviewQueueService:
         # F (or from its start, or is skipped), so the cursor has one size whatever
         # the number of queues. A queue whose priority changes during a paging
         # session may skip or repeat its items within that session.
+        # A run's items the caller is not shown are left out of each queue's read,
+        # which is then settled up to the last item read, as for the scope.
+        withheld = self._test_run_item_filter(caller)
         candidates: list[tuple[tuple[int, int, str, str], ReviewItemRecord]] = []
         cut: Optional[tuple[int, int, str, str]] = None
         for r, priority in refs:
@@ -923,16 +1214,26 @@ class ReviewQueueService:
             after = _resume_after(neg_p, part, frontier)
             if after is _SKIP:
                 continue
-            items, lek = self.store.query_queue(
-                r, open_only=claimable, limit=limit, after=after
+            items, resume = self._queue_page(
+                caller,
+                r,
+                open_only=claimable,
+                limit=limit,
+                after=after,
+                # A run's items the caller is not shown are read past, so a queue
+                # whose head holds them still contributes a page.
+                max_pages=1 if withheld is None else LIST_MAX_PAGES,
+                withheld=withheld,
             )
             for item in items:
                 candidates.append(
                     ((neg_p, item.enqueued_at_ms, part, keys.h16(item.doc_key)), item)
                 )
-            if lek and items:
-                last = items[-1]
-                k_last = (neg_p, last.enqueued_at_ms, part, keys.h16(last.doc_key))
+            if resume:
+                # Every item of this queue up to ``resume`` has been read (returned
+                # or left out); one after it may sort before the others' items.
+                ms, _, h = resume.partition("#")
+                k_last = (neg_p, int(ms), part, h)
                 cut = k_last if cut is None or k_last < cut else cut
         # Only candidates up to the cut are settled: beyond it, a queue that stopped
         # at its read limit may hold items that sort earlier.
@@ -957,7 +1258,8 @@ class ReviewQueueService:
                 listing=listing,
             )
         return ReviewItemPage(
-            items=self._views([c[1] for c in taken], caller), next_token=token
+            items=self._views([c[1] for c in taken], caller),
+            next_token=token,
         )
 
     def list_my_work(
@@ -974,6 +1276,8 @@ class ReviewQueueService:
         items, lek = self.store.query_owner(
             caller.reviewer_key, limit=limit, after=after
         )
+        # Before the counter is repaired, so a withdrawn claim is not counted.
+        items = self._withdraw_held_test_run_items(caller, items)
         if not cursor:
             self.repair_counter(caller.reviewer_key)
         token = None
@@ -1230,7 +1534,12 @@ class ReviewQueueService:
             self._write(old, new, condition=condition, values=values, extra_txn=extra)
         except DynamoDBTransactionCanceledError as exc:
             if exc.reason_code(1) == "ConditionalCheckFailed":
-                if retry_cap and self.repair_counter(caller.reviewer_key):
+                # At the cap: a claim the caller holds on a run's item they are
+                # not shown is withdrawn first, then the counter is repaired.
+                if retry_cap and (
+                    self._release_hidden_claims(caller)
+                    or self.repair_counter(caller.reviewer_key)
+                ):
                     return self._claim(caller, object_key, cycle_id, retry_cap=False)
                 raise ReviewConflict(
                     "CAP_REACHED",
@@ -1255,14 +1564,28 @@ class ReviewQueueService:
         tiers: dict[int, list[QueueRef]] = {}
         for r, priority in refs:
             tiers.setdefault(priority, []).append(r)
+        _, now_ms, _ = self._now()
         attempts = 0
         saw_open = False
         cap_hits = 0
+        # An item of a Test Studio run's document the caller is not shown is never
+        # claimed for them, as no listing returns it. The peeks read past such
+        # items as they read past items outside the scope; one run-record lookup
+        # serves every tier of the request.
+        withheld = self._test_run_item_filter(caller)
         for priority in sorted(tiers, reverse=True):
             candidates: list[ReviewItemRecord] = []
             for r in tiers[priority]:
-                candidates.extend(self._claimable_peek(caller, r))
-            candidates.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
+                candidates.extend(self._claimable_peek(caller, r, now_ms, withheld))
+            # Oldest first, except that an item the caller just released goes behind
+            # the others: Release keeps its enqueue time, so it would be next again.
+            candidates.sort(
+                key=lambda i: (
+                    self._recently_released_by(caller, i, now_ms),
+                    i.enqueued_at_ms,
+                    i.doc_key,
+                )
+            )
             for candidate in candidates:
                 saw_open = True
                 if attempts >= CLAIM_NEXT_ATTEMPTS:
@@ -1281,24 +1604,121 @@ class ReviewQueueService:
             return ClaimNextResult(item=None, reason="CAP_REACHED")
         return ClaimNextResult(item=None, reason="CONTENDED" if saw_open else "EMPTY")
 
+    def _profile_index_peek(
+        self,
+        caller: CallerContext,
+        ref: QueueRef,
+        profiles: Sequence[str],
+        now_ms: int,
+        withheld: Optional[Callable[[ReviewItemRecord], bool]] = None,
+    ) -> list[ReviewItemRecord]:
+        """``_claimable_peek`` through ``QueueProfileIndex``."""
+        found: list[ReviewItemRecord] = []
+        released: list[ReviewItemRecord] = []
+        # A scoped caller reads only its admitted profiles' open items
+        # (``QueueProfileIndex``), so a backlog of other profiles' items does not
+        # hide its own. Each profile is read past the caller's recent releases.
+        for profile in profiles:
+            after: Optional[str] = None
+            kept = 0
+            # Bounded like the queue read: a long run of the caller's own recent
+            # releases at the head of a profile is not read to its end.
+            for _ in range(CLAIM_NEXT_MAX_PAGES):
+                items, more = self.store.query_queue_profile(
+                    ref.queue,
+                    profile,
+                    open_only=True,
+                    limit=CLAIM_NEXT_SCAN_PAGE,
+                    after=after,
+                )
+                for item in items:
+                    if withheld is not None and withheld(item):
+                        continue
+                    if self._recently_released_by(caller, item, now_ms):
+                        released.append(item)
+                    else:
+                        found.append(item)
+                        kept += 1
+                if kept >= CLAIM_NEXT_TIER_PEEK or not more or not items:
+                    break
+                after = keys.queue_sk(items[-1].enqueued_at_ms, items[-1].doc_key)
+        found.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
+        released.sort(key=lambda i: (i.enqueued_at_ms, i.doc_key))
+        return (found[:CLAIM_NEXT_TIER_PEEK] + released)[:CLAIM_NEXT_TIER_PEEK]
+
     def _claimable_peek(
-        self, caller: CallerContext, ref: QueueRef
+        self,
+        caller: CallerContext,
+        ref: QueueRef,
+        now_ms: int,
+        withheld: Optional[Callable[[ReviewItemRecord], bool]] = None,
     ) -> list[ReviewItemRecord]:
         """A queue's oldest open items within the caller's scope, for Claim next.
 
         Only these are tried, so the attempts are spent on items the caller may
-        claim; the queue is read past the items left out, a bounded number of pages.
+        claim; the queue is read past the items left out (outside the scope, or
+        ``withheld``: a Test Studio run's item the caller is not shown), a bounded
+        number of pages.
         """
         found: list[ReviewItemRecord] = []
+        released: list[ReviewItemRecord] = []
+        profiles = self._scoped_profiles(caller, ref)
+        if profiles is not None:
+            try:
+                return self._profile_index_peek(caller, ref, profiles, now_ms, withheld)
+            except DynamoDBError:
+                # Still being built: the bounded read below answers instead.
+                logger.warning("event=review_profile_index_unreadable", exc_info=True)
         start: Optional[dict] = None
-        for _ in range(CLAIM_NEXT_MAX_PAGES):
+        for page in range(CLAIM_NEXT_MAX_PAGES):
+            # The first read is the peek itself, so a queue whose oldest items are
+            # in scope costs no more than that; the larger reads only follow items
+            # that were left out.
+            limit = CLAIM_NEXT_TIER_PEEK if page == 0 else CLAIM_NEXT_SCAN_PAGE
             items, start = self.store.query_queue(
-                ref, open_only=True, limit=CLAIM_NEXT_TIER_PEEK, start_key=start
+                ref, open_only=True, limit=limit, start_key=start
             )
-            found.extend(i for i in items if self._sees(caller, i))
+            for item in items:
+                if not self._sees(caller, item):
+                    continue
+                if withheld is not None and withheld(item):
+                    continue
+                # An item the caller just released is not counted towards the peek,
+                # so the queue is read on past a run of them to an item they did not.
+                # A tier holding only such items therefore costs the full bounded scan
+                # on each Next item until the window lapses; that cost is accepted.
+                if self._recently_released_by(caller, item, now_ms):
+                    released.append(item)
+                else:
+                    found.append(item)
             if len(found) >= CLAIM_NEXT_TIER_PEEK or not start:
                 break
-        return found[:CLAIM_NEXT_TIER_PEEK]
+        return (found + released)[:CLAIM_NEXT_TIER_PEEK]
+
+    @staticmethod
+    def _recently_released_by(
+        caller: CallerContext, record: ReviewItemRecord, now_ms: int
+    ) -> bool:
+        """Whether the item's latest result is the caller's own release,
+        recorded within ``RECENT_RELEASE_MS``."""
+        if not record.recorded_results:
+            return False
+        latest = record.recorded_results[-1]
+        if latest.review_result != ReviewResult.RELEASED.value:
+            return False
+        if (latest.reviewed_by or "").lower() != (caller.email or "").lower():
+            return False
+        try:
+            at = datetime.fromisoformat(str(latest.reviewed_at).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return False
+        if at.tzinfo is None:
+            # Every result is stamped in UTC (``iso``); read a stamp without a zone
+            # as UTC too, never as the host's local time.
+            at = at.replace(tzinfo=timezone.utc)
+        # A release stamped ahead of this clock (skew between writer and reader)
+        # does not count as recent for ever.
+        return 0 <= now_ms - _ms(at) < RECENT_RELEASE_MS
 
     def _owned_live(
         self, caller: CallerContext, object_key: str, cycle_id: str
@@ -2542,37 +2962,12 @@ class ReviewQueueService:
         old = self._supervised(caller, object_key, cycle_id)
         if old.state not in (OPEN, CLAIMED):
             raise ReviewConflict("INVALID_STATE", f"the item is {old.state}")
-        from idp_common.notifications.keys import normalize_recipient_key
-
         email = assignee_email.strip().lower()
         info = self.user_lookup(email) if self.user_lookup else None
-        groups = set(info.groups) if info else set()
-        # HITL work is assigned to Annotators only (Admins assign). Reviewers work every
-        # Production queue and claim their own work; they are never assigned it.
-        if info is None or not info.exists or "Annotator" not in groups:
-            raise ReviewValidationError(
-                "ASSIGNEE_NOT_ELIGIBLE", "the user isn't an Annotator"
-            )
-        assignee = CallerContext(
-            reviewer_key=normalize_recipient_key(email),
-            email=email,
-            groups=frozenset(groups),
-            is_admin="Admin" in groups,
-            allowed_versions=self._assignee_scope(info, groups),
-        )
-        # The assignee's own calls are held to their configuration-profile scope,
-        # so work they could never open is not assigned to them.
-        if not self._admits(assignee, old.profile):
-            raise ReviewValidationError(
-                "ASSIGNEE_NOT_ELIGIBLE",
-                "the Annotator's configuration scope doesn't include this item",
-            )
-        if not self.directory.is_member(
-            assignee.model_copy(update={"is_admin": False}), old.profile, old.queue
-        ):
-            raise ReviewValidationError(
-                "ASSIGNEE_NOT_ELIGIBLE", "the Annotator isn't eligible for this queue"
-            )
+        assignee = self._assignee_context(email, info)
+        refusal = self._assignment_refusal(assignee, old)
+        if refusal is not None:
+            raise ReviewValidationError("ASSIGNEE_NOT_ELIGIBLE", refusal)
         if old.state == CLAIMED and old.owner_key == assignee.reviewer_key:
             raise ReviewValidationError(
                 "BAD_ARGUMENT", "the user already holds the claim"
@@ -2584,6 +2979,78 @@ class ReviewQueueService:
         if former_email:
             self.notify.claim_released(new, former_email, "reassign")
         return item_view(new, caller)
+
+    def _assignee_context(self, email: str, info: Optional[UserInfo]) -> CallerContext:
+        """The assignee as their own calls would be: their groups and their scope.
+
+        HITL work is assigned to Annotators only (Admins assign). Reviewers work every
+        Production queue and claim their own work; they are never assigned it.
+        Raises ``ASSIGNEE_NOT_ELIGIBLE`` for anyone else, and when the assignee's
+        scope cannot be read.
+        """
+        from idp_common.notifications.keys import normalize_recipient_key
+
+        groups = set(info.groups) if info else set()
+        if info is None or not info.exists or "Annotator" not in groups:
+            raise ReviewValidationError(
+                "ASSIGNEE_NOT_ELIGIBLE", "the user isn't an Annotator"
+            )
+        return CallerContext(
+            reviewer_key=normalize_recipient_key(email),
+            email=email,
+            groups=frozenset(groups),
+            is_admin="Admin" in groups,
+            allowed_versions=self._assignee_scope(info, groups),
+        )
+
+    def _assignment_refusal(
+        self, assignee: CallerContext, item: ReviewItemRecord
+    ) -> Optional[str]:
+        """Why ``item`` cannot be assigned to ``assignee``, or ``None`` when it can.
+
+        The assignee's own calls are held to their configuration-profile scope, so
+        work they could never open is not assigned to them, and the queue must list
+        them under Eligible Annotators. Membership is judged as an Annotator's alone:
+        neither Admin nor Reviewer (who works every Production queue, but claims that
+        work and is never assigned it) widens it, so the decision rests on the
+        Annotator group, the list and the scope, which is all the Assign dialog's
+        candidates carry. The one decision both Assign and that list make.
+        """
+        if not self._admits(assignee, item.profile):
+            return "the Annotator's configuration scope doesn't include this item"
+        as_annotator = assignee.model_copy(
+            update={"is_admin": False, "groups": assignee.groups - {"Reviewer"}}
+        )
+        if not self.directory.is_member(as_annotator, item.profile, item.queue):
+            return "the Annotator isn't eligible for this queue"
+        return None
+
+    def eligible_assignees(
+        self,
+        caller: CallerContext,
+        items: Sequence[tuple[str, str]],
+        candidates: Sequence[UserInfo],
+    ) -> list[str]:
+        """The candidates every one of ``items`` (``(objectKey, cycleId)``) can be
+        assigned to, by email: what the Assign dialog offers.
+
+        Admin only. Each candidate is judged as ``reassign`` judges an assignee
+        (``_assignee_context``, ``_assignment_refusal``). A scope that cannot be read
+        refuses the whole call (``ASSIGNEE_NOT_ELIGIBLE``), as it refuses an
+        assignment, rather than leaving that Annotator out of a list that would then
+        read as complete. An item that no longer exists or has a newer cycle raises,
+        as assigning it would.
+        """
+        self._require_admin(caller)
+        records = [self._supervised(caller, key, cycle) for key, cycle in items]
+        eligible: list[str] = []
+        for info in candidates:
+            if not info.exists or "Annotator" not in info.groups:
+                continue
+            assignee = self._assignee_context(info.email.strip().lower(), info)
+            if all(self._assignment_refusal(assignee, r) is None for r in records):
+                eligible.append(assignee.email)
+        return sorted(set(eligible))
 
     def _assignee_scope(self, info: UserInfo, groups: set[str]) -> Optional[list[str]]:
         """The assignee's ``allowedConfigVersions``; ``None`` when unrestricted.
@@ -3628,7 +4095,25 @@ def create_review_queue_service(
         output_bucket=os.environ.get("OUTPUT_BUCKET", ""),
         document_service=documents,
         configuration_of=configuration_of,
+        tracking_table=_lazy_tracking_table(),
     )
+
+
+def _lazy_tracking_table() -> Optional[Callable[[], Any]]:
+    """``TRACKING_TABLE`` as a zero-argument callable built on first use, or ``None``."""
+    name = os.environ.get("TRACKING_TABLE")
+    if not name:
+        return None
+    built: list[Any] = []
+
+    def table() -> Any:
+        if not built:
+            import boto3
+
+            built.append(boto3.resource("dynamodb").Table(name))
+        return built[0]
+
+    return table
 
 
 def create_case_item_service() -> Optional[ReviewQueueService]:

@@ -4,6 +4,11 @@ This sample connects an IDP stack's reporting database to
 [AWS Context](https://aws.amazon.com/data/context/) and shows an agent finding,
 explaining and querying the data IDP extracted from documents.
 
+The connection is for principals already entitled to the whole reporting database: it
+has no per-user scoping, and IDP's configuration-profile scope does not apply to it.
+[AWS Context](../../docs/aws-context.md) in the documentation explains why, and what to
+check before you connect real data.
+
 IDP writes everything it extracts to AWS Glue tables in the stack's reporting
 database: one `document_sections_<class>` table per document class, plus the
 metering, evaluation and review tables (see

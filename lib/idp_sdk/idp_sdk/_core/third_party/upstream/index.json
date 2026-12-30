@@ -1,0 +1,1986 @@
+{
+ "schemaVersion": 1,
+ "components": [
+  {
+   "kind": "python",
+   "name": "CacheControl",
+   "version": "0.14.1",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/psf/cachecontrol",
+   "files": [
+    {
+     "file": "texts/psf-cachecontrol-v0.14.1-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/psf/cachecontrol/v0.14.1/LICENSE.txt",
+     "sha256": "86eeee87be2a43f3ff1f56496f451f69243926f025fedbb033666c304c4c161b"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "certifi",
+   "version": "2024.8.30",
+   "licence": "MPL-2.0",
+   "address": "https://github.com/certifi/python-certifi",
+   "files": [
+    {
+     "file": "texts/certifi-python-certifi-2024.08.30-LICENSE",
+     "source": "https://raw.githubusercontent.com/certifi/python-certifi/2024.08.30/LICENSE",
+     "sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "distlib",
+   "version": "0.3.9",
+   "licence": "PSF-2.0",
+   "address": "https://github.com/pypa/distlib",
+   "files": [
+    {
+     "file": "texts/pypa-distlib-0.3.9-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/pypa/distlib/0.3.9/LICENSE.txt",
+     "sha256": "808e10c8a6ab8deb149ff9b3fb19f447a808094606d712a9ca57fead3552599d"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "distro",
+   "version": "1.9.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/python-distro/distro",
+   "files": [
+    {
+     "file": "texts/python-distro-distro-v1.9.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/python-distro/distro/v1.9.0/LICENSE",
+     "sha256": "cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "idna",
+   "version": "3.10",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/kjd/idna",
+   "files": [
+    {
+     "file": "texts/kjd-idna-v3.10-LICENSE.md.txt",
+     "source": "https://raw.githubusercontent.com/kjd/idna/v3.10/LICENSE.md",
+     "sha256": "a59f0b0ef3635874109a4461ca44ff7a70d50696e814767bfaf721d4c9b0db0f"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "msgpack",
+   "version": "1.1.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/msgpack/msgpack-python",
+   "files": [
+    {
+     "file": "texts/msgpack-msgpack-python-v1.1.0-COPYING",
+     "source": "https://raw.githubusercontent.com/msgpack/msgpack-python/v1.1.0/COPYING",
+     "sha256": "492dedba85da5872f78e6091bcd1fea474d660d35acb4dee964b8aab3f007427"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "packaging",
+   "version": "24.2",
+   "licence": "Apache-2.0 OR BSD-2-Clause",
+   "address": "https://github.com/pypa/packaging",
+   "files": [
+    {
+     "file": "texts/pypa-packaging-24.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/pypa/packaging/24.2/LICENSE",
+     "sha256": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48"
+    },
+    {
+     "file": "texts/pypa-packaging-24.2-LICENSE.APACHE",
+     "source": "https://raw.githubusercontent.com/pypa/packaging/24.2/LICENSE.APACHE",
+     "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+     "file": "texts/pypa-packaging-24.2-LICENSE.BSD",
+     "source": "https://raw.githubusercontent.com/pypa/packaging/24.2/LICENSE.BSD",
+     "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "platformdirs",
+   "version": "4.3.6",
+   "licence": "MIT",
+   "address": "https://github.com/tox-dev/platformdirs",
+   "files": [
+    {
+     "file": "texts/tox-dev-platformdirs-4.3.6-LICENSE",
+     "source": "https://raw.githubusercontent.com/tox-dev/platformdirs/4.3.6/LICENSE",
+     "sha256": "29e0fd62e929850e86eb28c3fdccf0cefdf4fa94879011cffb3d0d4bed6d4db6"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "pygments",
+   "version": "2.18.0",
+   "licence": "BSD-2-Clause",
+   "address": "https://github.com/pygments/pygments",
+   "files": [
+    {
+     "file": "texts/pygments-pygments-2.18.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/pygments/pygments/2.18.0/LICENSE",
+     "sha256": "a9d66f1d526df02e29dce73436d34e56e8632f46c275bbdffc70569e882f9f17"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "pyproject-hooks",
+   "version": "1.2.0",
+   "licence": "MIT",
+   "address": "https://github.com/pypa/pyproject-hooks",
+   "files": [
+    {
+     "file": "texts/pypa-pyproject-hooks-v1.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/pypa/pyproject-hooks/v1.2.0/LICENSE",
+     "sha256": "1b22b049b5267d6dfc23a67bf4a84d8ec04b9fdfb1a51d360e42b4342c8b4154"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "requests",
+   "version": "2.32.3",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/psf/requests",
+   "files": [
+    {
+     "file": "texts/psf-requests-v2.32.3-LICENSE",
+     "source": "https://raw.githubusercontent.com/psf/requests/v2.32.3/LICENSE",
+     "sha256": "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "resolvelib",
+   "version": "1.0.1",
+   "licence": "ISC",
+   "address": "https://github.com/sarugaku/resolvelib",
+   "files": [
+    {
+     "file": "texts/sarugaku-resolvelib-1.0.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/sarugaku/resolvelib/1.0.1/LICENSE",
+     "sha256": "f388fd38cad13112c1dc0f669bbe80e7f84541edbafb72f3030d2ca7642c3c9d"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "rich",
+   "version": "13.9.4",
+   "licence": "MIT",
+   "address": "https://github.com/Textualize/rich",
+   "files": [
+    {
+     "file": "texts/Textualize-rich-v13.9.4-LICENSE",
+     "source": "https://raw.githubusercontent.com/Textualize/rich/v13.9.4/LICENSE",
+     "sha256": "deed7c17a4318158190a3ea239cc879a5a50271cebb98ae7025f48fbe58dca15"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "setuptools",
+   "version": "70.3.0",
+   "licence": "MIT",
+   "address": "https://github.com/pypa/setuptools",
+   "files": [
+    {
+     "file": "texts/pypa-setuptools-v70.3.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/pypa/setuptools/v70.3.0/LICENSE",
+     "sha256": "86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "tomli",
+   "version": "2.2.1",
+   "licence": "MIT",
+   "address": "https://github.com/hukkin/tomli",
+   "files": [
+    {
+     "file": "texts/hukkin-tomli-2.2.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/hukkin/tomli/2.2.1/LICENSE",
+     "sha256": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "truststore",
+   "version": "0.10.0",
+   "licence": "MIT",
+   "address": "https://github.com/sethmlarson/truststore",
+   "files": [
+    {
+     "file": "texts/sethmlarson-truststore-v0.10.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/sethmlarson/truststore/v0.10.0/LICENSE",
+     "sha256": "33be7b7e8fa4fd19b1760e1a8ed8a668bdab852c91b692dd41424bcb725a9fca"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "typing_extensions",
+   "version": "4.12.2",
+   "licence": "PSF-2.0",
+   "address": "https://github.com/python/typing_extensions",
+   "files": [
+    {
+     "file": "texts/python-typing_extensions-4.12.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/python/typing_extensions/4.12.2/LICENSE",
+     "sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "urllib3",
+   "version": "1.26.20",
+   "licence": "MIT",
+   "address": "https://github.com/urllib3/urllib3",
+   "files": [
+    {
+     "file": "texts/urllib3-urllib3-1.26.20-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/urllib3/urllib3/1.26.20/LICENSE.txt",
+     "sha256": "c37bf186e27cf9dbe9619e55edfe3cea7b30091ceb3da63c7dacbe0e6d77907b"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "tokenizers",
+   "version": "0.23.2",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/huggingface/tokenizers",
+   "files": [
+    {
+     "file": "texts/huggingface-tokenizers-v0.23.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/huggingface/tokenizers/v0.23.2/LICENSE",
+     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+   ]
+  },
+  {
+   "kind": "python",
+   "name": "z3-solver",
+   "version": "4.15.4.0",
+   "licence": "MIT",
+   "address": "https://github.com/Z3Prover/z3",
+   "files": [
+    {
+     "file": "texts/Z3Prover-z3-z3-4.15.4-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/Z3Prover/z3/z3-4.15.4/LICENSE.txt",
+     "sha256": "e617cad2ab9347e3129c2b171e87909332174e17961c5c3412d0799469111337"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "ch.obermuhlner:big-math",
+   "version": "2.0.1",
+   "licence": "MIT",
+   "address": "https://github.com/eobermuhlner/big-math",
+   "files": [
+    {
+     "file": "texts/eobermuhlner-big-math-v2.0.1-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/eobermuhlner/big-math/v2.0.1/LICENSE.txt",
+     "sha256": "3f2b8b72c971b8d96498a7cfbe19868a95dba71ff98e1c7e401cc2bbbaed8571"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "com.thoughtworks.xstream:xstream",
+   "version": "1.4.21",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/x-stream/xstream",
+   "files": [
+    {
+     "file": "texts/x-stream-xstream-XSTREAM_1_4_-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/x-stream/xstream/XSTREAM_1_4_21/LICENSE.txt",
+     "sha256": "336a3c767b0f5e7374b00dfb8a9ce6343c6ec00dd2fc2a714f7e8482c3fa2939"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "org.antlr:antlr-runtime",
+   "version": "3.5.2",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/antlr/antlr3",
+   "files": [
+    {
+     "file": "texts/antlr-antlr3-3.5.2-tool-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/antlr/antlr3/3.5.2/tool/LICENSE.txt",
+     "sha256": "95fc87cbe29814a32fc97f6f8eb7ae55e4816d4b75143635c4db736e7e374fa2"
+    }
+   ],
+   "note": "ANTLR 3's licence, from the tool/ directory of its repository at the 3.5.2 tag, which has no licence file at its root"
+  },
+  {
+   "kind": "maven",
+   "name": "org.antlr:antlr4-runtime",
+   "version": "4.13.2",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/antlr/antlr4",
+   "files": [
+    {
+     "file": "texts/antlr-antlr4-4.13.2-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/antlr/antlr4/4.13.2/LICENSE.txt",
+     "sha256": "3db1fb3ee79a4b4f9918fc4d0f6133bf18a3cf787f126cd22f8aa9b862281c0c"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "org.eclipse.jdt:ecj",
+   "version": "3.44.0",
+   "licence": "EPL-2.0",
+   "address": "https://github.com/eclipse-jdt/eclipse.jdt.core",
+   "files": [
+    {
+     "file": "texts/eclipse-jdt-eclipse.jdt.core-R4_38-LICENSE",
+     "source": "https://raw.githubusercontent.com/eclipse-jdt/eclipse.jdt.core/R4_38/LICENSE",
+     "sha256": "0becf16567beb77fa252b7664631dd177c8f9a1889e48995b45379c7130e5303"
+    }
+   ],
+   "note": "ecj 3.44.0 is the compiler of Eclipse 4.38; the licence is the JDT core repository's at the R4_38 tag"
+  },
+  {
+   "kind": "maven",
+   "name": "org.jpmml:pmml-model",
+   "version": "1.6.4",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/jpmml/jpmml-model",
+   "files": [
+    {
+     "file": "texts/jpmml-jpmml-model-1.6.4-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/jpmml/jpmml-model/1.6.4/LICENSE.txt",
+     "sha256": "bcd0dc401b889fe4e5178273b350a01d07d5f9acf5676763b527ac2e7696971c"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "commons-codec:commons-codec",
+   "version": "1.19.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/commons-codec",
+   "files": [
+    {
+     "file": "texts/apache-commons-codec-1.19.0-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/apache/commons-codec/rel/commons-codec-1.19.0/LICENSE.txt",
+     "sha256": "b1d2870f1a00e4d7f56576e5f0870cba109e041f8af66866cf5b499478e654e7"
+    },
+    {
+     "file": "texts/apache-commons-codec-1.19.0-NOTICE.txt",
+     "source": "https://raw.githubusercontent.com/apache/commons-codec/rel/commons-codec-1.19.0/NOTICE.txt",
+     "sha256": "b64933ee1d36d14659156223a2604edadb60bffdd465d5368ff422d7689db5fb"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "io.github.x-stream:mxparser",
+   "version": "1.2.2",
+   "licence": "Indiana University Extreme! Lab Software License",
+   "address": "https://github.com/x-stream/mxparser",
+   "files": [
+    {
+     "file": "texts/x-stream-mxparser-v-1.2.2-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/x-stream/mxparser/v-1.2.2/LICENSE.txt",
+     "sha256": "79f77e2e1ab271375ee45e3d9673fc78c024fe781ba6e3212d76f98bf3e60734"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "jakarta.xml.bind:jakarta.xml.bind-api",
+   "version": "3.0.1",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/eclipse-ee4j/jaxb-api",
+   "files": [
+    {
+     "file": "texts/eclipse-ee4j-jaxb-api-3.0.1-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/eclipse-ee4j/jaxb-api/3.0.1/LICENSE.md",
+     "sha256": "dcbbdbb512a272b5f1e01e82225a23eba92406ec28f7b36e490057478d8d1570"
+    },
+    {
+     "file": "texts/eclipse-ee4j-jaxb-api-3.0.1-NOTICE.md",
+     "source": "https://raw.githubusercontent.com/eclipse-ee4j/jaxb-api/3.0.1/NOTICE.md",
+     "sha256": "190bb88e764baa914edd55f80952d0fe63795a4986176afb6b41705e5612c458"
+    }
+   ],
+   "note": "the Eclipse Distribution License 1.0, which is the BSD 3-Clause License"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-alphanetwork-compiler",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-base",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-canonical-model",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-codegen-common",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-compiler",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-core",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-drl-ast",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-drl-extensions",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-drl-parser",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-ecj",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-io",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-kiesession",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-model-codegen",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-model-compiler",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-model-prototype",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-mvel-compiler",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-mvel-parser",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-util",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-wiring-api",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.drools:drools-wiring-static",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:efesto-common-api",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:efesto-common-core",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:efesto-common-utils",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:efesto-compilation-manager-api",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:efesto-compilation-manager-core",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:efesto-runtime-manager-api",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:efesto-runtime-manager-core",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-api",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-dmn-api",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-dmn-backend",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-dmn-core",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-dmn-feel",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-dmn-model",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-dmn-xsd-resources",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-internal",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-memory-compiler",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-util-maven-support",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.kie:kie-util-xml",
+   "version": "10.2.0",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/incubator-kie-drools",
+   "files": [
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/LICENSE",
+     "sha256": "a043fe63c6e3fb238127d9092ab6bc9eb0cd2570222ff2d10063ab916a64e991"
+    },
+    {
+     "file": "texts/apache-incubator-kie-drools-10.2.0-NOTICE",
+     "source": "https://raw.githubusercontent.com/apache/incubator-kie-drools/10.2.0/NOTICE",
+     "sha256": "7bd1cc042a6af0ad2d02f1e3464a3630ddaa80b0c27cc14dd000376325f5e7c0"
+    }
+   ],
+   "note": "the licence and notice files of the Apache KIE Drools repository at its 10.2.0 tag, which builds this artifact; the LICENSE also carries the licences of files the repository takes from other projects"
+  },
+  {
+   "kind": "maven",
+   "name": "org.slf4j:slf4j-api",
+   "version": "2.0.17",
+   "licence": "MIT",
+   "address": "https://github.com/qos-ch/slf4j",
+   "files": [
+    {
+     "file": "texts/qos-ch-slf4j-v_2.0.17-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qos-ch/slf4j/v_2.0.17/LICENSE.txt",
+     "sha256": "6fbe2eaf44b193b8a40eed9208f52848572224ad8d7672dd09418aa174847e73"
+    }
+   ]
+  },
+  {
+   "kind": "maven",
+   "name": "org.slf4j:slf4j-nop",
+   "version": "2.0.17",
+   "licence": "MIT",
+   "address": "https://github.com/qos-ch/slf4j",
+   "files": [
+    {
+     "file": "texts/qos-ch-slf4j-v_2.0.17-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/qos-ch/slf4j/v_2.0.17/LICENSE.txt",
+     "sha256": "6fbe2eaf44b193b8a40eed9208f52848572224ad8d7672dd09418aa174847e73"
+    }
+   ]
+  },
+  {
+   "kind": "binary",
+   "name": "aws-lambda-web-adapter",
+   "version": "0.9.1",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/awslabs/aws-lambda-web-adapter",
+   "files": [
+    {
+     "file": "texts/awslabs-aws-lambda-web-adapter-v0.9.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/awslabs/aws-lambda-web-adapter/v0.9.1/LICENSE",
+     "sha256": "023940bf9dda5d4016fa383b9175786b80c35fd077ca2749b84e18097d0f69f8"
+    }
+   ]
+  },
+  {
+   "kind": "binary",
+   "name": "Go program /usr/local/bin/aws-lambda-rie",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/aws/aws-lambda-runtime-interface-emulator",
+   "files": [
+    {
+     "file": "texts/aws-aws-lambda-runtime-interface-emulator-v1.38-LICENSE",
+     "source": "https://raw.githubusercontent.com/aws/aws-lambda-runtime-interface-emulator/v1.38/LICENSE",
+     "sha256": "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b"
+    }
+   ],
+   "note": "AWS's Lambda runtime interface emulator, in AWS's Lambda base image; the licence is its public repository's"
+  },
+  {
+   "kind": "java",
+   "name": "Log4jHotPatch.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/corretto/hotpatch-for-apache-log4j2",
+   "files": [
+    {
+     "file": "texts/corretto-hotpatch-for-apache-log4j2-f139b6d63797-LICENSE",
+     "source": "https://raw.githubusercontent.com/corretto/hotpatch-for-apache-log4j2/f139b6d637976fcb4644d14411dca0c2f19a4a89/LICENSE",
+     "sha256": "0f802859885885b9a3bc000f06e4fd806135f2d3e073783d9a6a2803663d06d4"
+    }
+   ],
+   "note": "Amazon Corretto's hot patch for Apache Log4j 2, in AWS's Lambda Java base image"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under ch/obermuhlner/math/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "MIT",
+   "address": "https://github.com/eobermuhlner/big-math",
+   "files": [
+    {
+     "file": "texts/eobermuhlner-big-math-v2.0.1-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/eobermuhlner/big-math/v2.0.1/LICENSE.txt",
+     "sha256": "3f2b8b72c971b8d96498a7cfbe19868a95dba71ff98e1c7e401cc2bbbaed8571"
+    }
+   ],
+   "note": "the classes of ch.obermuhlner:big-math 2.0.1, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under com/fasterxml/jackson/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/FasterXML/jackson-databind",
+   "files": [
+    {
+     "file": "texts/FasterXML-jackson-databind-2.21.7-LICENSE",
+     "source": "https://raw.githubusercontent.com/FasterXML/jackson-databind/jackson-databind-2.21.7/LICENSE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "file": "texts/FasterXML-jackson-databind-2.21.7-NOTICE",
+     "source": "https://raw.githubusercontent.com/FasterXML/jackson-databind/jackson-databind-2.21.7/src/main/resources/META-INF/NOTICE",
+     "sha256": "612b14bc77c944ce229cbba0d14919162cfea8ed802cbf06a8e865e032d03201"
+    },
+    {
+     "file": "texts/FasterXML-jackson-annotations-2.21-LICENSE",
+     "source": "https://raw.githubusercontent.com/FasterXML/jackson-annotations/jackson-annotations-2.21/LICENSE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+     "file": "texts/FasterXML-jackson-annotations-2.21-NOTICE",
+     "source": "https://raw.githubusercontent.com/FasterXML/jackson-annotations/jackson-annotations-2.21/src/main/resources/META-INF/NOTICE",
+     "sha256": "612b14bc77c944ce229cbba0d14919162cfea8ed802cbf06a8e865e032d03201"
+    }
+   ],
+   "note": "the classes of com.fasterxml.jackson.core:jackson-databind 2.21.7 and com.fasterxml.jackson.core:jackson-annotations 2.21, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in the jar of one of those artifacts"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under io/github/xstream/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Indiana University Extreme! Lab Software License",
+   "address": "https://github.com/x-stream/mxparser",
+   "files": [
+    {
+     "file": "texts/x-stream-mxparser-v-1.2.2-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/x-stream/mxparser/v-1.2.2/LICENSE.txt",
+     "sha256": "79f77e2e1ab271375ee45e3d9673fc78c024fe781ba6e3212d76f98bf3e60734"
+    }
+   ],
+   "note": "the classes of io.github.x-stream:mxparser 1.2.2, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under net/sf/saxon/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "MPL-2.0",
+   "address": "https://github.com/Saxonica/Saxon-HE",
+   "files": [
+    {
+     "file": "texts/Saxonica-Saxon-HE-SaxonHE12-7-notices-LICENSE.txt",
+     "source": "notices/LICENSE.txt in https://raw.githubusercontent.com/Saxonica/Saxon-HE/SaxonHE12-7/12/Java/SaxonHE12-7J.zip",
+     "sha256": "7419ec28b8b41fffc3d26ec710e1416beeff91b1c2a14abb8e472db10082da46"
+    },
+    {
+     "file": "texts/Saxonica-Saxon-HE-SaxonHE12-7-notices-JAMESCLARK.txt",
+     "source": "notices/JAMESCLARK.txt in https://raw.githubusercontent.com/Saxonica/Saxon-HE/SaxonHE12-7/12/Java/SaxonHE12-7J.zip",
+     "sha256": "183a25ac443925952e3512a0eed785520f29359605a16a425633f48b768207ba"
+    }
+   ],
+   "note": "the classes of net.sf.saxon:Saxon-HE 12.7 (its licence and notice files are from the SaxonHE12-7J.zip release archive at the SaxonHE12-7 tag of its repository, which has no licence file of its own), shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/apache/commons/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/apache/commons-codec",
+   "files": [
+    {
+     "file": "texts/apache-commons-codec-1.19.0-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/apache/commons-codec/rel/commons-codec-1.19.0/LICENSE.txt",
+     "sha256": "b1d2870f1a00e4d7f56576e5f0870cba109e041f8af66866cf5b499478e654e7"
+    },
+    {
+     "file": "texts/apache-commons-codec-1.19.0-NOTICE.txt",
+     "source": "https://raw.githubusercontent.com/apache/commons-codec/rel/commons-codec-1.19.0/NOTICE.txt",
+     "sha256": "b64933ee1d36d14659156223a2604edadb60bffdd465d5368ff422d7689db5fb"
+    }
+   ],
+   "note": "the classes of commons-codec:commons-codec 1.19.0, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/dmg/pmml/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/jpmml/jpmml-model",
+   "files": [
+    {
+     "file": "texts/jpmml-jpmml-model-1.6.4-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/jpmml/jpmml-model/1.6.4/LICENSE.txt",
+     "sha256": "bcd0dc401b889fe4e5178273b350a01d07d5f9acf5676763b527ac2e7696971c"
+    }
+   ],
+   "note": "the classes of org.jpmml:pmml-model 1.6.4, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/eclipse/jdt/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "EPL-2.0",
+   "address": "https://github.com/eclipse-jdt/eclipse.jdt.core",
+   "files": [
+    {
+     "file": "texts/eclipse-jdt-eclipse.jdt.core-R4_38-LICENSE",
+     "source": "https://raw.githubusercontent.com/eclipse-jdt/eclipse.jdt.core/R4_38/LICENSE",
+     "sha256": "0becf16567beb77fa252b7664631dd177c8f9a1889e48995b45379c7130e5303"
+    }
+   ],
+   "note": "the classes of org.eclipse.jdt:ecj 3.44.0, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlpull/v1/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Public Domain",
+   "address": "http://www.xmlpull.org",
+   "files": [
+    {
+     "file": "texts/xmlpull-1.1.3.1-LICENSE.txt",
+     "source": "http://www.xmlpull.org/v1/download/unpacked/LICENSE.txt",
+     "sha256": "4eeafa29d1d9a0cdbdad0f5178cd553527329b57b5808ffe912cb9c698343612"
+    }
+   ],
+   "note": "the classes of xmlpull:xmlpull 1.1.3.1 (the XML Pull Parsing API, whose project has no source repository; the licence file is from its project site), shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/cache/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/catalog/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/exceptions/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/loaders/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/logging/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/sources/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/tools/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "java",
+   "name": "unidentified classes under org/xmlresolver/utils/ in dmn-engine-0.1.0.jar",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/xmlresolver/xmlresolver",
+   "files": [
+    {
+     "file": "texts/xmlresolver-xmlresolver-5.3.3-LICENSE.md",
+     "source": "https://raw.githubusercontent.com/xmlresolver/xmlresolver/5.3.3/LICENSE.md",
+     "sha256": "59cca96c0f6a6a9b674787a1e96d01ef29782a3b245f2e5d7c0fa05d8e9e6ce7"
+    }
+   ],
+   "note": "the classes of org.xmlresolver:xmlresolver 5.3.3, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+  },
+  {
+   "kind": "binary",
+   "name": "unattributed binary /var/runtime/bootstrap",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/aws/aws-lambda-java-libs",
+   "files": [
+    {
+     "file": "texts/aws-aws-lambda-java-libs-9f9998d566a3-LICENSE",
+     "source": "https://raw.githubusercontent.com/aws/aws-lambda-java-libs/9f9998d566a341175e51b87a43a7c9a48edc86e6/LICENSE",
+     "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    }
+   ],
+   "note": "the bootstrap of AWS's Lambda Java runtime interface client, in AWS's Lambda Java base image"
+  },
+  {
+   "kind": "binary",
+   "name": "unattributed binary /var/runtime/lib/jni/libaws-lambda-jni.linux-aarch_64.so",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/aws/aws-lambda-java-libs",
+   "files": [
+    {
+     "file": "texts/aws-aws-lambda-java-libs-9f9998d566a3-LICENSE",
+     "source": "https://raw.githubusercontent.com/aws/aws-lambda-java-libs/9f9998d566a341175e51b87a43a7c9a48edc86e6/LICENSE",
+     "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    }
+   ],
+   "note": "the native library of AWS's Lambda Java runtime interface client, in AWS's Lambda Java base image"
+  },
+  {
+   "kind": "binary",
+   "name": "unattributed binary /var/task/bin/z3",
+   "version": "",
+   "licence": "MIT",
+   "address": "https://github.com/Z3Prover/z3",
+   "files": [
+    {
+     "file": "texts/Z3Prover-z3-z3-4.15.4-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/Z3Prover/z3/z3-4.15.4/LICENSE.txt",
+     "sha256": "e617cad2ab9347e3129c2b171e87909332174e17961c5c3412d0799469111337"
+    }
+   ],
+   "note": "the z3 executable the z3-solver wheel installs"
+  },
+  {
+   "kind": "binary",
+   "name": "unattributed binary /var/task/libdecider.so",
+   "version": "",
+   "licence": "MIT AND Apache-2.0",
+   "address": "https://github.com/strands-labs/strands-decider",
+   "files": [
+    {
+     "file": "texts/ggml-org-llama.cpp-6184e92c57dc-LICENSE",
+     "source": "https://raw.githubusercontent.com/ggml-org/llama.cpp/6184e92c57dcd34de8a3e381d7641a5e75250d5f/LICENSE",
+     "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+    },
+    {
+     "file": "texts/strands-labs-strands-decider-79bf6e7184c1-LICENSE",
+     "source": "https://raw.githubusercontent.com/strands-labs/strands-decider/79bf6e7184c166990eec79034667cc0bfd445e12/LICENSE",
+     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+   ],
+   "note": "built by the publish from llama.cpp at commit 6184e92c57dc and the strands-decider shim at commit 79bf6e7184c1 (see /licenses/MODIFICATIONS.md in the image)"
+  },
+  {
+   "kind": "binary",
+   "name": "terraform-provider-aws",
+   "version": "6.72.0",
+   "licence": "MPL-2.0",
+   "address": "https://github.com/hashicorp/terraform-provider-aws",
+   "files": [
+    {
+     "file": "texts/hashicorp-terraform-provider-aws-v6.72.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.72.0/LICENSE",
+     "sha256": "588768dc819dc773d6914c22df7de8932cc7899c24188f5b09b013d86457e115"
+    }
+   ],
+   "note": "the LICENSE of the hashicorp/terraform-provider-aws repository at the v6.72.0 tag is byte-identical to the licence file in the provider's release archive"
+  },
+  {
+   "kind": "binary",
+   "name": "terraform-provider-random",
+   "version": "3.9.1",
+   "licence": "MPL-2.0",
+   "address": "https://github.com/hashicorp/terraform-provider-random",
+   "files": [
+    {
+     "file": "texts/hashicorp-terraform-provider-random-v3.9.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/hashicorp/terraform-provider-random/v3.9.1/LICENSE",
+     "sha256": "6cc8b40dbd9225bcae53f83bab17b8c01ad162c2093545c5bb7f1dcf5ae99d72"
+    }
+   ],
+   "note": "the LICENSE of the hashicorp/terraform-provider-random repository at the v3.9.1 tag is byte-identical to the licence file in the provider's release archive"
+  },
+  {
+   "kind": "binary",
+   "name": "terraform-provider-time",
+   "version": "0.14.2",
+   "licence": "MPL-2.0",
+   "address": "https://github.com/hashicorp/terraform-provider-time",
+   "files": [
+    {
+     "file": "texts/hashicorp-terraform-provider-time-v0.14.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/hashicorp/terraform-provider-time/v0.14.2/LICENSE",
+     "sha256": "7c888b9b668fa19ee2e9944e53a2173f43eb3a7f9bcda92274185fa603f51100"
+    }
+   ],
+   "note": "the LICENSE of the hashicorp/terraform-provider-time repository at the v0.14.2 tag is byte-identical to the licence file in the provider's release archive"
+  },
+  {
+   "kind": "binary",
+   "name": "unidentified executable /opt/idp-terraform/bin/terraform",
+   "version": "",
+   "licence": "BUSL-1.1",
+   "address": "https://github.com/hashicorp/terraform",
+   "files": [
+    {
+     "file": "texts/hashicorp-terraform-v1.17.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/hashicorp/terraform/v1.17.1/LICENSE",
+     "sha256": "dc4cb9f6140970b69110d82e8f25545135965ae50f6761ddfd6cd7cf9452bfa9"
+    }
+   ],
+   "note": "Terraform 1.17.1: the file is byte-identical to terraform in HashiCorp's terraform_1.17.1_linux_arm64.zip release archive; it is in the image of the extension Terraform runner, which later releases do not build; the licence is the LICENSE of the hashicorp/terraform repository at the v1.17.1 tag"
+  },
+  {
+   "kind": "native-library",
+   "name": "GCC runtime library",
+   "version": "",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "address": "https://gcc.gnu.org/",
+   "files": [
+    {
+     "file": "texts/gcc-releases-gcc-14.2.0-COPYING3",
+     "source": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING3",
+     "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    {
+     "file": "texts/gcc-releases-gcc-14.2.0-COPYING.RUNTIME",
+     "source": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING.RUNTIME",
+     "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74"
+    }
+   ],
+   "textNote": "GCC licenses its runtime libraries under GPL-3.0-or-later with the GCC Runtime Library Exception 3.1; the texts are GCC's COPYING3 and COPYING.RUNTIME from its repository at the releases/gcc-14.2.0 tag, byte-identical at releases/gcc-10.1.0, so they do not depend on the GCC release that built the library"
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/davecgh/go-spew",
+   "version": "v1.1.1",
+   "licence": "ISC",
+   "address": "https://github.com/davecgh/go-spew",
+   "files": [
+    {
+     "file": "texts/davecgh-go-spew-v1.1.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/davecgh/go-spew/v1.1.1/LICENSE",
+     "sha256": "1b93a317849ee09d3d7e4f1d20c2b78ddb230b4becb12d7c224c927b9d470251"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/go-chi/chi/v5",
+   "version": "v5.4.0",
+   "licence": "MIT",
+   "address": "https://github.com/go-chi/chi",
+   "files": [
+    {
+     "file": "texts/go-chi-chi-v5.4.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/go-chi/chi/v5.4.0/LICENSE",
+     "sha256": "a2d51b7515acfaff2f7a88688650f2fc4fd99561383e72bba2305e3db59a1647"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/google/uuid",
+   "version": "v1.6.0",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/google/uuid",
+   "files": [
+    {
+     "file": "texts/google-uuid-v1.6.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/google/uuid/v1.6.0/LICENSE",
+     "sha256": "0a8d61ed3cbfd5312326e8126c31ce9c627a283adc99131b56896d29ada04b2d"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/jessevdk/go-flags",
+   "version": "v1.6.1",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/jessevdk/go-flags",
+   "files": [
+    {
+     "file": "texts/jessevdk-go-flags-v1.6.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/jessevdk/go-flags/v1.6.1/LICENSE",
+     "sha256": "399c48e1c027899b5c7de5e37cbd441081e8332bab41cedbf08d873b3a676819"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/orcaman/concurrent-map",
+   "version": "v1.0.0",
+   "licence": "MIT",
+   "address": "https://github.com/orcaman/concurrent-map",
+   "files": [
+    {
+     "file": "texts/orcaman-concurrent-map-v1.0.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/orcaman/concurrent-map/v1.0.0/LICENSE",
+     "sha256": "24e87a7a28fd918ce1157608adb53962ebee0cb047a901386b9615f934fb61a3"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/pmezard/go-difflib",
+   "version": "v1.0.0",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/pmezard/go-difflib",
+   "files": [
+    {
+     "file": "texts/pmezard-go-difflib-v1.0.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/pmezard/go-difflib/v1.0.0/LICENSE",
+     "sha256": "2eb550be6801c1ea434feba53bf6d12e7c71c90253e0a9de4a4f46cf88b56477"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/santhosh-tekuri/jsonschema/v5",
+   "version": "v5.3.1",
+   "licence": "Apache-2.0",
+   "address": "https://github.com/santhosh-tekuri/jsonschema",
+   "files": [
+    {
+     "file": "texts/santhosh-tekuri-jsonschema-v5.3.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/santhosh-tekuri/jsonschema/v5.3.1/LICENSE",
+     "sha256": "c8858a5a76440bbca484e134cf7df46385d090dd18b2c58e650f939258802e5b"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/sirupsen/logrus",
+   "version": "v1.9.3",
+   "licence": "MIT",
+   "address": "https://github.com/sirupsen/logrus",
+   "files": [
+    {
+     "file": "texts/sirupsen-logrus-v1.9.3-LICENSE",
+     "source": "https://raw.githubusercontent.com/sirupsen/logrus/v1.9.3/LICENSE",
+     "sha256": "51a0c9ec7f8b7634181b8d4c03e5b5d204ac21d6e72f46c313973424664b2e6b"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/stretchr/objx",
+   "version": "v0.5.2",
+   "licence": "MIT",
+   "address": "https://github.com/stretchr/objx",
+   "files": [
+    {
+     "file": "texts/stretchr-objx-v0.5.2-LICENSE",
+     "source": "https://raw.githubusercontent.com/stretchr/objx/v0.5.2/LICENSE",
+     "sha256": "b2663894033a05fd80261176cd8da1d72546e25842d5c1abcc852ca23b6b61b0"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "github.com/stretchr/testify",
+   "version": "v1.11.1",
+   "licence": "MIT",
+   "address": "https://github.com/stretchr/testify",
+   "files": [
+    {
+     "file": "texts/stretchr-testify-v1.11.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/stretchr/testify/v1.11.1/LICENSE",
+     "sha256": "f8e536c1c7b695810427095dc85f5f80d44ff7c10535e8a9486cf393e2599189"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "golang.org/x/sys",
+   "version": "v0.44.0",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/golang/sys",
+   "files": [
+    {
+     "file": "texts/golang-sys-v0.44.0-LICENSE",
+     "source": "https://raw.githubusercontent.com/golang/sys/v0.44.0/LICENSE",
+     "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+    },
+    {
+     "file": "texts/golang-sys-v0.44.0-PATENTS",
+     "source": "https://raw.githubusercontent.com/golang/sys/v0.44.0/PATENTS",
+     "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "gopkg.in/yaml.v3",
+   "version": "v3.0.1",
+   "licence": "MIT AND Apache-2.0",
+   "address": "https://github.com/go-yaml/yaml",
+   "files": [
+    {
+     "file": "texts/go-yaml-yaml-v3.0.1-LICENSE",
+     "source": "https://raw.githubusercontent.com/go-yaml/yaml/v3.0.1/LICENSE",
+     "sha256": "d18f6323b71b0b768bb5e9616e36da390fbd39369a81807cca352de4e4e6aa0b"
+    },
+    {
+     "file": "texts/go-yaml-yaml-v3.0.1-NOTICE",
+     "source": "https://raw.githubusercontent.com/go-yaml/yaml/v3.0.1/NOTICE",
+     "sha256": "f6c2dd3a67b576eafb89b80200b8b1627230bf3821a0c14cb99a22ac19107d00"
+    }
+   ]
+  },
+  {
+   "kind": "go-module",
+   "name": "Go standard library",
+   "version": "go1.27.5",
+   "licence": "BSD-3-Clause",
+   "address": "https://github.com/golang/go",
+   "files": [
+    {
+     "file": "texts/golang-go-go1.27.5-LICENSE",
+     "source": "https://raw.githubusercontent.com/golang/go/go1.27.5/LICENSE",
+     "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+    },
+    {
+     "file": "texts/golang-go-go1.27.5-PATENTS",
+     "source": "https://raw.githubusercontent.com/golang/go/go1.27.5/PATENTS",
+     "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+   ]
+  },
+  {
+   "kind": "copied-package",
+   "name": "gdbm",
+   "version": "1.19-2.amzn2023.0.2",
+   "licence": "GPL-3.0-or-later",
+   "address": "https://docs.aws.amazon.com/linux/al2023/ug/",
+   "files": [
+    {
+     "file": "texts/gdbm-1.19-2.amzn2023.0.2-COPYING",
+     "source": "https://cdn.amazonlinux.com/al2023/blobstore/7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417/gdbm-1.19-2.amzn2023.0.2.src.rpm (gdbm-1.19/COPYING in gdbm-1.19.tar.gz)",
+     "sha256": "690d762f2e8e149ab1e2d6a409a3853b6151a2533b2382fae549a176d6bedecf"
+    }
+   ],
+   "note": "copied into /var/lang/lib by AWS's Python runtime in the Lambda base image; the text is from the Amazon Linux 2023 source RPM, as the images of later releases carry it under /usr/share/doc/idp/"
+  },
+  {
+   "kind": "copied-package",
+   "name": "libxcrypt",
+   "version": "4.4.33-7.amzn2023",
+   "licence": "LGPL-2.1-or-later",
+   "address": "https://docs.aws.amazon.com/linux/al2023/ug/",
+   "files": [
+    {
+     "file": "texts/libxcrypt-4.4.33-7.amzn2023-AUTHORS",
+     "source": "https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm (libxcrypt-4.4.33/AUTHORS in libxcrypt-4.4.33.tar.xz)",
+     "sha256": "6d1e45c055b6d9e9bf4e9521419eb3dee4ca42a02dd4d824beaaad476dacfdca"
+    },
+    {
+     "file": "texts/libxcrypt-4.4.33-7.amzn2023-COPYING.LIB",
+     "source": "https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm (libxcrypt-4.4.33/COPYING.LIB in libxcrypt-4.4.33.tar.xz)",
+     "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    },
+    {
+     "file": "texts/libxcrypt-4.4.33-7.amzn2023-LICENSING",
+     "source": "https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm (libxcrypt-4.4.33/LICENSING in libxcrypt-4.4.33.tar.xz)",
+     "sha256": "f9b48b0bc67a92b752780710aa774cf08b62ec2ebaa3f4aebd00069fba6effd2"
+    }
+   ],
+   "note": "copied into /var/lang/lib by AWS's Python runtime in the Lambda base image; the text is from the Amazon Linux 2023 source RPM, as the images of later releases carry it under /usr/share/doc/idp/"
+  },
+  {
+   "kind": "data",
+   "name": "data files in /opt/model",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://huggingface.co/StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
+   "files": [
+    {
+     "file": "texts/StrandsAgents-strands-decider-2B-qwen3.5-v1-2610-4d27d8d7edcf-LICENSE.md",
+     "source": "https://huggingface.co/StrandsAgents/strands-decider-2B-qwen3.5-v1-2610/resolve/4d27d8d7edcfd6616806c8684e20e2673684e283/LICENSE.md",
+     "sha256": "c0d777a0fed01cceb107d91f1aef96d51737be04f2ed75b1b933286a170d7411"
+    },
+    {
+     "file": "texts/Qwen-Qwen3.5-2B-Base-b1485b2fa6df-LICENSE",
+     "source": "https://huggingface.co/Qwen/Qwen3.5-2B-Base/resolve/b1485b2fa6dfa1287294f269f5fb618e03d52d7c/LICENSE",
+     "sha256": "50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32"
+    }
+   ],
+   "note": "built from the model StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 at Hugging Face revision 4d27d8d7edcf and its base model Qwen/Qwen3.5-2B-Base at revision b1485b2fa6df, both under the Apache License 2.0",
+   "textNote": "the image carries these licence files under /licenses/, not beside the model files; the texts are those files, from the model repositories at the pinned revisions"
+  },
+  {
+   "kind": "data",
+   "name": "data files in /opt/model/assets",
+   "version": "",
+   "licence": "Apache-2.0",
+   "address": "https://huggingface.co/StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
+   "files": [
+    {
+     "file": "texts/StrandsAgents-strands-decider-2B-qwen3.5-v1-2610-4d27d8d7edcf-LICENSE.md",
+     "source": "https://huggingface.co/StrandsAgents/strands-decider-2B-qwen3.5-v1-2610/resolve/4d27d8d7edcfd6616806c8684e20e2673684e283/LICENSE.md",
+     "sha256": "c0d777a0fed01cceb107d91f1aef96d51737be04f2ed75b1b933286a170d7411"
+    },
+    {
+     "file": "texts/Qwen-Qwen3.5-2B-Base-b1485b2fa6df-LICENSE",
+     "source": "https://huggingface.co/Qwen/Qwen3.5-2B-Base/resolve/b1485b2fa6dfa1287294f269f5fb618e03d52d7c/LICENSE",
+     "sha256": "50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32"
+    }
+   ],
+   "note": "built from the model StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 at Hugging Face revision 4d27d8d7edcf and its base model Qwen/Qwen3.5-2B-Base at revision b1485b2fa6df, both under the Apache License 2.0",
+   "textNote": "the image carries these licence files under /licenses/, not beside the model files; the texts are those files, from the model repositories at the pinned revisions"
+  },
+  {
+   "kind": "data",
+   "name": "data files in /home/appuser/fonts",
+   "version": "",
+   "licence": "OFL-1.1",
+   "address": "https://github.com/google/fonts/tree/0b58fb370093f9a9f4ff785d94405710b79de67c/ofl/indieflower",
+   "files": [
+    {
+     "file": "texts/google-fonts-0b58fb370093-ofl-indieflower-OFL.txt",
+     "source": "https://raw.githubusercontent.com/google/fonts/0b58fb370093f9a9f4ff785d94405710b79de67c/ofl/indieflower/OFL.txt",
+     "sha256": "d9cdb075679d15a99bab2a8541b9c4fdc71347502111fbe9affd1d462219d96b"
+    }
+   ],
+   "note": "the Indie Flower font, IndieFlower-Regular.ttf, copied unmodified from ofl/indieflower/ of github.com/google/fonts at commit 0b58fb370093",
+   "textNote": "the image carries this licence at /usr/share/doc/idp/indie-flower/OFL.txt, not beside the font; the text is the font's OFL.txt from the same commit"
+  }
+ ]
+}

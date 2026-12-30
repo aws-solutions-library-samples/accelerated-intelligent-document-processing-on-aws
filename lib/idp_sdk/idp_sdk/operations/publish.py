@@ -27,10 +27,13 @@ from idp_sdk.exceptions import (
     IDPValidationError,
 )
 from idp_sdk.models.publish import (
+    BackfillResult,
+    BackfillTarget,
     ImageLayoutResult,
     ImagePushResult,
     PublishResult,
     TemplateTransformResult,
+    ThirdPartySourcesResult,
 )
 
 # Where the publisher's local OCI image layout lives, relative to the source
@@ -185,6 +188,77 @@ def _publisher_images(
     )
 
 
+def _sources_result(upload) -> Optional[ThirdPartySourcesResult]:
+    """The SDK model of a ``sources.collect.PublishedSources``, or None."""
+    from idp_sdk._core.sources import collect
+
+    if not isinstance(upload, collect.PublishedSources):
+        return None
+    return ThirdPartySourcesResult(
+        manifest_key=upload.manifest_key,
+        packages=upload.packages,
+        files_uploaded=upload.files_uploaded,
+        bytes_total=upload.bytes_total,
+        bytes_uploaded=upload.bytes_uploaded,
+        manifest_written=upload.manifest_written,
+    )
+
+
+def _release_location(
+    changelog, version: str, region: str
+) -> Optional[Tuple[str, str]]:
+    """``(bucket, prefix)`` of a release's main template URL in ``CHANGELOG.md``."""
+    try:
+        text = changelog.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    section = re.split(r"^## \[", text, flags=re.M)
+    body = next((s for s in section if s.startswith(f"{version}]")), "")
+    match = re.search(
+        rf"^\s*-\s*{re.escape(region)}:\s*`https://s3\.{re.escape(region)}\.amazonaws\.com/"
+        r"(?P<bucket>[^/`]+)/(?P<prefix>[^`]+)/idp-main_[^/`]+\.yaml`",
+        body,
+        re.M,
+    )
+    return (match["bucket"], match["prefix"]) if match else None
+
+
+def _backfill_notice(
+    report, dry_run: bool, s3, bucket: str, log, repo_root, blockers=None,
+    tarball_cache=None, maven_repositories=(),
+) -> str:  # fmt: skip
+    """The third-party notice for a backfilled release, from the notice generator.
+
+    ``idp_sdk._core.third_party.backfill_notice`` writes the release's notice and
+    inventory beside each target's ``sources/`` (only new keys, ``public-read``) and returns a
+    sentence saying what it did, or would do in a dry run.
+    """
+    from idp_sdk._core.third_party import backfill_notice
+
+    try:
+        return backfill_notice(
+            report, dry_run=dry_run, s3=s3, bucket=bucket, log=log or (lambda _m: None),
+            repo_root=str(repo_root),
+            # The plan already checked the notice keys (anonymously, in a dry run),
+            # so the sentence reports the same conflicts the plan does.
+            existing_keys=[k for t in report.targets for k in t.notice_conflicts],
+            blockers=blockers,
+            # A release is public, so its notice is held to a strict publish's
+            # rule: one with a blocker is not written.
+            refuse_blockers=True,
+            tarball_cache=tarball_cache,
+            maven_repositories=list(maven_repositories),
+        )  # fmt: skip
+    except Exception as error:  # noqa: BLE001 - the generator's BackfillError
+        raise IDPStackError(
+            f"Backfilling the third-party notice failed: {error}"
+        ) from None
+
+
+def _blocker_summary(blockers: dict) -> str:
+    return "; ".join(f"{label}: {len(names)}" for label, names in blockers.items())
+
+
 def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
     """The SDK model of an ``image_publish.LayoutUploadResult``, or None."""
     if upload is None:
@@ -241,6 +315,23 @@ def _image_copy_error(error: Exception) -> IDPError:
     return IDPProcessingError(str(error))
 
 
+def _first_party_licence_files(path, declared, checkout) -> List[Path]:
+    """The declared first-party licence file, as a list for the scan.
+
+    A file named by ``licenseFile`` (``declared``) is always used, and the scan
+    refuses one that holds a standard licence text. The implicit default (``LICENSE``
+    beside ``feature.yaml``) is used only when it is the extension's own text.
+    """
+    from idp_sdk._core import third_party
+
+    if not path:
+        return []
+    if declared:
+        return [Path(path)]
+    found = third_party.default_licence_file(Path(path), Path(checkout))
+    return [found] if found is not None else []
+
+
 class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
@@ -288,6 +379,7 @@ class PublishOperation:
         buildkit_image: Optional[str] = None,
         registry_mirrors: Optional[List[str]] = None,
         remote_arm64_builder: Optional[str] = None,
+        third_party_sources: Optional[bool] = None,
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
@@ -355,6 +447,13 @@ class PublishOperation:
                 ``never`` refuses where the host cannot build it. Default
                 ``IDP_REMOTE_ARM64_BUILDER``, then ``auto``. Setting
                 ``IDP_SKIP_DOCKERFILE_IMAGES=1`` leaves those images out instead.
+            third_party_sources: Whether to check the images against
+                ``third-party-sources.json`` and publish the source of their
+                third-party components under ``<prefix>/<version>/sources/``, with
+                ``SOURCES-MANIFEST.json`` listing each file. ``None`` (the default)
+                and ``True`` do; ``False`` is for a developer publish. The publish
+                fails, naming the image and component, when an image holds a
+                component the spec does not list or lacks its licence files.
 
         Returns:
             PublishResult with template paths, URLs, and status.
@@ -412,11 +511,15 @@ class PublishOperation:
             publish_args.extend(["--max-workers", str(max_workers)])
         if verbose:
             publish_args.append("--verbose")
-        if no_validate or headless or govcloud:
-            # Skip main-template validation when headless/govcloud — the base
-            # template still contains resources (UI/CloudFront) that don't
-            # validate in the target region; we validate the transformed
-            # template instead after generating it.
+        gov_region = str(region or "").startswith("us-gov-")
+        if no_validate or govcloud or (headless and gov_region):
+            # Skip main-template validation for the GovCloud variant, and for a
+            # headless build into a GovCloud Region: the base template still
+            # contains resources (UI/CloudFront) that don't validate there; the
+            # transformed template is validated instead after generating it. A
+            # headless build for a commercial Region (every release Region builds
+            # with --headless) validates the standard main template as a standard
+            # build does, because that template is published too.
             publish_args.append("--no-validate")
         if clean_build:
             publish_args.append("--clean-build")
@@ -431,6 +534,10 @@ class PublishOperation:
                     f"{remote_arm64_builder!r}"
                 )
             publish_args.extend(["--remote-arm64-builder", remote_arm64_builder])
+        if third_party_sources is not None:
+            publish_args.extend(
+                ["--third-party-sources", "on" if third_party_sources else "off"]
+            )
         publish_args.extend(
             _mirror_args(
                 {
@@ -471,6 +578,7 @@ class PublishOperation:
             finally:
                 os.chdir(original_cwd)
             image_push, image_layout, extensions_left_out = _publisher_images(publisher)
+            sources_result = _sources_result(getattr(publisher, "sources_upload", None))
 
             # Read VERSION for result
             version = ""
@@ -566,46 +674,55 @@ class PublishOperation:
                     ),
                     update_govcloud_config=is_govcloud,
                 )
-                if headless_result.success and headless_result.output_path:
-                    headless_template_path = headless_result.output_path
-                    _refuse_a_non_ascii_template(headless_template_path)
+                if not (headless_result.success and headless_result.output_path):
+                    # Reported as the transform's failure, as the GovCloud one is:
+                    # otherwise the Terraform step below would report only that
+                    # the headless template "was not published".
+                    return PublishResult(
+                        success=False,
+                        template_path=template_path,
+                        template_url=template_url,
+                        bucket=bucket_full,
+                        prefix=prefix,
+                        version=version,
+                        error=(
+                            "Headless template transformation failed: "
+                            f"{headless_result.error or 'no output was written'}"
+                        ),
+                    )
+                headless_template_path = headless_result.output_path
+                _refuse_a_non_ascii_template(headless_template_path)
 
-                    # Upload headless template to S3
-                    s3_client = _artifacts_s3_client(
-                        region, bucket_full, expected_owner
-                    )
-                    s3_key = f"{prefix}/idp-headless.yaml"
-                    s3_client.upload_file(
-                        headless_template_path,
-                        bucket_full,
-                        s3_key,
-                        ExtraArgs={"ContentType": "text/yaml"},
-                    )
-                    headless_template_url = (
-                        f"https://s3.{region}.amazonaws.com/{bucket_full}/{s3_key}"
-                    )
+                # Upload headless template to S3
+                s3_client = _artifacts_s3_client(region, bucket_full, expected_owner)
+                s3_key = f"{prefix}/idp-headless.yaml"
+                s3_client.upload_file(
+                    headless_template_path,
+                    bucket_full,
+                    s3_key,
+                    ExtraArgs={"ContentType": "text/yaml"},
+                )
+                headless_template_url = (
+                    f"https://s3.{region}.amazonaws.com/{bucket_full}/{s3_key}"
+                )
 
-                    # Validate headless template via CloudFormation API
-                    if not no_validate:
-                        try:
-                            cf_client = boto3.client(
-                                "cloudformation", region_name=region
-                            )
-                            cf_client.validate_template(
-                                TemplateURL=headless_template_url
-                            )
-                        except Exception as e:
-                            return PublishResult(
-                                success=False,
-                                template_path=template_path,
-                                template_url=template_url,
-                                headless_template_path=headless_template_path,
-                                headless_template_url=headless_template_url,
-                                bucket=bucket_full,
-                                prefix=prefix,
-                                version=version,
-                                error=f"Headless template validation failed: {e}",
-                            )
+                # Validate headless template via CloudFormation API
+                if not no_validate:
+                    try:
+                        cf_client = boto3.client("cloudformation", region_name=region)
+                        cf_client.validate_template(TemplateURL=headless_template_url)
+                    except Exception as e:
+                        return PublishResult(
+                            success=False,
+                            template_path=template_path,
+                            template_url=template_url,
+                            headless_template_path=headless_template_path,
+                            headless_template_url=headless_template_url,
+                            bucket=bucket_full,
+                            prefix=prefix,
+                            version=version,
+                            error=f"Headless template validation failed: {e}",
+                        )
 
             terraform_info: dict = {}
             terraform_variants: dict = {}
@@ -625,7 +742,10 @@ class PublishOperation:
                 for variant in wanted:
                     label = f"{variant} " if variant else ""
                     try:
-                        if variant and not produced[variant]:
+                        # Defensive: both transforms now fail the build before
+                        # this point, so this cannot be reached today. It stays so
+                        # a variant template this run did not upload is never read.
+                        if variant and not produced[variant]:  # pragma: no cover
                             raise IDPStackError(
                                 f"the {variant} template was not published"
                             )
@@ -655,8 +775,8 @@ class PublishOperation:
                     else:
                         terraform_info = info
                 # Each bundled extension's module, beside its template, so a
-                # Terraform host can install it (the web UI and the extension
-                # Terraform runner read <prefix>/extensions/<id>/terraform/).
+                # Terraform host can install it (the web UI's configuration
+                # reads <prefix>/extensions/<id>/terraform/).
                 try:
                     self.publish_bundled_extension_modules(
                         source_dir=source_dir,
@@ -684,6 +804,7 @@ class PublishOperation:
                 success=True,
                 image_push=image_push,
                 image_layout=image_layout,
+                third_party_sources=sources_result,
                 extensions_left_out=extensions_left_out,
                 terraform_module_url=terraform_info.get("moduleUrl"),
                 terraform_module_sha256=terraform_info.get("sha256"),
@@ -859,6 +980,481 @@ class PublishOperation:
         images.plan()
         images.apply_settings()
         return images
+
+    def third_party_notice_enabled(self, flag: Optional[str] = None) -> bool:
+        """Whether a publish generates its third-party notice.
+
+        ``flag`` is ``--third-party-notice`` (``"on"`` or ``"off"``); without it,
+        ``IDP_THIRD_PARTY_NOTICE`` decides, and the default is on. ``idp-cli
+        publish`` and ``idp-feature-cli publish`` read the same setting.
+
+        Raises:
+            IDPValidationError: the flag or the variable is neither on nor off.
+        """
+        from idp_sdk._core.third_party import publishing
+
+        try:
+            return publishing.notice_enabled(flag, os.environ)
+        except publishing.NoticeError as e:
+            raise IDPValidationError(str(e)) from None
+
+    def add_extension_image_notices(
+        self,
+        images: Any,
+        *,
+        version: str,
+        product: str,
+        project_dir: Optional[str] = None,
+        first_party_licence: Optional[str] = None,
+        first_party_licence_file: Optional[str] = None,
+        first_party_licence_file_declared: bool = True,
+        first_party_address: str = "",
+    ) -> Dict[str, str]:
+        """Put each of an extension's images' own notice inside it.
+
+        ``images`` is what :meth:`extension_images` returned, after its build. Each
+        image gets ``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt`` as its last layer, as
+        ``idp-cli publish`` does for the release's images, and ``images.digests`` is
+        updated to the new digests, so the template is baked with them. Returns
+        ``{key: new digest}``.
+        """
+        from idp_sdk._core import image_publish, third_party
+
+        try:
+            found = third_party.scan_built_images(
+                images.layout_dir,
+                images.work_dir,
+                repo_root=images.checkout,
+                project_roots=[Path(project_dir)] if project_dir else [],
+                first_party_licence_files=_first_party_licence_files(
+                    first_party_licence_file,
+                    first_party_licence_file_declared,
+                    images.checkout,
+                ),
+                first_party_licence_root=Path(project_dir) if project_dir else None,
+            )
+        except third_party.publishing.NoticeError as e:
+            raise IDPValidationError(str(e)) from None
+        if found is None:
+            return {}
+        try:
+            third_party.refuse_forbidden_in_images(found)
+        except third_party.publishing.NoticeError as e:
+            raise IDPValidationError(f"The images cannot be published: {e}") from None
+        changed = third_party.add_notices_to_images(
+            images.layout_dir,
+            found,
+            version=version,
+            product=product,
+            first_party_licence=first_party_licence,
+            first_party_address=first_party_address,
+        )
+        images.digests = image_publish.image_digests(
+            image_publish.read_records(images.layout_dir)
+        )
+        return changed
+
+    def extension_third_party_notice(
+        self,
+        *,
+        images: Any,
+        ui_project: str,
+        ui_bundle: str,
+        version: str,
+        product: str,
+        log: Any = None,
+        ui_graph: Optional[str] = None,
+        project_dir: Optional[str] = None,
+        first_party_licence: Optional[str] = None,
+        first_party_licence_file: Optional[str] = None,
+        first_party_licence_file_declared: bool = True,
+        first_party_address: str = "",
+        public: bool = False,
+        ui_notice_file: Optional[str] = None,
+    ) -> Any:
+        """The third-party notice of an extension, from its built images and UI.
+
+        ``public`` makes strict mode the default (``IDP_THIRD_PARTY_NOTICE_STRICT``
+        still decides when it is set).
+
+        ``images`` is what :meth:`extension_images` returned, after its build, or
+        ``None`` for an extension with no image; its layout is read exactly as
+        ``idp-cli publish`` reads the release's (``third_party.scan_built_images``).
+        The UI's npm packages come from ``ui_graph``, the module graph the UI build
+        recorded (``IDP_UI_MODULE_GRAPH``), so they are exactly what the bundle holds;
+        without one they come from ``ui_project``'s ``package-lock.json`` and the
+        missing graph is a blocker. ``ui_notice_file`` is the
+        ``THIRD-PARTY-LICENSES.txt`` the UI build writes beside the bundle; when it
+        is given and the file does not exist, that is a blocker too.
+        ``project_dir``'s own Python packages are first-party,
+        ``first_party_licence`` is what the notice says their licence is (default:
+        MIT-0), and ``first_party_address`` is where the extension is published (none
+        by default). A licence file in the images byte-identical to
+        ``first_party_licence_file`` (the extension's own ``LICENSE``) is first-party,
+        not a component; :meth:`add_extension_image_notices` takes the same argument.
+        ``first_party_licence_file_declared`` says whether ``feature.yaml`` names the
+        file (``licenseFile``); a default ``LICENSE`` with a standard licence text is
+        not used. Every blocker is passed to ``log``; in strict mode one is refused.
+        Upload the result with :meth:`upload_third_party_notice`.
+
+        Raises:
+            IDPValidationError: the notice has a blocker under strict mode, holds a
+                component no release may hold, or the UI project cannot be read.
+        """
+        from idp_sdk._core import third_party
+        from idp_sdk._core.third_party import publishing, webui
+
+        say = log or print
+        try:
+            found = (
+                third_party.scan_built_images(
+                    images.layout_dir,
+                    images.work_dir,
+                    repo_root=images.checkout,
+                    project_roots=[Path(project_dir)] if project_dir else [],
+                    first_party_licence_files=_first_party_licence_files(
+                        first_party_licence_file,
+                        first_party_licence_file_declared,
+                        images.checkout,
+                    ),
+                    first_party_licence_root=Path(project_dir) if project_dir else None,
+                )
+                if images is not None
+                else None
+            )
+            if ui_graph:
+                components, texts = webui.inventory(
+                    Path(ui_project), webui.read_graph(Path(ui_graph))
+                )
+            else:
+                components, texts = webui.lockfile_inventory(
+                    Path(ui_project), bundle=ui_bundle
+                )
+                components.append(
+                    third_party.Component(
+                        "npm",
+                        f"the bundled npm packages of {ui_bundle}",
+                        "",
+                        "",
+                        web_ui=True,
+                        evidence=(
+                            "the UI build recorded no module graph, so the packages "
+                            "above are its lockfile's production dependencies rather "
+                            "than what the bundle holds"
+                        ),
+                        notes=["not identified"],
+                    )
+                )
+            if ui_notice_file and not Path(ui_notice_file).is_file():
+                components.append(
+                    third_party.Component(
+                        "npm",
+                        f"the licence file of {ui_bundle}",
+                        "",
+                        "",
+                        web_ui=True,
+                        evidence=(
+                            "the UI build wrote no THIRD-PARTY-LICENSES.txt beside the "
+                            "bundle; add thirdPartyNotices() from the host UI's "
+                            "scripts/third-party-notices.mjs to its vite.config"
+                        ),
+                        notes=["not identified"],
+                    )
+                )
+            notice = third_party.release_notice(
+                version=version,
+                images_found=found,
+                ui=third_party.UiInventory(components, texts),
+                web_ui_bundle=ui_bundle,
+                product=product,
+                first_party_licence=first_party_licence
+                or third_party.DEFAULT_FIRST_PARTY_LICENCE,
+                first_party_address=first_party_address,
+            )
+            publishing.refuse_forbidden(notice)
+            publishing.refuse_blockers(notice, os.environ, say, public=public)
+        except (publishing.NoticeError, webui.GraphError) as e:
+            raise IDPValidationError(str(e)) from None
+        return notice
+
+    def upload_third_party_notice(
+        self,
+        notice: Any,
+        *,
+        s3_client: Any,
+        bucket: str,
+        version_prefix: str,
+        out_dir: str,
+        text_file: Optional[str] = None,
+    ) -> List[str]:
+        """Upload ``THIRD-PARTY-LICENSES.txt`` and ``third-party-inventory.json``.
+
+        To ``<version_prefix>/``, each only when its bytes changed, with a local
+        copy in ``out_dir``; returns the names uploaded. ``text_file`` is uploaded
+        as ``THIRD-PARTY-LICENSES.txt`` instead of the rendered notice: an
+        extension's UI build writes its own beside its ``ui-bundle.js``. When that
+        file does not exist (a blocker :meth:`extension_third_party_notice`
+        reported), the rendered notice is uploaded.
+        """
+        from idp_sdk._core.third_party import publishing
+
+        return publishing.upload(
+            s3_client,
+            bucket,
+            version_prefix,
+            notice,
+            Path(out_dir),
+            text=(
+                Path(text_file).read_bytes()
+                if text_file and Path(text_file).is_file()
+                else None
+            ),
+        )
+
+    def third_party_sources(
+        self,
+        s3: Any,
+        bucket: str,
+        prefix_and_version: str,
+        *,
+        project_dir: str,
+        layout_dir: str,
+        cache_dir: str,
+        version: str,
+        log=None,
+        work_dir: Optional[str] = None,
+    ) -> Optional[ThirdPartySourcesResult]:
+        """Check a layout's images and upload the sources of what they hold.
+
+        The step ``idp-cli publish`` runs (``idp_sdk/_core/sources``), for
+        ``idp-feature-cli publish``: every image of ``layout_dir`` is checked against
+        ``project_dir``'s ``third-party-sources.json`` and
+        ``images/base-images.lock.json``, then each source its images hold is
+        fetched, checked and uploaded to ``<prefix_and_version>/sources/`` with
+        ``SOURCES-MANIFEST.json``. Every component of the images' third-party
+        inventory in the class whose source a release publishes must be covered by
+        a package of the spec; the layout is scanned for it, with the image engine's
+        ``work_dir`` (``ExtensionImages.work_dir``) when given, so the scan reads
+        what the build used. ``None`` when no image holds a listed component.
+
+        Raises:
+            IDPStackError: An image holds a component the spec does not list, lacks
+                a licence file or ``SOURCES.txt``, or a source cannot be fetched or
+                differs from a file already published; the message names each one,
+                and nothing is uploaded when the check fails.
+        """
+        from pathlib import Path
+
+        from idp_sdk._core import sources
+
+        try:
+            upload = sources.release.publish_release_sources(
+                s3,
+                bucket,
+                prefix_and_version,
+                Path(project_dir),
+                [Path(layout_dir)],
+                Path(cache_dir),
+                version,
+                log=log or (lambda _m: None),
+                work_dir=Path(work_dir) if work_dir else None,
+            )
+        except sources.SourcesError as error:
+            raise IDPStackError(f"Third-party sources: {error}") from None
+        return _sources_result(upload)
+
+    def check_ui_sources(
+        self,
+        project_dir: str,
+        ui_components: Any,
+        label: str,
+        ui_project: Optional[str] = None,
+    ) -> List[str]:
+        """Problems with a UI bundle's components against ``project_dir``'s
+        ``third-party-sources.json``; [] if none.
+
+        A component in the class whose source a release publishes (a copyleft or
+        dual licence) is a problem: an extension's UI has no group of the spec, so
+        no source is published for it. ``label`` names the UI in the messages.
+        ``ui_components`` is the UI inventory's components; ``None`` reads them from
+        ``ui_project``'s lockfile (every production package, so at least what the
+        bundle holds). See ``idp_sdk/_core/sources/release.check_web_ui``.
+        """
+        from pathlib import Path
+
+        from idp_sdk._core import sources
+
+        if not (Path(project_dir) / sources.SPEC_FILE).is_file():
+            return []  # a checkout without the spec publishes no sources at all
+        if ui_components is None:
+            from idp_sdk._core.third_party import webui
+
+            if not ui_project:
+                return []
+            ui_components, _texts = webui.lockfile_inventory(Path(ui_project), label)
+            for component in ui_components:
+                component.web_ui = True
+        try:
+            spec = sources.load_spec(Path(project_dir))
+        except sources.SourcesError as error:
+            return [str(error)]
+        return sources.release.check_web_ui(
+            spec, ui_components, label, extension_ui=True
+        )
+
+    def backfill_compliance(
+        self,
+        version: str,
+        region: str,
+        *,
+        source_dir: str = ".",
+        bucket: Optional[str] = None,
+        prefix: Optional[str] = None,
+        dry_run: bool = True,
+        cache_dir: Optional[str] = None,
+        seed_layouts: Optional[List[str]] = None,
+        log=None,
+        image_work_dir: Optional[str] = None,
+    ) -> BackfillResult:
+        """Add the third-party sources to a published release.
+
+        Reads the release anonymously, from its template's image list down to every
+        blob, checked by digest; checks its images against ``source_dir``'s
+        ``third-party-sources.json`` with the base images of the ``v<version>`` tag,
+        as a publish does but without the notice files the release predates (so
+        ``source_dir``'s spec must still list the component versions that release's
+        base images hold); and,
+        unless ``dry_run``, uploads only keys that do not exist yet under
+        ``<prefix>/<version>/sources/`` and each open-source extension's
+        ``<artifactPrefix>/<latestVersion>/sources/`` (the extension's own version
+        in the release catalog), with the release's ``public-read``
+        ACL, and the third-party notice (``THIRD-PARTY-LICENSES.txt`` and
+        ``third-party-inventory.json``) beside each target's ``sources/``, through
+        ``idp_sdk._core.third_party.backfill_notice``. It refuses to
+        replace a key with other bytes and writes nothing outside ``sources/`` and
+        the notice's own two keys. See ``idp_sdk/_core/sources/backfill.py``.
+
+        Args:
+            version: The published release, for example ``"0.7.0"``.
+            region: The release Region; its bucket is read from it.
+            source_dir: A checkout holding the release tag and ``CHANGELOG.md``.
+            bucket, prefix: The release bucket (full name) and key prefix. Default:
+                the URL ``CHANGELOG.md`` lists for ``version`` and ``region`` under
+                its ``## Templates`` heading.
+            dry_run: Plan only (the default). ``False`` uploads, with the signed
+                credentials of this process.
+            cache_dir: Blob and download cache (default ``<source_dir>/.aws-sam/backfill``).
+            seed_layouts: Local OCI layouts whose blobs are used when they hash to
+                the release's digests.
+            image_work_dir: An image engine work directory (default
+                ``<source_dir>/.aws-sam/images/work`` when it exists), whose Maven
+                repository identifies the classes shaded into a released jar, as a
+                publish's scan does; without one those classes are not identified.
+
+        The third-party notice is generated before anything is written; while it has
+        anything a strict publish refuses (``publishing.strict_problems``: a blocker,
+        an item not read, or what no release may ship) the run writes nothing (each
+        is listed in ``failures``), and an upload raises. An upload plans twice on purpose: once to check, and
+        once with the signed client that writes.
+
+        Raises:
+            IDPConfigurationError: The bucket cannot be determined, or the tag is missing.
+            IDPStackError: An image holds a component the spec does not list, a source
+                cannot be fetched, a key conflicts, or an upload fails.
+        """
+        from pathlib import Path
+
+        import boto3
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        from idp_sdk._core.images.sources_spec import SourcesError
+        from idp_sdk._core.sources import backfill as bf
+
+        root = Path(source_dir).resolve()
+        if not bucket or not prefix:
+            found = _release_location(root / "CHANGELOG.md", version, region)
+            if found is None:
+                raise IDPConfigurationError(
+                    f"CHANGELOG.md lists no {region} template URL for {version}; "
+                    "pass bucket and prefix"
+                )
+            bucket, prefix = bucket or found[0], prefix or found[1]
+        signed = None if dry_run else boto3.client("s3", region_name=region)
+        work = Path(image_work_dir) if image_work_dir else root / ".aws-sam/images/work"
+        work = work if work.is_dir() else None
+        repository = work / "cache" / "maven-repository" if work else None
+        maven = [repository] if repository and repository.is_dir() else []
+
+        def run(upload: bool):
+            return bf.backfill(
+                version, region, bucket, prefix, root,
+                Path(cache_dir) if cache_dir else root / ".aws-sam" / "backfill",
+                dry_run=not upload, s3=signed if upload else None,
+                seeds=[Path(p) / "blobs" / "sha256" for p in seed_layouts or []],
+                log=log or (lambda _m: None),
+                work_dir=work,
+            )  # fmt: skip
+
+        blockers: dict = {}
+        # The released UI's npm tarballs, read for their licence files.
+        npm_cache = (
+            Path(cache_dir) if cache_dir else root / ".aws-sam" / "backfill"
+        ) / "npm"
+        try:
+            report = run(upload=False)
+            if not dry_run:
+                # The notice is checked before anything is written: a notice with a
+                # blocker is not published, so neither are the sources beside it.
+                _backfill_notice(
+                    report, True, None, bucket, log, root, blockers, npm_cache,
+                    maven,
+                )  # fmt: skip
+                if blockers:
+                    raise IDPStackError(
+                        "Backfill refused before writing anything: the notices have "
+                        f"{sum(len(v) for v in blockers.values())} problems a strict "
+                        "publish refuses "
+                        f"({_blocker_summary(blockers)}); run without --upload to "
+                        "see them"
+                    )
+                report = run(upload=True)
+        except (ClientError, BotoCoreError) as error:
+            raise IDPStackError(f"Backfill failed: {error}") from None
+        except SourcesError as error:
+            message = str(error)
+            if "has no tag" in message or "lists no" in message:
+                raise IDPConfigurationError(message) from None
+            raise IDPStackError(f"Backfill failed: {message}") from None
+        notice = _backfill_notice(
+            report, dry_run, signed, bucket, log, root, blockers, npm_cache, maven
+        )
+        notice_failures = [
+            f"{label}: the notice: {problem}"
+            for label, problems in blockers.items()
+            for problem in problems
+        ]
+        failures = list(report.failures) + notice_failures
+        # The summary lists every unresolved item once: the plan's own, then the
+        # notice's.
+        summary = "\n".join(
+            [report.summary(), *(f"  UNRESOLVED {f}" for f in notice_failures)]
+        )
+        return BackfillResult(
+            version=version, bucket=bucket, dry_run=dry_run, failures=failures,
+            notice=notice, summary=summary,
+            targets=[
+                BackfillTarget(
+                    label=t.label, prefix=f"{t.prefix_and_version}/sources/",
+                    packages=[f"{p.name} {p.version}" for p in t.packages],
+                    new_keys=t.plan_new, present_keys=t.plan_present,
+                    conflicting_keys=t.plan_conflicts,
+                    bytes_total=t.bytes_total, notice_keys=t.notice_keys,
+                    notice_conflicts=t.notice_conflicts,
+                    uploaded=t.upload.files_uploaded + int(t.upload.manifest_written) if t.upload else 0,
+                )
+                for t in report.targets
+            ],
+        )  # fmt: skip
 
     def refuse_unresolved_tokens(self, text: str, where: str) -> None:
         """Refuse a template that still holds a publish token.

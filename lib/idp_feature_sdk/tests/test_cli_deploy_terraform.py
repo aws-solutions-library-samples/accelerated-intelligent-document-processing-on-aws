@@ -238,6 +238,37 @@ def test_destroy_uninstalls_without_reading_the_host(
 
 
 @mock_aws
+def test_runner_state_reaches_the_sdk_with_the_host(
+    aws_env, recorder, no_cloudformation, tmp_path
+):
+    """#2888: --terraform-state runner, for an uninstall too, which needs the
+    host to find the runner's state."""
+    result = _deploy(
+        "--template-url",
+        TEMPLATE_URL,
+        "--destroy",
+        "--terraform-dir",
+        str(tmp_path),
+        "--terraform-state",
+        "runner",
+    )
+    assert result.exit_code == 0, result.output
+    [(kind, call)] = recorder.calls
+    assert call["terraform_state"] == "runner" and call["host"] == HOST
+    _contract()
+    result = _deploy(
+        "--template-url",
+        TEMPLATE_URL,
+        "--terraform-dir",
+        str(tmp_path / "i"),
+        "--terraform-state",
+        "runner",
+    )
+    assert result.exit_code == 0, result.output
+    assert recorder.calls[-1][1]["terraform_state"] == "runner"
+
+
+@mock_aws
 def test_destroy_needs_only_the_directory(
     aws_env, recorder, no_cloudformation, tmp_path
 ):
@@ -639,3 +670,33 @@ def test_a_failed_host_deploy_stops_the_pack(aws_env, monkeypatch, recorder):
     )
     assert result.exit_code == 1 and "host apply failed" in result.output
     assert recorder.calls == []
+
+
+@mock_aws
+@pytest.mark.parametrize(
+    "published, expected",
+    [
+        # A 0.7.1 host: revision 4 and the host value.
+        ({"ContractRevision": "4", "LoggingBucketName": "host-logs"}, "host-logs"),
+        # A 0.7.0 host: no revision, so no logging bucket, and the install goes on.
+        ({}, None),
+        # A revision before 4 is not asked for the name.
+        ({"ContractRevision": "3", "LoggingBucketName": "host-logs"}, None),
+    ],
+)
+def test_the_hosts_logging_bucket_is_handed_to_the_install(
+    aws_env, recorder, no_cloudformation, tmp_path, published, expected
+):
+    _contract()
+    ssm = boto3.client("ssm", region_name="us-east-1")
+    for name, value in published.items():
+        ssm.put_parameter(Name=f"/idp/{HOST}/{name}", Value=value, Type="String")
+    result = _deploy("--template-url", TEMPLATE_URL, "--terraform-dir", str(tmp_path))
+    assert result.exit_code == 0, result.output
+    [(_, call)] = recorder.calls
+    assert call["access_log_bucket"] == expected
+    if expected:
+        assert f"Host access-log bucket: s3://{expected}" in result.output
+    else:
+        assert "Host access-log bucket: none" in result.output
+        assert "LoggingBucketName" in result.output

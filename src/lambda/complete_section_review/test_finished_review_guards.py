@@ -935,12 +935,15 @@ def test_a_reviewer_who_does_not_own_the_review_cannot_complete_it(mod, caplog):
 
 @pytest.mark.unit
 def test_a_document_that_does_not_exist_is_reported_as_not_found(mod):
-    """Existence is decided before ownership, as in saveSectionReviewEdits: a key
-    naming no document is a missing object, not an authorization refusal."""
+    """Existence is decided before ownership, as in saveSectionReviewEdits: for a
+    caller who may be told whether a key names a document, a key naming none is a
+    missing object, not an ownership refusal. A Reviewer alone is not told, and is
+    refused such a key as a withheld document is
+    (``test_a_reviewer_gets_one_answer_for_a_key_naming_no_document``)."""
     with pytest.raises(ValueError, match="not found"):
         mod.handler(
             {
-                **event("completeSectionReview", "alice", ["Reviewer"], sectionId="1"),
+                **event("completeSectionReview", "alice", ["Admin"], sectionId="1"),
                 "arguments": {"objectKey": "run-3/missing.pdf", "sectionId": "1"},
             },
             None,

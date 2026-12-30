@@ -463,9 +463,8 @@ def _refuse_if_contradicts_verified(
         asserted_claims = {}
 
     asserted_groups = asserted_claims.get("cognito:groups")
-    if is_unreadable_claim(asserted_groups) and asserted_groups != (
-        verified_claims.get("cognito:groups")
-    ):
+    verified_groups = verified_claims.get("cognito:groups")
+    if is_unreadable_claim(asserted_groups) and asserted_groups != verified_groups:
         # A groups claim that names nothing readable is still an assertion the
         # token does not back; read as "no groups" it would pass this check.
         raise CallerIdentityRefused(
@@ -473,7 +472,7 @@ def _refuse_if_contradicts_verified(
             "and is not the claim the verified token carries"
         )
     extra_groups = set(_coerce_groups(asserted_groups)) - set(
-        _coerce_groups(verified_claims.get("cognito:groups"))
+        _coerce_groups(verified_groups)
     )
     if extra_groups:
         raise CallerIdentityRefused(

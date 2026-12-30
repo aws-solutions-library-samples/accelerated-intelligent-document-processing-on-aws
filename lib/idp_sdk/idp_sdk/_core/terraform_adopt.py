@@ -54,7 +54,8 @@ ADOPTION_MARKER = "# Written by idp-cli: adopts awscc resources as hashicorp/aws
 #: does not adopt (a resource a later release removed or renamed, or an API
 #: Gateway deployment, whose logical id carries a hash of the API): the plan
 #: destroys those through awscc, as CloudFormation would delete them, which needs
-#: the provider configured. Removed by the first deploy whose state holds none.
+#: the provider configured. Removed at the end of the deploy whose apply leaves
+#: none in state (terraform_deploy.finish_leftovers).
 LEFTOVER_PROVIDER_FILE = "idp-awscc-leftovers.tf"
 LEFTOVER_MARKER = (
     "# Written by idp-cli: destroys awscc resources the module no longer has."

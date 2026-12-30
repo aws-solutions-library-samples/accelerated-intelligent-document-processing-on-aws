@@ -555,6 +555,18 @@ class TestAdoptAwsccOperation:
         _res("module.idp", "awscc_cloudwatch_alarm", "removed", {"attributes": {}}),
     )
 
+    def test_a_dry_run_removes_nothing_and_names_no_api_spelling(
+        self, monkeypatch, tmp_path
+    ):
+        """The note reaches the CLI too, which prints its own --apply line, so it
+        names neither apply=True nor --apply."""
+        result, cmds, _ = self._run(monkeypatch, tmp_path, self.STATE, apply=False)
+        assert not any(c[:2] == ["state", "rm"] for c in cmds)
+        assert not result.applied and result.ok
+        (note,) = [n for n in result.notes if "dry run" in n]
+        assert "apply=True" not in note and "--apply" not in note
+        assert "terraform state rm" in note
+
     def test_apply_removes_adopted_and_forgotten_and_lists_the_rest(
         self, monkeypatch, tmp_path
     ):

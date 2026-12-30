@@ -95,6 +95,17 @@ def _no_outbound_http(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _lenient_third_party_notice(monkeypatch):
+    """Publish tests about other things still generate the notice, but not strictly.
+
+    A public publish is strict by default, and the demo project has no UI build to
+    record a module graph, so its notice has blockers. The tests of the notice
+    itself (``test_publisher_images.py``) clear or set this as they need.
+    """
+    monkeypatch.setenv("IDP_THIRD_PARTY_NOTICE_STRICT", "0")
+
+
+@pytest.fixture(autouse=True)
 def _skip_when_sam_absent(monkeypatch):
     """Skip (not fail) any test that reaches the real `sam build`/`sam package`.
 
@@ -189,6 +200,12 @@ def demo_feature_project(tmp_path: Path) -> Path:
     (root / "feature-ui" / "dist" / "ui-bundle.js").write_text(
         _bundle_body("demo-feature", "1.2.3"), encoding="utf-8"
     )
+    # What src/ui/scripts/third-party-notices.mjs writes beside the bundle.
+    (root / "feature-ui" / "dist" / "THIRD-PARTY-LICENSES.txt").write_text(
+        "The Demo Feature extension's web UI includes the following third-party "
+        "software/licensing:\n",
+        encoding="utf-8",
+    )
     return root
 
 
@@ -206,6 +223,58 @@ def feature_bucket(aws_credentials):
         bucket = "test-feature-bucket"
         s3.create_bucket(Bucket=bucket)
         yield bucket
+
+
+def _policy_grants_public_read(s3, bucket: str, key: str) -> bool:
+    """Whether ``bucket``'s policy lets anyone ``s3:GetObject`` ``key``: an
+    Allow statement for ``Principal: "*"`` whose Resource pattern matches the
+    object's ARN (``*`` and ``?`` as S3 reads them). moto does not evaluate
+    bucket policies for unsigned requests, so the tests read the policy."""
+    import fnmatch
+    import json
+
+    try:
+        policy = json.loads(s3.get_bucket_policy(Bucket=bucket)["Policy"])
+    except Exception:  # noqa: BLE001 - no policy grants nothing
+        return False
+    statements = policy.get("Statement") or []
+    if isinstance(statements, dict):
+        statements = [statements]
+    target = f"arn:aws:s3:::{bucket}/{key}"
+    for st in statements:
+        if st.get("Effect") != "Allow" or st.get("Principal") not in (
+            "*",
+            {"AWS": "*"},
+        ):
+            continue
+        actions = st.get("Action")
+        actions = [actions] if isinstance(actions, str) else actions or []
+        if not {"s3:GetObject", "s3:*", "*"} & set(actions):
+            continue
+        resources = st.get("Resource")
+        resources = [resources] if isinstance(resources, str) else resources or []
+        if any(fnmatch.fnmatchcase(target, r) for r in resources):
+            return True
+    return False
+
+
+@pytest.fixture
+def public_read():
+    """``public_read(s3, bucket, key)``: whether the bucket policy grants
+    anonymous read on ``key``."""
+    return _policy_grants_public_read
+
+
+def _has_public_acl(s3, bucket: str, key: str) -> bool:
+    grants = s3.get_object_acl(Bucket=bucket, Key=key)["Grants"]
+    return any(g.get("Grantee", {}).get("URI", "").endswith("AllUsers") for g in grants)
+
+
+@pytest.fixture
+def public_acl():
+    """``public_acl(s3, bucket, key)``: whether the object carries an AllUsers
+    ACL grant, which a --public publish must no longer write (#2980)."""
+    return _has_public_acl
 
 
 FIRST_PARTY_UNDER_TEST = ("idp_feature_sdk", "idp_sdk")
@@ -237,8 +306,38 @@ def _assert_first_party_provenance(packages):
             for package in packages:
                 assert_resolves_in(package, __file__)
         finally:
-            _sys.path.pop(0)
+            # By value: assert_resolves_in puts this checkout's roots first on
+            # sys.path, so position 0 is no longer the entry added above.
+            _sys.path.remove(str(gate.parent))
         return
 
 
 _assert_first_party_provenance(FIRST_PARTY_UNDER_TEST)
+
+
+@pytest.fixture(autouse=True)
+def third_party_sources_calls(monkeypatch):
+    """The publish's third-party sources step, recorded instead of run.
+
+    Every extension publish with images runs it by default, which scans the image
+    layout and fetches each source from its upstream; the suite has no network and
+    most tests are about something else. ``test_publisher_third_party_sources.py``
+    overrides this fixture and runs the real step against a fake upstream.
+    """
+    calls: list = []
+    try:
+        from idp_sdk.models.publish import ThirdPartySourcesResult
+        from idp_sdk.operations.publish import PublishOperation
+    except ImportError:  # the tests that run without idp_sdk
+        return calls
+
+    def record(self, s3, bucket, prefix_and_version, **kwargs):
+        calls.append(
+            {"bucket": bucket, "prefix_and_version": prefix_and_version, **kwargs}
+        )
+        return ThirdPartySourcesResult(
+            manifest_key=f"{prefix_and_version}/sources/SOURCES-MANIFEST.json"
+        )
+
+    monkeypatch.setattr(PublishOperation, "third_party_sources", record)
+    return calls

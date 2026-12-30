@@ -89,15 +89,16 @@ def test_the_sdk_operation_makes_the_cli_commands_call(monkeypatch):
     cli_run, cli_mgr = _cli_call(monkeypatch)
     import os
 
-    assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-Config"
-    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    # Neither exports the table: both hand it to the manager.
+    assert "CONFIGURATION_TABLE_NAME" not in os.environ
     sdk_run, sdk_mgr = _sdk_call()
-    assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-Config"
+    assert "CONFIGURATION_TABLE_NAME" not in os.environ
 
     assert sdk_run.args == cli_run.args  # the BootstrapRequest, field for field
     assert sdk_run.kwargs["test_set_bucket"] == cli_run.kwargs["test_set_bucket"]
     assert sdk_run.kwargs["test_set_bucket"] == "test-sets"
-    assert sdk_mgr == cli_mgr  # ConfigurationManager(region="eu-central-1")
+    # ConfigurationManager(table_name="IDP-Config", region="eu-central-1")
+    assert sdk_mgr == cli_mgr
 
 
 @pytest.mark.unit

@@ -21,12 +21,19 @@ import { formatFixed, formatPercent } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
 
 const messages = defineMessages<{
+  noExtractableSchemaReason: NoMessageValues;
   excludedReason: NoMessageValues;
   unnamedField: { readonly position: number };
   unnamedItem: { readonly position: number };
   listSize: { readonly count: number };
   objectSize: { readonly count: number };
 }>({
+  noExtractableSchemaReason: {
+    id: 'documents.evaluationReport.exclusionReason.noExtractableSchema',
+    defaultMessage: 'no_extractable_schema',
+    description:
+      'Exclusion reason no_extractable_schema as the evaluation records it, shown in the sections not evaluated of Reports › Evaluation Report on the document page and in the notice that no section could be scored: the class of the section defines no attributes the evaluation can score. English shows the recorded value; a translation spells it out as a short readable label.',
+  },
   excludedReason: {
     id: 'documents.evaluationReport.excludedReason',
     defaultMessage: 'excluded',
@@ -61,6 +68,13 @@ const messages = defineMessages<{
 
 /** Formats the English source text for callers that pass no `intl`. */
 const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
+
+/**
+ * An exclusion reason as shown. The evaluation records `no_extractable_schema` itself; any other
+ * reason is text a class author wrote (`x-aws-idp-exclusion-reason`) and is shown as written.
+ */
+export const exclusionReasonLabel = (reason: string, intl?: IntlShape): string =>
+  reason === 'no_extractable_schema' ? (intl ?? englishIntl).formatMessage(messages.noExtractableSchemaReason) : reason;
 
 export interface AttributeResult {
   name?: string;
@@ -436,7 +450,10 @@ export const excludedSectionRows = (results: EvaluationResults | null | undefine
     .map((entry) => ({
       sectionId: asString(entry.section_id) ?? '',
       classification: asString(entry.classification) ?? '',
-      reason: asString(entry.exclusion_reason) ?? (intl ?? englishIntl).formatMessage(messages.excludedReason),
+      reason:
+        asString(entry.exclusion_reason) === null
+          ? (intl ?? englishIntl).formatMessage(messages.excludedReason)
+          : exclusionReasonLabel(String(entry.exclusion_reason), intl),
       pages: toPageIds(entry.page_ids),
     }));
 

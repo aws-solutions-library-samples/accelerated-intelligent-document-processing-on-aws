@@ -833,3 +833,198 @@ def test_the_identity_lookup_cannot_hold_up_the_refusal(aws_env):
     assert client.meta.service_model.service_name == "sts"
     assert config.connect_timeout <= 5 and config.read_timeout <= 5
     assert config.retries["total_max_attempts"] == 1
+
+
+class _ByName:
+    """An SSM client answering each parameter name from ``values``; a name it
+    does not hold is ParameterNotFound, and an Exception value is raised."""
+
+    def __init__(self, values):
+        self.values = values
+        self.names = []
+
+    def get_parameter(self, Name):  # noqa: N803 - boto3's keyword
+        self.names.append(Name)
+        value = self.values.get(Name, _Error("ParameterNotFound"))
+        if isinstance(value, Exception):
+            raise value
+        return {"Parameter": {"Value": value}}
+
+
+def test_logging_bucket_is_a_host_value_of_revision_four():
+    assert "LoggingBucketName" in hv.HOST_VALUE_NAMES
+    assert hv.LOGGING_BUCKET_NAME == "LoggingBucketName"
+    assert int(hv.CONTRACT_REVISION) >= int(hv.LOGGING_BUCKET_REVISION) == 4
+
+
+@pytest.mark.parametrize(
+    "values, expected, read",
+    [
+        # 0.7.0: no ContractRevision, so revision 1; the name is not read.
+        ({}, None, ["ContractRevision"]),
+        # A revision before 4 is not asked for the name, even if it held one.
+        (
+            {"ContractRevision": "3", "LoggingBucketName": "logs"},
+            None,
+            ["ContractRevision"],
+        ),
+        (
+            {"ContractRevision": "4", "LoggingBucketName": "logs"},
+            "logs",
+            ["ContractRevision", "LoggingBucketName"],
+        ),
+        # Revision 4 with no logging bucket (the parameter is conditional).
+        ({"ContractRevision": "4"}, None, ["ContractRevision", "LoggingBucketName"]),
+        (
+            {"ContractRevision": "5", "LoggingBucketName": "logs"},
+            "logs",
+            ["ContractRevision", "LoggingBucketName"],
+        ),
+    ],
+)
+def test_the_logging_bucket_is_read_only_from_a_host_that_publishes_it(
+    values, expected, read
+):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    assert hv.published_logging_bucket(ssm, "h") == expected
+    assert ssm.names == [f"/idp/h/{n}" for n in read]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"ContractRevision": _Error("AccessDeniedException")},
+        {"ContractRevision": "4", "LoggingBucketName": _Error("ThrottlingException")},
+        {"ContractRevision": "four"},
+    ],
+)
+def test_an_unreadable_logging_bucket_is_not_read_as_absent(values):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    with pytest.raises(hv.HostValueSourceError):
+        hv.published_logging_bucket(ssm, "h")
+
+
+_KEY = "arn:aws:kms:us-east-1:111122223333:key/example"  # arn-partition-ok: test value
+
+
+def test_the_data_retention_period_is_a_client_value_of_revision_seven():
+    assert "DataRetentionInDays" in hv.CLIENT_VALUE_NAMES
+    assert "DataRetentionInDays" not in hv.HOST_VALUE_NAMES
+    assert int(hv.DATA_RETENTION_REVISION) == 7
+    assert int(hv.CONTRACT_REVISION) >= int(hv.DATA_RETENTION_REVISION)
+
+
+def test_the_reporting_bucket_key_is_a_host_value_of_revision_six():
+    assert "ReportingBucketKmsKeyArn" in hv.HOST_VALUE_NAMES
+    assert hv.REPORTING_BUCKET_KMS_KEY_NAME == "ReportingBucketKmsKeyArn"
+    assert int(hv.REPORTING_BUCKET_KMS_KEY_REVISION) == 6
+    assert int(hv.CONTRACT_REVISION) >= int(hv.REPORTING_BUCKET_KMS_KEY_REVISION)
+
+
+@pytest.mark.parametrize(
+    "values, expected, read",
+    [
+        # 0.7.0: no ContractRevision, so revision 1; the name is not read.
+        ({}, None, ["ContractRevision"]),
+        # A revision before 6 is not asked for the name, even if it held one.
+        (
+            {"ContractRevision": "5", "ReportingBucketKmsKeyArn": _KEY},
+            None,
+            ["ContractRevision"],
+        ),
+        (
+            {"ContractRevision": "6", "ReportingBucketKmsKeyArn": _KEY},
+            _KEY,
+            ["ContractRevision", "ReportingBucketKmsKeyArn"],
+        ),
+        # Revision 6 with no reporting bucket (the parameter is conditional).
+        (
+            {"ContractRevision": "6"},
+            None,
+            ["ContractRevision", "ReportingBucketKmsKeyArn"],
+        ),
+    ],
+)
+def test_the_reporting_bucket_key_is_read_only_from_a_host_that_publishes_it(
+    values, expected, read
+):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    assert hv.published_reporting_bucket_kms_key(ssm, "h") == expected
+    assert ssm.names == [f"/idp/h/{n}" for n in read]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"ContractRevision": _Error("AccessDeniedException")},
+        {
+            "ContractRevision": "6",
+            "ReportingBucketKmsKeyArn": _Error("ThrottlingException"),
+        },
+    ],
+)
+def test_an_unreadable_reporting_bucket_key_is_not_read_as_absent(values):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    with pytest.raises(hv.HostValueSourceError):
+        hv.published_reporting_bucket_kms_key(ssm, "h")
+
+
+_BACKFILL = "arn:aws:states:us-east-1:111122223333:stateMachine:h-GSIBackfill"  # arn-partition-ok: test value
+
+
+def test_the_backfill_state_machine_is_a_host_value_of_revision_six():
+    assert "TrackingIndexBackfillStateMachineArn" in hv.HOST_VALUE_NAMES
+    assert hv.TRACKING_INDEX_BACKFILL_NAME == "TrackingIndexBackfillStateMachineArn"
+    assert int(hv.TRACKING_INDEX_BACKFILL_REVISION) == 6
+    assert int(hv.CONTRACT_REVISION) >= int(hv.TRACKING_INDEX_BACKFILL_REVISION)
+
+
+@pytest.mark.parametrize(
+    "values, expected, read",
+    [
+        ({}, None, ["ContractRevision"]),
+        (
+            {
+                "ContractRevision": "5",
+                "TrackingIndexBackfillStateMachineArn": _BACKFILL,
+            },
+            None,
+            ["ContractRevision"],
+        ),
+        (
+            {
+                "ContractRevision": "6",
+                "TrackingIndexBackfillStateMachineArn": _BACKFILL,
+            },
+            _BACKFILL,
+            ["ContractRevision", "TrackingIndexBackfillStateMachineArn"],
+        ),
+        (
+            {"ContractRevision": "6"},
+            None,
+            ["ContractRevision", "TrackingIndexBackfillStateMachineArn"],
+        ),
+    ],
+)
+def test_the_backfill_state_machine_is_read_only_from_a_host_that_publishes_it(
+    values, expected, read
+):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    assert hv.published_tracking_index_backfill(ssm, "h") == expected
+    assert ssm.names == [f"/idp/h/{n}" for n in read]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"ContractRevision": _Error("AccessDeniedException")},
+        {
+            "ContractRevision": "6",
+            "TrackingIndexBackfillStateMachineArn": _Error("ThrottlingException"),
+        },
+    ],
+)
+def test_an_unreadable_backfill_state_machine_is_not_read_as_absent(values):
+    ssm = _ByName({f"/idp/h/{k}": v for k, v in values.items()})
+    with pytest.raises(hv.HostValueSourceError):
+        hv.published_tracking_index_backfill(ssm, "h")

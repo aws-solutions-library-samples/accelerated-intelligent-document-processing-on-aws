@@ -1,5 +1,6 @@
 ---
 title: "GenAIIDP Web User Interface"
+description: "Web interface features and usage"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -34,7 +35,7 @@ _The Document List, filtered to a folder of processed sample documents, with sta
 - **Inbox** — a bell and an Inbox page for messages addressed to you or your groups, with read state, bulk actions and per-type muting (see [Inbox](#inbox))
 - **Home** and **Review Studio** — every user gets Home with their Inbox, and Annotators and Reviewers also get their Tasks and Queues there; Admins and Reviewers also get **Jobs** (bulk Skip All Reviews runs); Admins manage the Default review queue and assign its items in Review Studio › Review Management; every document edit opens one edit page (see [Review Studio](#review-studio))
 - **Feedback & issue reporting** — report bugs or request features on GitHub directly from the UI, with your deployment details pre-filled
-- **Interface language** — use the everyday screens in English or French (Canada), chosen from the language menu in the top navigation (see [Interface language](#interface-language))
+- **Interface language** — use the everyday screens in English, French (Canada) or Korean, chosen from the language menu in the top navigation (see [Interface language](#interface-language))
 
 ## Welcome page and guided tour
 
@@ -148,6 +149,8 @@ The **Upload Documents** panel accepts documents from two sources, selected with
 - **Sample documents** — choose from the sample documents bundled with the deployment (e.g. a multi-page bank statement, a lending package, a batch of W-2 forms). Selecting a sample copies it server-side into the InputBucket — no local download required. This is the easiest way to try the accelerator or evaluate a configuration preset end-to-end.
 
 In both modes you can set an optional **folder prefix** and pick the **Configuration Profile** and **Configuration revision** used to process the document(s).
+
+After an upload, the results list each file with its object key, which links to the document's page. The files that were uploaded leave the selection (and an uploaded sample is no longer selected), so clicking **Upload** again does not upload them a second time; a file that failed stays selected, to be tried again.
 
 Uploading is open to the **Admin** and **Author** groups, so the **Upload Documents** link is in their side navigation only. A Viewer, Reviewer or Annotator has no such link and cannot open the page; ask an Admin or Author to upload a document for you, or an Admin to give you the Author group. See the **Upload documents** row of the [Permission Matrix](rbac.md#permission-matrix).
 
@@ -621,6 +624,8 @@ A three-pane master-detail: the **class list** (left, split into **Document Type
   - **Statistics** — attribute counts and type distribution for the selected class.
 - **Export**: download the schema as JSON — **Export all** (every document type) or **Export "&lt;class&gt;"** (the currently-selected document type plus only the shared classes it references).
 - **Reorder / edit / remove**: drag attributes to reorder; click any class or attribute to edit its properties, constraints, few-shot examples, and per-class overrides in the inspector.
+- **Read-only profiles**: on `default` and the stack-managed profiles, which cannot be saved, and for a role that cannot change configuration, the builder is read-only. Its fields can be read and focused but not changed, and **Add Class**, **Add Attribute**, **Wipe All**, the class edit and delete buttons, the attribute drag handles and remove buttons, and the add and remove buttons of few-shot examples and page types are not shown. Selecting, expanding, **Show Preview** and **Export** still work. Make an editable copy with **Save as Profile** to change the schema.
+- **References that resolve to nothing**: the inspector warns about an attribute whose `$ref` nothing in the configuration defines, or that is not a `#/$defs/` reference, because neither the editor nor extraction can tell what such an attribute holds. A `#/$defs/` reference that names neither a definition of the class nor a class of the configuration also blocks saving the whole configuration, whichever class is being edited, with a message naming the class, the reference and its location, until it points at a class that exists or is removed.
 
 For the schema format itself and how to author it by hand, see the [JSON Schema Migration Guide](json-schema-migration.md).
 
@@ -664,7 +669,9 @@ rule's label opens it.
   told, and **Insert value** adds a placeholder that is filled with the document's
   value.
 - Other roles see the table read-only and can open a routing rule to read it: only
-  Admins can change routing rules.
+  Admins can change routing rules. On `default` and the stack-managed profiles, which
+  cannot be saved, an Admin sees it read-only too; change it on a copy made with
+  **Save as Profile**.
 - The inputs include **Review result** (`accepted` or `rerouted`) and **Review
   reason** (a key from the queue's reason lists, typed as text), which have a value
   on the run after a completed review: a routing rule on them sends a rerouted
@@ -767,7 +774,7 @@ _The Document Process Flow visualization showing the execution steps, status, an
 - **Error Diagnostics**: Clear visualization of failed steps with detailed error messages for troubleshooting
 - **Timeline View**: Chronological view of all processing steps with duration information
 - **Auto-Refresh**: Option to automatically refresh the flow data for active executions
-- **Map State Support**: Visualization of Map state iterations for parallel processing workflows
+- **Map State Support**: Visualization of Map state iterations for parallel processing workflows. For a document of more than 30 sections the section loops run as Distributed Maps, whose sections are child executions with histories of their own; the flow lists each child as an iteration and brings in the steps of every failed child and of a few others, so a failed section shows its failing step and error as it does for a smaller document
 - **Skipped Steps**: A run that started at a later step (a reprocess from Extraction, a run after a completed review) or left out an optional step shows each step it did not do as one greyed **Skipped** entry, in step order, with a note of where the run started
 
 ### How to Use
@@ -787,7 +794,7 @@ _The Document Process Flow visualization showing the execution steps, status, an
 The Document Process Flow visualization is particularly useful for troubleshooting processing issues:
 
 - Quickly identify which step in the workflow failed
-- View detailed error messages and stack traces
+- View detailed error messages (an Admin also sees the stack traces of failed processing functions)
 - Understand the sequence of processing steps
 - Analyze execution times to identify performance bottlenecks
 - Inspect the input and output of each step to verify data transformation
@@ -1250,6 +1257,11 @@ instead.
 > first. **Please review every field and redact any sensitive document data**
 > (names, account numbers, PII) before submitting.
 
+The issue forms are in English, so the pre-filled text is English in every interface
+language. In French (Canada), the reminder to redact and the note that a long text was cut
+(which names the **Copy full details** button) are each followed by their French on the next
+line.
+
 The in-app links select an issue form with `?template=` and fill its individual
 fields by name. A pre-filled `body` cannot be combined with that — GitHub ignores
 `body` once a form template is selected — so the fields are the mechanism, and the
@@ -1260,10 +1272,10 @@ Very long findings are length-capped so the URL stays inside GitHub's limit; use
 
 ## Interface language
 
-The web UI is available in English and French (Canada). The **language menu** in the top
-navigation, the globe just before your user name, shows the current language and lists each
-language under its own name: **English** and **Français (Canada)**. Choosing one switches the
-page in place, without a reload.
+The web UI is available in English, French (Canada) and Korean. The **language menu** in the
+top navigation, the globe just before your user name, shows the current language and lists each
+language under its own name: **English**, **Français (Canada)** and **한국어**. Choosing one
+switches the page in place, without a reload.
 
 
 
@@ -1275,8 +1287,8 @@ https://github.com/user-attachments/assets/33b46ac6-00ff-49e6-951e-bfd107e524d5
 
 1. the language last chosen from the menu in this browser;
 2. the first of the browser's preferred languages that the UI offers, in any region: a browser
-   set to French (France) or French (Belgium) opens in French (Canada), and one set to English
-   (United Kingdom) opens in English;
+   set to French (France) or French (Belgium) opens in French (Canada), one set to Korean
+   (South Korea) opens in Korean, and one set to English (United Kingdom) opens in English;
 3. English.
 
 The sign-in page follows the same rule; it has no language menu of its own. Nothing in the
@@ -1289,39 +1301,133 @@ account.
 
 **Dates, numbers and amounts follow the language**, in the browser's time zone. In French
 (Canada) a date reads `30 octobre 2026`, a time `17 h 40`, a number `1 234,56` and an amount
-`1 234,50 US$`. Amounts name the currency as `US$` in every language.
+`1 234,50 US$`; in Korean a date reads `2026년 10월 30일`, a time `오후 5:40`, a number `1,234.56`
+and an amount `US$1,234.50`. Amounts name the currency as `US$` in every language.
+
+**Sorting follows the language too.** A table column that shows a translated status, type,
+mode, source or role, such as a document's or a test run's **Status**, sorts by the text it
+shows, in that language's alphabetical order, not by the English value stored behind it. A
+column of names, e-mail addresses or file names is in that language's alphabetical order as
+well, rather than the browser's (French (Canada) puts `côte` before `coté`, for one). Numbers
+and dates keep their numeric and chronological order. Switching the language while a table is
+sorted can return the table to its default order; click the column header again to sort it
+once more.
 
 **What stays English.** These are not translated:
 
-- the text that is not yet in the UI's message catalog on the admin, configuration and Test
-  Studio screens, which are only partly translated, and in what Test Studio shows on a test-set
-  item's edit page and on a test set's queue page in Review Studio. That text includes the
-  configuration editor's help text;
-- `(Active)`, which marks the active configuration profile in the profile lists of the
-  **Upload Documents** page and the **Reprocess** and **Skip All Reviews by profile** dialogs;
-- on the **Edit Page Grouping** board, the instructions and announcements a screen reader reads
-  for dragging a page, and the error shown when the grouping cannot be saved on the document page
-  or on a document's edit page;
+- a setting the configuration editor does not know, such as one an extension adds: it shows its
+  English in every language (the editor's own settings, help text and options are translated in
+  French (Canada) and Korean);
+- in Korean, the text that is not yet in the Korean catalog on the Test Studio screens, the
+  schema editors, the Discovery page, the configuration screens and the administration screens
+  (Capacity Planning, Custom Models, Prefix Mappings, Model Limits, Pricing and User Management),
+  and the instructions and announcements a screen reader reads on the **Edit Page Grouping**
+  board: these are translated in French (Canada) and only partly in Korean;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
-  the sign-in form that the sign-in form's own French dictionary does not cover;
+  the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
-- agent and chat responses, which come from the model. A suggested prompt's label is
-  translated; the prompt it sends stays English;
-- CSV column headers and generated report headings, so that tools reading the exports keep
-  working;
+- the text the **Report an issue** links pre-fill into the repository's GitHub issue forms,
+  which are in English for the maintainers who triage them. In French (Canada), the two notes
+  written to you, that issues are public and that a long text was cut, are followed by their
+  French on the next line (see [Feedback & Issue Reporting](#feedback--issue-reporting));
+- the prompt a suggested chat prompt sends (its label is translated);
+- in **Preview prompts**, the text the solution adds around a configured prompt, such as the
+  forced tool's description, the class list's markup and the `Expected Schema:` label, so that the
+  preview and its token count match what the model receives;
+- in Agent Chat's tool-activity block, the working text of the Code Intelligence agent and of
+  external MCP agents, which send their queries to services outside the deployment; the reply
+  itself, and the working text of the Analytics and Error Analyzer agents, are in the chosen
+  language, as described after this list;
+- the answer on the **Document Analytics** page when the only agent selected is the Code
+  Intelligence agent or an external MCP agent. Those agents are not given the UI's language,
+  because their queries go to services outside the deployment, so the answer is in English
+  unless the question asks for another language. With any other agent selected as well, the
+  answer is written in the chosen language;
+- CSV column headers and the words in their cells, generated report headings and exported files'
+  names, and in the files Test Studio, the document list and the configuration comparison export,
+  the row names and words such as `N/A`, `Total`, `(deleted)` and `Not set`, so that tools reading
+  the exports keep working;
 - error messages from the backend that carry no code the UI can translate, and the short
-  fallbacks shown when an error has no text of its own, such as `Unknown error`;
+  fallbacks shown when an error has no text of its own, such as `Unknown error`. That includes
+  the per-run detail after a Test Studio abort that could not confirm every document stopped:
+  the warning's first sentence is translated, and the list of runs and reasons after it is the
+  backend's. Likewise the browser's own message for a JSON text that does not parse, when it is
+  not one of the common cases the UI words itself (such as a stray character, a cut-off file,
+  an unquoted property name or a misplaced string), the YAML reader's own message for a YAML
+  text that does not parse in a profile's **YAML View**, or in the **YAML View** and an imported
+  YAML file on the **Pricing** and **Model Limits** pages, and the PDF reader's own reason when
+  the page previews of a PDF chosen on the **Discovery** page cannot be drawn (such as
+  `Invalid PDF structure.`). The other text the backend writes is the backend's too: the status
+  and progress messages of Discovery jobs (such as `Discovery complete. Added document class
+  'Invoice'`), the last of a Policy Discovery job's warnings when it only counts the further
+  rules (`…and 3 more rules may hold values from one document.`), the warnings it adds after
+  **Note:** when a profile is saved (such as a model not offered in the stack's Region), and the
+  result of a blueprint sync (such as `Successfully synchronized 3 document classes to the
+  Amazon Bedrock Data Automation project`), and the progress messages of a Test Set Generator job
+  (such as `55% Generating 5 synthetic document(s)`). In the extensions bundled with the solution, the
+  text their own backends and the host send is theirs too: an error with no code the page can
+  translate (such as why a ConfBench test set ingest failed) and, when a backend sends no message,
+  the HTTP status line the Sample: Document Status, PII Anonymization and health insurance review
+  pages show (such as `500 Internal Server Error`); the health insurance review sample's **Full
+  markdown summary**, which is the rule validation's own markdown, and the status of its Rules
+  Discovery jobs; and a name or sentence the page does not know, which shows as sent: a dataset tier,
+  its summary or a variant's note on the ConfBench page, or a claim status or rule result a newer
+  backend adds. Likewise the browser's own message when a page cannot reach its backend at all (such
+  as `Failed to fetch`);
 - the names and descriptions the backend sends for the agents on the **Document Analytics** page,
-  for the Inbox's message types and for the review queues, such as the **Default** queue;
-- extensions that do not translate their own text, and the names extensions are listed under.
+  for the Inbox's message types, for the review queues, such as the **Default** queue, and for
+  the sample documents on the **Upload Documents** page, and the names and descriptions of the
+  standard classes and their attributes in **Import Standard Class** (an imported class keeps them
+  as written), as well as the sentence the backend writes to say which configuration profile a
+  document key gets and why: the result of **Test a key** on the **Prefix Mappings** page, and the
+  notices on the **Upload Documents** page that show the same sentence;
+- the database schema the **Document Analytics** page shows when an agent read it, which mirrors
+  the schema the Analytics agent is given;
+- Inbox messages stored before 0.7.1, and messages from a producer that sends no message key,
+  such as an extension's. The review queue and Test Studio messages (an item assigned to you,
+  a claim released, expiring or expired, a reminder, a bulk job's result, items waiting in a
+  queue) and the notice that an MCP credential expires soon are shown in the chosen language,
+  with the document, queue, test set and credential names as stored;
+- in Korean only: **Job**, **Jobs**, **Task** and **Tasks**, the names of Home › Tasks and Home ›
+  Jobs and of what they list, kept in English so the two stay apart. A help panel or notice
+  that names a button, menu item or tab in a sentence names it as the screen shows it: in
+  Korean for a translated control (**페이지 그룹화 편집**, **저장**), and in English for a control
+  whose text is not yet in the message catalog;
+- extensions that do not translate their own text, and the name and description of an extension
+  whose catalog entry has no translation for the chosen language. The extensions bundled with the
+  solution show their own pages in French (Canada) too, from the version this release publishes:
+  an Admin updates an installed one from its page to see them. In Korean their pages show in
+  English, with Korean dates and numbers. The extension catalog and the
+  side navigation list each extension under the name and description in its catalog entry, in
+  the chosen language where the entry translates them; the extensions bundled with the solution
+  have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
+  English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
+  whose names are kept as their AWS Marketplace listings give them. On the PII Anonymization
+  pages, the mode names stay English, as the extension's guide names them: **Redact copy and
+  stop**, **Redact copy and continue** and **Tokenize and restore**, and in the Redaction Report
+  **Redact & stop** and **Redact & continue**.
   The standard controls inside an extension, such as pagination or a dialog's close button,
-  follow the UI language anyway, so such an extension shows them in French around its English
-  text;
+  follow the UI language anyway, so such an extension shows them in the chosen language around
+  its English text;
 - document data, always: extracted values, document class names, configuration content and file
-  names appear as they were written.
+  names appear as they were written, and so do the rule names, reasons and policy text the health
+  insurance review sample shows, and the description the PII Anonymization wizard writes into each
+  profile it creates (such as `PII companion of invoices — processes the redacted copy (preprocessing
+  off).`).
 
-A message without a French (Canada) translation is shown in English; `make ui-i18n-coverage`
-lists those messages by id.
+**Agent answers follow the language.** Quick Start, Agent Chat and the document chat answer in
+the chosen language, and Quick Start and Agent Chat name screens, settings and extensions as
+that language shows them (see
+[Quick Start in French (Canada) or Korean](quick-start.md#in-french-canada-or-korean)). A
+document chat profile's own system prompt can still ask for another language. The answers on
+the **Document Analytics** page and in the **Troubleshoot** dialog are in the chosen language
+too: a text answer, the titles, axis labels and column headings of a chart or table, and the
+Troubleshoot analysis with its section headings. The queries the agents run, and the values
+they return (document IDs, class names, dates, log lines and error messages), are as they are
+in English (see [Agent Analysis in French (Canada) or Korean](agent-analysis.md#in-french-canada-or-korean)).
+
+A message without a translation in the chosen language is shown in English;
+`make ui-i18n-coverage` lists those messages by id, per language.
 
 Developers: the [i18n README](../src/ui/src/i18n/README.md) explains how a message is declared
 and how a language is added.
@@ -1398,6 +1504,7 @@ The following parameters are configured during stack deployment:
 
 - `AdminEmail`: Email address for the admin user
 - `AllowedSignUpEmailDomain`: Optional comma-separated list of allowed email domains for self-service signup
+- `CognitoEmailSesIdentityArn` and `CognitoEmailFromAddress`: Optional Amazon SES identity that sends the invitation and verification emails, instead of Cognito's default email. See [Sending Cognito's emails through Amazon SES](./deployment.md#sending-cognitos-emails-through-amazon-ses)
 
 ### Runtime configuration (`runtime-config.json`)
 

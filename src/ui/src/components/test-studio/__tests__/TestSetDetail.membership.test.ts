@@ -38,14 +38,16 @@ describe('the set detail page', () => {
   it('disables Remove without a selection and while draft labeling runs', () => {
     const remove = DETAIL.slice(
       DETAIL.indexOf('onClick={() => setShowRemoveModal(true)}'),
-      DETAIL.indexOf('Remove\n', DETAIL.indexOf('onClick={() => setShowRemoveModal(true)}')),
+      DETAIL.indexOf('messages.remove}', DETAIL.indexOf('onClick={() => setShowRemoveModal(true)}')),
     );
     expect(remove).toMatch(/disabled=\{selectedItems\.length === 0 \|\| isLoading \|\| labelJob\?\.status === 'RUNNING'\}/);
   });
 
   it('offers all four add sources, gating generation on the extension', () => {
-    expect(DETAIL).toMatch(/text: 'From files in a bucket'/);
-    expect(DETAIL).toMatch(/text: 'From a zip upload'/);
+    expect(DETAIL).toMatch(/text: intl\.formatMessage\(messages\.addFromBucket\)/);
+    expect(DETAIL).toMatch(/defaultMessage: 'From files in a bucket'/);
+    expect(DETAIL).toMatch(/text: intl\.formatMessage\(messages\.addFromZip\)/);
+    expect(DETAIL).toMatch(/defaultMessage: 'From a zip upload'/);
     const generate = DETAIL.slice(
       DETAIL.indexOf("id: 'add-generate'"),
       DETAIL.indexOf('onItemClick', DETAIL.indexOf("id: 'add-generate'")),
@@ -88,9 +90,11 @@ describe('the shared Add documents dialogs', () => {
 
 describe('adding processed documents', () => {
   it('is a source on both the set page and the table page, open to every role that can add', () => {
-    expect(DETAIL).toMatch(/\{ id: 'add-processed', text: 'From processed documents' \}/);
+    expect(DETAIL).toMatch(/\{ id: 'add-processed', text: intl\.formatMessage\(messages\.addFromProcessed\) \}/);
+    expect(DETAIL).toMatch(/defaultMessage: 'From processed documents'/);
     expect(DETAIL).toMatch(/detail\.id === 'add-processed'\) setAddDocsMode\('documents'\)/);
-    expect(TEST_SETS).toMatch(/\{ id: 'docs-processed', text: 'From processed documents' \}/);
+    expect(TEST_SETS).toMatch(/\{ id: 'docs-processed', text: intl\.formatMessage\(messages\.fromProcessed\) \}/);
+    expect(TEST_SETS).toMatch(/fromProcessed: \{\n\s+id: '[\w.]+',\n\s+defaultMessage: 'From processed documents'/);
     expect(TEST_SETS).toMatch(/setAddDocsMode\('documents'\)/);
   });
 
@@ -124,14 +128,16 @@ describe('importing by file pattern', () => {
   it('is not offered to Authors on any of the three surfaces', () => {
     expect(WIZARD).toMatch(/s\.value !== 'existing-files' \|\| isAdmin/);
     expect(WIZARD).toMatch(/Importing by file pattern from a bucket is available to administrators\./);
-    expect(TEST_SETS).toMatch(/id: 'docs-pattern', text: 'From files in a bucket', disabled: !isAdmin/);
-    expect(DETAIL).toMatch(/id: 'add-pattern', text: 'From files in a bucket', disabled: !isAdmin/);
+    expect(TEST_SETS).toMatch(/id: 'docs-pattern',\n\s+text: intl\.formatMessage\(messages\.fromBucket\),\n\s+disabled: !isAdmin,/);
+    expect(TEST_SETS).toMatch(/fromBucket: \{\n\s+id: '[\w.]+',\n\s+defaultMessage: 'From files in a bucket'/);
+    expect(DETAIL).toMatch(/id: 'add-pattern',\s*text: intl\.formatMessage\(messages\.addFromBucket\),\s*disabled: !isAdmin,/);
   });
 });
 
 describe('an empty set', () => {
   it('cannot be run from the run form', () => {
-    expect(RUNNER).toMatch(/selectedFileCount === 0 \? 'This test set has no documents'/);
+    expect(RUNNER).toMatch(/selectedFileCount === 0\s*\? intl\.formatMessage\(messages\.noDocuments\)/);
+    expect(RUNNER).toMatch(/defaultMessage: 'This test set has no documents'/);
     expect(RUNNER).toMatch(/disabled=\{Boolean\(runDisabledReason\)\}/);
   });
 
@@ -142,7 +148,7 @@ describe('an empty set', () => {
 
   it('cannot be annotated from the table', () => {
     expect(TEST_SETS).toMatch(
-      /id: 'annotate', text: EDIT_GROUND_TRUTH_LABEL, disabled: selectedItems\.length !== 1 \|\| !selectedItems\[0\]\?\.fileCount/,
+      /id: 'annotate',\n\s+text: intl\.formatMessage\(editGroundTruthMessages\.label\),\n\s+disabled: selectedItems\.length !== 1 \|\| !selectedItems\[0\]\?\.fileCount,/,
     );
   });
 

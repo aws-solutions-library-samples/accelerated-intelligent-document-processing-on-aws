@@ -292,9 +292,20 @@ Resources:
   # Optional: feature's own API (HTTP API Gateway + Lambda).
   # Cognito JWT authorizer points at the main stack's User Pool.
   ###########################################################################
+  # The FeatureApi stage's access log: one line per request, never a body.
+  FeatureApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/apigateway/FeatureApi'
+      RetentionInDays: 30
+      KmsKeyId: !If [HostValuesFromSsm, !Sub '{{resolve:ssm:/idp/${MainStackName}/CustomerManagedEncryptionKeyArn}}', { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }]
+
   FeatureApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      AccessLogSettings:
+        DestinationArn: !GetAtt FeatureApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","path":"$context.path","status":"$context.status","responseLength":"$context.responseLength","responseLatency":"$context.responseLatency","integrationStatus":"$context.integrationStatus","integrationError":"$context.integrationErrorMessage","errorMessage":"$context.error.message","authorizerError":"$context.authorizer.error","userAgent":"$context.identity.userAgent"}'
       # CORS is served by API Gateway's built-in preflight handler. Without
       # this block, OPTIONS preflight requests hit the default JWT authorizer,
       # which rejects them (no Authorization header on preflight) and the
@@ -715,6 +726,7 @@ Resources:
           - ImageBootstrap
     DependsOn:
       - FeatureApi
+      - FeatureApiAccessLogGroup
       - FeatureApiFunction
       - FeatureApiFunctionLogGroup
       - ImageBootstrap

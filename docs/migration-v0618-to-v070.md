@@ -1,5 +1,6 @@
 ---
 title: "v0.6.18 → v0.7.0 Migration"
+description: "Every function a container image built at publish: the upgrade order with extensions, the pre-flight refusals and their remedies, publishing from source, the deployment service role, and Terraform"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -550,9 +551,14 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
   `/idp/<StackName>/ContractVersion`, and the v0.7.0 web UI's **Install** and **Update**
   links do for an extension that accepts it. An extension updated before the main stack
   therefore keeps reading exports until it is next updated after the main stack.
-  **Action:** after updating the main stack, update each extension again (from its page,
-  or with `idp-feature-cli deploy`), so that it reads the parameters and no longer holds
-  imports of the main stack's exports.
+  **Action:** after updating the main stack, have each extension read the parameters, so
+  that it no longer holds imports of the main stack's exports. From `idp-cli` 0.7.1 this
+  is automatic when the main stack is updated with `idp-cli deploy --wait`: once the main
+  stack publishes `ContractVersion`, every extension still on `HostValueSource=exports`
+  is applied again with `ssm`, which replaces nothing while the values are equal. After
+  an update made in the console, `idp-cli upgrade reapply-extensions --stack-name
+  <StackName>` does the same. Updating each extension again from its page, or with
+  `idp-feature-cli deploy`, also switches it.
 - **The identity running `idp-feature-cli deploy` needs `ssm:GetParameter`** on
   `arn:<partition>:ssm:<region>:<account>:parameter/idp/<StackName>/*`, on a v0.6.18
   main stack as well as a v0.7.0 one, and also when it passes a CloudFormation
@@ -607,6 +613,8 @@ extension of v0.6.18 or earlier keeps working. The list of names is in the
      ([#2861](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2861)).
   3. Upgrade to 0.7.0 with the 0.7.0 `idp-cli` and module.
 
+  From 0.7.1, `idp-cli deploy --terraform` upgrades a 0.6.15 or 0.6.16 deployment
+  directly, and restores the inline policy itself.
   See [Upgrading to the release whose functions are container images](terraform.md#upgrading-to-the-release-whose-functions-are-container-images).
 - **OpenTofu 1.10 or later is required; Terraform 1.7 or later is unchanged.** v0.7.0
   renames custom resources, and the module forgets each old one with a `removed` block

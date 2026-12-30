@@ -625,3 +625,146 @@ def test_a_role_with_no_default_is_left_to_seed_with_a_warning(monkeypatch, capl
         roles = engine._seed_role_models(None, "eu-west-1")
     assert "judge" not in roles
     assert "judge" in caplog.text
+
+
+# --------------------------------------------------------------------------- #
+# augraphy's Scribbles never downloads a font
+# --------------------------------------------------------------------------- #
+
+
+class _FakeScribbles:
+    """Stand-in for augraphy.Scribbles: records what it was built with."""
+
+    def __init__(
+        self,
+        scribbles_type="random",
+        scribbles_text_font="random",
+        scribbles_size_range=(400, 600),
+        p=1,
+    ):
+        self.scribbles_type = scribbles_type
+        self.scribbles_text_font = scribbles_text_font
+        self.scribbles_size_range = scribbles_size_range
+
+
+def _seed_augment(monkeypatch):
+    seed = types.ModuleType("seed_data")
+    augment = types.ModuleType("seed_data.augment")
+    augment.AUGMENTATION_REGISTRY = {"Scribbles": _FakeScribbles, "Jpeg": object}
+    seed.augment = augment
+    monkeypatch.setitem(sys.modules, "seed_data", seed)
+    monkeypatch.setitem(sys.modules, "seed_data.augment", augment)
+    return augment.AUGMENTATION_REGISTRY
+
+
+@pytest.fixture
+def baked_fonts(tmp_path, monkeypatch):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    (fonts / "IndieFlower-Regular.ttf").write_bytes(b"a font")
+    monkeypatch.setenv(engine.FONT_DIR_VARIABLE, str(fonts))
+    return fonts
+
+
+class TestScribblesFont:
+    def test_a_model_supplied_font_url_is_replaced_by_the_baked_font(
+        self, monkeypatch, baked_fonts
+    ):
+        registry = _seed_augment(monkeypatch)
+        engine._scribbles_without_downloads()
+        built = registry["Scribbles"](
+            scribbles_type="text",
+            scribbles_text_font="https://www.fontsquirrel.com/fonts/download/Jinky",
+        )
+        assert built.scribbles_text_font == str(baked_fonts)
+        assert built.scribbles_type == "text"
+        # Left out, the font is the baked one too, so "random" never downloads.
+        assert registry["Scribbles"]().scribbles_text_font == str(baked_fonts)
+        assert registry["Jpeg"] is object
+
+    def test_the_guard_keeps_the_signature_seed_coerces_against(
+        self, monkeypatch, baked_fonts
+    ):
+        import inspect
+
+        registry = _seed_augment(monkeypatch)
+        engine._scribbles_without_downloads()
+        assert inspect.signature(registry["Scribbles"].__init__) == inspect.signature(
+            _FakeScribbles.__init__
+        )
+        with pytest.raises(TypeError, match="keyword"):
+            registry["Scribbles"]("text")
+        # Applied once, however many batches run.
+        guarded = registry["Scribbles"]
+        engine._scribbles_without_downloads()
+        assert registry["Scribbles"] is guarded
+
+    def test_without_a_baked_font_text_scribbles_become_lines(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv(engine.FONT_DIR_VARIABLE, str(tmp_path / "missing"))
+        registry = _seed_augment(monkeypatch)
+        engine._scribbles_without_downloads()
+        built = registry["Scribbles"](
+            scribbles_type="text", scribbles_text_font="https://example.test/f.zip"
+        )
+        assert built.scribbles_type == "lines"
+        assert built.scribbles_text_font == "random"  # never fetched: no text drawn
+
+    def test_the_baked_font_defaults_to_fonts_under_the_working_directory(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.delenv(engine.FONT_DIR_VARIABLE, raising=False)
+        monkeypatch.chdir(tmp_path)
+        assert engine.baked_font_dir() is None
+        (tmp_path / "fonts").mkdir()
+        (tmp_path / "fonts" / "a.ttf").write_bytes(b"x")
+        assert engine.baked_font_dir() == str(tmp_path / "fonts")
+
+    def test_no_augment_extra_or_another_shape_changes_nothing(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "seed_data.augment", None)
+        engine._scribbles_without_downloads()
+        seed = types.ModuleType("seed_data")
+        augment = types.ModuleType("seed_data.augment")
+        seed.augment = augment
+        monkeypatch.setitem(sys.modules, "seed_data", seed)
+        monkeypatch.setitem(sys.modules, "seed_data.augment", augment)
+        engine._scribbles_without_downloads()
+        assert not hasattr(augment, "AUGMENTATION_REGISTRY")
+
+    def test_real_scribbles_draws_text_with_the_baked_font_and_fetches_nothing(
+        self, tmp_path, monkeypatch
+    ):
+        """With augraphy installed: a URL the model supplies is never fetched."""
+        augraphy = pytest.importorskip("augraphy")
+        numpy = pytest.importorskip("numpy")
+        requests = pytest.importorskip("requests")
+        font = next(
+            iter(__import__("matplotlib").font_manager.findSystemFonts(fontext="ttf")),
+            None,
+        )
+        if font is None:
+            pytest.skip("no TrueType font on this host to bake")
+        fonts = tmp_path / "baked"
+        fonts.mkdir()
+        (fonts / "font.ttf").write_bytes(open(font, "rb").read())
+        monkeypatch.setenv(engine.FONT_DIR_VARIABLE, str(fonts))
+        monkeypatch.chdir(tmp_path)
+        fetched = []
+        monkeypatch.setattr(requests, "get", lambda *a, **k: fetched.append(a))
+        seed = types.ModuleType("seed_data")
+        augment = types.ModuleType("seed_data.augment")
+        augment.AUGMENTATION_REGISTRY = {"Scribbles": augraphy.Scribbles}
+        seed.augment = augment
+        monkeypatch.setitem(sys.modules, "seed_data", seed)
+        monkeypatch.setitem(sys.modules, "seed_data.augment", augment)
+        engine._scribbles_without_downloads()
+        scribbles = augment.AUGMENTATION_REGISTRY["Scribbles"](
+            scribbles_type="text",
+            scribbles_text_font="https://www.fontsquirrel.com/fonts/download/Jinky",
+            p=1,
+        )
+        page = numpy.full((400, 400, 3), 255, dtype=numpy.uint8)
+        out = scribbles(page, force=True)
+        assert fetched == []
+        assert (out != page).any()

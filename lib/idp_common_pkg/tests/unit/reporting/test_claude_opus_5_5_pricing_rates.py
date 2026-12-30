@@ -13,6 +13,8 @@ usage types, per 1M tokens:
   Every commercial US and EU Region in the offer carries the same band.
 * ``global.``: the ``_global`` band (``USE1_input_tokens_global_standard``, ...),
   which is 1/1.1 of the regional one.
+* ``us-gov.``: the GovCloud band (``UGW1_input_tokens_standard``, ...), from offer
+  version 20261222182239, 1.2x the global one.
 
 The offer has no long-context usage type for this model, so each ``:1m`` row carries
 its base row's rates.
@@ -57,6 +59,13 @@ OFFER_PER_MTOK = {
         "cacheReadInputTokens": ("cache_read_tokens_global_standard", 0.20),
         "cacheWriteInputTokens": ("cache_write_tokens_global_standard", 5.00),
     },
+    # UGE1_* and UGW1_*, identical in both GovCloud Regions (offer 20261222182239).
+    "govcloud": {
+        "inputTokens": ("input_tokens_standard", 4.80),
+        "outputTokens": ("output_tokens_standard", 24.00),
+        "cacheReadInputTokens": ("cache_read_tokens_standard", 0.24),
+        "cacheWriteInputTokens": ("cache_write_tokens_standard", 6.00),
+    },
 }
 
 ROWS = {
@@ -66,6 +75,7 @@ ROWS = {
     "bedrock/eu.anthropic.claude-opus-5-5:1m": "regional",
     "bedrock/global.anthropic.claude-opus-5-5": "global",
     "bedrock/global.anthropic.claude-opus-5-5:1m": "global",
+    "bedrock/us-gov.anthropic.claude-opus-5-5": "govcloud",
 }
 
 
@@ -79,7 +89,7 @@ def _rows() -> dict[str, dict[str, float]]:
     return out
 
 
-def test_the_row_set_is_exactly_the_six_profiles():
+def test_the_row_set_is_exactly_the_seven_profiles():
     """Universe closure: a new Opus 5.5 row must be added here and pinned too."""
     assert set(_rows()) == set(ROWS)
 

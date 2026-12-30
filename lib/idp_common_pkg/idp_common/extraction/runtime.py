@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import typing
 from typing import Any, Awaitable, Callable, Iterable, Protocol, runtime_checkable
 
@@ -43,6 +44,7 @@ from idp_common.config.models import IDPConfig
 # ``idp_common.utils`` would pull in an SSM client built at module scope there —
 # breaking this module's import-lightness and making it need an AWS region to
 # import at all. See ``idp_common/timeout_budget.py``.
+from idp_common.extraction import correction_pass as _correction_pass
 from idp_common.timeout_budget import AGENT_READ_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
@@ -87,20 +89,40 @@ def _list_valued_fields(data_format: type[BaseModel]) -> set[str]:
 # averages) merged with their own semantics in ``_merge_table_parsing_stats``.
 # ``_output_truncated`` is a bool (one shard's agent run was cut off at the
 # model's output ceiling, #1363) and is merged as a logical OR: a section is
-# truncated if ANY of its shards was. Both are listed here because the additive
+# truncated if ANY of its shards was. ``_time_limit_reached`` is the same kind of
+# bool for a run the Lambda time limit cut short (#2875). They are listed here
+# because the additive
 # branch below does ``dict(mv)`` and then sums the inner items — which raises on
 # a bool and produces nonsense on a rate.
 #
-# The three shard-merge markers (``_shard_scalar_conflicts``,
-# ``_shard_dropped_rows`` and ``_shard_process_trace``) are written once, by the
-# merge, and popped by the service. They are lists and a dict of lists, so the
+# The markers in ``_SHARD_MERGE_MARKER_KEYS`` are written either by the merge or
+# by the agent run that produced the result (``_unfinished_lists``), and popped by
+# the service in ``_save_results``. They are lists and a dict of lists, so the
 # additive branch would raise on them too; if one ever reaches an accumulation
 # the value already held is kept (the trace) or the lists are joined.
 _SHARD_MERGE_MARKER_KEYS = frozenset(
-    {"_shard_scalar_conflicts", "_shard_dropped_rows", "_shard_process_trace"}
+    {
+        "_shard_scalar_conflicts",
+        "_shard_dropped_rows",
+        "_shard_process_trace",
+        "_shard_merged_rows",
+        "_shard_suspected_duplicate_rows",
+        # #2874: written by a single agent, never by a shard; listed so an
+        # accumulation joins the lists instead of raising on them.
+        "_unfinished_lists",
+    }
 )
 _NON_ADDITIVE_METERING_KEYS = (
-    frozenset({"_table_parsing_stats", "_output_truncated"}) | _SHARD_MERGE_MARKER_KEYS
+    frozenset(
+        {
+            "_table_parsing_stats",
+            "_output_truncated",
+            "_time_limit_reached",
+            "_time_limit_reached_earlier",
+            "_completeness_follow_up_turns",
+        }
+    )
+    | _SHARD_MERGE_MARKER_KEYS
 )
 
 
@@ -171,8 +193,14 @@ def _accumulate_metering(
                 merged_metering[mk] = _merge_table_parsing_stats(
                     merged_metering.get(mk) or {}, mv
                 )
-            elif mk == "_output_truncated":
+            elif mk in (
+                "_output_truncated",
+                "_time_limit_reached",
+                "_time_limit_reached_earlier",
+            ):
                 merged_metering[mk] = bool(merged_metering.get(mk)) or bool(mv)
+            elif mk == "_completeness_follow_up_turns":
+                merged_metering[mk] = int(merged_metering.get(mk) or 0) + int(mv or 0)
             elif mk in _SHARD_MERGE_MARKER_KEYS:
                 held = merged_metering.get(mk)
                 if isinstance(held, list) and isinstance(mv, list):
@@ -357,6 +385,482 @@ def _copy_json(value: Any) -> Any:
     return value
 
 
+# --------------------------------------------------------------------------- #
+# Row identity across shards (#2857)
+# --------------------------------------------------------------------------- #
+#: The schema extension on a top-level array property naming the field (or a
+#: list of fields) that identifies one row. Mirrors
+#: ``idp_common.config.schema_constants.X_AWS_IDP_ROW_KEY``; spelled here so this
+#: module stays import-light.
+ROW_KEY_EXTENSION = "x-aws-idp-row-key"
+
+#: The class attribute the service sets on a shard transport model to carry the
+#: class schema's row keys into the merge. The generated Pydantic model drops
+#: ``x-aws-idp-*`` extensions, and both merge paths (in-process and the Step
+#: Functions merge) receive the model the service built, so the model is the one
+#: object both reach without a new parameter on every scheduler.
+_ROW_KEYS_ATTR = "__idp_row_keys__"
+
+#: Set on a shard transport model that carries the multi-instance detection probe
+#: (#772). Same carrier as the row keys, for the same reason: both runtimes and the
+#: Step Functions shard and merge steps receive the model the service built.
+#: :func:`extract_one_shard` removes the probe from a shard's fields only when the
+#: model carries it, so a class that declares a property of the same name (for
+#: which ``augment_schema_with_probe`` adds no probe) keeps its own field.
+_INSTANCE_PROBE_ATTR = "__idp_instance_probe__"
+
+#: The response key under which a probed shard reports its own count: an ``int``,
+#: or ``None`` when the shard was asked and gave no usable answer. Absent when the
+#: shard was not probed, including a shard persisted before the probe reached the
+#: sharded path, so "not probed" is never read as a count.
+SHARD_INSTANCE_PROBE_KEY = "_shard_instance_probe"
+
+#: The merged metering marker the service reads (and removes) after a sharded
+#: merge: ``{"value", "per_shard", "shards_probed", "num_shards"}``.
+MERGED_INSTANCE_PROBE_KEY = "_merged_instance_probe"
+
+#: A normalised value held by more rows than this does not, on its own, make two
+#: rows candidates for the unkeyed duplicate check (#3034). Such a value (a
+#: currency, a status) says little about identity, and comparing every row that
+#: holds it is what made the check quadratic. Rows that are identical in every
+#: value are found by their signature regardless of this limit.
+DUPLICATE_CHECK_BLOCK_LIMIT = 50
+
+#: Seconds of the invocation the unkeyed duplicate check leaves unspent (#3034).
+#: The check is advisory, and what follows the merge in the same invocation must
+#: still fit: the opt-in correction pass, which does not start with less than
+#: ``MIN_SECONDS + RESERVE_SECONDS`` left, and after it validation, grounding and
+#: the save. So the check stops at least that long before the deadline.
+DUPLICATE_CHECK_RESERVE_SECONDS = max(
+    120.0, _correction_pass.MIN_SECONDS + _correction_pass.RESERVE_SECONDS
+)
+
+#: How many rows the duplicate check compares between two reads of the clock. The
+#: first read is after this many rows, so a short list is always checked in full
+#: (its cost is negligible) and is never reported as incomplete.
+_DUPLICATE_CHECK_CLOCK_EVERY = 64
+
+#: The most row indices one list's duplicate record lists (#3034). The record is
+#: persisted in the section's metadata and in a processing issue's details, whose
+#: size is bounded; ``pairs`` keeps the full count and ``rows_total`` the number
+#: of rows involved.
+DUPLICATE_CHECK_MAX_REPORTED_ROWS = 200
+
+
+def row_keys_from_schema(schema: dict[str, Any] | None) -> dict[str, tuple[str, ...]]:
+    """``{list field: key field names}`` for the top-level arrays declaring a key.
+
+    The key is ``x-aws-idp-row-key`` on the array property: one field name, or a
+    list of names for a composite key. A name the item schema does not declare
+    is ignored with a warning, so a typo leaves that list unkeyed (and so under
+    the duplicate check) rather than merging on a field that is never filled.
+    """
+    if not isinstance(schema, dict):
+        return {}
+    from idp_common.config.schema_utils import deref_schema
+
+    if ROW_KEY_EXTENSION not in json.dumps(schema, default=str):
+        return {}
+    props = schema.get("properties") or {}
+    instances = props.get("instances") if isinstance(props, dict) else None
+    if (
+        isinstance(instances, dict)
+        and len(props) == 1
+        and ROW_KEY_EXTENSION in json.dumps(instances, default=str)
+    ):
+        # A multi-instance class wrapped into instances[] (#715): its lists are
+        # inside each instance, where the merge does not read a row key. The
+        # configuration refuses this combination; say so if one gets here.
+        logger.warning(
+            "%s is ignored on a multi-instance class: its lists are nested in "
+            "'instances', and the shard merge reads a row key only on a top-level "
+            "list",
+            ROW_KEY_EXTENSION,
+        )
+        return {}
+
+    keys: dict[str, tuple[str, ...]] = {}
+    for name, spec in (schema.get("properties") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        declared = spec.get(ROW_KEY_EXTENSION)
+        if declared is None:
+            resolved = deref_schema(spec, schema)
+            declared = resolved.get(ROW_KEY_EXTENSION)
+        if declared is None:
+            continue
+        fields = (declared,) if isinstance(declared, str) else tuple(declared or ())
+        fields = tuple(f for f in fields if isinstance(f, str) and f)
+        resolved = deref_schema(spec, schema)
+        items = deref_schema(resolved.get("items") or {}, schema)
+        item_props = items.get("properties") if isinstance(items, dict) else None
+        if not fields or not isinstance(item_props, dict):
+            continue
+        unknown = [f for f in fields if f not in item_props]
+        if unknown:
+            logger.warning(
+                "%s on '%s' names %s, which its rows do not declare; the list is "
+                "merged without a row key",
+                ROW_KEY_EXTENSION,
+                name,
+                unknown,
+            )
+            continue
+        keys[name] = fields
+    return keys
+
+
+def attach_row_keys(
+    data_format: type[BaseModel], keys: dict[str, tuple[str, ...]]
+) -> None:
+    """Record ``keys`` on ``data_format`` for :func:`_merge_shard_results`."""
+    setattr(data_format, _ROW_KEYS_ATTR, dict(keys))
+
+
+def _row_keys_of(data_format: type[BaseModel]) -> dict[str, tuple[str, ...]]:
+    keys = getattr(data_format, _ROW_KEYS_ATTR, None)
+    return keys if isinstance(keys, dict) else {}
+
+
+def attach_instance_probe(data_format: type[BaseModel]) -> None:
+    """Mark ``data_format`` as carrying the multi-instance detection probe (#772)."""
+    setattr(data_format, _INSTANCE_PROBE_ATTR, True)
+
+
+def carries_instance_probe(data_format: Any) -> bool:
+    """Whether ``data_format`` was marked by :func:`attach_instance_probe`."""
+    return getattr(data_format, _INSTANCE_PROBE_ATTR, False) is True
+
+
+def _take_shard_probe(
+    data_format: Any, extracted_fields: Any, response: dict[str, Any]
+) -> tuple[bool, int | None]:
+    """Remove the probe from a freshly extracted shard; return ``(probed, value)``.
+
+    The probe comes out of the shard's fields, and out of the shard agent's inline
+    per-field assessment, before either is persisted, assessed or merged, so no
+    later step sees it as a declared field. ``probed`` is False when the model
+    does not carry the probe.
+    """
+    if not carries_instance_probe(data_format):
+        return False, None
+    from idp_common.extraction.instance_probe import (
+        INSTANCE_PROBE_FIELD,
+        pop_probe_value,
+    )
+
+    value = pop_probe_value(extracted_fields)
+    inline = (response.get("metering") or {}).get("_integrated_field_assessment")
+    if isinstance(inline, dict):
+        inline.pop(INSTANCE_PROBE_FIELD, None)
+    return True, value
+
+
+def _persisted_probe(response: dict[str, Any]) -> dict[str, Any]:
+    """``{"instance_probe": value}`` for a probed shard's persisted record, else {}."""
+    if SHARD_INSTANCE_PROBE_KEY in response:
+        return {"instance_probe": response[SHARD_INSTANCE_PROBE_KEY]}
+    return {}
+
+
+def _merged_instance_probe(
+    results: list[tuple[Any, dict[str, Any]]],
+) -> dict[str, Any] | None:
+    """The section's lower-bound document count from its shards' probes (#772).
+
+    Each probed shard answered how many documents of the class its own pages hold.
+    The section holds at least the largest of those answers, so the maximum is a
+    lower bound: summing would count a document that spans a shard boundary twice.
+    None when no shard was probed.
+    """
+    per_shard: list[int | None] = []
+    probed = 0
+    for _data, response in results:
+        if isinstance(response, dict) and SHARD_INSTANCE_PROBE_KEY in response:
+            probed += 1
+            value = response.get(SHARD_INSTANCE_PROBE_KEY)
+            per_shard.append(value if isinstance(value, int) else None)
+        else:
+            per_shard.append(None)
+    if not probed:
+        return None
+    answered = [v for v in per_shard if v is not None]
+    return {
+        "value": max(answered) if answered else None,
+        "per_shard": per_shard,
+        "shards_probed": probed,
+        "num_shards": len(results),
+    }
+
+
+def _row_key_value(row: Any, fields: tuple[str, ...]) -> tuple[str, ...] | None:
+    """The row's key, normalised, or None when any key field is empty."""
+    if not isinstance(row, dict):
+        return None
+    out: list[str] = []
+    for f in fields:
+        value = row.get(f)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        out.append(" ".join(str(value).split()).casefold())
+    return tuple(out)
+
+
+def _key_groups(
+    rows: list[Any], fields: tuple[str, ...], origins: list[int] | None = None
+) -> list[list[int]]:
+    """Indices of ``rows`` grouped by row key, in order of first appearance.
+
+    A row with an empty key is a group of its own, so it is never merged.
+    """
+    groups: list[list[int]] = []
+    by_key: dict[tuple[str, ...], int] = {}
+    for i, row in enumerate(rows):
+        key = _row_key_value(row, fields)
+        if key is None:
+            groups.append([i])
+            continue
+        if key in by_key:
+            groups[by_key[key]].append(i)
+        else:
+            by_key[key] = len(groups)
+            groups.append([i])
+    if origins is None:
+        return groups
+    # Merge only rows that different shards returned (#2857): a key one shard
+    # returned more than once may be two real rows the schema's key does not tell
+    # apart, so that key's rows are all kept as they are.
+    split: list[list[int]] = []
+    for group in groups:
+        shards = [origins[i] for i in group]
+        if len(group) > 1 and len(set(shards)) < len(shards):
+            split.extend([i] for i in group)
+        else:
+            split.append(group)
+    split.sort(key=lambda g: g[0])
+    return split
+
+
+def _merge_keyed_rows(
+    field: str,
+    rows: list[Any],
+    origins: list[int],
+    fields: tuple[str, ...],
+    conflicts: list[dict[str, Any]],
+) -> tuple[list[Any], list[dict[str, Any]]]:
+    """Merge the rows of one list that share a row key (#2857).
+
+    Rows with the same key are merged field by field with :func:`_merge_value`:
+    the first non-null value wins, objects merge leaf by leaf, lists inside a row
+    concatenate, and a different non-null value is recorded as a conflict under
+    ``<field>[<key>].<leaf>``. The merged row takes the place of the first row
+    with that key. Returns ``(rows, merges)``, one merge record per key that
+    combined more than one row.
+    """
+    merged_rows: list[Any] = []
+    merges: list[dict[str, Any]] = []
+    for group in _key_groups(rows, fields, origins):
+        row = _copy_json(rows[group[0]])
+        if len(group) > 1:
+            key = {f: rows[group[0]].get(f) for f in fields}
+            label = ",".join(f"{f}={key[f]}" for f in fields)
+            for j in group[1:]:
+                # The key fields matched once normalised; a difference in case or
+                # spacing there is not a conflict.
+                incoming = {k: v for k, v in rows[j].items() if k not in fields}
+                row = _merge_value(row, incoming, f"{field}[{label}]", conflicts)
+            merges.append(
+                {
+                    "field": field,
+                    "key": key,
+                    "rows_merged": len(group),
+                    "shards": sorted({origins[j] for j in group}),
+                }
+            )
+        merged_rows.append(row)
+    return merged_rows, merges
+
+
+def _scalar_items(row: Any) -> dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    return {
+        k: v
+        for k, v in row.items()
+        if not isinstance(v, (dict, list))
+        and v is not None
+        and not (isinstance(v, str) and not v.strip())
+    }
+
+
+def _normalised(value: Any) -> str:
+    return " ".join(str(value).split()).casefold()
+
+
+def _likely_duplicate(a: dict[str, str], b: dict[str, str]) -> bool:
+    """Two rows that look like the same record: every value they both hold agrees,
+    they both hold at least two, and those cover at least half of the sparser row.
+
+    ``a`` and ``b`` hold values already normalised by :func:`_normalised`.
+    """
+    common = [k for k in a if k in b]
+    if len(common) < 2:
+        return False
+    if any(a[k] != b[k] for k in common):
+        return False
+    return len(common) * 2 >= min(len(a), len(b))
+
+
+def _duplicate_check_deadline() -> float | None:
+    """When the unkeyed duplicate check must stop, or None outside Lambda."""
+    from idp_common.lambda_deadline import get_lambda_deadline_epoch
+
+    deadline = get_lambda_deadline_epoch()
+    if deadline is None:
+        return None
+    return deadline - DUPLICATE_CHECK_RESERVE_SECONDS
+
+
+def _suspected_duplicates(
+    field: str,
+    rows: list[Any],
+    origins: list[int],
+    deadline_epoch: float | None = None,
+) -> dict[str, Any] | None:
+    """Rows of an unkeyed list that two shards each seem to have extracted.
+
+    Reported, never changed (#2857). Only rows from different shards are
+    compared, and only rows that could be a pair are (#3034): rows identical in
+    every value are grouped by a signature, and otherwise two rows are compared
+    only when they share a normalised value that at most
+    :data:`DUPLICATE_CHECK_BLOCK_LIMIT` rows hold. The cost is therefore about
+    linear in the number of rows. A pair whose shared values are all held by more
+    rows than that is not found; such values say little about identity.
+
+    The check reads the clock every few rows and stops at ``deadline_epoch``.
+    It then returns what it found so far with ``stopped_at_deadline`` and
+    ``rows_checked``, so the section can say the check did not finish.
+    """
+    if len(set(origins)) < 2:
+        return None
+    items = [{k: _normalised(v) for k, v in _scalar_items(r).items()} for r in rows]
+    eligible = [i for i, item in enumerate(items) if len(item) >= 2]
+    signatures: dict[int, frozenset[tuple[str, str]]] = {
+        i: frozenset(items[i].items()) for i in eligible
+    }
+
+    pair_count = 0
+    paired_rows: set[int] = set()
+    examples: list[tuple[int, int]] = []
+
+    def _record(i: int, j: int) -> None:
+        paired_rows.update((i, j))
+        if len(examples) < 10:
+            examples.append((i, j))
+
+    # Rows identical in every value: counted per signature, so a large group of
+    # identical rows costs its size rather than its number of pairs.
+    by_signature: dict[frozenset[tuple[str, str]], list[int]] = {}
+    for i in eligible:
+        by_signature.setdefault(signatures[i], []).append(i)
+    for members in by_signature.values():
+        shards: dict[int, int] = {}
+        for i in members:
+            shards[origins[i]] = shards.get(origins[i], 0) + 1
+        if len(shards) < 2:
+            continue
+        n = len(members)
+        pair_count += n * (n - 1) // 2 - sum(c * (c - 1) // 2 for c in shards.values())
+        paired_rows.update(members)
+        for a_pos, i in enumerate(members):
+            if len(examples) >= 10:
+                break
+            for j in members[a_pos + 1 :]:
+                if origins[i] != origins[j]:
+                    _record(i, j)
+                    if len(examples) >= 10:
+                        break
+
+    # Every other pair shares at least one value, so rows are compared only with
+    # the rows holding one of their values.
+    postings: dict[tuple[str, str], list[int]] = {}
+    for i in eligible:
+        for entry in items[i].items():
+            postings.setdefault(entry, []).append(i)
+
+    stopped = False
+    rows_checked = 0
+    for position, i in enumerate(eligible):
+        if (
+            deadline_epoch is not None
+            and position
+            and position % _DUPLICATE_CHECK_CLOCK_EVERY == 0
+            and time.time() >= deadline_epoch
+        ):
+            stopped = True
+            break
+        rows_checked = position + 1
+        candidates: set[int] = set()
+        for entry in items[i].items():
+            posting = postings[entry]
+            if len(posting) > DUPLICATE_CHECK_BLOCK_LIMIT:
+                continue
+            candidates.update(
+                j
+                for j in posting
+                if j > i and origins[j] != origins[i] and signatures[j] != signatures[i]
+            )
+        for j in sorted(candidates):
+            if _likely_duplicate(items[i], items[j]):
+                pair_count += 1
+                _record(i, j)
+
+    if not stopped:
+        rows_checked = len(eligible)
+    if not pair_count and not stopped:
+        return None
+    found: dict[str, Any] = {
+        "field": field,
+        "pairs": pair_count,
+        "rows": sorted(paired_rows)[:DUPLICATE_CHECK_MAX_REPORTED_ROWS],
+        "examples": [list(pair) for pair in sorted(examples)],
+    }
+    if len(paired_rows) > DUPLICATE_CHECK_MAX_REPORTED_ROWS:
+        found["rows_total"] = len(paired_rows)
+    if stopped:
+        found["stopped_at_deadline"] = True
+        found["rows_checked"] = rows_checked
+        found["rows_to_check"] = len(eligible)
+    return found
+
+
+def _was_time_limited(response: Any) -> bool:
+    """Whether a shard's result was kept after the Lambda time limit cut it short."""
+    metering = response.get("metering") if isinstance(response, dict) else None
+    if not isinstance(metering, dict):
+        return False
+    return bool(
+        metering.get("_time_limit_reached")
+        or metering.get("_time_limit_reached_earlier")
+    )
+
+
+def _resumed_metering(metering: Any) -> dict[str, Any]:
+    """A persisted shard's metering as a later invocation reuses it (#2875).
+
+    ``_time_limit_reached`` means "this invocation is nearly spent", which is why
+    the in-process merge skips escalation on it. A later invocation that loads the
+    shard has its own budget, so the marker becomes
+    ``_time_limit_reached_earlier``: the section still reports
+    ``extraction_time_limit_reached`` and is still left to the Assessment step,
+    but it escalates as usual.
+    """
+    out = dict(metering) if isinstance(metering, dict) else {}
+    if out.pop("_time_limit_reached", False):
+        out["_time_limit_reached_earlier"] = True
+    return out
+
+
 def _shard_page_range(response: Any) -> tuple[Any, Any]:
     """The ``(page_start, page_end)`` the scheduler attached to a shard response."""
     page_range = (
@@ -385,6 +889,9 @@ def _merge_shard_results(
     - ``merged_metering["_shard_process_trace"]`` records how many shards ran and
       their page ranges, which is what the processing report's flow reads
       (#2801). The scheduler adds the runtime and its parallelism.
+    - ``merged_metering["_merged_instance_probe"]`` holds the multi-instance
+      detection count when any shard was probed (#772): the largest shard answer,
+      a lower bound for the section (:func:`_merged_instance_probe`).
 
     List membership is decided by ``data_format`` field types (not the runtime
     value) so an optional ``list | None`` returned as ``None`` by one shard and
@@ -395,11 +902,14 @@ def _merge_shard_results(
     Returns ``(merged_dict, merged_metering, conflicts)``.
     """
     list_fields = _list_valued_fields(data_format)
+    row_keys = _row_keys_of(data_format)
     merged_dict: dict[str, Any] = {}
     merged_metering: dict[str, Any] = {}
     conflicts: list[dict[str, Any]] = []
     dropped: list[dict[str, Any]] = []
     page_ranges: list[dict[str, Any]] = []
+    # The shard each merged list row came from, for the row-identity pass.
+    origins: dict[str, list[int]] = {}
 
     for shard_index, (result_data, result_response) in enumerate(results):
         result_dict = result_data.model_dump(mode="json")
@@ -413,9 +923,9 @@ def _merge_shard_results(
                     merged_dict[key] = []
                 if isinstance(value, list):
                     drop = set(_phantom_row_indices(value))
-                    merged_dict[key].extend(
-                        v for i, v in enumerate(value) if i not in drop
-                    )
+                    kept = [v for i, v in enumerate(value) if i not in drop]
+                    merged_dict[key].extend(kept)
+                    origins.setdefault(key, []).extend([shard_index] * len(kept))
                     if drop:
                         dropped.append(
                             {
@@ -444,11 +954,54 @@ def _merge_shard_results(
             [{k: v for k, v in d.items() if k != "rows"} for d in dropped],
         )
         merged_metering["_shard_dropped_rows"] = dropped
+
+    # #2857: rows several shards each extracted for the same record. A list whose
+    # schema declares a row key has them merged; any other list is checked for
+    # likely duplicates, which are reported and left as they are.
+    merged_rows: list[dict[str, Any]] = []
+    suspected: list[dict[str, Any]] = []
+    duplicate_deadline = _duplicate_check_deadline()
+    for key, rows in merged_dict.items():
+        if not isinstance(rows, list) or len(results) < 2:
+            continue
+        row_origins = origins.get(key, [])
+        if len(row_origins) != len(rows):
+            continue
+        if key in row_keys:
+            merged_dict[key], merges = _merge_keyed_rows(
+                key, rows, row_origins, row_keys[key], conflicts
+            )
+            merged_rows.extend(merges)
+        else:
+            found = _suspected_duplicates(key, rows, row_origins, duplicate_deadline)
+            if found is not None:
+                suspected.append(found)
+    if merged_rows:
+        logger.info(
+            "Shard merge combined rows sharing a row key: %s",
+            [{k: m[k] for k in ("field", "rows_merged")} for m in merged_rows],
+        )
+        merged_metering["_shard_merged_rows"] = merged_rows
+    if suspected:
+        logger.warning(
+            "Shard merge found list rows that several shards each seem to have "
+            "extracted (no row key declared): %s",
+            [
+                {k: s[k] for k in ("field", "pairs", "stopped_at_deadline") if k in s}
+                for s in suspected
+            ],
+        )
+        merged_metering["_shard_suspected_duplicate_rows"] = suspected
     if results:
         merged_metering["_shard_process_trace"] = {
             "num_shards": len(results),
             "page_ranges": page_ranges,
         }
+    # #772: the shards' own document counts, reduced to a lower bound for the
+    # section. Not in any shard's metering, which is persisted and summed.
+    instance_probe = _merged_instance_probe(results)
+    if instance_probe is not None:
+        merged_metering[MERGED_INSTANCE_PROBE_KEY] = instance_probe
 
     return merged_dict, merged_metering, conflicts
 
@@ -715,8 +1268,10 @@ class S3ShardPersistence:
     """Idempotent per-shard result persistence in S3.
 
     Stores ``{"extracted_fields": {...}, "metering": {...}, "page_start": int,
-    "page_end": int, "timestamp": str}`` at :func:`shard_result_key`. ``load``
-    returns that dict (or ``None`` if absent / unreadable).
+    "page_end": int, "timestamp": str}`` at :func:`shard_result_key`, plus
+    ``instance_probe`` (an int or null) for a shard that carried the
+    multi-instance detection probe (#772). ``load`` returns that dict (or ``None``
+    if absent / unreadable).
     """
 
     def __init__(self, bucket: str, execution_arn: str, s3_client: Any | None = None):
@@ -971,7 +1526,11 @@ async def extract_one_shard(
                     page_start,
                     page_end,
                 )
-                hit_response: dict[str, Any] = {"metering": cached.get("metering", {})}
+                hit_response: dict[str, Any] = {
+                    "metering": _resumed_metering(cached.get("metering", {}))
+                }
+                if "instance_probe" in cached:
+                    hit_response[SHARD_INSTANCE_PROBE_KEY] = cached["instance_probe"]
                 if cached.get("assessment") is not None:
                     hit_response["_shard_assessment"] = {
                         "assessment": cached.get("assessment"),
@@ -1032,7 +1591,13 @@ async def extract_one_shard(
     if cached_extraction is not None:
         # B5 resume: reuse the persisted extraction; do NOT re-run the agent.
         extracted_fields = cached_extraction["extracted_fields"]
-        response = {"metering": cached_extraction.get("metering", {})}
+        # A later invocation reusing the persisted extraction: not nearly spent
+        # itself (#2875), so the in-shard assessment and escalation run.
+        response = {
+            "metering": _resumed_metering(cached_extraction.get("metering", {}))
+        }
+        if "instance_probe" in cached_extraction:
+            response[SHARD_INSTANCE_PROBE_KEY] = cached_extraction["instance_probe"]
     else:
         if shard_runner is None:
             raise ValueError(
@@ -1071,6 +1636,12 @@ async def extract_one_shard(
             )
             raise
         extracted_fields = data.model_dump(mode="json")
+        # #772: the multi-instance detection probe, removed before anything
+        # persists, assesses or merges the shard. A record persisted without
+        # ``instance_probe`` reads as "not probed" on a later resume.
+        probed, probe_value = _take_shard_probe(data_format, extracted_fields, response)
+        if probed:
+            response[SHARD_INSTANCE_PROBE_KEY] = probe_value
         # Earlier failed attempts of this shard, folded in once, here, where the
         # agent actually ran: a resumed or skipped shard reuses persisted metering
         # that already holds them.
@@ -1092,6 +1663,7 @@ async def extract_one_shard(
                     "extracted_fields": extracted_fields,
                     "metering": response.get("metering", {}),
                     "assessment_pending": True,
+                    **_persisted_probe(response),
                 },
             )
 
@@ -1099,7 +1671,20 @@ async def extract_one_shard(
     # pages/values only, so it scales the same way extraction does. Best-effort:
     # an assessment failure must never fail the shard's extraction.
     shard_assessment: dict[str, Any] | None = None
-    if assess_runner is not None:
+    time_limited = bool((response.get("metering") or {}).get("_time_limit_reached"))
+    if assess_runner is not None and time_limited:
+        # #2875: the Lambda time limit cut this shard's agent short, so there is
+        # no time left in this invocation for a confidence pass. The shard keeps
+        # no assessment and the section's confidence is left to the Assessment
+        # step (``collate_shard_assessments`` refuses a section with an unscored
+        # shard).
+        logger.warning(
+            "Skipping in-shard assessment for pages %d-%d: the time limit cut its "
+            "extraction short",
+            page_start,
+            page_end,
+        )
+    elif assess_runner is not None:
         try:
             assess_out = await assess_runner(
                 extracted_fields=extracted_fields,
@@ -1150,6 +1735,7 @@ async def extract_one_shard(
         persisted: dict[str, Any] = {
             "extracted_fields": extracted_fields,
             "metering": response.get("metering", {}),
+            **_persisted_probe(response),
         }
         if shard_assessment is not None:
             persisted["assessment"] = shard_assessment["assessment"]
@@ -1202,6 +1788,8 @@ def merge_shard_dicts(
             "metering": d.get("metering", {}),
             "_shard_page_range": [d.get("page_start", 0), d.get("page_end", 0)],
         }
+        if "instance_probe" in d:
+            response[SHARD_INSTANCE_PROBE_KEY] = d["instance_probe"]
         if d.get("assessment") is not None:
             response["_shard_assessment"] = {
                 "assessment": d.get("assessment"),
@@ -1422,6 +2010,24 @@ def collate_shard_assessments(
     anyway, and it is the only outcome that is both complete and index-aligned.
     A shard with no assessment and no list rows shifts nothing and is ignored.
     """
+    # #2875: a shard the Lambda time limit cut short skipped its confidence pass
+    # (or had its inline confidence dropped). Collating the other shards would
+    # write explainability_info, and the Assessment step skips a section that has
+    # it, so the salvaged shard would never be scored. Leave the whole section to
+    # the Assessment step instead, whatever the shard holds, unless a later
+    # invocation re-ran that shard's assessment (a resume), in which case it is
+    # scored and collates like any other.
+    if any(
+        _was_time_limited(resp)
+        and not (isinstance(resp, dict) and resp.get("_shard_assessment"))
+        for _data, resp in results
+    ):
+        logger.warning(
+            "Not collating the per-shard confidence assessment: a shard was cut "
+            "short by the Lambda time limit and has none. The standalone "
+            "Assessment step will score the section instead."
+        )
+        return None
     list_fields = _list_valued_fields(data_format)
     shard_assessments: list[dict[str, Any]] = []
     # Every shard's extracted fields and assessment, in page order, including the
@@ -1477,11 +2083,70 @@ def collate_shard_assessments(
             sorted(misaligned),
         )
         return None
-    return merge_assessment_dicts(
+    collated = merge_assessment_dicts(
         [entry["shard"] for _order, entry in guided],
         list_fields,
         shard_data=[entry["data"] for _order, entry in guided],
     )
+    if len(results) < 2:
+        return collated
+    return _apply_row_keys_to_assessment(
+        collated, [entry["data"] for _order, entry in guided], _row_keys_of(data_format)
+    )
+
+
+def _apply_row_keys_to_assessment(
+    collated: tuple[dict[str, Any], list[dict[str, Any]]],
+    shard_data: list[dict[str, Any] | None],
+    row_keys: dict[str, tuple[str, ...]],
+) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+    """Combine the confidence rows of rows the merge combined by row key (#2857).
+
+    The data merge (:func:`_merge_keyed_rows`) replaces the rows sharing a key
+    with one row; the concatenated assessment still holds one entry per shard
+    row. The same grouping is applied to it here, from the same page-ordered,
+    phantom-filtered rows, and each leaf's confidence comes from the row whose
+    value the merged row kept (:func:`_merge_assessed`). When the assessment of a
+    keyed list is not index-aligned with those rows, no correct combination
+    exists, so the collation is refused and the Assessment step scores the
+    section.
+    """
+    merged_assessment, alerts = collated
+    for field, fields in row_keys.items():
+        rows: list[Any] = []
+        origins: list[int] = []
+        for position, data in enumerate(shard_data):
+            value = (data or {}).get(field)
+            if isinstance(value, list):
+                drop = set(_phantom_row_indices(value))
+                kept = [v for i, v in enumerate(value) if i not in drop]
+                rows.extend(kept)
+                origins.extend([position] * len(kept))
+        groups = _key_groups(rows, fields, origins)
+        if all(len(g) == 1 for g in groups):
+            continue
+        assessed = merged_assessment.get(field)
+        if not isinstance(assessed, list) or len(assessed) != len(rows):
+            logger.warning(
+                "Discarding the per-shard confidence assessment: '%s' had rows "
+                "merged by row key, and its %s assessment row(s) do not line up "
+                "with its %d data row(s). The standalone Assessment step will "
+                "score the section instead.",
+                field,
+                len(assessed) if isinstance(assessed, list) else "no",
+                len(rows),
+            )
+            return None
+        combined: list[Any] = []
+        for group in groups:
+            data_row, assessment_row = rows[group[0]], assessed[group[0]]
+            for j in group[1:]:
+                data_row, assessment_row = _merge_assessed(
+                    data_row, assessment_row, rows[j], assessed[j]
+                )
+            combined.append(assessment_row)
+        merged_assessment[field] = combined
+    return merged_assessment, alerts
 
 
 def _misaligned_list_fields(entries: list[dict[str, Any]]) -> set[str]:

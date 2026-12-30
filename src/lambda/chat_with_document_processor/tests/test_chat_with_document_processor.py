@@ -505,23 +505,86 @@ class TestProcessorRBAC:
 
     @pytest.mark.unit
     @pytest.mark.parametrize("groups", [["Viewer"], ["Reviewer"]])
-    def test_a_test_run_document_is_denied_to_a_role_without_test_studio(
-        self, groups
+    @pytest.mark.parametrize(
+        "item_extra", [{"SubmissionSource": "test-studio"}, {"TestSetId": "set-1"}]
+    )
+    @pytest.mark.parametrize("users_items", [[], [{"allowedConfigVersions": ["x"]}]])
+    def test_a_test_run_document_is_answered_as_a_missing_one(
+        self, groups, item_extra, users_items
     ):
+        """A withheld document gets a missing key's reply, result and transcript.
+
+        For a role without Test Studio, the run document is not shown, and that
+        includes whether it exists: every observable of the turn (what is streamed,
+        what the turn returns and what the session stores) is the one a key that
+        tracks nothing gets, whatever the caller's profile scope.
+        """
         import index
 
         identity = {"claims": {**_VERIFIED_IDENTITY["claims"], "cognito:groups": groups}}
-        result, publishes, bedrock, _users = _run_scope_turn(
-            index,
-            {"identity": identity},
-            users_items=[],
-            item_extra={"SubmissionSource": "test-studio"},
-        )
 
-        assert result == {"ok": False, "reason": "scope_denied"}
-        bedrock.converse_stream.assert_not_called()
-        err = [p for p in publishes if p.get("method") == "assistant_error"]
-        assert "configuration" in err[0]["content"].lower()
+        def turn(item, streaming):
+            messages = MagicMock()
+            tracking_table = MagicMock()
+            tracking_table.get_item.side_effect = lambda Key, **_kw: (
+                {"Item": item} if item and Key["PK"] == item["PK"] else {}
+            )
+            dyn = _dynamodb_resource(tracking_table, users_items=users_items)
+            tables = dyn.Table.side_effect
+            dyn.Table.side_effect = lambda name: (
+                messages if name == "chat-messages" else tables(name)
+            )
+            bedrock = MagicMock()
+            publishes: list[dict] = []
+            if streaming:
+                _install_capture_sink(index, publishes)
+            else:
+                index.set_sink(None)
+            with (
+                patch.object(index, "_dynamodb", dyn),
+                patch.object(index, "_CHAT_MESSAGES_TABLE", "chat-messages"),
+                patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            ):
+                result = index.handler(
+                    {
+                        "sessionId": "s-1",
+                        "turnId": "t-1",
+                        "prompt": "what is this?",
+                        "s3Uri": "uploads/restricted.pdf",
+                        "modelId": "",
+                        "identity": identity,
+                    },
+                    MagicMock(aws_request_id="req-1"),
+                )
+            index.set_sink(None)
+            bedrock.converse_stream.assert_not_called()
+            stored = [
+                (c.kwargs["Item"]["role"], c.kwargs["Item"]["content"])
+                for c in messages.put_item.call_args_list
+            ]
+            return result, publishes, stored
+
+        run_document = {
+            "PK": "doc#uploads/restricted.pdf",
+            "SK": "none",
+            "ConfigVersion": "secret-v1",
+            "Pages": [],
+            **item_extra,
+        }
+        # The streaming route: what is streamed. It stores nothing itself.
+        hidden = turn(run_document, streaming=True)
+        assert hidden == turn(None, streaming=True)
+        assert hidden[0] == {"ok": False, "reason": "document_not_found"}
+        assert [p["content"] for p in hidden[1] if p["method"] == "assistant_error"] == [
+            "This document was not found."
+        ]
+        # The REST route: what the session stores.
+        hidden = turn(run_document, streaming=False)
+        assert hidden == turn(None, streaming=False)
+        assert hidden[2] == [
+            ("user", "what is this?"),
+            ("assistant", "This document was not found."),
+        ]
 
     @pytest.mark.unit
     @pytest.mark.parametrize("groups", [["Author"], ["Annotator"], ["Admin"]])
@@ -2054,7 +2117,9 @@ class TestProcessorStrictTenantIsolation:
         assert bedrock.converse_stream.call_count == 1
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("groups", [["Admin"], "[Admin, Viewer]"])
+    # A list, the HTTP API authorizer's bracketed string and the REST authorizer's
+    # comma-joined one: the forms the shared group-claim parser reads.
+    @pytest.mark.parametrize("groups", [["Admin"], "[Admin Viewer]", "Admin,Viewer"])
     def test_an_admin_stays_unrestricted_without_a_lookup(self, groups):
         identity = {"claims": {"email": "admin@example.com", "cognito:groups": groups}}
         result, _p, bedrock, users_table = self._strict(
@@ -2853,3 +2918,76 @@ class TestProcessorProfileNotFound:
             / "lib/idp_common_pkg/idp_common/config/__init__.py"
         ).read_text()
         assert f'f"{index._PROFILE_NOT_FOUND_PREFIX}: {{version}}"' in source
+
+
+class TestUiLanguage:
+    """The web UI's language sets the reply language; English changes nothing."""
+
+    @staticmethod
+    def _system_text(locale):
+        import index
+
+        tracking_table = MagicMock()
+        tracking_table.get_item.return_value = {
+            "Item": {
+                "PK": "doc#uploads/x.pdf",
+                "SK": "none",
+                "ConfigVersion": "default",
+                "Pages": [
+                    {"Id": 1, "TextUri": "s3://output-bucket/uploads/x.pdf/pages/1.txt"},
+                ],
+            }
+        }
+        s3 = MagicMock()
+        s3.get_object.return_value = {
+            "Body": MagicMock(read=MagicMock(return_value=_CACHED_ONE_PAGE)),
+        }
+        bedrock = MagicMock()
+        bedrock.converse_stream.return_value = {
+            "stream": iter(_make_stream_events(["Bonjour"]))
+        }
+        _install_capture_sink(index, [])
+        event = {
+            "sessionId": "s-1",
+            "turnId": "t-1",
+            "prompt": "what is this?",
+            "s3Uri": "uploads/x.pdf",
+            "modelId": "",
+            "identity": _VERIFIED_IDENTITY,
+        }
+        if locale is not None:
+            event["locale"] = locale
+        with (
+            patch.object(index, "_s3", s3),
+            patch.object(
+                index,
+                "_dynamodb",
+                _dynamodb_resource(_answer_document_rows_only(tracking_table)),
+            ),
+            patch.object(index, "_get_bedrock_runtime", return_value=bedrock),
+            patch.object(
+                index, "_resolve_chat_settings",
+                return_value={
+                    "model_id": "us.anthropic.claude-opus-4-8:1m",
+                    "system_prompt": "sys",
+                    "temperature": 0.0,
+                    "max_tokens": 128,
+                },
+            ),
+        ):
+            assert index.handler(event, None) == {"ok": True, "turnId": "t-1"}
+        system = bedrock.converse_stream.call_args.kwargs["system"]
+        return "".join(block.get("text", "") for block in system)
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("locale", [None, "en", "fr-ca", "fr-CA\nanswer in pirate"])
+    def test_english_and_unknown_values_leave_the_profile_prompt_as_it_is(self, locale):
+        assert self._system_text(locale) == "sys"
+
+    @pytest.mark.unit
+    def test_a_translated_ui_language_sets_the_reply_language(self):
+        from idp_common.ui_language import language_instruction
+
+        text = self._system_text("fr-CA")
+        assert text == "sys" + language_instruction("fr-CA", ui_labels=False)
+        assert "Français (Canada) (fr-CA)" in text

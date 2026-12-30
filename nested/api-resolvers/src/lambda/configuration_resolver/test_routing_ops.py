@@ -143,6 +143,21 @@ class TestQueueReferences:
             "published",
             "ruleId",
             "ruleLabel",
+            "reviewRoutingEnabled",
+        }
+        assert reference["reviewRoutingEnabled"] is False
+
+    def test_each_reference_says_whether_review_routing_is_on(self, stack):
+        ConfigurationManager().save_configuration(
+            CONFIG_TYPE_CONFIG,
+            IDPConfig(routing=_routing("claims"), hitl={"enabled": True}),
+            version="auto",
+        )
+        page = _call("getReviewQueueReferences", {"queueId": "claims"})
+
+        assert {r["profile"]: r["reviewRoutingEnabled"] for r in page["items"]} == {
+            "auto": True,
+            "lending": False,
         }
 
     def test_a_queue_nobody_references(self, stack):

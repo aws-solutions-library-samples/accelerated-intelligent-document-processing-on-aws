@@ -73,6 +73,10 @@ import cloudformation_reachable
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVICE_ROLE = (
     REPO_ROOT
@@ -82,7 +86,7 @@ SERVICE_ROLE = (
 )
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """Load CloudFormation YAML, keeping short-form intrinsics as inert data."""
 
 
@@ -267,7 +271,8 @@ def _role_passes_in_solution_templates():
         resources = document.get("Resources") or {}
         # A nested stack's resource whose condition no CloudFormation deployment
         # can make true is never created through this role, so it passes nothing
-        # through it: the extension runner exists only on a Terraform host.
+        # through it: the extension Terraform resources (the configuration's
+        # function, the runner's state location) exist only on a Terraform host.
         if cloudformation_reachable.is_nested_template(path):
             unreachable = cloudformation_reachable.unreachable_resources(path)
             resources = {
@@ -373,7 +378,9 @@ def _service_prefix(principal):
 
 
 @pytest.mark.unit
-def test_only_the_terraform_host_runner_is_read_as_never_created() -> None:
+def test_only_the_terraform_host_extension_resources_are_read_as_never_created() -> (
+    None
+):
     """The resources the collector above leaves out, named, so the set cannot grow unseen.
 
     Each is created only on a Terraform host, which no stack deployed through
@@ -392,7 +399,10 @@ def test_only_the_terraform_host_runner_is_read_as_never_created() -> None:
     }
     assert set(unreachable) == {str(feature_platform.relative_to(REPO_ROOT))}
     names = unreachable[str(feature_platform.relative_to(REPO_ROOT))]
-    assert "ExtensionTerraformRunnerTaskDefinition" in names
+    # The runner's state location stays on a Terraform host; the runner itself
+    # (its ECS task definition among them) was removed in 0.7.1.
+    assert "ExtensionTerraformStateBucket" in names
+    assert not any(name.startswith("ExtensionTerraformRunner") for name in names)
     assert all(
         name.startswith(("ExtensionTerraform", "ExtensionRoleBoundary"))
         for name in names

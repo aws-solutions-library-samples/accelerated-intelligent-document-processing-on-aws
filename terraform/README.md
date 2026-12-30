@@ -195,6 +195,21 @@ alias gained it after 0.6.15). `tests/test_upgrade_safety.py` runs the SDK's ado
 from each published module with `awscc` resources
 (`tests/fixtures/<version>-awscc-instance-kinds.json`, written by
 `scripts/awscc_kinds_fixture.py`) and validates the import blocks against the module.
+Each exact `from` also gets a `removed` block with `destroy = false` in the module that
+holds it (`cli.tree_adopted_awscc`, written with the `forget_old` renames by
+`moved.removed_tf`; see [`removed` blocks for `forget_old` renames](#removed-blocks-for-forget_old-renames)),
+so a root configuration that upgrades without the adoption forgets the old resource
+instead of destroying it. A fallback entry (`fromPattern`) gets none, since a `removed`
+block cannot name a pattern, and neither does a resource that is not adopted (a
+mapper's `not_adopted`, an API Gateway deployment whose logical id changed, a resource
+the new release no longer has): those still plan as destroys when the adoption is
+skipped, and `idp-cli` destroys or forgets them on purpose when it adopts (forgetting
+them in the module would orphan them on that path too). An extension module writes
+none (`--extension`): an extension's root configuration has never configured an `awscc` provider, so no extension state holds an `awscc` resource. A
+`removed` block names a resource type, not a provider requirement, so a fresh
+deployment still installs no `awscc` provider: `tests/test_forget_old.py` measures
+that with every pinned binary, on a fixture with nothing but an empty provider mirror
+and on the whole main module (`terraform get` and `terraform providers`).
 `usesAwscc` says whether the
 module still has an `awscc` resource, which decides whether `idp-cli` writes an `awscc`
 provider block. The SDK (`idp_sdk/_core/terraform_adopt.py`) reads the deployment's raw
@@ -239,6 +254,17 @@ explicitly:
 - **`Ref` on composite identifiers.** See `AWSCC_REF_ATTR` below.
 - **IAM propagation.** A `time_sleep` after each role and its policies, and one after
   the bridge role before Lambda accepts it as a principal.
+- **Network interfaces at destroy.** The root module has one `time_sleep`
+  (`lambda_eni_release`, `Translator.eni_release`) that every function with a
+  `VpcConfig` depends on, and that depends on those functions' roles, their
+  managed-policy attachments and every grant allowing `ec2:DeleteNetworkInterface`.
+  Its `destroy_duration` is 25 minutes when a function is in a VPC and `0s`
+  otherwise, so a destroy keeps the roles until Lambda has released the shared
+  network interfaces, which it does with the role of the function that created
+  them. One wait rather than one per role, because a sleeping `time_sleep` holds a
+  `-parallelism` slot; none in a nested module, whose roles go before the root's
+  functions anyway. A held grant that waits for a function, a custom resource or a
+  nested stack would be a dependency cycle, and fails the translation.
 - **`cfnresponse`.** CloudFormation makes it importable for inline Python functions;
   a stand-in is packaged with each inline function that imports it.
 - **Deterministic zips.** Inline-function and bridge zips are built at translation
@@ -328,7 +354,12 @@ outputs plus `TerraformResourceDirectory` and `TerraformResourceDirectoryVersion
 template is passed by URL from the bridge bucket, because with its parameters and
 outputs it exceeds the 51,200 bytes CloudFormation accepts inline; the key carries a
 hash of the content, so a change is a new URL and Terraform updates the stack.
-`enable_cfn_stack_label = false` turns it off. The user-facing description is in
+CloudFormation performs no update when only parameter values or outputs change (it
+answers "No updates are to be performed", which the provider reports as success), so
+the handle's `Metadata.Settings` is an `md5` of the parameters and outputs: any change
+to either is a change to the resource, and the stack's parameters keep showing the
+values in effect, which `idp-cli deploy --terraform` reads back as the deployment's
+kept settings. `enable_cfn_stack_label = false` turns it off. The user-facing description is in
 [docs/terraform.md](../docs/terraform.md#the-read-only-label-stack).
 
 ### The resource directory
@@ -606,6 +637,15 @@ moves first, so a resource renamed inside a nested stack that is renamed later i
 still found. The old address is read from the previous manifest when it records
 the resource.
 
+The same `removed.tf` files carry a second source of blocks: the old `awscc` address
+of every resource the module adopts (`cli.tree_adopted_awscc`, described under the
+awscc adoption above), merged with these addresses without duplicates. Those are
+derived from the tree on every release, so they are deliberately not recorded in
+`forgottenAddresses`, and the plan guard of `idp-cli` (`protected_addresses` in
+`idp_sdk/_core/terraform_deploy.py`) does not list them. It does not need to, because
+`idp-cli deploy --terraform` and `adopt-awscc --apply` remove those addresses from
+state before planning, which makes the blocks no-ops there.
+
 A move recorded inside a nested stack names the stack's path at that release at
 both ends, so when a later release renames or moves the stack, `carry_history`
 carries the move where the stack's move puts it (Terraform applies the module
@@ -794,7 +834,8 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   the type's settable ones.
 - **A hand mapper's `ignore_changes`** (`SpecMapper.ignore_changes` in
   `aws_mappers.py`, which the pool user's mapper in `aws_mappers_storage.py` also
-  subclasses), for a property the service cannot change after creation.
+  subclasses), for a property the service cannot change after creation, or one the
+  service writes itself that the template leaves unset and the provider cannot set back.
   `tests/test_upgrade_safety.py` pins the set and scans the generated HCL of the
   standard template, so an `ignore_changes` that no declaration accounts for fails. Today: a Cognito user pool's
   `username_configuration`, which Cognito fixes at creation and CloudFormation never
@@ -1208,7 +1249,12 @@ stack's template into the bucket and CloudFormation reads that template with the
 same principal's credentials. Nested templates have no logging
 bucket of their own, so the root passes both down to every module through two
 variables the translator adds (`cfn_bridge_kms_key_arn` and
-`cfn_bridge_access_log_bucket`). At the root the stack's key waits on
+`cfn_bridge_access_log_bucket`). An extension module (`--extension`) whose
+template's buckets log nowhere declares `cfn_bridge_access_log_bucket` at its root
+instead, default null, for the host's logging bucket (the host value
+`LoggingBucketName`), which the installers pass when the host publishes it; the
+bridge's `aws_s3_bucket_logging` then has a `count`, so a null or empty value leaves
+the bucket unlogged. At the root the stack's key waits on
 `ImageBootstrapPreflight`, a custom resource the bridge runs, which would be a cycle; the
 translator leaves that one `DependsOn` out of the key, because the root module's
 `stack_name` validation refuses the same names at plan, before anything is created,
@@ -1289,8 +1335,12 @@ translation that passes offline is not a deployment that passes.
   reported differences that were all gaps in the tool rather than in the translator;
   the tool now handles them, verified offline only, so a full-stack run has not yet
   passed. The parity numbers above are from the prototype run on one nested stack.
-- An apply of the `--headless` and `--govcloud` modules; they are validated offline
-  only. The feature-platform extensions install as their own CloudFormation stacks.
+- An apply of the `--govcloud` module in a GovCloud Region. It has been applied once in
+  a commercial Region (see [docs/terraform.md](../docs/terraform.md)), so GovCloud
+  service and model availability are untested. The `--headless`
+  module is applied, re-planned and destroyed by `make
+  stacktest-terraform-no-cloudformation`, which release validation runs against each
+  release's headless module. The feature-platform extensions install as their own CloudFormation stacks.
 - An apply with a deploying role scoped to a role-name prefix and a required
   permissions boundary, rather than an administrator role.
 - Moving DynamoDB tables from `hash_key`/`range_key` to `key_schema`, which needs a

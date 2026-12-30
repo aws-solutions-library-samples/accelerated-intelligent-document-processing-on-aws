@@ -18,7 +18,8 @@
 
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
+import { render as renderPlain, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 
 const { mockGraphql } = vi.hoisted(() => ({ mockGraphql: vi.fn() }));
 vi.mock('../../../api/client-shim', () => ({
@@ -26,6 +27,14 @@ vi.mock('../../../api/client-shim', () => ({
 }));
 
 import TenantsSection from '../TenantsSection';
+
+// The section renders react-intl messages, so it needs a provider; English is inline.
+const English = ({ children }: { children: React.ReactNode }) => (
+  <IntlProvider locale="en" defaultLocale="en">
+    {children}
+  </IntlProvider>
+);
+const render = (ui: React.ReactElement) => renderPlain(ui, { wrapper: English });
 
 const TENANTS = [
   {

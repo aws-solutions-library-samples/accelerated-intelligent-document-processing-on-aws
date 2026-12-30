@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "idp-sdk"
-version = "0.7.0"
+version = "0.7.1"
 description = "Python SDK for IDP Accelerator - programmatic access to document processing capabilities"
 authors = [{name = "AWS"}]
 license = {text = "MIT-0"}
@@ -76,5 +76,10 @@ lambda = [
 include = ["idp_sdk*"]
 
 [tool.setuptools.package-data]
-# The fit-check report contract, read at run time to validate fit-report.json.
-idp_sdk = ["_core/fit_check/fit-report.schema.json"]
+# The fit-check report contract, read at run time to validate fit-report.json, and
+# the licence texts the third-party notice takes from components' repositories.
+idp_sdk = [
+    "_core/fit_check/fit-report.schema.json",
+    "_core/third_party/upstream/index.json",
+    "_core/third_party/upstream/texts/*",
+]

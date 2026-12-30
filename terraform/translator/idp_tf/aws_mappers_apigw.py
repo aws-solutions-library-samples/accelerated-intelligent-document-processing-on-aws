@@ -42,7 +42,7 @@ How the entries of ``translate.py`` for these types are carried over:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from . import hcl
@@ -828,7 +828,16 @@ class HttpApiMapper(SpecMapper):
     body also applies its ``x-amazon-apigateway-cors`` and its tags
     (``x-amazon-apigateway-tag-value``), and the provider reads both back, so
     both are also written as arguments: written only in the body, every plan
-    would remove them and every apply re-import them."""
+    would remove them and every apply re-import them.
+
+    The provider sends the resource's tags, the root's provider ``default_tags``
+    included, only with ``CreateApi``, and then re-imports the body
+    (``ReimportApi``), which leaves the API with the body's tags alone. So an
+    API the first apply created lacks every default tag, and the next plan from
+    the same configuration adds them, the ``idp:extension-runner`` tag of an
+    extension managed in the retired runner's state among them.
+    The body therefore carries the provider's default tags too
+    (``data "aws_default_tags"``), so the re-import keeps them."""
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         where = plan.logical_id
@@ -842,6 +851,7 @@ class HttpApiMapper(SpecMapper):
         if title is None:
             raise TranslationError(f"{where}: Body has no info.title to name it")
         lines = render_spec(tr, self.spec, props, where)
+        lines = [ln for ln in lines if not ln.startswith("body = ")]
         lines.insert(0, f"name = {tr.expr(title)}")
         lines.insert(1, 'protocol_type = "HTTP"')
         version = (body.get("info") or {}).get("version")
@@ -874,8 +884,23 @@ class HttpApiMapper(SpecMapper):
                 )
         if tags:
             lines.append(f"tags = {hcl.obj(tags, quote_keys=True)}")
+        defaults = f"data.aws_default_tags.{plan.name}.tags"
+        named = hcl.lst([hcl.string(name) for name, _ in tags])
+        body_tags = tr.expr(body.get("tags") or [], json_ctx=True)
+        lines.insert(
+            3 if version is not None else 2,
+            "body = jsonencode(merge("
+            f"{tr.expr(body, json_ctx=True)}, "
+            "{\n"
+            f"  tags = concat({body_tags}, [\n"
+            f"    for k, v in {defaults} :\n"
+            '    { name = k, "x-amazon-apigateway-tag-value" = v }\n'
+            f"    if !contains({named}, k)\n"
+            "  ])\n"
+            "}))",
+        )
         head, tail = tr.meta_lines(plan, res)
-        return hcl.block(
+        return f'data "aws_default_tags" "{plan.name}" {{}}\n\n' + hcl.block(
             f'resource "{self.tf_type}" "{plan.name}"', head + lines + tail
         )
 
@@ -888,7 +913,25 @@ HTTP_API = HttpApiMapper(
     spec={"Body": ("json", "body")},
 )
 
-HTTP_API_STAGE = SpecMapper(
+
+@dataclass
+class HttpApiStageMapper(SpecMapper):
+    """``aws_apigatewayv2_stage``. Its access-log destination, when it is a log
+    group's ``GetAtt Arn``, names the bare ARN, as a REST stage's does
+    (:func:`_stage_props`): the provider documents the destination as the log
+    group's ARN, which its ``aws_cloudwatch_log_group.arn`` gives without
+    CloudFormation's ``:*``."""
+
+    def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
+        props = dict(plan.props)
+        if "AccessLogSettings" in props:
+            props["AccessLogSettings"] = tr._bare_log_group_arn(
+                props["AccessLogSettings"]
+            )
+        return super().emit(tr, replace(plan, props=props), res)
+
+
+HTTP_API_STAGE = HttpApiStageMapper(
     tf_type="aws_apigatewayv2_stage",
     # Ref is the stage name, which is the provider's id.
     ref_attr="id",
@@ -899,6 +942,14 @@ HTTP_API_STAGE = SpecMapper(
         "AutoDeploy": ("attr", "auto_deploy"),
         "Description": ("attr", "description"),
         "Tags": ("map", "tags"),
+        "AccessLogSettings": (
+            "block",
+            "access_log_settings",
+            {
+                "DestinationArn": ("attr", "destination_arn"),
+                "Format": ("attr", "format"),
+            },
+        ),
     },
 )
 

@@ -312,6 +312,52 @@ def test_resource_ref_is_the_resource_id(vendored):
 
 
 # --------------------------------------------------------------------- account
+def test_a_retained_role_keeps_its_policies(vendored):
+    """CloudFormation keeps a retained role's managed and inline policies as part
+    of the role; here each is its own resource, so each is retained with it. A
+    delete that kept only ApiGatewayCloudWatchRole destroyed its
+    AmazonAPIGatewayPushToCloudWatchLogs attachment, leaving the Region's API
+    Gateway account setting naming a role that cannot write logs."""
+    t = _template(
+        {
+            "Role": {
+                "Type": "AWS::IAM::Role",
+                "DeletionPolicy": "Retain",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+                    "ManagedPolicyArns": [
+                        {
+                            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/"
+                            "service-role/AmazonAPIGatewayPushToCloudWatchLogs"
+                        }
+                    ],
+                    "Policies": [
+                        {
+                            "PolicyName": "inline",
+                            "PolicyDocument": {"Version": "2012-10-17"},
+                        }
+                    ],
+                },
+            },
+            "Unretained": {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+                    "ManagedPolicyArns": [
+                        "arn:aws:iam::aws:policy/X"
+                    ],  # arn-partition-ok: test fixture
+                },
+            },
+        }
+    )
+    tr, _ = _translate(t, vendored)
+    retained = tr.retained_addresses()
+    assert "aws_iam_role.role" in retained
+    assert "aws_iam_role_policy_attachment.role" in retained
+    assert any(a.startswith("aws_iam_role_policy.") for a in retained), retained
+    assert not any("unretained" in a for a in retained), retained
+
+
 def test_account_is_retained_and_adopted_by_account_id(vendored):
     t = _template(
         {
@@ -728,6 +774,51 @@ def test_an_unlisted_stage_property_fails(vendored):
     t = _stage_template(CacheClusterEnabled=True)
     with pytest.raises(TranslationError, match="CacheClusterEnabled"):
         _translate(t, vendored)
+
+
+# ------------------------------------------------------------ HTTP API stage
+@pytest.mark.parametrize(
+    "getatt", [{"Fn::GetAtt": ["Logs", "Arn"]}, {"Fn::GetAtt": "Logs.Arn"}]
+)
+def test_an_http_api_stage_carries_its_access_log_settings(vendored, getatt):
+    """An HTTP API stage's ``AccessLogSettings`` becomes the provider's
+    ``access_log_settings`` block, naming the log group's bare ARN as a REST
+    stage's destination does; a destination that is not a log group's ARN is
+    left as written."""
+    firehose = "arn:aws:firehose:us-east-1:111122223333:deliverystream/x"
+    t = {
+        "Resources": {
+            "Logs": {"Type": "AWS::Logs::LogGroup", "Properties": {}},
+            "Stage": {
+                "Type": "AWS::ApiGatewayV2::Stage",
+                "Properties": {
+                    "ApiId": "abc123",
+                    "StageName": "$default",
+                    "AccessLogSettings": {
+                        "DestinationArn": getatt,
+                        "Format": '{"requestId":"$context.requestId"}',
+                    },
+                },
+            },
+            "Other": {
+                "Type": "AWS::ApiGatewayV2::Stage",
+                "Properties": {
+                    "ApiId": "abc123",
+                    "StageName": "other",
+                    "AccessLogSettings": {"DestinationArn": firehose, "Format": "{}"},
+                },
+            },
+        }
+    }
+    _, main = _translate(t, vendored)
+    stage = _lines(_block(main, 'resource "aws_apigatewayv2_stage" "stage"'))
+    assert {
+        "access_log_settings {",
+        "destination_arn = aws_cloudwatch_log_group.logs.arn",
+        'format = "{\\"requestId\\":\\"$context.requestId\\"}"',
+    } <= stage, stage
+    other = _block(main, 'resource "aws_apigatewayv2_stage" "other"')
+    assert f'destination_arn = "{firehose}"' in other, other
 
 
 # -------------------------------------------------------------------- registry

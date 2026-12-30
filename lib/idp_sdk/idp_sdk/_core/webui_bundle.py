@@ -18,14 +18,21 @@ entries sorted, fixed timestamps and permissions.
 The build:
 
 * ``npm ci`` with the publisher's environment, so the npm registry mirror
-  (``--npm-registry``, exported as ``npm_config_registry`` by
-  ``Publisher.apply_mirror_settings``) is used.
+  (``--npm-registry``, passed as ``npm_config_registry`` in the environment
+  ``IDPPublisher.tool_environment`` builds) is used.
 * with lint enabled, ``npm run lint`` and ``npm run typecheck``.
 * ``npm run build:checked`` (``src/ui/scripts/build-without-stack-values.mjs``):
   the production build with a recognisable fake value in every ``VITE_*`` variable,
   failed if any reaches the output. Every ``VITE_*`` variable of the publisher's own
   environment is removed first, so a developer's ``.env``-style exports cannot reach
   the release either way.
+* the third-party notice: the build writes ``THIRD-PARTY-LICENSES.txt`` next to
+  ``index.html`` (``src/ui/scripts/third-party-notices.mjs``), and a build without
+  it is refused. The build also records its module graph (``IDP_UI_MODULE_GRAPH``,
+  ``src/ui/scripts/vite-plugin-module-graph.mjs``), from which
+  ``idp_sdk._core.third_party`` takes the list of npm packages for the release's
+  inventory, kept beside the cached zip (``third-party-ui-inventory.json``); a
+  cached bundle without it is rebuilt.
 
 Nothing here talks to AWS; the publisher uploads the zip. Every external program is
 run through a ``runner`` callable, so the stage is tested offline with a stub.
@@ -44,15 +51,27 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import third_party
+
 #: The bundle's own file list, at the root of the zip.
 BUNDLE_MANIFEST = "webui-manifest.json"
 BUNDLE_SCHEMA = 1
 #: Where the publisher puts bundles, relative to the release prefix.
 BUNDLE_PREFIX = "webui/"
-#: A hashed Vite asset, the only file class that is cached as immutable. The
-#: deployer applies the same pattern (src/lambda/webui_deployer/index.py), so a
-#: manifest cannot make anything else immutable.
+#: The two file classes that are cached as immutable. The deployer applies the
+#: same patterns (src/lambda/webui_deployer/index.py), so a manifest cannot make
+#: anything else immutable. A hashed Vite asset changes its name when its content
+#: changes.
 HASHED_ASSET = re.compile(r"^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
+#: The Monaco editor's files, which the UI build copies from the installed
+#: monaco-editor package to ``monaco/<version>/`` (src/ui/scripts/
+#: vite-plugin-monaco-assets.mjs). A published npm version never changes its
+#: contents, and another version is another path, so these never change in place.
+#: The build also puts the package's own LICENSE and ThirdPartyNotices.txt there; a
+#: change to what it copies into that directory needs a new editor version.
+VERSIONED_EDITOR_ASSET = re.compile(
+    r"^monaco/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/[^/]+(?:/[^/]+)*$"
+)
 #: Names the deployment writes itself, which a build may not contain.
 RESERVED_NAMES = frozenset(
     {BUNDLE_MANIFEST, "runtime-config.json", ".idp-webui-manifest.json"}
@@ -114,9 +133,15 @@ def content_type(path: str) -> str:
     return CONTENT_TYPES.get(Path(path).suffix.lower(), DEFAULT_CONTENT_TYPE)
 
 
+def is_immutable(path: str) -> bool:
+    """Whether ``path`` never changes in place: a hashed asset or a versioned editor file."""
+    return bool(HASHED_ASSET.match(path) or VERSIONED_EDITOR_ASSET.match(path))
+
+
 def cache_class(path: str) -> str:
-    """``immutable`` for a hashed asset under ``assets/``, else ``no-cache``."""
-    return "immutable" if HASHED_ASSET.match(path) else "no-cache"
+    """``immutable`` for a hashed asset under ``assets/`` or an editor file under
+    ``monaco/<version>/``, else ``no-cache``."""
+    return "immutable" if is_immutable(path) else "no-cache"
 
 
 def _files(build_dir: Path) -> list[Path]:
@@ -244,6 +269,12 @@ def build_environment(base: Mapping[str, str]) -> dict[str, str]:
     }
 
 
+#: The third-party notice the UI build writes next to ``index.html``.
+UI_NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
+#: The module graph's name in a bundle's cache slot.
+MODULE_GRAPH_FILE = "module-graph.json"
+
+
 def default_runner(command: Sequence[str], cwd: str, env: Mapping[str, str]) -> int:
     return subprocess.run(  # nosec B603 - fixed npm argument lists, no shell
         list(command), cwd=cwd, env=dict(env), check=False
@@ -256,8 +287,13 @@ def build_ui(
     lint: bool,
     env: Mapping[str, str],
     runner: Runner = default_runner,
+    module_graph: Path | None = None,
 ) -> Path:
-    """Build ``ui_dir`` and return its ``build`` directory."""
+    """Build ``ui_dir`` and return its ``build`` directory.
+
+    With ``module_graph``, the build writes its module graph there, and a build
+    that did not is refused.
+    """
     if not (ui_dir / "package.json").is_file():
         raise BundleError(f"{ui_dir} has no package.json")
     npm = shutil.which("npm", path=env.get("PATH")) or "npm"
@@ -267,6 +303,9 @@ def build_ui(
         steps.append(("UI typecheck", [npm, "run", "typecheck"]))
     steps.append(("UI build", [npm, "run", "build:checked"]))
     clean = build_environment(env)
+    if module_graph is not None:
+        clean[third_party.webui.GRAPH_VARIABLE] = str(Path(module_graph).resolve())
+        Path(module_graph).unlink(missing_ok=True)
     build_dir = ui_dir / "build"
     if build_dir.exists():
         shutil.rmtree(build_dir)
@@ -276,7 +315,33 @@ def build_ui(
             raise BundleError(f"{name} failed (exit code {code})")
     if not (build_dir / "index.html").is_file():
         raise BundleError(f"the UI build left no {build_dir / 'index.html'}")
+    if not (build_dir / UI_NOTICE_FILE).is_file():
+        raise BundleError(
+            f"the UI build wrote no {UI_NOTICE_FILE} next to index.html; "
+            "src/ui/scripts/third-party-notices.mjs writes it"
+        )
+    if module_graph is not None and not Path(module_graph).is_file():
+        raise BundleError(
+            f"the UI build wrote no module graph to {module_graph}; the bundle's "
+            "third-party notice is made from it"
+        )
     return build_dir
+
+
+def record_third_party_inventory(ui_dir: Path, graph: Path, slot: Path) -> None:
+    """Keep the npm packages the module graph shows in the bundle, in ``slot``."""
+    try:
+        inventory = third_party.web_ui_inventory(ui_dir, graph)
+    except third_party.webui.GraphError as error:
+        raise BundleError(str(error)) from None
+    inventory.save(slot / third_party.UI_INVENTORY_FILE)
+
+
+def ui_inventory(bundle: Bundle) -> "third_party.UiInventory":
+    """The third-party inventory of a bundle :func:`build_bundle` made."""
+    return third_party.UiInventory.load(
+        bundle.path.parent / third_party.UI_INVENTORY_FILE
+    )
 
 
 def build_bundle(
@@ -293,16 +358,20 @@ def build_bundle(
     The bundle of a source checksum is kept in
     ``cache_dir/<checksum[:16]>-<lint|nolint>/``, so an unchanged ``src/ui`` publishes
     the same zip without running npm, and a bundle built without the lint is not
-    reused by a publish that asks for it. ``built`` says whether npm ran.
+    reused by a publish that asks for it. ``built`` says whether npm ran. The slot
+    also holds the build's module graph and the UI's third-party inventory.
     """
     slot = cache_dir / f"{source_checksum[:16]}-{'lint' if lint else 'nolint'}"
     cached = sorted(slot.glob("webui-*.zip")) if slot.is_dir() else []
-    if len(cached) == 1:
+    if len(cached) == 1 and (slot / third_party.UI_INVENTORY_FILE).is_file():
         try:
             return read_bundle(cached[0]), False
         except (OSError, KeyError, ValueError, zipfile.BadZipFile):
             pass
     if cache_dir.is_dir():
         shutil.rmtree(cache_dir)
-    build_dir = build_ui(ui_dir, lint=lint, env=env, runner=runner)
+    slot.mkdir(parents=True)
+    graph = slot / MODULE_GRAPH_FILE
+    build_dir = build_ui(ui_dir, lint=lint, env=env, runner=runner, module_graph=graph)
+    record_third_party_inventory(ui_dir, graph, slot)
     return write_bundle(build_dir, slot), True

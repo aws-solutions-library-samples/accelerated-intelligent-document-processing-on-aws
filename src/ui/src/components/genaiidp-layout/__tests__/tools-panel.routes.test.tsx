@@ -10,17 +10,21 @@
 import React from 'react';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
 import ToolsPanel from '../tools-panel';
 
+// The help panels declare their text as messages, so they render under an IntlProvider.
 const renderAt = (path: string) =>
   render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/documents/*" element={<ToolsPanel />} />
-      </Routes>
-    </MemoryRouter>,
+    <IntlProvider locale="en" defaultLocale="en">
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/documents/*" element={<ToolsPanel />} />
+        </Routes>
+      </MemoryRouter>
+    </IntlProvider>,
   );
 
 describe('ToolsPanel routing', () => {

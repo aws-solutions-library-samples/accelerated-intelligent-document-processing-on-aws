@@ -220,9 +220,12 @@ DECLARED_ENTRY_COUNT = 4
 #: ``outputTokens``, ``cacheReadInputTokens`` and ``cacheWriteInputTokens`` and
 #: neither ``totalTokens`` nor ``requests``. There is no ``eu.`` or ``:1m`` entry to
 #: count, because Bedrock rejects both ids for these models (2026-12-21).
+#:
+#: 110 -> 111 when Claude Opus 5.5 gained its ``us-gov.`` entry (#2852). Audited: it
+#: prices the same four token units and neither ``totalTokens`` nor ``requests``.
 EXPECTED_SHIELDED_SITES = {
-    ("bedrock", "totalTokens"): 110,
-    ("bedrock", "requests"): 110,
+    ("bedrock", "totalTokens"): 111,
+    ("bedrock", "requests"): 111,
     ("lambda_hook", "totalTokens"): 2,
     ("lambda_hook", "requests"): 2,
 }

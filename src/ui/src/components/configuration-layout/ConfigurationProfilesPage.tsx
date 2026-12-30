@@ -26,6 +26,7 @@ import NoConfigProfilesInScopeAlert from '../common/NoConfigProfilesInScopeAlert
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useUserRole from '../../hooks/use-user-role';
+import { useProfileCreateAbility } from '../common/profileCreateScope';
 import useSettingsContext from '../../contexts/settings';
 import useAppContext from '../../contexts/app';
 import { deepMerge } from '../../utils/configUtils';
@@ -39,7 +40,8 @@ import {
   unknownSectionSplittingIn,
 } from '../../utils/classification-config';
 import { configurationProfilePath } from '../../routes/constants';
-import { describeApiError } from '../../hooks/utils/graphql-error';
+import { describeApiError, describeServerText } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 import ConfigurationVersionsTable from './ConfigurationVersionsTable';
 import ConfigRevisionHistoryPanel from './ConfigRevisionHistoryPanel';
 import ConfigurationComparison from './ConfigurationComparison';
@@ -541,6 +543,8 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
     saveAsNewVersion,
   } = useConfigurationVersions();
   const { isAdmin, canWrite, canDeleteConfig, allowedConfigVersions, loading: roleLoading } = useUserRole();
+  // Who may create a profile: an Admin, or an Author within their scope (#2366).
+  const createAbility = useProfileCreateAbility();
   const { setSuccessMessage } = useAppContext();
   const { listConfigurations, getFile } = useConfigurationLibrary();
   const { settings } = useSettingsContext();
@@ -672,9 +676,11 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
     try {
       const response = await requestBdaSync({ versionName, direction: 'idp_to_bda', syncMode: 'replace' });
       if (!response?.success) {
-        setSyncError(String(response?.error?.message || response?.message || intl.formatMessage(messages.syncFailedGeneric)));
+        setSyncError(
+          describeServerText(String(response?.error?.message || response?.message || intl.formatMessage(messages.syncFailedGeneric)), intl),
+        );
       } else if (response.error?.type === 'PARTIAL_SYNC_ERROR') {
-        setSyncError(response.error.message ?? null);
+        setSyncError(response.error.message ? describeServerText(response.error.message, intl) : null);
       }
     } catch (err) {
       logger.error('Sync error:', err);
@@ -757,7 +763,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
         if (config && typeof config === 'object') acceptImported(config, file.name.replace(/\.(json|yaml|yml)$/, ''));
         else setImportError(intl.formatMessage(messages.invalidFile));
       } catch (err) {
-        setImportError(intl.formatMessage(messages.importFailed, { message: (err as Error).message }));
+        setImportError(intl.formatMessage(messages.importFailed, { message: getErrorMessage(err, intl) }));
       }
     };
     reader.readAsText(file);
@@ -791,7 +797,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
       setShowImportSourceModal(false);
       setShowLibraryBrowserModal(true);
     } catch (err) {
-      setImportError(intl.formatMessage(messages.libraryLoadFailed, { message: (err as Error).message }));
+      setImportError(intl.formatMessage(messages.libraryLoadFailed, { message: getErrorMessage(err, intl) }));
     } finally {
       setLibraryLoading(false);
     }
@@ -815,7 +821,7 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
       const parsed = fileName.endsWith('.json') ? JSON.parse(file.content) : yaml.load(file.content);
       acceptImported(parsed, config.name.split('/').pop() ?? config.name);
     } catch (err) {
-      setImportError(intl.formatMessage(messages.importFailed, { message: (err as Error).message }));
+      setImportError(intl.formatMessage(messages.importFailed, { message: getErrorMessage(err, intl) }));
     }
   };
 
@@ -894,7 +900,8 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
           setImportError(null);
           setShowImportSourceModal(true);
         }}
-        onCreateProfile={() => setShowCreateProfileModal(true)}
+        onCreateProfile={createAbility.offered ? () => setShowCreateProfileModal(true) : undefined}
+        createProfileDisabledReason={createAbility.enabled ? undefined : createAbility.disabledReason}
         onShowHistory={(profileName) => setHistoryProfile(profileName)}
         isAdmin={isAdmin}
         canActivate={canWrite}
@@ -910,7 +917,9 @@ const ConfigurationProfilesPage = (): React.JSX.Element => {
         onCreated={async (versionName, warnings) => {
           setShowCreateProfileModal(false);
           // Replaces the save's own message, so its warnings are repeated here.
-          setSuccessMessage([intl.formatMessage(messages.created, { profile: versionName }), ...warnings].join(' '));
+          setSuccessMessage(
+            [intl.formatMessage(messages.created, { profile: versionName }), ...warnings.map((w) => describeServerText(w, intl))].join(' '),
+          );
           await fetchVersions();
           // Creating a profile is how you start editing it.
           openProfile(versionName);

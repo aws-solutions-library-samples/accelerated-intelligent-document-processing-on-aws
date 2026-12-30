@@ -98,7 +98,11 @@ def _load_template() -> dict:
     """
     import yaml
 
-    class Loader(yaml.SafeLoader):
+    # libyaml's parser when PyYAML was built with it, else the pure-Python
+    # one. Both build values with the same SafeConstructor code.
+    base = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+    class Loader(base):
         pass
 
     def _tag(loader, tag_suffix, node):
@@ -109,7 +113,7 @@ def _load_template() -> dict:
         return {f"Fn::{tag_suffix}": loader.construct_mapping(node, deep=True)}
 
     Loader.add_multi_constructor("!", _tag)
-    return yaml.load(TEMPLATE.read_text(), Loader=Loader)  # nosec B506 - SafeLoader subclass
+    return yaml.load(TEMPLATE.read_text(), Loader=Loader)  # nosec B506 - safe-loader subclass
 
 
 def collect_s3_statements(policies) -> list:

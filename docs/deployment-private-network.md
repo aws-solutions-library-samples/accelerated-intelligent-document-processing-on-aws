@@ -1,5 +1,6 @@
 ---
 title: "Deploying IDP in a Private Network"
+description: "Runbook for a fully private or air-gapped deployment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -454,14 +455,14 @@ Every AWS service the function code of the main stack, its nested stacks and the
 | `ec2messages` | Interface | SSM agent traffic for a test bastion | A Session Manager bastion only; no function calls it. | `CreateEc2MessagesEndpoint` (on by default) | `--with ec2messages` |
 | `secretsmanager` | Interface | MCP credentials, external MCP agent secrets, OpenSearch index credentials | `src/lambda/mcp_credential_manager`, `src/lambda/mcp_identity_interceptor`, `src/lambda/agentcore_mcp_handler`, `lib/idp_common_pkg/idp_common/agents` | `CreateSecretsManagerEndpoint` (on by default) | `--with secretsmanager` |
 | `lambda` | Interface | Function-to-function invocation (dispatcher, agents, decision models, hooks) | `nested/api-resolvers/src/lambda/http_api_dispatcher`, `lib/idp_common_pkg/idp_common/bedrock` | `CreateLambdaEndpoint` (on by default) | created by default |
-| `events` | Interface | EventBridge | Offered by default by both tools; no function in the scanned code calls EventBridge through boto3. | `CreateEventsEndpoint` (on by default) | created by default |
+| `events` | Interface | EventBridge; the workflow tracker's document status events | `src/lambda/workflow_tracker` | `CreateEventsEndpoint` (on by default) | created by default |
 | `athena` | Interface | Reporting queries, the analytics agent and data-mart rollup | `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/agents` | `CreateAthenaEndpoint` (on by default) | `--with athena` |
 | `textract` | Interface | Textract OCR, Textract Insights blueprints and its deploy-time OCR project | `lib/idp_common_pkg/idp_common/ocr`, `lib/idp_common_pkg/idp_common/blueprints`, `src/lambda/textract_insights_ocr_project` | `CreateTextractEndpoint` (on by default) | created by default |
 | `sts` | Interface | Role assumption (cross-account Bedrock, Blueprint mode) and caller identity | `lib/idp_common_pkg/idp_common/bedrock`, `lib/idp_common_pkg/idp_common/blueprints`, `nested/bedrockkb/src/s3_vectors_manager` | `CreateStsEndpoint` (on by default) | created by default |
 | `monitoring` | Interface | CloudWatch metrics and the deploy-time dashboard merge | `src/lambda/workflow_tracker`, `src/lambda/dashboard_merger`, `lib/idp_common_pkg/idp_common/metrics` | `CreateMonitoringEndpoint` (on by default) | created by default |
 | `ecr.api` | Interface | The image bootstrap writing the release's images into the stack's ECR repository through ECR's layer-upload API, on every create and update | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `lib/idp_sdk/idp_sdk/_core/oci_ecr.py` | `CreateEcrApiEndpoint` (on by default) | created by default |
 | `cloudformation` | Interface | The image bootstrap's preflight (stack status, importers of changing exports) and key check, custom-resource stack-status reads, stack lookups, data-mart rollup, feature registration | `lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py`, `src/lambda/customer_managed_kms_key_grant_check`, `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/monitoring`, `feature-platform/main-stack-extensions/lambdas/register_feature`, `feature-platform/main-stack-extensions/lambdas/get_feature_launch_url` | `CreateCloudFormationEndpoint` (on by default) | created by default |
-| `glue` | Interface | Reporting catalog partitions and data-mart rollup | `lib/idp_common_pkg/idp_common/reporting`, `src/lambda/data_mart_rollup` | `CreateGlueEndpoint` (off by default) | created by default |
+| `glue` | Interface | Reporting catalog partitions, data-mart rollup and the analytics agent's table names | `lib/idp_common_pkg/idp_common/agents/analytics`, `lib/idp_common_pkg/idp_common/reporting`, `src/lambda/data_mart_rollup` | `CreateGlueEndpoint` (off by default) | created by default |
 | `sns` | Interface | Alert notifications (workflow failures, queue alarms, circuit breaker) | `src/lambda/workflow_tracker`, `src/lambda/queue_sender`, `src/lambda/circuit_breaker_manager` | `CreateSnsEndpoint` (off by default) | `--with sns` |
 | `servicequotas` | Interface | The capacity view and its alerts | `src/lambda/calculate_capacity` | `CreateServiceQuotasEndpoint` (off by default) | `--with servicequotas` |
 | `tagging` | Interface | Resource discovery by tag in the data-mart rollup | `src/lambda/data_mart_rollup` | `CreateTaggingEndpoint` (off by default) | `--with tagging` |
@@ -476,24 +477,20 @@ Every AWS service the function code of the main stack, its nested stacks and the
 | `sagemaker.runtime` | Interface | Classification through a SageMaker endpoint you configure | `lib/idp_common_pkg/idp_common/classification` | `CreateSageMakerRuntimeEndpoint` (off by default) | `--with sagemaker.runtime` |
 | `wafv2` | Interface | Updating the WAF IP set with the published Lambda service IP ranges (deploy time) | `src/lambda/ipset_updater`. No template deploys this function, so no deployed function calls wafv2 today. | `CreateWafv2Endpoint` (off by default) | `--with wafv2` |
 | `xray` | Interface | Trace lookups by the error analyzer agent and monitoring | `lib/idp_common_pkg/idp_common/agents`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateXrayEndpoint` (off by default) | `--with xray` |
-| `s3vectors` | Interface | S3 Vectors index management (the knowledge base stack's default vector store, deploy time). The endpoint service was confirmed in us-west-2 only; check that `com.amazonaws.<region>.s3vectors` exists in your Region before creating it. | `nested/bedrockkb/src/s3_vectors_manager` | `CreateS3VectorsEndpoint` (off by default) | `--with s3vectors` |
+| `s3vectors` | Interface | S3 Vectors index management (the knowledge base stack's default vector store, deploy time), and section search's vectors (SectionVectorSearch: written by classification, queried by the Analytics agent, deleted with documents and by the daily sweep; run time). The endpoint service was confirmed in us-west-2 only; check that `com.amazonaws.<region>.s3vectors` exists in your Region before creating it. | `nested/bedrockkb/src/s3_vectors_manager`, `lib/idp_common_pkg/idp_common/section_vectors`, `src/lambda/section_vector_sweep` | `CreateS3VectorsEndpoint` (off by default) | `--with s3vectors` |
 
 Services with an endpoint that neither tool creates:
 
 | Endpoint | Used for | Called from | Why neither tool creates it |
 |---|---|---|---|
-| `aoss` | OpenSearch Serverless index setup (optional knowledge base stack) | `nested/bedrockkb/src/opensearch_index_custom_resource` | OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one. |
-| `ecs` | Starting and reading the extension Terraform runner's task (Terraform host, EnableExtensionTerraformRunner=true) | `feature-platform/main-stack-extensions/lambdas/extension_terraform` | Only ExtensionTerraformFunction calls it, and the egress subnets carry that function (see the iam entry), because the task it starts needs a route to IAM anyway. |
-| `ec2` | Finding the default VPC's subnets, and reading VPC Block Public Access, for the extension Terraform runner on a host not in a VPC | `feature-platform/main-stack-extensions/lambdas/extension_terraform` | Called only when the host is not in a VPC (with DeployInVPC=true the runner uses the host's subnets and makes no EC2 call), so no VPC endpoint is involved. |
 | `codebuild` | Retired. No deployed stack contains a CodeBuild project; images and the Web UI are built by the publish | No deployed function calls it. The only call left is in the retired handler of earlier releases' image and Web UI builds, which no template deploys. | No function this release deploys calls CodeBuild. |
-| `ecr.dkr` | Retired. The image bootstrap uses ECR's API (ecr.api), not the registry, and Lambda pulls each function's image outside the VPC | — | Nothing in the VPC pulls or pushes images through the registry endpoint except the extension Terraform runner's task, which runs on the egress subnets (see the iam entry). |
+| `ecr.dkr` | Retired. The image bootstrap uses ECR's API (ecr.api), not the registry, and Lambda pulls each function's image outside the VPC | — | Nothing in the VPC pulls or pushes images through the registry endpoint. |
 
 Services and hosts an in-VPC function cannot reach through an endpoint. A function that calls one of these needs a NAT or proxy route, or the feature in its row has to be turned off:
 
 | Service or host | Used for | Called from | Why there is no usable endpoint |
 |---|---|---|---|
 | `cognito-idp` | User pool calls (review notification recipients, user management and sync, IdP group mapping, MCP credentials, external MCP agent tokens) | `src/lambda/user_management`, `src/lambda/user_sync`, `src/lambda/external_idp_group_mapping`, `src/lambda/mcp_credential_manager`, `src/lambda/mcp_identity_interceptor`, `lib/idp_common_pkg/idp_common/notifications/recipients.py`, `lib/idp_common_pkg/idp_common/review_queues/annotators.py`, `lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py`, `src/lambda/workflow_tracker`, `nested/api-resolvers/src/lambda/bulk_review_worker`, `nested/api-resolvers/src/lambda/review_queues_resolver`, `nested/api-resolvers/src/lambda/test_set_resolver`, `nested/api-resolvers/src/lambda/bulk_review_resolver`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`, `src/lambda/webui_client_oauth_urls`, `src/lambda/get_domain`. The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. src/lambda/webui_client_oauth_urls (WebUIClientOAuthUrlsFunction) runs at deploy time when the Web UI is hosted on API Gateway, and src/lambda/get_domain on every stack create and update, to adopt the user pool's existing domain prefix. | The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured"). |
-| `iam` | Creating, changing and deleting an extension's IAM roles when the extension Terraform runner applies its module (Terraform host, EnableExtensionTerraformRunner=true) | `feature-platform/main-stack-extensions/lambdas/extension_terraform`. The calls are Terraform's, from the runner's ECS task (feature-platform/main-stack-extensions/terraform_runner), which ExtensionTerraformFunction starts on the same subnets as itself; the function itself only starts the task. The task also pulls its image from ECR and calls the services of the extension's resources. | IAM is a global service whose API endpoint is not reachable through a VPC endpoint in most Regions, and an extension module creates IAM roles. |
 | `cloudfront` | Invalidating the Web UI's no-cache paths after each Web UI deployment (WebUIHosting=CloudFront) | `src/lambda/webui_deployer`. Best effort. Without a route the call fails once its retries time out, the deployer logs a warning and the deployment succeeds, and the distribution keeps serving the previous runtime-config.json and index.html until its cache expires. | CloudFront is a global service with no VPC endpoint. |
 | `marketplace-entitlement` | Feature entitlement checks and unsubscribe (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement`, `feature-platform/main-stack-extensions/lambdas/unsubscribe_feature` | AWS Marketplace Entitlement Service is not listed among the services that integrate with AWS PrivateLink. |
 | `marketplace-agreement` | Buyer-side agreement lookup for feature entitlement (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement` | The Agreement API is called in us-east-1 whatever the stack's Region, so an endpoint in the stack's own VPC does not serve it unless that VPC is in us-east-1 (`com.amazonaws.us-east-1.agreement-marketplace`). |
@@ -527,7 +524,6 @@ With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these fun
 | `UserSyncFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `CheckFeatureEntitlementFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement`, `marketplace-agreement` | egress subnets |
 | `UnsubscribeFeatureFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement` | egress subnets |
-| `ExtensionTerraformFunction` | `feature-platform/main-stack-extensions/template.yaml` | `iam` | egress subnets |
 | `ReviewQueuesResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
 | `BulkReviewResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
 | `BulkReviewWorkerFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
@@ -838,12 +834,131 @@ Things to know before relying on it:
   as one measurement, not a bound. Delete the IDP stack, and wait for it to finish,
   before deleting the endpoints stack, the security groups or the subnets: they
   cannot be deleted while an interface Lambda has not released is still in them.
+  `idp-cli delete --wait` also waits for those interfaces after the stack is gone, as
+  [Network interfaces after a delete](#network-interfaces-after-a-delete) describes.
 
-### Monaco editor CDN egress (browser-only consideration)
+### Network interfaces after a delete
 
-`cdn.jsdelivr.net` is the second host the **browser** — never a Lambda — must be able to reach. `@monaco-editor/react` does not bundle the editor: it fetches `https://cdn.jsdelivr.net/npm/monaco-editor@<version>/min/vs` on first use, and it is the one cross-origin script source the CSP allows (`script-src`). With no browser route to it, the six surfaces built on Monaco render **blank** while the rest of the UI works normally — Configuration, Pricing, Model limits, the JSON-schema preview, the page-text editor, and the document viewer's markdown/JSON pane. The browser console shows a failed request to `cdn.jsdelivr.net`, not a CSP violation.
+Lambda gives the functions on the same subnets and security groups one shared network
+interface per subnet, and deletes it some time after the last of those functions is
+gone, up to 20 minutes later according to the Lambda Developer Guide. It deletes it
+with the permissions of the execution role of the function that created it, the one
+its description names (`AWS Lambda VPC ENI-<function>`). If that role is gone by then,
+the interface is left behind as an orphaned interface: type `interface`, status
+`available`. It keeps an address in the subnet and keeps the subnet and the security
+group from being deleted, and nothing removes it.
 
-A genuinely air-gapped deployment therefore either allows that host through the corporate proxy or self-hosts Monaco out of the Web UI bucket (`loader.config({ paths: { vs: ... } })`), which would also let the CDN source be dropped from the CSP.
+CloudFormation waits for the release only for the function it deletes last on an
+interface: in a test in December 2026 it took 20 minutes to delete the image bootstrap
+function, the last function of the root stack, until Lambda had deleted both of its
+interfaces, and only then deleted its role. Every other function's role goes seconds
+after the function. So an interface is left behind when the function that created it
+is not the last one to go:
+
+- an update replaced or removed that function while the other functions kept using its
+  interface, as an upgrade that replaces the functions does, so the interface is named
+  for a function the stack no longer holds; or
+- in the delete itself, that function was deleted while another function of the stack
+  still used the interface, which can happen on subnets the image bootstrap function
+  does not use (`LambdaSubnetIds`, `EgressSubnetIds`).
+
+The template cannot keep the roles long enough itself. CloudFormation has no resource
+that waits on delete (`AWS::CloudFormation::WaitCondition` waits only on create), so a
+wait would have to be a Lambda-backed custom resource. That function would be in the
+VPC too, like every function of the solution, and would use the same interfaces, so
+they could not be released until it was deleted, and its role would go with it. A
+function outside the VPC is not an option either: an account can require every
+function to be in a VPC with the `lambda:VpcIds` condition key.
+
+So `idp-cli delete` removes them once the stack is gone. For a stack with
+`DeployInVPC=true` it reads, before the delete, the name of every function the stack
+and its nested stacks hold, and from the stacks' events every function an earlier
+update replaced or removed. When the delete is waited for (`--wait`, which
+`--force-delete-all` implies) and completes, it deletes each interface whose
+description names one of those functions exactly once it is `available`, waiting up to
+25 minutes while one of them is still attached. This runs last, after the other
+cleanups the command makes. It never selects an interface by a name prefix, so another
+stack whose name starts with this one's is not touched, and it never detaches one.
+After a delete that fails it makes one pass without waiting. This needs
+`cloudformation:DescribeStackEvents`, `ec2:DescribeNetworkInterfaces` and
+`ec2:DeleteNetworkInterface`; what it cannot do is printed as a warning and does not
+change the result of the delete.
+
+For a stack already deleted some other way, from the console, with `idp-cli delete`
+without `--wait`, or with a release before 0.7.1, run
+[`idp-cli remove-deleted-stack-resources`](idp-cli.md#remove-deleted-stack-resources)
+at least 25 minutes after the delete. It checks every Region enabled for the
+account unless `--check-stack-regions` limits it, in which case include the
+stack's Region. It applies the same rule to every deleted IDP stack CloudFormation still
+answers for (about 90 days after the delete), including an earlier deployment of a
+name a live stack holds again: it reads the stack's functions by the stack's id, from
+its resources and its nested stacks' and from their events, and
+deletes each `available` interface whose description names one of those functions
+exactly and whose function no longer exists. It reads the stacks of a Region only when
+the Region has such an interface, and lists what it cannot resolve under **Warnings**:
+a stack whose functions could not be read, and an orphaned interface that no deleted
+IDP stack it can read names. It needs `ec2:DescribeNetworkInterfaces`,
+`ec2:DeleteNetworkInterface`, `lambda:GetFunction`,
+`cloudformation:ListStackResources` and `cloudformation:DescribeStackEvents`. Run it
+with `--dry-run` first.
+
+Three cases are left to you:
+
+- **A stack deleted more than about 90 days ago.** CloudFormation no longer answers for
+  it, so `remove-deleted-stack-resources` cannot name its functions and does not
+  delete its interfaces. It lists them under **Warnings** only when it reads that
+  Region anyway, because another deleted IDP stack there is still answered for;
+  otherwise it reports nothing about them, and the commands below are the only route.
+- **An interface another deployment's functions also use.** Lambda shares an interface
+  among all the functions in the account on the same subnet and security groups, so a
+  second deployment on the same `PrivateSubnetIds` and `LambdaSecurityGroupId` uses the
+  interfaces the first one's functions created. They stay attached until that
+  deployment is deleted too, and are then left behind, because the role that created
+  them went with the first deployment. `idp-cli delete` names any that are still
+  attached when its wait ends, and `remove-deleted-stack-resources` removes them once
+  they are detached, if CloudFormation still answers for the first deployment. Give
+  each deployment its own Lambda security group to keep their interfaces apart.
+- **A nested stack an update removed long before the delete.** CloudFormation answers
+  for a deleted nested stack for about 90 days, so after that the names of its
+  functions cannot be read, and an interface named for one of them is not found.
+  `idp-cli delete` names each such stack in a warning.
+
+To remove what is left by hand, list the deployment's subnets' orphaned interfaces:
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=subnet-id,Values=<subnet-1>,<subnet-2> Name=status,Values=available \
+    "Name=description,Values=AWS Lambda VPC ENI-<stack name>-*" \
+  --query "NetworkInterfaces[?InterfaceType=='interface'].[NetworkInterfaceId,Description]" \
+  --output text
+```
+
+Check that the function each description names no longer exists
+(`aws lambda get-function --function-name <name>` answers
+`ResourceNotFoundException`), because the pattern also matches another stack whose name
+starts with this one's, and delete each with
+`aws ec2 delete-network-interface --network-interface-id <id>`.
+
+A Terraform deployment mostly avoids this, because its module waits before it deletes
+the roles. Two cases there still need the removal above: an interface a nested
+module's function created that the root's functions also use, and a deployment last
+applied with a module released before 0.7.1. See
+[Deleting a deployment whose functions are in a VPC](terraform.md#deleting-a-deployment-whose-functions-are-in-a-vpc).
+
+### Monaco editor (served with the web UI)
+
+The code editor behind six surfaces (Configuration, Pricing, Model limits, the
+JSON-schema preview, the page-text editor, and the document viewer's markdown/JSON
+pane) is served from the web UI's own origin, like the rest of the UI: the UI build
+copies the Monaco editor package into `monaco/<version>/vs/` beside `index.html`,
+with the package's `LICENSE` and `ThirdPartyNotices.txt` in `monaco/<version>/`, and
+the editor loads from there. So the browser needs no route to a public content
+delivery network for it, and the content security policy names no third-party script
+or style source. The editor's files are served with
+`Cache-Control: public, max-age=31536000, immutable` in both hosting modes, like the
+UI's hashed assets: the directory is named after the editor's npm version, whose
+contents never change, so a browser loads them once and a UI that moves to another
+editor version loads them from a new path.
 
 ### WorkSpaces option (testing)
 

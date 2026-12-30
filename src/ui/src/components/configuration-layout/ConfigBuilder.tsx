@@ -3,7 +3,7 @@
 
 /* eslint-disable react/no-array-index-key */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Box,
   SpaceBetween,
@@ -22,10 +22,12 @@ import {
 } from '@cloudscape-design/components';
 import type { BoxProps } from '@cloudscape-design/components';
 import { useNavigate } from 'react-router';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
 import SchemaBuilder from '../json-schema-builder/SchemaBuilder';
 import type { PolicyRuleFindings } from '../json-schema-builder/utils/specificity';
 import FieldDescription, { stripInlineMarkdown } from './FieldDescription';
+import { humanizeKey } from './config-schema-text';
+import { localizeConfigSchema } from './localize-config-schema';
 import RoutingLayout from '../config-routing/RoutingLayout';
 import type { RoutingConfig } from '../config-routing/routing-types';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
@@ -45,8 +47,45 @@ import { hookOnlyFieldMessages, hookOnlyOptionMessage, hookOnlySettingMessage } 
 const messages = defineMessages<{
   routingTab: NoMessageValues;
   generateWritersOnly: NoMessageValues;
+  adminOnlySection: NoMessageValues;
+  adminOnlyField: NoMessageValues;
   blueprintModeOn: { readonly service: string };
   blueprintModeOff: NoMessageValues;
+  generateTestSet: NoMessageValues;
+  constraintMin: { readonly value: string };
+  constraintMax: { readonly value: string };
+  nameRequired: NoMessageValues;
+  nameExists: NoMessageValues;
+  collapseSection: NoMessageValues;
+  expandSection: NoMessageValues;
+  collapseList: NoMessageValues;
+  expandList: NoMessageValues;
+  listHeading: { readonly label: string; readonly count: number };
+  customized: NoMessageValues;
+  noItems: NoMessageValues;
+  removeItem: NoMessageValues;
+  itemNumbered: { readonly label: string; readonly number: number };
+  addItem: { readonly label: string };
+  expandEditor: NoMessageValues;
+  restoreDefault: NoMessageValues;
+  unsavedChange: NoMessageValues;
+  processingSettingsTab: NoMessageValues;
+  profileDescriptionLabel: NoMessageValues;
+  profileDescriptionHint: NoMessageValues;
+  profileDescriptionTooLong: NoMessageValues;
+  profileDescriptionPlaceholder: NoMessageValues;
+  documentSchemaTab: NoMessageValues;
+  policySchemaTab: NoMessageValues;
+  addNewItemHeader: { readonly label: string };
+  addItemHeader: NoMessageValues;
+  cancel: NoMessageValues;
+  add: NoMessageValues;
+  nameLabel: NoMessageValues;
+  nameHint: NoMessageValues;
+  namePlaceholder: NoMessageValues;
+  editFieldHeader: { readonly label: string };
+  editHeader: NoMessageValues;
+  done: NoMessageValues;
 }>({
   blueprintModeOn: {
     id: 'configuration.builder.blueprintModeOn',
@@ -66,19 +105,233 @@ const messages = defineMessages<{
     defaultMessage: 'Routing Rules',
     description: 'Label of the configuration tab that holds the routing rules of a profile.',
   },
+  adminOnlySection: {
+    id: 'configuration.builder.adminOnlySection',
+    defaultMessage:
+      'Only Admins can change these settings, because they control what the pipeline runs and how documents are checked and reviewed.',
+    description:
+      'Notice above a group of configuration settings shown read-only to a user who is not an Admin (for example the human review, malware scanning or pre-processing hook settings).',
+  },
+  adminOnlyField: {
+    id: 'configuration.builder.adminOnlyField',
+    defaultMessage: 'Only Admins can change this setting, because it names what the pipeline runs.',
+    description:
+      'Note under one configuration setting shown read-only to a user who is not an Admin, such as a LambdaHook function ARN or a list of post-step hooks.',
+  },
   generateWritersOnly: {
     id: 'configuration.builder.generateWritersOnly',
     defaultMessage: 'Generating a test set is available to Admins and Authors.',
     description:
       'Reason shown on the disabled Generate test set button of the Document Schema tab, for a user who is not an Admin or Author.',
   },
+  generateTestSet: {
+    id: 'configuration.builder.generateTestSet',
+    defaultMessage: 'Generate test set',
+    description:
+      'Button on the Document Schema tab of the configuration page that opens Test Studio to generate a test set for this profile.',
+  },
+  constraintMin: {
+    id: 'configuration.builder.constraintMin',
+    defaultMessage: 'Min: {value}',
+    description: 'Constraint shown under a number setting of the configuration editor. {value} is the smallest value allowed.',
+  },
+  constraintMax: {
+    id: 'configuration.builder.constraintMax',
+    defaultMessage: 'Max: {value}',
+    description: 'Constraint shown under a number setting of the configuration editor. {value} is the largest value allowed.',
+  },
+  nameRequired: {
+    id: 'configuration.builder.nameRequired',
+    defaultMessage: 'Name is required',
+    description: 'Error in the dialog that adds an entry to a list of the configuration editor, when no name was entered.',
+  },
+  nameExists: {
+    id: 'configuration.builder.nameExists',
+    defaultMessage: 'An item with this name already exists',
+    description:
+      'Error in the dialog that adds an entry to a list of the configuration editor, when the list already has an entry of that name.',
+  },
+  collapseSection: {
+    id: 'configuration.builder.collapseSection',
+    defaultMessage: 'Collapse section',
+    description: 'Accessible name of the button that collapses a section of the configuration editor.',
+  },
+  expandSection: {
+    id: 'configuration.builder.expandSection',
+    defaultMessage: 'Expand section',
+    description: 'Accessible name of the button that expands a section of the configuration editor.',
+  },
+  collapseList: {
+    id: 'configuration.builder.collapseList',
+    defaultMessage: 'Collapse list',
+    description: 'Accessible name of the button that collapses a list of entries in the configuration editor.',
+  },
+  expandList: {
+    id: 'configuration.builder.expandList',
+    defaultMessage: 'Expand list',
+    description: 'Accessible name of the button that expands a list of entries in the configuration editor.',
+  },
+  listHeading: {
+    id: 'configuration.builder.listHeading',
+    defaultMessage: '{label} ({count})',
+    description:
+      "Heading of a list of entries in the configuration editor. {label} is the list's name, such as Classes, and {count} the number of entries in it.",
+  },
+  customized: {
+    id: 'configuration.builder.customized',
+    defaultMessage: '(customized)',
+    description: 'Marker after a list or list entry of the configuration editor whose value differs from the default configuration.',
+  },
+  noItems: {
+    id: 'configuration.builder.noItems',
+    defaultMessage: 'No items added yet',
+    description: 'Shown in an empty list of the configuration editor.',
+  },
+  removeItem: {
+    id: 'configuration.builder.removeItem',
+    defaultMessage: 'Remove item',
+    description: 'Accessible name of the button that removes an entry from a list of the configuration editor.',
+  },
+  itemNumbered: {
+    id: 'configuration.builder.itemNumbered',
+    defaultMessage: '{label} {number}',
+    description:
+      'Name shown for an unnamed entry of a list in the configuration editor. {label} is the name of one entry, such as Class, and {number} its position in the list.',
+  },
+  addItem: {
+    id: 'configuration.builder.addItem',
+    defaultMessage: 'Add {label}',
+    description: 'Button under a list of the configuration editor that adds an entry. {label} is the name of one entry, such as Class.',
+  },
+  expandEditor: {
+    id: 'configuration.builder.expandEditor',
+    defaultMessage: 'Expand editor',
+    description: 'Link under a prompt setting of the configuration editor that opens a larger editor for it.',
+  },
+  restoreDefault: {
+    id: 'configuration.builder.restoreDefault',
+    defaultMessage: 'Restore default',
+    description: 'Link beside a setting of the configuration editor whose value differs from the default; it puts the default value back.',
+  },
+  unsavedChange: {
+    id: 'configuration.builder.unsavedChange',
+    defaultMessage: 'Unsaved change',
+    description: 'Tooltip of the dot beside a setting of the configuration editor that was changed and not yet saved.',
+  },
+  processingSettingsTab: {
+    id: 'configuration.builder.processingSettingsTab',
+    defaultMessage: 'Processing Settings',
+    description: 'Label of the configuration page tab that holds the processing settings of a profile.',
+  },
+  profileDescriptionLabel: {
+    id: 'configuration.builder.profileDescriptionLabel',
+    defaultMessage: 'Profile Description',
+    description:
+      'Label of the field, at the top of the Processing Settings tab, that holds a short description of the configuration profile.',
+  },
+  profileDescriptionHint: {
+    id: 'configuration.builder.profileDescriptionHint',
+    defaultMessage: 'Optional description for this configuration profile (max 200 characters)',
+    description: 'Help text of the Profile Description field of the configuration page.',
+  },
+  profileDescriptionTooLong: {
+    id: 'configuration.builder.profileDescriptionTooLong',
+    defaultMessage: 'Description cannot exceed 200 characters',
+    description: 'Error under the Profile Description field of the configuration page when the description is too long.',
+  },
+  profileDescriptionPlaceholder: {
+    id: 'configuration.builder.profileDescriptionPlaceholder',
+    defaultMessage: 'Enter a description for this configuration profile...',
+    description: 'Placeholder of the Profile Description field of the configuration page.',
+  },
+  documentSchemaTab: {
+    id: 'configuration.builder.documentSchemaTab',
+    defaultMessage: 'Document Schema',
+    description: "Label of the configuration page tab that edits the profile's document classes.",
+  },
+  policySchemaTab: {
+    id: 'configuration.builder.policySchemaTab',
+    defaultMessage: 'Policy Schema',
+    description: "Label of the configuration page tab that edits the profile's policy classes (rule validation).",
+  },
+  addNewItemHeader: {
+    id: 'configuration.builder.addNewItemHeader',
+    defaultMessage: 'Add new {label}',
+    description:
+      'Heading of the dialog that adds an entry to a list of the configuration editor. {label} is the name of one entry, such as Class.',
+  },
+  addItemHeader: {
+    id: 'configuration.builder.addItemHeader',
+    defaultMessage: 'Add Item',
+    description: 'Heading of the dialog that adds an entry to a list of the configuration editor, when the list names no entry type.',
+  },
+  cancel: {
+    id: 'configuration.builder.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button that closes the dialog that adds an entry to a list of the configuration editor, adding nothing.',
+  },
+  add: {
+    id: 'configuration.builder.add',
+    defaultMessage: 'Add',
+    description: 'Button that adds the entry in the dialog that adds an entry to a list of the configuration editor.',
+  },
+  nameLabel: {
+    id: 'configuration.builder.nameLabel',
+    defaultMessage: 'Name',
+    description: 'Label of the name field in the dialog that adds an entry to a list of the configuration editor.',
+  },
+  nameHint: {
+    id: 'configuration.builder.nameHint',
+    defaultMessage: 'Enter a unique name for this item',
+    description: 'Help text of the name field in the dialog that adds an entry to a list of the configuration editor.',
+  },
+  namePlaceholder: {
+    id: 'configuration.builder.namePlaceholder',
+    defaultMessage: 'Enter name',
+    description: 'Placeholder of the name field in the dialog that adds an entry to a list of the configuration editor.',
+  },
+  editFieldHeader: {
+    id: 'configuration.builder.editFieldHeader',
+    defaultMessage: 'Edit {label}',
+    description: "Heading of the large editor for a prompt setting of the configuration editor. {label} is the setting's label.",
+  },
+  editHeader: {
+    id: 'configuration.builder.editHeader',
+    defaultMessage: 'Edit',
+    description: 'Heading of the large editor for a prompt setting of the configuration editor, before it names a setting.',
+  },
+  done: {
+    id: 'configuration.builder.done',
+    defaultMessage: 'Done',
+    description: 'Button that closes the large editor for a prompt setting of the configuration editor.',
+  },
 });
+
+// A setting only an Admin may change, shown read-only to anyone else, with a note. The
+// API marks these in the schema (`adminOnly`) from the same definition its write guard
+// refuses an Author's change to them with (idp_common.config.admin_settings); the
+// controls inside are rendered read-only by renderField.
+const AdminOnlySetting = ({ group, children }: { group: boolean; children: React.ReactNode }): React.JSX.Element => (
+  <SpaceBetween size="xxs">
+    {group && (
+      <Alert type="info">
+        <FormattedMessage {...messages.adminOnlySection} />
+      </Alert>
+    )}
+    <div data-admin-only="true">{children}</div>
+    {!group && (
+      <Box variant="small" color="text-body-secondary">
+        <FormattedMessage {...messages.adminOnlyField} />
+      </Box>
+    )}
+  </SpaceBetween>
+);
 
 const GenerateTestSetButton = ({ canWrite, onClick }: { canWrite: boolean; onClick: () => void }): React.JSX.Element => {
   const intl = useIntl();
   return (
     <Button iconName="add-plus" onClick={onClick} disabled={!canWrite} disabledReason={intl.formatMessage(messages.generateWritersOnly)}>
-      Generate test set
+      <FormattedMessage {...messages.generateTestSet} />
     </Button>
   );
 };
@@ -134,20 +387,6 @@ const hookOnlyNotes = (
       ) : undefined,
   };
 };
-
-// Turn a schema key into a concise, human-readable field label.
-// e.g. "assessment_integration" -> "Assessment Integration",
-//      "model_lambda_hook_arn"  -> "Model Lambda Hook Arn",
-//      "top_p" -> "Top P". Small acronyms are upper-cased.
-const _ACRONYMS = new Set(['ocr', 'llm', 'hitl', 'arn', 'bda', 'id', 'url', 'api', 'ui', 's3']);
-function humanizeKey(key: string): string {
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2') // camelCase -> spaced
-    .split(/[_\s]+/)
-    .filter(Boolean)
-    .map((w) => (_ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
-    .join(' ');
-}
 
 // Numeric sort weight for a schema property's `order`.
 //
@@ -286,7 +525,8 @@ interface SchemaProperty {
   // "Split and classify together (one call)"). A value with no entry shows as
   // itself.
   enumLabels?: Record<string, string>;
-  // Only Admins may change this object: other users see its fields read-only.
+  // Only Admins may change this setting: other users see it, and everything inside
+  // it, read-only. Set by the API on the schema it serves, never in the template.
   adminOnly?: boolean | string;
   // For nested sectionLabel objects: auto-expand the collapsible section when a
   // sibling field matches (e.g. expand "Agentic Extraction" when enabled=true).
@@ -354,8 +594,11 @@ const areValuesEqual = (val1: unknown, val2: unknown): boolean => {
   return false;
 };
 
+// The path key of an attribute's type setting, after the attribute's own path.
+const ATTRIBUTE_TYPE_SUFFIX = '.attributeType';
+
 // Add custom styles for compact form layout
-const customStyles = `
+const CUSTOM_STYLES = `
   .expandable-textarea {
     max-height: 250px;
     overflow-y: auto !important;
@@ -537,13 +780,13 @@ const customStyles = `
 `;
 
 // Helper functions outside the component to avoid hoisting issues
-const getConstraintText = (property: Record<string, unknown>): string => {
+const getConstraintText = (property: Record<string, unknown>, intl: IntlShape): string => {
   const constraints: string[] = [];
   if (property.minimum !== undefined) {
-    constraints.push(`Min: ${property.minimum}`);
+    constraints.push(intl.formatMessage(messages.constraintMin, { value: String(property.minimum) }));
   }
   if (property.maximum !== undefined) {
-    constraints.push(`Max: ${property.maximum}`);
+    constraints.push(intl.formatMessage(messages.constraintMax, { value: String(property.maximum) }));
   }
   return constraints.join(', ');
 };
@@ -553,160 +796,6 @@ const getConstraintText = (property: Record<string, unknown>): string => {
 export const enumOptionLabel = (property: { enumLabels?: Record<string, string> }, value: string): string => {
   const label = property.enumLabels?.[value];
   return typeof label === 'string' && label ? label : value;
-};
-
-interface ResizableColumnsProps {
-  columns: number;
-  children?: React.ReactNode;
-  columnSpacing?: string;
-}
-
-const _ResizableColumns = ({ columns, children = null, columnSpacing = '8px' }: ResizableColumnsProps): React.JSX.Element => {
-  const [columnWidths, setColumnWidths] = useState<string[]>([]);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const resizingRef = useRef<{ index: number; startX: number; initialWidths: string[] } | null>(null);
-
-  // Initialize column widths
-  useEffect(() => {
-    if (containerRef.current) {
-      // Initialize with equal width columns
-      const initialWidth = `${100 / columns}%`;
-      setColumnWidths(Array(columns).fill(initialWidth));
-    }
-  }, [columns]);
-
-  // Start resizing
-  const startResize = (index: number, e: React.MouseEvent): void => {
-    e.preventDefault();
-    resizingRef.current = {
-      index,
-      startX: e.clientX,
-      initialWidths: [...columnWidths],
-    };
-
-    document.addEventListener('mousemove', handleResize);
-    document.addEventListener('mouseup', stopResize);
-  };
-
-  // Handle resize
-  const handleResize = (e: MouseEvent): void => {
-    if (!resizingRef.current || !containerRef.current) return;
-
-    const { index, startX, initialWidths } = resizingRef.current;
-    const containerWidth = containerRef.current.offsetWidth;
-    const deltaPixels = e.clientX - startX;
-    const deltaPercent = (deltaPixels / containerWidth) * 100;
-
-    // Calculate new widths
-    const newWidths = [...initialWidths];
-    newWidths[index] = `calc(${initialWidths[index]} + ${deltaPercent}%)`;
-    if (index + 1 < columns) {
-      newWidths[index + 1] = `calc(${initialWidths[index + 1]} - ${deltaPercent}%)`;
-    }
-
-    setColumnWidths(newWidths);
-  };
-
-  // Stop resizing
-  const stopResize = () => {
-    resizingRef.current = null;
-    document.removeEventListener('mousemove', handleResize);
-    document.removeEventListener('mouseup', stopResize);
-  };
-
-  // Create column containers with proper distribution
-  const columnElements = [];
-
-  // Prepare to distribute children into columns - properly group elements
-  const childrenArray = React.Children.toArray(children);
-
-  // Calculate how many items should go in each column
-  const itemsPerColumn = Math.ceil(childrenArray.length / columns);
-
-  // Create columns with their children
-  for (let i = 0; i < columns; i += 1) {
-    // Calculate which children go in this column
-    const startIndex = i * itemsPerColumn;
-    const endIndex = Math.min(startIndex + itemsPerColumn, childrenArray.length);
-    const columnChildren = childrenArray.slice(startIndex, endIndex);
-
-    // Only create columns that have children or are the first column
-    columnElements.push(
-      <ExtBox
-        key={i}
-        style={{
-          width: columnWidths[i] || `${100 / columns}%`,
-          padding: `0 ${columnSpacing}`,
-          transition: 'none',
-          position: 'relative',
-        }}
-      >
-        {columnChildren}
-
-        {i < columns - 1 && (
-          <ExtBox
-            style={{
-              position: 'absolute',
-              right: '0',
-              top: '0',
-              width: '8px',
-              height: '100%',
-              cursor: 'col-resize',
-              zIndex: 1,
-              touchAction: 'none',
-            }}
-            onMouseDown={(e) => startResize(i, e)}
-          >
-            <ExtBox
-              style={{
-                position: 'absolute',
-                right: '3px',
-                top: '0',
-                width: '2px',
-                height: '100%',
-                backgroundColor: 'var(--color-border-divider-default, #e9ebed)',
-              }}
-            />
-            {/* Visual indicator on hover */}
-            <ExtBox
-              style={{
-                position: 'absolute',
-                right: '3px',
-                top: '50%',
-                marginTop: '-10px',
-                width: '4px',
-                height: '20px',
-                backgroundColor: 'var(--color-border-control-default, #aab7b8)',
-                borderRadius: '2px',
-                opacity: 0,
-                transition: 'opacity 0.2s',
-              }}
-              className="resize-handle-indicator"
-            />
-          </ExtBox>
-        )}
-      </ExtBox>,
-    );
-  }
-
-  return (
-    <div ref={containerRef} style={{ display: 'flex', width: '100%', position: 'relative' }}>
-      {columnElements}
-      <style>
-        {`
-          .resize-handle-indicator {
-            opacity: 0;
-          }
-          *:hover > .resize-handle-indicator {
-            opacity: 0.5;
-          }
-          *:active > .resize-handle-indicator {
-            opacity: 0.8;
-          }
-        `}
-      </style>
-    </div>
-  );
 };
 
 interface ConfigBuilderProps {
@@ -744,10 +833,17 @@ interface ConfigBuilderProps {
   policyClasses?: unknown;
   /** What the server refused about the routing table on the last save. */
   routingServerError?: string | null;
+  /**
+   * Show the settings without letting them change: every input of the Processing Settings tab
+   * is read-only, and the list buttons and Restore default are not offered; the Document
+   * Schema and Policy Schema editors are read-only too. For a profile that cannot be saved
+   * (`default` and the stack-managed profiles), whose page says why.
+   */
+  readOnly?: boolean;
 }
 
 const ConfigBuilder = ({
-  schema = { properties: {} },
+  schema: sourceSchema = { properties: {} },
   formValues = {},
   defaultConfig = null,
   mergedConfig = null,
@@ -775,10 +871,26 @@ const ConfigBuilder = ({
   classes = null,
   policyClasses = null,
   routingServerError = null,
+  readOnly: readOnlyProfile = false,
 }: ConfigBuilderProps): React.JSX.Element => {
+  const intl = useIntl();
+  // The schema's labels, help text and option names in the UI's language (issue #3061).
+  const schema = useMemo(() => localizeConfigSchema(sourceSchema, intl), [sourceSchema, intl]);
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
-  const { isAdmin, canWrite } = useUserRole();
+  const { isAdmin, canWrite, loading: roleLoading } = useUserRole();
+  // Whether the controls being rendered are read-only: the whole profile is
+  // (`readOnly`), or, while renderField renders an Admin-only setting for a caller who
+  // is not an Admin, that setting is. The render helpers run synchronously, so
+  // renderField sets and restores it around the subtree, and every control inside
+  // picks it up the way it already honours a read-only profile: not editable, but
+  // still focusable and read out, with its expand controls working.
+  let readOnly = readOnlyProfile;
+  // The paths of the Admin-only settings rendered read-only, so updateValue refuses a
+  // change under one even from a control that fires onChange while read-only.
+  const adminReadOnlyPaths = new Set<string>();
+  const isUnderAdminReadOnly = (path: string): boolean =>
+    [...adminReadOnlyPaths].some((p) => path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`));
   // The profile being edited is hook-only: its model choices offer only LambdaHook, and
   // what has no hook path is disabled or not offered (utils/hook-only-policy.ts).
   const hookOnly = isHookOnlyProfile(formValues);
@@ -805,7 +917,7 @@ const ConfigBuilder = ({
 
   // State for the "expand editor" modal used to edit large text (e.g. prompts) in a
   // roomy full-height textarea instead of the cramped inline field.
-  const [expandEditor, setExpandEditor] = useState<{ path: string; label: string } | null>(null);
+  const [expandEditor, setExpandEditor] = useState<{ path: string; label: string; readOnly: boolean } | null>(null);
 
   // State for tab selection - use controlled props if provided, otherwise local state
   const [localActiveTabId, setLocalActiveTabId] = useState('configuration');
@@ -820,13 +932,13 @@ const ConfigBuilder = ({
 
     // Validate name first
     if (!name || !name.trim()) {
-      setNameError('Name is required');
+      setNameError(intl.formatMessage(messages.nameRequired));
       return;
     }
 
     // Check if name already exists
     if ((values as Record<string, unknown>[]).some((item) => item && (item as Record<string, unknown>).name === name.trim())) {
-      setNameError('An item with this name already exists');
+      setNameError(intl.formatMessage(messages.nameExists));
       return;
     }
 
@@ -979,6 +1091,7 @@ const ConfigBuilder = ({
   };
 
   const updateValue = (path: string, value: unknown): void => {
+    if (readOnlyProfile || isUnderAdminReadOnly(path)) return;
     // Don't create properties for empty/meaningless values, BUT preserve empty arrays
     // as they represent intentional user deletions of list items
     // IMPORTANT: Don't filter out boolean false values - they are meaningful!
@@ -1126,12 +1239,12 @@ const ConfigBuilder = ({
           // For groupAttributes: classes[0].attributes[1].groupAttributes[0].field
           // -> classes[0].attributes[1].attributeType
           const attributeMatch = currentPath.match(/^(.+\.attributes\[\d+\])\.groupAttributes/);
-          dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+          dependencyPath = attributeMatch ? attributeMatch[1] + ATTRIBUTE_TYPE_SUFFIX : null;
         } else if (currentPath.includes('listItemTemplate.itemAttributes[')) {
           // For listItemTemplate: classes[0].attributes[1].listItemTemplate.itemAttributes[0].field
           // -> classes[0].attributes[1].attributeType
           const attributeMatch = currentPath.match(/^(.+\.attributes\[\d+\])\.listItemTemplate\.itemAttributes/);
-          dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+          dependencyPath = attributeMatch ? attributeMatch[1] + ATTRIBUTE_TYPE_SUFFIX : null;
         }
 
         if (!dependencyPath) {
@@ -1206,28 +1319,30 @@ const ConfigBuilder = ({
       }
     }
 
-    if (property.type === 'list' || property.type === 'array') {
-      return renderListField(key, property, currentPath);
+    // While the role is loading nothing is marked, so an Admin never sees a read-only flash.
+    const adminReadOnly = (property.adminOnly === true || property.adminOnly === 'true') && !isAdmin && !roleLoading;
+    const enclosingReadOnly = readOnly;
+    if (adminReadOnly) {
+      readOnly = true;
+      adminReadOnlyPaths.add(currentPath);
     }
-
-    if (property.type === 'object') {
-      const rendered = renderObjectField(key, property, path);
-      if (rendered && property.adminOnly && !isAdmin) {
-        // A disabled fieldset makes every control inside it read-only; the server
-        // refuses the change anyway, this keeps the UI from offering it.
-        return (
-          <SpaceBetween size="xs">
-            <Alert type="info">Only Admins can change review queue settings.</Alert>
-            <fieldset disabled style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-              {rendered}
-            </fieldset>
-          </SpaceBetween>
-        );
+    let rendered: React.JSX.Element | null;
+    try {
+      if (property.type === 'list' || property.type === 'array') {
+        rendered = renderListField(key, property, currentPath);
+      } else if (property.type === 'object') {
+        rendered = renderObjectField(key, property, path);
+      } else {
+        rendered = renderInputField(key, property, value, currentPath);
       }
-      return rendered;
+    } finally {
+      readOnly = enclosingReadOnly;
     }
-
-    return renderInputField(key, property, value, currentPath);
+    if (rendered && adminReadOnly) {
+      // The server refuses the change anyway; this keeps the editor from offering it.
+      return <AdminOnlySetting group={property.type === 'object'}>{rendered}</AdminOnlySetting>;
+    }
+    return rendered;
   }
 
   function renderObjectField(key: string, property: SchemaProperty, path: string): React.JSX.Element | null {
@@ -1358,7 +1473,7 @@ const ConfigBuilder = ({
                   e.stopPropagation();
                   toggleExpand();
                 }}
-                ariaLabel={isExpanded ? 'Collapse section' : 'Expand section'}
+                ariaLabel={intl.formatMessage(isExpanded ? messages.collapseSection : messages.expandSection)}
               />
               <ExtBox fontWeight="bold" fontSize="body-m" marginLeft="xxs" display="inline-block">
                 {sectionTitle}
@@ -1474,13 +1589,13 @@ const ConfigBuilder = ({
                 e.stopPropagation();
                 toggleListExpand();
               }}
-              ariaLabel={isListExpanded ? 'Collapse list' : 'Expand list'}
+              ariaLabel={intl.formatMessage(isListExpanded ? messages.collapseList : messages.expandList)}
             />
             <ExtBox fontWeight="bold" fontSize="body-m" marginLeft="xxs" display="inline-block">
-              {`${listLabel} (${values.length})`}
+              {intl.formatMessage(messages.listHeading, { label: listLabel, count: values.length })}
               {hasCustomizedItems && (
                 <ExtBox as="span" color="text-status-info" fontSize="body-s" fontWeight="normal" marginLeft="xs">
-                  (customized)
+                  <FormattedMessage {...messages.customized} />
                 </ExtBox>
               )}
             </ExtBox>
@@ -1495,7 +1610,7 @@ const ConfigBuilder = ({
         <SpaceBetween size="xs" {...({ size: 'none' } as Record<string, unknown>)}>
           {values.length === 0 && (
             <ExtBox fontStyle="italic" color="text-body-secondary" padding="xs">
-              No items added yet
+              <FormattedMessage {...messages.noItems} />
             </ExtBox>
           )}
 
@@ -1536,7 +1651,8 @@ const ConfigBuilder = ({
                           newValues.splice(index, 1);
                           updateValue(path, newValues);
                         }}
-                        ariaLabel="Remove item"
+                        ariaLabel={intl.formatMessage(messages.removeItem)}
+                        disabled={readOnly}
                       />
 
                       <ExtBox
@@ -1545,10 +1661,13 @@ const ConfigBuilder = ({
                         color={isCustomized?.(`${itemPath}`) ? 'text-status-info' : 'text-body-default'}
                         display="inline-block"
                       >
-                        {String((item as Record<string, unknown>).name || `${itemLabel} ${index + 1}`)}
+                        {String(
+                          (item as Record<string, unknown>).name ||
+                            intl.formatMessage(messages.itemNumbered, { label: itemLabel, number: index + 1 }),
+                        )}
                         {isCustomized?.(`${itemPath}`) && (
                           <ExtBox as="span" fontSize="body-s" fontWeight="normal" marginLeft="xs" color="text-status-info">
-                            (customized)
+                            <FormattedMessage {...messages.customized} />
                           </ExtBox>
                         )}
                       </ExtBox>
@@ -1590,10 +1709,10 @@ const ConfigBuilder = ({
                           ) {
                             if (fieldPath.includes('groupAttributes[')) {
                               const attributeMatch = fieldPath.match(/^(.+\.attributes\[\d+\])\.groupAttributes/);
-                              dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+                              dependencyPath = attributeMatch ? attributeMatch[1] + ATTRIBUTE_TYPE_SUFFIX : null;
                             } else if (fieldPath.includes('listItemTemplate.itemAttributes[')) {
                               const attributeMatch = fieldPath.match(/^(.+\.attributes\[\d+\])\.listItemTemplate\.itemAttributes/);
-                              dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+                              dependencyPath = attributeMatch ? attributeMatch[1] + ATTRIBUTE_TYPE_SUFFIX : null;
                             }
                           } else {
                             const parentPath = fieldPath.substring(0, fieldPath.lastIndexOf('.'));
@@ -1803,6 +1922,7 @@ const ConfigBuilder = ({
             </ExtBox>
             <Button
               iconName="add-plus"
+              disabled={readOnly}
               onClick={() => {
                 setActiveAddModal(path);
                 setNewItemName('');
@@ -1823,7 +1943,7 @@ const ConfigBuilder = ({
                 }
               }}
             >
-              Add {itemLabel}
+              <FormattedMessage {...messages.addItem} values={{ label: itemLabel }} />
             </Button>
           </ExtBox>
         </SpaceBetween>
@@ -1840,15 +1960,18 @@ const ConfigBuilder = ({
   }
 
   function renderInputField(key: string, property: SchemaProperty, value: unknown, path: string): React.JSX.Element {
+    // `readOnly` is restored once renderField returns, so a handler that runs later
+    // reads this copy, taken while the field renders.
+    const readOnlyAtRender = readOnly;
     // Special handling for fields with default values
     let displayValue = value;
 
-    // Handle attributeType field default - just for display, actual update handled by useEffect
+    // Show attributeType as "simple" when unset. Display only: the stored value is not changed
     if (key === 'attributeType' && (value === undefined || value === null || value === '')) {
       displayValue = 'simple';
     }
 
-    // Handle boolean fields with default values - just for display, actual update handled by useEffect
+    // Show a boolean field's schema default when unset. Display only: the stored value is not changed
     if (property.type === 'boolean' && property.default !== undefined && (value === undefined || value === null)) {
       displayValue = property.default;
     }
@@ -1901,9 +2024,10 @@ const ConfigBuilder = ({
     // saved customization (isFieldCustomized, the same signal that paints the yellow
     // "modified" highlight, so the button always accompanies it). We require only a
     // known defaultConfig to revert to; handleRestoreDefault falls back to reverting
-    // the form value directly when onResetToDefault isn't wired (e.g. read-only or the
-    // 'default' version), so the control no longer silently disappears there.
-    const showRestoreDefault = (isFormValueDifferentFromDefault || isFieldCustomized) && !!defaultConfig;
+    // the form value directly when onResetToDefault isn't wired. It is not offered at
+    // all on a profile that cannot be saved (`readOnly`), where a restored value could
+    // not be kept.
+    const showRestoreDefault = !readOnly && (isFormValueDifferentFromDefault || isFieldCustomized) && !!defaultConfig;
 
     // Check if this is a 'name' field inside an array item by looking for array indices in path
     const isNameInArray =
@@ -1965,6 +2089,7 @@ const ConfigBuilder = ({
           onChange={({ detail }) => updateValue(path, detail.selectedOption.value)}
           options={choices.map((opt: string) => ({ value: opt, label: labelFor(opt) }))}
           disabled={hookDisabled}
+          readOnly={readOnly}
         />
       );
     } else if (
@@ -1997,15 +2122,16 @@ const ConfigBuilder = ({
             rows={isPromptField ? 8 : 3}
             className="expandable-textarea"
             disabled={hookDisabled}
+            readOnly={readOnly}
           />
           {isPromptField && (
             <Box textAlign="right">
               <Button
                 variant="inline-link"
                 iconName="expand"
-                onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property) })}
+                onClick={() => setExpandEditor({ path, label: getFieldLabel(key, property), readOnly: readOnlyAtRender })}
               >
-                Expand editor
+                <FormattedMessage {...messages.expandEditor} />
               </Button>
             </Box>
           )}
@@ -2023,7 +2149,12 @@ const ConfigBuilder = ({
       // but a profile that already has it on can still turn it off.
       const toggleRefused = hookDisabled || (isRejectedValue(hookRule, !displayValue) && !isRejectedValue(hookRule, !!displayValue));
       const toggle = (
-        <Toggle checked={!!displayValue} onChange={({ detail }) => updateValue(path, detail.checked)} disabled={toggleRefused} />
+        <Toggle
+          checked={!!displayValue}
+          onChange={({ detail }) => updateValue(path, detail.checked)}
+          disabled={toggleRefused}
+          readOnly={readOnly}
+        />
       );
       input = useBdaChanged ? (
         <SpaceBetween size="xs">
@@ -2054,6 +2185,7 @@ const ConfigBuilder = ({
           }}
           placeholder={undefined}
           disabled={hookDisabled}
+          readOnly={readOnly}
         />
       );
     }
@@ -2062,7 +2194,7 @@ const ConfigBuilder = ({
     // lighter help text under the field (Cloudscape FormField `description`).
     const displayText = getFieldLabel(key, property);
     const fieldDescription = (property.description as string) || undefined;
-    const constraints = getConstraintText(property);
+    const constraints = getConstraintText(property, intl);
 
     // Input on the left; the "Restore default" action inline on the right (only
     // when the current value differs from default). Kept in the control row so it
@@ -2072,7 +2204,7 @@ const ConfigBuilder = ({
         <ExtBox flex="1">{input}</ExtBox>
         {showRestoreDefault && (
           <Button variant="link" onClick={handleRestoreDefault} className="restore-default-button" iconName="undo">
-            Restore default
+            <FormattedMessage {...messages.restoreDefault} />
           </Button>
         )}
       </ExtBox>
@@ -2098,7 +2230,7 @@ const ConfigBuilder = ({
     const labelContent = hasUnsavedChange ? (
       <span>
         {displayText}
-        <span className="unsaved-change-dot" title="Unsaved change" />
+        <span className="unsaved-change-dot" title={intl.formatMessage(messages.unsavedChange)} />
       </span>
     ) : (
       displayText
@@ -2224,28 +2356,31 @@ const ConfigBuilder = ({
 
   return (
     <ExtBox style={{ height: '70vh' }} padding="s">
-      <style>{customStyles}</style>
+      <style>{CUSTOM_STYLES}</style>
       <Tabs
         activeTabId={activeTabId}
         onChange={({ detail }) => setActiveTabId(detail.activeTabId)}
         tabs={[
           {
             id: 'configuration',
-            label: 'Processing Settings',
+            label: intl.formatMessage(messages.processingSettingsTab),
             content: (
               <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
                 <SpaceBetween size="l">
                   {/* Version Description Field */}
                   <FormField
-                    label="Profile Description"
-                    description="Optional description for this configuration profile (max 200 characters)"
-                    errorText={versionDescription && versionDescription.length > 200 ? 'Description cannot exceed 200 characters' : ''}
+                    label={intl.formatMessage(messages.profileDescriptionLabel)}
+                    description={intl.formatMessage(messages.profileDescriptionHint)}
+                    errorText={
+                      versionDescription && versionDescription.length > 200 ? intl.formatMessage(messages.profileDescriptionTooLong) : ''
+                    }
                   >
                     <Input
                       value={versionDescription}
                       onChange={({ detail }) => onDescriptionChange?.(detail.value)}
-                      placeholder="Enter a description for this configuration profile..."
+                      placeholder={intl.formatMessage(messages.profileDescriptionPlaceholder)}
                       invalid={!!versionDescription && versionDescription.length > 200}
+                      readOnly={readOnly}
                     />
                   </FormField>
 
@@ -2256,7 +2391,7 @@ const ConfigBuilder = ({
           },
           {
             id: 'extraction-schema',
-            label: 'Document Schema',
+            label: intl.formatMessage(messages.documentSchemaTab),
             content: (
               <SpaceBetween size="s">
                 {generatorAvailable && (
@@ -2272,6 +2407,7 @@ const ConfigBuilder = ({
                       initialSchema={extractionSchema as Record<string, unknown> | null}
                       onChange={onSchemaChange}
                       onValidate={onSchemaValidate}
+                      readOnly={readOnly}
                     />
                   </HookOnlyProfileContext.Provider>
                 </ExtBox>
@@ -2283,7 +2419,7 @@ const ConfigBuilder = ({
             ? [
                 {
                   id: 'rule-schema',
-                  label: 'Policy Schema',
+                  label: intl.formatMessage(messages.policySchemaTab),
                   content: (
                     <ExtBox style={{ height: 'calc(70vh - 60px)' }}>
                       <SchemaBuilder
@@ -2293,6 +2429,7 @@ const ConfigBuilder = ({
                         isRuleSchema={true}
                         highlightClassName={highlightClassName}
                         policyRuleFindings={policyRuleFindings}
+                        readOnly={readOnly}
                       />
                     </ExtBox>
                   ),
@@ -2340,15 +2477,19 @@ const ConfigBuilder = ({
       <Modal
         visible={!!activeAddModal}
         onDismiss={() => setActiveAddModal(null)}
-        header={activeAddModal ? `Add new ${getPropertyFromPath(activeAddModal)?.itemLabel || 'Item'}` : 'Add Item'}
+        header={
+          activeAddModal && getPropertyFromPath(activeAddModal)?.itemLabel
+            ? intl.formatMessage(messages.addNewItemHeader, { label: String(getPropertyFromPath(activeAddModal)?.itemLabel) })
+            : intl.formatMessage(messages.addItemHeader)
+        }
         footer={
           <ExtBox float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setActiveAddModal(null)}>
-                Cancel
+                <FormattedMessage {...messages.cancel} />
               </Button>
               <Button variant="primary" onClick={() => activeAddModal && addNewItem(activeAddModal, newItemName)}>
-                Add
+                <FormattedMessage {...messages.add} />
               </Button>
             </SpaceBetween>
           </ExtBox>
@@ -2356,8 +2497,8 @@ const ConfigBuilder = ({
       >
         {activeAddModal && (
           <FormField
-            label="Name"
-            description={getPropertyFromPath(activeAddModal)?.items?.properties?.name?.description || 'Enter a unique name for this item'}
+            label={intl.formatMessage(messages.nameLabel)}
+            description={getPropertyFromPath(activeAddModal)?.items?.properties?.name?.description || intl.formatMessage(messages.nameHint)}
             errorText={nameError}
           >
             {showNameAsDropdown ? (
@@ -2388,7 +2529,7 @@ const ConfigBuilder = ({
                     setNameError('');
                   }
                 }}
-                placeholder="Enter name"
+                placeholder={intl.formatMessage(messages.namePlaceholder)}
               />
             )}
           </FormField>
@@ -2401,11 +2542,15 @@ const ConfigBuilder = ({
         visible={!!expandEditor}
         onDismiss={() => setExpandEditor(null)}
         size="max"
-        header={expandEditor ? `Edit ${expandEditor.label}` : 'Edit'}
+        header={
+          expandEditor
+            ? intl.formatMessage(messages.editFieldHeader, { label: expandEditor.label })
+            : intl.formatMessage(messages.editHeader)
+        }
         footer={
           <ExtBox float="right">
             <Button variant="primary" onClick={() => setExpandEditor(null)}>
-              Done
+              <FormattedMessage {...messages.done} />
             </Button>
           </ExtBox>
         }
@@ -2418,6 +2563,7 @@ const ConfigBuilder = ({
             })()}
             onChange={({ detail }) => updateValue(expandEditor.path, detail.value)}
             rows={28}
+            readOnly={readOnlyProfile || expandEditor.readOnly}
           />
         )}
       </Modal>

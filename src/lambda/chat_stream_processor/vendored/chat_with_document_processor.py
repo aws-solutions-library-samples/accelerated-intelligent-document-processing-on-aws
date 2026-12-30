@@ -71,6 +71,7 @@ from idp_common.chat_models import (
     invoke_chat_lambda_hook,
     load_offered_chat_models,
 )
+from idp_common.cognito_groups import groups_from_claim
 from idp_common.config import get_config
 from idp_common.config_scope import (
     STRICT_UNSCOPED_DENY,
@@ -78,13 +79,10 @@ from idp_common.config_scope import (
     scope_allows,
     unscoped_is_denied,
 )
+from idp_common.document_scope import hides_test_run_document
 from idp_common.regional_models import CHAT_MODEL_ID, regional_default
 from idp_common.stored_pages import expand_stored_item
-from idp_common.testrun_documents import (
-    RunRecordLookup,
-    is_test_run_document,
-    may_read_test_run_documents,
-)
+from idp_common.ui_language import language_instruction
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -147,7 +145,7 @@ def set_sink(sink) -> None:  # noqa: ANN001
 # streaming and standalone functions have that env var set, so it alone would not
 # distinguish the two paths.
 _CHAT_MESSAGES_TABLE = os.environ.get("CHAT_MESSAGES_TABLE") or ""
-_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "30"))
+_DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_DAYS", "365"))
 
 
 def _persist_chat_messages(session_id: str, prompt: str, assistant_text: str) -> None:
@@ -533,10 +531,27 @@ def _allowed_config_versions_for_event(event: dict) -> list[str] | None:
 
 def _caller_groups(identity: dict) -> list[str]:
     """``cognito:groups`` from verified claims, as a list whichever shape it arrived in."""
-    groups = (identity.get("claims") or {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [g.strip() for g in groups.strip("[]").replace(",", " ").split()]
-    return [str(g) for g in groups]
+    return groups_from_claim((identity.get("claims") or {}).get("cognito:groups"))
+
+
+def _withheld_test_run_document(event: dict, object_key: str, document: dict) -> bool:
+    """Whether the turn's caller is withheld this document by the Test Studio rule.
+
+    ``document_scope.hides_test_run_document``: a document a Test Studio run
+    submitted, for a caller holding none of Admin, Author and Annotator. An
+    explicit null identity is the direct-invoke case the scope check serves
+    unrestricted. An event with no ``identity`` key is a wiring fault, not
+    something a caller sends, and the scope check refuses it after this.
+    """
+    identity = event.get("identity")
+    if not isinstance(identity, dict):
+        return False
+    return hides_test_run_document(
+        _caller_groups(identity),
+        object_key,
+        tracking_table=lambda: _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"]),
+        item=document,
+    )
 
 
 #: Opens each page's text in the cached full text. The summarization step writes
@@ -1287,6 +1302,16 @@ def handler(event, context):  # noqa: ANN001
             content="Loading document…",
         )
         document = _get_document_record(object_key)
+        if document and _withheld_test_run_document(event, object_key, document):
+            # A document a Test Studio run submitted is not shown to a caller
+            # without Test Studio, and that includes whether it exists: it gets
+            # the reply, the transcript and the result a key that tracks nothing
+            # gets, from the branch below.
+            logger.warning(
+                "Denied chat turn: the document was submitted by a Test Studio "
+                "run, and the caller has no Test Studio role."
+            )
+            document = {}
         if not document:
             message = "This document was not found."
             _emit(
@@ -1342,37 +1367,6 @@ def handler(event, context):  # noqa: ANN001
                 "Scope denied: allowed=%s doc_version=%s",
                 allowed_versions,
                 config_version,
-            )
-            _emit(
-                session_id=session_id,
-                method="assistant_error",
-                status="ERROR",
-                content=(
-                    "You do not have access to this document's configuration version."
-                ),
-                is_processing=False,
-            )
-            return {"ok": False, "reason": "scope_denied"}
-        # A document a Test Studio run submitted is not shown to a caller without
-        # Test Studio (a Viewer or Reviewer holding none of Admin, Author and
-        # Annotator), so it is refused here with the out-of-scope answer. An
-        # explicit null identity is the direct-invoke case the scope check above
-        # already serves unrestricted.
-        identity = event.get("identity")
-        if (
-            isinstance(identity, dict)
-            and not may_read_test_run_documents(_caller_groups(identity))
-            and is_test_run_document(
-                object_key,
-                document,
-                RunRecordLookup(
-                    lambda: _dynamodb.Table(os.environ["TRACKING_TABLE_NAME"])
-                ),
-            )
-        ):
-            logger.warning(
-                "Denied chat turn: the document was submitted by a Test Studio "
-                "run, and the caller has no Test Studio role."
             )
             _emit(
                 session_id=session_id,
@@ -1510,13 +1504,21 @@ def handler(event, context):  # noqa: ANN001
         )
 
         user_text = content_str + "\n\n" + "The user's question is: " + prompt
+        # The profile's system prompt, and, when the caller's web UI is in a
+        # translated language, the instruction to answer in it. The request's
+        # ``locale`` is untrusted: language_instruction uses it only when it is
+        # exactly one of the translated UI languages, and adds nothing otherwise,
+        # English included.
+        system_prompt = chat_settings["system_prompt"] + language_instruction(
+            event.get("locale"), ui_labels=False
+        )
         t_start = time.time()
         if lambda_hook_arn:
             # The hook protocol is one request and one reply: nothing streams,
             # and the reply reaches the UI whole in the assistant_final below.
             full_text = invoke_chat_lambda_hook(
                 lambda_arn=lambda_hook_arn,
-                system_prompt=chat_settings["system_prompt"],
+                system_prompt=system_prompt,
                 user_text=user_text,
                 temperature=chat_settings["temperature"],
                 top_p=chat_settings.get("top_p"),
@@ -1528,7 +1530,7 @@ def handler(event, context):  # noqa: ANN001
             full_text = _invoke_openai_responses_and_emit(
                 session_id=session_id,
                 selected_model_id=selected_model_id,
-                system_prompt=chat_settings["system_prompt"],
+                system_prompt=system_prompt,
                 user_text=user_text,
                 max_tokens=chat_settings["max_tokens"],
                 reasoning_effort=chat_settings.get("reasoning_effort"),
@@ -1537,7 +1539,7 @@ def handler(event, context):  # noqa: ANN001
             full_text = _invoke_bedrock_stream_and_emit(
                 session_id=session_id,
                 selected_model_id=selected_model_id,
-                system_prompt=chat_settings["system_prompt"],
+                system_prompt=system_prompt,
                 user_text=user_text,
                 temperature=chat_settings["temperature"],
                 max_tokens=chat_settings["max_tokens"],

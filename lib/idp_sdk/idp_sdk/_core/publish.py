@@ -10,6 +10,7 @@ Upload artifacts to S3 bucket for deployment with CloudFormation
 """
 
 import concurrent.futures
+import dataclasses
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NoReturn
 from urllib.parse import quote
 
@@ -39,7 +41,8 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
-from . import image_bootstrap_inline, image_publish, webui_bundle
+from . import image_bootstrap_inline, image_publish, third_party, webui_bundle
+from . import sources as third_party_sources
 from .cfn_yaml import load_cfn_template, load_cfn_yaml, make_cfn_loader
 from .images import engine as image_engine
 from .images import settings as image_settings
@@ -164,13 +167,20 @@ def read_makefile_pin(variable: str, makefile: str = "Makefile"):
     return m.group(1) if m else None
 
 
-def _tool_version(command):
-    """The version ``<command> --version`` prints, or None if it cannot run."""
+def _tool_version(command, env=None):
+    """The version ``<command> --version`` prints, or None if it cannot run.
+
+    ``env`` is the tool's environment (default: this process's).
+    """
     import re
 
     try:
         result = subprocess.run(
-            [*command, "--version"], capture_output=True, text=True, timeout=600
+            [*command, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -180,12 +190,16 @@ def _tool_version(command):
     return m.group(1) if m else None
 
 
-def resolve_pinned_tool(tool: str, package: str, pin, pin_source: str = "Makefile"):
+def resolve_pinned_tool(
+    tool: str, package: str, pin, pin_source: str = "Makefile", env=None
+):
     """The command prefix that runs ``tool`` at version ``pin``, and how.
 
     Returns ``(command, description)``. Raises `PinnedToolUnavailable`, naming
     the version found and the version pinned, when the pinned version cannot be
     run. With no pin (``pin is None``) the tool on PATH is used as it is.
+    ``env`` is the environment the version probes run in (default: this
+    process's), so ``uv tool run`` resolves through the publish's index mirror.
     """
     on_path = shutil.which(tool)
     if pin is None:
@@ -193,13 +207,13 @@ def resolve_pinned_tool(tool: str, package: str, pin, pin_source: str = "Makefil
             return [tool], f"{tool} on PATH (no pinned version found in Makefile)"
         raise PinnedToolUnavailable(f"{tool} is not installed")
 
-    found = _tool_version([tool]) if on_path else None
+    found = _tool_version([tool], env=env) if on_path else None
     if found == pin:
         return [tool], f"{tool} {pin}"
 
     if shutil.which("uv"):
         command = ["uv", "tool", "run", "--from", f"{package}=={pin}", tool]
-        if _tool_version(command) == pin:
+        if _tool_version(command, env=env) == pin:
             have = f"PATH has {found}" if found else f"{tool} is not on PATH"
             return command, f"{tool} {pin} through `uv tool run` ({have})"
 
@@ -231,7 +245,12 @@ MIN_BUILDKIT_VERSION = "0.13.0"
 
 # The image build's local OCI layout and its caches (idp_sdk/_core/images).
 IMAGE_LAYOUT_DIR = os.path.join(".aws-sam", "images", "oci")
+#: The third-party sources' layer scans and downloads (idp_sdk/_core/sources).
+SOURCES_CACHE_DIR = os.path.join(".aws-sam", "sources")
+#: The values of --third-party-sources.
+SOURCES_MODES = ("on", "off")
 IMAGE_WORK_DIR = os.path.join(".aws-sam", "images", "work")
+
 
 # Publish flags for mirrors and registries -> setting names in
 # idp_sdk/_core/images/settings.py (which also lists their environment variables).
@@ -286,6 +305,11 @@ class IDPPublisher:
         self.build_errors = []  # Track build errors for verbose reporting
         self.public_sample_udop_model = ""
         self.public = False
+        self.third_party_notice_published = False
+        # --third-party-notice on|off; None reads IDP_THIRD_PARTY_NOTICE (default on).
+        self.third_party_notice_mode = None
+        # What add_third_party_notices_to_images read, reused for the release notice.
+        self.third_party_images_found = None
         self.main_template = "idp-main.yaml"
         self.use_container_flag = ""
         self.pattern2_use_containers = True  # Default to container-image Lambdas
@@ -310,6 +334,10 @@ class IDPPublisher:
         # their environment variables by apply_mirror_settings().
         self.mirror_flags = {}
         self.mirror_settings = None
+        # What the publish hands every tool it runs on top of this process's
+        # environment (the mirror settings, BUILDKIT_IMAGE, PYTHON), through
+        # tool_environment(); this process's own environment is never changed.
+        self.tool_variables = {}
         self.image_build_report = None
         # --remote-arm64-builder (auto, always or never); None reads
         # IDP_REMOTE_ARM64_BUILDER, then auto. See idp_sdk/_core/images/remote.py.
@@ -326,6 +354,11 @@ class IDPPublisher:
         # What publish_image_layout did: the S3 upload, and the ECR push if any.
         self.layout_upload = None
         self.image_push = None
+        # --third-party-sources on|off; None publishes them, as on does. What the
+        # step uploaded (sources.collect.PublishedSources), if it ran.
+        self.sources_mode = None
+        self.sources_upload = None
+        self.extension_sources_uploads = []
         # Extensions left out of the catalog because an image of theirs was.
         self.extensions_left_out = []
         # Each bundled extension's template as uploaded, for the Terraform module
@@ -518,10 +551,28 @@ class IDPPublisher:
                 f"[red]❌ {component} build failed (use --verbose for details)[/red]"
             )
 
+    def tool_environment(self) -> dict:
+        """The environment of a tool the publish runs, in the publish's Region.
+
+        A copy of this process's environment with the publish's own settings on
+        top: the package-index, npm-registry, Node and Maven mirror variables and
+        ``BUILDKIT_IMAGE`` (:meth:`apply_mirror_settings`), ``PYTHON``
+        (:meth:`_export_build_python`), and ``AWS_DEFAULT_REGION`` set to the
+        publish's Region, which ``sam`` and ``aws`` resolve theirs from. The
+        process's own environment is left as it is, so one process can run
+        several publishes, or publish and do other work, without one publish's
+        settings reaching anything else.
+        """
+        env = dict(os.environ)
+        env.update(getattr(self, "tool_variables", None) or {})
+        if self.region:
+            env["AWS_DEFAULT_REGION"] = self.region
+        return env
+
     def run_subprocess_with_logging(
         self, cmd, component_name, cwd=None, realtime=False
     ):
-        """Run subprocess with standardized logging"""
+        """Run subprocess with standardized logging, in :meth:`tool_environment`"""
         if realtime:
             # Real-time output for long-running processes like npm install
             self.console.print(f"[cyan]Running: {' '.join(cmd)}[/cyan]")
@@ -535,6 +586,7 @@ class IDPPublisher:
                     cwd=cwd,
                     bufsize=1,
                     universal_newlines=True,
+                    env=self.tool_environment(),
                 )
 
                 output_lines = []
@@ -586,7 +638,13 @@ OUTPUT:
                 return False, error_msg
         else:
             # Original behavior - capture all output
-            result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                cwd=cwd,
+                env=self.tool_environment(),
+            )
             if result.returncode != 0:
                 error_msg = f"""Command failed: {" ".join(cmd)}
 Working directory: {cwd or os.getcwd()}
@@ -682,6 +740,20 @@ STDERR:
             "this Amazon ECR repository you own, in <region>, instead of uploading the "
             "image layout to S3 (only images.json and the image manifests are "
             "uploaded); stacks from this publish then need ExternalImageRepositoryUri"
+        )
+        self._print_third_party_usage()
+
+    def _print_third_party_usage(self):
+        self.console.print(
+            "  [yellow][--third-party-notice on|off][/yellow]: Optional. Generate the "
+            "release's third-party notice and upload it beside the images (default on; "
+            "IDP_THIRD_PARTY_NOTICE sets the default)"
+        )
+        self.console.print(
+            "  [yellow][--third-party-sources on|off][/yellow]: Optional. Check the "
+            "images against third-party-sources.json and publish the source of their "
+            "third-party components under <prefix>/<version>/sources/ (default: on; "
+            "off is for developer publishes)"
         )
 
     def check_parameters(self, args):
@@ -787,6 +859,34 @@ STDERR:
                     sys.exit(1)
                 self.ecr_repository = remaining_args[i + 1].strip()
                 i += 1
+            elif arg == "--third-party-notice":
+                value = (
+                    remaining_args[i + 1].strip().lower()
+                    if i + 1 < len(remaining_args)
+                    else ""
+                )
+                if value not in third_party.publishing.MODES:
+                    self.console.print(
+                        "[red]Error: --third-party-notice must be on or off[/red]"
+                    )
+                    self.print_usage()
+                    sys.exit(1)
+                self.third_party_notice_mode = value
+                i += 1
+            elif arg == "--third-party-sources":
+                value = (
+                    remaining_args[i + 1].strip().lower()
+                    if i + 1 < len(remaining_args)
+                    else ""
+                )
+                if value not in SOURCES_MODES:
+                    self.console.print(
+                        "[red]Error: --third-party-sources must be on or off[/red]"
+                    )
+                    self.print_usage()
+                    sys.exit(1)
+                self.sources_mode = value
+                i += 1
             elif arg in MIRROR_FLAGS:
                 if i + 1 >= len(remaining_args):
                     self.console.print(f"[red]Error: {arg} requires a value[/red]")
@@ -812,14 +912,16 @@ STDERR:
             )
 
     def apply_mirror_settings(self):
-        """Resolve the mirror flags against their environment variables, and export them.
+        """Resolve the mirror flags against their environment variables.
 
-        The resolved package-index, npm-registry, Node and Maven settings go into this
-        process's environment, so every tool the publish starts (npm for the UI,
-        pip and uv for the layer and SAM builds, the image build) uses the same
-        mirrors. The BuildKit image the ``idp-publish`` builder is created from is
-        the pinned one in ``images/base-images.lock.json`` unless a flag or
-        ``BUILDKIT_IMAGE`` says otherwise, after any registry mirror.
+        The resolved package-index, npm-registry, Node and Maven settings are
+        handed to every tool the publish starts (npm for the UI, pip and uv for the
+        SAM builds, ``uv tool run`` for the linters, the image build) through
+        :meth:`tool_environment`, so they all use the same mirrors; this process's
+        environment is not changed. The BuildKit image the ``idp-publish`` builder
+        is created from is the pinned one in ``images/base-images.lock.json``
+        unless a flag or ``BUILDKIT_IMAGE`` says otherwise, after any registry
+        mirror, and is handed on the same way, as ``BUILDKIT_IMAGE``.
         """
         try:
             self.mirror_settings = image_settings.MirrorSettings.from_sources(
@@ -829,8 +931,8 @@ STDERR:
         except image_settings.SettingsError as e:
             self.console.print(f"[red]Error: {e}[/red]")
             sys.exit(1)
-        os.environ.update(self.mirror_settings.tool_environment())
-        os.environ["BUILDKIT_IMAGE"] = image_settings.buildkit_reference(
+        self.tool_variables.update(self.mirror_settings.tool_environment())
+        self.tool_variables["BUILDKIT_IMAGE"] = image_settings.buildkit_reference(
             self.mirror_settings, lock
         )
 
@@ -1103,6 +1205,322 @@ STDERR:
         self.console.print(f"[green]✅ Image layout: {result.summary()}[/green]")
         return result
 
+    def add_third_party_notices_to_images(self):
+        """Read the built layout and put each image's own notice inside it.
+
+        Every image gets a last layer holding ``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt``,
+        the notice of that image's components (``third_party.add_notices_to_images``),
+        so a copy of the image carries its notice. Every digest changes, so this
+        runs before the layout is uploaded and before any digest is stamped; the
+        layer is deterministic, so an unchanged rebuild keeps its digests. The scan
+        it makes is kept for the release's notice. The scan and the refusal of what
+        no image may hold (an AGPL component, a JavaScript package manager) always
+        run; with the notice turned off only the notice layers are not added.
+        """
+        try:
+            enabled = third_party.publishing.notice_enabled(
+                self.third_party_notice_mode, os.environ
+            )
+        except third_party.publishing.NoticeError as e:
+            raise Exception(str(e)) from None
+        layout = Path(IMAGE_LAYOUT_DIR)
+        if not (layout / image_publish.IMAGES_MANIFEST).is_file():
+            return None
+        found = third_party.scan_built_images(
+            layout, Path(IMAGE_WORK_DIR), repo_root=Path("."), log=self.log_verbose
+        )
+        if found is None:
+            return None
+        # What no published image may hold is refused whether or not the notice is
+        # generated, and before anything is uploaded.
+        try:
+            third_party.refuse_forbidden_in_images(found)
+        except third_party.publishing.NoticeError as e:
+            raise Exception(f"The images cannot be published: {e}") from None
+        if not enabled:
+            return None
+        changed = third_party.add_notices_to_images(
+            layout,
+            found,
+            version=self.version,
+            first_party_address=third_party.notice.ACCELERATOR_ADDRESS,
+        )
+        # The layers rewrite images.json, so the release notice names the one that
+        # is uploaded, not the one the scan read.
+        found = dataclasses.replace(
+            found,
+            manifest_sha256=hashlib.sha256(
+                (layout / image_publish.IMAGES_MANIFEST).read_bytes()
+            ).hexdigest(),
+        )
+        self.third_party_images_found = found
+        self.console.print(
+            f"[green]✅ Third-party notice added to {len(changed)} images at "
+            f"/{third_party.IMAGE_NOTICE_PATH}[/green]"
+        )
+        return found
+
+    def start_third_party_scan(self):
+        """Start reading the image layout for the third-party notice, in parallel.
+
+        Returns ``(future, executor)``; the future's result is what
+        ``third_party.scan_built_images`` read (``None`` with no layout). The layer scans
+        are cached by layer digest under the image engine's cache, so a re-run
+        reads only the layers it has not read before.
+        """
+        try:
+            if not third_party.publishing.notice_enabled(
+                self.third_party_notice_mode, os.environ
+            ):
+                return None, None
+        except third_party.publishing.NoticeError as e:
+            raise Exception(str(e)) from None
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        found = getattr(self, "third_party_images_found", None)
+        if found is not None:
+            # Already read for the images' own notices.
+            future = executor.submit(lambda: found)
+            return future, executor
+        future = executor.submit(
+            third_party.scan_built_images,
+            Path(IMAGE_LAYOUT_DIR),
+            Path(IMAGE_WORK_DIR),
+            repo_root=Path("."),
+            log=self.log_verbose,
+        )
+        return future, executor
+
+    def web_ui_sources_list(self):
+        """The web UI group's list of sources (``SOURCES.txt``'s rendering), which
+        backs the notice's claim for the bundle's components; '' when this publish
+        does not publish the sources."""
+        if self.sources_mode == "off":
+            return ""
+        try:
+            spec = third_party_sources.load_spec(Path.cwd())
+        except third_party_sources.SourcesError:
+            return ""
+        group = spec.web_ui_group
+        return third_party_sources.render_notice(spec, group) if group else ""
+
+    @staticmethod
+    def _web_ui_inventory(ui_bundle):
+        """The web UI bundle's inventory, or None when the bundle has none to read."""
+        try:
+            return webui_bundle.ui_inventory(ui_bundle)
+        except (webui_bundle.BundleError, OSError, ValueError, AttributeError):
+            # Nothing to read (no module graph); the sources step checked the images.
+            return None
+
+    def third_party_notice_keys(self):
+        """The release keys of the notice and the inventory, beside ``images/``."""
+        return third_party.publishing.notice_keys(self.prefix_and_version)
+
+    def publish_third_party_notices(self, scan_future, ui_bundle):
+        """Generate and upload the release's third-party notice; ``(notice, ui_bundle)``.
+
+        ``THIRD-PARTY-LICENSES.txt`` and ``third-party-inventory.json`` are generated
+        from the image layout and the web UI bundle (``idp_sdk/_core/third_party``),
+        kept under ``.aws-sam/third-party/``, and uploaded to ``<prefix>/<version>/``
+        beside ``images/``, where the public release's ACL pass reaches them
+        (``third_party.publishing``, which ``idp-feature-cli publish`` uses too). The
+        web UI bundle already carries its own ``THIRD-PARTY-LICENSES.txt``, which its
+        build writes, so it is returned as it is. With the notice turned off
+        (``--third-party-notice off``) nothing is generated.
+
+        Every blocker (a component whose licence or licence text is missing) is
+        printed. In strict mode (``IDP_THIRD_PARTY_NOTICE_STRICT=1``, and the default
+        for a public publish) a blocker, or anything the notice could not read, fails
+        the publish here: after the image layout, the configuration library and the
+        artifacts ``sam package`` uploads are in the bucket, and before the notice,
+        the web UI bundle, the templates and the version pointer are uploaded. An AGPL component fails it in any mode.
+        """
+        publishing = third_party.publishing
+        try:
+            enabled = publishing.notice_enabled(
+                self.third_party_notice_mode, os.environ
+            )
+        except publishing.NoticeError as e:
+            raise Exception(str(e)) from None
+        if not enabled:
+            self.console.print(
+                "[yellow]Third-party notice not generated (--third-party-notice off)"
+                "[/yellow]"
+            )
+            self.check_web_ui_sources(self._web_ui_inventory(ui_bundle))
+            return None, ui_bundle
+        try:
+            images_found = scan_future.result()
+            ui = webui_bundle.ui_inventory(ui_bundle)
+            self.check_web_ui_sources(ui)
+            notice = third_party.release_notice(
+                version=self.version,
+                images_found=images_found,
+                ui=ui,
+                web_ui_bundle=ui_bundle.bundle_id,
+                first_party_address=third_party.notice.ACCELERATOR_ADDRESS,
+            )
+            web_ui_sources = self.web_ui_sources_list()
+            if web_ui_sources:
+                notice.sources_lists[third_party.notice.WEB_UI_SOURCES] = web_ui_sources
+            publishing.refuse_forbidden(notice)
+            publishing.refuse_blockers(
+                notice,
+                os.environ,
+                lambda line: self.console.print(line, style="yellow", markup=False),
+                public=self.public,
+            )
+            uploaded = publishing.upload(
+                self.s3_client,
+                self.bucket,
+                self.prefix_and_version,
+                notice,
+                Path(".aws-sam") / "third-party",
+            )
+        except (
+            publishing.NoticeError,
+            webui_bundle.BundleError,
+            OSError,
+            ValueError,
+        ) as e:
+            raise Exception(f"The third-party notice was not published: {e}") from None
+        self.third_party_notice_published = True
+        self.console.print(
+            f"[green]✅ Third-party notice: {len(notice.entries)} components listed, "
+            f"{len(notice.blockers)} blockers; "
+            + (f"uploaded {', '.join(uploaded)}" if uploaded else "unchanged")
+            + "[/green]"
+        )
+        return notice, ui_bundle
+
+    def publish_third_party_sources(self):
+        """Check the built images and publish their third-party sources under ``sources/``.
+
+        On for every publish unless ``--third-party-sources off``. Every image of the
+        layout is checked against ``third-party-sources.json`` (``sources.detect``):
+        a component the spec does not list for the image's base, or a licence file or
+        ``SOURCES.txt`` the image lacks, fails the publish before any image is
+        uploaded. Every component of the images' third-party inventory in the class
+        whose source a release publishes (a runtime no package manager installed, or
+        a component outside the distribution's package manager under a copyleft or
+        dual licence) must be covered by a package of the spec too. Then each
+        listed source the images hold, and each of the web UI group's, is fetched,
+        checked against its pinned SHA-256 and uploaded once to
+        ``<prefix>/<version>/sources/`` with ``SOURCES-MANIFEST.json``; what the
+        images of a bundled extension's own group hold goes to that extension's
+        ``<prefix>/extensions/<id>/<version>/sources/`` instead. The public ACL pass
+        covers both like the images. A file already there with other bytes is never
+        replaced. The web UI's components are checked against the spec when its
+        inventory is read (``check_web_ui_sources``).
+        """
+        if self.sources_mode == "off":
+            self.console.print(
+                "[yellow]Third-party sources not checked or published "
+                "(--third-party-sources off); a release publish must publish them"
+                "[/yellow]"
+            )
+            return None
+        layout = Path(IMAGE_LAYOUT_DIR)
+        if not (layout.is_dir() and image_publish.read_records(layout)):
+            return None
+        self.console.print(
+            "[cyan]Checking and publishing third-party sources...[/cyan]"
+        )
+        found = getattr(self, "third_party_images_found", None)
+        self.check_web_ui_lockfile_sources()
+        try:
+            uploads = third_party_sources.release.publish_all_sources(
+                self.s3_client,
+                self.bucket,
+                self.prefix_and_version,
+                Path.cwd(),
+                [layout],
+                Path(SOURCES_CACHE_DIR),
+                self.version,
+                log=self.log_verbose,
+                extensions=self.extension_source_targets(),
+                web_ui=True,
+                components=found.inventory.components if found else None,
+                work_dir=Path(IMAGE_WORK_DIR),
+            )
+        except (third_party_sources.SourcesError, ClientError, BotoCoreError) as e:
+            raise Exception(f"Third-party sources: {e}") from None
+        result = uploads.release
+        self.sources_upload = result
+        self.extension_sources_uploads = list(uploads.extensions)
+        if result is not None:
+            self.console.print(
+                f"[green]✅ Third-party sources: {result.summary()}[/green]"
+            )
+        for upload in uploads.extensions:
+            self.console.print(
+                f"[green]✅ Third-party sources ({upload.manifest_key.rsplit('/', 2)[0]}): "
+                f"{upload.summary()}[/green]"
+            )
+        return result
+
+    def extension_source_targets(self):
+        """The bundled extensions whose own ``sources/`` this publish writes: each
+        one's image key scope (its directory name), featureId and
+        ``<prefix>/extensions/<featureId>/<version>``, from its ``feature.yaml``."""
+        targets = []
+        left_out = set(getattr(self, "extensions_left_out", None) or [])
+        for directory in self._bundled_feature_dirs():
+            manifest = Path(directory) / "feature.yaml"
+            if Path(directory).name in left_out or not manifest.is_file():
+                continue
+            data = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+            feature_id, version = data.get("featureId"), data.get("version")
+            if feature_id and version:
+                targets.append(
+                    third_party_sources.release.ExtensionTarget(
+                        Path(directory).name,
+                        str(feature_id),
+                        f"{self.prefix}/extensions/{feature_id}/{version}",
+                    )
+                )
+        return targets
+
+    def check_web_ui_lockfile_sources(self):
+        """Before any source is uploaded, check the web UI's lockfile against the
+        spec's web UI group: every production package in the class whose source a
+        release publishes is covered, and every package of the group is there.
+
+        The lockfile lists at least what the bundle holds (``webui.lockfile_inventory``),
+        so this needs no built bundle; ``check_web_ui_sources`` confirms the result
+        against the bundle's own module graph when the notice is generated.
+        """
+        lockfile = Path("src/ui/package-lock.json")
+        if not lockfile.is_file() or not Path(third_party_sources.SPEC_FILE).is_file():
+            return
+        components, _texts = third_party.webui.lockfile_inventory(
+            lockfile.parent, bundle="the web UI", registry_ui_dir=lockfile.parent
+        )
+        for component in components:
+            component.web_ui = True
+        self.check_web_ui_sources(SimpleNamespace(components=components))
+
+    def check_web_ui_sources(self, ui):
+        """Fail unless every component of the web UI bundle (``ui``, its inventory) in
+        the class whose source a release publishes is covered by the spec's web UI
+        group, and every package of that group is in the bundle."""
+        if (
+            self.sources_mode == "off"
+            or ui is None
+            or not (Path.cwd() / third_party_sources.SPEC_FILE).is_file()
+        ):
+            return
+        try:
+            spec = third_party_sources.load_spec(Path.cwd())
+        except third_party_sources.SourcesError as e:
+            raise Exception(f"Third-party sources: {e}") from None
+        problems = third_party_sources.release.check_web_ui(spec, ui.components)
+        if problems:
+            raise Exception(
+                f"Third-party sources: {len(problems)} problem(s) with the web UI "
+                "bundle's third-party sources:\n  " + "\n  ".join(problems)
+            )
+
     def push_images_to_ecr(self, layout):
         """Push every image of ``layout`` to ``--ecr-repository``; the copy's result."""
         from . import oci_ecr
@@ -1187,9 +1605,14 @@ STDERR:
             )
 
     def setup_environment(self):
-        """Set up environment variables and derived values"""
-        os.environ["AWS_DEFAULT_REGION"] = self.region
+        """Set up the publish's clients and derived values.
 
+        The Region reaches every client here as ``region_name`` and every tool
+        the publish runs through :meth:`tool_environment`; this process's own
+        environment is not changed, so one process can publish to several
+        Regions, or publish and do other work, without one Region leaking into
+        the other.
+        """
         # Initialize AWS clients
         self.s3_client = boto3.client("s3", region_name=self.region)
         self.cf_client = boto3.client("cloudformation", region_name=self.region)
@@ -1222,7 +1645,11 @@ STDERR:
         # Check SAM version
         try:
             result = subprocess.run(
-                ["sam", "--version"], capture_output=True, text=True, check=True
+                ["sam", "--version"],
+                capture_output=True,
+                text=True,
+                check=True,
+                env=self.tool_environment(),
             )
             sam_version = result.stdout.split()[3]  # Extract version from output
             min_sam_version = "1.129.0"
@@ -1264,7 +1691,11 @@ STDERR:
         """Run ``command``; ``None`` when it cannot be run at all or times out."""
         try:
             return subprocess.run(
-                command, capture_output=True, text=True, timeout=timeout
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=self.tool_environment(),
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -1305,8 +1736,9 @@ STDERR:
                 "--driver",
                 "docker-container",
             ]
-            if os.environ.get("BUILDKIT_IMAGE"):
-                create += ["--driver-opt", f"image={os.environ['BUILDKIT_IMAGE']}"]
+            buildkit_image = self.tool_environment().get("BUILDKIT_IMAGE")
+            if buildkit_image:
+                create += ["--driver-opt", f"image={buildkit_image}"]
             self.console.print(
                 f"[dim]Creating the docker-container builder {PUBLISH_BUILDER}[/dim]"
             )
@@ -1379,8 +1811,9 @@ STDERR:
         ``python3``. What those resolve to on PATH is not something publishing
         has checked: on a stock host ``python3`` can be an older interpreter with
         no pip, and ``python`` may not exist at all. This interpreter has passed
-        the version check above, so when it also has pip it is exported for
-        ``sam build`` (which passes its environment to ``make``) to use. A
+        the version check above, so when it also has pip it is handed to
+        ``sam build`` (which passes its environment to ``make``) through
+        :meth:`tool_environment`, without changing this process's environment. A
         ``PYTHON`` already in the environment is respected.
         """
         if os.environ.get("PYTHON"):
@@ -1402,7 +1835,7 @@ STDERR:
         except (OSError, subprocess.SubprocessError):
             has_pip = False
         if has_pip:
-            os.environ["PYTHON"] = sys.executable
+            self.tool_variables["PYTHON"] = sys.executable
             self.console.print(
                 f"[dim]Makefile builds use PYTHON={sys.executable}[/dim]"
             )
@@ -1952,7 +2385,9 @@ STDERR:
             progress.add_task("[cyan]Syncing config library to S3...", total=None)
             start = time.time()
 
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, env=self.tool_environment()
+            )
             elapsed = time.time() - start
 
         if result.returncode != 0:
@@ -2011,7 +2446,7 @@ STDERR:
             Path(".aws-sam") / "webui-bundle",
             webui_bundle.source_checksum(Path(UI_DIR)),
             lint=self.lint_enabled,
-            env=os.environ,
+            env=self.tool_environment(),
             runner=self._run_ui_step,
         )
         verb = "Built" if built else "Reusing"
@@ -2394,11 +2829,6 @@ STDERR:
             "US passport application form.",
             "ds11-passport-application",
         ),
-        "old_cal_license.png": (
-            "California Driver License",
-            "Driver license image sample.",
-            None,
-        ),
         "w2": (
             "W-2 Forms",
             "Batch of W-2 tax form documents.",
@@ -2749,6 +3179,36 @@ STDERR:
             sys.exit(1)
         return {"hostValueSources": ["exports", "ssm"]}
 
+    def _marketplace_translations(self, item):
+        """The entry's ``translations`` map, normalised for catalog schema 1.2.
+
+        A malformed map is a hard error, like a malformed hostValueSources: a
+        catalog that silently dropped it would show the English with no sign why.
+        """
+        try:
+            from idp_feature_sdk.translations import (
+                TranslationsError,
+                normalize_translations,
+            )
+        except ImportError as exc:
+            raise RuntimeError(
+                "idp_feature_sdk is not installed, and extensions-marketplace.yaml "
+                "needs it to check translations. Install it from the checkout: "
+                "pip install -e lib/idp_feature_sdk/"
+            ) from exc
+
+        try:
+            return normalize_translations(
+                item.get("translations"),
+                where=(
+                    f"{self._MARKETPLACE_EXTENSIONS_FILE}: feature "
+                    f"{item.get('featureId')!r}"
+                ),
+            )
+        except TranslationsError as exc:
+            self.log_error(str(exc))
+            sys.exit(1)
+
     def _load_marketplace_features(self):
         """Load + normalize the curated marketplace extension list.
 
@@ -2781,6 +3241,9 @@ STDERR:
                     "featureId": item["featureId"],
                     "displayName": item.get("displayName") or item["featureId"],
                     "description": item.get("description") or "",
+                    # Schema 1.2: the name and description in other languages,
+                    # keyed by language tag. Always present (possibly empty).
+                    "translations": self._marketplace_translations(item),
                     "iconUrl": item.get("iconUrl") or "",
                     # Optional absolute docs URL; if omitted the UI falls back to
                     # marketplaceListingUrl for the "Learn more" link.
@@ -2862,10 +3325,13 @@ STDERR:
             by_id[entry["featureId"]] = entry
         catalog = {
             # 1.1 adds `regions` (per-region sellerBucket + version-free
-            # templateKey) and `productId` to marketplace entries. Purely
-            # additive — every 1.0 field is still emitted — so the version is
-            # informational and no consumer gates behavior on it.
-            "schemaVersion": "1.1",
+            # templateKey) and `productId` to marketplace entries; 1.2 adds
+            # `translations` (the name and description per language tag) to
+            # every entry. Purely additive — every earlier field is still
+            # emitted, and a host older than 1.2 ignores `translations` and
+            # shows the English — so the version is informational and no
+            # consumer gates behavior on it.
+            "schemaVersion": "1.2",
             "features": sorted(by_id.values(), key=lambda f: f["displayName"].lower()),
         }
         out_path = Path(self._CATALOG_OUTPUT_FILE)
@@ -3034,6 +3500,9 @@ STDERR:
             "featureId": manifest.featureId,
             "displayName": manifest.displayName,
             "description": manifest.description or "",
+            # Schema 1.2: from feature.yaml `translations`, already normalised by
+            # the manifest loader. Always present (possibly empty).
+            "translations": dict(getattr(manifest, "translations", None) or {}),
             "iconUrl": manifest.iconUrl or "",
             "docsUrl": manifest.docsUrl or "",
             # From feature.yaml showInNav (default True): whether the feature
@@ -3088,6 +3557,34 @@ STDERR:
         """
         roles = list(manifest.workflowServiceRoles or [])
         return {"workflowServiceRoles": sorted(roles)} if roles else {}
+
+    def _upload_extension_ui_notice(
+        self, feature_id, bundle_path, version_root, upload
+    ):
+        """Upload ``THIRD-PARTY-LICENSES.txt`` from beside an extension's ``ui-bundle.js``.
+
+        With the notice turned off nothing is uploaded. A UI build that wrote none
+        is reported, and refused in strict mode (the default for a public
+        publish), as a missing licence is everywhere else.
+        """
+        publishing = third_party.publishing
+        if not publishing.notice_enabled(self.third_party_notice_mode, os.environ):
+            return
+        notice_file = Path(bundle_path).parent / third_party.NOTICE_FILE
+        if notice_file.is_file():
+            upload(
+                notice_file,
+                f"{version_root}/{third_party.NOTICE_FILE}",
+                "text/plain; charset=utf-8",
+            )
+            return
+        message = (
+            f"Extension {feature_id}: its UI build wrote no {third_party.NOTICE_FILE} "
+            f"beside {Path(bundle_path).name}"
+        )
+        if publishing.strict(os.environ, self.public):
+            raise Exception(f"{message}; the publish is strict")
+        self.console.print(f"[yellow]Third-party notice: {message}[/yellow]")
 
     def _upload_sample_feature_artifacts(
         self, feature_dir, manifest, bundle_path, packaged_template_path=None
@@ -3195,6 +3692,9 @@ STDERR:
             f"{version_root}/ui-bundle.js",
             "application/javascript",
         )
+        # The licence file the extension's UI build writes beside its bundle
+        # (src/ui/scripts/third-party-notices.mjs), uploaded beside it.
+        self._upload_extension_ui_notice(feature_id, bundle_path, version_root, _upload)
 
         # Config preset — if the manifest declares one. The feature stack's
         # ui-deployer downloads it from
@@ -3873,13 +4373,12 @@ STDERR:
                 "patterns/unified/statemachine",
             ],
             # Feature Platform plumbing nested stack — InstalledFeatures DDB
-            # table + AppSync resolvers/Lambdas. Deployed only when
+            # table + resolver Lambdas. Deployed only when
             # EnableFeaturePlatform=true; built unconditionally so the nested
             # template URL the main stack references always resolves.
             "feature-platform/main-stack-extensions": [
                 "feature-platform/main-stack-extensions/lambdas",
                 "feature-platform/main-stack-extensions/template.yaml",
-                "feature-platform/main-stack-extensions/appsync",
             ],
             "lib": [
                 "./lib/idp_common_pkg"
@@ -4050,7 +4549,11 @@ STDERR:
         pin = read_makefile_pin(variable)
         try:
             command, how = resolve_pinned_tool(
-                tool, package, pin, pin_source=f"{variable} in the Makefile"
+                tool,
+                package,
+                pin,
+                pin_source=f"{variable} in the Makefile",
+                env=self.tool_environment(),
             )
         except PinnedToolUnavailable as e:
             self.console.print(f"[red]❌ Cannot run {tool}:[/red]")
@@ -4071,7 +4574,12 @@ STDERR:
             return False
 
         # Run ruff check (same as GitLab CI lint-cicd)
-        result = subprocess.run([*ruff, "check"], capture_output=True, text=True)
+        result = subprocess.run(
+            [*ruff, "check"],
+            capture_output=True,
+            text=True,
+            env=self.tool_environment(),
+        )
         if result.returncode != 0:
             self.console.print("[red]❌ Ruff linting failed![/red]")
             self.console.print(result.stdout, style="red", markup=False)
@@ -4079,7 +4587,10 @@ STDERR:
 
         # Run ruff format check (same as GitLab CI lint-cicd)
         result = subprocess.run(
-            [*ruff, "format", "--check"], capture_output=True, text=True
+            [*ruff, "format", "--check"],
+            capture_output=True,
+            text=True,
+            env=self.tool_environment(),
         )
         if result.returncode != 0:
             self.console.print("[red]❌ Code formatting check failed![/red]")
@@ -4111,15 +4622,20 @@ STDERR:
         # List of templates to lint (packaged templates after token replacement)
         templates_to_lint = []
 
-        # In headless or govcloud mode, the main template still contains UI/AppSync/
-        # CloudFront/Cognito resources that will be stripped by the headless/govcloud
-        # transformer later in the publish flow. Linting them here always fails for
-        # GovCloud regions because those resource types don't exist. Skip the main
-        # template and any nested templates that contain headless-stripped resources —
-        # the outer publish flow lints the generated idp-headless.yaml / idp-govcloud.yaml
-        # separately, with region-aware checks.
+        # The GovCloud template, and a headless publish for a GovCloud Region, keep
+        # resource types (CloudFront, AppSync) the transformer strips later in the
+        # publish flow and that do not exist in those Regions, so linting the main
+        # template there always fails and it is skipped. For a headless publish into
+        # a GovCloud Region an idp-headless.yaml already on disk is linted in its
+        # place; it is a previous run's, because the headless template is generated
+        # after this step. A headless publish for a commercial Region (every release
+        # Region publishes with --headless) lints the main and nested templates
+        # exactly as a standard publish does: they are the release's standard
+        # templates.
         main_packaged = ".aws-sam/idp-main.yaml"
-        if self.headless:
+        gov_region = str(self.region or "").startswith("us-gov-")
+        headless_in_gov = self.headless and gov_region
+        if headless_in_gov:
             headless_packaged = ".aws-sam/idp-headless.yaml"
             if os.path.exists(headless_packaged):
                 templates_to_lint.append(("Headless template", headless_packaged))
@@ -4134,15 +4650,11 @@ STDERR:
         elif os.path.exists(main_packaged):
             templates_to_lint.append(("Main template", main_packaged))
 
-        # Nested templates (packaged versions)
-        # In headless mode, skip nested templates that contain resources stripped by the
-        # headless transformer (currently: nested/api-resolvers, which contains AWS::AppSync::*).
-        headless_skip_nested = {"appsync"} if self.headless else set()
+        # Nested templates (packaged versions): every one, in every publish,
+        # headless and GovCloud included. No nested directory is skipped by name.
         nested_dir = "nested"
         if os.path.exists(nested_dir):
             for nested_name in os.listdir(nested_dir):
-                if nested_name in headless_skip_nested:
-                    continue
                 nested_packaged = os.path.join(
                     nested_dir, nested_name, ".aws-sam", "packaged.yaml"
                 )
@@ -4172,7 +4684,10 @@ STDERR:
             self.log_verbose(f"Linting {template_name}: {template_path}")
 
             result = subprocess.run(
-                [*cfn_lint, template_path], capture_output=True, text=True
+                [*cfn_lint, template_path],
+                capture_output=True,
+                text=True,
+                env=self.tool_environment(),
             )
 
             if result.returncode != 0:
@@ -4417,7 +4932,19 @@ STDERR:
                 "versioned main template",
             ),
             (self.version_pointer_key(), "version pointer (update indicator)"),
+            *(
+                (key, "third-party notice")
+                for key in self.third_party_notice_keys()
+                if self.third_party_notice_published
+            ),
         ]
+        sources_upload = getattr(self, "sources_upload", None)
+        if sources_upload is not None:
+            checks.append((sources_upload.manifest_key, "third-party sources manifest"))
+        for upload in getattr(self, "extension_sources_uploads", None) or []:
+            checks.append(
+                (upload.manifest_key, "extension third-party sources manifest")
+            )
 
         self.console.print(
             "\n[cyan]Verifying anonymous readability of advertised keys...[/cyan]"
@@ -4629,6 +5156,18 @@ STDERR:
             self.build_container_images()
             timing_breakdown["Build container images"] = time.time() - step_start
 
+            # Each image's own third-party notice, inside it, before any digest is
+            # uploaded or stamped; the scan is kept for the release's notice.
+            step_start = time.time()
+            self.add_third_party_notices_to_images()
+            timing_breakdown["Third-party notices in images"] = time.time() - step_start
+            third_party_future, third_party_executor = self.start_third_party_scan()
+            # Check the images against third-party-sources.json and publish the
+            # sources they need, before any image is uploaded.
+            step_start = time.time()
+            self.publish_third_party_sources()
+            timing_breakdown["Publish third-party sources"] = time.time() - step_start
+
             # Publish the layout (or push it to --ecr-repository) before any
             # template that names it.
             step_start = time.time()
@@ -4734,7 +5273,7 @@ STDERR:
                 self.upload_config_library()
                 timing_breakdown["Upload config library"] = time.time() - step_start
 
-            # Wait for the web UI bundle and upload it
+            # Wait for the web UI bundle; it is uploaded once it carries the notice
             step_start = time.time()
             try:
                 self.console.print("[cyan]⏳ Waiting for the web UI bundle...[/cyan]")
@@ -4745,8 +5284,23 @@ STDERR:
                 sys.exit(1)
             finally:
                 ui_executor.shutdown(wait=True)
+            timing_breakdown["UI bundle (wait)"] = time.time() - step_start
+
+            # The third-party notice of everything this release redistributes,
+            # beside images/ under the release prefix and inside the UI bundle,
+            # which is uploaded with it.
+            step_start = time.time()
+            try:
+                _notice, ui_bundle = self.publish_third_party_notices(
+                    third_party_future, ui_bundle
+                )
+            finally:
+                if third_party_executor is not None:
+                    third_party_executor.shutdown(wait=True)
+            timing_breakdown["Third-party notice"] = time.time() - step_start
+            step_start = time.time()
             webui_zipfile = self.upload_ui_bundle(ui_bundle)
-            timing_breakdown["UI bundle (wait and upload)"] = time.time() - step_start
+            timing_breakdown["UI bundle (upload)"] = time.time() - step_start
 
             # Build + package the Feature Platform plumbing nested stack so the
             # `feature-platform/main-stack-extensions/.aws-sam/packaged.yaml`

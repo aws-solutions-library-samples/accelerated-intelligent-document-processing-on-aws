@@ -1106,6 +1106,46 @@ def test_snapshot_and_changed_names_leave_out_the_contract_version():
     ) == {"B", "C"}
 
 
+def test_snapshot_leaves_out_the_contract_revision_and_the_client_values():
+    """No extension can read them, so a host update that adds or changes one
+    (0.7.0 to 0.7.1 adds five) leaves no extension on a stale value (#2880).
+    EvaluationBaselineBucketName, added beside them, is a host value and stays."""
+    ssm = FakeSsm(
+        {
+            "UserPoolId": "a",
+            "ContractRevision": "2",
+            "StateMachineArn": "arn",
+            "LookupFunctionName": "f",
+            "DocumentQueueUrl": "q",
+            "HITLTableName": "t",
+            "EvaluationBaselineBucketName": "b",
+        }
+    )
+    assert drift.snapshot(ssm, HOST) == {
+        "UserPoolId": "a",
+        "EvaluationBaselineBucketName": "b",
+    }
+    template = {
+        "Resources": {
+            "Revision": {
+                "Type": "AWS::SSM::Parameter",
+                "Properties": {
+                    "Name": {"Fn::Sub": "/idp/${MainStackName}/ContractRevision"},
+                    "Value": "2",
+                },
+            },
+            "Machine": {
+                "Type": "AWS::SSM::Parameter",
+                "Properties": {
+                    "Name": {"Fn::Sub": "/idp/${MainStackName}/StateMachineArn"},
+                    "Value": {"Ref": "StateMachineArn"},
+                },
+            },
+        }
+    }
+    assert drift.host_parameters(template) == {}
+
+
 def test_stale_extensions_compares_the_value_at_the_last_apply_with_now():
     applied = datetime(2026, 12, 1, tzinfo=timezone.utc)
     name = f"/idp/{HOST}/UserPoolClientId"
@@ -1442,3 +1482,69 @@ def test_each_parameters_history_is_read_once_per_stale_check():
     found = drift.stale_extensions(ssm, HOST, [unpinned, pinned, other_pin])
     assert [e.feature_id for e, _, _ in found] == ["a", "b", "c"]
     assert len(reads) == 1
+
+
+# ---------------------------------------------------------------------------
+# publishes_contract (#2883)
+# ---------------------------------------------------------------------------
+
+
+class _ContractSsm:
+    def __init__(self, error_code=None):
+        self.error_code = error_code
+        self.names = []
+
+    def get_parameter(self, Name):  # noqa: N803 - boto3 parameter name
+        self.names.append(Name)
+        if self.error_code:
+            raise _client_error(self.error_code)
+        return {"Parameter": {"Name": Name, "Value": "1"}}
+
+
+def test_publishes_contract_reads_the_contract_version_parameter():
+    ssm = _ContractSsm()
+    assert drift.publishes_contract(ssm, "H") is True
+    assert ssm.names == ["/idp/H/ContractVersion"]
+
+
+def test_publishes_contract_is_false_when_the_parameter_is_absent():
+    assert drift.publishes_contract(_ContractSsm("ParameterNotFound"), "H") is False
+
+
+def test_publishes_contract_raises_any_other_error():
+    with pytest.raises(ClientError):
+        drift.publishes_contract(_ContractSsm("AccessDeniedException"), "H")
+
+
+CONTRACT_ONLY = (
+    "HostDeploymentTool",
+    "ExtensionTerraformStateBucketName",
+    "ExtensionTerraformPermissionsBoundaryArn",
+    "FeaturePlatformSimulatorControlEndpoint",
+)
+
+
+def test_the_names_that_are_not_host_values_are_the_feature_sdks_contract_names():
+    """Both packages say which names under /idp/<host>/ no extension reads; a name
+    one of them misses is reported as a host value an update changes."""
+    from idp_feature_sdk import host_values
+
+    assert drift.NOT_HOST_VALUES == frozenset(host_values.CONTRACT_NAMES)
+
+
+@pytest.mark.parametrize("name", CONTRACT_ONLY)
+def test_a_contract_value_the_host_publishes_is_not_a_host_value(name: str):
+    template = {
+        "Resources": {
+            "P": {
+                "Type": "AWS::SSM::Parameter",
+                "Properties": {
+                    "Name": {"Fn::Sub": f"/idp/${{AWS::StackName}}/{name}"},
+                    "Value": "x",
+                },
+            }
+        }
+    }
+    assert drift.host_parameters(template) == {}
+    assert drift._name_of(HOST, f"/idp/{HOST}/{name}") is None
+    assert drift.names_read_by_template(f"/idp/${{MainStackName}}/{name}") == set()

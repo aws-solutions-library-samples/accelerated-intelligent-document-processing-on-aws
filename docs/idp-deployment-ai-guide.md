@@ -1,5 +1,6 @@
 ---
 title: "AI-Guided Deployment Walkthrough"
+description: "A system prompt to paste into an AI assistant that walks you through choosing deployment parameters one question at a time"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

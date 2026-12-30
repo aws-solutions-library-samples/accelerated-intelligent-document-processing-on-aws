@@ -757,6 +757,11 @@ Resources:
           "AllowFromPublic": true}]'
         - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
 
+  # The index custom resource's role is granted here rather than by the function
+  # at run time, so the template owns the whole policy and its description, and
+  # neither CloudFormation nor Terraform sees a change it did not make. An update
+  # of a stack whose earlier handler appended its own session and wrote a
+  # description replaces both with these.
   OSSDataAccessPolicy:
     Type: AWS::OpenSearchServerless::AccessPolicy
     Condition: UseOpenSearchServerless
@@ -765,15 +770,17 @@ Resources:
     Properties:
       Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: data
+      Description: Data access for the Bedrock Knowledge Base collection and its index
       Policy: !Sub
         - '[{"Rules": [{"Resource": ["collection/${CollName}"], "Permission":
           ["aoss:CreateCollectionItems", "aoss:UpdateCollectionItems", "aoss:DescribeCollectionItems"],
           "ResourceType": "collection"}, {"ResourceType": "index", "Resource": ["index/${CollName}/*"],
           "Permission": ["aoss:CreateIndex", "aoss:DescribeIndex", "aoss:ReadDocument",
           "aoss:WriteDocument", "aoss:UpdateIndex", "aoss:DeleteIndex"]}],
-          "Principal": ["${ServiceRoleArn}"]}]'
+          "Principal": ["${ServiceRoleArn}", "${IndexRoleArn}"]}]'
         - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
           ServiceRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${KnowledgeBaseServiceRole}"
+          IndexRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${OpenSearchLambdaExecutionRole}"
 
   OpenSearchLambdaExecutionRole:
     Type: AWS::IAM::Role
@@ -848,32 +855,22 @@ Resources:
             - s3:DeleteObject*
             Resource:
               Fn::Sub: arn:${AWS::Partition}:s3:::*
-      - PolicyName: AOSSPermissionsPart1 # References: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/security-iam-serverless.html, https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonopensearchserverless.html
+      # The function makes only data-plane requests to the collection (signed HTTP,
+      # which needs aoss:APIAccessAll plus the data access policy that names this
+      # role). It calls no OpenSearch Serverless control-plane API, so it holds none:
+      # with aoss:CreateAccessPolicy it could add a data access policy admitting any
+      # principal to the collection. The name stays Part2, the inline policy
+      # earlier releases deployed, so an update edits it in place. The grant names
+      # this stack's collection only, as KnowledgeBaseServiceRole's does: the ARN
+      # comes from the collection itself, so it carries the partition.
+      - PolicyName: AOSSPermissionsPart2 # References: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/security-iam-serverless.html, https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonopensearchserverless.html
         PolicyDocument:
           Version: '2012-10-17'
           Statement:
           - Effect: Allow
             Action:
-            - aoss:BatchGetCollection
-            - aoss:CreateSecurityPolicy
-            - aoss:CreateAccessPolicy
-            - aoss:UpdateAccessPolicy
-            - aoss:ListCollections
-            - aoss:GetAccessPolicy
-            - aoss:ListCollections
-            - aoss:CreateCollection
-            Resource: '*'                      # no resource specification applicable
-      - PolicyName: AOSSPermissionsPart2
-        PolicyDocument:
-          Version: '2012-10-17'
-          Statement:
-          - Effect: Allow
-            Action:
-            - aoss:DeleteCollection
-            - aoss:UpdateCollection
             - aoss:APIAccessAll
-            Resource:
-              Fn::Sub: arn:${AWS::Partition}:aoss:${AWS::Region}:${AWS::AccountId}:collection/*
+            Resource: !GetAtt OSSCollection.Arn
 
   CreateOSSIndexLambdaFunction:
     Type: AWS::Serverless::Function
@@ -1214,7 +1211,12 @@ Resources:
     # Retain on delete: this role is only assumed by StartIngestionJobFunction
     # (also being deleted with the stack), so orphaning it is harmless. Retaining
     # decouples nested-stack delete from the deployer's iam:DeleteRole permission
-    # - see GitHub issue #315 for the failure mode this avoids.
+    # - see GitHub issue #315 for the failure mode this avoids, an update that
+    # removes the knowledge base. Deleting the whole deployment removes it:
+    # IdpDeleteWithDeployment makes idp-cli delete remove it once CloudFormation
+    # has skipped it, and makes the Terraform module destroy it (#2964).
+    Metadata:
+      IdpDeleteWithDeployment: true
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -1318,15 +1320,14 @@ Resources:
       KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
       RetentionInDays: !Ref LogRetentionDays
 
+  # Each schedule below DependsOn its ingestion resource, so a delete removes the
+  # schedule first and only then sends this resource's Delete, which stops the
+  # running jobs; the data source, which this resource names, is deleted last.
+  # The other way round, a schedule that fired after the drain started a job the
+  # data source's delete was refused for.
   StartWebIngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsWebDataSource
-    # DependsOn is the delete-order lever: CFN deletes in reverse, so this
-    # ensures the EventBridge schedule is gone before the Delete handler
-    # tries to drain in-progress jobs (otherwise the schedule could fire a
-    # new job mid-drain).
-    DependsOn:
-      - WebDataSourceScheduler
     Properties:
       ServiceToken: !GetAtt StartIngestionJobFunction.Arn
       knowledgeBaseId: !GetAtt KnowledgeBase.Value
@@ -1335,8 +1336,6 @@ Resources:
   StartS3IngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsS3DataSource
-    DependsOn:
-      - S3DataSourceScheduler
     Properties:
       ServiceToken: !GetAtt StartIngestionJobFunction.Arn
       knowledgeBaseId: !GetAtt KnowledgeBase.Value
@@ -1346,6 +1345,9 @@ Resources:
   S3DataSourceScheduler:
     Type: AWS::Scheduler::Schedule
     Condition: IsS3DataSource
+    # Deleted before StartS3IngestionJobG2 drains the running jobs (see above).
+    DependsOn:
+      - StartS3IngestionJobG2
     Properties:
       Description: "Rule to start Bedrock KB S3 datasource ingestion job on a schedule"
       FlexibleTimeWindow: 
@@ -1367,6 +1369,9 @@ Resources:
   WebDataSourceScheduler:
     Type: AWS::Scheduler::Schedule
     Condition: IsWebDataSource
+    # Deleted before StartWebIngestionJobG2 drains the running jobs (see above).
+    DependsOn:
+      - StartWebIngestionJobG2
     Properties:
       Description: "Rule to start Bedrock KB Web datasource ingestion job on a schedule"
       FlexibleTimeWindow: 
@@ -1390,7 +1395,10 @@ Resources:
     # Retain on delete: this role is only assumed by EventBridge Scheduler;
     # once the Schedule resources are gone (CFN deletes them before this),
     # nothing trusts it. Retaining decouples nested-stack delete from the
-    # deployer's iam:DeleteRole permission - see GitHub issue #315.
+    # deployer's iam:DeleteRole permission - see GitHub issue #315. Deleting
+    # the whole deployment removes it, as StartIngestionJobFunctionRole (#2964).
+    Metadata:
+      IdpDeleteWithDeployment: true
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:

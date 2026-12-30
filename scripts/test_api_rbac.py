@@ -316,6 +316,9 @@ OPERATION_ENTRY_KEYS = frozenset(
         "scope_enforced_in",
         "scope_filtered",
         "skip_allowed",
+        # Why a cell cannot be exercised where an unscoped non-admin is refused
+        # every profile (STRICT_REFUSAL_REASONS).
+        "strict_refusal",
         # Read by scan_api_rbac.py (S10): a document key governed by the test-set
         # scope rather than the profile scope.
         "testset_checked",
@@ -330,6 +333,12 @@ def _reject_unknown_operation_keys(ops):
         for field, cfg in ops.items()
         if isinstance(cfg, dict) and set(cfg) - OPERATION_ENTRY_KEYS
     }
+    # A value is read by name too: one the harness has no reason for would end the
+    # run with a KeyError halfway through the matrix.
+    for field, cfg in ops.items():
+        value = cfg.get("strict_refusal") if isinstance(cfg, dict) else None
+        if value is not None and value not in STRICT_REFUSAL_REASONS:
+            bad.setdefault(field, []).append(f"strict_refusal: {value}")
     if not bad:
         return
     for field, keys in sorted(bad.items()):
@@ -406,6 +415,7 @@ def setup_users(ctx, ops=None):
     _verify_group_memberships(ctx)
     _seed_scoped_user(ctx)
     _seed_annotator_scope(ctx, ops)
+    seed_matrix_scopes(ctx)
     enable_admin_auth(ctx)
     print(
         f"Created test users: {', '.join(test_email(r) for r in ROLES)}, "
@@ -508,7 +518,10 @@ def _seed_annotator_scope(ctx, ops):
     ⚠️ The row carries no ``allowedConfigVersions``. Adding one would scope this
     caller on a second, unrelated axis and turn its `getConfigVersion` cell into a
     config-scope assertion; absence means "unrestricted" there, which is what every
-    ordinary user has.
+    ordinary user has. The exception is a stack that refuses an unscoped non-admin
+    every profile (``ctx["unscoped_denied"]``), where absence means "refused": there
+    the row carries :data:`MATRIX_SCOPE`, as every other matrix user's does
+    (:func:`seed_matrix_scopes`).
     """
     if not ctx.get("users_table"):
         print("WARN: UsersTable not found — Annotator test-set scope not seeded.")
@@ -531,6 +544,8 @@ def _seed_annotator_scope(ctx, ops):
         "source": {"S": "cognito"},
         "allowedTestSets": {"L": [{"S": i} for i in ids]},
     }
+    if ctx.get("unscoped_denied"):
+        item["allowedConfigVersions"] = {"L": [{"S": e} for e in MATRIX_SCOPE]}
     sub = _cognito_sub(ctx, email)
     if sub:
         # Recorded so the row matches what user_management writes. No SUB# pointer
@@ -553,6 +568,111 @@ def _seed_annotator_scope(ctx, ops):
         region=ctx["region"],
     )
     print(f"  Annotator row USER#{uid} scoped to {ids}")
+
+
+#: The configuration scope the harness gives its users on a stack that refuses an
+#: unscoped non-admin every profile (Strict isolation, or tenants granted from
+#: outside). One pattern that matches every profile name, so each user reaches
+#: every profile, as an unscoped user does where isolation is off, while the scope
+#: check reads them as scoped. The cells then reach the control they test instead
+#: of being refused by the scope check first (#3043).
+#:
+#: ⚠️ The rows carry no expiry (the UsersTable has no TTL), so a run killed before
+#: its teardown leaves users scoped to every profile on that stack, with a
+#: password nobody knows (it is random per run). ``--teardown-only`` removes them:
+#: it sweeps every address the harness owns, with their ``SUB#`` pointers.
+MATRIX_SCOPE = ["*"]
+
+
+def matrix_scope_principals():
+    """The principals :func:`seed_matrix_scopes` gives :data:`MATRIX_SCOPE`.
+
+    Every principal the harness signs in except the Admin, whom no tenant rule
+    restricts (and whom ``upload_resolver`` holds to a scope row it finds), the
+    scoped Author and the scoped Reviewer, whose own rows are the scopes under
+    test, and the Annotator, whose test-set row carries it
+    (:func:`_seed_annotator_scope`). The review-queue IDOR users are scoped when
+    that suite seeds them.
+    """
+    return [
+        p for p in (*MATRIX_PRINCIPALS, USER_B) if p not in (ADMIN_ROLE, ANNOTATOR_ROLE)
+    ]
+
+
+def seed_matrix_scopes(ctx):
+    """Give the harness's users :data:`MATRIX_SCOPE` on a stack that needs one.
+
+    Does nothing where an unscoped non-admin is unrestricted. Otherwise each
+    principal of :func:`matrix_scope_principals` gets a UsersTable row the way
+    ``user_management`` writes one, with a ``SUB#`` pointer as
+    :func:`_seed_scoped_user` writes it, and ``ctx["matrix_scope"]`` is set once
+    every row is written. The Annotator is scoped on its test-set row
+    (:func:`_seed_annotator_scope`, which runs first); when that row was not written
+    (no test-set id in play) it gets a row of its own here. Teardown removes the
+    rows (``_SEEDED_USER_ROWS``, and the sweep by address).
+
+    A write that fails raises, which ends the run before the first request
+    (teardown still runs), so no cell is judged with a user left unscoped. With no
+    UsersTable the users stay unscoped and ``ctx["matrix_scope"]`` is unset, so
+    the cells the scope check refuses are reported as skipped rather than judged.
+    """
+    ctx["matrix_scope"] = None
+    if not ctx.get("unscoped_denied"):
+        return
+    if not ctx.get("users_table"):
+        print("WARN: UsersTable not found - the matrix users are left unscoped.")
+        return
+    principals = matrix_scope_principals()
+    if not ctx.get("_annotator_scope_keys"):
+        principals.append(ANNOTATOR_ROLE)
+    for principal in principals:
+        persona = principal if principal in ROLES else "Author"
+        _seed_scope_row(ctx, test_email(principal), persona)
+    ctx["matrix_scope"] = list(MATRIX_SCOPE)
+    annotator = "" if ANNOTATOR_ROLE in principals else ", and the Annotator"
+    print(
+        f"  {ctx['unscoped_denied']}: matrix users scoped to {MATRIX_SCOPE} "
+        f"({', '.join(principals)}{annotator})"
+    )
+
+
+def _seed_scope_row(ctx, email, persona):
+    """One user's UsersTable row carrying :data:`MATRIX_SCOPE`, and its pointer.
+
+    Every key is recorded in ``ctx["_matrix_scope_keys"]`` before it is written.
+    """
+    uid = f"rbac-test-scope-{uuid.uuid4()}"
+    sub = _cognito_sub(ctx, email)
+    row_key = {"PK": {"S": f"USER#{uid}"}, "SK": {"S": f"USER#{uid}"}}
+    item = {
+        **row_key,
+        "userId": {"S": uid},
+        "email": {"S": email},
+        "persona": {"S": persona},
+        "status": {"S": "active"},
+        # The Cognito account exists already; this marker stops the UsersTable
+        # stream (src/lambda/user_sync) creating it again.
+        "source": {"S": "cognito"},
+        "allowedConfigVersions": {"L": [{"S": e} for e in MATRIX_SCOPE]},
+    }
+    items = [item]
+    keys = ctx.setdefault("_matrix_scope_keys", [])
+    keys.append(row_key)
+    if sub:
+        item["cognitoSub"] = {"S": sub}
+        pointer_key = {"PK": {"S": f"SUB#{sub}"}, "SK": {"S": f"SUB#{sub}"}}
+        items.append({**pointer_key, "userId": {"S": uid}, "cognitoSub": {"S": sub}})
+        keys.append(pointer_key)
+    for entry in items:
+        aws(
+            "dynamodb",
+            "put-item",
+            "--table-name",
+            ctx["users_table"],
+            "--item",
+            json.dumps(entry),
+            region=ctx["region"],
+        )
 
 
 def _cognito_sub(ctx, email):
@@ -704,6 +824,7 @@ def _recover_seeded_user_keys(ctx, email, *, with_pointer):
 #: under. Teardown reads these first, because a recorded key works even when
 #: EmailIndex cannot be read; the sweep below is what catches everything else.
 _SEEDED_USER_ROWS = (
+    ("_matrix_scope_keys", None),
     ("_scoped_user_keys", SCOPED),
     ("_annotator_scope_keys", ANNOTATOR_ROLE),
     ("_scoped_reviewer_keys", SCOPED_REVIEWER),
@@ -744,7 +865,10 @@ def teardown_users(ctx):
     keys = []
     for ctx_key, _role in _SEEDED_USER_ROWS:
         keys += ctx.get(ctx_key) or []
-    for role in _OWNED_ADDRESS_ROLES:
+    # The review-queue IDOR users have a row only on a stack where the harness
+    # scopes its users (seed_matrix_scopes); swept here too, so a run killed
+    # before its own cleanup leaves none.
+    for role in (*_OWNED_ADDRESS_ROLES, *REVIEW_IDOR_USERS):
         # `with_pointer=True` for every address: a swept row records a `cognitoSub`
         # only if something wrote one, and deleting a key that does not exist is a
         # DynamoDB no-op. Asking for it conditionally would mean knowing which
@@ -1463,6 +1587,12 @@ def _seed_review_item(ctx, table):
     for user in REVIEW_IDOR_USERS:
         create_cognito_user(ctx, emails[user], "Annotator", TEST_PW)
     ctx["_review_idor_users"] = list(emails.values())
+    # On a stack that refuses an unscoped non-admin every profile, the Annotators
+    # need a scope to reach the item at all; teardown removes the rows.
+    scoped = bool(ctx.get("unscoped_denied") and ctx.get("users_table"))
+    if scoped:
+        for user in REVIEW_IDOR_USERS:
+            _seed_scope_row(ctx, emails[user], "Annotator")
 
     qid = f"rbac-idor-{secrets.token_hex(4)}"
     ctx["_review_idor_queue"] = qid
@@ -1581,6 +1711,7 @@ def _seed_review_item(ctx, table):
         "object_key": object_key,
         "cycle_id": cycle_id,
         "queue_id": qid,
+        "scoped": scoped,
     }
 
 
@@ -2267,6 +2398,158 @@ def classify(role, allowed, status, et, in_band, control=CONTROL_UNLABELLED) -> 
 
 
 # ----------------------------------------------------------------------------
+# Strict tenant isolation (#3027)
+# ----------------------------------------------------------------------------
+#: The role no tenant rule restricts. Every other group is scoped by
+#: ``allowedConfigVersions``.
+ADMIN_ROLE = "Admin"
+assert ADMIN_ROLE in ROLES, "the Admin row is driven by name"
+
+
+def unscoped_denial_reason(isolation_mode, grant_source):
+    """Why an unscoped non-admin is refused every profile on this stack, or None.
+
+    The rule is the stack's own, ``idp_common.config_scope.unscoped_is_denied``,
+    fed the two stack parameter values: ``TenantIsolationMode=Strict``, or a
+    ``TenantGrantSource`` that grants tenants from outside (``IdpClaim``, ``Api``).
+    The matrix's role users carry no ``allowedConfigVersions``, so on such a stack
+    each one is refused by the scope check before the control a cell tests is
+    reached.
+    """
+    from idp_common.config_scope import (
+        ISOLATION_STRICT,
+        TENANT_GRANT_SOURCE_ENV,
+        TENANT_ISOLATION_ENV,
+        unscoped_is_denied,
+    )
+
+    environ = {}
+    if isolation_mode:
+        environ[TENANT_ISOLATION_ENV] = isolation_mode
+    if grant_source:
+        environ[TENANT_GRANT_SOURCE_ENV] = grant_source
+    if not unscoped_is_denied(environ):
+        return None
+    if isolation_mode == ISOLATION_STRICT:
+        return "Strict isolation"
+    return f"TenantGrantSource={grant_source}"
+
+
+def detect_unscoped_denial(stack, region, read_parameter=None):
+    """:func:`unscoped_denial_reason` for a deployed stack, or None.
+
+    Each value is read by the SDK's tenancy operations (``isolation_mode`` and
+    ``grant_source``): from the host contract in Parameter Store, which a
+    Terraform host publishes both in, and otherwise from the stack's parameters.
+
+    A value that cannot be read is treated as the default, which leaves every cell
+    judged as on an unrestricted stack: a refusal the harness cannot attribute is
+    then reported as a failure, never skipped.
+    """
+    read = read_parameter
+    if read is None:
+        try:
+            from idp_sdk import IDPClient
+
+            tenancy = IDPClient(stack_name=stack, region=region).tenancy
+        except Exception as exc:  # noqa: BLE001 - reported, judged as the default
+            print(
+                f"WARN: could not read the tenant mode ({exc}); judging cells as unrestricted"
+            )
+            return None
+        readers = {
+            "TenantIsolationMode": tenancy.isolation_mode,
+            "TenantGrantSource": tenancy.grant_source,
+        }
+
+        def _read_through_sdk(key):
+            return readers[key]()
+
+        read = _read_through_sdk
+
+    values = {}
+    for key in ("TenantIsolationMode", "TenantGrantSource"):
+        try:
+            values[key] = read(key)
+        except Exception as exc:  # noqa: BLE001 - reported, judged as the default
+            print(f"WARN: could not read {key} ({exc}); judging cells as unrestricted")
+            values[key] = None
+    return unscoped_denial_reason(
+        values["TenantIsolationMode"], values["TenantGrantSource"]
+    )
+
+
+#: ``strict_refusal:`` in the expectations file: why a cell whose policy admits a
+#: non-admin role cannot be exercised on a stack that refuses an unscoped non-admin
+#: every profile, even with the harness's users scoped (``seed_matrix_scopes``).
+STRICT_REFUSAL_REASONS = {
+    "admin_only": (
+        "the operation is Admin-only there, because it reads across every tenant "
+        "or refuses any caller with a configuration scope"
+    ),
+    "unrecorded_object": (
+        "the cell names an object the stack has no record of, and a scoped caller "
+        "is refused an object whose configuration profile cannot be read"
+    ),
+}
+
+
+def unscoped_denial_skip(ctx, role, res, admits, op=None) -> Optional[Verdict]:
+    """A SKIP for a cell this stack's tenant rule decides, or None to judge it.
+
+    On a stack where an unscoped non-admin is refused every profile
+    (``ctx["unscoped_denied"]``), a non-Admin cell whose policy admits the role
+    (``admits``: the role is allowed, or the operation declares it object-scoped)
+    and whose call was refused by anything other than the group floor did not
+    reach the control the cell tests: the scope check may have refused first. It is
+    reported as skipped, never as a pass, and whichever way the cell expected.
+
+    Everything else is judged as usual: a call that was not refused (the group
+    floor admitted the caller and nothing refused it), a refusal by the group floor
+    (the floor runs before any resolver, so the tenant rule cannot produce it), an
+    inconclusive call, an Admin cell, and every cell on another stack.
+
+    Once the harness has scoped its users (``ctx["matrix_scope"]``, set by
+    :func:`seed_matrix_scopes`), the scope check admits them, so a refusal is the
+    control the cell tests and is judged too, except for an operation whose entry
+    (``op``) declares ``strict_refusal:``: a refusal of that cell is reported as
+    skipped with the declared reason (:data:`STRICT_REFUSAL_REASONS`).
+    """
+    reason = ctx.get("unscoped_denied")
+    if not reason or role == ADMIN_ROLE or not admits:
+        return None
+    declared = None
+    if ctx.get("matrix_scope"):
+        declared = (op or {}).get("strict_refusal")
+        if declared is None:
+            return None
+    st, et, ib, _ = res
+    if inconclusive(st, et) or not _denied(st, et, ib):
+        return None
+    if res.authz_control == CONTROL_GROUP_FLOOR:
+        return None
+    if declared is not None:
+        return Verdict(
+            False,
+            f"skipped: {reason} - {STRICT_REFUSAL_REASONS[declared]}, so this "
+            f"refusal ({st}/{et}/{ib}, control={res.authz_control or 'unattributed'}) "
+            "does not show which control answered; run against a stack without it "
+            "to evaluate this cell",
+            "SKIP",
+            cell="skip(tenant)",
+        )
+    return Verdict(
+        False,
+        f"skipped: {reason} - an unscoped {role} is refused every configuration "
+        f"profile, so this refusal ({st}/{et}/{ib}, "
+        f"control={res.authz_control or 'unattributed'}) does not show which "
+        f"control answered; run against a stack without it to evaluate this cell",
+        "SKIP",
+        cell="skip(tenant)",
+    )
+
+
+# ----------------------------------------------------------------------------
 # Matrices
 # ----------------------------------------------------------------------------
 def resolve_execution_arn(ctx, tokens):
@@ -2534,6 +2817,235 @@ def ensure_author_profile(ctx, tokens):
     return True
 
 
+#: The profile the seeded discovery job records. Any non-empty name does: an
+#: unscoped matrix Author is not scope-checked, and under Strict isolation the
+#: matrix users are scoped to ``MATRIX_SCOPE`` (every profile).
+DISCOVERY_JOB_PROFILE = "default"
+
+
+def seed_discovery_job(ctx, owner_token):
+    """Seed a RUNNING discovery job started by the matrix Author. Returns its id.
+
+    ``deleteDiscoveryJob`` refuses a non-Admin a job they did not start, and one
+    that does not exist, with a per-object refusal, so with a bogus ``jobId`` the
+    Author's allowed-role cell measures that control instead of the group floor.
+    With this job both admitted roles clear authorization (the Author started it,
+    an Admin may delete any job) and reach the running-job check, which refuses
+    every caller with 400 and deletes nothing, so the Admin call cannot remove the
+    row before the Author's call reads it. A disallowed role still gets the
+    dispatcher's 403. The row counts as running for an hour after it is written
+    (``_DISCOVERY_JOB_STALE_SECONDS`` in the dispatcher's ``ddb_direct.py``), which
+    is why it is seeded just before the matrix runs. Returns None when the table
+    cannot be found or written, or the token carries no ``sub`` (-> SKIP).
+    :func:`cleanup_seeded_discovery_jobs` removes the row.
+    """
+    table = _stack_resource(ctx, "DiscoveryTrackingTable")
+    if not table or not owner_token:
+        return None
+    owner_sub = _jwt_claims(owner_token).get("sub")
+    if not owner_sub:
+        return None
+    job_id = f"sectest-rbac-discovery-{uuid.uuid4().hex[:12]}"
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    item = {
+        "jobId": {"S": job_id},
+        "status": {"S": "IN_PROGRESS"},
+        "createdBy": {"S": owner_sub},
+        "version": {"S": DISCOVERY_JOB_PROFILE},
+        "createdAt": {"S": now},
+        "updatedAt": {"S": now},
+        # The table's TTL attribute, as real job rows carry it, so a row teardown
+        # could not remove ages out instead of staying listed as running.
+        "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
+    }
+    ctx["_discovery_table"] = table
+    ctx.setdefault("_seeded_discovery_jobs", []).append(job_id)
+    try:
+        aws(
+            "dynamodb",
+            "put-item",
+            "--table-name",
+            table,
+            "--item",
+            json.dumps(item),
+            region=ctx["region"],
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"  (seed_discovery_job failed: {e})")
+        return None
+    return job_id
+
+
+def cleanup_seeded_discovery_jobs(ctx):
+    """Delete the discovery job rows :func:`seed_discovery_job` wrote (best-effort)."""
+    table = ctx.get("_discovery_table")
+    for job_id in ctx.get("_seeded_discovery_jobs", []):
+        if not table:
+            continue
+        try:
+            aws(
+                "dynamodb",
+                "delete-item",
+                "--table-name",
+                table,
+                "--key",
+                json.dumps({"jobId": {"S": job_id}}),
+                region=ctx["region"],
+            )
+        except Exception:  # noqa: BLE001
+            print(f"  WARNING: could not remove the seeded discovery job {job_id}")
+
+
+#: The operations that act on one document by key, and the argument naming it.
+#: Each refuses a caller without Test Studio (a Viewer or Reviewer) a key no
+#: document is tracked under, with the refusal a withheld document gets, so a bogus
+#: key makes those allowed-role cells measure that per-document rule instead of the
+#: group floor. They are driven with :func:`seed_matrix_document`'s document
+#: instead. The review operations among them answer it without acting on it: no
+#: review queue holds it, and its legacy review is finished.
+MATRIX_DOCUMENT_ARGS = {
+    "getDocument": "ObjectKey",
+    "listDocumentHistory": "objectKey",
+    "listDocumentVersions": "objectKey",
+    "getDocumentVersion": "objectKey",
+    "compareDocumentVersions": "objectKey",
+    # The review-queue item operations: no queue item exists for it (404).
+    "getReviewItem": "objectKey",
+    "getReviewCompletionPlan": "objectKey",
+    "claimReviewItem": "objectKey",
+    "releaseReviewItem": "objectKey",
+    "saveReviewDraft": "objectKey",
+    "saveReviewAnswers": "objectKey",
+    "completeReviewItem": "objectKey",
+    "rejectReviewItem": "objectKey",
+    "sendBackReviewItem": "objectKey",
+    # The legacy review operations an Annotator is refused for the object (no
+    # TestSetId); an Admin or a Reviewer is refused the finished review (400).
+    "claimReview": "objectKey",
+    "releaseReview": "objectKey",
+    "completeSectionReview": "objectKey",
+    # Its `sections: []` is refused in-band before the document is read.
+    "updateDocumentSections": "objectKey",
+}
+
+#: The object-read operations, whose argument is an S3 URI in the input bucket
+#: rather than a document key, and the shape that URI goes in.
+MATRIX_DOCUMENT_URI_FIELDS = ("getFileContents", "getFilePresignedUrl")
+MATRIX_DOCUMENT_URI_LIST_FIELDS = ("getFilePresignedUrls",)
+#: What the expectations file writes for those URIs: bucket and key both resolved
+#: at run time.
+MATRIX_DOCUMENT_URI_PLACEHOLDER = f"s3://{RESOLVED_AT_RUNTIME}/{RESOLVED_AT_RUNTIME}"
+
+#: The Configuration Profile the seeded document records: one every matrix user's
+#: scope covers (unscoped users are not scope-checked, and under Strict isolation
+#: they are scoped to ``MATRIX_SCOPE``, every profile).
+MATRIX_DOCUMENT_PROFILE = "default"
+
+#: The seeded document's legacy review status: finished, so no review operation the
+#: matrix drives with it acts on it.
+MATRIX_DOCUMENT_HITL_STATUS = "Review Completed"
+
+#: How long to wait for the seeded row to be readable by the dispatcher's
+#: eventually-consistent ``GetItem`` before the matrix starts.
+MATRIX_DOCUMENT_READY_S = 30.0
+MATRIX_DOCUMENT_POLL_S = 2.0
+
+
+def seed_matrix_document(ctx):
+    """Seed a tracking row for a document every matrix role may read. Returns its key.
+
+    A document a Test Studio run did not submit (no ``TestSetId`` or
+    ``SubmissionSource``, and a key under no run's folder), whose profile every
+    matrix user's scope covers. The per-document rules of the document reads and the
+    object-read path therefore admit every allowed role, so the group floor is what
+    each cell measures. Only the row is written: there are no versions, history or
+    S3 object behind it, so an allowed role gets the answer an Admin got for a
+    missing key (an empty or not-found answer), and the object reads answer "File not
+    found". Its legacy review is finished and no review queue holds it, so the
+    review operations driven with it refuse it as a state (400) or answer not found
+    (404). The row is not in the list index (it carries no index keys), so it does
+    not appear in ``listDocuments``. Returns None when the tracking table cannot be
+    found or written (-> SKIP). :func:`cleanup_seeded_matrix_document` removes it.
+    """
+    table = _stack_resource(ctx, "TrackingTable")
+    if not table or table == "None":
+        return None
+    object_key = f"sectest-rbac-matrix-{uuid.uuid4().hex[:12]}.pdf"
+    item = {
+        "PK": {"S": f"doc#{object_key}"},
+        "SK": {"S": "none"},
+        "ObjectKey": {"S": object_key},
+        "ObjectStatus": {"S": "COMPLETED"},
+        "ConfigVersion": {"S": MATRIX_DOCUMENT_PROFILE},
+        # A finished legacy review, which claimReview, releaseReview and
+        # completeSectionReview refuse to every role before acting on it.
+        "HITLStatus": {"S": MATRIX_DOCUMENT_HITL_STATUS},
+        # The table's TTL attribute, so a row teardown could not remove ages out.
+        "ExpiresAfter": {"N": str(int(time.time()) + 86400)},
+    }
+    ctx["_matrix_document_table"] = table
+    ctx["_matrix_document_key"] = object_key
+    try:
+        aws(
+            "dynamodb",
+            "put-item",
+            "--table-name",
+            table,
+            "--item",
+            json.dumps(item),
+            region=ctx["region"],
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"  (seed_matrix_document failed: {e})")
+        return None
+    return object_key
+
+
+def _wait_for_matrix_document(ctx, object_key, token):
+    """Wait until ``token``'s caller is served the seeded document by getDocument.
+
+    The dispatcher reads the row with an eventually-consistent ``GetItem``, so a
+    call made right after the put may find no row and be refused as for a missing
+    key. On the deadline it returns anyway, so the matrix records the real answer.
+    """
+    if not token or not ctx.get("api_base"):
+        return
+    deadline = _monotonic() + MATRIX_DOCUMENT_READY_S
+    while True:
+        status, _ = call_body(
+            ctx["api_base"], "getDocument", {"ObjectKey": object_key}, token
+        )
+        if status == 200:
+            return
+        if _monotonic() >= deadline:
+            print(
+                "  (matrix document: getDocument still answered "
+                f"{status} after {MATRIX_DOCUMENT_READY_S:.0f}s)"
+            )
+            return
+        _sleep(MATRIX_DOCUMENT_POLL_S)
+
+
+def cleanup_seeded_matrix_document(ctx):
+    """Delete the row :func:`seed_matrix_document` wrote (best-effort)."""
+    table = ctx.get("_matrix_document_table")
+    object_key = ctx.get("_matrix_document_key")
+    if not (table and object_key):
+        return
+    try:
+        aws(
+            "dynamodb",
+            "delete-item",
+            "--table-name",
+            table,
+            "--key",
+            json.dumps({"PK": {"S": f"doc#{object_key}"}, "SK": {"S": "none"}}),
+            region=ctx["region"],
+        )
+    except Exception:  # noqa: BLE001
+        print(f"  WARNING: could not remove the seeded matrix document {object_key}")
+
+
 def apply_dynamic_args(ops, ctx, tokens):
     """Replace placeholder args that a real object reference is needed for.
 
@@ -2573,41 +3085,92 @@ def apply_dynamic_args(ops, ctx, tokens):
             args["email"] = VALIDATION_ONLY_CREATE_EMAIL
         ops["createUser"]["args"] = args
 
+    # The one-document reads (MATRIX_DOCUMENT_ARGS) and the object reads refuse a
+    # caller without Test Studio (a Viewer or Reviewer) a key no document is tracked
+    # under, with the refusal a withheld document gets, so the answer does not say
+    # whether a key exists. With a bogus key those allowed-role cells measured that
+    # per-document rule instead of the group floor. Drive them all with one seeded
+    # document every matrix role may read (seed_matrix_document); a disallowed role
+    # still gets the dispatcher's 403, which runs before any resolver.
+    wanted_documents = [f for f in MATRIX_DOCUMENT_ARGS if f in ops]
+    for field in wanted_documents:
+        name = MATRIX_DOCUMENT_ARGS[field]
+        if (ops[field].get("args") or {}).get(name) != RESOLVED_AT_RUNTIME:
+            raise ValueError(
+                f"{field}: args.{name} must be {RESOLVED_AT_RUNTIME!r} in "
+                f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+            )
+    wanted_uris = [
+        f
+        for f in MATRIX_DOCUMENT_URI_FIELDS + MATRIX_DOCUMENT_URI_LIST_FIELDS
+        if f in ops
+    ]
+    # The URI arguments are rebuilt below from the stack's bucket and the seeded
+    # key, so a real URI in the expectations file would be discarded unseen.
+    for field in wanted_uris:
+        args = ops[field].get("args") or {}
+        if field in MATRIX_DOCUMENT_URI_LIST_FIELDS:
+            uris = [f.get("s3Uri") for f in args.get("files") or [{}]]
+        else:
+            uris = [args.get("s3Uri")]
+        if uris != [MATRIX_DOCUMENT_URI_PLACEHOLDER]:
+            raise ValueError(
+                f"{field}: its s3Uri must be {MATRIX_DOCUMENT_URI_PLACEHOLDER!r} in "
+                f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+            )
+    document_key = None
+    if wanted_documents or wanted_uris:
+        document_key = seed_matrix_document(ctx)
+        if document_key:
+            _wait_for_matrix_document(
+                ctx, document_key, tokens.get("Viewer") or tokens.get("Reviewer")
+            )
+            print(f"  matrix document: seeded {document_key}")
+        else:
+            print("  matrix document: could not seed a tracking row")
+    for field in wanted_documents:
+        if not document_key:
+            skip.add(field)
+            continue
+        name = MATRIX_DOCUMENT_ARGS[field]
+        ops[field]["args"] = {**ops[field]["args"], name: document_key}
+
     # getFileContents / getFilePresignedUrl: the bucket allow-list is a DIFFERENT
     # control from the group floor, and the matrix can only exercise one at a time.
     # With a bucket that is not in the allow-list, the resolver refuses every caller
     # with a 403, so the allowed-role cells read as "DENIED but allowed" — the
     # matrix would report the allow-list working as a group-check failure. Point the
-    # matrix at an IN-allow-list bucket with a key that does not exist, so an
-    # allowed role gets a clean 400 "File not found" (auth passed, argument was
-    # bogus — the same shape every mutation op in this file uses) and a disallowed
-    # role still gets the dispatcher's 403.
+    # matrix at an IN-allow-list bucket, at the key of the seeded document (whose
+    # object does not exist), so an allowed role gets a clean 400 "File not found"
+    # (auth passed, argument was bogus — the same shape every mutation op in this
+    # file uses) and a disallowed role still gets the dispatcher's 403. The key has
+    # to be a tracked document's for the reason above: the object-read path refuses
+    # a Viewer or Reviewer an object no tracked document owns.
     #
     # The bucket name is RESOLVED FROM THE STACK rather than written in the YAML,
     # because it is per-deployment. The allow-list refusal itself is asserted
     # offline, where the allow-list contents are known:
     # nested/api-resolvers/src/lambda/get_file_contents_resolver/test_index.py.
-    bucket = _input_bucket(ctx)
-    uri_fields = ("getFileContents", "getFilePresignedUrl")
+    bucket = _input_bucket(ctx) if wanted_uris else ""
     # The batch field takes the same URI inside a list, so the substitution has to
     # reach into it. Written as its own tuple rather than branching on the field
     # name inside one loop, so adding a field to either shape is a one-line edit
     # that cannot accidentally give a batch field a scalar argument the validator
     # would reject before the group floor ever answered.
-    list_fields = ("getFilePresignedUrls",)
-    for field in uri_fields + list_fields:
-        if field not in ops:
-            continue
+    for field in wanted_uris:
         if not bucket:
             skip.add(field)
             print(f"  {field}: could not resolve the stack's input bucket")
             continue
-        uri = f"s3://{bucket}/__sectest-nonexistent-key__.json"
-        if field in list_fields:
+        if not document_key:
+            skip.add(field)
+            continue
+        uri = f"s3://{bucket}/{document_key}"
+        if field in MATRIX_DOCUMENT_URI_LIST_FIELDS:
             ops[field]["args"] = {"files": [{"s3Uri": uri}]}
         else:
             ops[field]["args"] = {"s3Uri": uri}
-        print(f"  {field}: using this stack's input bucket {bucket}")
+        print(f"  {field}: using the seeded document in the input bucket {bucket}")
 
     # Profile writes: `default`, a stack-managed profile and a profile that does not
     # exist yet are written by Admins only (ConfigurationManager
@@ -2631,6 +3194,27 @@ def apply_dynamic_args(ops, ctx, tokens):
                 f"  {', '.join(wanted)}: could not create the harness profile "
                 f"{AUTHOR_PROFILE}"
             )
+
+    # deleteDiscoveryJob: an Author deletes only a job they started, and a job id
+    # that names no row is refused the same way (so the refusal does not say
+    # whether a job exists). Drive it with a running job the matrix Author started
+    # (see seed_discovery_job), so the group floor is what answers.
+    if "deleteDiscoveryJob" in ops:
+        args = ops["deleteDiscoveryJob"].get("args") or {}
+        if args.get("jobId") != RESOLVED_AT_RUNTIME:
+            raise ValueError(
+                f"deleteDiscoveryJob: args.jobId must be {RESOLVED_AT_RUNTIME!r} in "
+                f"{EXPECTATIONS_PATH.name}, because the harness replaces it"
+            )
+        job_id = seed_discovery_job(ctx, tokens.get("Author"))
+        if job_id:
+            ops["deleteDiscoveryJob"]["args"] = {**args, "jobId": job_id}
+            print(
+                f"  deleteDiscoveryJob: using a running job the Author started ({job_id})"
+            )
+        else:
+            skip.add("deleteDiscoveryJob")
+            print("  deleteDiscoveryJob: could not seed a discovery job")
 
     if "getStepFunctionExecution" in ops:
         arn = resolve_execution_arn(ctx, tokens)
@@ -2766,9 +3350,11 @@ def run_group_matrix(ops, ctx, tokens, results, skip_fields=frozenset()):
                 continue
             res = call(ctx["api_base"], field, o["args"], tokens[role])
             st, et, ib, rid = res
-            if role in object_scoped:
+            admits = role in object_scoped or allowed == ANY or role_allowed
+            verdict = unscoped_denial_skip(ctx, role, res, admits, o)
+            if verdict is None and role in object_scoped:
                 verdict = classify_object_scoped(role, st, et, ib, res.authz_control)
-            else:
+            elif verdict is None:
                 verdict = classify(role, allowed, st, et, ib, res.authz_control)
             cells.append(f"{role[:2]}={verdict.cell or verdict.detail}")
             _record(
@@ -2936,6 +3522,211 @@ def run_scope_suite(ctx, tokens, results):
     )
 
 
+#: The stack-managed name the create suite asks an Author to create. Refused
+#: whether or not this stack deploys it: an existing managed profile is Admin-only,
+#: and an absent one is a name a later stack update writes.
+_MANAGED_PROFILE_NAME = "fake-w2"
+
+
+def _profile_names(ctx, token):
+    """The profile names ``token`` lists, or ``None`` when the list is unreadable."""
+    st, body = call_body(ctx["api_base"], "getConfigVersions", {}, token)
+    try:
+        versions = (json.loads(body) or {}).get("versions")
+    except Exception:  # noqa: BLE001 - reported by the caller as unreadable
+        return None
+    if st != 200 or not isinstance(versions, list):
+        return None
+    return {v.get("versionName") for v in versions if isinstance(v, dict)}
+
+
+def _delete_profile_as_admin(ctx, tokens, name):
+    st, body = call_body(
+        ctx["api_base"], "deleteConfigVersion", {"versionName": name}, tokens["Admin"]
+    )
+    if st == 200 and _in_band_success(body):
+        print(f"  removed {name}")
+    else:
+        print(
+            f"  WARNING: could not remove {name} ({st} {body[:200]}); delete it as an Admin"
+        )
+
+
+def run_profile_create_suite(ctx, tokens, results):
+    """Who may create a configuration profile (#2366).
+
+    Four arms, each a real ``updateConfiguration`` Save as:
+
+    * the unscoped **Author** creates a new profile, which the Admin then deletes;
+    * the same Author is refused a **stack-managed name**;
+    * the **scoped** Author, whose scope is one exact entry, is refused that very
+      name (an exact entry grants no create) and a name outside it;
+    * the scoped Author's Save as naming an out-of-scope **copyOf** source is
+      refused for the source, before the source is read.
+
+    On a stack that refuses an unscoped non-admin every profile
+    (``ctx["unscoped_denied"]``: Strict isolation, or tenants granted from
+    outside) the harness scopes the Author to :data:`MATRIX_SCOPE`
+    (``ctx["matrix_scope"]``), so the first two arms exercise the create rule's
+    pattern-scope branch rather than its unscoped one, and say so in their detail.
+    Where it could not scope its users, those two arms are recorded as skipped and
+    not called, since the scope check refuses that Author whatever the create rule
+    says; the scoped arms run either way.
+
+    The pattern-scoped case is also a unit-tested function of the name and the
+    scope (``test_profile_create_rule.py``).
+    """
+    print("\n=== PROFILE CREATE ===")
+    field = "updateConfiguration"
+    admin_names = _profile_names(ctx, tokens["Admin"])
+    if admin_names is None:
+        print("  SKIP (the Admin could not list profiles)")
+        _record(
+            results,
+            field,
+            "author(create)",
+            "SKIP",
+            False,
+            "profile list unreadable",
+            outcome="SKIP",
+        )
+        return
+
+    def save_as(token, name, extra=None):
+        delta = {"saveAsVersion": True, "description": "api-rbac create probe"}
+        delta.update(extra or {})
+        return call(
+            ctx["api_base"],
+            field,
+            {"versionName": name, "customConfig": json.dumps(delta)},
+            token,
+        )
+
+    def expect(principal, res, want_allowed, what):
+        st, et, ib, rid = res
+        why = inconclusive(st, et)
+        allowed = (
+            (not why) and not _denied(st, et, ib) and _in_band_success(res.body or "")
+        )
+        denied = (not why) and _denied(st, et, ib)
+        passed = allowed if want_allowed else denied
+        _record(
+            results,
+            field,
+            principal,
+            st,
+            passed,
+            f"INCONCLUSIVE: {why}"
+            if why
+            else f"expect {'allowed' if want_allowed else 'denial'} ({what}); got {st}/{et}/{ib} {res.message[:160]}",
+            et,
+            ib,
+            rid,
+            control=res.authz_control,
+            message=res.message or "",
+            gap=_inconclusive_gap(st) if why else None,
+            outcome="ERROR" if why else None,
+        )
+        print(
+            f"  {principal}: {what} -> {st}/{et or ib} ({'OK' if passed else 'PROBLEM'})"
+        )
+        return allowed
+
+    created = f"sectest-rbac-create-{uuid.uuid4().hex[:8]}"
+    # With the matrix users scoped (seed_matrix_scopes) the Author reaches every
+    # profile through its pattern scope, so its arms run.
+    reason = None if ctx.get("matrix_scope") else ctx.get("unscoped_denied")
+    author = (
+        f"pattern-scoped Author ({ctx['matrix_scope']})"
+        if ctx.get("matrix_scope")
+        else "unscoped Author"
+    )
+    if reason:
+        # The unscoped Author is refused every profile here, so neither of its arms
+        # can show the create rule answering: the create would be refused and the
+        # stack-managed name refused whatever the rule says. Not called, so nothing
+        # is created either.
+        for principal in ("author(create)", "author(stack-managed-name)"):
+            _record(
+                results,
+                field,
+                principal,
+                "SKIP",
+                False,
+                f"skipped: {reason} - the unscoped Author is refused every "
+                "configuration profile, so this arm cannot exercise the create rule",
+                outcome="SKIP",
+            )
+        print(f"  SKIP unscoped Author arms (skipped: {reason})")
+    elif expect(
+        "author(create)",
+        save_as(tokens["Author"], created),
+        True,
+        f"{author} creates '{created}'",
+    ):
+        names = _profile_names(ctx, tokens["Admin"]) or set()
+        _record(
+            results,
+            field,
+            "author(created-listed)",
+            200,
+            created in names,
+            f"the created profile {'is' if created in names else 'is NOT'} listed",
+        )
+        _delete_profile_as_admin(ctx, tokens, created)
+
+    managed_absent = _MANAGED_PROFILE_NAME not in admin_names
+    if (
+        not reason
+        and expect(
+            "author(stack-managed-name)",
+            save_as(tokens["Author"], _MANAGED_PROFILE_NAME),
+            False,
+            f"{author} creates '{_MANAGED_PROFILE_NAME}'",
+        )
+        is True
+        and managed_absent
+    ):
+        _delete_profile_as_admin(ctx, tokens, _MANAGED_PROFILE_NAME)
+
+    if "scoped" not in tokens:
+        print("  SKIP scoped arms (scoped user unavailable)")
+        _record(
+            results,
+            field,
+            "scoped(create)",
+            "SKIP",
+            False,
+            "scoped user unavailable",
+            outcome="SKIP",
+        )
+        return
+    for name, what in (
+        (SCOPE_VERSION, "exact scope entry grants no create"),
+        (f"rbac-test-out-of-scope-{uuid.uuid4().hex[:6]}", "name outside the scope"),
+    ):
+        if expect(
+            f"scoped(create {what})", save_as(tokens["scoped"], name), False, what
+        ):
+            _delete_profile_as_admin(ctx, tokens, name)
+    res = save_as(tokens["scoped"], SCOPE_VERSION, {"copyOf": OUT_OF_SCOPE_VERSION})
+    named_source = f"'{OUT_OF_SCOPE_VERSION}'" in (res.message or res.body or "")
+    if expect(
+        "scoped(copyOf out of scope)", res, False, "copyOf source outside the scope"
+    ):
+        _delete_profile_as_admin(ctx, tokens, SCOPE_VERSION)
+    _record(
+        results,
+        field,
+        "scoped(copyOf refused for the source)",
+        res[0],
+        named_source,
+        "the refusal names the copyOf source"
+        if named_source
+        else f"the refusal does not name the copyOf source: {(res.message or res.body or '')[:160]}",
+    )
+
+
 #: The operation the document-bytes arm drives. The single-object presign rather
 #: than ``getFileContents``, because it is the capability-issuing one — a refusal
 #: that leaked here would hand out a URL carrying its own authorization for the
@@ -2953,12 +3744,17 @@ def run_document_bytes_scope_suite(ctx, tokens, results):
     the stack, so it SKIPs where the other three still reach a verdict. Folding it
     in would make one suite answer two availability questions.
 
-    The group matrix cannot assert this either. Every principal it drives is
-    unscoped, and ``document_scope.assert_document_in_scope`` is a documented no-op
-    for an unscoped caller, so the matrix's nonexistent-key argument never reaches
-    the control at all — which is also why ``object_scoped_roles:`` is the wrong
-    vehicle for these fields: that key declares a ROLE the per-object control
-    refuses, and the axis here is ``allowedConfigVersions``, not a group.
+    The group matrix cannot assert this either. It drives these fields with the
+    key of the document the harness seeds for the run (``seed_matrix_document``),
+    which is in scope for every principal it drives: where isolation is off they
+    are unscoped and ``document_scope.assert_document_in_scope`` is a documented
+    no-op for them, and where the harness scopes its users (``seed_matrix_scopes``)
+    the scope covers every profile, so the control admits them. Its cells are
+    therefore judged on the group floor, and say nothing about a scoped caller's
+    access to a document outside their scope, which is the assertion only this
+    suite makes. That is also why ``object_scoped_roles:`` is the wrong vehicle for
+    these fields: that key declares a ROLE the per-object control refuses, and the
+    axis here is ``allowedConfigVersions``, not a group.
 
     Two arms, and both have to hold:
 
@@ -3539,7 +4335,13 @@ def main():
 
     ops, known_gaps = load_expectations()
     ctx = resolve_stack(args.stack_name, args.region)
+    ctx["unscoped_denied"] = detect_unscoped_denial(args.stack_name, args.region)
     print(f"Stack: {args.stack_name} ({args.region})")
+    if ctx["unscoped_denied"]:
+        print(
+            f"NOTE: {ctx['unscoped_denied']}: an unscoped non-admin is refused every "
+            f"profile, so the harness scopes its users to {MATRIX_SCOPE} for the run"
+        )
     print(f"UI user pool: {ctx['user_pool']}  client: {ctx['client']}")
     print(f"API base: {ctx['api_base']}")
     print(f"UsersTable: {ctx['users_table']}  circuit_breaker={ctx['circuit_breaker']}")
@@ -3579,6 +4381,7 @@ def main():
         skip_fields = apply_dynamic_args(ops, ctx, tokens)
         run_group_matrix(ops, ctx, tokens, results, skip_fields)
         run_scope_suite(ctx, tokens, results)
+        run_profile_create_suite(ctx, tokens, results)
         run_document_bytes_scope_suite(ctx, tokens, results)
         run_token_negatives(ctx, tokens, results)
         _run_mcp_suite(ctx, tokens, results)
@@ -3703,6 +4506,8 @@ def main():
         # Always remove any agent-job rows the IDOR suite seeded (independent of
         # --no-teardown, which only preserves the Cognito users for debugging).
         cleanup_seeded_agent_jobs(ctx)
+        cleanup_seeded_discovery_jobs(ctx)
+        cleanup_seeded_matrix_document(ctx)
         cleanup_seeded_inbox_messages(ctx)
         cleanup_author_profile(ctx)
         if args.no_teardown:

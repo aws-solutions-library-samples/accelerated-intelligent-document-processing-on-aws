@@ -1,5 +1,6 @@
 ---
 title: "Test Studio"
+description: "Interactive testing with curated datasets"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -7,7 +8,7 @@ SPDX-License-Identifier: MIT-0
 
 # Test Studio
 
-The Test Studio provides a comprehensive interface for managing test sets, running tests, and analyzing results directly from the web UI.
+The Test Studio provides a comprehensive interface for managing test sets, running tests, and analyzing results directly from the web UI. To use it to tune a configuration on your own documents, follow [Measure, Tune, Re-measure](measure-tune-remeasure.md).
 
 ## What to expect
 
@@ -41,9 +42,13 @@ Each point below is stated in full in the section it links to.
   ([RealKIE-FCC-Verified](#realkie-fcc-verified), [ExtractBench Pro](#extractbench-pro)),
   and on single-section documents every graded packet metric is `1.0`
   ([Graded Packet Metrics](#graded-packet-metrics-run-level)).
-- **A run started from the CLI shows `EVALUATING` until someone opens Test Studio,**
-  because the Test Studio page's status poll is what completes the run and queues its
-  aggregation ([Lifecycle flows](#2-test-run-management)).
+- **A run started from the CLI finishes with no one watching.** The scheduled test
+  run sweeper (`TestRunSweeperFunction`, run every five minutes by the
+  `TestRunSweepRule` EventBridge rule) completes a run whose documents have all
+  finished and queues its aggregation, as Test Studio's status poll does while the
+  page is open. It visits only runs started in the last seven days, so a run older
+  than that which never completed still needs one view in Test Studio
+  ([Lifecycle flows](#2-test-run-management)).
 - **Test-run documents are not in the Document List's default Production view**
   ([Where a run's documents appear](#where-a-runs-documents-appear)).
 
@@ -92,7 +97,18 @@ Either way you generate from a plain-language description of a document type or
 from an existing configuration profile's document class. You can add an optional
 **scenario** theme (with an AI **Suggest** helper), choose a **quality** level
 (faster vs. higher quality), and see an estimated cost/time band before starting.
-Generation is available to users in the `Admin` or `Author` group.
+Generation is available to users in the `Admin` or `Author` group, and an Author
+is also held to the profile-write rule for the configuration profile the job writes
+its document class into or reads it from
+([Who can write which profile](extensions/idp-data-generator.md#who-can-write-which-profile)).
+When the request names that profile, a refusal comes back before anything is
+queued. Generating from a description alone does not name it: the job writes the
+class into `bootstrap-<class>`, a name known only once the schema is written, so the
+rule is applied after that one schema-authoring model call. An Author whose scope
+does not let them create that profile (for example one scoped to exact profile names,
+or to patterns that do not match `bootstrap-*`) sees the job fail with the reason,
+and a new test set it was generating into is marked **FAILED**. An Admin can create
+the profile first, or give the Author a scope pattern that covers it.
 Generation runs as a background job. A new set is listed straight away with a
 **Generating** status, and that status shows the job's progress until it
 completes. A new set's name whose id is already taken is refused when the job is
@@ -788,7 +804,8 @@ way records `testSetDraftVersion` when a transition was open, so its result can 
 "current labels, draft toward v2" rather than nothing.
 
 To score exactly the labels a published version preserved, pick that version under
-**Test set version** on the run form. The run records it as `testSetVersion`, and the
+**Test set version** on the run form, or pass `--test-set-version` to `idp-cli process
+--test-set` (`test_set_version=` to the SDK's `batch.process`). The run records it as `testSetVersion`, and the
 file copier stages that version's snapshot (`{testSetId}/versions/{n}/baseline/`)
 rather than the live baselines. This is the counterpart of pinning a configuration
 revision, and for the same reason: two runs are comparable only when both name what
@@ -1124,6 +1141,13 @@ review queues that list it; the form says so while no set is selected. Assignmen
 can be changed later from **Edit scope** without recreating the account, and
 clearing them removes access to every set rather than granting all of them.
 
+A user can hold `Annotator` alongside a higher role, for example a Reviewer who is
+also in the Annotator group through the Cognito console or an identity provider
+claim. User Management lists such a user under the higher role, and still shows
+their test sets in the **Test Set Scope** column and in **Edit scope**, because the
+scope check applies `allowedTestSets` to anyone in the Annotator group. Admin and
+Author are never test-set scoped, so the field is not offered for them.
+
 ### What an annotator sees
 
 Signing in, an annotator lands directly in their queue; if they have several
@@ -1218,11 +1242,85 @@ none of those roles is not shown the documents a test run submits, their evaluat
 reports or their ground truth, in the Document List or anywhere else in the API (see
 [Test Studio run documents](rbac.md#test-studio-run-documents)).
 
+### Adding and removing list items and fields
+
+Ground truth often needs more than corrected values: a line item or transaction the
+extraction missed, a row it invented, or a field it did not return at all. While a
+document is yours to edit, the **Visual Editor** tab offers three controls for these, each
+driven by the section's class schema in the configuration the labels were written
+under:
+
+- **Add item**, under every list whose items the schema describes (an invoice's line
+  items, a statement's transactions), adds an empty item with every field the schema
+  gives its items. Fill in the values; an item you leave empty is saved with every value
+  `null`, which evaluation reads as a row with nothing in it.
+- A **remove** button beside each item of such a list removes that item. Its confidence
+  and bounding box go with it, so the items after it keep their own.
+- **Add field**, under the section's fields and under each group of fields, lists the
+  fields the schema declares that the extraction left out, and adds the one you choose,
+  empty. A group or list the extraction returned as `null`, such as an address it did
+  not find, shows **Add its fields** or **Add item** in place of its input, which fills
+  it in from the schema the same way.
+
+A value you type into one of these is yours, so it shows no model confidence, and text
+you type into one of their number or true/false fields, or into any such field that
+was empty, is saved as a number or a boolean where it reads as one.
+
+The schema's bounds apply: **Add item** is unavailable once a list holds its
+`maxItems`, and **remove** once it is down to its `minItems`, each saying why. **Save**
+and **Process Changes** also refuse labels that break the schema's list sizes or
+required fields, which the **JSON Editor** tab can still do, and name the first five
+problems with a count of the rest; problems the labels already had when you opened them
+do not block a save. The server applies the same rule when a section's labels are saved
+as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
+`saveTestSetDocumentSection`), against the stored labels and the section's
+current draft, which is what Process Changes sends, and the class schema of the profile stamped on the stored
+labels, else the set's profile, else the active one, so labels sent by another client or
+through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). Labels are
+not checked where the class schema or the stored labels cannot be read, or where that
+profile is not one you may read: the set's own profile always is, another profile must
+be in your configuration scope, and the active one is used only for an account with no
+scope.
+Labels uploaded in a zip and the completion of a review copy (`completeSectionReview`)
+are not checked on the server.
+
+The controls are hidden in three cases, and in the first and last a note says why. While
+a **Show Fields** filter is on, because an item added there would be hidden as it is
+added; a document with confidence alerts opens filtered to them, so choose **All
+fields** to add or remove items. While real values of a tokenized document are shown.
+And where the section's class schema cannot be read: the configuration the labels were
+written under is still loading, is not one your account may read, or does not define the
+class in a form the controls can read, such as a class from before the JSON Schema
+configuration format. A section whose extraction returned no fields still offers **Add
+field** (or **Add its fields**), so its labels can be written from the schema.
+Where the class schema refers (`$ref`) to a definition it does not have, a warning names
+the reference: the fields there offer no **Add item** or **Add field**, and the save check
+does not look at them, until an Admin corrects the class.
+
+The changes are saved like any other edit: **Save** keeps them in the draft and
+**Process Changes** writes them as reviewed ground truth, with each changed value in the
+label's edit history under your name. A test run evaluates the labels as saved, so an
+added item is a row the extraction is expected to find, and a removed one is not.
+The label's edit history matches a list's items by their content, so removing or adding
+an item records that one item, with its values, and an edit inside an item records the
+values that changed.
+
+These controls are in Test Studio annotation only. A Production review, and the direct
+edit of a processed document, correct the values a run extracted and keep their
+existing controls; their **JSON Editor** tab still edits the whole result.
+
 ### Working the queue collaboratively
 
-- **One shared queue per set.** Every annotator pulls from the same worst-first
-  list; there is no manual assignment.
-- **Claim to lock.** Opening a document claims it. A document claimed by someone
+- **One shared queue per set.** Every annotator works from the same worst-first
+  list. An Admin can also assign documents: select them and choose **Assign to…**
+  to give them to one of the Annotators listed on the queue, or **Unassign** to
+  release them; the **Annotators** table shows who holds what. The queue's
+  **Settings** set its eligible Annotators and a time limit, which only schedules a
+  reminder to the assigned Annotator: an assignment does not expire.
+- **Claim to lock.** A document opens read-only until you choose **Claim**, from its
+  row, from the edit screen's notice, or with **Claim (n)** for several selected
+  documents; it is then assigned to you (see the
+  [Annotator guide](review-queues.md#annotator-guide)). A document claimed by someone
   else drops out of everyone else's "next in queue", so parallel annotators
   self-partition without colliding — and the work self-balances, since whoever
   finishes first takes the next worst document.
@@ -1235,8 +1333,7 @@ reports or their ground truth, in the Document List or anywhere else in the API 
 Documents with no labels at all sort **first** — an unlabeled document is the
 least trustworthy thing in the set, not the most.
 
-Not yet supported: explicit per-annotator assignment, multi-reviewer agreement
-and adjudication, and review time-boxes.
+Not yet supported: multi-reviewer agreement and adjudication.
 
 ### Correcting a misclassified document
 
@@ -1565,7 +1662,7 @@ be able to discard the team's annotation work.
 The Test Studio supports running tests with specific Configuration Profiles and
 revisions:
 - **Profile selection**: Choose from available Configuration Profiles (e.g., `default`, `Production`, `lending`)
-- **Revision selection**: Pin an exact revision of that profile, or leave it on **Current**. The picker appears only when the profile has revision history.
+- **Revision selection**: Pin an exact revision of that profile, or leave it on **Current**. The picker appears only when the profile has revision history. A revision other than the current one follows the rule for restoring it: an Author may pin any revision of a profile they can edit, and only an Admin may pin an older revision of `default` or of a stack-managed profile. The same rule applies to a draft-labeling run ([Running a chosen revision](rbac.md#running-a-chosen-revision)).
 - **Tracking**: Each run records both the profile and the pinned revision, shown in the run list, results, comparison view, and exports
 - **Comparison**: Compare two runs of the *same* profile at different revisions — this is how you tell "the prompt change helped" from "the ground truth moved", because each run also pins the test-set version it scored against
 - **Retention**: A revision pinned by a run is exempt from revision pruning, so later saves never push it out of the profile's history, but its body still expires `DataRetentionInDays` after the revision was cut, like every revision's ([Retention](configuration-profiles.md#retention))
@@ -1575,11 +1672,32 @@ revisions:
 
 For full details on configuration profiles and their revisions, see [configuration-profiles.md](configuration-profiles.md).
 
+### Deleting test runs
+Deleting a run from **Test Executions** removes its record, its documents, the
+ground truth staged for it in the Evaluation Baseline bucket, and its documents'
+rows in the [reporting database](reporting-database.md): the evaluation, section,
+metering, review and rule validation objects the reporting step wrote for each of
+the run's documents. They are found by the names the reporting step gives each
+document, so no other run's rows and no other document's are removed. The
+reporting bucket is listed from the day before the run was created to the day
+after it completed, with no upper bound for an aborted run, whose documents
+can finish after the abort. The rows are deleted in the background just after the run is deleted;
+if that fails, `clean-test-run-reporting` below removes them. The reporting bucket
+is versioned, so each object is deleted with every earlier version and delete
+marker it has, and the rows cannot be restored from a noncurrent version. The hourly
+and daily metering rollups combine many documents in a row and are not changed.
+
+A run deleted by an earlier release left its reporting rows in place. To remove
+them, run `idp-cli clean-test-run-reporting --stack-name <stack>` to see what
+would be deleted, then again with `--apply`
+([`clean-test-run-reporting`](idp-cli.md#clean-test-run-reporting)). The Analytics
+agent leaves out the rows of any folder named like a run either way.
+
 ### Test States
 - **QUEUED**: File copying jobs queued in SQS
 - **RUNNING**: Files being copied and processed
 - **EVALUATING**: Documents processed, evaluation in progress
-- **COMPLETE**: Test finished successfully, with every document processed and none recorded as failed. Documents are scored too unless the run had nothing to score them against — a test set with no published ground truth, or a configuration profile with `evaluation.enabled` false — in which case the run still completes and reports its cost and timing, and the results page says which of the two applies in place of the accuracy figures. ⚠️ One case reports COMPLETE while a document did fail: promoting a document to an evaluation baseline overwrites the evaluation outcome the run is counted from, so a promoted document whose evaluation had failed is no longer counted as failed
+- **COMPLETE**: Test finished successfully, with every document processed and none recorded as failed. Documents are scored too unless the run had nothing to score them against — a test set with no published ground truth, or a configuration profile with `evaluation.enabled` false — in which case the run still completes and reports its cost and timing, and the results page says which of the two applies in place of the accuracy figures. A metric a run has no value for reads **Not scored** on the results and comparison pages, never 0, and a table of metrics none of which was measured is not shown. ⚠️ One case reports COMPLETE while a document did fail: promoting a document to an evaluation baseline overwrites the evaluation outcome the run is counted from, so a promoted document whose evaluation had failed is no longer counted as failed
 - **PARTIAL_COMPLETE**: Test finished with some documents failed. A document whose evaluation failed or timed out (`EvaluationStatus` `FAILED` or `TIMED_OUT`) counts as failed, and the run's metrics cover the documents that were scored
 - **FAILED**: Errors during processing
 - **ABORTED**: Test run manually stopped before completion
@@ -2244,35 +2362,31 @@ flowchart LR
     WF -->|"docs finish"| RunDDB
     CLI -. exits .-> Nothing((no poller))
 
-    WF -. no event / no rule .-> Gap[/"Status stays QUEUED<br/>testRunResult never written"/]
-
-    Later([User logs into Test Studio<br/>hours later]) --> UI[UI Executions page]
-    UI -->|"per-row getTestRunStatus poll"| RunDDB
-    RunDDB -->|"deferred:<br/>Status→COMPLETE + enqueue"| AggQ[SQS aggregation queue]
+    Rule["TestRunSweepRule<br/>rate(5 minutes)"] --> Sweeper[TestRunSweeperFunction]
+    Sweeper -->|"runs started in the last 7 days:<br/>all docs terminal ⇒<br/>Status→COMPLETE + enqueue"| RunDDB
+    Sweeper --> AggQ[SQS aggregation queue]
     AggQ --> Agg[Aggregation]
     Agg -->|"write testRunResult"| RunDDB
-    RunDDB -.->|"badge clears"| UI
 ```
 
-The CLI creates the run and walks away. The workflow processes every
-document, but **nothing writes to the aggregate `testrun#` row** — Test
-Studio has no event listener, no scheduled Lambda, and no completion hook
-that transitions the run. `Status` stays at `QUEUED` and `testRunResult`
-never appears, so the row's UI display sits at `EVALUATING` until a person
-opens Test Studio.
+The CLI creates the run and walks away, and the workflow processes every
+document. With no browser polling and no `idp-cli --wait` running, the
+scheduled test run sweeper is what moves the run on: the `TestRunSweepRule`
+EventBridge rule invokes `TestRunSweeperFunction` every five minutes, and it
+reconciles every run that could still change, using the same derivation
+(`idp_common.testrun_status`) as the `getTestRunStatus` resolver. When all of a
+run's documents have terminated it sets the run's `Status`, `CompletedAt` and
+file counts and enqueues aggregation, so `testRunResult` is written and the run
+shows its result the next time anyone looks, with nobody having opened Test
+Studio in between.
 
-When that finally happens, the Executions page mounts, the per-row
-`getTestRunStatus` poll fires against every non-terminal row, and each one
-does the deferred transition + aggregation enqueue in turn. That is why a
-hands-off CLI loop that produces test runs while no one is watching shows a
-wall of `EVALUATING` badges the next time an operator logs in — they clear
-over the next few minutes as aggregation catches up. It is a design choice
-(the alternative was to fan out multi-minute Lambda invocations on every
-Executions page load), not a defect.
-
-If truly no-UI-needed catch-up is required, a Test-Studio-side completion
-listener could enqueue into the aggregation queue directly. That is not
-shipped today.
+The sweep has two bounds worth knowing. It visits only runs whose
+`InitialEventTime` is within the last seven days (`SWEEP_WINDOW_DAYS`), so a run
+older than that which never completed, such as one that stalled before the
+sweeper was deployed, is still completed by one view in Test Studio, or by
+invoking the function by hand with `{"windowDays": N}`. And each pass
+reconciles at most 50 runs (`MAX_RUNS_RECONCILED`), so a backlog larger than
+that clears over several passes rather than in one.
 
 ### Where a run's documents appear
 

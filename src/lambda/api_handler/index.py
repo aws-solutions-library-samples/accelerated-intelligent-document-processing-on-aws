@@ -45,7 +45,7 @@ s3_client = boto3.client(
 # Environment variables
 STAGING_BUCKET = os.environ.get("STAGING_BUCKET_NAME", "")
 OUTPUT_BUCKET = os.environ.get("OUTPUT_BUCKET_NAME", "")
-DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_IN_DAYS", "30"))
+DATA_RETENTION_DAYS = int(os.environ.get("DATA_RETENTION_IN_DAYS", "365"))
 MAX_FILE_SIZE_BYTES = int(os.environ.get("MAX_FILE_SIZE_BYTES", "5368709120"))  # 5GB
 PRESIGNED_URL_EXPIRY_SECONDS = int(
     os.environ.get("PRESIGNED_URL_EXPIRY_SECONDS", "3600")

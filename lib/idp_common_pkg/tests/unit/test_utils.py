@@ -915,6 +915,74 @@ class TestRepairTruncatedJson:
         if result is not None:
             assert info["repair_succeeded"] is True
 
+    @staticmethod
+    def _one_row_reply_cut_after_a_comma(items: int) -> str:
+        """A confidence reply for one list row whose nested list was cut off.
+
+        The shape of the reply that stalled a shard's confidence pass (#2921): a
+        list nested in an object, cut where closing what is open is not enough.
+        """
+        leaf = {"confidence": 0.9, "confidence_reason": "Matches the page text."}
+        text = json.dumps({"history": [{"budget": [leaf] * items}]}, indent=2)
+        return text[: text.rfind(",", 0, len(text) - 50) + 1]
+
+    def test_a_list_nested_in_an_object_keeps_its_complete_rows(self):
+        """Closing a cut nests the closers: ``]`` before ``}`` for ``{"x": [``."""
+        text = self._one_row_reply_cut_after_a_comma(10)
+
+        result, info = repair_truncated_json(text)
+
+        assert info["repair_method"] == "truncated_to_last_complete_element"
+        assert result is not None
+        budget = result["history"][0]["budget"]
+        # Nine complete entries, and the tenth up to the value before its cut.
+        assert len(budget) == 10
+        assert budget[8] == {
+            "confidence": 0.9,
+            "confidence_reason": "Matches the page text.",
+        }
+        assert budget[9] == {"confidence": 0.9}
+
+    def test_a_long_cut_reply_is_repaired_in_few_parses(self, monkeypatch):
+        """A reply cut at a 10,000-token output limit (about 40 KB here) is repaired
+        with a number of parse attempts that does not grow with its length.
+
+        The search this replaced re-parsed shorter and shorter prefixes, and on this
+        shape it never found one, so it ran to the start of the text and kept a
+        Lambda function busy until its timeout (#2921).
+        """
+        text = self._one_row_reply_cut_after_a_comma(400)
+        assert len(text) > 40_000
+        real_loads = json.loads
+        calls = {"n": 0}
+
+        def counting_loads(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] > 100:
+                raise AssertionError("repair_truncated_json parsed more than 100 times")
+            return real_loads(*args, **kwargs)
+
+        monkeypatch.setattr(json, "loads", counting_loads)
+
+        result, info = repair_truncated_json(text)
+
+        assert result is not None
+        assert info["repair_succeeded"] is True
+        assert len(result["history"][0]["budget"]) == 400
+        assert calls["n"] <= 30
+
+    def test_the_latest_parseable_cut_is_found_before_a_malformed_tail(self):
+        """A malformed value part-way through stops the cut there, keeping the rows
+        before it, rather than losing the whole reply."""
+        rows = ", ".join(f'{{"id": {i}}}' for i in range(50))
+        text = '{"rows": [' + rows + ', {"id": NaNx}, {"id": 51}, {"id": 52'
+
+        result, info = repair_truncated_json(text)
+
+        assert result is not None
+        assert info["repair_method"] == "truncated_to_last_complete_element"
+        assert [r["id"] for r in result["rows"]] == list(range(50))
+
 
 @pytest.mark.unit
 @pytest.mark.skipif(

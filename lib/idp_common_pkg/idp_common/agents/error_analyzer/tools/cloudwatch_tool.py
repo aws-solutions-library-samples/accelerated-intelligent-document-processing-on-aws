@@ -11,12 +11,12 @@ as a thin orchestration layer.
 """
 
 import logging
-import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from strands import tool
 
+from idp_common import deployment_env
 from idp_common.config import get_config
 from idp_common.monitoring.cloudwatch_logs_service import (
     get_stack_log_groups,
@@ -27,7 +27,11 @@ from idp_common.monitoring.cloudwatch_logs_service import (
     search_stack_wide,
 )
 
-from ...common.caller_context import authorize_document, authorize_stack_wide_read
+from ...common.caller_context import (
+    authorize_document,
+    authorize_stack_wide_read,
+    withholds_stack_traces,
+)
 from ..config import create_error_response
 from .dynamodb_tool import fetch_document_record
 from .xray_tool import extract_lambda_request_ids
@@ -110,6 +114,7 @@ def _get_params() -> Dict[str, Any]:
 
 
 @tool
+@withholds_stack_traces
 def search_cloudwatch_logs(
     document_id: str = "",
     filter_pattern: str = "ERROR",
@@ -192,6 +197,7 @@ def search_cloudwatch_logs(
 
 
 @tool
+@withholds_stack_traces
 def search_performance_issues(
     issue_type: str = "performance",
     hours_back: Optional[int] = None,
@@ -326,7 +332,7 @@ def _get_stack_name(document_record: Optional[Dict[str, Any]] = None) -> str:
         except Exception as exc:
             logger.warning("Failed to extract stack name from document ARN: %s", exc)
 
-    env_stack_name = os.environ.get("AWS_STACK_NAME", "")
+    env_stack_name = deployment_env.getenv("AWS_STACK_NAME", "")
     if env_stack_name:
         return env_stack_name
 

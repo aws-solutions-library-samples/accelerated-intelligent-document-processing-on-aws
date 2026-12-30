@@ -9,8 +9,40 @@
  */
 
 import React from 'react';
+import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 import { Box, Button, Modal, SpaceBetween } from '@cloudscape-design/components';
 import useGenerateSyntheticForm from './useGenerateSyntheticForm';
+
+const messages = defineMessages<{
+  header: NoMessageValues;
+  cancel: NoMessageValues;
+  generate: NoMessageValues;
+  intro: NoMessageValues;
+}>({
+  header: {
+    id: 'testStudio.generateSyntheticDataModal.header',
+    defaultMessage: 'Generate synthetic documents',
+    description:
+      'Heading of the dialog that generates synthetic documents, opened from the Schema Builder or from a test set page when the Test Set Generator extension is installed.',
+  },
+  cancel: {
+    id: 'testStudio.generateSyntheticDataModal.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Button of the Generate synthetic documents dialog that closes it without starting anything.',
+  },
+  generate: {
+    id: 'testStudio.generateSyntheticDataModal.generate',
+    defaultMessage: 'Generate',
+    description: 'Button of the Generate synthetic documents dialog that starts the generation job. Short.',
+  },
+  intro: {
+    id: 'testStudio.generateSyntheticDataModal.intro',
+    defaultMessage:
+      'Generate labeled synthetic documents (PDF + ground-truth JSON) with the Test Set Generator. This starts a background job; the resulting test set appears here when it completes.',
+    description:
+      'Introduction at the top of the Generate synthetic documents dialog. Test Set Generator is the name of the extension; keep PDF and JSON as they are.',
+  },
+});
 
 interface GenerateSyntheticDataModalProps {
   visible: boolean;
@@ -33,6 +65,7 @@ const GenerateSyntheticDataModal = ({
   initialClassName,
   initialDestination,
 }: GenerateSyntheticDataModalProps): React.JSX.Element => {
+  const intl = useIntl();
   const form = useGenerateSyntheticForm({
     active: visible,
     initialMode: initialTab,
@@ -56,15 +89,15 @@ const GenerateSyntheticDataModal = ({
     <Modal
       visible={visible}
       onDismiss={handleDismiss}
-      header="Generate synthetic documents"
+      header={intl.formatMessage(messages.header)}
       footer={
         <Box float="right">
           <SpaceBetween direction="horizontal" size="xs">
             <Button variant="link" onClick={handleDismiss} disabled={form.submitting}>
-              Cancel
+              <FormattedMessage {...messages.cancel} />
             </Button>
             <Button variant="primary" loading={form.submitting} disabled={!form.canSubmit} onClick={handleGenerate}>
-              Generate
+              <FormattedMessage {...messages.generate} />
             </Button>
           </SpaceBetween>
         </Box>
@@ -72,8 +105,7 @@ const GenerateSyntheticDataModal = ({
     >
       <SpaceBetween size="m">
         <Box variant="p" color="text-body-secondary">
-          Generate labeled synthetic documents (PDF + ground-truth JSON) with the Test Set Generator. This starts a background job; the
-          resulting test set appears here when it completes.
+          <FormattedMessage {...messages.intro} />
         </Box>
         {form.fields}
       </SpaceBetween>

@@ -183,6 +183,13 @@ REJECTED_OPTIONS: dict[str, RejectedOption] = {
             "the Bedrock Data Automation OCR backend runs its own models on the "
             "document, so they cannot go through a LambdaHook",
         ),
+        RejectedOption(
+            "section_vectors",
+            Condition("classification.section_vectors.enabled", (True,)),
+            "section search embeds each section with the stack's pinned Bedrock "
+            "embedding model, which no profile setting can route through a "
+            "LambdaHook",
+        ),
     )
 }
 
@@ -226,6 +233,7 @@ HOOK_ONLY_TREATMENT: dict[str, Treatment] = {
     "knowledge_base_query": Treatment("refused_feature", "knowledge_base_query"),
     "blueprint_mode": Treatment("rejected_option", "blueprint_mode"),
     "bda_ocr_backend": Treatment("rejected_option", "bda_ocr_backend"),
+    "section_vectors": Treatment("rejected_option", "section_vectors"),
     "sdk_local_discovery": Treatment(
         "outside_the_stack",
         reason=(
@@ -286,6 +294,9 @@ USED_ONLY_WHEN: dict[str, tuple[Condition, ...]] = {
     "extraction.validation.escalation_model": (
         Condition("extraction.validation.fail_action", ("escalate",)),
     ),
+    "extraction.agentic.correction_pass.model_id": (
+        Condition("extraction.agentic.correction_pass.enabled", (True,)),
+    ),
     "extraction.confidence.model": (
         Condition("extraction.confidence.mode", ("off",), negate=True),
     ),
@@ -316,6 +327,9 @@ EMPTY_IS_NOT_A_BEDROCK_CALL: dict[str, str] = {
         "escalates on extraction.model, which is checked on its own"
     ),
     "extraction.confidence.escalation_model": "turns escalation off",
+    "extraction.agentic.correction_pass.model_id": (
+        "runs the correction pass on extraction.model, which is checked on its own"
+    ),
 }
 
 #: ``evaluation.semantic_method.model_id`` is used only by a SEMANTIC field that
@@ -866,10 +880,11 @@ def active_profile_hook_only_state(
     :data:`ACTIVE_PROFILE_UNKNOWN` (no active-profile pointer) or
     :data:`DEFAULT_PROFILE_MISSING`; every answer but :data:`HOOK_ONLY_OFF` refuses.
     """
-    import os
     import time
 
-    table = config_table_name or os.environ.get("CONFIGURATION_TABLE_NAME", "")
+    from idp_common import deployment_env
+
+    table = config_table_name or deployment_env.getenv("CONFIGURATION_TABLE_NAME", "")
     if not table:
         return HOOK_ONLY_OFF
     now = time.monotonic()

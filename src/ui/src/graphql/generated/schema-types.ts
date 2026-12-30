@@ -44,6 +44,7 @@ export type AgentChatMessage = {
   content: Scalars['String']['output'];
   isProcessing?: Maybe<Scalars['Boolean']['output']>;
   messageType?: Maybe<Scalars['String']['output']>;
+  resultFormat?: Maybe<Scalars['Boolean']['output']>;
   role: Scalars['String']['output'];
   sessionId?: Maybe<Scalars['String']['output']>;
   timestamp: Scalars['String']['output'];
@@ -275,6 +276,15 @@ export type CatalogFeature = {
   productCode?: Maybe<Scalars['String']['output']>;
   showInNav?: Maybe<Scalars['Boolean']['output']>;
   source?: Maybe<Scalars['String']['output']>;
+  terraformUnavailable?: Maybe<Scalars['String']['output']>;
+  translations?: Maybe<Array<CatalogFeatureTranslation>>;
+};
+
+/** A catalog feature's name and description in one other language. */
+export type CatalogFeatureTranslation = {
+  description?: Maybe<Scalars['String']['output']>;
+  displayName?: Maybe<Scalars['String']['output']>;
+  locale: Scalars['String']['output'];
 };
 
 export type ChatDocumentMessage = {
@@ -808,7 +818,7 @@ export type ExtensionTerraformFile = {
   name: Scalars['String']['output'];
 };
 
-/** One run of the extension Terraform runner (an ECS task). */
+/** One run of the extension Terraform runner, which was removed in 0.7.1. */
 export type ExtensionTerraformRun = {
   action: Scalars['String']['output'];
   featureId: Scalars['String']['output'];
@@ -859,6 +869,7 @@ export type FeatureHooksRegistration = {
 
 /** CloudFormation Console quick-create URL + metadata for installing/updating a feature. */
 export type FeatureLaunchUrl = {
+  cliCommand?: Maybe<Scalars['String']['output']>;
   deploymentTool?: Maybe<Scalars['String']['output']>;
   featureId: Scalars['String']['output'];
   launchUrl: Scalars['String']['output'];
@@ -866,6 +877,7 @@ export type FeatureLaunchUrl = {
   stackName: Scalars['String']['output'];
   templateUrl: Scalars['String']['output'];
   terraformRunnerEnabled?: Maybe<Scalars['Boolean']['output']>;
+  terraformUnavailable?: Maybe<Scalars['String']['output']>;
   version: Scalars['String']['output'];
 };
 
@@ -965,6 +977,8 @@ export type InboxMessage = {
   createdAt: Scalars['AWSDateTime']['output'];
   id: Scalars['ID']['output'];
   link?: Maybe<Scalars['String']['output']>;
+  messageArgs?: Maybe<Scalars['AWSJSON']['output']>;
+  messageKey?: Maybe<Scalars['String']['output']>;
   metadata?: Maybe<Scalars['AWSJSON']['output']>;
   read: Scalars['Boolean']['output'];
   readAt?: Maybe<Scalars['AWSDateTime']['output']>;
@@ -1288,13 +1302,11 @@ export type Mutation = {
   startCalibrationRun?: Maybe<Scalars['AWSJSON']['output']>;
   startCase?: Maybe<Scalars['AWSJSON']['output']>;
   /**
-   * Admin-only, Terraform host with the extension Terraform runner on: start an
-   * ECS task that installs, updates or uninstalls an extension's published
-   * Terraform module in this account (`action` is `install`, `update` or
-   * `uninstall`). The module comes from this host's catalog and is checked against
-   * its sha256; the caller names only the extension and the action. Refused with
-   * 409 Conflict while another run for the extension is in progress. Returns null
-   * when EnableFeaturePlatform=false (no resolver attached).
+   * Admin-only. Retired: the extension Terraform runner was removed in 0.7.1,
+   * and every call is refused with that reason; install, update or uninstall an
+   * extension with the commands getExtensionTerraformConfiguration returns. Kept
+   * for one release. Returns null when EnableFeaturePlatform=false (no resolver
+   * attached).
    */
   startExtensionTerraformRun?: Maybe<ExtensionTerraformRun>;
   startMultiDocDiscovery?: Maybe<MultiDocDiscoveryJob>;
@@ -1969,6 +1981,7 @@ export type MutationSelectActiveTenantArgs = {
 export type MutationSendAgentChatMessageArgs = {
   enableCodeIntelligence?: InputMaybe<Scalars['Boolean']['input']>;
   enableExternalMcpAgents?: InputMaybe<Scalars['Boolean']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   method?: InputMaybe<Scalars['String']['input']>;
   prompt: Scalars['String']['input'];
   sessionId?: InputMaybe<Scalars['String']['input']>;
@@ -1986,6 +1999,7 @@ export type MutationSendBackReviewItemArgs = {
 export type MutationSendChatDocumentMessageArgs = {
   content?: InputMaybe<Scalars['String']['input']>;
   isProcessing?: InputMaybe<Scalars['Boolean']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   method?: InputMaybe<Scalars['String']['input']>;
   modelId?: InputMaybe<Scalars['String']['input']>;
   prompt: Scalars['String']['input'];
@@ -2402,6 +2416,8 @@ export type ProcessChangesResponse = {
 
 export type ProcessingIssue = {
   code?: Maybe<Scalars['String']['output']>;
+  extractedCount?: Maybe<Scalars['Int']['output']>;
+  lowerBound?: Maybe<Scalars['Boolean']['output']>;
   message?: Maybe<Scalars['String']['output']>;
   rootCause?: Maybe<Scalars['String']['output']>;
   severity?: Maybe<Scalars['String']['output']>;
@@ -2462,9 +2478,8 @@ export type Query = {
    */
   getExtensionTerraformConfiguration?: Maybe<ExtensionTerraformConfiguration>;
   /**
-   * Admin-only, Terraform host: one run of the extension Terraform runner (the
-   * latest for the extension when `runId` is omitted), with the next page of its
-   * log from `logToken`. Returns null when there is no such run.
+   * Admin-only. Retired: the extension Terraform runner was removed in 0.7.1,
+   * and every call is refused with that reason. Kept for one release.
    */
   getExtensionTerraformRun?: Maybe<ExtensionTerraformRun>;
   /**
@@ -2875,6 +2890,11 @@ export type QueryListAgentJobsArgs = {
 };
 
 
+export type QueryListAnnotatorsArgs = {
+  items?: InputMaybe<Array<ReviewItemRefInput>>;
+};
+
+
 export type QueryListBucketFilesArgs = {
   bucketType: Scalars['String']['input'];
   filePattern: Scalars['String']['input'];
@@ -3076,6 +3096,7 @@ export type QuerySearchCasesArgs = {
 
 export type QuerySubmitAgentQueryArgs = {
   agentIds: Array<Scalars['String']['input']>;
+  locale?: InputMaybe<Scalars['String']['input']>;
   query: Scalars['String']['input'];
 };
 
@@ -3112,6 +3133,7 @@ export type QueryValidateTestSetForFinetuningArgs = {
 export type QueueReference = {
   profile: Scalars['String']['output'];
   published: Scalars['Boolean']['output'];
+  reviewRoutingEnabled: Scalars['Boolean']['output'];
   revision?: Maybe<Scalars['Int']['output']>;
   ruleId: Scalars['String']['output'];
   ruleLabel?: Maybe<Scalars['String']['output']>;
@@ -3360,6 +3382,11 @@ export type ReviewItemDetail = {
 export type ReviewItemPage = {
   items: Array<ReviewItem>;
   nextToken?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReviewItemRefInput = {
+  cycleId: Scalars['String']['input'];
+  objectKey: Scalars['String']['input'];
 };
 
 export type ReviewPolicyFailure = {
@@ -4109,9 +4136,11 @@ export type UpdateTestSetInput = {
 export type User = {
   allowedConfigVersions?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   allowedTestSets?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
+  configScopeDenied?: Maybe<Scalars['Boolean']['output']>;
   createdAt?: Maybe<Scalars['AWSDateTime']['output']>;
   eligibleTenants?: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   email: Scalars['String']['output'];
+  isAnnotator?: Maybe<Scalars['Boolean']['output']>;
   persona: Scalars['String']['output'];
   scopeSource?: Maybe<Scalars['String']['output']>;
   scopeTenant?: Maybe<Scalars['String']['output']>;

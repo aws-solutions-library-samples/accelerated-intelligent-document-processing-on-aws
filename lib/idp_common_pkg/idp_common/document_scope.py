@@ -26,16 +26,33 @@ The rule, which every helper below applies identically:
 
 Every refusal is a ``PermissionError`` with an ``Unauthorized`` prefix, which the
 dispatcher maps to HTTP 403, logged at WARNING with a "Denied" verb and no stack
-trace, per the API authorization rules.
+trace, per the API authorization rules. A refusal that decides about the object the
+caller named (out of scope, no profile recorded, no such document or test run, a
+Test Studio run's document) is ``idp_common.api_adapter.ResourceAccessDenied``, the
+subclass the dispatcher labels ``authzControl: "resource"``, and every such branch
+raises it, so the label does not say which rule refused. A refusal that is about the
+caller or the deployment instead (no verified identity, a scope that cannot be
+resolved, an operation a scoped caller cannot use at all) stays a bare
+``PermissionError``, labelled ``resolver``.
 
-:func:`assert_not_hidden_test_run_document` is the second, independent rule: a
-caller holding no group that has Test Studio (``testrun_documents``) is refused a
-document a Test Studio run submitted, with the same refusal.
+:func:`refuse_withheld_document` (:func:`assert_not_hidden_test_run_document`
+for a caller's claims) is the second, independent rule: a caller holding no group
+that has Test Studio (``testrun_documents``) is refused a document a Test Studio run
+submitted, and a key no document is tracked under, with the same refusal. Its
+decision about a tracked document is
+:func:`hides_test_run_document`, for a caller that answers in its own way (a
+listing that leaves the document out, a chat that answers as for a missing one),
+and :func:`is_test_run_document_key` is the document half alone, for the writers
+of a document's evaluation baseline, which refuse a run's document to every role
+with :data:`TEST_RUN_BASELINE_REFUSAL`.
 
-This module reads one item per document (``GetItem`` on ``PK = doc#<key>``,
-``SK = none``), projected to the profile attributes. It deliberately does not walk
-key prefixes the way the object-read path's ``document_scope`` does: every caller
-here names a document by its own key, never an object underneath it.
+This module reads one item per key it is given (``GetItem`` on ``PK = doc#<key>``,
+``SK = none``), projected to the profile attributes, and does not walk key prefixes
+itself the way the object-read path's ``document_scope`` does. Most callers here
+name a document by its own key. The knowledge-base resolver is the exception: it
+walks a cited object's key prefixes longest-first and calls
+:func:`tracked_config_version` once per candidate, memoised across the answer's
+citations, so a key handed in need not be a tracked document.
 """
 
 from __future__ import annotations
@@ -44,6 +61,7 @@ import logging
 from typing import Any, Callable, Iterable, List, Mapping, MutableMapping, Optional
 
 from idp_common import testrun_documents
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.cognito_groups import groups_from_claim
 from idp_common.config_scope import (
     SCOPE_CACHE_TTL_SECONDS,
@@ -183,7 +201,7 @@ def assert_profile_in_scope(
             "caller's allowedConfigVersions.",
             what,
         )
-        raise PermissionError(REFUSAL)
+        raise ResourceAccessDenied(REFUSAL)
 
 
 def refuse_if_scoped(scope: Optional[Iterable[str]], *, operation: str) -> None:
@@ -243,7 +261,7 @@ def assert_document_in_scope(
             "Denied a document operation: no tracked document has that key, so its "
             "configuration profile cannot be determined."
         )
-        raise PermissionError(REFUSAL)
+        raise ResourceAccessDenied(REFUSAL)
     assert_profile_in_scope(scope, version)
 
 
@@ -287,56 +305,172 @@ def require_document_scope(
     return scope
 
 
+#: The answer to a request that would make a Test Studio run's document an
+#: evaluation baseline. ``copyToBaseline`` and ``saveDocumentSectionEdits`` (with a
+#: baseline) refuse it with this text for every role: such a document's ground truth
+#: is its test set's, edited in Test Studio.
+TEST_RUN_BASELINE_REFUSAL = (
+    "A Test Studio run's document cannot be used as an evaluation baseline; edit "
+    "the test set's ground truth instead"
+)
+
+
+def _table_from(tracking_table: Any) -> Callable[[], Any]:
+    """A zero-argument callable returning the table, from a table or such a callable.
+
+    A table is recognised by what it does rather than by being callable, since a
+    test double for one is callable too (the rule ``RunRecordLookup`` applies).
+    """
+
+    def table():
+        if hasattr(tracking_table, "get_item"):
+            return tracking_table
+        return tracking_table()
+
+    return table
+
+
+def _marker_row(table: Callable[[], Any], object_key: str) -> Optional[Mapping]:
+    """The tracking row of ``object_key`` projected to the Test Studio markers, or
+    ``None`` when no document is tracked under it."""
+    names = {
+        f"#m{i}": name for i, name in enumerate(testrun_documents.MARKER_ATTRIBUTES)
+    }
+    return (
+        table()
+        .get_item(
+            Key={"PK": f"{DOCUMENT_PK_PREFIX}{object_key}", "SK": DOCUMENT_SK},
+            ProjectionExpression="PK, " + ", ".join(names),
+            ExpressionAttributeNames=names,
+        )
+        .get("Item")
+    )
+
+
+def is_test_run_document_key(
+    object_key: str,
+    *,
+    tracking_table: Any,
+    item: Any = ABSENT,
+    run_exists: Optional[Callable[[str], bool]] = None,
+) -> bool:
+    """Whether the document tracked under ``object_key`` was submitted by a test run.
+
+    ``testrun_documents.is_test_run_document`` with the reads it needs: ``item`` is
+    the document's tracking row when the caller has already read it (``None`` for no
+    row); otherwise the row is read here, projected to the Test Studio markers.
+    ``tracking_table`` may be a table or a zero-argument callable returning one, and
+    is not built when a row in hand decides. ``run_exists`` is a shared
+    ``RunRecordLookup`` for a caller judging many keys; one is made per call
+    otherwise. An absent row is judged on the key alone.
+    """
+    table = _table_from(tracking_table)
+    if item is ABSENT:
+        item = _marker_row(table, object_key)
+    return testrun_documents.is_test_run_document(
+        object_key,
+        item,
+        run_exists
+        if run_exists is not None
+        else testrun_documents.RunRecordLookup(table),
+    )
+
+
+def hides_test_run_document(
+    groups: Iterable[str],
+    object_key: str,
+    *,
+    tracking_table: Any,
+    item: Any = ABSENT,
+    run_exists: Optional[Callable[[str], bool]] = None,
+) -> bool:
+    """Whether a caller in ``groups`` is withheld the document ``object_key``.
+
+    True only for a caller holding none of ``testrun_documents.TEST_STUDIO_GROUPS``
+    (a Viewer or a Reviewer) and a document a Test Studio run submitted
+    (:func:`is_test_run_document_key`, whose arguments the rest are). A caller who
+    holds one of those groups is answered at once, with no read.
+    """
+    if testrun_documents.may_read_test_run_documents(groups):
+        return False
+    return is_test_run_document_key(
+        object_key, tracking_table=tracking_table, item=item, run_exists=run_exists
+    )
+
+
 def assert_not_hidden_test_run_document(
     claims: Mapping[str, Any],
     object_key: str,
     *,
     tracking_table: Any,
     item: Any = ABSENT,
+    refuse_untracked: bool = True,
 ) -> None:
     """Refuse a document a Test Studio run submitted to a caller without Test Studio.
 
-    A caller holding none of ``testrun_documents.TEST_STUDIO_GROUPS`` (a Viewer or
-    a Reviewer) is not shown test-run documents, so every read of one is refused
-    with :data:`REFUSAL`, the message an out-of-scope document gets. A caller who
-    holds one of those groups returns at once, with no read.
-
-    ``item`` is the document's tracking row when the caller has already read it
-    (``None`` for no row); otherwise the row is read here, projected to the Test
-    Studio markers. ``tracking_table`` may be a table or a zero-argument callable
-    returning one. An absent row is judged on the key alone, so a missing key
-    under a test run's folder is refused like a present one.
+    :func:`refuse_withheld_document` for the caller whose verified ``claims`` these
+    are; the rest of the arguments are its.
     """
-    if testrun_documents.may_read_test_run_documents(caller_groups(claims)):
+    refuse_withheld_document(
+        caller_groups(claims),
+        object_key,
+        tracking_table=tracking_table,
+        item=item,
+        refuse_untracked=refuse_untracked,
+    )
+
+
+def refuse_withheld_document(
+    groups: Iterable[str],
+    object_key: str,
+    *,
+    tracking_table: Any,
+    item: Any = ABSENT,
+    refuse_untracked: bool = True,
+    run_exists: Optional[Callable[[str], bool]] = None,
+) -> None:
+    """Refuse a caller in ``groups`` a document they are not shown.
+
+    A caller holding none of ``testrun_documents.TEST_STUDIO_GROUPS`` (a Viewer or
+    a Reviewer) is not shown test-run documents, so every operation on one is
+    refused with :data:`REFUSAL`, the message an out-of-scope document gets. The
+    decision is :func:`hides_test_run_document`, whose arguments the rest are. A
+    caller holding one of those groups is answered at once, with no read.
+
+    **Such a caller is refused a key no document is tracked under too**, with the
+    same message, so the answer to a key does not depend on whether it names a
+    document, or a folder of a run, that exists. Without that, a missing key under
+    a run's folder (refused, because the folder is a run's) and a missing key
+    anywhere else (answered as missing) would tell the caller which runs exist —
+    the rule :func:`assert_document_in_scope` already applies to a scoped caller.
+    ``item`` is the key's tracking row when the caller has already read it, and
+    ``None`` means there is none. ``refuse_untracked=False`` is for a caller that
+    passes a key which need not be a tracked document (the knowledge-base answer's
+    citation check), and keeps only the test-run rule.
+
+    Each refusal is ``ResourceAccessDenied``: both decide about the key named.
+    """
+    groups = list(groups)
+    if testrun_documents.may_read_test_run_documents(groups):
         return
-
-    def table():
-        # Built on first use, so a row in hand whose markers decide reads nothing.
-        if hasattr(tracking_table, "get_item"):
-            return tracking_table
-        return tracking_table()
-
+    table = _table_from(tracking_table)
     if item is ABSENT:
-        names = {
-            f"#m{i}": name for i, name in enumerate(testrun_documents.MARKER_ATTRIBUTES)
-        }
-        item = (
-            table()
-            .get_item(
-                Key={"PK": f"{DOCUMENT_PK_PREFIX}{object_key}", "SK": DOCUMENT_SK},
-                ProjectionExpression="PK, " + ", ".join(names),
-                ExpressionAttributeNames=names,
-            )
-            .get("Item")
+        item = _marker_row(table, object_key)
+    if item is None and refuse_untracked:
+        logger.warning(
+            "Denied a document operation: no tracked document has that key, and "
+            "the caller has no Test Studio role, so its answer must not say whether "
+            "the key exists."
         )
-    if testrun_documents.is_test_run_document(
-        object_key, item, testrun_documents.RunRecordLookup(table)
+        raise ResourceAccessDenied(REFUSAL)
+    if hides_test_run_document(
+        groups, object_key, tracking_table=table, item=item, run_exists=run_exists
     ):
         logger.warning(
             "Denied a document operation: the document was submitted by a Test "
             "Studio run, and the caller has no Test Studio role."
         )
-        raise PermissionError(REFUSAL)
+        raise ResourceAccessDenied(REFUSAL)
 
 
 def assert_test_runs_in_scope(
@@ -371,5 +505,39 @@ def assert_test_runs_in_scope(
             logger.warning(
                 "Denied a test-run operation: no such run for a scoped caller"
             )
-            raise PermissionError(REFUSAL)
+            raise ResourceAccessDenied(REFUSAL)
         assert_profile_in_scope(scope, config_version_of_item(item), what="test-run")
+
+
+def authorize_document_read(
+    event: Optional[Mapping[str, Any]],
+    object_key: str,
+    *,
+    users_table_name: str,
+    dynamodb: Any,
+    tracking_table: Any,
+    cache: Optional[MutableMapping[str, Any]] = None,
+) -> None:
+    """Refuse unless the caller of ``event`` may read the document ``object_key``.
+
+    Both rules every read of one document applies, in one call:
+    :func:`require_document_scope` (the configuration scope; a key no document is
+    tracked under is refused to a scoped caller) and
+    :func:`assert_not_hidden_test_run_document` (a Test Studio run's document, and
+    an untracked key, are refused to a caller without Test Studio). Each refusal is
+    :data:`REFUSAL`, so the answer does not say which rule refused, or whether the
+    key exists. For an operation that does not return the document itself but acts
+    on it with the service's own access, such as a chat turn that answers from its
+    text, so that the operation refuses what ``getDocument`` refuses.
+    """
+    require_document_scope(
+        event,
+        [object_key],
+        users_table_name=users_table_name,
+        dynamodb=dynamodb,
+        tracking_table=tracking_table,
+        cache=cache,
+    )
+    assert_not_hidden_test_run_document(
+        caller_claims(event), object_key, tracking_table=tracking_table
+    )

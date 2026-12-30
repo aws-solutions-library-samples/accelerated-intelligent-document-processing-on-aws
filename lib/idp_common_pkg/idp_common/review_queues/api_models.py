@@ -425,6 +425,18 @@ class ItemCycleArgs(_Args):
 
 ItemArgs = ItemCycleArgs
 
+#: The most items one Assign dialog asks about (``listAnnotators(items:)``).
+MAX_ASSIGN_ITEMS = 100
+
+
+class ListAnnotatorsArgs(_Args):
+    """``listAnnotators``: every Annotator, or with ``items`` only those every one of
+    those items can be assigned to (the Assign dialog)."""
+
+    items: Optional[list[ItemCycleArgs]] = Field(
+        default=None, min_length=1, max_length=MAX_ASSIGN_ITEMS
+    )
+
 
 class ItemKeyArgs(_Args):
     object_key: str = Field(min_length=1, max_length=1024)

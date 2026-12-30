@@ -32,6 +32,7 @@ The IDP Common library provides these main modules:
 - **[Decision tables](decision_tables/README.md)**: A small, deterministic decision-table engine (hit policy `FIRST`, S-FEEL unary tests) and a DMN XML reader and writer. Review routing evaluates its rules with it; it has no AWS dependency
 - **[Run plan](run_plan/README.md)**: Where a run starts and what it skips — the step list, the `RunPlan` a message carries, the one sender (`send_run`), eligibility and clearing for a reprocess, and the reprocess service every surface calls
 - **Field values** (`field_values.py`): which extracted values are absent and which required fields are missing. A light module with no assessment or rule-validation dependency, so the routing step reads the predicates the assessment step applies
+- **Field diff** (`field_diff.py`): the values an edit changed between two extraction results, with list rows matched by content, so a row removed or added is one change. The one diff both edit histories use: a production section's (`document_history.field_edits.diff_fields`) and a Test Studio label's (`review_queues.testset_labels.field_diffs`), and the one a review draft's changed fields come from (`review_queues.draft_diff.changed_fields`). `row_gaps` gives the unmatched rows gap by gap, which the apply-review merge (`review_queues.apply_review.merge_corrections`) reads to tell rows removed, added or changed in place from a gap whose pairing would be a guess
 - **Field paths** (`field_paths.py`): reading a value at a field path in an extraction result, and reading a number exactly (`exact_numeric_reading`). Shared by symbolic rule validation and routing tests
 - **[Notifications](notifications/README.md)**: Host Inbox messages — `notify()` to users or Cognito groups, with dedupe, idempotency, muting, retention and a per-user cap
 - **[Image](image/README.md)**: Image resizing and format conversion
@@ -43,7 +44,8 @@ The IDP Common library provides these main modules:
 - **[Hooks](hooks/README.md)**: Helpers for authoring pipeline-hook Lambdas (load / mutate / return a Document)
 - **[Monitoring](monitoring/README.md)**: Shared monitoring foundation (logs, X-Ray, Step Functions, stack discovery)
 - **Test-set drafting runs** (`testset_label_jobs.py`): which test runs drafted a Test Studio set's labels, read from its labeling-job records and `labelJobId` pointer. The test-set resolver (a set's configuration profile and confidence fingerprint) and the test-execution aggregation (whether a scoring run measures a configuration against labels it drafted) both use it, so they agree. A FAILED job labeled nothing and is not a drafting run; the run an older pointer named, when it has no job record, is one
-- **MCP access** (`mcp_access.py`): who an MCP caller is and what they may do. One table (`MCP_TOOL_POLICY`) of the roles each MCP tool admits, whether it writes and whether it is limited to callers with no configuration scope; the resolution of a Cognito access token to a principal (a signed-in user's groups and `allowedConfigVersions`, or a client-credentials app); the signed `_caller` block the gateway interceptor passes to the MCP handler, bound to one gateway request; and the scope filters the handler applies to documents. The interceptor and the handler both call it, and `scripts/api_rbac_expectations.yaml` (`mcp_tools:`) mirrors the table, checked by `make api-test-static`
+- **MCP access** (`mcp_access.py`): who an MCP caller is and what they may do. One table (`MCP_TOOL_POLICY`) of the roles each MCP tool admits, whether it writes and whether it is limited to callers with no configuration scope; the resolution of a Cognito access token to a principal (a signed-in user's groups and `allowedConfigVersions`, or a client-credentials app); the signed `_caller` block the gateway interceptor passes to the MCP handler, bound to one gateway request; and the filters the handler applies to documents: the configuration scope, and the Test Studio run-document rule for a Viewer or Reviewer (`withholds_test_run_documents`, `document_keys_not_withheld`, `require_document_keys_not_withheld`, over `document_scope.hides_test_run_document`; the last also refuses a key no document is tracked under, through `document_scope.refuse_withheld_document`). The interceptor and the handler both call it, and `scripts/api_rbac_expectations.yaml` (`mcp_tools:`) mirrors the table, checked by `make api-test-static`
+- **Document scope** (`document_scope.py`): the checks for an operation that acts on one document by key. The configuration-profile scope (`require_document_scope`, `assert_document_in_scope`), refused with one message for a document out of scope, with no profile, or not tracked; and the Test Studio run-document rule of `testrun_documents`: `hides_test_run_document` (a caller with none of Admin, Author and Annotator, and a run's document), `refuse_withheld_document` (its refusal, for a caller's groups, which by default also refuses such a caller a key no document is tracked under, so a missing key and a withheld one get one answer; `refuse_untracked=False` keeps only the run rule, for a key that need not be a document; the review-queue, section-review and process-changes resolvers and the MCP named-document check apply it), `assert_not_hidden_test_run_document` (the same for a caller's verified claims), `authorize_document_read` (the scope and the run rule in one call, for an operation that acts on a document with the service's own access, such as a chat turn), and `is_test_run_document_key` (the document half alone, with the reads it needs), which the writers of a document's evaluation baseline use to refuse a run's document to every role with `TEST_RUN_BASELINE_REFUSAL`
 - **Page tokens** (`page_tokens.py`): sealed `nextToken`s for API listings. `seal` encrypts a store position with KMS under the stack's key (`PAGE_TOKEN_KMS_KEY_ARN`), bound by encryption context to the operation, the verified caller and the arguments that select the listing (the caller and the listing hashed), valid for one hour; `unseal` returns it or refuses it (`PageTokenRefused`, a bad argument), and a KMS or configuration fault is `PageTokenUnavailable` (a server fault). Standard library plus lazy `boto3`, so the two document-list resolvers and the chat-session list resolver vendor it byte for byte (`list_documents_gsi_resolver/test_page_tokens_vendored.py`)
 - **MCP service credentials** (`mcp_credentials.py`, with `mcp_gateway.py` for the gateway's client list): create, update, rotate and revoke client-credentials apps for the MCP server, and the daily sweep. The credential manager Lambda and `idp-cli mcp credentials` both call it. The registry row is authoritative, since the gateway interceptor reads it on every call; the gateway's allowed-client list follows it. A gateway update can take minutes, so a caller that has to answer quickly can leave that step for later. `revoke_credential(defer_cleanup=True)` writes only the revoked row, marked `cleanupPending`, and `finish_revocation` later removes the gateway entry, app client and secret. `create_credential`/`rotate_credential(gateway_deadline=...)` keep the credential and its one-time secret when the deadline passes, mark the row `gatewayPending`, and `finish_gateway_add` later admits the client, never one that has been revoked. `CredentialServices.defer` schedules that finishing work, and `sweep` finishes whatever is still marked. Without either option every step runs inline, as for the CLI and SDK. A no-overlap rotation whose replacement is still `gatewayPending` keeps the old credential, for at most a day, and marks the replacement `revokeOnActivation`; `finish_gateway_add` revokes the old credential once the replacement is admitted. Known limit: the gateway's allowed-client list is read, modified and written back as a whole. `update_allowed_clients` re-reads and retries until its own change has landed, but a concurrent writer can still drop another writer's change. The interceptor reads the registry row on every call and refuses a revoked or disabled credential regardless. The daily sweep puts the list back in line, so a dropped addition can leave a new credential refused at the gateway until then
 - **Cognito app-client updates** (`cognito_user_pool_client.py`): `update_user_pool_client_preserving(cognito, user_pool_id, client_id, **changes)` changes some fields of a user-pool app client and keeps the rest. `UpdateUserPoolClient` clears every field it is not sent, so the helper reads the client and sends back each described field that is a member of the update's input shape in the client's own botocore model, then applies `changes`. A read-only field the describe returns (`ClientSecret`, the dates, `ClientType`) is never sent, and no writable field is dropped. A field the service has but the installed botocore model lacks is invisible to both calls and is cleared. The SDK's `AdminAuthFlow`, `scripts/rbac_common.py` and the federated sign-in live check use it; the template's Web UI OAuth URL Lambda cannot import `idp_common` and applies the same filter inline. Standard library only
@@ -734,6 +736,41 @@ deployment harness (`scripts/sdlc/codebuild_deployment.py`) is one of its caller
 cannot afford `strands`, which the error-analyzer agent tool pulls in. That is also why
 the vocabulary is spelled out as a literal here and the derivation from the model lives in
 the tests.
+
+### Failures inside a Distributed Map
+
+A document of more sections than the unified workflow's inline threshold runs its section
+loops as Distributed Maps, and every sharded section runs its shards as one. A
+Distributed Map's iterations are child executions with histories of their own, so the
+failing step is in a child, and the document's history holds only the Map state, its
+`MapRunStarted` event and `MapRunFailed`. Read the child with the same module:
+
+```python
+from idp_common.stepfunctions_history import child_executions, failed_child
+
+failure = failed_child(sfn_client, events)
+children = child_executions(sfn_client, events, statuses=None, with_history=False)
+```
+
+- `failed_child(client, events, *, max_pages=None, depth=2)` follows only the Map Run
+  the failure ended in (`terminal_map_run_arn`), lists one failed or timed-out child of
+  it, reads its history, and descends while that child's own failure is a Map Run's.
+  It returns the child (`mapRunArn`, `executionArn`, `name`, `status`, `depth`,
+  `parent`, `events`) plus `failure`, which is `terminal_failure` of its history, or
+  `None`. A Map Run the workflow retried and recovered from is not followed, because
+  it still lists the child that failed before the retry.
+- `child_executions(client, events, *, statuses=("FAILED", "TIMED_OUT"), with_history=True, depth=2, limit=None, max_pages=None)`
+  lists the children of every Map Run in `events` (`statuses=None` for all) and,
+  with `with_history`, reads their histories and their own Map Runs.
+- `map_run_arns`, `list_map_run_children` and `execution_events` are the parts:
+  the Map Run ARNs a history records, one Map Run's children (paginated
+  `ListExecutions(mapRunArn=...)`), and one execution's history (paginated
+  `GetExecutionHistory`, oldest first).
+
+The module builds no client: pass a Step Functions client. The caller needs
+`states:ListExecutions` on the Map Runs and `states:GetExecutionHistory` on the child
+executions (`execution:<state machine>/<label>:<id>`). An INLINE Map writes no
+`MapRunStarted`, so a history without one costs no call.
 
 ## 🧹 Selecting documents to delete
 

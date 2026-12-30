@@ -1,5 +1,6 @@
 ---
 title: "Test Set Generator"
+description: "Generates labeled synthetic document test sets"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -89,8 +90,10 @@ its functions, or the runtime, is created, and keeps the previous generation for
 commands: on an arm64 host or under QEMU the publish builds it locally, and
 otherwise in an AWS CodeBuild build in the publishing account (see
 [Deployment](../deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
-The stack you install builds nothing; allow a few minutes on first install for
-the runtime to start.
+The image is built in two stages, so the published image holds the generator's
+Python packages and the operating-system libraries they load, and no compiler
+toolchain. The stack you install builds nothing; allow a few minutes on first
+install for the runtime to start.
 
 The generator requires Amazon Bedrock model access for the models SEED uses
 (Claude, Nova, GPT-OSS, etc.); requests run in your account.
@@ -112,13 +115,46 @@ A self-contained extension stack that plugs into the host contract:
   class schema, writes it into the target configuration profile, and invokes the
   AgentCore Runtime asynchronously. A job generating from a class already in a
   profile writes nothing to that profile. A target of `default` or a stack-managed
-  profile is refused, and the job fails with the reason.
+  profile is refused, and the job fails with the reason. For a caller who is not an
+  Admin, the profile is also held to the host's profile-write rule
+  ([Who can write which profile](#who-can-write-which-profile)).
 - **AgentCore Runtime** (arm64 container) — runs the SEED pipeline
   (`seed-data` + the accelerator's `idp_common.synthesis` adapter), writes the
   test set to the host Test Set bucket, and records terminal job status in the
   extension's tracking table.
 - **Job status** is feature-owned (a DynamoDB tracking table), surfaced through
   the FeatureApi.
+
+### Who can write which profile
+
+A generation job writes its document class into a configuration profile, or reads a
+class from one, and the generator applies the same rule to that profile as the
+configuration editor does. An Admin may use any profile. For an Author:
+
+- the class may be written into an existing profile only when the Author's
+  configuration scope covers it, and never into `default` or a stack-managed
+  profile;
+- a profile that does not exist yet is created only when the Author may create it:
+  an Author with no scope under any new name, an Author scoped by a pattern
+  (`claims-*`) only under a name that pattern matches, and an Author scoped to exact
+  names under none (see
+  [Who can create a profile](../configuration-profiles.md#who-can-create-a-profile));
+- generating from a class in an existing profile needs the profile to be in the
+  Author's scope.
+
+When the request names the profile (`POST /generate` with a `schema` and
+`configVersion`, or `POST /generate-from-config`), the feature API refuses it with
+**403** before anything is queued or any test set is reserved. When it does not (a
+`prompt` only, whose profile is `bootstrap-<class>` and is named only once the schema
+is written), the bootstrap processor applies the rule to that profile and the job
+fails with the reason. The feature API resolves the Author's scope from the host's
+users table the way the host does, and a scope it cannot read refuses the request.
+Quick Start's generation tools apply the same rule for the signed-in user.
+
+Each job carries that decision as `writer` (whether the caller is an Admin, and their
+configuration scope). A job queued without one, by a host or an extension from before
+this rule reached the generator and still waiting in the queue during an update, is
+held only to the `default` and stack-managed refusal, as before.
 
 ### What the generator's model can do
 
@@ -190,6 +226,22 @@ own retry decorators are not on that path. `BedrockMaxAttempts` makes botocore r
 underneath every library in the container. One caveat: an error that arrives *mid-stream*
 cannot be retried by the SDK, so a failure after a long run is still possible and simply
 re-running is the remedy.
+
+## Third-party sources and fonts
+
+Each release of this extension publishes, in its own
+`<release location>/extensions/idp-data-generator/<extension version>/sources/`,
+the source of the runtime image's components that no Debian package installed
+and that are a language runtime or under a copyleft or dual licence: its CPython,
+certifi, svglib and pyphen, and the FFmpeg and Qt libraries the opencv-python wheel
+bundles, with opencv-python's own source. `/usr/share/doc/idp/SOURCES.txt` in the
+image lists each file and its SHA-256, and `SOURCES-MANIFEST.json` beside them lists
+their versions and licences. See [Third-party sources](../deployment.md#third-party-sources).
+
+The scan and fax effects never download a font. The image carries the Indie Flower
+font (SIL Open Font License 1.1) in `/home/appuser/fonts/`, where augraphy's
+Scribbles effect looks, and the generator draws handwriting with it whatever font
+the model asks for.
 
 ## Command line
 

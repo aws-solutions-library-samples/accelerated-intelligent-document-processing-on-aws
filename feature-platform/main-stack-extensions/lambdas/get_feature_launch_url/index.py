@@ -98,6 +98,7 @@ from urllib.parse import quote
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
+from cognito_groups import groups_from_claim
 from log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -122,7 +123,6 @@ _ADMIN_GROUP = os.environ.get("ADMIN_GROUP", "Admin")
 # "terraform" on a host deployed with Terraform (the HostDeploymentTool template
 # parameter, which the translator fixes), else "cloudformation".
 _HOST_DEPLOYMENT_TOOL = os.environ.get("HOST_DEPLOYMENT_TOOL", "cloudformation")
-_TERRAFORM_RUNNER_ENABLED = os.environ.get("TERRAFORM_RUNNER_ENABLED") == "true"
 
 # Catalog lives in the stack's own ConfigurationBucket (Lambda's default region).
 _config_s3 = boto3.client("s3")
@@ -275,9 +275,9 @@ class AuthorizationError(Exception):
 
 
 def _assert_admin(event: Dict[str, Any]) -> None:
-    groups = event.get("identity", {}).get("claims", {}).get("cognito:groups", []) or []
-    if isinstance(groups, str):
-        groups = [groups]
+    groups = groups_from_claim(
+        event.get("identity", {}).get("claims", {}).get("cognito:groups")
+    )
     if _ADMIN_GROUP not in groups:
         raise AuthorizationError(
             f"getFeatureLaunchUrl requires membership in group {_ADMIN_GROUP!r}"
@@ -507,6 +507,45 @@ def _parameters_for_feature(
     return params
 
 
+def _terraform_unavailable(
+    feature_id: str, catalog_entry: Optional[Dict[str, Any]]
+) -> Optional[str]:
+    """Why a Terraform host cannot install the entry's release, or None.
+
+    A Terraform host publishes its values in Parameter Store only, so a release
+    whose catalog entry does not list ``ssm`` in ``hostValueSources`` reads
+    exports this host does not have and publishes no Terraform module. The same
+    rule as ``idp_sdk._core.extension_terraform_host.terraform_unavailable_reason``
+    (this function cannot import the SDK); a test holds the two together."""
+    sources = (catalog_entry or {}).get("hostValueSources") or []
+    if isinstance(sources, list) and _HOST_VALUE_SOURCE_SSM in sources:
+        return None
+    return (
+        f"{feature_id} is not yet available for Terraform deployments: its current "
+        "release reads the host's CloudFormation exports, and publishes no "
+        "Terraform module (its catalog entry does not list ssm in "
+        "hostValueSources). It can be installed on this host once a release of it "
+        "reads host values from Parameter Store."
+    )
+
+
+def _cli_command(
+    template_url: str, region: str, stack_name: str, terraform: bool
+) -> str:
+    """The ``idp-feature-cli deploy`` command that installs or updates the
+    extension, with every value given. A Terraform host's own command, with the
+    state location it knows, is ``getExtensionTerraformConfiguration``'s."""
+    parts = [
+        "idp-feature-cli deploy" + (" --terraform" if terraform else ""),
+        f"--template-url {template_url}",
+        f"--host-stack-name {_MAIN_STACK_NAME}",
+        f"--region {region}",
+    ]
+    if not terraform:
+        parts.append(f"--stack-name {stack_name}")
+    return " \\\n    ".join(parts) + "\n"
+
+
 def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     logger.info("getFeatureLaunchUrl event: %s", sanitize_event_for_logging(event))
     if not _MAIN_STACK_NAME:
@@ -661,7 +700,18 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             "stackName": stack_name,
             "parameters": json.dumps(params),
             "deploymentTool": "terraform",
-            "terraformRunnerEnabled": _TERRAFORM_RUNNER_ENABLED,
+            # The extension Terraform runner was removed in 0.7.1; the field
+            # stays in the schema for one release and is always false.
+            "terraformRunnerEnabled": False,
+            "terraformUnavailable": _terraform_unavailable(feature_id, catalog_entry),
+            # The Terraform dialog shows the command with the state location
+            # (getExtensionTerraformConfiguration); this one is the fallback.
+            "cliCommand": _cli_command(
+                template_url,
+                os.environ.get("AWS_REGION", _ARTIFACT_REGION),
+                stack_name,
+                True,
+            ),
         }
 
     # Resolve the existing stack's full ARN. If we can — and the stack is in
@@ -700,4 +750,6 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         "parameters": json.dumps(params),  # AWSJSON
         "deploymentTool": "cloudformation",
         "terraformRunnerEnabled": False,
+        "terraformUnavailable": None,
+        "cliCommand": _cli_command(template_url, console_region, stack_name, False),
     }

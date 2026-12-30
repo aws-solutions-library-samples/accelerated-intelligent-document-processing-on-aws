@@ -829,3 +829,15 @@ def test_headless_removes_the_root_host_values_and_leaves_none():
     }
     assert not host_values & set(result["Resources"])
     assert host_values <= t.all_resources_to_remove
+
+
+@pytest.mark.unit
+def test_headless_transform_drops_the_user_pool_email_settings():
+    """The SES email parameters, conditions and rule configure only the user pool
+    (#2794), which headless removes, so they go with it."""
+    result = HeadlessTemplateTransformer().apply_transforms(_load_real_template_plain())
+    for name in ("CognitoEmailSesIdentityArn", "CognitoEmailFromAddress"):
+        assert name not in result.get("Parameters", {})
+    for name in ("UseSesForCognitoEmail", "HasCognitoEmailFromAddress"):
+        assert name not in result.get("Conditions", {})
+    assert "CognitoEmailFromAddressNeedsSesIdentity" not in result.get("Rules", {})

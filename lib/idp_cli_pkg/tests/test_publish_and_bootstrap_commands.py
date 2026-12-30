@@ -117,6 +117,7 @@ class TestPublishOptionTranslation:
             "buildkit_image": None,
             "registry_mirrors": None,
             "remote_arm64_builder": None,
+            "third_party_sources": None,
         }
 
     def test_every_flag_reaches_the_build_call(self, runner, tmp_path):
@@ -173,6 +174,7 @@ class TestPublishOptionTranslation:
                     "public.ecr.aws=m.example.com/ecr",
                     "--remote-arm64-builder",
                     "never",
+                    "--no-third-party-sources",
                 ],
             )
 
@@ -208,6 +210,7 @@ class TestPublishOptionTranslation:
             "buildkit_image": "m.example.com/buildkit:1",
             "registry_mirrors": ["public.ecr.aws=m.example.com/ecr"],
             "remote_arm64_builder": "never",
+            "third_party_sources": False,
         }
 
     def test_an_image_push_is_reported(self, runner, tmp_path):
@@ -477,7 +480,9 @@ class TestChatCommandForwarding:
         assert result.exit_code != 0
         assert "--stack-name" in result.output
 
-    def test_the_missing_dependency_remedy_keeps_the_agents_extra(self, runner):
+    def test_the_missing_dependency_remedy_keeps_the_agents_extra(
+        self, runner, monkeypatch
+    ):
         """The printed remedy has to be the command that fixes the problem.
 
         `chat` guards its import of the optional agents dependency tree and prints a
@@ -499,12 +504,15 @@ class TestChatCommandForwarding:
 
         Forced by putting `None` at `sys.modules["idp_cli.chat"]`, which the import
         system treats as "this module is known to be unimportable" and turns into an
-        `ImportError` at the `from .chat import run_chat` statement.
+        `ImportError` at the `from .chat import run_chat` statement. Only that one
+        key is set and restored: `patch.dict(sys.modules)` would also unload every
+        module the command imported for the first time, Rich's included, so the
+        next test to use one would get a second copy.
         """
         import sys
 
-        with patch.dict(sys.modules, {"idp_cli.chat": None}):
-            result = runner.invoke(cli_module.cli, ["chat", "--stack-name", "IDP"])
+        monkeypatch.setitem(sys.modules, "idp_cli.chat", None)
+        result = runner.invoke(cli_module.cli, ["chat", "--stack-name", "IDP"])
 
         assert result.exit_code == 1
         assert "Chat requires idp_common[agents] to be installed." in result.output
@@ -1035,14 +1043,14 @@ class TestBootstrapStackMode:
         assert "Catalog match: invoice-template" in result.output
         assert "Test set: ts-123 (3 doc(s))" in result.output
 
-    def test_the_configuration_table_is_resolved_and_exported_for_the_manager(
+    def test_the_configuration_table_is_resolved_and_passed_to_the_manager(
         self, runner, monkeypatch
     ):
         """
-        The table name is resolved through the SDK and exported as
-        `CONFIGURATION_TABLE_NAME`, because `ConfigurationManager` reads it from the
-        environment. Both halves are asserted: the lookup uses the stack the user
-        named, and the manager is constructed for the same region the lookup used —
+        The table name is resolved through the SDK and handed to
+        `ConfigurationManager`, never exported as `CONFIGURATION_TABLE_NAME`. Both
+        halves are asserted: the lookup uses the stack the user named, and the
+        manager is constructed for that table in the same region the lookup used —
         a manager built in a different region reads a table that does not exist
         there, which surfaces as an empty configuration rather than an error.
         """
@@ -1071,8 +1079,10 @@ class TestBootstrapStackMode:
         client.discovery._get_config_table.assert_not_called()
         import os
 
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == "IDP-Config-abc123"
-        manager.assert_called_once_with(region="eu-central-1")
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
+        manager.assert_called_once_with(
+            table_name="IDP-Config-abc123", region="eu-central-1"
+        )
 
     def test_the_test_set_bucket_comes_from_the_environment(self, runner, monkeypatch):
         monkeypatch.setenv("TEST_SET_BUCKET", "my-test-sets")

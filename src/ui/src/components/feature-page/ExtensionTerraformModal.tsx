@@ -7,45 +7,34 @@
  * On such a host there is no CloudFormation stack to send the admin to, so this
  * dialog shows the Terraform root configuration the host prepared for the action
  * (files, commands, the state-backend note and the `idp-feature-cli` equivalent),
- * which the admin applies from their own pipeline; reading it changes nothing in
- * the account. When the host's extension Terraform runner is on, a second tab
- * starts the same action in this account, behind a confirmation, and follows the
- * run's status and log until it finishes.
+ * which the admin applies from their own pipeline or terminal; reading it changes
+ * nothing in the account. The host does not run Terraform itself.
  *
  * Admin-only: FeaturePage opens it only for an Admin, and the server refuses the
- * operations to anyone else, which is the actual control.
+ * operation to anyone else, which is the actual control.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import {
   Alert,
   Box,
   Button,
   Container,
   CopyToClipboard,
-  FormField,
   Header,
-  Input,
   KeyValuePairs,
   Modal,
   SpaceBetween,
   StatusIndicator,
-  Tabs,
 } from '@cloudscape-design/components';
-import type { StatusIndicatorProps } from '@cloudscape-design/components';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
-import { ConsoleLogger } from 'aws-amplify/utils';
 
 import useExtensionTerraformConfiguration from '../../hooks/use-extension-terraform-configuration';
-import useStartExtensionTerraformRun, { ExtensionTerraformRunConflictError } from '../../hooks/use-start-extension-terraform-run';
-import useExtensionTerraformRun, { isTerminalRunStatus } from '../../hooks/use-extension-terraform-run';
-import { useFormatters } from '../../i18n/format';
-import type { ExtensionTerraformAction, ExtensionTerraformFile, ExtensionTerraformRun } from '../../types/feature-platform';
+import type { ExtensionTerraformAction, ExtensionTerraformFile } from '../../types/feature-platform';
 import { exportToTextFile } from '../common/download-func';
+import { TerraformUnavailableReason } from './FeatureStateMessages';
+import { UiError } from '../../hooks/utils/graphql-error';
 
-const logger = new ConsoleLogger('ExtensionTerraformModal');
-
-type ActionValues = { readonly action: ExtensionTerraformAction };
 type NamedActionValues = { readonly action: ExtensionTerraformAction; readonly name: string };
 
 const messages = defineMessages<{
@@ -54,10 +43,7 @@ const messages = defineMessages<{
   loading: NoMessageValues;
   loadError: NoMessageValues;
   retry: NoMessageValues;
-  configTab: NoMessageValues;
-  runTab: NoMessageValues;
   configIntro: NamedActionValues;
-  runnerOff: NoMessageValues;
   detailsHeader: NoMessageValues;
   version: NoMessageValues;
   deploymentName: NoMessageValues;
@@ -80,37 +66,6 @@ const messages = defineMessages<{
   cliHeader: NoMessageValues;
   cliDescription: NoMessageValues;
   copyCliCommand: NoMessageValues;
-  actionName: ActionValues;
-  actionLabel: NoMessageValues;
-  extensionLabel: NoMessageValues;
-  runIntro: NamedActionValues;
-  startButton: ActionValues;
-  confirmHeader: NamedActionValues;
-  confirmApply: NoMessageValues;
-  confirmDestroy: NoMessageValues;
-  confirmTypeLabel: { readonly featureId: string };
-  confirmTypeMismatch: NoMessageValues;
-  confirmButton: ActionValues;
-  cancel: NoMessageValues;
-  conflictHeader: NoMessageValues;
-  conflictBody: NoMessageValues;
-  startError: NoMessageValues;
-  statusLabel: NoMessageValues;
-  status: { readonly status: string };
-  startedBy: NoMessageValues;
-  startedAt: NoMessageValues;
-  finishedAt: NoMessageValues;
-  runId: NoMessageValues;
-  logHeader: NoMessageValues;
-  logAriaLabel: NoMessageValues;
-  logEmpty: NoMessageValues;
-  readErrorHeader: NoMessageValues;
-  readError: { readonly error: string };
-  runningNote: NoMessageValues;
-  succeeded: NamedActionValues;
-  failedHeader: NoMessageValues;
-  failedBody: NoMessageValues;
-  startAnother: NoMessageValues;
 }>({
   title: {
     id: 'featurePage.terraform.title',
@@ -139,27 +94,12 @@ const messages = defineMessages<{
     defaultMessage: 'Retry',
     description: 'Button of the error in the extension Terraform dialog: reads the Terraform configuration again.',
   },
-  configTab: {
-    id: 'featurePage.terraform.configTab',
-    defaultMessage: 'Terraform configuration',
-    description: 'Tab of the extension Terraform dialog that shows the Terraform files and commands to apply from your own pipeline.',
-  },
-  runTab: {
-    id: 'featurePage.terraform.runTab',
-    defaultMessage: 'Run in this account',
-    description: 'Tab of the extension Terraform dialog that starts the action in this AWS account and follows its progress.',
-  },
   configIntro: {
     id: 'featurePage.terraform.configIntro',
     defaultMessage:
-      '{action, select, install {This host is deployed with Terraform, so {name} is installed as a Terraform module.} update {This host is deployed with Terraform, so {name} is updated as a Terraform module.} other {This host is deployed with Terraform, so {name} is uninstalled by destroying its Terraform module.}} Nothing on this tab changes your AWS account: apply the configuration below from your own Terraform pipeline.',
+      '{action, select, install {This host is deployed with Terraform, so {name} is installed as a Terraform module.} update {This host is deployed with Terraform, so {name} is updated as a Terraform module.} other {This host is deployed with Terraform, so {name} is uninstalled by destroying its Terraform module.}} Nothing in this dialog changes your AWS account: apply the configuration below from your own Terraform pipeline.',
     description:
-      'Introduction on the Terraform configuration tab of the extension Terraform dialog. {action} is install, update or uninstall; {name} is the extension display name.',
-  },
-  runnerOff: {
-    id: 'featurePage.terraform.runnerOff',
-    defaultMessage: 'The extension Terraform runner is off on this host, so the configuration can only be applied from your own pipeline.',
-    description: 'Note on the Terraform configuration tab when the host cannot run Terraform itself.',
+      'Introduction at the top of the extension Terraform dialog. {action} is install, update or uninstall; {name} is the extension display name.',
   },
   detailsHeader: {
     id: 'featurePage.terraform.detailsHeader',
@@ -271,185 +211,7 @@ const messages = defineMessages<{
     defaultMessage: 'Copy the command',
     description: 'Accessible label of the Copy button beside the idp-feature-cli command.',
   },
-  actionName: {
-    id: 'featurePage.terraform.actionName',
-    defaultMessage: '{action, select, install {Install} update {Update} other {Uninstall}}',
-    description: 'Value of the Action field in the extension Terraform dialog. {action} is install, update or uninstall.',
-  },
-  actionLabel: {
-    id: 'featurePage.terraform.actionLabel',
-    defaultMessage: 'Action',
-    description: 'Label of the field that says whether the run installs, updates or uninstalls the extension.',
-  },
-  extensionLabel: {
-    id: 'featurePage.terraform.extensionLabel',
-    defaultMessage: 'Extension',
-    description: 'Label of the field that names the extension the run acts on.',
-  },
-  runIntro: {
-    id: 'featurePage.terraform.runIntro',
-    defaultMessage:
-      '{action, select, install {Install {name} from here: this host runs Terraform with the configuration on the other tab.} update {Update {name} from here: this host runs Terraform with the configuration on the other tab.} other {Uninstall {name} from here: this host runs Terraform with the configuration on the other tab.}}',
-    description:
-      'Introduction on the Run in this account tab, before a run starts. {action} is install, update or uninstall; {name} is the extension display name.',
-  },
-  startButton: {
-    id: 'featurePage.terraform.startButton',
-    defaultMessage:
-      '{action, select, install {Install in this account} update {Update in this account} other {Uninstall from this account}}',
-    description:
-      'Button that asks to start the action in this AWS account; a confirmation follows. {action} is install, update or uninstall.',
-  },
-  confirmHeader: {
-    id: 'featurePage.terraform.confirmHeader',
-    defaultMessage:
-      '{action, select, install {Install {name} in this account?} update {Update {name} in this account?} other {Uninstall {name} from this account?}}',
-    description:
-      'Header of the confirmation before a run starts. {action} is install, update or uninstall; {name} is the extension display name.',
-  },
-  confirmApply: {
-    id: 'featurePage.terraform.confirmApply',
-    defaultMessage: 'Starting the run applies changes to resources in this AWS account.',
-    description: 'Body of the confirmation before an install or update run starts.',
-  },
-  confirmDestroy: {
-    id: 'featurePage.terraform.confirmDestroy',
-    defaultMessage:
-      'Starting the run destroys the resources of this extension in this AWS account, and anything stored in them may be lost. This cannot be undone.',
-    description: 'Body of the confirmation before an uninstall run starts.',
-  },
-  confirmTypeLabel: {
-    id: 'featurePage.terraform.confirmTypeLabel',
-    defaultMessage: 'To confirm, type the extension ID, {featureId}.',
-    description:
-      'Label of the field in which the admin types the extension ID to confirm an uninstall. {featureId} is the ID, such as my-extension.',
-  },
-  confirmTypeMismatch: {
-    id: 'featurePage.terraform.confirmTypeMismatch',
-    defaultMessage: 'The text does not match the extension ID.',
-    description: 'Error under the uninstall confirmation field when what was typed is not the extension ID.',
-  },
-  confirmButton: {
-    id: 'featurePage.terraform.confirmButton',
-    defaultMessage: '{action, select, install {Start the installation} update {Start the update} other {Uninstall}}',
-    description: 'Button of the confirmation that starts the run. {action} is install, update or uninstall.',
-  },
-  cancel: {
-    id: 'featurePage.terraform.cancel',
-    defaultMessage: 'Cancel',
-    description: 'Button of the confirmation that goes back without starting a run.',
-  },
-  conflictHeader: {
-    id: 'featurePage.terraform.conflictHeader',
-    defaultMessage: 'A run is already in progress',
-    description: 'Header shown when a run could not start because another run for the extension had not finished.',
-  },
-  conflictBody: {
-    id: 'featurePage.terraform.conflictBody',
-    defaultMessage: 'No new run was started, because another run for this extension has not finished. Its progress is shown below.',
-    description: 'Body shown when a run could not start because another run for the extension had not finished.',
-  },
-  startError: {
-    id: 'featurePage.terraform.startError',
-    defaultMessage: 'Could not start the run',
-    description: 'Header of the error shown when the server refused to start a run. The server message follows.',
-  },
-  statusLabel: {
-    id: 'featurePage.terraform.statusLabel',
-    defaultMessage: 'Status',
-    description: 'Label of the status of a run.',
-  },
-  status: {
-    id: 'featurePage.terraform.status',
-    defaultMessage: '{status, select, PENDING {Pending} RUNNING {Running} SUCCEEDED {Succeeded} FAILED {Failed} other {{status}}}',
-    description:
-      'Status of a run of the extension Terraform runner. {status} is PENDING, RUNNING, SUCCEEDED or FAILED; any other value is shown as it is.',
-  },
-  startedBy: {
-    id: 'featurePage.terraform.startedBy',
-    defaultMessage: 'Started by',
-    description: 'Label of the user who started a run.',
-  },
-  startedAt: {
-    id: 'featurePage.terraform.startedAt',
-    defaultMessage: 'Started',
-    description: 'Label of the date and time a run started.',
-  },
-  finishedAt: {
-    id: 'featurePage.terraform.finishedAt',
-    defaultMessage: 'Finished',
-    description: 'Label of the date and time a run finished.',
-  },
-  runId: {
-    id: 'featurePage.terraform.runId',
-    defaultMessage: 'Run ID',
-    description: 'Label of the identifier of a run.',
-  },
-  logHeader: {
-    id: 'featurePage.terraform.logHeader',
-    defaultMessage: 'Log',
-    description: 'Header of the box that shows the output of a run as it arrives.',
-  },
-  logAriaLabel: {
-    id: 'featurePage.terraform.logAriaLabel',
-    defaultMessage: 'Run log',
-    description: 'Accessible label of the box that shows the output of a run.',
-  },
-  logEmpty: {
-    id: 'featurePage.terraform.logEmpty',
-    defaultMessage: 'No log output yet.',
-    description: 'Shown in the run log box before the run has written anything.',
-  },
-  readErrorHeader: {
-    id: 'featurePage.terraform.readErrorHeader',
-    defaultMessage: 'Progress not updated',
-    description: 'Header of the warning shown when the progress of a run could not be read.',
-  },
-  readError: {
-    id: 'featurePage.terraform.readError',
-    defaultMessage: 'Could not read the progress of the run: {error}. Trying again.',
-    description:
-      'Warning shown when the progress of a run could not be read; reading carries on. {error} is the text the server sent, shown as it is.',
-  },
-  runningNote: {
-    id: 'featurePage.terraform.runningNote',
-    defaultMessage: 'Closing this window does not stop the run. Open it again to follow the run.',
-    description: 'Note under a run that has not finished.',
-  },
-  succeeded: {
-    id: 'featurePage.terraform.succeeded',
-    defaultMessage:
-      '{action, select, install {{name} is installed.} update {{name} is updated.} other {{name} is uninstalled.}} The list of extensions has been refreshed.',
-    description: 'Shown when a run succeeded. {action} is install, update or uninstall; {name} is the extension display name.',
-  },
-  failedHeader: {
-    id: 'featurePage.terraform.failedHeader',
-    defaultMessage: 'The run failed',
-    description: 'Header of the error shown when a run failed.',
-  },
-  failedBody: {
-    id: 'featurePage.terraform.failedBody',
-    defaultMessage: 'The log above gives the reason. You can also apply the configuration from your own pipeline.',
-    description: 'Body of the error shown when a run failed.',
-  },
-  startAnother: {
-    id: 'featurePage.terraform.startAnother',
-    defaultMessage: 'Start another run',
-    description: 'Button shown after a run finished: goes back to the confirmation to start a new run.',
-  },
 });
-
-/** The Cloudscape status indicator for each run status. */
-const STATUS_INDICATOR: Record<string, StatusIndicatorProps.Type> = {
-  PENDING: 'pending',
-  RUNNING: 'in-progress',
-  SUCCEEDED: 'success',
-  FAILED: 'error',
-};
-
-const KNOWN_ACTIONS: readonly ExtensionTerraformAction[] = ['install', 'update', 'uninstall'];
-const asAction = (value: string | null | undefined, fallback: ExtensionTerraformAction): ExtensionTerraformAction =>
-  KNOWN_ACTIONS.includes(value as ExtensionTerraformAction) ? (value as ExtensionTerraformAction) : fallback;
 
 const CODE_STYLE: React.CSSProperties = {
   margin: 0,
@@ -458,19 +220,6 @@ const CODE_STYLE: React.CSSProperties = {
   whiteSpace: 'pre',
   fontFamily: 'monospace',
   fontSize: '12px',
-};
-
-const LOG_STYLE: React.CSSProperties = {
-  margin: 0,
-  height: '280px',
-  overflowY: 'auto',
-  whiteSpace: 'pre-wrap',
-  wordBreak: 'break-word',
-  fontFamily: 'monospace',
-  fontSize: '12px',
-  padding: '8px',
-  border: '1px solid #d1d5db',
-  borderRadius: '8px',
 };
 
 /** `main.tf` -> (`main`, `tf`); a name without a dot is downloaded as text. */
@@ -485,7 +234,7 @@ const downloadFile = (file: ExtensionTerraformFile): void => {
 };
 
 /** A block of code or commands with a Copy button. */
-const CodeBlock = ({
+export const CodeBlock = ({
   header,
   description,
   text,
@@ -536,111 +285,30 @@ export interface ExtensionTerraformModalProps {
   featureDisplayName: string;
   action: ExtensionTerraformAction;
   onDismiss: () => void;
-  /** Called once when a run SUCCEEDS, so the page can read the installed extensions again. */
-  onSucceeded: () => void;
-  /** Poll interval of a run that has not finished; tests shorten it. */
-  pollIntervalMs?: number;
 }
 
-const ExtensionTerraformModal = ({
-  featureId,
-  featureDisplayName,
-  action,
-  onDismiss,
-  onSucceeded,
-  pollIntervalMs,
-}: ExtensionTerraformModalProps): React.JSX.Element => {
+const ExtensionTerraformModal = ({ featureId, featureDisplayName, action, onDismiss }: ExtensionTerraformModalProps): React.JSX.Element => {
   // 1. Hooks
   const intl = useIntl();
-  const { formatDateTime } = useFormatters();
   const { configuration, loading, error, refresh } = useExtensionTerraformConfiguration(featureId, action);
-  const { start, loading: starting, error: startError } = useStartExtensionTerraformRun();
-  const { run, logLines, polling, error: readError, attach, detach } = useExtensionTerraformRun(featureId, { pollIntervalMs });
-  const [activeTabId, setActiveTabId] = useState<string>('configuration');
-  const [confirming, setConfirming] = useState(false);
-  const [typedId, setTypedId] = useState('');
-  const [conflict, setConflict] = useState(false);
-  const logRef = useRef<HTMLDivElement | null>(null);
-  const reportedSuccessFor = useRef<string | null>(null);
-  const attachedToActiveRun = useRef(false);
 
-  // 2. Effects
-  // A run already in progress when the dialog opens: follow it instead of offering Start.
-  useEffect(() => {
-    if (!configuration || attachedToActiveRun.current) return;
-    attachedToActiveRun.current = true;
-    if (configuration.runnerEnabled && configuration.activeRun) {
-      attach(configuration.activeRun.runId, configuration.activeRun);
-      setActiveTabId('run');
-    }
-  }, [configuration, attach]);
-
-  // Follow the tail of the log.
-  useEffect(() => {
-    const box = logRef.current;
-    if (box) box.scrollTop = box.scrollHeight;
-  }, [logLines.length]);
-
-  // Refresh the installed extensions once per successful run.
-  useEffect(() => {
-    if (run?.status === 'SUCCEEDED' && reportedSuccessFor.current !== run.runId) {
-      reportedSuccessFor.current = run.runId;
-      onSucceeded();
-    }
-  }, [run?.status, run?.runId, onSucceeded]);
-
-  // 3. Memos
-  const runAction = asAction(run?.action, action);
+  // 2. Memos
   const name = featureDisplayName;
-  const uninstalling = action === 'uninstall';
-  const confirmReady = !uninstalling || typedId.trim() === featureId;
-  const runFinished = isTerminalRunStatus(run?.status);
   const files = useMemo(() => configuration?.files ?? [], [configuration]);
 
-  // 4. Handlers
-  const handleStart = useCallback(async () => {
-    setConflict(false);
-    try {
-      const started: ExtensionTerraformRun = await start(featureId, action);
-      setConfirming(false);
-      setTypedId('');
-      attach(started.runId, started);
-    } catch (e) {
-      if (e instanceof ExtensionTerraformRunConflictError) {
-        setConflict(true);
-        setConfirming(false);
-        setTypedId('');
-        // The extension's latest run is the one in progress.
-        attach(null);
-      } else {
-        logger.debug('start refused; the hook holds the message', e);
-      }
-    }
-  }, [start, featureId, action, attach]);
-
-  const handleStartAnother = useCallback(() => {
-    setConflict(false);
-    detach();
-    setConfirming(true);
-  }, [detach]);
-
+  // 3. Handlers
   const handleDownloadAll = useCallback(() => {
     files.forEach(downloadFile);
   }, [files]);
 
-  // 5. Render
-  const renderConfigurationTab = (): React.JSX.Element | null => {
+  // 4. Render
+  const renderConfiguration = (): React.JSX.Element | null => {
     if (!configuration) return null;
     return (
       <SpaceBetween size="l">
         <Box variant="p">
           <FormattedMessage {...messages.configIntro} values={{ action, name }} />
         </Box>
-        {!configuration.runnerEnabled && (
-          <Alert type="info">
-            <FormattedMessage {...messages.runnerOff} />
-          </Alert>
-        )}
         <Container header={<Header variant="h3">{intl.formatMessage(messages.detailsHeader)}</Header>}>
           <KeyValuePairs
             columns={2}
@@ -717,171 +385,6 @@ const ExtensionTerraformModal = ({
     );
   };
 
-  const renderConfirmation = (): React.JSX.Element => (
-    <Alert
-      type={uninstalling ? 'error' : 'warning'}
-      header={intl.formatMessage(messages.confirmHeader, { action, name })}
-      data-testid="terraform-run-confirmation"
-    >
-      <SpaceBetween size="m">
-        <KeyValuePairs
-          columns={3}
-          items={[
-            { label: intl.formatMessage(messages.actionLabel), value: intl.formatMessage(messages.actionName, { action }) },
-            { label: intl.formatMessage(messages.extensionLabel), value: name },
-            { label: intl.formatMessage(messages.version), value: configuration?.version || '—' },
-          ]}
-        />
-        <Box variant="p">
-          <FormattedMessage {...(uninstalling ? messages.confirmDestroy : messages.confirmApply)} />
-        </Box>
-        {uninstalling && (
-          <FormField
-            label={intl.formatMessage(messages.confirmTypeLabel, { featureId })}
-            errorText={typedId.trim() && !confirmReady ? intl.formatMessage(messages.confirmTypeMismatch) : undefined}
-          >
-            <Input value={typedId} onChange={({ detail }) => setTypedId(detail.value)} />
-          </FormField>
-        )}
-        <SpaceBetween direction="horizontal" size="xs">
-          <Button
-            variant="primary"
-            disabled={!confirmReady}
-            loading={starting}
-            onClick={() => {
-              void handleStart();
-            }}
-          >
-            <FormattedMessage {...messages.confirmButton} values={{ action }} />
-          </Button>
-          <Button
-            variant="link"
-            onClick={() => {
-              setConfirming(false);
-              setTypedId('');
-            }}
-          >
-            <FormattedMessage {...messages.cancel} />
-          </Button>
-        </SpaceBetween>
-      </SpaceBetween>
-    </Alert>
-  );
-
-  const renderRun = (current: ExtensionTerraformRun | null): React.JSX.Element => (
-    <SpaceBetween size="m">
-      <KeyValuePairs
-        columns={3}
-        items={[
-          {
-            label: intl.formatMessage(messages.statusLabel),
-            value: current ? (
-              <StatusIndicator type={STATUS_INDICATOR[current.status] ?? 'info'}>
-                {intl.formatMessage(messages.status, { status: current.status })}
-              </StatusIndicator>
-            ) : (
-              <StatusIndicator type="loading">{intl.formatMessage(messages.status, { status: 'PENDING' })}</StatusIndicator>
-            ),
-          },
-          { label: intl.formatMessage(messages.actionLabel), value: intl.formatMessage(messages.actionName, { action: runAction }) },
-          { label: intl.formatMessage(messages.version), value: current?.version || '—' },
-          { label: intl.formatMessage(messages.startedBy), value: current?.startedBy || '—' },
-          {
-            label: intl.formatMessage(messages.startedAt),
-            value: current?.startedAt ? formatDateTime(new Date(current.startedAt)) : '—',
-          },
-          {
-            label: intl.formatMessage(messages.finishedAt),
-            value: current?.finishedAt ? formatDateTime(new Date(current.finishedAt)) : '—',
-          },
-          { label: intl.formatMessage(messages.runId), value: <Box variant="code">{current?.runId || '—'}</Box> },
-        ]}
-      />
-      {current?.message && <Box variant="p">{current.message}</Box>}
-      {readError && (
-        <Alert type="warning" header={intl.formatMessage(messages.readErrorHeader)}>
-          <FormattedMessage {...messages.readError} values={{ error: readError.message }} />
-        </Alert>
-      )}
-      <SpaceBetween size="xs">
-        <Header variant="h3">
-          <FormattedMessage {...messages.logHeader} />
-        </Header>
-        <div
-          ref={logRef}
-          role="log"
-          aria-live="polite"
-          aria-label={intl.formatMessage(messages.logAriaLabel)}
-          data-testid="terraform-run-log"
-          style={LOG_STYLE}
-        >
-          {logLines.length === 0 ? (
-            <Box color="text-body-secondary">
-              <FormattedMessage {...messages.logEmpty} />
-            </Box>
-          ) : (
-            logLines.join('\n')
-          )}
-        </div>
-      </SpaceBetween>
-      {polling && (
-        <Box color="text-body-secondary">
-          <FormattedMessage {...messages.runningNote} />
-        </Box>
-      )}
-      {runFinished && current?.status === 'SUCCEEDED' && (
-        <Alert type="success">
-          <FormattedMessage {...messages.succeeded} values={{ action: runAction, name }} />
-        </Alert>
-      )}
-      {runFinished && current?.status === 'FAILED' && (
-        <Alert type="error" header={intl.formatMessage(messages.failedHeader)}>
-          <FormattedMessage {...messages.failedBody} />
-        </Alert>
-      )}
-      {runFinished && (
-        <Box>
-          <Button onClick={handleStartAnother}>
-            <FormattedMessage {...messages.startAnother} />
-          </Button>
-        </Box>
-      )}
-    </SpaceBetween>
-  );
-
-  const attached = polling || run !== null;
-
-  const renderRunTab = (): React.JSX.Element => (
-    <SpaceBetween size="l">
-      {conflict && (
-        <Alert type="info" header={intl.formatMessage(messages.conflictHeader)}>
-          <FormattedMessage {...messages.conflictBody} />
-        </Alert>
-      )}
-      {startError && !attached && (
-        <Alert type="error" header={intl.formatMessage(messages.startError)}>
-          {startError.message}
-        </Alert>
-      )}
-      {attached ? (
-        renderRun(run)
-      ) : confirming ? (
-        renderConfirmation()
-      ) : (
-        <SpaceBetween size="m">
-          <Box variant="p">
-            <FormattedMessage {...messages.runIntro} values={{ action, name }} />
-          </Box>
-          <Box>
-            <Button variant="primary" onClick={() => setConfirming(true)}>
-              <FormattedMessage {...messages.startButton} values={{ action }} />
-            </Button>
-          </Box>
-        </SpaceBetween>
-      )}
-    </SpaceBetween>
-  );
-
   let body: React.ReactNode;
   if (loading && !configuration) {
     body = (
@@ -902,15 +405,13 @@ const ExtensionTerraformModal = ({
           </Button>
         }
       >
-        {error?.message}
+        {/* The server's reason a release cannot be installed here reads in the UI's language. */}
+        {/* The reason is matched against the server's English, so it is passed as sent; an error the UI raised is worded. */}
+        {error?.message ? <TerraformUnavailableReason reason={error instanceof UiError ? error.wordedWith(intl) : error.message} /> : null}
       </Alert>
     );
   } else {
-    const tabs = [
-      { id: 'configuration', label: intl.formatMessage(messages.configTab), content: renderConfigurationTab() },
-      ...(configuration.runnerEnabled ? [{ id: 'run', label: intl.formatMessage(messages.runTab), content: renderRunTab() }] : []),
-    ];
-    body = <Tabs tabs={tabs} activeTabId={activeTabId} onChange={({ detail }) => setActiveTabId(detail.activeTabId)} />;
+    body = renderConfiguration();
   }
 
   return (

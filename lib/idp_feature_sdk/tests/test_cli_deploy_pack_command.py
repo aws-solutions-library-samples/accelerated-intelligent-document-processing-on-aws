@@ -411,8 +411,9 @@ def test_build_all_publishes_the_host_under_the_host_prefix(
     calls, pack_project: Path
 ) -> None:
     """Host artifacts and feature artifacts share one bucket and must not share
-    a prefix — the public-read bucket policy grants `host/*` and `extensions/*`
-    separately, so a host published under the feature prefix is unreadable."""
+    a prefix — with --public each gets its own prefix-scoped bucket-policy grant,
+    so the two are kept apart rather than one publish's grant covering the
+    other's artifacts."""
     result = _run(
         *_required(
             "--from-code",
@@ -573,6 +574,7 @@ def test_from_code_hands_the_image_flags_and_the_platform_checkout_to_the_publis
     assert published["image_request"] == {
         "mirror_flags": {},
         "remote_arm64_builder": "never",
+        "third_party_sources": True,
         "platform_checkout": "/checkouts/idp",
         "extension_root": None,
     }

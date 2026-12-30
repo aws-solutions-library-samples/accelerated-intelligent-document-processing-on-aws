@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -53,6 +54,9 @@ from .s3_owner import (
     confirm_bucket_owner,
     default_bucket_owner,
 )
+
+#: The notice's name beside ``ui-bundle.js`` (the host's web UI bundle uses the same).
+UI_NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
 
 #: The account in the placeholder image repository ``sam package`` is given. It
 #: is never contacted, so it names no real account.
@@ -229,6 +233,47 @@ class FeaturePublisher:
             self.console.print(result.stderr)
             raise RuntimeError(f"{step_name} failed with exit code {result.returncode}")
 
+    def _publish_third_party_sources(
+        self, s3: Any, bucket: str, prefix_and_version: str, images: Any, request: dict
+    ) -> None:
+        """The extension's third-party sources, before its image layout is uploaded.
+
+        ``idp-cli publish``'s step (``IDPClient().publish.third_party_sources``):
+        every image of this extension's layout is checked against the platform
+        checkout's ``third-party-sources.json``, and the sources its images hold go
+        to ``<base>/<version>/sources/``; on unless ``--no-third-party-sources``.
+        """
+        if images is None:
+            return
+        if request.get("third_party_sources") is False:
+            self.console.log(
+                "[yellow]![/yellow] Third-party sources not checked or published "
+                "(--no-third-party-sources)"
+            )
+            return
+        try:
+            result = _publish_operations().third_party_sources(
+                s3,
+                bucket,
+                prefix_and_version,
+                project_dir=str(images.checkout),
+                layout_dir=str(images.layout_dir),
+                cache_dir=str(self.project_dir / ".aws-sam" / "sources"),
+                version=prefix_and_version.rsplit("/", 1)[-1],
+                log=lambda line: self.console.log(escape(line), highlight=False),
+                work_dir=str(images.work_dir)
+                if getattr(images, "work_dir", None)
+                else None,
+            )
+        except Exception as exc:  # noqa: BLE001 - idp_sdk's IDPStackError
+            raise RuntimeError(str(exc)) from None
+        if result is not None:
+            self.console.log(
+                f"[green]✓[/green] Third-party sources: {escape(str(result.packages))} "
+                f"packages, {escape(str(result.files_uploaded))} files uploaded, "
+                f"manifest {escape(result.manifest_key)}"
+            )
+
     def publish(
         self,
         *,
@@ -240,6 +285,7 @@ class FeaturePublisher:
         simulator_product_code: Optional[str] = None,
         image_request: Any = None,
         terraform: bool = False,
+        third_party_notice: Optional[str] = None,
     ) -> PublishResult:
         """Validate → build → upload → update latest.json.
 
@@ -254,7 +300,16 @@ class FeaturePublisher:
         image build's flags as the CLI passes them,
         ``{"mirror_flags": {...}, "remote_arm64_builder": ...}``, or ``None`` for
         their environment defaults.
+
+        Each of the extension's images gets
+        ``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt``, and the
+        ``THIRD-PARTY-LICENSES.txt`` its UI build writes beside ``ui-bundle.js`` is
+        uploaded beside it, at ``<extension base>/<version>/``, with
+        ``third-party-inventory.json``, the inventory of both; with the main
+        publish's implementation (``idp_sdk._core.third_party``). ``third_party_notice`` is ``"on"`` or
+        ``"off"``; ``None`` reads ``IDP_THIRD_PARTY_NOTICE``, which defaults to on.
         """
+        notice_on = _publish_operations().third_party_notice_enabled(third_party_notice)
         manifest = self.validate()
         # VERSION-FREE extension base; the template lives at the base and the
         # versioned artifacts under a <version>/ subkey. This matches the
@@ -283,11 +338,29 @@ class FeaturePublisher:
         # template the publish could not complete costs nothing and uploads
         # nothing, and the mirror settings reach the UI's npm too.
         images = self._prepare_images(manifest, image_request)
+        # The image flags again for the third-party sources step, which runs at upload.
+        self._image_request = dict(image_request or {})
         self._precheck_template(manifest, images, extension_base, feature_bucket)
         checkout = (
             self._precheck_terraform(manifest, image_request) if terraform else None
         )
-        bundle_info = self.build(manifest)
+        # The UI build records the bundle's module graph here when its bundler
+        # configuration includes the accelerator's module-graph plugin
+        # (src/ui/scripts/vite-plugin-module-graph.mjs); the notice is made from it.
+        module_graph = (
+            self.project_dir / ".aws-sam" / "third-party" / "ui-module-graph.json"
+        )
+        module_graph.parent.mkdir(parents=True, exist_ok=True)
+        module_graph.unlink(missing_ok=True)
+        previous = os.environ.get("IDP_UI_MODULE_GRAPH")
+        os.environ["IDP_UI_MODULE_GRAPH"] = str(module_graph)
+        try:
+            bundle_info = self.build(manifest)
+        finally:
+            if previous is None:
+                os.environ.pop("IDP_UI_MODULE_GRAPH", None)
+            else:
+                os.environ["IDP_UI_MODULE_GRAPH"] = previous
 
         s3 = self._s3_client(region)
         # This account's default artifacts bucket is used only if this account
@@ -296,6 +369,36 @@ class FeaturePublisher:
         expected_owner = default_bucket_owner(feature_bucket, region)
         if expected_owner:
             bind_expected_bucket_owner(s3, feature_bucket, expected_owner)
+        else:
+            # A bucket the operator named: create it if missing (private and
+            # SSL-only, as a new default bucket is) before the first write,
+            # which is the remote arm64 builder's input staging when an image
+            # needs it (#2885). An existing one is used as it is. The default
+            # bucket was created by the CLI and is owner-checked below.
+            from .pack import ensure_artifacts_bucket
+
+            ensure_artifacts_bucket(
+                region=region,
+                console=self.console,
+                make_public=make_public,
+                bucket=feature_bucket,
+                s3_client=s3,
+            )
+        if make_public:
+            # --public: anonymous read on this extension's prefix and nothing
+            # wider, through the bucket policy; no object ACL, which buckets with
+            # S3's default Object Ownership refuse. Before the first write, so a
+            # bucket that cannot take the grant is refused with nothing uploaded
+            # (#2980).
+            from .pack import grant_public_read_on_prefix
+
+            if expected_owner:
+                # Never write a policy to a default-named bucket not this
+                # account's; the requests carry the owner too.
+                confirm_bucket_owner(s3, feature_bucket, expected_owner)
+            grant_public_read_on_prefix(
+                s3, feature_bucket, extension_base, console=self.console
+            )
 
         # 0. The container images, into the extension's own local layout. The
         #    remote arm64 builder, when an image needs it, stages in this bucket.
@@ -315,6 +418,22 @@ class FeaturePublisher:
                 f"({len(report.built)} built, {len(report.cached)} from cache), "
                 f"layout {report.store_bytes / 1e6:.1f} MB"
             )
+            if notice_on:
+                # Each image's own notice inside it, before the template is baked
+                # with the digests (every digest changes).
+                changed = _publish_operations().add_extension_image_notices(
+                    images,
+                    version=manifest.version,
+                    product=self._notice_product(manifest),
+                    project_dir=str(self.project_dir),
+                    first_party_licence=manifest.license,
+                    first_party_licence_file=self._licence_file(manifest),
+                    first_party_licence_file_declared=bool(manifest.licenseFile),
+                    first_party_address=self._notice_address(manifest),
+                )
+                self.console.log(
+                    f"[green]✓[/green] Third-party notice added to {len(changed)} images"
+                )
 
         # 0b. SAM build + package the feature template so the Lambda functions'
         #    local `CodeUri:` paths are rewritten to `s3://...` URIs and the
@@ -333,6 +452,22 @@ class FeaturePublisher:
             region=region,
         )
 
+        # 0c. The third-party notice, before anything else is uploaded, so a strict
+        #     publish whose notice has a blocker uploads nothing more (the code zips
+        #     sam package uploaded are already there).
+        notice = (
+            self._third_party_notice(
+                manifest,
+                images,
+                bundle_info,
+                module_graph if module_graph.is_file() else None,
+                public=make_public,
+            )
+            if notice_on
+            else None
+        )
+        self._check_ui_sources(manifest, images, notice, self._image_request)
+
         # 1. Upload per-version artifacts (template version-free at the base;
         #    ui-bundle/config-preset/manifest under <base>/<version>/), with the
         #    image layout before the template that names it.
@@ -348,6 +483,24 @@ class FeaturePublisher:
             images=images,
             terraform_checkout=checkout,
         )
+        if notice is not None:
+            uploaded = _publish_operations().upload_third_party_notice(
+                notice,
+                s3_client=s3,
+                bucket=feature_bucket,
+                version_prefix=version_prefix,
+                out_dir=str(self.project_dir / ".aws-sam" / "third-party"),
+                text_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
+            )
+            self.console.log(
+                f"[green]✓[/green] Third-party notice: {len(notice.entries)} components, "
+                f"{len(notice.blockers)} blockers; "
+                + (
+                    escape(", ".join(uploaded)) + " uploaded"
+                    if uploaded
+                    else "unchanged"
+                )
+            )
         published_module = None
         if checkout is not None:
             from idp_sdk import IDPClient
@@ -362,7 +515,10 @@ class FeaturePublisher:
                 extension_base=extension_base,
                 feature_id=manifest.featureId,
                 version=manifest.version,
-                public=make_public,
+                # The module sits under the extension's prefix, which the
+                # bucket policy already makes readable with --public; an object
+                # ACL would be refused by the bucket.
+                public=False,
                 s3_client=s3,
             )
             self.console.log(
@@ -370,7 +526,13 @@ class FeaturePublisher:
                 f"(sha256 {published_module['sha256'][:12]}…)"
             )
 
-        # 2. Flip latest.json
+        # 2. Flip latest.json, once a public template is confirmed readable
+        #    anonymously: a grant that does not take effect (account-level Block
+        #    Public Access, say) is refused before customers are pointed at it.
+        if make_public:
+            self._verify_anonymous_read(
+                region, feature_bucket, f"{extension_base}/template.yaml"
+            )
         self._update_latest_json(
             s3=s3,
             bucket=feature_bucket,
@@ -380,16 +542,6 @@ class FeaturePublisher:
             make_public=make_public,
         )
 
-        # 2b. When publishing public, set public-read on EVERY object under the
-        #     extension base. The per-upload ACL (ExtraArgs in _upload) only
-        #     covers the publisher's OWN uploads (template/ui-bundle/manifest);
-        #     the Lambda + LAYER code zips under <version>/sam-objects/ are
-        #     uploaded by `sam package`, which takes no ACL flag — so without
-        #     this pass they stay private and a cross-account deploy fails with
-        #     S3 403 when Lambda fetches the layer/code zip. Mirrors the bundled
-        #     publisher (idp_sdk/_core/publish.py:set_public_acls).
-        if make_public:
-            self._set_public_acls(s3=s3, bucket=feature_bucket, prefix=extension_base)
         self.console.log(
             f"[green]✓[/green] Updated s3://{feature_bucket}/{latest_key} "
             f"→ {manifest.version}"
@@ -435,6 +587,122 @@ class FeaturePublisher:
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
+    def _licence_file(self, manifest: FeatureManifest) -> Optional[str]:
+        """The extension's declared licence file (``licenseFile``, or ``LICENSE``
+        beside feature.yaml when ``license`` is set), or None."""
+        path = manifest.licence_file(self.project_dir)
+        return str(path) if path is not None else None
+
+    @staticmethod
+    def _notice_address(manifest: FeatureManifest) -> str:
+        """Where the notices say the extension is published: its Marketplace listing,
+        else its documentation, else nowhere (never the accelerator's repository,
+        which is not where an extension's own code comes from)."""
+        return manifest.marketplace.listingUrl or manifest.docsUrl or ""
+
+    @staticmethod
+    def _notice_product(manifest: FeatureManifest) -> str:
+        """The name the notices give the extension, as its UI build's file does
+        (``extensionHeader`` in ``src/ui/scripts/third-party-notices.mjs``)."""
+        return f"{manifest.displayName} extension"
+
+    def _check_ui_sources(
+        self, manifest: FeatureManifest, images: Any, notice: Any, request: dict
+    ) -> None:
+        """Refuse an extension UI that bundles a component whose source a release
+        must publish (a copyleft or dual licence): an extension's UI has no group of
+        the platform checkout's ``third-party-sources.json``, so no such source is
+        published for it. Read from the notice's UI entries, or, with the notice
+        turned off, from the UI project's lockfile; for an extension with no images,
+        against the checkout ``--platform-checkout`` (or the search) names. Before
+        anything else is uploaded (the code zips ``sam package`` uploaded are
+        already there). Only ``--no-third-party-sources`` turns it off."""
+        if request.get("third_party_sources") is False:
+            return
+        if images is not None:
+            checkout = Path(images.checkout)
+        else:
+            from . import terraform as tf_module
+
+            try:
+                checkout = tf_module.find_checkout(
+                    self.project_dir, request.get("platform_checkout")
+                )
+            except tf_module.ExtensionTerraformError:
+                return  # no checkout, so no spec and no sources tooling to check with
+        components = (
+            [e.component for e in notice.entries if e.component.web_ui]
+            if notice is not None
+            else None
+        )
+        problems = _publish_operations().check_ui_sources(
+            str(checkout),
+            components,
+            f"the {manifest.featureId} extension's UI",
+            ui_project=str(self._ui_project(manifest)),
+        )
+        if problems:
+            raise RuntimeError(
+                f"Third-party sources: {len(problems)} problem(s):\n  "
+                + "\n  ".join(problems)
+            )
+
+    def _ui_project(self, manifest: FeatureManifest) -> Path:
+        """The UI's npm project: the nearest directory above the bundle holding a
+        ``package.json``, inside the extension project."""
+        bundle_path = (self.project_dir / manifest.ui.bundlePath).resolve()
+        return next(
+            (
+                parent
+                for parent in bundle_path.parents
+                if (parent / "package.json").is_file()
+                and parent.is_relative_to(self.project_dir.resolve())
+            ),
+            self.project_dir,
+        )
+
+    def _third_party_notice(
+        self,
+        manifest: FeatureManifest,
+        images: Any,
+        bundle_info: BundleInfo,
+        module_graph: Optional[Path] = None,
+        public: bool = False,
+    ) -> Any:
+        """The extension's notice, from its images and its UI project's lockfile.
+
+        Through ``IDPClient().publish.extension_third_party_notice``, which reads the
+        images as the main publish reads its own. The UI's npm packages come from
+        the module graph the UI build recorded (``module_graph``); without one they
+        come from the UI project's ``package-lock.json`` (the nearest directory above
+        the bundle holding a ``package.json``) and the missing graph is a blocker.
+        Blockers are printed, and refused under ``IDP_THIRD_PARTY_NOTICE_STRICT=1``.
+        """
+        ui_project = self._ui_project(manifest)
+        try:
+            notice = _publish_operations().extension_third_party_notice(
+                images=images,
+                ui_project=str(ui_project),
+                ui_bundle=(
+                    f"{manifest.featureId}'s ui-bundle.js as built (SHA-256 "
+                    f"{bundle_info.sha256})"
+                ),
+                version=manifest.version,
+                product=self._notice_product(manifest),
+                log=lambda line: self.console.log(escape(line)),
+                ui_graph=str(module_graph) if module_graph else None,
+                project_dir=str(self.project_dir),
+                first_party_licence=manifest.license,
+                first_party_licence_file=self._licence_file(manifest),
+                first_party_licence_file_declared=bool(manifest.licenseFile),
+                first_party_address=self._notice_address(manifest),
+                ui_notice_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
+                public=public,
+            )
+        except Exception as exc:  # noqa: BLE001 - IDPValidationError
+            raise RuntimeError(str(exc)) from None
+        return notice
+
     @property
     def _terraform_work(self) -> Path:
         # Under .aws-sam, which every checkout ignores at any depth.
@@ -486,8 +754,11 @@ class FeaturePublisher:
         anything is built, so a template the publish could not complete (an image
         ``IDP_SKIP_DOCKERFILE_IMAGES`` leaves out, a bootstrap that would copy none
         of the images, a project outside a checkout) is refused before any upload.
-        The mirror settings are exported either way, so the UI build's ``npm`` uses
-        them as ``idp-cli publish``'s does.
+        The mirror settings are exported to this process's environment either way,
+        so the UI build's ``npm``, which this publisher starts itself, uses the same
+        mirrors as the image build. (``idp-cli publish`` instead hands each tool it
+        starts a copy of the environment carrying them, so a long-lived process that
+        publishes is left as it was.)
         """
         request = dict(image_request or {})
         try:
@@ -581,25 +852,33 @@ class FeaturePublisher:
             self._s3 = boto3.client("s3", region_name=region)
         return self._s3
 
-    def _set_public_acls(self, *, s3: Any, bucket: str, prefix: str) -> None:
-        """Set `public-read` on every object under ``prefix`` (the extension
-        base, including the ``sam-objects/`` zips uploaded by ``sam package``).
+    def _anonymous_s3_client(self, region: str) -> Any:
+        """An unsigned S3 client: what a reader with no credentials gets."""
+        from botocore import UNSIGNED
+        from botocore.config import Config
 
-        Required for cross-account public distribution: the deploying account's
-        Lambda/CloudFormation fetches the layer + code zips over plain HTTPS, so
-        they must be world-readable. The per-upload ACL only covers the
-        publisher's own uploads. Mirrors ``set_public_acls`` in the bundled
-        publisher (idp_sdk/_core/publish.py).
+        return boto3.client(
+            "s3", region_name=region, config=Config(signature_version=UNSIGNED)
+        )
+
+    def _verify_anonymous_read(self, region: str, bucket: str, key: str) -> None:
+        """Raise unless ``s3://bucket/key`` answers an unsigned HEAD.
+
+        A ``--public`` publish is for readers in other accounts, so its proof is
+        a request carrying no credentials at all.
         """
-        paginator = s3.get_paginator("list_objects_v2")
-        count = 0
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-            for obj in page.get("Contents", []):
-                s3.put_object_acl(Bucket=bucket, Key=obj["Key"], ACL="public-read")
-                count += 1
+        try:
+            self._anonymous_s3_client(region).head_object(Bucket=bucket, Key=key)
+        except Exception as exc:
+            raise RuntimeError(
+                f"--public: s3://{bucket}/{key} is not readable without "
+                f"credentials ({exc}), so latest.json was not moved to this "
+                "version. The bucket policy grant was written; the usual cause is "
+                "account-level S3 Block Public Access (BlockPublicPolicy or "
+                "RestrictPublicBuckets) overriding it."
+            ) from exc
         self.console.log(
-            f"[green]✓[/green] Set public-read on {count} object(s) under "
-            f"s3://{bucket}/{prefix}/"
+            f"[green]✓[/green] s3://{bucket}/{key} is readable without credentials"
         )
 
     def _sam_build_and_package(
@@ -688,8 +967,6 @@ class FeaturePublisher:
 
         def _upload(local_path: Path, key: str, content_type: str) -> None:
             extra: Dict[str, Any] = {"ContentType": content_type}
-            if make_public:
-                extra["ACL"] = "public-read"
             s3.upload_file(
                 str(local_path),
                 bucket,
@@ -779,6 +1056,12 @@ class FeaturePublisher:
                 publish_operations.refuse_unresolved_tokens(baked_text, where)
             except Exception as exc:  # noqa: BLE001 - a digest or token refusal
                 raise RuntimeError(str(exc)) from None
+            # The images are checked against third-party-sources.json, and the
+            # sources they hold published, before the layout is uploaded.
+            self._publish_third_party_sources(
+                s3, bucket, f"{extension_base}/{manifest.version}", images,
+                getattr(self, "_image_request", {}),
+            )  # fmt: skip
             if images is not None:
                 # The layout before the template that names it, so a reader never
                 # sees a template whose images are not there.
@@ -908,8 +1191,6 @@ class FeaturePublisher:
             "publishedAt": _now_iso(),
         }
         extra: Dict[str, Any] = {"ContentType": "application/json"}
-        if make_public:
-            extra["ACL"] = "public-read"
         s3.put_object(
             Bucket=bucket,
             Key=latest_key,
@@ -989,9 +1270,16 @@ class FeaturePublisher:
         """POST to the local marketplace-simulator's /admin to create a product
         + (optionally) a public offer. No-op if the simulator doesn't respond —
         we don't want publish to fail because the simulator is offline.
+
+        ``simulator_url`` may be a deployed simulator's IAM-authorized control
+        endpoint (a Lambda function URL with AuthType AWS_IAM); the request is then
+        SigV4-signed for service ``lambda`` with the caller's AWS credentials. Any
+        other URL (a local simulator) is called unsigned. See ``simulator_auth``.
         """
         import urllib.error
         import urllib.request
+
+        from . import simulator_auth
 
         body = json.dumps(
             {
@@ -1007,12 +1295,19 @@ class FeaturePublisher:
             method="POST",
         )
         try:
+            region = simulator_auth.function_url_region(simulator_url)
+            if region:
+                simulator_auth.sign(req, region)
             with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310 - operator-supplied simulator URL in a publish-time CLI, not request input
                 resp.read()
             self.console.log(
                 f"[green]✓[/green] Registered product [bold]{product_code}[/bold] with simulator"
             )
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            simulator_auth.SimulatorAuthError,
+        ) as exc:
             self.console.log(
                 f"[yellow]![/yellow] Could not register with simulator at {simulator_url}: {exc}"
             )

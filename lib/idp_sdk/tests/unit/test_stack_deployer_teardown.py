@@ -1198,6 +1198,42 @@ def test_every_prefix_family_is_checked_for_sibling_ownership(
     assert sibling not in kept
 
 
+@pytest.mark.parametrize(
+    "group,extension",
+    [
+        # An extension stack names its groups `/<its stack name>/...`.
+        (
+            "/IDP-feature-confbench-testset/lambda/PlannerFunction",
+            "IDP-feature-confbench-testset",
+        ),
+        (
+            "/IDP-feature-idp-data-generator/apigateway/FeatureApi",
+            "IDP-feature-idp-data-generator",
+        ),
+        # The Test Set Generator names a function `<Main>-<FeatureId>-...`.
+        (
+            "/aws/lambda/IDP-idp-data-generator-runtime-manager",
+            "IDP-feature-idp-data-generator",
+        ),
+    ],
+)
+def test_a_live_extensions_groups_are_left_to_it(
+    aws_credentials: str, group: str, extension: str
+):
+    """Deleting the host must not delete the groups of an extension still
+    installed beside it: its role may not create its own group again."""
+    assert _exclude([group], "IDP", [extension]) == []
+
+
+def test_an_extensions_groups_are_swept_once_it_is_gone(aws_credentials: str):
+    """With no extension stack live, its groups are orphans of this teardown."""
+    groups = [
+        "/IDP-feature-confbench-testset/lambda/PlannerFunction",
+        "/aws/lambda/IDP-idp-data-generator-runtime-manager",
+    ]
+    assert _exclude(groups, "IDP", ["IDP-DEV"]) == groups
+
+
 def test_a_candidate_no_stack_claims_is_kept(aws_credentials: str):
     """If nothing owns it, it is not another stack's — so it stays in the sweep
     rather than being dropped on a "could not attribute" basis."""
@@ -1790,6 +1826,41 @@ def test_stack_scoped_log_groups_are_deleted_and_others_are_not(aws_credentials:
 
         remaining = {g["logGroupName"] for g in logs.describe_log_groups()["logGroups"]}
     assert remaining == set(theirs)
+
+
+def test_a_live_extension_stacks_groups_survive_the_hosts_cleanup(
+    aws_credentials: str,
+):
+    """`/S1-` matches `/S1-feature-<id>/lambda/...`, the groups of an extension
+    still installed beside the host, and those are left to the extension."""
+    with mock_aws():
+        boto3.client("cloudformation", region_name=REGION).create_stack(
+            StackName="S1-feature-x",
+            TemplateBody=_template({"Topic": {"Type": "AWS::SNS::Topic"}}),
+        )
+        logs = boto3.client("logs", region_name=REGION)
+        mine = "/S1-PATTERNSTACK-A/lambda/OCR"
+        extension = "/S1-feature-x/lambda/PlannerFunction"
+        for name in (mine, extension):
+            logs.create_log_group(logGroupName=name)
+
+        StackDeployer(region=REGION)._cleanup_additional_resources("S1")
+
+        remaining = {g["logGroupName"] for g in logs.describe_log_groups()["logGroups"]}
+    assert remaining == {extension}
+
+
+def test_every_page_of_stack_scoped_log_groups_is_swept(aws_credentials: str):
+    """DescribeLogGroups answers 50 groups a page; the ones after the first page
+    are this stack's too."""
+    with mock_aws():
+        logs = boto3.client("logs", region_name=REGION)
+        for i in range(60):
+            logs.create_log_group(logGroupName=f"/S1-PATTERNSTACK-{i:02d}/lambda/F")
+
+        StackDeployer(region=REGION)._cleanup_additional_resources("S1")
+
+        assert logs.describe_log_groups()["logGroups"] == []
 
 
 def test_an_arn_identifier_is_reduced_to_the_stack_name(aws_credentials: str):
@@ -2490,83 +2561,27 @@ def test_an_unreadable_resource_list_deletes_no_policy(
     assert policies.read == []
 
 
-def _bda_client(
-    projects: list[dict], blueprints: list[dict], calls: list[tuple]
-) -> Any:
-    class Paginator:
-        def paginate(self, **kwargs: Any) -> list[dict]:
-            calls.append(("paginate", kwargs.get("blueprintStageFilter")))
-            return [{"blueprints": blueprints}]
-
-    class Fake:
-        def list_data_automation_projects(self, **_k: Any) -> dict:
-            return {"projects": projects}
-
-        def delete_data_automation_project(self, projectArn: str, **_k: Any) -> dict:  # noqa: N803
-            calls.append(("delete_project", projectArn))
-            return {}
-
-        def get_paginator(self, name: str) -> Paginator:
-            assert name == "list_blueprints"
-            return Paginator()
-
-        def delete_blueprint(self, blueprintArn: str, **kwargs: Any) -> dict:  # noqa: N803
-            calls.append(
-                ("delete_blueprint", blueprintArn, kwargs.get("blueprintVersion"))
-            )
-            return {}
-
-    return Fake()
-
-
-def test_this_stacks_bda_projects_and_blueprints_are_deleted(
+def test_the_additional_cleanup_deletes_no_bda_project_or_blueprint_by_name(
     aws_credentials: str, monkeypatch: pytest.MonkeyPatch
 ):
-    """Bedrock Data Automation projects and blueprints are account-level
-    resources CloudFormation created through a custom resource, so nothing else
-    deletes them. Versions go before the base blueprint, because deleting the
-    base first orphans them."""
-    calls: list[tuple] = []
-    fake = _bda_client(
-        projects=[
-            {
-                "projectName": "S1-lending",
-                "projectArn": "arn:aws:bda:::project/S1-lending",
-            },
-            {"projectName": "Other-proj", "projectArn": "arn:aws:bda:::project/Other"},
-        ],
-        blueprints=[
-            {"blueprintName": "S1-w2", "blueprintArn": "arn:aws:bda:::blueprint/S1-w2"},
-            {
-                "blueprintName": "Other-w2",
-                "blueprintArn": "arn:aws:bda:::blueprint/Other",
-            },
-            {
-                "blueprintName": "S1-managed",
-                "blueprintArn": "arn:aws:bedrock:::aws:blueprint/x",
-            },
-        ],
-        calls=calls,
-    )
+    """The sweep that ran here deleted every project and blueprint named
+    ``<stack>-...``, which for ``S1`` included ``S1-TF``'s (#3058). BDA cleanup now
+    happens only in ``delete_stack``, from the configuration table's records
+    (``bda_cleanup``), so this step must not touch the service at all."""
+    built: list[str] = []
     real_client = boto3.client
 
     def factory(service: str, *a: Any, **k: Any) -> Any:
+        built.append(service)
         if service == "bedrock-data-automation":
-            return fake
+            raise AssertionError("no BDA call belongs in the additional cleanup")
         return real_client(service, *a, **k)
 
     with mock_aws():
         monkeypatch.setattr(boto3, "client", factory)
         StackDeployer(region=REGION)._cleanup_additional_resources("S1")
 
-    assert ("delete_project", "arn:aws:bda:::project/S1-lending") in calls
-    assert ("delete_project", "arn:aws:bda:::project/Other") not in calls
-    assert ("paginate", "LIVE") in calls
-    # Version first, then the base — and only ours, never the AWS-managed one.
-    assert [c for c in calls if c[0] == "delete_blueprint"] == [
-        ("delete_blueprint", "arn:aws:bda:::blueprint/S1-w2", "1"),
-        ("delete_blueprint", "arn:aws:bda:::blueprint/S1-w2", None),
-    ]
+    assert "bedrock-data-automation" not in built
 
 
 def test_retry_configuration_is_set_in_the_process_environment(
@@ -2954,129 +2969,6 @@ def test_a_failed_headers_policy_delete_is_warned_not_raised(
     )
 
 
-def test_a_failed_bda_project_listing_still_lets_the_blueprints_be_swept(
-    aws_credentials: str,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-):
-    calls: list[tuple] = []
-    fake = _bda_client(
-        projects=[],
-        blueprints=[
-            {"blueprintName": "S1-w2", "blueprintArn": "arn:aws:bda:::blueprint/S1-w2"}
-        ],
-        calls=calls,
-    )
-
-    def boom(**_k: Any) -> Any:
-        raise RuntimeError("AccessDenied: bda:ListDataAutomationProjects")
-
-    fake.list_data_automation_projects = boom  # type: ignore[method-assign]
-    real_client = boto3.client
-
-    with mock_aws():
-        monkeypatch.setattr(
-            boto3,
-            "client",
-            lambda service, *a, **k: (
-                fake
-                if service == "bedrock-data-automation"
-                else real_client(service, *a, **k)
-            ),
-        )
-        with caplog.at_level("WARNING", logger="idp_sdk._core.stack"):
-            StackDeployer(region=REGION)._cleanup_additional_resources("S1")
-
-    assert "Failed to cleanup BDA projects" in caplog.text
-    assert ("delete_blueprint", "arn:aws:bda:::blueprint/S1-w2", None) in calls
-
-
-def test_a_blueprint_with_no_version_one_is_still_deleted(
-    aws_credentials: str, monkeypatch: pytest.MonkeyPatch
-):
-    """The version-1 delete is attempted unconditionally and its failure is
-    swallowed, because a blueprint created without a published version has none —
-    and refusing to continue would leave the base blueprint behind."""
-    calls: list[tuple] = []
-    fake = _bda_client(
-        projects=[],
-        blueprints=[
-            {"blueprintName": "S1-w2", "blueprintArn": "arn:aws:bda:::blueprint/S1-w2"}
-        ],
-        calls=calls,
-    )
-
-    def version_aware(blueprintArn: str, **kwargs: Any) -> Any:  # noqa: N803
-        if kwargs.get("blueprintVersion"):
-            raise RuntimeError("ValidationException: no such version")
-        calls.append(("delete_blueprint", blueprintArn, None))
-        return {}
-
-    fake.delete_blueprint = version_aware  # type: ignore[method-assign]
-    real_client = boto3.client
-
-    with mock_aws():
-        monkeypatch.setattr(
-            boto3,
-            "client",
-            lambda service, *a, **k: (
-                fake
-                if service == "bedrock-data-automation"
-                else real_client(service, *a, **k)
-            ),
-        )
-        StackDeployer(region=REGION)._cleanup_additional_resources("S1")
-
-    assert calls == [
-        ("paginate", "LIVE"),
-        ("delete_blueprint", "arn:aws:bda:::blueprint/S1-w2", None),
-    ]
-
-
-def test_one_undeletable_blueprint_does_not_stop_the_next(
-    aws_credentials: str,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-):
-    calls: list[tuple] = []
-    fake = _bda_client(
-        projects=[],
-        blueprints=[
-            {
-                "blueprintName": "S1-stuck",
-                "blueprintArn": "arn:aws:bda:::blueprint/S1-stuck",
-            },
-            {"blueprintName": "S1-ok", "blueprintArn": "arn:aws:bda:::blueprint/S1-ok"},
-        ],
-        calls=calls,
-    )
-
-    def selective(blueprintArn: str, **kwargs: Any) -> Any:  # noqa: N803
-        if "stuck" in blueprintArn and not kwargs.get("blueprintVersion"):
-            raise RuntimeError("ConflictException: in use by a project")
-        calls.append(("delete_blueprint", blueprintArn, kwargs.get("blueprintVersion")))
-        return {}
-
-    fake.delete_blueprint = selective  # type: ignore[method-assign]
-    real_client = boto3.client
-
-    with mock_aws():
-        monkeypatch.setattr(
-            boto3,
-            "client",
-            lambda service, *a, **k: (
-                fake
-                if service == "bedrock-data-automation"
-                else real_client(service, *a, **k)
-            ),
-        )
-        with caplog.at_level("WARNING", logger="idp_sdk._core.stack"):
-            StackDeployer(region=REGION)._cleanup_additional_resources("S1")
-
-    assert "Failed to delete BDA blueprint S1-stuck" in caplog.text
-    assert ("delete_blueprint", "arn:aws:bda:::blueprint/S1-ok", None) in calls
-
-
 def test_a_failed_log_group_deletion_is_recorded_against_that_group(
     aws_credentials: str, no_additional_cleanup: None, monkeypatch: pytest.MonkeyPatch
 ):
@@ -3152,49 +3044,3 @@ def test_a_distribution_reported_gone_only_by_message_is_accepted(
     monkeypatch.setattr(boto3, "client", factory)
     deployer._verify_cloudfront_distributions_deleted("S1")
     assert clock.slept == []
-
-
-def test_one_undeletable_bda_project_does_not_stop_the_next(
-    aws_credentials: str,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-):
-    """A project still referenced by an in-flight invocation refuses deletion.
-    Each project is deleted in its own try so the rest of the stack's projects —
-    and the blueprint sweep after them — still happen."""
-    calls: list[tuple] = []
-    fake = _bda_client(
-        projects=[
-            {"projectName": "S1-stuck", "projectArn": "arn:aws:bda:::project/S1-stuck"},
-            {"projectName": "S1-ok", "projectArn": "arn:aws:bda:::project/S1-ok"},
-        ],
-        blueprints=[],
-        calls=calls,
-    )
-
-    def selective(projectArn: str, **_k: Any) -> Any:  # noqa: N803 - boto3 casing
-        if "stuck" in projectArn:
-            raise RuntimeError("ConflictException: project in use")
-        calls.append(("delete_project", projectArn))
-        return {}
-
-    fake.delete_data_automation_project = selective  # type: ignore[method-assign]
-    real_client = boto3.client
-
-    with mock_aws():
-        monkeypatch.setattr(
-            boto3,
-            "client",
-            lambda service, *a, **k: (
-                fake
-                if service == "bedrock-data-automation"
-                else real_client(service, *a, **k)
-            ),
-        )
-        with caplog.at_level("WARNING", logger="idp_sdk._core.stack"):
-            StackDeployer(region=REGION)._cleanup_additional_resources("S1")
-
-    assert "Failed to delete BDA project S1-stuck" in caplog.text
-    assert ("delete_project", "arn:aws:bda:::project/S1-ok") in calls
-    # The blueprint sweep still ran afterwards.
-    assert ("paginate", "LIVE") in calls

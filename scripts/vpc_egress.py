@@ -45,6 +45,10 @@ from typing import Any, Protocol, Sequence
 
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PARENT_TEMPLATE = "template.yaml"
@@ -74,11 +78,11 @@ FUNCTION_DIR = re.compile(
 _IMAGE_TAG = re.compile(r":([a-z0-9][a-z0-9-]*?)-\$\{[^}]+\}$")
 
 
-class _CfnLoader(yaml.SafeLoader):
-    """SafeLoader that reads CloudFormation short-form tags as ``{"Fn::X": ...}``."""
+class _CfnLoader(_YamlLoaderBase):
+    """A safe loader that reads CloudFormation short-form tags as ``{"Fn::X": ...}``."""
 
 
-def _tag(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
+def _tag(loader: Any, suffix: str, node: yaml.Node) -> Any:
     if isinstance(node, yaml.ScalarNode):
         value: Any = loader.construct_scalar(node)
     elif isinstance(node, yaml.SequenceNode):
@@ -100,7 +104,7 @@ _CfnLoader.add_multi_constructor("!", _tag)
 @lru_cache(maxsize=None)
 def load_template(rel_path: str) -> dict[str, Any]:
     text = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
-    doc = yaml.load(text, Loader=_CfnLoader)  # noqa: S506 - SafeLoader subclass
+    doc = yaml.load(text, Loader=_CfnLoader)  # noqa: S506 - safe-loader subclass
     return doc if isinstance(doc, dict) else {}
 
 

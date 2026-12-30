@@ -376,10 +376,12 @@ def test_from_code_auto_seeds_simulator_when_host_has_endpoint(
 
     captured: dict = {}
 
-    def _fake_seed(*, simulator_endpoint, manifest, console):
+    def _fake_seed(*, simulator_endpoint, manifest, console, control_endpoint=None):
         captured["endpoint"] = simulator_endpoint
         captured["productCode"] = manifest.marketplace.productCode
+        captured["control"] = control_endpoint
 
+    monkeypatch.delenv("IDP_SIMULATOR_CONTROL_ENDPOINT", raising=False)
     monkeypatch.setattr(cli_mod, "_seed_simulator_product", _fake_seed)
 
     with mock_aws():
@@ -407,7 +409,127 @@ def test_from_code_auto_seeds_simulator_when_host_has_endpoint(
         assert captured == {
             "endpoint": "https://sim.example.com",
             "productCode": "prod-demo",
+            # No IDP_SIMULATOR_CONTROL_ENDPOINT and no host value: the seed goes
+            # to the public endpoint unsigned, as before the IAM front door.
+            "control": None,
         }
+
+
+_HOST_TEMPLATE_WITH_SIM_CONTROL = (
+    '{"AWSTemplateFormatVersion":"2010-09-09",'
+    '"Parameters":{"FeaturePlatformSimulatorEndpoint":{"Type":"String"},'
+    '"FeaturePlatformSimulatorControlEndpoint":{"Type":"String"}},'
+    '"Resources":{"T":{"Type":"AWS::SNS::Topic"}}}'
+)
+_HOST_CONTROL = "https://hostcontrol1.lambda-url.us-east-1.on.aws"
+_ENV_CONTROL = "https://envcontrol1.lambda-url.us-west-2.on.aws"
+
+
+@pytest.mark.parametrize(
+    ("env_value", "expected"),
+    [(None, _HOST_CONTROL), (_ENV_CONTROL, _ENV_CONTROL)],
+)
+def test_from_code_seeds_through_the_control_endpoint(
+    demo_feature_project: Path, aws_env, monkeypatch, env_value, expected
+) -> None:
+    """The control endpoint comes from IDP_SIMULATOR_CONTROL_ENDPOINT when it is
+    set, else from the host's FeaturePlatformSimulatorControlEndpoint parameter."""
+    import idp_feature_sdk.cli as cli_mod
+
+    captured: dict = {}
+
+    def _fake_seed(*, simulator_endpoint, manifest, console, control_endpoint=None):
+        captured["control"] = control_endpoint
+
+    if env_value is None:
+        monkeypatch.delenv("IDP_SIMULATOR_CONTROL_ENDPOINT", raising=False)
+    else:
+        monkeypatch.setenv("IDP_SIMULATOR_CONTROL_ENDPOINT", env_value)
+    monkeypatch.setattr(cli_mod, "_seed_simulator_product", _fake_seed)
+
+    with mock_aws():
+        cfn = boto3.client("cloudformation", region_name="us-east-1")
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="feature-bucket-test-us-east-1")
+        cfn.create_stack(
+            StackName=_HOST,
+            TemplateBody=_HOST_TEMPLATE_WITH_SIM_CONTROL,
+            Parameters=[
+                {
+                    "ParameterKey": "FeaturePlatformSimulatorEndpoint",
+                    "ParameterValue": "https://sim.example.com",
+                },
+                {
+                    "ParameterKey": "FeaturePlatformSimulatorControlEndpoint",
+                    "ParameterValue": _HOST_CONTROL,
+                },
+            ],
+        )
+        result = CliRunner().invoke(
+            main,
+            [
+                "deploy",
+                "--from-code",
+                str(demo_feature_project),
+                "--host-stack-name",
+                _HOST,
+                "--region",
+                "us-east-1",
+                "--bucket-basename",
+                "feature-bucket-test",
+                "--wait",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert captured == {"control": expected}
+
+
+def test_from_code_reads_the_published_control_endpoint(
+    demo_feature_project: Path, aws_env, monkeypatch
+) -> None:
+    """With no env var and no host parameter, the control endpoint comes from the
+    host's /idp/<host>/FeaturePlatformSimulatorControlEndpoint (contract revision 5)."""
+    import idp_feature_sdk.cli as cli_mod
+
+    captured: dict = {}
+
+    def _fake_seed(*, simulator_endpoint, manifest, console, control_endpoint=None):
+        captured["control"] = control_endpoint
+
+    monkeypatch.delenv("IDP_SIMULATOR_CONTROL_ENDPOINT", raising=False)
+    monkeypatch.setattr(cli_mod, "_seed_simulator_product", _fake_seed)
+
+    with mock_aws():
+        cfn = boto3.client("cloudformation", region_name="us-east-1")
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="feature-bucket-test-us-east-1")
+        ssm = boto3.client("ssm", region_name="us-east-1")
+        ssm.put_parameter(
+            Name=f"/idp/{_HOST}/FeaturePlatformSimulatorControlEndpoint",
+            Value=_HOST_CONTROL + "/",
+            Type="String",
+        )
+        ssm.put_parameter(
+            Name=f"/idp/{_HOST}/ContractRevision", Value="5", Type="String"
+        )
+        _create_host_with_sim(cfn, "https://sim.example.com")
+        result = CliRunner().invoke(
+            main,
+            [
+                "deploy",
+                "--from-code",
+                str(demo_feature_project),
+                "--host-stack-name",
+                _HOST,
+                "--region",
+                "us-east-1",
+                "--bucket-basename",
+                "feature-bucket-test",
+                "--wait",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert captured == {"control": _HOST_CONTROL}
 
 
 def test_from_code_skips_seed_when_host_has_no_endpoint(

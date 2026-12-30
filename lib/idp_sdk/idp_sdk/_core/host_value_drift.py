@@ -59,9 +59,37 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Un
 
 from botocore.exceptions import BotoCoreError, ClientError
 
+from idp_sdk._core.stack_info import (
+    CLIENT_VALUE_NAMES,
+    CONTRACT_REVISION_NAME,
+    DEPLOYMENT_TOOL_NAME,
+)
+
 #: The root every host's parameters sit under (idp_feature_sdk.host_values.ROOT).
 ROOT = "/idp"
 CONTRACT_VERSION_NAME = "ContractVersion"
+#: The retired extension Terraform runner's state bucket and permissions boundary, and the
+#: marketplace simulator's control endpoint: contract values the host publishes
+#: under ``/idp/<host>/`` (``idp_feature_sdk.host_values``, which this package does
+#: not import).
+RUNNER_STATE_BUCKET_NAME = "ExtensionTerraformStateBucketName"
+RUNNER_PERMISSIONS_BOUNDARY_NAME = "ExtensionTerraformPermissionsBoundaryArn"
+SIMULATOR_CONTROL_ENDPOINT_NAME = "FeaturePlatformSimulatorControlEndpoint"
+#: Names under ``/idp/<host>/`` that are not host values, so a change to one
+#: cannot leave an extension on a stale value: the contract values
+#: (``idp_feature_sdk.host_values.CONTRACT_NAMES``) and the client values idp-cli
+#: reads (issue #2880).
+NOT_HOST_VALUES = frozenset(
+    (
+        CONTRACT_VERSION_NAME,
+        DEPLOYMENT_TOOL_NAME,
+        CONTRACT_REVISION_NAME,
+        *CLIENT_VALUE_NAMES,
+        RUNNER_STATE_BUCKET_NAME,
+        RUNNER_PERMISSIONS_BOUNDARY_NAME,
+        SIMULATOR_CONTROL_ENDPOINT_NAME,
+    )
+)
 #: The extension template parameter that selects the source of its host values.
 SOURCE_PARAMETER = "HostValueSource"
 SOURCE_SSM = "ssm"
@@ -107,7 +135,7 @@ def _name_of(host: str, parameter: str) -> Optional[str]:
     if not parameter.startswith(prefix):
         return None
     name = parameter[len(prefix) :]
-    if not name or "/" in name or name == CONTRACT_VERSION_NAME:
+    if not name or "/" in name or name in NOT_HOST_VALUES:
         return None
     return name
 
@@ -282,8 +310,9 @@ class HostParameter:
 def host_parameters(document: Dict[str, Any]) -> Dict[str, HostParameter]:
     """``logical id -> HostParameter`` for every host-value parameter a template
     declares (``/idp/${AWS::StackName}/<Name>`` in the root template,
-    ``/idp/${MainStackName}/<Name>`` in a nested one). The contract version is not a
-    host value and is left out."""
+    ``/idp/${MainStackName}/<Name>`` in a nested one). The contract version and
+    revision and the client values (:data:`NOT_HOST_VALUES`) are not host values and
+    are left out."""
     out: Dict[str, HostParameter] = {}
     for logical_id, resource in ((document or {}).get("Resources") or {}).items():
         if (
@@ -294,7 +323,7 @@ def host_parameters(document: Dict[str, Any]) -> Dict[str, HostParameter]:
         properties = resource.get("Properties") or {}
         text = _sub_text(properties.get("Name"))
         match = _NAME_IN_TEMPLATE.match(text or "")
-        if not match or match.group("name") == CONTRACT_VERSION_NAME:
+        if not match or match.group("name") in NOT_HOST_VALUES:
             continue
         value = properties.get("Value")
         out[str(logical_id)] = HostParameter(
@@ -866,9 +895,8 @@ def template_body(cfn: Any, stack_id: str) -> str:
 
 
 def names_read_by_template(text: str) -> Set[str]:
-    return {m.group("name") for m in _READ_BY_TEMPLATE.finditer(text or "")} - {
-        CONTRACT_VERSION_NAME
-    }
+    names = {m.group("name") for m in _READ_BY_TEMPLATE.finditer(text or "")}
+    return names - NOT_HOST_VALUES
 
 
 def load_extension(cfn: Any, row: Dict[str, Any], host_region: str) -> Extension:
@@ -1511,6 +1539,50 @@ def versions(ssm: Any, host: str) -> Dict[str, int]:
             if name is not None and parameter.get("Version") is not None:
                 out[name] = int(parameter["Version"])
     return out
+
+
+def publishes_contract(ssm: Any, host: str) -> bool:
+    """Whether the host publishes the Parameter Store contract
+    (``/idp/<host>/ContractVersion``), so an extension can read its host values
+    from Parameter Store. Any error other than the parameter's absence is raised."""
+    try:
+        ssm.get_parameter(Name=parameter_name(host, CONTRACT_VERSION_NAME))
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ParameterNotFound":
+            return False
+        raise
+    return True
+
+
+def exports_extensions(extensions: List[Extension]) -> List[Extension]:
+    """The CloudFormation-installed extensions that declare ``HostValueSource`` and
+    run with ``exports``, which a host publishing the contract switches to ``ssm``
+    (issue #2883). An extension whose template has no such parameter (``source`` is
+    None, a release before 0.7.0) cannot be switched and is not one of them."""
+    return [e for e in extensions if e.source == SOURCE_EXPORTS and not e.terraform]
+
+
+def as_switch_result(result: "ReapplyResult", host: str) -> "ReapplyResult":
+    """The result of a switch to ``ssm``, labelled as one. A switch that did not
+    happen is a warning (``skipped``) rather than a failure: the extension keeps
+    reading the host's exports, which still works, so a host update is not reported
+    as failed because of it."""
+    # "unchanged" means CloudFormation found nothing to update, so the parameter
+    # did not change either.
+    if result.ok and result.outcome != "unchanged":
+        result.detail = f"switched to {SOURCE_PARAMETER}={SOURCE_SSM}" + (
+            f"; {result.detail}" if result.detail else ""
+        )
+        return result
+    result.detail = (
+        f"not switched to {SOURCE_PARAMETER}={SOURCE_SSM} ({result.outcome}: "
+        f"{result.detail}); it keeps reading the host's exports, which works until "
+        "a host release changes one it imports. Switch it with `idp-cli upgrade "
+        f"reapply-extensions --stack-name {host} --extension {result.feature_id} "
+        f"--host-value-source {SOURCE_SSM}` once the cause is fixed"
+    )
+    result.outcome = "skipped"
+    return result
 
 
 _PINNABLE = re.compile(

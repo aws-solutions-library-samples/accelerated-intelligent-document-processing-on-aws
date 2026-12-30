@@ -269,7 +269,8 @@ class TestSubmittedParameters:
             "AdminEmail": EMAIL,
             "CustomConfigPath": "s3://my-configs/lending/config.yaml",
         }
-        assert "CustomConfig = s3://my-configs/lending/config.yaml" in result.output
+        # The path is not echoed: deploy used to print it on a DEBUG line.
+        assert "DEBUG" not in result.output
 
     def test_named_options_and_free_form_parameters_are_merged(
         self, api_calls, cfn_template_file
@@ -985,6 +986,7 @@ class TestAnOperationAlreadyInProgress:
                 status="UPDATE_COMPLETE",
                 outputs=self.OUTPUTS,
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
@@ -1013,11 +1015,30 @@ class TestAnOperationAlreadyInProgress:
                 status="DELETE_COMPLETE",
                 outputs=self.OUTPUTS,
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
         assert "Important Outputs" not in result.output
         assert "https://idp.example.invalid/" not in result.output
+
+    def test_a_delete_in_progress_prints_what_its_cleanup_reported(self):
+        """The cleanup after a watched delete reports what a waited delete does
+        (a retained API Gateway logging role it kept, #3135), once."""
+        note = "Kept the retained role r: it is the API Gateway CloudWatch Logs role"
+        result, _client = self._run(
+            "DELETE",
+            SimpleNamespace(
+                success=True,
+                operation="DELETE",
+                status="DELETE_COMPLETE",
+                outputs={},
+                error=None,
+                warnings=[note],
+            ),
+        )
+        assert result.exit_code == 0, result.output
+        assert result.output.count(note) == 1
 
     def test_an_operation_with_no_outputs_skips_the_block_but_keeps_next_steps(self):
         result, _client = self._run(
@@ -1028,6 +1049,7 @@ class TestAnOperationAlreadyInProgress:
                 status="CREATE_COMPLETE",
                 outputs={},
                 error=None,
+                warnings=[],
             ),
         )
         assert result.exit_code == 0, result.output
@@ -1060,6 +1082,7 @@ class TestAnOperationAlreadyInProgress:
                 outputs={},
                 error="see events",
                 deploy_start_time=None,
+                warnings=[],
             ),
             analysis=analysis,
         )
@@ -1647,6 +1670,7 @@ class TestFromCode:
             "max_workers": 4,
             "clean_build": True,
             "no_validate": True,
+            "third_party_sources": None,
         }
         deploy_kwargs = client.stack.deploy.call_args.kwargs
         assert deploy_kwargs["template_path"] == "/built/idp-main.yaml"
@@ -2006,6 +2030,7 @@ class TestTheCommandSurface:
             "stack_name",
             "admin_email",
             "from_code",
+            "third_party_sources",
             "template_url",
             "template_file",
             "max_concurrent",
@@ -2036,6 +2061,7 @@ class TestTheCommandSurface:
             "terraform_allow_replace_retained",
             "terraform_state",
             "terraform_label",
+            "terraform_plan_only",
             "allow_stale_extensions",
         }
 

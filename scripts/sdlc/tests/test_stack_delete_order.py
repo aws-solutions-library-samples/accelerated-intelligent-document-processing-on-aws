@@ -25,6 +25,7 @@ No test reaches AWS: the Stubber client has fake credentials and a fixed region,
 and every other client is replaced.
 """
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import boto3
@@ -642,10 +643,11 @@ def test_a_client_that_cannot_be_built_is_not_a_deleted_stack(
 # --------------------------------------------------------------------------- #
 # A delete that failed only on roles already deleted is retried once
 #
-# Unlike the Stubber tests above, these fakes are hand-built event dicts carrying
-# only the fields the walk reads (StackName, LogicalResourceId, ResourceType,
-# ResourceStatus, PhysicalResourceId), with nested stacks read by ARN as
-# CloudFormation names them; they are not checked against the API model.
+# These fakes are hand-built event pages, with nested stacks read by ARN as
+# CloudFormation names them. Each event carries every field DescribeStackEvents
+# requires, and `test_the_hand_built_event_pages_match_the_api_model` hands every
+# page the fakes below produce to botocore's Stubber, which validates a response
+# against the API model, so a shape the real API cannot return fails there.
 # --------------------------------------------------------------------------- #
 
 NESTED_ARN = (
@@ -662,6 +664,9 @@ DENIED = (
 
 def _event(stack, logical, kind, status, physical=""):
     return {
+        "StackId": f"arn:aws:cloudformation:us-east-1:123456789012:stack/{stack}/1",
+        "EventId": f"{logical}-{status}",
+        "Timestamp": datetime(2026, 12, 21, tzinfo=timezone.utc),
         "StackName": stack,
         "LogicalResourceId": logical,
         "ResourceType": kind,
@@ -941,3 +946,50 @@ def test_nesting_deeper_than_the_walk_follows_is_not_retryable(ts):
         ts.deleted_roles_behind_delete_failure(_DeepEvents(within + 1), _Iam(), STACK)
         is None
     )
+
+
+def test_a_nested_stack_failure_its_own_events_do_not_explain_is_not_retryable(ts):
+    """A nested stack can end DELETE_FAILED with no failed resource in its own
+    events. It is recorded as itself, so a deleted role failing beside it does not
+    make the delete look retryable (#2788)."""
+    parent_role = _event(
+        STACK, "AdminRole", "AWS::IAM::Role", "DELETE_FAILED", f"{STACK}-AdminRole"
+    )
+    events = _Events([], earlier_parent_failure=None)
+    events.pages[STACK].insert(1, parent_role)
+
+    assert ts.deleted_roles_behind_delete_failure(events, _Iam(), STACK) is None
+
+
+def _every_fake_event_page():
+    pages = []
+    for fake in (
+        _Events([_role_failed()]),
+        _Events(
+            [],
+            earlier_parent_failure=_event(
+                STACK, "Bucket", "AWS::S3::Bucket", "DELETE_FAILED", "b"
+            ),
+        ),
+    ):
+        pages += [{"StackEvents": events} for events in fake.pages.values()]
+    deep = _DeepEvents(2)
+    pages.append(deep.describe_stack_events(STACK))
+    for level in (1, 2):
+        pages.append(
+            deep.describe_stack_events(
+                f"arn:aws:cloudformation:us-east-1:123456789012:stack/n/{level}"
+            )
+        )
+    return pages
+
+
+def test_the_hand_built_event_pages_match_the_api_model():
+    """Stubber.add_response validates each page against DescribeStackEvents'
+    output shape and raises on a field the model lacks or a required one missing."""
+    cf = _cfn_client()
+    stub = Stubber(cf)
+    pages = _every_fake_event_page()
+    for page in pages:
+        stub.add_response("describe_stack_events", page)
+    assert len(pages) >= 6

@@ -17,7 +17,7 @@ import random
 import re
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import boto3
 from botocore.config import Config
@@ -543,10 +543,14 @@ def embedding_metering_key(
 def validate_lambda_hook_arn(lambda_arn: Optional[str]) -> str:
     """``lambda_arn`` when it names a function a hook call may invoke.
 
+    Every form Lambda accepts as an invocation target is checked: a full ARN,
+    an ARN with an alias or version, a bare function name and a bare
+    ``name:alias``. The function name must start with ``GENAIIDP-``, the prefix
+    the stack's invoke grants are scoped to.
+
     Raises:
-        ValueError: When it is empty, or is an ARN whose function name does not
-            start with ``GENAIIDP-`` (the prefix the stack's invoke grants are
-            scoped to). A bare function name is not checked, as before.
+        ValueError: When it is empty, or its function name does not start with
+            ``GENAIIDP-``.
     """
     from .lambda_hook_protocol import LambdaHookConfigurationError
 
@@ -557,16 +561,13 @@ def validate_lambda_hook_arn(lambda_arn: Optional[str]) -> str:
         )
     # The ARN -> function-name parse is lambda_hook_metering_name's, not a
     # second copy of it: two copies of one rule is how the UI's copy of the
-    # pricing lookup drifted from the backend's (see PR #952). The
-    # ':function:' guard is kept so this validation's scope is unchanged — a
-    # bare function name is still not checked here.
-    if ":function:" in lambda_arn:
-        func_name = lambda_hook_metering_name(lambda_arn)
-        if not func_name.startswith("GENAIIDP-"):
-            raise LambdaHookConfigurationError(
-                f"Lambda function name must start with 'GENAIIDP-'. "
-                f"Got function name: '{func_name}' from ARN: '{lambda_arn}'"
-            )
+    # pricing lookup drifted from the backend's (see PR #952).
+    func_name = lambda_hook_metering_name(lambda_arn)
+    if not func_name.startswith("GENAIIDP-"):
+        raise LambdaHookConfigurationError(
+            f"Lambda function name must start with 'GENAIIDP-'. "
+            f"Got function name: '{func_name}' from '{lambda_arn}'"
+        )
     return lambda_arn
 
 
@@ -1276,7 +1277,9 @@ class BedrockClient:
         Initialize a Bedrock client.
 
         Args:
-            region: AWS region (defaults to AWS_REGION env var or us-west-2)
+            region: AWS region (defaults to AWS_REGION, as a caller's
+                ``idp_common.deployment_env`` scope binds it or the environment
+                holds it)
             max_retries: Maximum number of retry attempts
             initial_backoff: Initial backoff time in seconds
             max_backoff: Maximum backoff time in seconds
@@ -1285,7 +1288,11 @@ class BedrockClient:
                 inline images and documents in. Defaults to ``WORKING_BUCKET``,
                 read at call time.
         """
-        self.region = region or os.environ.get("AWS_REGION")
+        from idp_common import deployment_env
+
+        # A caller's deployment scope (the SDK binds the stack's Region per call)
+        # before the environment, which is what a Lambda has.
+        self.region = region or deployment_env.getenv("AWS_REGION")
         self.max_retries = max_retries
         self.initial_backoff = initial_backoff
         self.max_backoff = max_backoff
@@ -1510,6 +1517,7 @@ class BedrockClient:
         tool_choice: Optional[Dict[str, Any]] = None,
         output_config: Optional[Dict[str, Any]] = None,
         stream: bool = False,
+        stream_watch: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         """
         Make the instance callable with the same signature as the original function.
@@ -1530,6 +1538,7 @@ class BedrockClient:
             tool_choice: Optional Converse toolChoice (see invoke_model)
             output_config: Optional Converse outputConfig (see invoke_model)
             stream: Stream the call (see invoke_model)
+            stream_watch: Stop a streamed reply early (see invoke_model)
 
         Returns:
             Bedrock response object with metering information
@@ -1556,6 +1565,7 @@ class BedrockClient:
             tool_choice=tool_choice,
             output_config=output_config,
             stream=stream,
+            stream_watch=stream_watch,
         )
 
     def _preprocess_content_for_cachepoint(
@@ -1863,6 +1873,7 @@ class BedrockClient:
         tool_choice: Optional[Dict[str, Any]] = None,
         output_config: Optional[Dict[str, Any]] = None,
         stream: bool = False,
+        stream_watch: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         """
         Invoke a Bedrock model or custom Lambda hook with retry logic.
@@ -1919,6 +1930,13 @@ class BedrockClient:
                 time out. Mid-stream error events are retried like the same
                 errors at request time. Ignored for a Lambda hook and an OpenAI
                 Responses model. Default False.
+            stream_watch: With ``stream``, a callable returning a new watch for
+                each attempt: an object whose ``feed(text)`` reads each delta of
+                the reply and returns True to stop it
+                (``converse_stream.assemble_converse_stream``). A stopped reply
+                has the ``stopReason`` ``stopped_by_watch``, carries the watch's
+                ``fired`` value as ``stoppedByWatch`` and has no ``usage``.
+                Ignored when the call is not streamed.
 
         Returns:
             Response object with metering information (same format for both Bedrock and Lambda)
@@ -2386,6 +2404,7 @@ class BedrockClient:
             request_start_time=request_start_time,
             context=context,
             stream=stream,
+            stream_watch=stream_watch,
         )
 
         return result
@@ -2512,6 +2531,7 @@ class BedrockClient:
         context: str = "Unspecified",
         worst_attempt_seconds: float = 0.0,
         stream: bool = False,
+        stream_watch: Optional[Callable[[], Any]] = None,
     ) -> Dict[str, Any]:
         """
         Recursive helper method to handle retries for Bedrock invocation.
@@ -2529,6 +2549,8 @@ class BedrockClient:
                 attempt. See lambda_deadline.attempt_cannot_finish.
             stream: Send the request with ``converse_stream`` and assemble the reply
                 (see ``invoke_model``).
+            stream_watch: A new watch per attempt for a streamed reply (see
+                ``invoke_model``).
 
         Returns:
             Bedrock response object with metering information
@@ -2596,7 +2618,10 @@ class BedrockClient:
             # A stream's read timeout bounds only the gap between two events. The
             # assembled response has the shape ``converse`` returns.
             if stream:
-                response = self._converse_via_stream(converse_params)
+                response = self._converse_via_stream(
+                    converse_params,
+                    watch=stream_watch() if stream_watch is not None else None,
+                )
             else:
                 response = self.client.converse(**converse_params)
 
@@ -2883,9 +2908,12 @@ class BedrockClient:
             context=context,
             worst_attempt_seconds=worst,
             stream=stream,
+            stream_watch=stream_watch,
         )
 
-    def _converse_via_stream(self, converse_params: Dict[str, Any]) -> Dict[str, Any]:
+    def _converse_via_stream(
+        self, converse_params: Dict[str, Any], watch: Optional[Any] = None
+    ) -> Dict[str, Any]:
         """``converse_stream`` with the same parameters, assembled into the response
         ``converse`` would have returned.
 
@@ -2905,7 +2933,9 @@ class BedrockClient:
         ``ValidationException`` naming streaming; the call is then sent once
         unstreamed, as it was before it streamed.
         A call stopped mid-stream is not metered, because Bedrock reports usage in
-        the stream's last event.
+        the stream's last event. ``watch`` can stop the reply early
+        (``assemble_converse_stream``); the stream is then closed, which ends the
+        generation, and the reply has no ``usage`` for the same reason.
         """
         # Whatever the CALLER was handling when it called in (extraction calls in
         # from inside its schema-rejection handler). Not ours to touch.
@@ -2933,7 +2963,9 @@ class BedrockClient:
             return self.client.converse(**converse_params)
         events = raw["stream"]
         try:
-            response = assemble_converse_stream(bounded_by_deadline(events))
+            response = assemble_converse_stream(
+                bounded_by_deadline(events), watch=watch
+            )
         except ClientError as e:
             normalized = normalize_stream_error(e)
             if normalized is e:
@@ -4602,6 +4634,8 @@ Args:
     tool_choice: Optional Converse toolChoice dict (see BedrockClient.invoke_model)
     output_config: Optional Converse outputConfig dict (see BedrockClient.invoke_model)
     stream: Call converse_stream and assemble the reply (see BedrockClient.invoke_model)
+    stream_watch: With stream, a factory for a watch that can stop the reply early
+        (see BedrockClient.invoke_model)
 
 Returns:
     Bedrock response object with metering information

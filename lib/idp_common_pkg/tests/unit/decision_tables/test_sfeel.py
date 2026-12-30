@@ -162,6 +162,7 @@ class TestNumbers:
         # fails and `> 0.8` holds for a value sitting on the threshold.
         assert _result("= 0.5", 0.5) is True
         assert _result("= 0.1", 0.1) is True
+        assert _result("!= 0.1", 0.1) is False
         assert _result("> 0.8", 0.8) is False
         assert _result(">= 0.8", 0.8) is True
         assert _result("< 0.8", 0.8) is False
@@ -205,6 +206,8 @@ class TestNumbers:
     def test_a_non_finite_float_is_not_a_number(self, value):
         assert _result("= 1", value) is False
         assert _result("> 1", value) is None
+        assert _result("!= 0.1", value) is True
+        assert _result("[0..1]", value) is None
 
     def test_a_float_subclass_is_read_by_its_float_digits(self):
         class Printed(float):
@@ -263,6 +266,10 @@ class TestIntervals:
         assert _result("[1..5)", 5) is False
         assert _result("(1..5]", 1) is False
         assert _result("(1..5]", 5) is True
+
+    def test_a_float_on_an_upper_bound_is_read_as_written(self):
+        assert _result("[0..0.1]", 0.1) is True
+        assert _result("[0..0.1)", 0.1) is False
 
     def test_strings_and_dates_have_ranges_too(self):
         assert _result('["a".."m"]', "kiwi") is True

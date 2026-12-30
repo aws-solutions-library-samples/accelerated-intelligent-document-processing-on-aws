@@ -1,5 +1,6 @@
 ---
 title: "v0.6.12 → v0.6.13 Migration (Classification Settings)"
+description: "Classification settings nested by model call (config format 0.9)"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

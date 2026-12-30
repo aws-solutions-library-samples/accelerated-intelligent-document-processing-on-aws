@@ -206,26 +206,57 @@ def evaluate_decision_step(
 
     ``model_ref`` is what the step named (``ruleset:<name>`` or a workflow model) and is
     recorded with the event. An engine refusal or a model that does not compile refers.
+
+    ``model_name`` is the key the model is stored under in ``models``. The engine finds a
+    model by the namespace and name on its ``definitions`` element, which the key need
+    not equal, so those are read from the keyed model and sent instead; a keyed model
+    with no definitions name refers, naming the key.
     """
     engine = engine or KieEngine()
+    from .dmn_guard import ModelNotIdentified, engine_identity
+
+    try:
+        namespace, engine_name = engine_identity(models, model_name)
+    except ModelNotIdentified as error:
+        # Refused here, before any engine request: the reason says so.
+        return _refused(
+            model_ref,
+            inputs,
+            error.code,
+            str(error),
+            [],
+            reason=f"the model cannot be identified: {error.code}",
+        )
     try:
         evaluation = engine.evaluate_model(
-            models, inputs, decisions=decisions, model_name=model_name
+            models,
+            inputs,
+            decisions=decisions,
+            namespace=namespace,
+            model_name=engine_name,
         )
     except EngineRefusal as refusal:
-        return DecisionStepOutcome(
-            status="refer",
-            reason=f"the decision engine refused the model: {refusal.code}",
-            event={
-                "type": "decision_evaluated",
-                "model": model_ref,
-                "inputs_used": dict(inputs),
-                "outcome": "refer",
-                "error": {
-                    "code": refusal.code,
-                    "message": str(refusal),
-                    "findings": refusal.findings,
-                },
-            },
-        )
+        return _refused(model_ref, inputs, refusal.code, str(refusal), refusal.findings)
     return interpret(evaluation, required=required, model=model_ref, inputs=inputs)
+
+
+def _refused(
+    model_ref: str,
+    inputs: Mapping[str, Any],
+    code: str,
+    message: str,
+    findings: Any = None,
+    *,
+    reason: str = "",
+) -> DecisionStepOutcome:
+    return DecisionStepOutcome(
+        status="refer",
+        reason=reason or f"the decision engine refused the model: {code}",
+        event={
+            "type": "decision_evaluated",
+            "model": model_ref,
+            "inputs_used": dict(inputs),
+            "outcome": "refer",
+            "error": {"code": code, "message": message, "findings": findings},
+        },
+    )

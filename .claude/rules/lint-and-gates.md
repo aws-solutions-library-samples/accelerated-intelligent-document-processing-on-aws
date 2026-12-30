@@ -81,6 +81,18 @@ exemptions are handled, and how CI parity is kept.
   `scripts/tests/test_claude_rules.py` for `.claude/` changes. Then post a PR
   comment naming the checks you ran and why CI adds nothing, and merge with
   `ALLOW_UNCHECKED_MERGE=1`.
+- Fix every finding against a PR's own diff in that PR before it merges, whether
+  it came from the advisory AI review, a nested reviewer, a live test or your own
+  check. File a new issue only for a defect that pre-dates the diff and lies
+  outside its scope, and check that at the merge base. Fix a failure in a batch
+  or nightly run in the batch when its cause is in the batch.
+- Label a bug found in code merged to `develop` within the previous 14 days
+  `escaped` as well as `bug`. In every backlog check-in and release status
+  report, give the new `escaped` issues in the last seven days and the net
+  closure ratio (issues closed divided by issues opened over the same period).
+- In the 0.7.1 cycle, build no new gate tooling (a checker script, `make`
+  target, CI job, meta-test, registry or exemption list) unless it replaces an
+  existing gate. A fix's own regression test is not gate tooling.
 
 ## Must not
 - Hand-edit the exclusion arrays in `ruff.toml`, or grow lint debt without
@@ -96,6 +108,8 @@ exemptions are handled, and how CI parity is kept.
 - Merge without CI when a change touches code, templates, IAM, dependency
   manifests, CI configuration, hooks, gate or suppression registries, or anything
   else on the deploy path, or when any check on the PR has already failed.
+- Merge a PR while a finding against its own diff is open, or move such a finding
+  into a new issue so the PR can merge.
 
 ## Verify with
 - `make lint-cicd` and `make typecheck`
@@ -112,6 +126,7 @@ exemptions are handled, and how CI parity is kept.
 - [.claude/skills/testing-qa/SKILL.md](../skills/testing-qa/SKILL.md): how to write a gate
   exemption
 - [.claude/skills/work-the-backlog/SKILL.md](../skills/work-the-backlog/SKILL.md): batching
-  PRs behind one CI run
+  PRs behind one CI run, fixing findings in the PR that caused them, and the
+  `escaped` label and closure ratio in check-ins
 - [scripts/sdlc/docs/REMOTE_GATE_RUNNER.md](../../scripts/sdlc/docs/REMOTE_GATE_RUNNER.md):
   running the gates on the remote gate runner

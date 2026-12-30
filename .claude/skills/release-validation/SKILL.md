@@ -144,7 +144,7 @@ background children when memory is tight, and a killed deploy leaves a stack up.
 | Build + package | `<checkout>/.venv/bin/python3 publish.py … --clean-build`, written into a `scratch/` script and run in a **clean env** (`env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin AWS_PROFILE=default bash -l scratch/run-publish.sh`). Name the venv interpreter by absolute path rather than putting the venv on `PATH` (that breaks SAM) or relying on the login `python3` (it can be an old interpreter with no pip). No shim directory is needed: the publisher runs the pinned ruff and cfn-lint itself, through `uv tool run` when `PATH` has another version or none, and hands its own interpreter to the makefile builds as `PYTHON`; recipe in `full-test-battery.md` | template validation passes, and the log shows `Using ruff <RUFF_VERSION>`, `Using cfn-lint <CFN_LINT_VERSION>` and `CloudFormation linting passed (N templates checked)`. A missing or mismatched linter now fails the publish instead of printing a skip | `full-test-battery.md` |
 | Agent capability audit | follow `agent-capability-review.md` (one subagent per manifest entry; reads code only, writes only under `scratch/`) | every entry in `scripts/tests/agent_capabilities.yaml` re-verified against the code, and the diff against the manifest is empty or each line of it is a manifest edit in this release's validation PR. The release record carries the counts only (entries checked; verified, inferred and unverified; diff lines), never the findings' text | `agent-capability-review.md` |
 | **Test coverage** | `make coverage-all` then `make check-coverage-debt` | every measurable tree measured, and the ratchet green. Record the per-tree table in the release record and diff it against PREV's — a tree that *lost* coverage is a finding even when the ratchet's 1% tolerance absorbs it | `full-test-battery.md` |
-| Translation coverage | `make ui-i18n-coverage` | `fr-CA` lists nothing missing or stale; if it does, the catch-up before the cut did not happen, which the record states as a finding. The figure itself belongs in the release's CHANGELOG section, not in the record | `prepare-changelog.md`, `ui-i18n.md` |
+| Translation coverage | `make ui-i18n-coverage` | `fr-CA` and `ko` list nothing missing or stale; if either does, the catch-up before the cut did not happen, which the record states as a finding. The figure itself belongs in the release's CHANGELOG section, not in the record | `prepare-changelog.md`, `ui-i18n.md` |
 
 The build is needed anyway: the transform tiers publish from source, and the
 self-deploy stack-tests take its `idp-main.yaml` URL as `TEMPLATE_URL`.
@@ -359,6 +359,41 @@ brought to `v<VERSION>`:
 - Figures: `aggregate.py --figures` / `--figures-compare`; copy what you cite to
   `images/benchmark-v<VERSION>-<name>.png`.
 
+**F5 — re-measure Benchmarks by Problem Set.** `docs/benchmark-guidance/` recommends
+configurations too, so it is re-measured on the same release, or it drifts away from
+`config-guidance.md` and then contradicts it. On the reference stack:
+
+```bash
+make guidance-benchmarks STACK=<stack> REGION=<region> RELEASE=<VERSION> MEASURED="<Month YYYY>"
+```
+
+prints the estimated spend per benchmark and runs nothing; repeat it with
+`GUIDANCE_CONFIRM=1` to run. It re-runs every measured benchmark of `benchmarks/matrices/guidance_ablations.yaml`
+(`GUIDANCE_ONLY=<IDs or page slugs>` for a subset), collects each results file, renders
+the pages, and prints a report of each **Finding** against its re-measured results
+(`benchmarks/harness/guidance_release.py`; procedure in `run-benchmarks.md`). Estimate
+its spend first (the command prints it): at 0.7.1 a full pass was estimated at about
+$2,500 at on-demand prices, most of it
+SC-13, SC-14, SC-12 and EX-01, so a budget below that runs the benchmarks whose pins are
+oldest first and the record says which were not re-run.
+
+Each Finding carries a pin (`finding_pin.py`): the release and month it was written for
+and a fingerprint of the results it rests on, shown on the page. A re-run keeps the old
+pin, so the page reads "not yet re-confirmed on the results measured on <VERSION>" until
+someone re-reads the Finding against its new numbers and runs
+`guidance_release.py confirm <ID>` (with `--verdict "<new text>"` when it no longer
+holds). Nothing fails on a moved Finding; the comparison belongs in the report:
+
+- Put the `compare` report's summary in `docs/release-validation/v<VERSION>.md`: per
+  benchmark, re-run or not, whether its Finding moved, the "measurable difference"
+  verdicts that changed (the report lists them), and whether the Finding was confirmed
+  or rewritten. Write each rewritten Finding's old and new sentence out in full.
+- Re-check the decision table under "Choosing a configuration" in
+  `docs/benchmark-guidance/index.md` against the rewritten Findings, since each row
+  repeats one and names its release.
+- Run `python3 benchmarks/harness/guidance_release.py compare` again after the
+  confirmations; no benchmark the release re-ran should still read MOVED.
+
 Skill: `run-benchmarks.md` (procedure, cross-version config compatibility, retention,
 honesty rules). Read `benchmarks/matrices/METHODOLOGY.md` before writing a number.
 
@@ -383,7 +418,8 @@ Run the same flows again in French (Canada), switching the language as
 makes), and report what only the French shows.
 `make ai-ux-translation-review STACK=<the stack> LOCALE=fr-CA` adds an unattended,
 look-only review of every screen a URL reaches, on Bedrock within its `MAX_USD` cap
-(see the i18n README's "Reviewing translated screens").
+(see the i18n README's "Reviewing translated screens"), and the same command with
+`LOCALE=ko` reviews the Korean screens.
 
 Optionally record it (`scripts/ux_recorder.py start … mark … stop`, then `render`) —
 useful when a finding is easier to show than to describe. The session directory
@@ -589,7 +625,7 @@ nothing, while a finding has no disposition. The export does not carry the task 
 used, so pass `CONTINUUM_TASK_HOURS_USED` from the service console or the record says it is
 not recorded. A release whose Continuum tier did not run gets the usual "not run" stub.
 
-### M. Terraform with CloudFormation denied (one deployment of the `VERSION` module)
+### M. Terraform with CloudFormation denied (the `VERSION` standard and headless modules, one deployment each)
 
 docs/terraform.md says the module deploys where every `cloudformation:` action is
 denied, once the label stack is off. This tier checks that against the release's own
@@ -606,31 +642,59 @@ The driver (`scripts/sdlc/terraform_no_cloudformation_test.py`) assumes
 then allow it to assume itself) with a session policy that denies `cloudformation:*`,
 proves the role alone may call CloudFormation and the deny refuses `ListStacks` and the
 Cloud Control `ListResources` while ordinary reads still work, and runs `idp-cli deploy
---terraform --terraform-no-label` under it, with the feature platform and the extension
-Terraform runner on. Under the same deny it then installs the sample extension
-(`docs-by-status`) with `idp-feature-cli deploy --terraform`, re-plans, updates (its
-`LogLevel`) and uninstalls it, and installs and uninstalls it again through the runner,
-started from the web UI's API as an Admin the driver creates. It covers the deploy, the
-re-plan, one document's processing and that extension's lifecycle, not the agents or
-the other features. A role-chained session lasts one hour, so the apply has to finish in
-that hour. It needs `cloudtrail:LookupEvents` for the caller, a deploy role that can
-create the runner's ECS cluster and task definition and the extension's resources, and
-a network the runner's task can leave: either a default VPC in the Region whose
-internet gateway traffic VPC Block Public Access does not block (check with
-`aws ec2 describe-vpc-block-public-access-options`; `block-ingress` or
-`block-bidirectional` breaks that path), or `--parameters` (`PARAMETERS=` on the make target) with `DeployInVPC=true` and
-the ids of a VPC whose private subnets have a NAT gateway, which is how CI runs it. It
-creates no IAM role of its own.
+--terraform --terraform-no-label` under it, with the feature platform on and
+`EnableExtensionTerraformRunner=true`, which since the extension Terraform runner was
+removed in 0.7.1 keeps only the runner's state location (its state bucket, boundary
+policy and Parameter Store values). Under the same deny it then installs the sample
+extension (`docs-by-status`) with `idp-feature-cli deploy --terraform` and a local
+state, re-plans, updates (its `LogLevel`) and uninstalls it. Through the web UI's API,
+as an Admin the driver creates, it then checks that `startExtensionTerraformRun` and
+`getExtensionTerraformRun` are refused with the retired-runner message and that the
+host's state holds none of the runner's ECS resources, roles or log group and still
+holds its state bucket. Last it installs and destroys the extension again with
+`idp-feature-cli deploy --terraform --terraform-state runner`, checking the state object
+in that bucket after each. It covers the deploy, the re-plan, one document's processing
+and that extension's lifecycle, not the agents or the other features. A role-chained
+session lasts one hour, so the apply has to finish in that hour. It needs
+`cloudtrail:LookupEvents` for the caller and a deploy role that can create the
+extension's resources; CI passes `--parameters` (`PARAMETERS=` on the make target) with
+`DeployInVPC=true` and the ids of its test VPC, and a run without them deploys outside a
+VPC. It creates no IAM role of its own.
 
 **Pass:** exit 0 and `result.json` status `PASS`: the deploy applied, the re-plan under
 the deny is empty, no CloudFormation stack is named after the deployment,
 `lending_package.pdf` reached a SUCCEEDED execution, every extension phase passed (both
-runner runs SUCCEEDED), and CloudTrail holds no CloudFormation or Cloud Control event by
-any denied session or by a role named after the deployment, refused or not, with the
-runner's roles shown to be covered. Record the `CloudTrail:`, `Extension:`, `Runner`
-and `Runner roles in CloudTrail:` lines from `summary.txt`. On GitLab it also
-runs on the weekly Terraform no-CloudFormation schedule, while that schedule is active;
-see `scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
+runner operations `refused as retired`, and the runner-state install and destroy
+passed), and CloudTrail holds no CloudFormation or Cloud Control event by any denied
+session or by a role named after the deployment, refused or not, with the extension's
+roles shown to be named after the deployment. Record the `CloudTrail:`, `Extension:`,
+`Retired runner:`, `Runner state:` and `Extension roles named after the deployment:`
+lines from `summary.txt` (`runnerRetired`, `runnerState` and `roleCoverage` in
+`result.json`).
+
+**Run it a second time with the headless module.** Every release publishes
+`idp-terraform-headless-<VERSION>.zip` beside the standard module (its pointer is
+`<prefix>/terraform/idp-terraform-headless-latest.json`), and this run is the only
+apply test it gets:
+
+```bash
+make stacktest-terraform-no-cloudformation \
+    MODULE_URL=<VERSION headless module zip url> \
+    STACK_NAME=nocfnhN REGION=<region> WORK_DIR=<a directory outside /tmp> \
+    [DEPLOY_ROLE_ARN=<role your session may assume>]
+```
+
+The driver reads the variant from the URL and runs the deploy, re-plan, label check,
+document and CloudTrail phases, then the teardown; it leaves out the extension and
+runner phases and `cli-process`, because the headless module has no web UI, Cognito or
+feature platform (and so no Parameter Store host contract for `idp-cli --stack-name`),
+and it refuses `EnableFeaturePlatform=true` in `PARAMETERS`. **Pass:** exit
+0, `result.json` status `PASS` with `variant` `headless`, an empty re-plan, a SUCCEEDED
+document and a clean CloudTrail line. Record it as its own row of tier M. An upgrade of
+the headless module from the previous release is not tested: tier K refuses a headless
+pair. On GitLab the standard module's run (not the headless one) also runs on the weekly
+Terraform no-CloudFormation schedule, while that schedule is active; see
+`scripts/sdlc/docs/CI_TEST_COVERAGE.md`.
 
 ### N. In-place upgrade `PREV → VERSION` with an extension installed (scripted, before the publish)
 
@@ -758,7 +822,7 @@ appears only at exit. Track progress from CloudFormation and `runmap.json`, not 
 | Release validation record | `docs/release-validation/v<VERSION>.md` + a new row at the top of `docs/release-validation/README.md` | copy the previous record's structure: **Verdict → Results per tier group → Findings (ordered by how much they matter) → What was NOT validated → Reproduce**. Every tier (A–N) gets a row, including the ones that were NOT RUN, with the reason |
 | Security results | `security/test-results/<VERSION>/` | produced by `make security-results` (add `CONTINUUM_DIR=…` once tier L is triaged, see tier L); eyeball redactions. Compare all four gate values against `<PREV>`'s snapshot — movement in either direction is a finding. `continuum.md` records counts and dispositions, not a gate |
 | **Test coverage report** | the *Test coverage* section of the validation record, plus `scripts/coverage_debt.json` if the ratchet moved | the measured per-tree table (tree · files · coverage), its **delta against PREV's record**, the lowest-covered tree named explicitly, and whether `make check-coverage-debt` passed. Measured with `make coverage-all` — never the recorded baseline |
-| Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |
+| Benchmark results **and** the config guide | `docs/benchmarking/releases/v<VERSION>.md` + README row (F1); `docs/benchmarking/config-guidance.md` re-headed to `v<VERSION>` with the model-selection section, `index.md` model table, and every other paper in the folder whose data was re-measured (F2–F4); `benchmarks/results/v<VERSION>/<suite>/…` for every suite run; `baseline.json`; cited images; the re-measured `benchmarks/results/guidance/<ID>.json` files and `docs/benchmark-guidance/` pages with every re-run Finding confirmed or rewritten, and the `compare` summary in the release validation record (F5) | see tier F. A PR that carries only the A/B entry is an incomplete tier F and the record must say so |
 
 **A tier with no deliverable row is a tier nobody will notice was skipped.** Coverage was
 absent from this list until v0.6.11 and so was never measured for any release, despite the
@@ -775,6 +839,19 @@ that is about to be superseded is superseded with it. Keep the measurements in g
 directories, and revert any `baseline.json` promotion — a promoted baseline whose release
 has no record leaves the next release's `--compare` diffing against a grid nothing
 documents.
+
+**A defect the battery finds is fixed in the batch when its cause is in the batch.** The
+batch under test is the code this release added since `PREV`. When a tier fails, find
+the commit that introduced the defect before doing anything else. If it is in the batch,
+fix it in this validation's own fix PRs to `develop` (the patch release, when the
+published artifact is affected) and re-run the tier that found it; do not file it and
+move on. Only a defect that was already in `PREV` and lies outside what this release
+changed becomes a new issue. Label every issue the validation files `bug`, plus
+`escaped` when the defective code was merged to `develop` within the 14 days before you
+file it; "Escapes and the closure ratio" in
+[work-the-backlog](../work-the-backlog/SKILL.md#escapes-and-the-closure-ratio) has the
+commands for deciding that. The record's Findings section says, for each finding, which
+of the two it was.
 
 Redaction applies to the validation record too: account ids, VPC/subnet/SG/VPCE
 ids, API hostnames, pool ids, stack physical ids and local paths become
@@ -827,7 +904,15 @@ context first, then the verdict, in prose, per the writing-style memory:
    - surprising **improvements** too — v0.6.6 found a defect open since v0.6.0 had
      quietly closed, which was the most useful line in that record.
 4. Findings in test/tooling code, marked as such, separately from product findings.
-5. Links to the two PRs.
+   For each finding, say whether it was fixed in the batch or filed as pre-existing,
+   with the issue number and whether it carries `escaped`.
+5. The number of new `escaped` issues in the last seven days and the repository's net
+   closure ratio over the same seven days (issues closed divided by issues opened,
+   both counts shown), measured as "Escapes and the closure ratio" in
+   [work-the-backlog](../work-the-backlog/SKILL.md#escapes-and-the-closure-ratio)
+   describes. Give the same two figures in every interim status report during the
+   run, not only in the final one.
+6. Links to the two PRs.
 
 Never report a failure count without saying whether the environment was correctly
 installed, never call a failure pre-existing without reproducing it on `develop`

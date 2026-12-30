@@ -358,6 +358,8 @@ SCOPE_PATTERNS = (
     "assert_document_in_scope",
     "assert_profile_in_scope",
     "refuse_if_scoped",
+    # Both single-document rules in one call (the scope, then the Test Studio rule).
+    "authorize_document_read",
     # The test-run form: each named run's recorded profile through
     # `assert_profile_in_scope`, for the operations that take test run ids.
     "assert_test_runs_in_scope",
@@ -1620,20 +1622,6 @@ SCOPE_KEYED_ARGUMENT_EXEMPT: dict[tuple[str, str], str] = {
         "unknown key as NOT_PERMITTED. The by-profile form is checked in the "
         "resolver by _enforce_scope, which scope_checked declares. Follow-up: call "
         "a DOCUMENT_SCOPE_PATTERNS check from the resolver so S10 can see it."
-    ),
-    ("autoDetectSections", "object"): (
-        "documentKey names an upload in the discovery bucket, which IAM bounds this "
-        "function to and which is a shared Admin/Author workspace: an upload is not "
-        "stamped with a profile or an uploader, so there is no per-object scope to "
-        "check it against. The profile the operation reads is scope-checked. "
-        "Follow-up: stamp discovery uploads so the key can be checked."
-    ),
-    ("uploadDiscoveryDocument", "object"): (
-        "bucket and prefix are the destination of a new upload, not a stored object "
-        "being read: the presigned POST is limited to the deployment's bucket "
-        "allow-list and the write-once key rule (s3_targets), and IAM gives this "
-        "function write on the discovery bucket only, the shared Admin/Author "
-        "workspace, where nothing is stamped with a profile."
     ),
     ("getSampleDocumentUrl", "object"): (
         "s3Key must lie under the bundled samples/ prefix (the resolver refuses any "

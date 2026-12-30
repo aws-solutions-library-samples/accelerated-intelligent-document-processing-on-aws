@@ -189,7 +189,7 @@
     "Makefile::COVERAGE_CICD_SKIP": {
       "kind": "exemption",
       "memberKind": "the name of one registry tree in check_coverage_debt.TREES whose coverage report the CI coverage-producer step does not generate",
-      "turnsOff": "nothing, for the one member it has. It removes `idp_common` from the trees `make coverage-all-cicd` measures, because the CI step immediately before it -- `make test-cicd -C lib/idp_common_pkg` -- already writes that tree's report to the path `check_coverage_debt.LEGACY_IDP_COMMON_REPORT` names. The ratchet step after it runs `--require-all-trees`, which requires `idp_common` BY NAME like every other tree, so the coverage of this tree is enforced exactly as it was; what is skipped is the second measurement of it, not the check. GitHub's unit_tests job overrides the value with a second member, `--skip scripts`, for a different reason: its scripts_coverage job measures that tree with all four CPUs and ratchets it by name (`--require-tree scripts`), and unit_tests' ratchet passes `--measured-elsewhere scripts`. test_every_tree_is_measured_and_ratcheted_by_some_github_job asserts that split is whole, and test_gitlab_never_declares_a_tree_measured_elsewhere that GitLab, which ratchets in one job, never narrows its ratchet that way.",
+      "turnsOff": "nothing, for the one member it has. It removes `idp_common` from the trees `make coverage-all-cicd` measures, because in both CIs the `unit_tests` job runs `make test-cicd -C lib/idp_common_pkg`, which writes that tree's report to the path `check_coverage_debt.LEGACY_IDP_COMMON_REPORT` names, and ratchets it by name (`--require-tree idp_common`). The `coverage_trees` job that runs this producer ratchets with `--require-all-trees --measured-elsewhere idp_common`, so the coverage of this tree is enforced exactly as it was; what is skipped is the second measurement of it, not the check. GitHub's coverage_trees job overrides the value with a second member, `--skip scripts`, for a different reason: its scripts_coverage job measures that tree with all four CPUs and ratchets it by name (`--require-tree scripts`), and coverage_trees' ratchet passes `--measured-elsewhere scripts` too. test_every_tree_is_measured_and_ratcheted_by_exactly_one_job asserts, for each CI, that every tree is required by exactly one job and measured by at most one.",
       "premise": [
         "JUDGEMENT"
       ],
@@ -201,7 +201,7 @@
       "issues": [
         1256
       ],
-      "reason": "Discovered by name: the fragment `SKIP` is in the discovery vocabulary, and it matching here is the mechanism working rather than a false positive -- a variable that removes a tree from a coverage producer is exactly the shape this registry governs, whatever its intent. The judgement is bounded to the members each configuration passes: the Makefile default holds one, `--skip idp_common`, and GitHub's unit_tests passes a second, `--skip scripts`, whose own justification is in turnsOff and is checked by the cross-job closure test rather than by this judgement. Why it is JUDGEMENT rather than a computed premise: the fact that would have to be computed is 'an earlier step in the same CI job already wrote this tree's report', and that is a property of the ORDER of steps in two CI configuration files, not of a path or a file on disk, so none of the predicates in gate_premises.py can express it and a new one would have to parse and order both configs to answer for a single member. What makes the entry safe without that is the ratchet, and it is stronger than the premise would have been: `check-coverage-debt-cicd` passes `--require-all-trees`, whose required set is derived from `TREES` inside `check_coverage_debt.py` rather than written out anywhere a skip could be mirrored. So a tree named here and produced by nobody is not quietly unmeasured -- it is named in a refusal and the gate exits 2. TestRequireAllTreesIsDerivedFromTheRegistry in scripts/tests/test_coverage_debt.py asserts that closure, including against a tree invented by the test so the derivation cannot be satisfied by hardcoding today's names, and test_the_cicd_producer_skips_exactly_the_tree_CI_already_measured in the same file pins the membership of this variable to exactly `idp_common` and pins that the recipe still invokes the producer -- deleting the recipe body is a mutation this registry entry alone would not catch and that assertion does. The residual a reviewer should check is the one thing neither asserts: that the earlier CI step really still writes that report. It is not unprotected, it is protected one layer out -- if that step stops writing it, `--require-all-trees` fails naming `idp_common`, which is the loud direction."
+      "reason": "Discovered by name: the fragment `SKIP` is in the discovery vocabulary, and it matching here is the mechanism working rather than a false positive -- a variable that removes a tree from a coverage producer is exactly the shape this registry governs, whatever its intent. The judgement is bounded to the members each configuration passes: the Makefile default holds one, `--skip idp_common`, and GitHub's coverage_trees passes a second, `--skip scripts`, whose own justification is in turnsOff and is checked by the cross-job closure test rather than by this judgement. Why it is JUDGEMENT rather than a computed premise: the fact that would have to be computed is 'an earlier step in the same CI job already wrote this tree's report', and that is a property of the ORDER of steps in two CI configuration files, not of a path or a file on disk, so none of the predicates in gate_premises.py can express it and a new one would have to parse and order both configs to answer for a single member. What makes the entry safe without that is the ratchet, and it is stronger than the premise would have been: `check-coverage-debt-cicd` passes `--require-all-trees`, whose required set is derived from `TREES` inside `check_coverage_debt.py` rather than written out anywhere a skip could be mirrored. So a tree named here and produced by nobody is not quietly unmeasured -- it is named in a refusal and the gate exits 2. TestRequireAllTreesIsDerivedFromTheRegistry in scripts/tests/test_coverage_debt.py asserts that closure, including against a tree invented by the test so the derivation cannot be satisfied by hardcoding today's names, and test_the_cicd_producer_skips_exactly_the_tree_CI_already_measured in the same file pins the membership of this variable to exactly `idp_common` and pins that the recipe still invokes the producer -- deleting the recipe body is a mutation this registry entry alone would not catch and that assertion does. The residual a reviewer should check is the one thing neither asserts: that the earlier CI step really still writes that report. It is not unprotected, it is protected one layer out -- if that step stops writing it, `--require-all-trees` fails naming `idp_common`, which is the loud direction."
     },
     "benchmarks/tests/test_processing_issues_recorded.py::CODES_EXCLUDED_FROM_RESULT_JSON": {
       "kind": "enforced-universe",
@@ -293,10 +293,11 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
+      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. The second member, x-aws-idp-decision-model-description (#2040), is a class's text that the decision-model section labeler sends as its choice criterion; the decision model it is sent to is named by section_classification.decision_model, so the key itself names no call. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
       "issues": [
+        2040,
         2603
       ]
     },
@@ -1338,10 +1339,10 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Two members. idp-loadprobe is the weekly load probe's stack: the load-probe schedule's build updates it in place to that run's template (creating it on first use) and probes it, so it must outlive every run for the same reasons as the review stack, and everything below holds for it name for name (its -iam pre-stack, its idp-loadprobe-<LogicalId>-<suffix> buckets, and no run prefix in any of its names). idp-ux-nightly: the name reserved for a long-lived IDP stack in the CI account, updated in place rather than created per run, and intended as the review stack for an automatic MR UX test. Without this, the stack and bucket sweeps each take it in their own way. The stack sweep deletes the stack and its -iam pre-stack once they pass IDP_STACK_STALE_AGE_SECONDS in any status it lists, UPDATE_COMPLETE and UPDATE_ROLLBACK_COMPLETE among them, and while it lists them the only thing that defers that is a retention marker, which expires. The bucket sweep empties and deletes its buckets once they pass IDP_BUCKET_STALE_AGE_SECONDS even while the stack is up, because its live-stack protection is read through a run's idp-MMDD-HHMMSS prefix (_IDP_RUN_PREFIX_RE), which that name does not carry. Those two are the only sweeps that read the set. The BDA, IAM-role, IAM-policy and KMS-key sweeps delete only names carrying a run prefix whose run has no surviving stack (for a KMS key, the stack name its description carries), so they pass this stack's BDA projects and blueprints, roles, managed policies and retained KMS key over -- its BDA-as-OCR project idp-ux-nightly_OCR_StdOutput, its -iam pre-stack's idp-ux-nightly-iam-CFServiceRole and, where it deploys a bastion host, that host's idp-ux-nightlyBastionHost-Role, named with no separator, included -- and do not read the set: scripts/sdlc/tests/test_startup_sweep_outcomes.py computes for every member that no name opening with it carries a run prefix, and measures on each of the four sweeps that none of those names is reaped with no run live. The BDA sweep reads the account's stacks only when a name it listed carries a run prefix, so a stack enumeration that fails reports only the run-prefixed names it left undecided, none of them this stack's. Whether a stack is meant to outlive every run is a decision about how the CI account is used, recorded nowhere else in this tree, so the premise is JUDGEMENT. The bucket sweep matches the name followed by a hyphen: the shape of every bucket name of the stack, since every bucket it has is declared, unnamed, in template.yaml, the one template it deploys that declares any, and CloudFormation names each <stack>-<LogicalId>-<suffix>, lowercased, shortening only a name that would run past S3's 63 characters; so no bucket of it is named the member alone, and the match is known to reach those names only while the member has no capital letter and is short enough for every one of them to fit whole, both of which scripts/sdlc/tests/test_startup_sweep_outcomes.py computes for every member. The stack sweep matches the member and <member>-iam exactly: it asks only about top-level stacks, and any other top-level stack named <member>-<x> is a stack of its own, which spared would hold its IAM roles until somebody removed it by hand, so it is reaped once it passes IDP_STACK_STALE_AGE_SECONDS. Either way the set spares no lookalike such as idp-ux-nightly2.",
+      "reason": "Two members. idp-loadprobe is the weekly load probe's stack: the load-probe schedule's build updates it in place to that run's template (creating it on first use) and probes it, so it must outlive every run for the same reasons as the review stack, and everything below holds for it name for name (its -iam pre-stack, its idp-loadprobe-<LogicalId>-<suffix> buckets, and no run prefix in any of its names). idp-ux-nightly: the name reserved for a long-lived IDP stack in the CI account, updated in place rather than created per run, and intended as the review stack for an automatic MR UX test. The stack and bucket sweeps reap only names carrying a run's idp-MMDD-HHMMSS prefix (_IDP_RUN_PREFIX_RE), which no name of the member carries, so the set is a second line behind that requirement. It is kept because those two sweeps once selected by a bare idp- prefix -- the bucket sweep deleted the CI account's publish artifacts bucket that way -- and without it a change to the run-prefix pattern alone would let the stack sweep delete the stack and its -iam pre-stack once they pass IDP_STACK_STALE_AGE_SECONDS, and the bucket sweep empty and delete its buckets once they pass IDP_BUCKET_STALE_AGE_SECONDS, even while the stack is up. Those two are the only sweeps that read the set. The BDA, IAM-role, IAM-policy and KMS-key sweeps delete only names carrying a run prefix whose run has no surviving stack (for a KMS key, the stack name its description carries), so they pass this stack's BDA projects and blueprints, roles, managed policies and retained KMS key over -- its BDA-as-OCR project idp-ux-nightly_OCR_StdOutput, its -iam pre-stack's idp-ux-nightly-iam-CFServiceRole and, where it deploys a bastion host, that host's idp-ux-nightlyBastionHost-Role, named with no separator, included -- and do not read the set: scripts/sdlc/tests/test_startup_sweep_outcomes.py computes for every member that no name opening with it carries a run prefix, and measures on each of the four sweeps that none of those names is reaped with no run live. The BDA sweep reads the account's stacks only when a name it listed carries a run prefix, so a stack enumeration that fails reports only the run-prefixed names it left undecided, none of them this stack's. Whether a stack is meant to outlive every run is a decision about how the CI account is used, recorded nowhere else in this tree, so the premise is JUDGEMENT. The bucket sweep matches the name followed by a hyphen: the shape of every bucket name of the stack, since every bucket it has is declared, unnamed, in template.yaml, the one template it deploys that declares any, and CloudFormation names each <stack>-<LogicalId>-<suffix>, lowercased, shortening only a name that would run past S3's 63 characters; so no bucket of it is named the member alone, and the match is known to reach those names only while the member has no capital letter and is short enough for every one of them to fit whole, both of which scripts/sdlc/tests/test_startup_sweep_outcomes.py computes for every member. The stack sweep matches the member and <member>-iam exactly: it asks only about top-level stacks, and any other top-level stack named <member>-<x> is a stack of its own, which carries no run prefix and so is not reaped either, but is counted as not named for a test run rather than as the member's. Either way the set spares no lookalike such as idp-ux-nightly2; the run-prefix requirement is what leaves a lookalike standing.",
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/sdlc/tests/test_startup_sweep_outcomes.py",
-      "ratchetGap": "The pin bounds which names are covered, not what each one covers: every bucket named <member>-* escapes the bucket sweep at any age, the BDA, role, policy and KMS-key sweeps reap nothing whose name opens with the member's, none of which carries a run prefix, and the member and <member>-iam escape the stack sweep, so a leak of the long-lived stack's own -- a bucket an in-place update orphaned, the stack or its pre-stack left in DELETE_FAILED -- is reaped by none of them and is removed by hand. The stack sweep's match, two names where the bucket sweep's takes every <member>-*, leaves the opposite exposure: a top-level stack somebody names <member>-<x> is reaped once it passes that sweep's age gate, but what its deletion leaves behind under that name -- its retained buckets, empty or not, and its retained roles, since that sweep deletes with a plain DeleteStack -- is still spared, the buckets by the bucket sweep and the roles, which carry no run prefix, by the role sweep, and is removed by hand; and a stack deployed beside the member under its default name is reaped like a throwaway unless it is given a name outside idp-: a feature extension's <member>-feature-<id>, which idp-feature-cli deploy and a console install from the web UI both propose, and the <member>-VPCEndpoints stack scripts/deploy-vpc-endpoints.py deploys for a private network. Renaming a feature extension costs its update link in the web UI, which falls back to the create form and so fails for a stack that already exists, because getFeatureLaunchUrl may call DescribeStacks only on <member>-feature-*. The apigw test-VPC sweep does not consult the set, so it still takes an idp-ux-nightly*-apigw-vpc stack. A run's own teardown is not a Step 0 sweep and does not consult the set either, but idp-cli delete --force-delete-all acts only on the CloudFront distributions and response headers policy its own stack's resource list records, so it cannot reach the member's. Nor does the set protect what the stack depends on without being named for it: a run's -iam service role and permissions boundary go at that run's teardown, which first deletes every idp- role that names the boundary, so a stack deployed under a run's boundary loses its own roles with it; the region's API Gateway logging role is an account setting naming the ApiGatewayCloudWatchRole of the last stack to create one at INFO or DEBUG, and a run's teardown and the role sweep both delete a run's copy, so if the setting names one, a member running at INFO or DEBUG stops getting API Gateway logs once that copy is gone (CI deploys at WARN, which creates neither); and the idp-cli-config-* bucket a custom configuration is uploaded to goes once it passes the bucket sweep's age gate. Which Step 0 sweeps consult the set is closed over STARTUP_SWEEPS in scripts/sdlc/tests/test_startup_sweep_outcomes.py: a sweep added later fails there until it either reads the set, and is then driven against the member's resources, or is named with a one-line reason for not reading it; whether such a reason is true is a judgement no test computes, except for the BDA, role, policy and KMS-key sweeps, whose reasons rest on a premise that module computes for every member and measures on each of those sweeps, and a reaper outside Step 0, such as the teardown above, is outside that closure. There is no non-vacuity ratchet either: whether the member still names a deployed stack is a fact about the CI account that no offline gate can read, so this entry outlives a retired stack unless it is removed with it.",
+      "ratchetGap": "The pin bounds which names are covered, not what each one covers: every bucket named <member>-* escapes the bucket sweep at any age, the BDA, role, policy and KMS-key sweeps reap nothing whose name opens with the member's, none of which carries a run prefix, and the member and <member>-iam escape the stack sweep, so a leak of the long-lived stack's own -- a bucket an in-place update orphaned, the stack or its pre-stack left in DELETE_FAILED -- is reaped by none of them and is removed by hand. Nor is anything else without a run prefix reaped: a top-level stack somebody names <member>-<x>, and a stack deployed beside the member under its default name -- a feature extension's <member>-feature-<id>, which idp-feature-cli deploy and a console install from the web UI both propose, and the <member>-VPCEndpoints stack scripts/deploy-vpc-endpoints.py deploys for a private network -- stand until somebody removes them by hand, with their IAM roles. The apigw test-VPC sweep does not consult the set; it reaps only a run's <run stack>-apigw-vpc, so it does not take an idp-ux-nightly*-apigw-vpc stack. A run's own teardown is not a Step 0 sweep and does not consult the set either, but idp-cli delete --force-delete-all acts only on the CloudFront distributions and response headers policy its own stack's resource list records, so it cannot reach the member's. Nor does the set protect what the stack depends on without being named for it: a run's -iam service role and permissions boundary go at that run's teardown, which first deletes every idp- role that names the boundary, so a stack deployed under a run's boundary loses its own roles with it; the region's API Gateway logging role is an account setting naming the ApiGatewayCloudWatchRole of the last stack to create one at INFO or DEBUG, and a run's teardown and the role sweep both delete a run's copy, so if the setting names one, a member running at INFO or DEBUG stops getting API Gateway logs once that copy is gone (CI deploys at WARN, which creates neither). The idp-cli-config-* bucket a custom configuration is uploaded to, and the idp-accelerator-artifacts-* publish bucket, carry no run prefix and are also named in CLI_BUCKET_NAME_PREFIXES, which the bucket sweep asks first, so neither is reaped. Which Step 0 sweeps consult the set is closed over STARTUP_SWEEPS in scripts/sdlc/tests/test_startup_sweep_outcomes.py: a sweep added later fails there until it either reads the set, and is then driven against the member's resources, or is named with a one-line reason for not reading it; whether such a reason is true is a judgement no test computes, except for the BDA, Textract Insights, role, policy, KMS-key and apigw test-VPC sweeps, whose reasons rest on a premise that module computes for every member and measures on each of those sweeps, and a reaper outside Step 0, such as the teardown above, is outside that closure. There is no non-vacuity ratchet either: whether the member still names a deployed stack is a fact about the CI account that no offline gate can read, so this entry outlives a retired stack unless it is removed with it.",
       "memberKind": "CloudFormation stack name"
     },
     "scripts/sdlc/failure_agent.py::_ALLOWED_TOOLS": {
@@ -2174,7 +2175,7 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Two members, each carrying its premise as its value, and each premise asserted by its own test rather than restated. `bedrock/model_utils.py` is excused only while every ConfigurationManager call in it sits inside a broadly-catching `try` -- established by AST containment rather than a text window, which cannot tell a nearby `try` from an enclosing one -- AND the SDK still bridges the resolved region into AWS_DEFAULT_REGION. `agents/quick_start/tools/bootstrap_tools.py` is excused only while no idp_sdk or idp_cli module imports it, because the moment one does, a command that accepted --region can drive a region-free configuration write. The much larger exemption in this gate is structural rather than listed -- a site under src/lambda/, nested/*/src/lambda/ or feature-platform/ is excused by directory, with its own test requiring a real handler entry point beside it -- which is why this list is two entries long instead of dozens.",
+      "reason": "Two members, each carrying its premise as its value, and each premise asserted by its own test rather than restated. `bedrock/model_utils.py` is excused only while every ConfigurationManager call in it sits inside a broadly-catching `try` -- established by AST containment rather than a text window, which cannot tell a nearby `try` from an enclosing one -- AND the SDK still binds the resolved region in an idp_common.deployment_env scope that a ConfigurationManager built with no region reads. `agents/quick_start/tools/bootstrap_tools.py` is excused only while no idp_sdk or idp_cli module imports it, because the moment one does, a command that accepted --region can drive a region-free configuration write. The much larger exemption in this gate is structural rather than listed -- a site under src/lambda/, nested/*/src/lambda/ or feature-platform/ is excused by directory, with its own test requiring a real handler entry point beside it -- which is why this list is two entries long instead of dozens.",
       "ratchet": "staleness",
       "ratchetEvidence": [
         "scripts/tests/test_config_region_threading.py"
@@ -2414,8 +2415,7 @@
       "ratchet": "staleness",
       "reason": "Creating roles is these templates' function; they are assumed by CloudFormation or a human deployer, never by stack runtime code. Found by this registry via its COMMENT, not its name -- it is exempted in the same boolean expression as PASS_ROLE_WILDCARD_ALLOWED, and two name-based surveys found the empty list beside it and missed this one.",
       "crossReferences": [
-        "scripts/tests/test_iam_privilege_escalation.py::PASS_ROLE_WILDCARD_ALLOWED",
-        "scripts/tests/test_iam_privilege_escalation.py::RUNTIME_ROLE_EXEMPT"
+        "scripts/tests/test_iam_privilege_escalation.py::PASS_ROLE_WILDCARD_ALLOWED"
       ],
       "memberKind": "deployable path",
       "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py",
@@ -3074,6 +3074,28 @@
       "ratchetGap": "Single member, no staleness check.",
       "memberKind": "property name"
     },
+    "scripts/tests/test_server_error_code_labels.py::EXCLUDED": {
+      "kind": "exemption",
+      "memberKind": "an error code the backend writes at the head of a text as CODE: (BAD_CURSOR, NOTICE, IDP)",
+      "turnsOff": "test_every_backend_error_code_has_a_label_in_the_web_ui's requirement that the code have a message in apiErrorCodeMessages (src/ui/src/hooks/utils/graphql-error.ts), per member",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a code whose text the web UI words another way or never shows as an API error, and the value beside it in the test says which: BAD_CURSOR is worded by describeApiError as a refused page token (isRefusedPageToken), NOTICE heads a note in the table parser's tool output for the agent, and IDP heads the subject of an SNS alert for malware scanning. Why JUDGEMENT: whether a text reaches a screen as an API error is read from its emitter and from the UI by a person.",
+      "ratchet": "staleness",
+      "ratchetEvidence": "scripts/tests/test_server_error_code_labels.py"
+    },
+    "scripts/tests/test_server_error_code_labels.py::SKIP_DIRS": {
+      "kind": "prune",
+      "memberKind": "directory name under one of the scanned backend roots (SCAN_ROOTS)",
+      "turnsOff": "the scan for CODE: texts, for test code, caches, installed packages and SAM or package output under the scanned roots",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "The scan reads the backend's own Python under SCAN_ROOTS, not the whole repository. tests and test hold test code, whose CODE: strings are fixtures and assertions rather than errors the backend sends; __pycache__, node_modules, .venv, venv, .aws-sam and build hold caches, installed packages and SAM or package output; .git is the repository's object store.",
+      "ratchet": "none",
+      "ratchetGap": "No check that every member still names a directory that holds no backend module: a module the backend ships under a directory named tests or build inside a scanned root would go unscanned, and a code it sends could then lack a label with nothing failing."
+    },
     "scripts/tests/test_testing_doc.py::LIVE_TIER_EXEMPT": {
       "kind": "exemption",
       "turnsOff": "the 'every live-tier make target is documented' requirement",
@@ -3236,15 +3258,15 @@
       "reason": "A capability grant, not a gate exemption: it is what a story session may do, and it withholds rather than excuses. Registered so the vocabulary match on the name is accounted for rather than silently dropped. Closed over DEVTOOLS_TOOLS_AT_PIN, the tool universe the pinned chrome-devtools-mcp serves, which the suite also checks against the server's own recorded tools/list under default flags: every one of those tools is either granted under mcp__ux-story__ or denied there by name in STORY_DISALLOWED_TOOLS, and every mcp__chrome-devtools__ name is denied because that server is never registered in a story flow, so a tool added by a version bump fails the closure until somebody decides which. The relay serves only STORY_BROWSER_TOOLS whatever the lists say, a second layer the same suite pins against the recorded server. Same shape as EXPERT_ALLOWED_TOOLS.",
       "memberKind": "tool name"
     },
-    "scripts/ux_test_proxy.py::EGRESS_ALLOWED_STATIC_HOSTS": {
+    "scripts/ux_test_proxy.py::EGRESS_ALLOWED_DEPLOYED_UI_HOSTS": {
       "kind": "capability",
-      "turnsOff": "nothing in any gate; it is the part of the UX browser's egress allowlist that is not derived from the review stack's own UI environment",
+      "turnsOff": "nothing in any gate; it is the part of the UX browser's egress allowlist, in deployed-stack mode only, that is not derived from the stack's own UI environment",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_ux_test_proxy.py",
-      "reason": "The confined Chrome's only network path is this proxy, which tunnels CONNECT only to the hosts the stack's UI environment names (its Cognito pools, SSM, execute-api and Function URL hosts, and its buckets by exact name) plus this list. One member, cdn.jsdelivr.net, from which @monaco-editor/react loads the editor at run time. Pinned to its exact members, because a host added here becomes reachable by the MR's own UI code running in that browser, so adding one is a deliberate edit to the pin rather than a one-word change.",
+      "reason": "The confined Chrome's only network path is this proxy, which tunnels CONNECT only to the hosts the stack's UI environment names (its Cognito pools, SSM, execute-api and Function URL hosts, and its buckets by exact name), plus, when the run renders a deployed stack's web UI rather than a local build, its web host and this list. One member, cdn.jsdelivr.net, from which the web UI of a stack on release 0.7.0 or earlier loads the Monaco editor at run time; later web UIs, and every local build of the MR's own UI, serve the editor from their own origin, so a local-build run is not given it. Pinned to its exact members, because a host added here becomes reachable by the page code running in that browser, so adding one is a deliberate edit to the pin rather than a one-word change. It can be emptied, and this entry removed, once no stack the stories run against is on 0.7.0 or earlier.",
       "memberKind": "CONNECT host:port"
     },
     "scripts/ux_test_proxy.py::VPC_ENDPOINT_ALLOWED_NETWORKS": {
@@ -3383,14 +3405,14 @@
     },
     "scripts/terraform_scan_baseline.json::terraform_scan_baseline.json": {
       "kind": "exemption",
-      "memberKind": "a (checkov check id, resource) pair, plus one pinned count",
-      "turnsOff": "make terraform-scan-diff, for one checkov check on one resource of the generated Terraform that the CloudFormation side does not fail",
+      "memberKind": "a (checkov check id, resource) pair, plus one pinned count per module (the main one, and each feature-platform extension that has any)",
+      "turnsOff": "make terraform-scan-diff, for one checkov check on one resource of the generated Terraform (the main module or one feature-platform extension's module, extension:<dir>/... for the latter) that the CloudFormation side does not fail",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "staleness",
       "ratchetEvidence": "scripts/terraform_scan_diff.py",
-      "reason": "Each entry names one check on one resource and says why the Terraform side fails a check the CloudFormation side does not: on the custom-resource bridge the translator adds (which has no CloudFormation counterpart, because CloudFormation runs custom resources inside the service), why the check does not apply to it; on a translated resource, why the two sides differ although the deployed setting is the same. Why JUDGEMENT: whether a scanner rule applies to a generated resource, or whether a difference is checkov's evaluation rather than the translation, is a reading of what the resource does. An entry matching no finding fails the gate as stale, and notEvaluatedCount is count-pinned: a change in the number of findings on conditional resources the CloudFormation scan skips fails the gate until it is re-read. Findings on checks with no CloudFormation counterpart are not here: scripts/terraform_scan_tf_only_baseline.json pins them.",
+      "reason": "Each entry names one check on one resource and says why the Terraform side fails a check the CloudFormation side does not: on the custom-resource bridge the translator adds (which has no CloudFormation counterpart, because CloudFormation runs custom resources inside the service), why the check does not apply to it; on a translated resource, why the two sides differ although the deployed setting is the same. Why JUDGEMENT: whether a scanner rule applies to a generated resource, or whether a difference is checkov's evaluation rather than the translation, is a reading of what the resource does. An entry matching no finding fails the gate as stale, and notEvaluatedCount (and an extension's extensionNotEvaluatedCounts entry) is count-pinned: a change in the number of findings on conditional resources the CloudFormation scan skips fails the gate until it is re-read. Findings on checks with no CloudFormation counterpart are not here: scripts/terraform_scan_tf_only_baseline.json pins them.",
       "crossReferences": [
         "terraform/translator/idp_tf/suppressions.py::SUPPRESSION_EQUIVALENTS"
       ]
@@ -3446,11 +3468,11 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Each member carries its own reason beside it in the constant, one (operation, argument kind) pair per entry: bulkSkipAllReviews scope-checks each named document in the shared review_queues library, which S10 does not read; autoDetectSections and uploadDiscoveryDocument name a key or destination in the discovery bucket, the shared Admin/Author workspace whose uploads carry no profile; getSampleDocumentUrl names a bundled sample under samples/, which belongs to no profile; generateDraftLabels and startTestRun select documents inside a named test set, which Admins and Authors are not scoped on by design. In every case the operation's profile argument, where it has one, is declared and checked; only the object kind is exempted. Whether an object carries a scope is a property of the data model rather than of the source the gate reads, so these are judgements.",
+      "reason": "Each member carries its own reason beside it in the constant, one (operation, argument kind) pair per entry: bulkSkipAllReviews scope-checks each named document in the shared review_queues library, which S10 does not read; getSampleDocumentUrl names a bundled sample under samples/, which belongs to no profile; generateDraftLabels and startTestRun select documents inside a named test set, which Admins and Authors are not scoped on by design. In every case the operation's profile argument, where it has one, is declared and checked; only the object kind is exempted. Whether an object carries a scope is a property of the data model rather than of the source the gate reads, so these are judgements.",
       "ratchet": "staleness",
       "ratchetEvidence": "scripts/sdlc/scan_api_rbac.py",
       "ratchetDetail": "run_checks records every (operation, kind) an entry actually shields and reports each entry that shielded nothing as an S10 FAIL ('shields no finding'), so an entry is stale -- and fails -- as soon as its operation is gone, stops taking that kind of argument, or declares a scope. test_an_exemption_that_shields_nothing_fails in scripts/sdlc/tests/test_scan_api_rbac_scope_keyed_arguments.py pins it; the same file pins that an entry shields only its own pair.",
-      "ratchetGap": "A live entry is not re-judged: if discovery uploads gained a profile stamp, the entry would keep shielding the missing check until someone deleted it."
+      "ratchetGap": "A live entry is not re-judged: if the data model changed so that one of these objects gained a scope of its own, the entry would keep shielding the missing check until someone deleted it."
     },
     "scripts/test_api_rbac.py::SCOPED_DISCOVERY_CELLS": {
       "kind": "enforced-universe",
@@ -3583,7 +3605,7 @@
     },
     "scripts/terraform_scan_tf_only_baseline.json::terraform_scan_tf_only_baseline.json": {
       "kind": "exemption",
-      "memberKind": "a checkov check id with no CloudFormation counterpart, with one reason and a pinned count per Terraform resource type",
+      "memberKind": "a checkov check id with no CloudFormation counterpart, with one reason and a pinned count per Terraform resource type (extension:<dir>/<type> for a feature-platform extension's module)",
       "turnsOff": "make terraform-scan-diff's failure on findings of that check on the generated Terraform, up to the pinned count for each resource type, and no further",
       "premise": [
         "JUDGEMENT"
@@ -3747,19 +3769,48 @@
         2626
       ]
     },
-    "scripts/tests/test_review_queue_sweeper_cognito_grants.py::PINNED_COGNITO_CALLS": {
+    "scripts/tests/test_cognito_grants.py::PINNED_LIBRARY_COGNITO_CALLS": {
       "kind": "enforced-universe",
-      "memberKind": "an (IAM action, module path) pair for a Cognito call in ReviewQueueSweeperFunction's import closure",
-      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the Cognito calls the scan derives from the sweeper's import closure, so a call added anywhere in that closure, or one removed, fails test_no_cognito_call_is_added_to_the_sweeper_without_a_decision.",
+      "memberKind": "an (IAM action, module path, function name) triple for a Cognito call site in the shared library (lib/) that a checked function can reach",
+      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the library Cognito call sites the reachability scan derives across every checked function, so a site added or removed fails test_no_library_cognito_call_is_added_without_a_decision.",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "universe-closure",
-      "ratchetEvidence": "scripts/tests/test_review_queue_sweeper_cognito_grants.py",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
       "issues": [
-        2740
+        2740,
+        2780
       ],
-      "reason": "The grant check reads a function with no USER_POOL_ID as one that cannot call Cognito, which holds only while every Cognito call in its closure takes its pool id from USER_POOL_ID or from a caller holding one. That is true of the four pinned calls (notifications/recipients.py refuses a group recipient without USER_POOL_ID before creating a client; review_queues/annotators.py runs only under create_review_queue_service, which the sweeper does not call), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new call: one that gets a pool id another way, such as a hard-coded id, would otherwise pass the grant check with no grant."
+      "reason": "The grant check demands a grant for every library call a function reaches, except the calls in EXEMPT_WITHOUT_POOL_ID on a function without USER_POOL_ID. That is sound only while each library call takes its pool id from its caller or, inside an exempt site, from library code reading USER_POOL_ID. Where each pinned site takes its pool id from was read when it was pinned (mcp_access and two annotators functions from an argument, mcp_credentials from services.user_pool_id, the two exempt sites from USER_POOL_ID), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new site, which could find a pool id some other way and pass the check with no grant."
+    },
+    "scripts/tests/test_cognito_grants.py::EXEMPT_WITHOUT_POOL_ID": {
+      "kind": "exemption",
+      "memberKind": "a (module path, function name) pair naming a shared-library function that holds Cognito calls",
+      "turnsOff": "the missing-grant demand for that function's Cognito calls, on a checked Lambda function whose environment has no USER_POOL_ID. The extra-grant and pool-scope checks still apply to it, and a function that has USER_POOL_ID is held to the calls in full.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
+      "issues": [
+        2780
+      ],
+      "reason": "Two entries, each with its own behavioural evidence in the same file rather than a shared reason. notifications/recipients.py::list_group_members is the Inbox's group expansion: NotificationService takes its pool id from USER_POOL_ID and refuses a group recipient without one before a client exists (test_without_a_pool_id_a_group_notice_never_reaches_cognito). review_queues/annotators.py::cognito_user_lookup is built only by create_review_queue_service, and only when USER_POOL_ID is set (test_without_a_pool_id_the_review_queue_service_has_no_user_lookup, which covers both values). The call graph is not branch-sensitive, so it cannot see either gate, which is why this is a judgement held to behaviour rather than a predicate. Non-vacuity: test_each_site_exempt_without_a_pool_id_shields_a_function fails for an entry that shields nothing, and test_each_env_gated_site_is_real for one whose named function has been removed from its module or has stopped calling Cognito."
+    },
+    "scripts/tests/test_cognito_grants.py::SKIPPED_MANAGED_POLICY_PREFIXES": {
+      "kind": "exemption",
+      "memberKind": "a lowercased name prefix of an AWS-managed IAM policy",
+      "turnsOff": "reading of an AWS-managed policy attached to a checked function's role whose name starts with the prefix: the role reader takes it as granting no cognito-idp action instead of refusing it as unreadable. Every other managed policy on a checked role still fails the check.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_cognito_grants.py",
+      "issues": [
+        2780
+      ],
+      "reason": "Two prefixes. awslambda covers the Lambda execution-role policies (basic execution, VPC access), which grant CloudWatch Logs and EC2 network-interface actions; awsxray covers the X-Ray write policies, which grant xray actions. Neither family grants a cognito-idp action. That is a fact about AWS's published managed policies, not about this tree, so it is a judgement. Non-vacuity: test_each_skipped_managed_policy_prefix_is_used fails for a prefix that matched nothing on a checked role."
     },
     "scripts/tests/test_harness_user_invites.py::INVITE_EMAIL_ALLOWLIST": {
       "kind": "exemption",
@@ -3772,19 +3823,44 @@
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_harness_user_invites.py"
     },
-    "scripts/tests/test_iam_privilege_escalation.py::RUNTIME_ROLE_EXEMPT": {
+    "lib/idp_common_pkg/tests/unit/reporting/test_anthropic_pricing_bands.py::NOT_IN_THIS_OFFER": {
       "kind": "exemption",
-      "turnsOff": "the IAM permission-mutation finding for one named runtime role resource",
+      "memberKind": "a Claude model id suffix in config_library/pricing.yaml whose model the AmazonBedrockFoundationModels offer file does not list",
+      "turnsOff": "the per-row band check of test_anthropic_pricing_bands.py, for that model's rows",
       "premise": [
         "JUDGEMENT"
       ],
-      "ratchet": "non-vacuity",
-      "reason": "One member, the extension Terraform runner's ECS task role. Applying an extension's Terraform module creates that extension's IAM roles, so the role must create roles and put and attach their policies. Exempted as a resource rather than its template, and only while test_an_exempt_runtime_role_is_capped_by_the_extension_role_boundary holds: every permission write is on <MainStackName>-feature-* roles or policies, the boundary-keyed writes require the extension role boundary, the role denies removing a boundary and assuming any role, and the fallback boundary grants no permission write. The structure is computed in that test; whether the runner should exist at all is the judgement (an Admin-only, opt-in Terraform-host feature).",
-      "crossReferences": [
-        "scripts/tests/test_iam_privilege_escalation.py::DEPLOYMENT_ROLE_TEMPLATES"
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "lib/idp_common_pkg/tests/unit/reporting/test_anthropic_pricing_bands.py",
+      "issues": [
+        2852
       ],
-      "memberKind": "template resource",
-      "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py"
+      "reason": "Discovered by name (NOT_ fragment) and registered rather than renamed. Each member is a model the offer file this test transcribes does not list (Claude 3 Haiku, 3.5 Sonnet twice, 3.7 Sonnet, Sonnet 4 and Opus 4), which is a property of a third party's published price list, so JUDGEMENT. Universe closure: every Claude row in pricing.yaml must be either priced from the transcribed offer table or named here, and the test reports any row that is neither as unaccounted; the set must also equal the models actually present, so a stale entry (a model removed from pricing.yaml, or one that moved into the offer and was transcribed) fails."
+    },
+    "lib/idp_common_pkg/tests/unit/run_plan/test_blueprint_fallback.py::EXPECTED_REFUSED": {
+      "kind": "fixture",
+      "memberKind": "the name of a configuration in the test's CONFIGS table that the Blueprint fallback check must refuse",
+      "turnsOff": "nothing. It is the expected answer of a parity test: each configuration's refusal by blueprint_fallback_error must equal the classification service's own answer AND membership here, so a member makes the check stricter, never looser.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "staleness",
+      "ratchetEvidence": "lib/idp_common_pkg/tests/unit/run_plan/test_blueprint_fallback.py",
+      "issues": [
+        2891
+      ],
+      "reason": "Discovered by name (EXPECTED_ fragment); not an exemption. JUDGEMENT because membership is the reading of which configurations have no Pipeline classification prompt, which the same test also checks against the service. A stale member, one no configuration in CONFIGS carries, fails its own test."
+    },
+    "images/third-party-sources-allowlist.json::third-party-sources-allowlist.json": {
+      "kind": "exemption",
+      "memberKind": "a component, by exact name and kind, that a detector of third-party-sources.json or the third-party inventory's licence class finds in the images of the named base-image groups",
+      "turnsOff": "the publish's requirement (idp_sdk/_core/sources/detect.py) that a component detected in an image, or in the class whose source a release publishes, has its source in third-party-sources.json and published under sources/, for that one component in the named groups",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each entry is one component, and its own reason names its licence. Three are libraries AWS's Python runtime copies into /var/lang/lib of the Lambda Python base image without the package manager: bzip2's libbz2 is under the permissive bzip2-1.0.6 licence, and xz's liblzma and SQLite's libsqlite3 are in the public domain, so no licence asks for their source. The others are GCC runtime libraries that wheels bundle, each under the GCC Runtime Library Exception: the OpenMP runtime in the scikit-learn wheel and the Fortran runtime in the numpy, opencv-python and scipy wheels. Why JUDGEMENT: what a licence requires is a reading of the licence text, which no check here can compute. The loader refuses a pattern or an unknown group, so an entry cannot widen past one component in its groups.",
+      "ratchet": "staleness",
+      "ratchetEvidence": "lib/idp_sdk/idp_sdk/_core/sources/detect.py"
     }
   }
 }

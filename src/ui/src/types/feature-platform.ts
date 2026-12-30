@@ -2,108 +2,135 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * TypeScript mirror of the feature-platform GraphQL types
- * (see subscription-features/feature-platform/main-stack-extensions/appsync/feature-platform.graphql).
+ * Types for the feature platform UI.
  *
- * These are intentionally hand-written (not generated) so the UI can compile
- * before the main stack's codegen runs. Once EnableFeaturePlatform is merged
- * into the main schema and codegen runs, these types can move into
- * src/ui/src/graphql/generated/ and this file becomes a re-export shim.
+ * The API shapes (catalog features, installed features, entitlements, launch URLs
+ * and the extension Terraform configuration) are derived from the types
+ * codegen emits into `graphql/generated/schema-types.ts` from the schema of record,
+ * `nested/api-resolvers/src/api/schema.graphql`. Each is a `Pick` of the generated
+ * type restricted to the fields the matching operation in `graphql/feature-platform.ts`
+ * selects, and the field lists below are what the `Pick`s are built from, so a field
+ * the schema drops or renames fails to compile here.
+ * `graphql/__tests__/feature-platform-drift.test.ts` checks the other half: each
+ * operation is valid against the schema and selects exactly these fields.
+ *
+ * The schema types these fields as plain `String`, so the API types do too. The
+ * string-literal unions below (`FeatureDeploymentTool`, `FeatureLicenseMode`, ...)
+ * are the values the UI knows how to present, not a promise about what the server
+ * returns: compare against them, and treat any other value as unknown.
+ *
+ * Everything after the API types (the bundle registration contract and the
+ * context the host hands an extension) is UI-only and has no schema equivalent.
  */
 
+import type {
+  CatalogFeature as GqlCatalogFeature,
+  ExtensionTerraformConfiguration as GqlExtensionTerraformConfiguration,
+  ExtensionTerraformFile as GqlExtensionTerraformFile,
+  FeatureEntitlement as GqlFeatureEntitlement,
+  FeatureEntitlementState as GqlFeatureEntitlementState,
+  FeatureLaunchUrl as GqlFeatureLaunchUrl,
+  InstalledFeature as GqlInstalledFeature,
+  CatalogFeatureTranslation as GqlCatalogFeatureTranslation,
+} from '../graphql/generated/schema-types';
 import type { Locale } from '../i18n/locales';
 
-export type FeatureEntitlementState = 'NONE' | 'ACTIVE' | 'EXPIRED';
+// --- Field lists: what each operation in graphql/feature-platform.ts selects ---
+
+/** `listCatalogFeatures`. */
+export const CATALOG_FEATURE_FIELDS = [
+  'featureId',
+  'displayName',
+  'latestVersion',
+  'iconUrl',
+  'description',
+  'translations',
+  'docsUrl',
+  'showInNav',
+  'source',
+  'productCode',
+  'marketplaceListingUrl',
+  'availableInRegion',
+  'availableRegions',
+  'installTool',
+  'terraformUnavailable',
+] as const satisfies readonly (keyof GqlCatalogFeature)[];
+
+/** `listInstalledFeatures`. */
+export const INSTALLED_FEATURE_FIELDS = [
+  'featureId',
+  'displayName',
+  'installedVersion',
+  'latestVersion',
+  'updateAvailable',
+  'stackName',
+  'stackRegion',
+  'stackId',
+  'uiBundlePath',
+  'featureApiEndpoint',
+  'iconUrl',
+  'installedAt',
+  'installedBy',
+  'deployer',
+  'hostValues',
+  'hostValueSource',
+] as const satisfies readonly (keyof GqlInstalledFeature)[];
+
+/**
+ * `checkFeatureEntitlement`, `subscribeFeature` and `unsubscribeFeature` together.
+ * Each selects a subset; the fields only some of them select are nullable in the
+ * schema, and so optional in the type.
+ */
+export const FEATURE_ENTITLEMENT_FIELDS = [
+  'featureId',
+  'state',
+  'expiresAt',
+  'customerIdentifier',
+  'productCode',
+  'source',
+  'licenseMode',
+  'declaredLicenseMode',
+  'catalogLicenseMode',
+  'licenseModeMismatch',
+  'marketplaceUrl',
+] as const satisfies readonly (keyof GqlFeatureEntitlement)[];
+
+/** `getFeatureLaunchUrl`. */
+export const FEATURE_LAUNCH_URL_FIELDS = [
+  'featureId',
+  'version',
+  'launchUrl',
+  'templateUrl',
+  'stackName',
+  'parameters',
+  'deploymentTool',
+  'terraformUnavailable',
+  'cliCommand',
+] as const satisfies readonly (keyof GqlFeatureLaunchUrl)[];
+
+/** `getExtensionTerraformConfiguration`. */
+export const EXTENSION_TERRAFORM_CONFIGURATION_FIELDS = [
+  'featureId',
+  'action',
+  'deploymentTool',
+  'version',
+  'stackName',
+  'moduleUrl',
+  'moduleSha256',
+  'files',
+  'commands',
+  'backendNote',
+  'cliCommand',
+] as const satisfies readonly (keyof GqlExtensionTerraformConfiguration)[];
+
+// --- Vocabulary: the values the UI knows how to present ---
+
+/** The tool a host, or one of its extensions, is deployed with. */
+export type FeatureDeploymentTool = 'cloudformation' | 'terraform';
 
 /** "oss" = open-source bundled feature (install directly); "marketplace" =
  * closed-source extension requiring an AWS Marketplace subscription. */
 export type CatalogFeatureSource = 'oss' | 'marketplace';
-
-/**
- * A feature listed in the catalog manifest (catalog.json), whether or not this
- * IDP stack has it installed. Drives the nav section's catalog entries and the
- * FeaturePage Install / Subscribe CTA.
- */
-export interface CatalogFeature {
-  featureId: string;
-  displayName: string;
-  latestVersion: string;
-  iconUrl: string | null;
-  /** Short description shown on nav hover and the not-yet-installed page. */
-  description: string | null;
-  /** "Learn more" link. OSS: a docs-site slug (e.g. "extensions/sample-document-status")
-   * or absolute URL. Empty for marketplace (falls back to marketplaceListingUrl). */
-  docsUrl: string | null;
-  /** Whether the feature gets its own Extensions nav entry before it's installed
-   * (installed features always appear). Null/absent means true; false for
-   * reference samples, discoverable via Browse catalog only. */
-  showInNav: boolean | null;
-  /** "oss" or "marketplace"; defaults to "oss" when absent. */
-  source: CatalogFeatureSource | null;
-  /** Marketplace-only: product code GetEntitlements is queried against. */
-  productCode: string | null;
-  /** Marketplace-only: public listing page the Subscribe CTA links to. */
-  marketplaceListingUrl: string | null;
-  /**
-   * Whether this feature can be installed in the host stack's own region.
-   * Marketplace extensions are region-scoped: `sam package` bakes an absolute,
-   * region-specific s3:// CodeUri into the published template, and a Lambda's
-   * code bucket must live in the function's region. When false, show where it
-   * IS available instead of a Subscribe button that dead-ends.
-   * Always true for OSS features; null/absent from an older host → treat as true.
-   */
-  availableInRegion: boolean | null;
-  /**
-   * Regions this feature publishes artifacts to. Empty for OSS features (they
-   * ship with the host, so they aren't region-scoped).
-   */
-  availableRegions: string[] | null;
-  /**
-   * How this host installs the extension: `cloudformation` (a stack, through the
-   * CloudFormation console) or `terraform` (a Terraform module). Used only to label
-   * the Install and Update actions; the action itself follows `getFeatureLaunchUrl`.
-   * Null or absent from an older host, which installs with CloudFormation.
-   */
-  installTool?: FeatureDeploymentTool | null;
-}
-
-export interface InstalledFeature {
-  featureId: string;
-  displayName: string;
-  installedVersion: string;
-  /** Populated from the feature bucket's latest.json; null if unknown. */
-  latestVersion: string | null;
-  updateAvailable: boolean;
-  stackName: string;
-  stackRegion: string;
-  stackId: string | null;
-  uiBundlePath: string;
-  featureApiEndpoint: string | null;
-  iconUrl: string | null;
-  installedAt: string;
-  installedBy: string | null;
-  /**
-   * The tool that deployed the extension, from its registration: `cloudformation`
-   * (a stack) or `terraform` (a module on a Terraform host). Null or absent for a
-   * registration written before the field existed, which is a CloudFormation stack.
-   */
-  deployer?: FeatureDeploymentTool | null;
-  /**
-   * Names of the host values the extension reads (`UserPoolId`, ...). Null for an
-   * extension that did not say (published before 0.7.0). Optional because a mocked
-   * or older response may omit it.
-   */
-  hostValues?: string[] | null;
-  /**
-   * How it reads them: `ssm` (Parameter Store, resolved when its stack is deployed,
-   * so a host update reaches it only when the extension is applied again) or
-   * `exports`. Null when the extension does not declare it.
-   */
-  hostValueSource?: string | null;
-}
-
-/** The tool a host, or one of its extensions, is deployed with. */
-export type FeatureDeploymentTool = 'cloudformation' | 'terraform';
 
 /**
  * Which authority must confirm an extension's subscription. Declared per
@@ -117,119 +144,89 @@ export type FeatureDeploymentTool = 'cloudformation' | 'terraform';
  */
 export type FeatureLicenseMode = 'none' | 'simulated' | 'marketplace-live';
 
-export interface FeatureEntitlement {
-  featureId: string;
-  state: FeatureEntitlementState;
-  expiresAt: string | null;
-  customerIdentifier: string | null;
-  productCode: string | null;
-  /**
-   * Which mechanism produced this state:
-   * - `marketplace` — GetEntitlements via a configured endpoint (simulator or override)
-   * - `simulator` — the local marketplace-simulator
-   * - `marketplace-live` — the real buyer-side AWS Marketplace Agreement API
-   * - `advisory` — the live check was UNREACHABLE, so ACTIVE was assumed rather
-   *   than locking a possibly-paying customer out. Not a confirmed subscription.
-   * - `auto` — entitlement checks disabled; everything treated as subscribed
-   * - `oss` / `none` — open-source feature, or no product code registered
-   */
-  source: 'marketplace-live' | 'simulated' | 'advisory' | 'auto' | 'oss' | 'none';
-  /**
-   * Which AUTHORITY the host checked this extension against — per-extension, not
-   * per-stack. `source` says what the answer was and whether it can be trusted;
-   * this says who was asked.
-   */
-  licenseMode?: FeatureLicenseMode | null;
-  /** What the installed extension declares it enforces. Null before install. */
-  declaredLicenseMode?: FeatureLicenseMode | null;
-  /** What the host catalog declares it should check. */
-  catalogLicenseMode?: FeatureLicenseMode | null;
-  /**
-   * The two disagree. The host uses the extension's value and explains rather
-   * than blocking — a second gate that can disagree with the extension's own is
-   * the original problem in mirror image.
-   */
-  licenseModeMismatch?: boolean | null;
-  /**
-   * URL the UI must redirect the admin to (new tab) in order to accept
-   * pricing, EULA, and the AWS Customer Agreement. Populated only by the
-   * `subscribeFeature` mutation; null on `checkFeatureEntitlement`.
-   */
-  marketplaceUrl?: string | null;
-}
+/**
+ * How the host arrived at an entitlement verdict (`FeatureEntitlement.source`):
+ * - `marketplace-live` — the real buyer-side AWS Marketplace Agreement API
+ * - `simulated` — a marketplace simulator or a configured GetEntitlements endpoint
+ * - `advisory` — the live check was UNREACHABLE, so ACTIVE was assumed rather
+ *   than locking a possibly-paying customer out. Not a confirmed subscription.
+ * - `auto` — entitlement checks disabled; everything treated as subscribed
+ * - `oss` / `none` — open-source feature, or no product code registered
+ *
+ * Only `marketplace-live` is a real subscription check.
+ */
+export type FeatureEntitlementSource = 'marketplace-live' | 'simulated' | 'advisory' | 'auto' | 'oss' | 'none';
 
-export interface FeatureLaunchUrl {
-  featureId: string;
-  version: string;
-  launchUrl: string;
-  templateUrl: string;
-  stackName: string;
-  /** JSON-encoded parameters map. */
-  parameters: string;
-  /**
-   * The tool the host is deployed with. On a Terraform host `launchUrl` is empty and
-   * must not be opened: the extension is installed through
-   * `getExtensionTerraformConfiguration` instead. Null or absent from an older host,
-   * which is a CloudFormation host.
-   */
-  deploymentTool?: FeatureDeploymentTool | null;
-  /** True on a Terraform host whose extension Terraform runner is on. */
-  terraformRunnerEnabled?: boolean | null;
-}
-
-/** What an extension Terraform configuration or run does to the extension. */
+/** What an extension Terraform configuration does to the extension. */
 export type ExtensionTerraformAction = 'install' | 'update' | 'uninstall';
 
-/** The state of one run of the extension Terraform runner. */
-export type ExtensionTerraformRunStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
+// --- Comparators: compare a schema string against the vocabulary ---
+// The API fields are plain strings, so `field === 'terraform'` compiles whatever is
+// misspelled. These take the vocabulary type, so a misspelled value is a compile error.
 
-/** One file of an extension's Terraform root configuration. */
-export interface ExtensionTerraformFile {
-  name: string;
-  content: string;
-}
+type WireString = string | null | undefined;
+
+export const deploymentToolIs = (value: WireString, tool: FeatureDeploymentTool): boolean => value === tool;
+
+export const catalogSourceIs = (value: WireString, source: CatalogFeatureSource): boolean => value === source;
+
+export const licenseModeIs = (value: WireString, mode: FeatureLicenseMode): boolean => value === mode;
+
+export const entitlementSourceIs = (value: WireString, source: FeatureEntitlementSource): boolean => value === source;
+
+// --- API types ---
+
+export type FeatureEntitlementState = GqlFeatureEntitlementState;
+
+/** A catalog feature's name and description in one other language. */
+export type CatalogFeatureTranslation = GqlCatalogFeatureTranslation;
 
 /**
- * One run of the extension Terraform runner (an ECS task in the host's account),
- * as `startExtensionTerraformRun` and `getExtensionTerraformRun` return it.
+ * A feature listed in the catalog manifest (catalog.json), whether or not this
+ * IDP stack has it installed. Drives the nav section's catalog entries and the
+ * FeaturePage Install / Subscribe CTA. Field meanings are documented on
+ * `type CatalogFeature` in the schema.
  */
-export interface ExtensionTerraformRun {
-  featureId: string;
-  runId: string;
-  action: ExtensionTerraformAction | string;
-  status: ExtensionTerraformRunStatus | string;
-  version: string | null;
-  startedAt: string | null;
-  finishedAt: string | null;
-  startedBy: string | null;
-  message: string | null;
-  /** The page of log lines after the `logToken` the call was given. */
-  logLines: string[] | null;
-  /** The token that reads the next page of the log. */
-  nextLogToken: string | null;
-}
+export type CatalogFeature = Pick<GqlCatalogFeature, (typeof CATALOG_FEATURE_FIELDS)[number]> & {
+  /**
+   * Set by `useCatalogFeatures`, never by the API: true when `displayName` is a
+   * translation, so it is preferred over the English name an installed extension
+   * registered (`extensionDisplayName`).
+   */
+  localizedDisplayName?: boolean;
+};
+
+/** A feature installed in this stack. Field meanings are on `type InstalledFeature` in the schema. */
+export type InstalledFeature = Pick<GqlInstalledFeature, (typeof INSTALLED_FEATURE_FIELDS)[number]>;
+
+/**
+ * Subscription / entitlement state for a feature. `source` is one of
+ * `FeatureEntitlementSource`, and the three license-mode fields are each one of
+ * `FeatureLicenseMode`, as far as the UI knows. `marketplaceUrl` is populated only
+ * by `subscribeFeature`.
+ */
+export type FeatureEntitlement = Pick<GqlFeatureEntitlement, (typeof FEATURE_ENTITLEMENT_FIELDS)[number]>;
+
+/**
+ * CloudFormation quick-create URL and metadata for installing or updating a
+ * feature. `parameters` is a JSON-encoded map. On a Terraform host
+ * (`deploymentTool` is `terraform`) `launchUrl` is empty and must not be opened:
+ * the extension is installed through `getExtensionTerraformConfiguration` instead.
+ */
+export type FeatureLaunchUrl = Pick<GqlFeatureLaunchUrl, (typeof FEATURE_LAUNCH_URL_FIELDS)[number]>;
+
+/** One file of an extension's Terraform root configuration. */
+export type ExtensionTerraformFile = GqlExtensionTerraformFile;
 
 /**
  * The Terraform root configuration and commands for one extension action on a
  * Terraform host (`getExtensionTerraformConfiguration`). Nothing is applied by
  * reading it.
  */
-export interface ExtensionTerraformConfiguration {
-  featureId: string;
-  action: ExtensionTerraformAction | string;
-  deploymentTool: FeatureDeploymentTool | string;
-  runnerEnabled: boolean;
-  version: string | null;
-  stackName: string;
-  moduleUrl: string | null;
-  moduleSha256: string | null;
-  files: ExtensionTerraformFile[];
-  commands: string;
-  backendNote: string;
-  cliCommand: string;
-  /** A run for this extension that has not finished, if there is one. */
-  activeRun: ExtensionTerraformRun | null;
-}
+export type ExtensionTerraformConfiguration = Pick<
+  GqlExtensionTerraformConfiguration,
+  (typeof EXTENSION_TERRAFORM_CONFIGURATION_FIELDS)[number]
+>;
 
 /**
  * Contract the feature's UMD bundle must implement when it is loaded into the
@@ -307,11 +304,12 @@ export interface FeatureContext {
    */
   uiAccessAllowed: boolean;
   /**
-   * How the host arrived at that state, passed through verbatim so an extension
-   * can tell a *verified* subscription from an assumed one. `auto` and
-   * `advisory` mean nothing was verified.
+   * How the host arrived at that state, so an extension can tell a *verified*
+   * subscription from an assumed one. `auto` and `advisory` mean nothing was
+   * verified. Always one of the documented sources: a wire value outside them
+   * is passed as `none` (`toEntitlementSource`).
    */
-  entitlementSource: FeatureEntitlement['source'];
+  entitlementSource: FeatureEntitlementSource;
   /**
    * True only when the host actually confirmed an entitlement against a
    * Marketplace API — i.e. ACTIVE from a real check, not `auto`/`advisory`.
@@ -324,8 +322,8 @@ export interface FeatureContext {
    */
   entitlementVerified: boolean;
   /**
-   * The web UI's language: one of the enabled locales (`en`; `fr-CA` once its catalog
-   * ships; `en-XA` on pseudo-locale builds), exactly as `LocaleProvider` resolved it,
+   * The web UI's language: one of the enabled locales (`en`, `fr-CA`, `ko`; `en-XA` on
+   * pseudo-locale builds), exactly as `LocaleProvider` resolved it,
    * never a raw stored or browser value. A language switch re-renders the feature's
    * component with the new value; it does not remount it. Extensions declare it
    * optional (`locale?: string`): hosts older than this field do not pass it.

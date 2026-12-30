@@ -63,6 +63,20 @@ def _read_status_object(status_uri: Optional[str], region: Optional[str]):
         return None
 
 
+def _section_vector_index(resources, stack_name, region):
+    """The section vector index a delete removes vectors from, or None (#2176).
+
+    A host resolved through CloudFormation carries it in ``resources`` (``""``
+    when it has none). One resolved through its Parameter Store contract leaves
+    the key out, and the stack's outputs are asked for it only then.
+    """
+    if "SectionVectorIndex" in resources:
+        return resources["SectionVectorIndex"] or None
+    from idp_sdk._core.stack_info import StackInfo
+
+    return StackInfo(stack_name, region).section_vector_index() or None
+
+
 def _review_store(resources, region):
     """The review queue store for deletes, or None when the stack has none."""
     table = resources.get("HITLTable")
@@ -508,6 +522,9 @@ class DocumentOperation:
                 dry_run=dry_run,
                 continue_on_error=False,
                 review_store=review_store,
+                section_vector_index_arn=_section_vector_index(
+                    resources, name, self._client._region
+                ),
             )
 
             if result.get("results"):

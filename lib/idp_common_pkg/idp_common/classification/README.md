@@ -38,6 +38,7 @@ call that uses it:
 | `combined` | `combined` | `granularity`, `page`, `packet`, `llm` (class-assigning model settings) |
 | `split_then_classify.splitting` | `split_then_classify` | `method`, `llm` (`granularity`, `page`, `packet`, `boundary_hints`, model settings), `boundary_model` (declared, not implemented) |
 | `split_then_classify.section_classification` | `split_then_classify` | `method`, `pages`, `k`, `llm` (prompts + class-assigning model settings), `embeddings`, `decision_model`, `low_confidence` |
+| `section_vectors` | always (Pipeline mode) | `enabled`, `max_pages`, `max_image_dimension`: store an embedding of each final section for agent search, after classification and outside this service (the classification function calls `idp_common.section_vectors.store_after_classification`; see `idp_common/section_vectors/README.md`) |
 | `document_shape` | always | `sectionSplitting`, `maxPagesForClassification` |
 
 A model-settings block (`ClassificationModelSettings`) is the model, its
@@ -301,6 +302,38 @@ is the minimum across its pages, so building per-page sections from segments
 alone would report every page of a run as being as uncertain as its worst page —
 in the one strategy whose entire purpose is per-page granularity.
 
+### Schema enforcement on packet calls (`packet.schema_enforcement`)
+
+`schema_enforcement` on `combined.packet` and on
+`split_then_classify.splitting.llm.packet` (`none`, the default; `tool`;
+`native`) decides whether a packet call's request carries the shape of its reply.
+`idp_common.classification.schema_enforcement` owns it, and reuses the
+structured-outputs layer extraction uses rather than a second one:
+
+| Helper | Purpose |
+|---|---|
+| `build_segments_schema(class_names, require_class, confidence_mode)` | The `{"segments": [...]}` JSON Schema. Classes as an `enum` on `type` (combined call only), `ordinal_start_page` and `ordinal_end_page` as integers, `reason` (`boundary_reason` for the splitting call), and `candidates` (`topk`) or `confidence` (`verbalized`). Every key required. Property order follows the shipped prompts, because constrained decoding writes properties in schema order. |
+| `prepare_segments_schema(schema)` | `bedrock.structured_output.prepare_schema` with `max_union=0`, so every object gets `additionalProperties: false` and no required page number is made nullable. |
+| `plan_request(mode, model_id, class_names, ...)` | The extra `invoke_model` arguments: `tool_config` plus a forced `tool_choice` (tool `report_segments`), or `output_config` (`jsonSchema.name` `packet_segments`). `({}, None)` under `none`, so the default request is unchanged; `({}, reason)` when the mode cannot apply. |
+| `unsupported_reason(mode, model_id)` | The per-model gate, from `bedrock.client`: `tool_config_unsupported_reason` and `forced_tool_choice_unsupported_reason` for `tool`, `structured_output_unsupported_reason` for `native`. |
+| `structured_reply(response, request)` | The forced tool's `input`, or for `native` the reply text parsed as JSON when `stopReason` is `end_turn`; None otherwise, and the service then parses the text as under `none`. |
+| `record_rejection` / `rejected_reason` | Per-container memory of a request Bedrock rejected, keyed on the model and the request. |
+
+The service plans the request in `_packet_schema_enforcement_request` and sends it
+in `_invoke_packet_request`, both called from `_run_packet_window_call`, so the
+format re-prompt and the class re-prompt carry it too. A `ValidationException`
+on an enforced request that is not a content-filter block
+(`bedrock_utils.is_content_filter_block`), an input overflow
+(`is_input_token_overflow`) or an image rejection (`is_image_request_rejection`)
+is sent again once without enforcement and then remembered, as extraction does
+for structured outputs. A structured answer replaces only the text parse: the
+`segments` shape check, `_parse_model_segments`, class validation and
+`_place_pages_no_segment_holds` run on it unchanged.
+
+Release 0.7.0's config model ignores the key (unknown keys are dropped with a
+log line), so a stored configuration that carries it still loads after a
+rollback. Tests: `tests/unit/classification/test_packet_schema_enforcement.py`.
+
 ### Split-then-classify
 
 `strategy: split_then_classify` runs `_detect_boundaries` (the splitting call, metered
@@ -351,7 +384,12 @@ once.
 
 With `section_classification.method: decision_model`,
 `DecisionModelSectionLabeler` (`decision_model_labeler.py`) asks each section one
-`choice` question whose options are the classes and their descriptions. With
+`choice` question whose options are the classes and their descriptions. A class's
+criterion is its `x-aws-idp-decision-model-description`
+(`DocumentType.decision_model_description`) when that is set and not blank, and its
+`description` otherwise; no other reader uses the decision-model description, so the
+LLM prompt and the reporting table descriptions keep the class description (#2040).
+With
 `decision_model.input` `text` or `both` it joins the section's first `max_pages`
 pages into one state (`Page 1:` and its text, then `Page 2:`, and so on).
 
@@ -1001,7 +1039,7 @@ classes:
 
 The regex system includes comprehensive error handling:
 
-- **Compilation Errors**: Invalid regex patterns are logged and ignored, fallback to LLM
+- **Compilation Errors**: a pattern that does not compile is ignored and logged as an error, and the class falls back to LLM classification. `DocumentType` compiles through `idp_common.config.stored_patterns.compile_stored_pattern`, which catches every error `re.compile` raises for a bad pattern (`re.error`, and also `OverflowError` for an oversized repetition count and `RecursionError` for groups nested too deeply), as `PolicyClass` and the page-type resolver do. A profile save refuses such a pattern, and one over `MAX_PATTERN_LENGTH` characters (`stored_patterns.pattern_refusals`, called by `ConfigurationManager` and `validate_config`)
 - **Runtime Errors**: Regex matching failures fallback to standard classification
 - **Graceful Degradation**: System continues to work normally even with invalid patterns
 - **Detailed Logging**: Debug and error logs help with pattern troubleshooting
@@ -1772,6 +1810,15 @@ The system uses these environment variables for resolving relative paths:
 - **`ROOT_DIR`**: Root directory for local file resolution
   - Used when `CONFIGURATION_BUCKET` is not set
   - The path is treated as relative to this directory
+
+Classification examples and the embeddings labeler resolve image paths through the
+same check as extraction (`_get_image_files_from_path` in
+`idp_common.utils.few_shot_example_builder`): with `CONFIGURATION_BUCKET` set, an
+`s3://` path must be in that bucket and a key or folder must be a non-empty
+canonical relative path; inside Lambda with no `CONFIGURATION_BUCKET` every `s3://`
+path is refused; a `ROOT_DIR` path must resolve inside `ROOT_DIR`. A refused path
+becomes a text-only example (the labeler skips it). See
+[Where example images may be read from](../../../../docs/few-shot-examples.md#where-example-images-may-be-read-from).
 
 ### Benefits
 

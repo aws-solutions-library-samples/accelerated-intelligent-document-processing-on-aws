@@ -12,6 +12,8 @@ check was actually consulted.
 
 from __future__ import annotations
 
+import ast
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -399,4 +401,95 @@ class TestGuardIsWiredIn:
         assert '"first_party_provenance.py").is_file()' in source, (
             "the guard should be gated on the helper FILE existing, which is the only "
             "condition its skip actually claims to cover"
+        )
+
+
+def _guard_callers() -> list[str]:
+    """Every tracked file that imports the helper to call it, the two test files
+    that only read the others' source left out."""
+    root = Path(__file__).resolve().parents[2]
+    listed = subprocess.run(
+        ["git", "grep", "-l", "from first_party_provenance import assert_resolves_in"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    return [path for path in listed if not path.startswith("scripts/tests/test_")]
+
+
+class TestTheGuardLeavesThePinInPlace:
+    """Each caller puts ``scripts/tests`` on ``sys.path`` to import the helper, and
+    takes it off again afterwards. It used to take off ``sys.path[0]``, but the
+    helper's ``pin_checkout`` has by then put this checkout's ``lib/*`` roots in
+    front, so the entry removed was ``lib/idp_cli_pkg``, the first of them. In a run
+    with no ``PYTHONPATH`` pin, ``idp_cli`` then resolved through the editable
+    install, which may point at another checkout, and which tests failed depended
+    on which test imported ``idp_cli`` first: ``scripts/sdlc/tests`` at ``-n 2``
+    failed 15 tests that each passed on their own.
+    """
+
+    REPO_ROOT = Path(__file__).resolve().parents[2]
+
+    def test_the_callers_were_found(self):
+        assert len(_guard_callers()) > 40
+
+    @pytest.mark.parametrize(
+        "caller",
+        [
+            path
+            for path in _guard_callers()
+            if "def _assert_first_party_provenance"
+            in (Path(__file__).resolve().parents[2] / path).read_text(encoding="utf-8")
+        ],
+    )
+    def test_the_guard_function_removes_only_what_it_added(
+        self, caller, tmp_path, monkeypatch
+    ):
+        path = self.REPO_ROOT / caller
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        function = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_assert_first_party_provenance"
+        )
+        namespace: dict = {"__file__": str(path), "__name__": "guard_under_test"}
+        exec(  # noqa: S102 - the repository's own source, parsed above
+            compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"),
+            namespace,
+        )
+        pinned = str(tmp_path / "pinned-root")
+
+        def assert_resolves_in(_module_name, _anchor):
+            # What pin_checkout does on an unpinned run: a root goes in front.
+            if pinned not in sys.path:
+                sys.path.insert(0, pinned)
+
+        helper = types.ModuleType("first_party_provenance")
+        helper.assert_resolves_in = assert_resolves_in  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "first_party_provenance", helper)
+        monkeypatch.setattr(sys, "path", list(sys.path))
+        before = list(sys.path)
+
+        namespace["_assert_first_party_provenance"](("idp_common",))
+
+        assert sys.path == [pinned, *before]
+
+    @pytest.mark.parametrize("caller", _guard_callers())
+    def test_the_helper_directory_is_removed_by_value(self, caller):
+        """The same rule for every caller, the two module-level guards and the one
+        inside a test included, which the test above cannot execute."""
+        source = (self.REPO_ROOT / caller).read_text(encoding="utf-8")
+        start = source.index("from first_party_provenance import assert_resolves_in")
+        cleanup = source.index("finally:", start)
+        statement = next(
+            line.strip()
+            for line in source[cleanup:].splitlines()[1:]
+            if line.strip() and not line.strip().startswith("#")
+        )
+        assert statement.startswith(("sys.path.remove(", "_sys.path.remove(")), (
+            f"{caller} takes the helper's directory off sys.path with "
+            f"{statement!r}; after the helper has pinned this checkout, position 0 "
+            "is one of the pinned roots, so remove the directory by value"
         )

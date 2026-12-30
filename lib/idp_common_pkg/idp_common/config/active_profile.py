@@ -11,7 +11,6 @@ never stops the work that needs the setting.
 """
 
 import logging
-import os
 import threading
 import time
 from typing import Any, Callable, Generic, Optional, TypeVar
@@ -64,7 +63,9 @@ class ActiveProfileValue(Generic[T]):
     get = __call__
 
     def _load(self) -> T:
-        table_name = self._config_table_name or os.environ.get(
+        from idp_common import deployment_env
+
+        table_name = self._config_table_name or deployment_env.getenv(
             "CONFIGURATION_TABLE_NAME", ""
         )
         if not table_name:

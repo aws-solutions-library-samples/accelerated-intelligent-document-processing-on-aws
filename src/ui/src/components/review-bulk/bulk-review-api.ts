@@ -20,6 +20,7 @@ import type {
   SendToReviewResult,
 } from '../../graphql/generated/schema-types';
 import { SKIP_ALL_REASONS } from '../common/review-status';
+import { raisedErrorMessages, UiError } from '../../hooks/utils/graphql-error';
 
 const client = generateClient();
 
@@ -30,7 +31,7 @@ const client = generateClient();
 const DRY_RUN_REASON = SKIP_ALL_REASONS[SKIP_ALL_REASONS.length - 1];
 
 const required = <T>(value: T | null | undefined, field: string): T => {
-  if (value == null) throw new Error(`${field} returned no result`);
+  if (value == null) throw new UiError(raisedErrorMessages.noResult, { operation: field });
   return value;
 };
 

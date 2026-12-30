@@ -142,10 +142,6 @@
     "patterns/unified/src/evaluation_function/index.py": {
       "I001": 1
     },
-    "patterns/unified/src/evaluation_function/save_to_reporting.py": {
-      "F401": 4,
-      "I001": 1
-    },
     "patterns/unified/src/ocr_function/index.py": {
       "I001": 1
     },
@@ -342,7 +338,6 @@
     "patterns/unified/src/bda_invoke_function/index.py",
     "patterns/unified/src/bda_processresults_function/index.py",
     "patterns/unified/src/classification_function/index.py",
-    "patterns/unified/src/evaluation_function/save_to_reporting.py",
     "patterns/unified/src/ocr_function/index.py",
     "patterns/unified/src/pipeline_hooks_function/index.py",
     "patterns/unified/src/processresults_function/index.py",
@@ -446,8 +441,8 @@
     "src/lambda/workflow_tracker/test_notify_circuit_breaker.py"
   ],
   "highWaterMark": {
-    "lintDebtFiles": 63,
-    "lintFindings": 160,
-    "formatDebtFiles": 141
+    "lintDebtFiles": 62,
+    "lintFindings": 155,
+    "formatDebtFiles": 140
   }
 }

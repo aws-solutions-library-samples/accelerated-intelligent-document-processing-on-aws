@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
+from idp_common import deployment_env
 from idp_common.monitoring.settings_cache import SettingsCache
 
 logger = logging.getLogger(__name__)
@@ -54,10 +55,31 @@ FILTER_LOG_EVENTS_MAX_LIMIT = 10000
 # ---------------------------------------------------------------------------
 _settings_cache: Optional[SettingsCache] = None
 
+#: One cache per settings parameter and Region a ``deployment_env`` scope binds.
+#: A process that serves several stacks (the SDK's chat) must not answer one
+#: stack's log groups from the settings another stack's call cached.
+_scoped_settings_caches: Dict[tuple, SettingsCache] = {}
+
 
 def _get_settings_cache(ttl_seconds: int = 300) -> SettingsCache:
-    """Return the module-level :class:`SettingsCache`, creating it on first access."""
+    """Return the :class:`SettingsCache` for this call's deployment.
+
+    Outside a ``deployment_env`` scope (a Lambda, which serves one stack) that is
+    the module-level cache, created on first access. Inside one it is the cache
+    of the bound settings parameter and Region.
+    """
     global _settings_cache
+    if deployment_env.current() is not None:
+        key = (
+            deployment_env.getenv("SETTINGS_PARAMETER_NAME", ""),
+            deployment_env.bound_region(),
+        )
+        cache = _scoped_settings_caches.get(key)
+        if cache is None:
+            cache = _scoped_settings_caches.setdefault(
+                key, SettingsCache(ttl_seconds=ttl_seconds)
+            )
+        return cache
     if _settings_cache is None:
         _settings_cache = SettingsCache(ttl_seconds=ttl_seconds)
     return _settings_cache
@@ -79,6 +101,7 @@ def reset_settings_cache(
     """
     global _settings_cache
     _settings_cache = SettingsCache(ttl_seconds=ttl_seconds, ssm_client=ssm_client)
+    _scoped_settings_caches.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +279,7 @@ def search_log_group(
         ``filter_pattern``.
     """
     try:
-        client = boto3.client("logs")
+        client = boto3.client("logs", region_name=deployment_env.bound_region())
 
         # Resolve time window
         if start_time is not None and end_time is not None:

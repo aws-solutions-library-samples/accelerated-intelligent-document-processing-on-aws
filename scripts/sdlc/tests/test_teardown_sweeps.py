@@ -34,6 +34,10 @@ import yaml
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[3]
@@ -75,7 +79,7 @@ RETAINED_ROLE_DISPOSITION = {
 
 
 def _retained_roles_in_product_templates():
-    class Loader(yaml.SafeLoader):
+    class Loader(_YamlLoaderBase):
         pass
 
     Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
@@ -398,6 +402,58 @@ def test_an_attached_eni_is_waited_on_then_deleted():
     assert findings == [] and ec2.deleted == ["eni-1"] and len(sleeps) == 2
 
 
+class _RefusingEc2(_Ec2):
+    """One interface that stays available and whose delete is always refused,
+    beside one that stays attached, so the sweep keeps polling."""
+
+    def describe_network_interfaces(self, Filters, NextToken=None):  # noqa: N803
+        return {
+            "NetworkInterfaces": [
+                {
+                    "NetworkInterfaceId": "eni-refused",
+                    "Status": "available",
+                    "Description": _eni_description(FUNCTION),
+                },
+                {
+                    "NetworkInterfaceId": "eni-held",
+                    "Status": "in-use",
+                    "Description": _eni_description(FUNCTION),
+                },
+            ]
+        }
+
+    def delete_network_interface(self, NetworkInterfaceId):  # noqa: N803
+        raise ClientError(
+            {"Error": {"Code": "UnauthorizedOperation", "Message": "denied"}},
+            "DeleteNetworkInterface",
+        )
+
+
+def test_a_refused_eni_delete_is_one_finding_however_many_polls():
+    """The refused interface is listed again on every poll while the other one is
+    waited for; each poll used to add the same finding again."""
+    now = [0.0]
+    sleeps = []
+
+    def _sleep(s):
+        sleeps.append(s)
+        now[0] += s
+
+    record = ts.StackRecord(stack_name=STACK, functions=[FUNCTION])
+    findings = ts.sweep_lambda_enis(
+        record,
+        _RefusingEc2(polls=0),
+        log=lambda _m: None,
+        wait_seconds=300,
+        poll_seconds=30,
+        sleep=_sleep,
+        clock=lambda: now[0],
+    )
+    assert len(sleeps) >= 5, "the sweep must have polled several times"
+    refused = [f for f in findings if "eni-refused" in f]
+    assert len(refused) == 1, findings
+
+
 def test_an_eni_still_attached_at_the_deadline_is_a_finding():
     ec2 = _Ec2(polls=10**6)
     now = [0.0]
@@ -416,6 +472,118 @@ def test_an_eni_still_attached_at_the_deadline_is_a_finding():
     )
     assert ec2.deleted == []
     assert len(findings) == 1 and "eni-1" in findings[0]
+
+
+class _StuckEc2:
+    """One Lambda-described interface that never detaches, of a chosen shape."""
+
+    def __init__(self, interface_type, attachment=None):
+        self.eni = {
+            "NetworkInterfaceId": "eni-1",
+            "Status": "in-use",
+            "Description": _eni_description(FUNCTION),
+            "InterfaceType": interface_type,
+            "VpcId": "vpc-1",
+            "SubnetId": "subnet-1",
+        }
+        if attachment is not None:
+            self.eni["Attachment"] = attachment
+        self.deleted = []
+
+    def describe_network_interfaces(self, Filters, NextToken=None):  # noqa: N803
+        return {"NetworkInterfaces": [dict(self.eni)]}
+
+    def delete_network_interface(self, NetworkInterfaceId):  # noqa: N803
+        self.deleted.append(NetworkInterfaceId)
+
+
+def _sweep_until_the_deadline(ec2, deferred):
+    now = [0.0]
+
+    def _sleep(s):
+        now[0] += s
+
+    return ts.sweep_lambda_enis(
+        ts.StackRecord(stack_name=STACK, functions=[FUNCTION]),
+        ec2,
+        log=lambda _m: None,
+        wait_seconds=90,
+        sleep=_sleep,
+        clock=lambda: now[0],
+        deferred=deferred,
+    )
+
+
+@pytest.mark.parametrize(
+    "interface_type, attachment",
+    [
+        # Lambda still manages it: the documented release is under way.
+        ("lambda", {"AttachmentId": "ela-attach-1"}),
+        # Orphaned (its function's execution role went first): Lambda will not
+        # delete it, and it comes free on its own. The shape the weekly Terraform
+        # VPC run's two interfaces had once detached (us-east-1, 2026-12-24).
+        ("interface", None),
+        ("interface", {"AttachmentId": "ela-attach-1"}),
+    ],
+)
+def test_a_lambda_eni_still_attached_at_the_deadline_is_handed_over_not_failed(
+    interface_type, attachment
+):
+    ec2 = _StuckEc2(interface_type, attachment)
+    deferred = []
+    findings = _sweep_until_the_deadline(ec2, deferred)
+    assert findings == []
+    assert [d["id"] for d in deferred] == ["eni-1"]
+    assert deferred[0]["description"] == _eni_description(FUNCTION)
+    assert deferred[0]["interface_type"] == interface_type
+    assert ec2.deleted == []
+
+
+@pytest.mark.parametrize(
+    "interface_type, attachment",
+    [
+        ("interface", {"AttachmentId": "eni-attach-1", "InstanceId": "i-0abc"}),
+        ("efa", None),
+        ("", None),
+    ],
+)
+def test_an_attached_eni_lambda_does_not_hold_is_still_a_finding(
+    interface_type, attachment
+):
+    ec2 = _StuckEc2(interface_type, attachment)
+    deferred = []
+    findings = _sweep_until_the_deadline(ec2, deferred)
+    assert deferred == []
+    assert len(findings) == 1 and "eni-1" in findings[0]
+    assert "not held by Lambda" in findings[0]
+
+
+def test_without_a_hand_over_a_lambda_eni_at_the_deadline_is_a_finding():
+    findings = _sweep_until_the_deadline(_StuckEc2("lambda"), None)
+    assert len(findings) == 1 and "still attached after 90s: eni-1" in findings[0]
+
+
+def test_the_default_wait_covers_lambdas_documented_release_time():
+    # The Lambda Developer Guide: "up to 20 minutes to delete the attached
+    # Hyperplane ENI". The run that failed waited 600s.
+    assert ts.LAMBDA_ENI_RELEASE_SECONDS == 20 * 60
+    assert ts.DEFAULT_ENI_WAIT_SECONDS > ts.LAMBDA_ENI_RELEASE_SECONDS
+    assert ts.DEFAULT_ENI_WAIT_SECONDS <= 30 * 60
+
+
+def test_sweep_after_delete_passes_the_hand_over_through(monkeypatch):
+    seen = {}
+
+    def _sweep(record, ec2, log, wait_seconds, sleep, deferred):
+        seen["deferred"] = deferred
+        return []
+
+    monkeypatch.setattr(ts, "sweep_lambda_enis", _sweep)
+    monkeypatch.setattr(ts, "sweep_retained_roles", lambda *a: [])
+    handover = []
+    record = ts.StackRecord(stack_name=STACK, functions=[FUNCTION])
+    assert ts.sweep_after_delete(record, None, None, None, deferred_enis=handover) == []
+    assert seen["deferred"] is handover
 
 
 # --------------------------------------------------------------------------- #

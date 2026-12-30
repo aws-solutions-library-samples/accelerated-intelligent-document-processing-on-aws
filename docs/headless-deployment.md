@@ -1,5 +1,6 @@
 ---
 title: "Headless Deployment Guide"
+description: "Backend-only deployment (no Web UI, no UI REST API, no Cognito, no WAF) — for API-only / pipeline integrations in Commercial regions or GovCloud"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

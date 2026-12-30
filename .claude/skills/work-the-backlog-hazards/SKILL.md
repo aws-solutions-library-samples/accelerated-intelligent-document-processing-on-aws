@@ -131,6 +131,25 @@ Reference for `work-the-backlog.md`. Split out of it because the coordinator rea
   failure arrives as exit 2, so read for that line in the output, or call
   `python3 scripts/remote_gate.py run --target <target>` for the exact code. See
   `scripts/sdlc/docs/REMOTE_GATE_RUNNER.md`.
+- ⚠️ **A finding against the diff, relabelled as out of scope, merges unfixed.** The
+  rule is that a finding against a PR's own diff is fixed in that PR, whoever raises
+  it, and only a defect that pre-dates the diff and lies outside its scope becomes an
+  issue. The easy way to break it is to agree that a review finding is "a separate
+  issue" because fixing it would cost another round. Measured from 2026-12-16 to
+  2026-12-23: roughly 45 to 55 of the 110 issues filed were bugs that sessions found
+  after merge in features that had just merged, and on #2892 the advisory review's
+  one-line finding became #2898 while #2892 merged without it. So a fixer checks every
+  "pre-existing" claim at the merge base (`git show <merge-base>:<path>`) before
+  reporting it, treats a pre-existing defect the diff newly reaches or makes worse as
+  in-diff, and a reviewer checks the fixer's classification the same way rather than
+  accepting it.
+- **In the 0.7.1 cycle a new gate is not the fix.** Several entries above describe
+  how a guard fails, and they apply to guards that already exist. No new gate tooling
+  (a checker script, `make` target, CI job, meta-test, registry or exemption list) is
+  built in this cycle unless it replaces an existing gate. A regression test for the
+  defect is required and is not gate tooling. A fixer who thinks its fix needs a new
+  gate says so in its report; a reviewer flags a new gate in a fixer's diff as an
+  in-diff finding.
 
 ---
 

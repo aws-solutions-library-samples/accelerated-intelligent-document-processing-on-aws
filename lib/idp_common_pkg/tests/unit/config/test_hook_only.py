@@ -1113,3 +1113,19 @@ def test_the_guide_lists_exactly_the_refused_features():
     assert sorted(r.lower() for r in rows) == sorted(
         f.name.lower() for f in REFUSED_FEATURES.values()
     )
+
+
+def test_the_correction_pass_model_is_checked_only_when_the_pass_is_on():
+    """#2876: the shipped default (pass off, model empty) refuses nothing; an empty
+    model runs the pass on extraction.model; a Bedrock model with the pass on is
+    refused."""
+    path = "extraction.agentic.correction_pass.model_id"
+    cfg = _compliant()
+    _set(cfg, path, "")
+    assert hook_only_violations(cfg) == []
+    _set(cfg, path, BEDROCK)
+    assert hook_only_violations(cfg) == []  # the pass is off
+    _set(cfg, "extraction.agentic.correction_pass.enabled", True)
+    assert [v.setting for v in hook_only_violations(cfg)] == [path]
+    _set(cfg, path, "")
+    assert hook_only_violations(cfg) == []

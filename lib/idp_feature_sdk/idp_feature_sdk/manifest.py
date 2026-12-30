@@ -15,6 +15,8 @@ import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
+from .translations import TranslationsError, normalize_translations
+
 
 class ManifestError(ValueError):
     """Raised when a feature.yaml is missing, unreadable, or fails schema validation."""
@@ -160,6 +162,9 @@ class FeatureManifest:
     # installed. False for reference samples (discoverable only via the
     # catalog browser). Installed features always appear in the nav.
     showInNav: bool = True  # noqa: N815
+    # The name and description in other languages, keyed by language tag, as
+    # idp_feature_sdk.translations normalises them for the catalog entry.
+    translations: Dict[str, Dict[str, str]] = field(default_factory=dict)
     marketplace: MarketplaceSpec = field(default_factory=MarketplaceSpec)
     defaultParameters: Dict[str, Any] = field(default_factory=dict)  # noqa: N815
     capabilities: List[str] = field(default_factory=list)
@@ -171,6 +176,23 @@ class FeatureManifest:
     # (docs/workflows-api.md). Published into the catalog entry, where the host's
     # registerFeature reads it as the declared set.
     workflowServiceRoles: List[str] = field(default_factory=list)  # noqa: N815
+    # The licence of the extension's own code, as its third-party notice states it
+    # (``license`` in feature.yaml). None: the accelerator's MIT-0.
+    license: Optional[str] = None
+    # The extension's own licence file, relative to the project (``licenseFile`` in
+    # feature.yaml). A licence file in its images whose bytes are identical to it is
+    # first-party. None: ``LICENSE`` beside feature.yaml, when ``license`` is set and
+    # that file exists (:meth:`licence_file`).
+    licenseFile: Optional[str] = None  # noqa: N815
+
+    def licence_file(self, project_dir: Path) -> Optional[Path]:
+        """The extension's own licence file, or None when it declares none."""
+        if self.licenseFile:
+            return Path(project_dir) / self.licenseFile
+        default = Path(project_dir) / "LICENSE"
+        if self.license and default.is_file():
+            return default
+        return None
 
     # Original unparsed dict — handy for debugging and for re-serialising into
     # the published manifest.json artifact.
@@ -223,7 +245,10 @@ def load_manifest(project_dir: Path | str) -> FeatureManifest:
         displayName=raw["displayName"],
         version=raw["version"],
         docsUrl=raw.get("docsUrl"),
+        license=raw.get("license"),
+        licenseFile=raw.get("licenseFile"),
         showInNav=raw.get("showInNav", True),
+        translations=_parse_translations(raw.get("translations")),
         template=TemplateSpec(
             path=template["path"],
             requiresMainStackName=template.get("requiresMainStackName", True),
@@ -264,6 +289,14 @@ def load_manifest(project_dir: Path | str) -> FeatureManifest:
     _check_paths_exist(project, manifest)
 
     return manifest
+
+
+def _parse_translations(raw: Any) -> Dict[str, Dict[str, str]]:
+    """The schema-validated ``translations`` map, normalised for the catalog."""
+    try:
+        return normalize_translations(raw, where="feature.yaml")
+    except TranslationsError as exc:
+        raise ManifestError(str(exc)) from exc
 
 
 def _parse_steps(raw: Optional[List[Dict[str, Any]]]) -> List[CommandStep]:
@@ -327,6 +360,18 @@ def _check_paths_exist(project: Path, manifest: FeatureManifest) -> None:
                 cwd = project / step.cwd
                 if not cwd.is_dir():
                     raise ManifestError(f"{label}[{i}].cwd directory not found: {cwd}")
+    # A declared licence file must exist: the publish compares licence files in the
+    # images with its exact bytes.
+    if manifest.licenseFile and not manifest.license:
+        raise ManifestError(
+            "feature.yaml sets licenseFile without license: the licence file is "
+            "attributed under the licence that license states, so set both"
+        )
+    if manifest.licenseFile and not (project / manifest.licenseFile).is_file():
+        raise ManifestError(
+            f"licence file not found at {project / manifest.licenseFile} "
+            f"(from feature.yaml -> licenseFile)"
+        )
     # A declared config preset must exist on disk — the publisher uploads it
     # verbatim, and the feature stack's ui-deployer downloads it at install
     # to apply via applyFeatureConfigPreset. A missing file would only surface

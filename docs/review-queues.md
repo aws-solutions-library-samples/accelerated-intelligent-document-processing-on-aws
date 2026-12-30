@@ -1,5 +1,6 @@
 ---
 title: "Review Queues"
+description: "System-wide review queues: creating queues, assigning work to Annotators, review outcomes, the review status contract"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -257,7 +258,17 @@ it was placed in the queue, and extracts again each section that needs it:
   The run extracts the section first, then sets each value you changed on the new
   result. A correction is not applied when its field is not in the new result (a
   row of a list that the new extraction does not have, for example), and a value
-  you removed is not removed from the new result.
+  you removed is not removed from the new result. The rows of a list are matched
+  by their content: a row you removed or added is not removed from or added to the
+  new result (the review record lists it under `unapplied_paths`, a removed row by
+  its position before your edit and an added row by its position in your edit),
+  and a value you changed in another row is set on that row of the new result,
+  not on whichever row now sits at its position. When the rows cannot be
+  matched that way (you removed or added rows and also changed rows next to them,
+  the list is too long to compare row by row, or you changed a row and the new
+  extraction has a different number of rows), the list's corrections
+  are set by position, and the section's review record names the list under
+  `positional_paths`.
 - **A section that was extracted again is not confirmed by a reviewer**, because
   nobody has seen its new values. It keeps the confidence alerts and missing
   required fields that your corrections did not answer, and the document does not
@@ -299,6 +310,15 @@ you already hold, if your scope has been narrowed since. The token that loads a
 list's next page names nothing outside your scope, and works only for you, for that
 list, for an hour: after that (or after an upgrade) the page says the rest of the list
 can no longer be loaded and offers **Load from the start**.
+
+A queue's items of the profiles your scope admits are read directly, so **Next item**
+and a queue's list find them however many items of other profiles are ahead of them.
+After an upgrade from 0.7.0 or earlier that holds only once the review-queue sweeper
+has indexed the items already waiting (it runs every five minutes, a few thousand
+items per run); until then a list for a scoped user reads a bounded number of other
+profiles' items, as before, and can come back short with more to load. After a
+rollback to an earlier release and an update forward again, the sweeper finds the
+items the earlier release wrote and indexes them in the same way.
 
 - **Queues** lists the Production and Test Studio queues you're listed on (a queue's
   **Eligible Annotators**), or, for a Reviewer, every Production queue. Open one to see its items. You can open any item
@@ -488,7 +508,7 @@ held for review:
 
 | Warning | Shown while | What it offers |
 |---|---|---|
-| *Review Routing is off in the active configuration profile, so no document is held for review. Turn it on in the profile's Processing Settings, on the Configuration page.* | The Review Routing switch of the active configuration profile is off | A link to **Configuration** |
+| *Review Routing is off in the active configuration profile, so documents processed with that profile are not held for review. Documents of other profiles that have it on still are. Turn it on in the profile's Processing Settings, on the Configuration page.* | The Review Routing switch of the active configuration profile is off. The switch is per profile, so the queues can still be receiving documents of other profiles | A link to **Configuration** |
 | *The Default review queue is off, so routing rules are not evaluated.* | The Default queue is disabled | **Open Default queue settings**, which opens that queue's settings, where it is turned on |
 
 A state the page could not read shows no warning. The first warning is about the
@@ -581,7 +601,10 @@ an Admin moves them there.
 profiles whose routing rules (or default outcome) send documents to the queue,
 each with a link to that profile's Routing Rules tab, and says whether the routing
 rule is in the configuration new documents run or in a newer revision that is not
-published. The confirmation for deleting a queue shows the same list: documents
+published. Its **Review Routing** column says whether Review Routing is on in that
+configuration: where it is off, the routing rule is not evaluated and sends no
+document to the queue until the switch is turned on. The confirmation for deleting
+a queue shows the same list: documents
 those routing rules send afterwards go to the Default queue.
 
 **Upgrading.** See the
@@ -631,7 +654,17 @@ as **Queue** (**Move…**, **Skip review…**) and **Skip reviews** (**Skip All 
   they get an Inbox message. Assigning an item that already has an assignee
   reassigns it. An Annotator whose configuration-profile scope
   (`allowedConfigVersions`) does not include the item's profile cannot be assigned
-  it, because they could not open it.
+  it, because they could not open it. The dialog lists only the Annotators every
+  selected item can go to: listed on the item's queue, with a scope that includes the
+  item's profile. A user who is also a Reviewer is offered, and can be assigned,
+  only where the queue lists them too. When nobody qualifies, the list says so; add
+  an Annotator under **Eligible Annotators** in the queue's **Settings**, or widen a
+  scope in User Management.
+
+  ⚠️ Narrowing a user's scope in User Management does not unassign what they hold:
+  an item whose profile the new scope leaves out stays assigned to them, but they
+  can no longer see or open it. Unassign those items (or assign them to someone
+  else) when you narrow a scope.
 - **Unassign** returns the item to the queue. Its draft is kept, and the former
   assignee is told.
 - **Move…** sends the item to another queue, with an optional review note. It is
@@ -1017,7 +1050,7 @@ See [IDP CLI](./idp-cli.md#process--run-inference) and
   deletes the status object. So does sending it back. A skipped review keeps it,
   with the status `not_reviewed`.
 - Documents processed by a Test Studio run are never held in a production review
-  queue, whatever the Default queue's settings. Test runs are scored on the machine's output,
+  queue, whatever the Default queue's settings, in Pipeline mode and in Blueprint mode. Test runs are scored on the machine's output,
   and their documents are reviewed in the test set's own queue instead.
 - The document-page **Start Review** flow applies only while the Default queue is
   off: documents then wait as **Review Pending** and are reviewed on the document page

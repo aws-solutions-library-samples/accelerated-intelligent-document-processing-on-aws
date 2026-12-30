@@ -610,6 +610,16 @@ Resources:
                   # today, as `docs/malware-scanning.md` records under
                   # "Enabling it".
                   - guardduty:*
+                  # Section vector search (`SectionVectorSearch: ENABLED`, #2176)
+                  # declares an AWS::S3Vectors::VectorBucket and an
+                  # AWS::S3Vectors::Index, which CloudFormation creates with this
+                  # role. With the default `DISABLED` neither is created and this
+                  # line is never exercised. A service wildcard rather than the
+                  # handlers' verb set for the reason given under guardduty above:
+                  # the validator requires one `<service>:*` per resource type.
+                  # The knowledge base's own S3 Vectors store is created by a
+                  # custom-resource Lambda's role, not this one.
+                  - s3vectors:*
                 Resource: '*'
               # UPGRADE-ONLY, like the AppSync statement below. No template
               # declares an AWS::CodeBuild::Project any more: container images

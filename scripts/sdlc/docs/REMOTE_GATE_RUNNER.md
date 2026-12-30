@@ -46,6 +46,16 @@ files (every `test-reports/` directory, every coverage and JUnit XML, the SRT
 summaries, and `phases.tsv` with the time each setup phase took) are downloaded into
 `test-reports/remote/<run id>/` of the worktree.
 
+A coverage report downloaded there names the build's checkout in its `<source>`
+element, and the coverage ratchet (`scripts/check_coverage_debt.py`) and
+`scripts/coverage_table.py` re-root it onto this worktree, so it can be copied to
+the tree's own `test-reports/` and compared without editing it. Where the build's
+path could stand for more than one directory here, as it can for a tree whose root and
+package share a name (`lib/idp_sdk/idp_sdk`), each file is placed where it exists in
+this worktree. A file that exists under none of them makes the ratchet refuse that
+tree's whole report, naming the file, instead of guessing; the usual cause is a report
+measured at a different commit, so compare it from a worktree at that commit.
+
 The client's exit status is the remote command's exit status, read from the
 `exit_code` file the build writes after the command returns. Only that file is a
 verdict. On every other exit the client prints a line ending "this is not a gate
@@ -192,7 +202,8 @@ pytest run 3 minutes on `LARGE` ($0.06).
 The local `make premerge` of the same commit ran in a separate worktree on the shared
 host, restricted to four CPUs (`taskset -c 0-3`) with pytest capped at four workers
 (`PYTEST_XDIST=-n 4`, `PYTEST_PARALLEL=-n 4`) so as not to add to an already loaded
-host. That is a constrained local run, not a typical one, and the time is not a fair
+host. To repeat it, pass `TEST_CPUS=4` as well, which is what caps `make
+test-packages-cicd`. That is a constrained local run, not a typical one, and the time is not a fair
 measure of the host at rest.
 
 | | Local (4 CPUs, loaded host) | Remote (`XLARGE`) |

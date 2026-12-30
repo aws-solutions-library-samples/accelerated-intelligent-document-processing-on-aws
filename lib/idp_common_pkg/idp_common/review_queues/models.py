@@ -667,3 +667,5 @@ class SweepReport(BaseModel):
     withdrawn: int = 0
     backlog: int = 0
     registry_refreshed: int = 0
+    #: Items given their ``QueueProfilePK`` by the one-time profile-index pass.
+    profile_index_backfilled: int = 0

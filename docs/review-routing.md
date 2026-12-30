@@ -1,5 +1,6 @@
 ---
 title: "Review Routing"
+description: "Routing rules that decide whether a processed document is reviewed and in which review queue; testing a table; DMN XML export and import"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -82,7 +83,7 @@ says why (see [Logs and metrics](#logs-and-metrics)):
 
 | What must be true | Logged when it is not |
 |---|---|
-| The document was not submitted by a Test Studio run. Those documents are reviewed as test-set work and are never placed in a production queue | `test_studio` |
+| The document was not submitted by a Test Studio run. Those documents are reviewed as test-set work and are never placed in a production queue. A run's document is recognised as everywhere else: by `TestSetId`, by a `SubmissionSource` of `test-studio`, or by a first folder of its key that names a test run (see [Test Studio run documents](./rbac.md#test-studio-run-documents)) | `test_studio` |
 | The stack has review queues. A [headless deployment](./headless-deployment.md) has none | `no_review_store` |
 | **Review Routing** is on in the document's configuration profile: `hitl.enabled: true` (see [The Review Routing switch](#the-review-routing-switch)) | `hitl_off` |
 | The **Default** review queue is enabled (**Review Studio › Review Management**). While it is disabled, no document is held, whichever queue a routing rule names | `default_queue_off` |
@@ -599,8 +600,10 @@ On the table:
 
 **Only Admins can change routing rules.** Authors and Viewers see the table
 read-only, and can open a routing rule to read it. An Author's save that would
-change the `routing` section is refused, and the same Author can still save every
-other section. A configuration uploaded with the CLI or the SDK is not
+change the `routing` section is refused, and so is one that would change the `hitl`
+section or another Admin-only setting (see
+[Routing rules and other Admin-only settings](./rbac.md#routing-rules-and-other-admin-only-settings));
+the same Author can still save every other section. A configuration uploaded with the CLI or the SDK is not
 role-checked; it is authorised by the caller's AWS credentials, as every upload is.
 
 The checks that run on save are the same on every path: the table's

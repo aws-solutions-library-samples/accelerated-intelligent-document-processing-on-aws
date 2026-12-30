@@ -73,6 +73,33 @@ class TestGetEnvironmentConfig:
                 exc_info.value
             )
 
+    def test_a_required_key_bound_empty_is_missing_and_not_read_from_the_environment(
+        self, monkeypatch
+    ):
+        """A scope binds ``""`` for a value the deployment has none of (the SDK's
+        chat, for a stack with no reporting database): that is missing, and the
+        environment's value, which may be another stack's, is not used instead."""
+        from idp_common import deployment_env
+
+        monkeypatch.setenv("ATHENA_DATABASE", "another_stacks_db")
+        with deployment_env.agent_scope({"ATHENA_DATABASE": ""}):
+            with pytest.raises(ValueError) as exc_info:
+                get_environment_config(["ATHENA_DATABASE"])
+        assert "Missing required environment variables: ATHENA_DATABASE" in str(
+            exc_info.value
+        )
+        assert "empty for this deployment" in str(exc_info.value)
+
+    def test_a_required_key_bound_for_the_deployment_wins_over_the_environment(
+        self, monkeypatch
+    ):
+        from idp_common import deployment_env
+
+        monkeypatch.setenv("ATHENA_DATABASE", "another_stacks_db")
+        with deployment_env.agent_scope({"ATHENA_DATABASE": "this_stacks_db"}):
+            config = get_environment_config(["ATHENA_DATABASE"])
+        assert config["athena_database"] == "this_stacks_db"
+
 
 @pytest.mark.unit
 class TestValidateAwsCredentials:

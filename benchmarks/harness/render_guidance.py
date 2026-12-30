@@ -110,6 +110,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from finding_pin import heading as finding_heading
 from guidance_plots import (
     ERROR_RATE_METRICS,
     LOWER_IS_BETTER,
@@ -137,8 +138,9 @@ MCOE_PAGE = "marginal-cost-of-error.md"
 #: config_library/ sits outside docs/, so the docs site rewrites this to a blob URL.
 PRICING_FROM_PAGES = "../../config_library/pricing.yaml"
 COLD_NOTE = (
-    "*Costs come from each value's first, cold-cache run: repeat runs reuse the prompt "
-    "cache the first run wrote, which a document processed once would not.*"
+    "*Costs come from one run of each value, the one that wrote the most prompt cache "
+    "(the earliest, on a tie): the other runs read cache an earlier run wrote, which a "
+    "document processed once would not.*"
 )
 MCOE_CAPTION = (
     f" Lines give the [marginal cost of error]({MCOE_PAGE}) from the cheapest value: "
@@ -780,7 +782,8 @@ def axis_title(key: str, metrics: dict[str, Any]) -> str:
     """A y axis in plain words, with its unit and the direction that is better."""
     m = metrics[key]
     text = m.get("axis") or (f"{m['name']} (%)" if key in SHARE_METRICS else m["name"])
-    return f"{text} {'↓' if key in LOWER_IS_BETTER else '↑'}"
+    # The columns' set, so a chart and its table agree on which way is better.
+    return f"{text} {'↓' if key in LOWER_BETTER_COLUMNS else '↑'}"
 
 
 def n_chart(entry: tuple[str, str, int]) -> str:
@@ -803,7 +806,12 @@ def cell_text(cell: Cell | None, metric: str = "") -> str:
 
 
 #: Columns where a lower figure is better; columns in NO_BEST have no better direction.
-LOWER_BETTER_COLUMNS = LOWER_IS_BETTER | {COST, "median_seconds"}
+LOWER_BETTER_COLUMNS = LOWER_IS_BETTER | {
+    COST,
+    "median_seconds",
+    "p50_seconds",
+    "p95_seconds",
+}
 NO_BEST = {"list_rows", "cached_share", "alert_rate", "errors_caught_30_random"}
 
 
@@ -1924,7 +1932,7 @@ def strata_table(
         f"{thing}'s own Amazon Bedrock and Amazon Textract metering, without the "
         f"{things} left out, so it can be lower than the run cost in the table above"
         + (
-            ", from each value's first, cold-cache run"
+            ", from the run of each value that wrote the most prompt cache"
             if cold
             else ", averaged over runs that share no prompt cache"
         )
@@ -2540,7 +2548,7 @@ def render_ablation(
     out.faq += [f"### {heading_of(ab)}", "", *headline]
     if too_easy:
         out.faq += [" ".join(too_easy), ""]
-    out.faq += [f"**Finding:** {answer}", ""]
+    out.faq += [f"{finding_heading(results)} {answer}", ""]
     if results:
         out.faq += render_econ(ab, reg, results, cells)
         while d and d[-1] == "":

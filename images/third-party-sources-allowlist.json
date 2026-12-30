@@ -1,0 +1,63 @@
+{
+ "description": "Components a detector of third-party-sources.json finds in an image whose licence asks for no source, so the publish's check does not require their source. Each entry is one exact component name in the named groups, with its reason; an entry no image of its groups holds is stale and fails the check. Registered in scripts/tests/gate_exemptions.json.",
+ "notShipped": [
+  {
+   "ecosystem": "amazonlinux",
+   "name": "bzip2",
+   "reason": "libbz2 in the Lambda Python base image's /var/lang is under the permissive bzip2-1.0.6 licence, which asks for no source.",
+   "groups": [
+    "lambda-python"
+   ]
+  },
+  {
+   "ecosystem": "amazonlinux",
+   "name": "sqlite",
+   "reason": "libsqlite3 in the Lambda Python base image's /var/lang is in the public domain, so no licence asks for its source.",
+   "groups": [
+    "lambda-python"
+   ]
+  },
+  {
+   "ecosystem": "amazonlinux",
+   "name": "xz",
+   "reason": "liblzma in the Lambda Python base image's /var/lang is in the public domain, so no licence asks for its source.",
+   "groups": [
+    "lambda-python"
+   ]
+  },
+  {
+   "ecosystem": "native-library",
+   "name": "libgomp.so.1.0.0 (in the scikit_learn wheel)",
+   "reason": "The GCC OpenMP runtime the scikit-learn wheel bundles is under GPL-3.0-or-later WITH the GCC Runtime Library Exception 3.1, which permits distributing it with the compiled program under any terms, so no licence asks for its source.",
+   "groups": [
+    "lambda-python",
+    "idp-data-generator"
+   ]
+  },
+  {
+   "ecosystem": "native-library",
+   "name": "libgfortran.so.5.0.0 (in the numpy wheel)",
+   "reason": "The GCC Fortran runtime the numpy wheel bundles is under GPL-3.0-or-later WITH the GCC Runtime Library Exception 3.1, which permits distributing it with the compiled program under any terms, so no licence asks for its source.",
+   "groups": [
+    "lambda-python"
+   ]
+  },
+  {
+   "ecosystem": "native-library",
+   "name": "libgfortran.so.5.0.0 (in the opencv_python wheel)",
+   "reason": "The GCC Fortran runtime the opencv-python wheel bundles is under GPL-3.0-or-later WITH the GCC Runtime Library Exception 3.1, which permits distributing it with the compiled program under any terms, so no licence asks for its source.",
+   "groups": [
+    "idp-data-generator"
+   ]
+  },
+  {
+   "ecosystem": "native-library",
+   "name": "libgfortran.so.5.0.0 (in the scipy wheel)",
+   "reason": "The GCC Fortran runtime the scipy wheel bundles is under GPL-3.0-or-later WITH the GCC Runtime Library Exception 3.1, which permits distributing it with the compiled program under any terms, so no licence asks for its source.",
+   "groups": [
+    "lambda-python",
+    "idp-data-generator"
+   ]
+  }
+ ]
+}

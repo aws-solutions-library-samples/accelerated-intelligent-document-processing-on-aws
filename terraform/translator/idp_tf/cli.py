@@ -21,6 +21,7 @@ from .expand import expand, load_template, offline_placeholders
 from .hclfmt import format_hcl
 from .static_files import bridge_tf, label_tf, versions_tf
 from .translate import (
+    ENI_RELEASE_SLEEP,
     EXTENSION_STACK_NAME_MAX_LENGTH,
     LIFECYCLE_OVERRIDES,
     MODES,
@@ -179,6 +180,10 @@ def write_module(
             kms_key=tr.bridge_kms_key(),
             access_log_bucket=tr.bridge_access_log_bucket(),
             vpc=tr.bridge_vpc_config(),
+            eni_release=(
+                f"time_sleep.{ENI_RELEASE_SLEEP}" if tr.bridge_eni_holds() else None
+            ),
+            access_log_optional=tr.bridge_access_log_optional(),
         )
     out.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
@@ -276,6 +281,16 @@ def tree_adoptions(
                 }
             )
     return out
+
+
+def tree_adopted_awscc(tr: Translator) -> list[str]:
+    """The awscc address of every resource an earlier release wrote as awscc and
+    this one adopts as hashicorp/aws, from the root module and without instance
+    keys: the ``from`` of each exact :func:`tree_adoptions` entry (a fallback
+    entry matches by pattern, which a ``removed`` block cannot name). The module
+    forgets each one, so a root configuration that upgrades without the adoption
+    keeps the resource instead of destroying it."""
+    return [e["from"] for e in tree_adoptions(tr) if "from" in e]
 
 
 def tree_claimed(tr: Translator, prefix: str = "") -> list[str]:
@@ -684,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
         tr.directory_readers = args.label_template is not None
         if args.extension:
             tr.stack_name_max_length = EXTENSION_STACK_NAME_MAX_LENGTH
+            tr.extension = True
         suppression_source = args.suppressions_source or (
             args.template if args.offline else None
         )
@@ -720,7 +736,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         forget = moved.plan_forgets(previous, resources, renames, moves)
         errors.extend(forget.errors)
-        errors.extend(moved.forget_conflicts(forget.addresses, moves))
+        # An extension module has no earlier release that used awscc, so no
+        # extension state holds one of these addresses. A survey reports the
+        # translation's failures and writes no module.
+        adopted = [] if args.extension or args.survey else tree_adopted_awscc(tr)
+        forgotten = forget.addresses + [a for a in adopted if a not in forget.addresses]
+        errors.extend(moved.forget_conflicts(forgotten, moves))
         warnings = (
             move.warnings + rekeyed_attachments.warnings + dropped + forget.warnings
         )
@@ -741,7 +762,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if placed.get(()):
             files["moved.tf"] = moved.moved_tf(placed[()])
-        forgets = moved.place_forgets(forget.addresses, called_modules(tr))
+        forgets = moved.place_forgets(forgotten, called_modules(tr))
         if forgets.get(()):
             files["removed.tf"] = moved.removed_tf(forgets[()])
         if args.label_template:
@@ -816,6 +837,10 @@ def main(argv: list[str] | None = None) -> int:
                     # idp-feature-cli deploys beside a host; the main module has
                     # false.
                     "extension": bool(args.extension),
+                    # The root variable an installer sets to the host's logging
+                    # bucket (the host value LoggingBucketName) for the bridge
+                    # bucket's access logs, or null when the module reads none.
+                    "bridgeAccessLogBucketVariable": tr.bridge_access_log_variable(),
                     # The root module's outputs, by their CloudFormation names;
                     # idp-feature-cli passes them through its root configuration.
                     "outputs": sorted(tr.t.get("Outputs") or {}),

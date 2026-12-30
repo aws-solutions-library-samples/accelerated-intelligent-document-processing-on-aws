@@ -12,6 +12,14 @@ displayName: My Feature          # Human-readable — shown in nav & feature pag
 version: 0.1.0                  # SemVer
 description: |
   One-paragraph description shown on the Marketplace listing and in the UI.
+# Optional: the name and description in other languages, keyed by language tag.
+# The host UI shows them in the extension catalog and the side navigation when it
+# is in that language, and the English above otherwise.
+# translations:
+#   fr-CA:
+#     displayName: Ma fonctionnalité
+#     description: |
+#       Description d’un paragraphe affichée dans l’interface.
 
 template:
   path: template.yaml           # CloudFormation template for the feature stack

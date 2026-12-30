@@ -45,6 +45,11 @@ RESOURCE_KEYS = {
     # Legacy custom-resource attribute with no effect on deployment.
     "Version",
 }
+#: ``Metadata`` key of a resource whose ``DeletionPolicy: Retain`` is for an
+#: update that removes it, not for deleting the deployment: ``idp-cli delete``
+#: removes it after CloudFormation has skipped it, and the module destroys it, so
+#: it is not a retained address (``idp_sdk._core.stack.DELETED_WITH_DEPLOYMENT``).
+DELETE_WITH_DEPLOYMENT = "IdpDeleteWithDeployment"
 STACK_NAME_VAR = "stack_name"
 #: The root module's ``stack_name`` validation: the main template's
 #: ImageBootstrapPreflight limit, refused at plan.
@@ -103,6 +108,32 @@ RULE_FUNCTIONS = (
 #: Prefix of the ``terraform_data`` resource each template rule becomes.
 RULE_RESOURCE_PREFIX = "cfn_rule_"
 CUSTOM_TYPES = ("Custom::", "AWS::CloudFormation::CustomResource")
+#: Label of the ``time_sleep`` a root module's VPC-attached functions depend on,
+#: and which itself depends on those functions' execution roles and the grants
+#: on them that let Lambda delete a network interface
+#: (``Translator.eni_release``). A destroy therefore deletes the functions,
+#: sleeps once, and only then deletes the roles.
+ENI_RELEASE_SLEEP = "lambda_eni_release"
+#: How long a destroy keeps the roles after the root module's last VPC-attached
+#: function is gone. Lambda releases a Hyperplane network interface
+#: asynchronously once no function uses it, "up to 20 minutes" later (Lambda
+#: Developer Guide, "Understanding Hyperplane Elastic Network Interfaces"), with
+#: the permissions of the role of the function that created the interface (the
+#: one its description names); when that role is deleted first, the interface is
+#: orphaned (type ``interface``, status ``available``) and stays in the subnet.
+#: Measured in December 2026: in a destroy of the standard module tree with
+#: DeployInVPC, Lambda started deleting the two interfaces 19 minutes after the
+#: last function was deleted, so 20 minutes left about one; 25 keeps a margin.
+#: With a probe of two functions sharing an interface, deleting the creating
+#: function's role first orphaned it, and deleting only the other one's did not.
+#: One wait per module tree, not one per role: a ``time_sleep`` holds one of
+#: Terraform's ``-parallelism`` slots while it sleeps (measured: twelve 6 s
+#: destroy waits take 13 s at the default of 10), so a wait per role would
+#: serialise into hours.
+ENI_RELEASE_DURATION = "25m"
+#: Actions a policy statement may name that let Lambda delete a function's
+#: network interface (compared case-insensitively, with IAM's wildcards).
+ENI_DELETE_ACTION = "ec2:deletenetworkinterface"
 
 # CloudFormation `Ref` returns something other than the Cloud Control
 # identifier (awscc `id`) for these types. Each has a composite
@@ -326,6 +357,13 @@ _ACRONYMS = (
 )
 
 
+def deleted_with_deployment(res: dict[str, Any]) -> bool:
+    """Whether a retained resource is removed when its deployment is deleted
+    (``Metadata: IdpDeleteWithDeployment: true``, :data:`DELETE_WITH_DEPLOYMENT`)."""
+    metadata = res.get("Metadata")
+    return isinstance(metadata, dict) and metadata.get(DELETE_WITH_DEPLOYMENT) is True
+
+
 def variable_name(parameter: str) -> str:
     for acronym, word in _ACRONYMS:
         parameter = parameter.replace(acronym, word)
@@ -374,6 +412,45 @@ class Plan:
     @property
     def address(self) -> str:
         return f"{self.tf_type}.{self.name}"
+
+
+@dataclass
+class EniRelease:
+    """The destroy-time wait between a module's VPC-attached functions and their
+    execution roles (``Translator.eni_release``).
+
+    ``functions``: logical ids of the functions that depend on the wait.
+    ``guard``: HCL boolean under which at least one of them is in a VPC, so the
+    wait sleeps (``"true"`` when one always is). ``holds``: addresses of the
+    roles and grants the wait depends on, so a destroy deletes them after it."""
+
+    functions: set[str]
+    guard: str
+    holds: list[str]
+
+
+def _disjunction(terms: list[str]) -> str:
+    """``terms`` joined with ``||``, each parenthesised when there are several."""
+    unique = list(dict.fromkeys(terms))
+    return unique[0] if len(unique) == 1 else " || ".join(f"({t})" for t in unique)
+
+
+def grants_eni_delete(node: Any) -> bool:
+    """Whether a policy document (or any part of one) holds an ``Allow``
+    statement whose ``Action`` matches ``ec2:DeleteNetworkInterface``, wildcards
+    included. ``Fn::If`` branches count: the grant may be conditional."""
+    import fnmatch
+
+    if isinstance(node, list):
+        return any(grants_eni_delete(x) for x in node)
+    if not isinstance(node, dict):
+        return False
+    if "Action" in node and node.get("Effect", "Allow") == "Allow":
+        actions = node["Action"]
+        for a in actions if isinstance(actions, list) else [actions]:
+            if isinstance(a, str) and fnmatch.fnmatchcase(ENI_DELETE_ACTION, a.lower()):
+                return True
+    return any(grants_eni_delete(x) for x in node.values())
 
 
 @dataclass
@@ -483,6 +560,10 @@ class Translator:
         # The root's stack_name length limit (EXTENSION_STACK_NAME_MAX_LENGTH for
         # an extension module).
         self.stack_name_max_length = STACK_NAME_MAX_LENGTH
+        # A feature-platform extension module (``--extension``), set by the CLI on
+        # the root. Its bridge bucket logs to the host's logging bucket when the
+        # installer passes it (``bridge_access_log_optional``).
+        self.extension = False
         # Parameter Store references read as data sources: rendered parameter
         # name (HCL) -> data source label. Filled while rendering.
         self.ssm_parameters: dict[str, str] = {}
@@ -562,7 +643,11 @@ class Translator:
                 self.report.resource_kinds.get(plan.kind, 0) + 1
             )
             policy = res.get("DeletionPolicy")
-            if policy and policy.lower() != "delete":
+            if (
+                policy
+                and policy.lower() != "delete"
+                and not deleted_with_deployment(res)
+            ):
                 # Terraform has no DeletionPolicy. `idp-cli delete --terraform`
                 # removes these from state before destroying, so they are left
                 # in place as CloudFormation leaves them.
@@ -1119,6 +1204,9 @@ class Translator:
         if isinstance(deps, str):
             deps = [deps]
         addrs: list[str] = []
+        release = self.eni_release()
+        if release is not None and plan.logical_id in release.functions:
+            addrs.append(f"time_sleep.{ENI_RELEASE_SLEEP}")
         for d in deps:
             if (plan.logical_id, d) in self.bridge_dropped_deps:
                 continue
@@ -1719,6 +1807,8 @@ class Translator:
                 if not self.survey:
                     raise
                 self.errors.append(f"{lid}: {exc}")
+        if self.eni_release() is not None:
+            resources.append(self.eni_release_block(self.bridge_eni_holds()))
         files = {
             "main.tf": "\n".join(resources),
             "variables.tf": self._variables(),
@@ -1793,6 +1883,25 @@ class Translator:
             )
         ]
         out.append(self._tags_variable())
+        if self.bridge_access_log_variable() is not None:
+            out.append(
+                hcl.block(
+                    f'variable "{BRIDGE_LOG_BUCKET_VAR}"',
+                    [
+                        "type = string",
+                        "default = null",
+                        "description = "
+                        + hcl.string(
+                            "The host's access-log bucket (its host value "
+                            "LoggingBucketName), where the custom-resource bridge "
+                            "bucket's server access logs go. idp-feature-cli and the "
+                            "host set it when the host publishes the value (contract "
+                            "revision 4 or later); null or empty: no access logging "
+                            "on the bridge bucket."
+                        ),
+                    ],
+                )
+            )
         if not self.is_root:
             # Required, so nothing scanning this module alone reads a null
             # default as the value; the parent always passes both.
@@ -1963,6 +2072,15 @@ class Translator:
             if not plan.virtual:
                 out.append(plan.address)
             out.extend(a for a in plan.extra_deps if not a.startswith("time_sleep."))
+            # What CloudFormation keeps as part of the resource and Terraform
+            # holds as separate resources: a retained role keeps its policies.
+            # These join retainedAddresses, so they are also protected on
+            # deploy (protected_addresses): a plan deleting one is refused as a
+            # plan deleting the role would be. That is intended, because the role
+            # without them is the role without its grants.
+            kept_with = getattr(self.mappers.get(plan.cfn_type), "retained_with", None)
+            if kept_with is not None and plan.kind == "aws":
+                out.extend(kept_with(plan))
         for name, child in self.children.items():
             out.extend(f"module.{name}.{a}" for a in child.retained_addresses())
         return sorted(set(out))
@@ -2174,11 +2292,46 @@ class Translator:
             )
             if own is not None:
                 self._bridge_log_bucket: str | None = own[0]
-            elif self.parent is None or self.parent.bridge_access_log_bucket() is None:
+            elif self.parent is None:
+                # An extension root whose template's buckets log nowhere: the
+                # host's logging bucket, which the installer passes when the host
+                # publishes it (bridge_access_log_optional).
+                self._bridge_log_bucket = (
+                    f"var.{BRIDGE_LOG_BUCKET_VAR}" if self.extension else None
+                )
+            elif self.parent.bridge_access_log_bucket() is None:
                 self._bridge_log_bucket = None
             else:
                 self._bridge_log_bucket = f"var.{BRIDGE_LOG_BUCKET_VAR}"
         return self._bridge_log_bucket
+
+    def bridge_access_log_optional(self) -> bool:
+        """Whether the bridge bucket's access logging depends on a value that may
+        be null: in an extension module whose template's buckets log nowhere, the
+        host's logging bucket (``BRIDGE_LOG_BUCKET_VAR`` at the root, default
+        null), which a host of an earlier contract revision does not publish. The
+        logging resource then has a ``count`` on it, which is known at plan time
+        because the value is a root variable (or passed down from one)."""
+        inherited = (
+            self.parent.bridge_access_log_optional()
+            if self.parent is not None
+            else self.extension
+        )
+        return inherited and self.bridge_access_log_bucket() == (
+            f"var.{BRIDGE_LOG_BUCKET_VAR}"
+        )
+
+    def bridge_access_log_variable(self) -> str | None:
+        """The root variable an installer sets to the host's logging bucket, or
+        None when the module's bridge bucket does not read one (the manifest's
+        ``bridgeAccessLogBucketVariable``)."""
+        if (
+            self.parent is None
+            and self.custom_tokens
+            and self.bridge_access_log_optional()
+        ):
+            return BRIDGE_LOG_BUCKET_VAR
+        return None
 
     def bridge_vpc_config(self) -> tuple[str, str] | None:
         """``(vpc_config HCL, guard)`` for the bridge function, or None.
@@ -2243,6 +2396,253 @@ class Translator:
                 )
                 self._bridge_vpc = (body, guard)
         return self._bridge_vpc
+
+    # ------------------------------------------- network-interface release
+    def eni_release(self) -> EniRelease | None:
+        """The destroy-time wait between this root module's VPC-attached
+        functions and their execution roles, or None when no function here sets
+        ``VpcConfig`` or the module is nested (see below).
+
+        Terraform destroys a function before its role and nothing more, so the
+        role, its ``AWSLambdaVPCAccessExecutionRole`` attachment and its inline
+        policies go seconds after the function. Lambda deletes the function's
+        Hyperplane network interface asynchronously, with that role's
+        permissions, and orphans it when the role is gone (issue 3044). So every
+        such function depends on ``time_sleep.<ENI_RELEASE_SLEEP>``, which
+        depends on each of their roles, the role's managed-policy attachments,
+        and every inline or ``AWS::IAM::Policy`` grant on it that allows
+        ``ec2:DeleteNetworkInterface``. Its ``destroy_duration`` is
+        ``ENI_RELEASE_DURATION`` under ``guard`` and ``0s`` otherwise, so a module
+        whose functions are outside a VPC pays nothing, and turning the VPC on or
+        off updates the wait in place. A network interface is shared by every
+        function on the same subnets and security groups and is released only
+        when the last of them is gone, with the role of the function that
+        created it; which function that is depends on the order of creation, so
+        every one of those roles is kept.
+
+        The roles must not wait for a function, or the wait is a dependency
+        cycle: a held grant that reaches (through references or ``DependsOn``) a
+        VPC-attached function, a custom resource or a nested stack refuses the
+        translation, naming both.
+        """
+        if hasattr(self, "_eni_release"):
+            return self._eni_release
+        from .aws_mappers import _if_leaves
+
+        self._eni_release: EniRelease | None = None
+        if not self.is_root:
+            # A nested module's resources are all destroyed before the parent's
+            # resources it depends on, and the parent's functions share its
+            # interfaces (same subnets and security groups), so Lambda releases
+            # those only after the root's functions are gone, with the role of
+            # the root function that created them. A wait here could not keep
+            # this module's roles that long (the root's wait cannot hold them
+            # either: the module depends on root resources that wait for it),
+            # and would only make the root's wait start 25 minutes later.
+            return None
+        resources = self.t.get("Resources", {})
+        functions: set[str] = set()
+        guards: list[tuple[str | None, str]] = []
+        role_ids: list[str] = []
+        for lid, res in resources.items():
+            plan = self.plans.get(lid)
+            if (
+                plan is None
+                or plan.cfn_type != "AWS::Lambda::Function"
+                or plan.kind != "aws"
+            ):
+                continue
+            v = plan.props.get("VpcConfig")
+            if v is None or v == NO_VALUE:
+                continue
+            leaves = [g for g, _ in _if_leaves(self, v, [])]
+            if not leaves:
+                continue
+            functions.add(lid)
+            guard = "true" if "true" in leaves else _disjunction(leaves)
+            guards.append(
+                (self.cond_ref(plan.condition) if plan.condition else None, guard)
+            )
+            found = self._function_roles(plan.props.get("Role"))
+            if not found:
+                note = (
+                    f"{lid}: its execution role is not a role of this module, so a "
+                    "destroy cannot keep it until Lambda has released the "
+                    "function's network interfaces"
+                )
+                if note not in self.report.warnings:
+                    self.report.warn(note)
+            role_ids.extend(r for r in found if r not in role_ids)
+        if not functions:
+            return None
+        holds: list[str] = []
+        for role_lid in role_ids:
+            holds.extend(self._eni_holds(role_lid, functions))
+        # A conditional function's guard is implied by the same guard on an
+        # unconditional one, so it is left out of the disjunction.
+        plain = list(dict.fromkeys(g for c, g in guards if c is None))
+        terms = plain + list(
+            dict.fromkeys(
+                c if g == "true" else f"{c} && ({g})"
+                for c, g in guards
+                if c is not None and g not in plain
+            )
+        )
+        guard = "true" if "true" in terms else _disjunction(terms)
+        self._eni_release = EniRelease(functions, guard, list(dict.fromkeys(holds)))
+        return self._eni_release
+
+    def _function_roles(self, role: Any) -> list[str]:
+        """Logical ids of this module's ``AWS::IAM::Role`` resources a function's
+        ``Role`` names (both branches of an ``Fn::If``)."""
+        out: list[str] = []
+        if isinstance(role, dict) and set(role) == {"Fn::If"}:
+            for branch in role["Fn::If"][1:]:
+                out.extend(r for r in self._function_roles(branch) if r not in out)
+            return out
+        if isinstance(role, dict) and set(role) in ({"Fn::GetAtt"}, {"Ref"}):
+            arg = role.get("Fn::GetAtt", role.get("Ref"))
+            name = arg[0] if isinstance(arg, list) else str(arg).split(".", 1)[0]
+            target = self.plans.get(name)
+            if (
+                target is not None
+                and target.cfn_type == "AWS::IAM::Role"
+                and target.kind == "aws"
+            ):
+                out.append(name)
+        return out
+
+    def _eni_holds(self, role_lid: str, functions: set[str]) -> list[str]:
+        """Addresses the wait depends on for one role: the role, its
+        managed-policy attachments, and each grant on it allowing the interface
+        delete, each checked not to wait for a function (``_eni_reaches``)."""
+        mapper = self.mappers["AWS::IAM::Role"]
+        plan = self.plans[role_lid]
+        res = self.t["Resources"][role_lid]
+        own = {
+            k: v
+            for k, v in plan.props.items()
+            if k not in ("Policies", "ManagedPolicyArns")
+        }
+
+        def depends_on(r: dict[str, Any]) -> set[str]:
+            deps = r.get("DependsOn", [])
+            return set([deps] if isinstance(deps, str) else deps)
+
+        # (address, where, what it references)
+        checks: list[tuple[str, str, set[str]]] = [
+            (plan.address, role_lid, self._template_refs(own) | depends_on(res))
+        ]
+        if mapper._has_managed(plan):
+            checks.append(
+                (
+                    f"aws_iam_role_policy_attachment.{plan.name}",
+                    f"{role_lid}.ManagedPolicyArns",
+                    self._template_refs(plan.props["ManagedPolicyArns"]),
+                )
+            )
+        for label, p in zip(mapper._policy_labels(plan), mapper._policies(plan)):
+            body = p["Fn::If"][1] if isinstance(p, dict) and set(p) == {"Fn::If"} else p
+            doc = body.get("PolicyDocument")
+            if grants_eni_delete(doc):
+                checks.append(
+                    (
+                        f"aws_iam_role_policy.{label}",
+                        f"{role_lid}.Policies",
+                        self._template_refs(doc),
+                    )
+                )
+        for lid, other in self.t.get("Resources", {}).items():
+            pplan = self.plans.get(lid)
+            if pplan is None or pplan.cfn_type != "AWS::IAM::Policy":
+                continue
+            roles = pplan.props.get("Roles", [])
+            if not isinstance(roles, list) or {"Ref": role_lid} not in roles:
+                continue
+            doc = pplan.props.get("PolicyDocument")
+            if not grants_eni_delete(doc):
+                continue
+            i = roles.index({"Ref": role_lid})
+            checks.append(
+                (
+                    f"aws_iam_role_policy.{pplan.name}_roles_{i}",
+                    lid,
+                    self._template_refs(doc) | depends_on(other),
+                )
+            )
+        out = []
+        for address, where, refs in checks:
+            reached = self._eni_reaches(refs, functions)
+            if reached is not None:
+                raise TranslationError(
+                    f"{where}: the destroy-time wait for Lambda's network "
+                    f"interfaces depends on it, and it waits for {reached}, which "
+                    "waits for that wait: a dependency cycle. Keep the "
+                    "network-interface grant in a policy that references no "
+                    "function, custom resource or nested stack"
+                )
+            out.append(address)
+        return out
+
+    def _eni_reaches(self, start: set[str], functions: set[str]) -> str | None:
+        """The first VPC-attached function, custom resource or nested stack
+        reachable from ``start`` through references and ``DependsOn``, or None."""
+        resources = self.t.get("Resources", {})
+        seen: set[str] = set()
+        todo = sorted(start)
+        while todo:
+            lid = todo.pop()
+            if lid in seen:
+                continue
+            seen.add(lid)
+            res = resources[lid]
+            rtype = str(res.get("Type", ""))
+            if (
+                lid in functions
+                or rtype.startswith(CUSTOM_TYPES)
+                or rtype == "AWS::CloudFormation::Stack"
+            ):
+                return lid
+            deps = res.get("DependsOn", [])
+            todo.extend(d for d in ([deps] if isinstance(deps, str) else deps))
+            todo.extend(sorted(self._template_refs(res.get("Properties", {}))))
+        return None
+
+    def bridge_eni_holds(self) -> list[str]:
+        """The bridge's role and its VPC access attachment, when this module has
+        a bridge (it runs custom resources) attached to the VPC: the bridge is a
+        VPC-attached function too, and the last one a destroy deletes."""
+        if (
+            self.eni_release() is not None
+            and self.custom_tokens
+            and self.bridge_vpc_config() is not None
+        ):
+            return [
+                "aws_iam_role.cfn_bridge",
+                "aws_iam_role_policy_attachment.cfn_bridge_vpc",
+            ]
+        return []
+
+    def eni_release_block(self, bridge_holds: list[str]) -> str:
+        """The ``time_sleep`` of ``eni_release``, with the bridge's role and
+        attachment when the bridge is in the VPC too (``bridge_holds``)."""
+        release = self.eni_release()
+        assert release is not None
+        duration = (
+            f'"{ENI_RELEASE_DURATION}"'
+            if release.guard == "true"
+            else f'({release.guard}) ? "{ENI_RELEASE_DURATION}" : "0s"'
+        )
+        return hcl.block(
+            f'resource "time_sleep" "{ENI_RELEASE_SLEEP}"',
+            [
+                "# A destroy deletes the VPC-attached functions, then waits here, and",
+                "# only then deletes their roles: Lambda deletes a function's network",
+                "# interface after the function, with the role's permissions.",
+                f"destroy_duration = {duration}",
+                "depends_on = " + hcl.lst(release.holds + bridge_holds),
+            ],
+        )
 
     def permissions_boundary_variable(self) -> str | None:
         """The variable for this template's ``PermissionsBoundaryArn``, if any."""

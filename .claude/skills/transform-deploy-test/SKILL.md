@@ -147,7 +147,17 @@ not this runner's own `idp-MMDD-HHMMSS-<variant>` shape.
 
 The jobs exist only when the `GOVCLOUD_CI_ROLE_ARN` project variable is set, and
 the person clicking must be on the GovCloud runner access list. The setup is in
-the comment above the jobs in `.gitlab-ci.yml`.
+the comment above the jobs in `.gitlab-ci.yml`. They exist on `develop`, `main` and
+merge-request-to-`develop` pipelines.
+
+Because only those people can start the test, the advisory `govcloud_test_request`
+job asks them in Slack, with a link to the pipeline: for the release candidate
+(`VERSION` stamped final on `develop`), for the release (the `main` push
+`make release` makes), and on request (`REQUEST_GOVCLOUD_TEST=true` on Run pipeline,
+or the `govcloud-test` label on a merge request). While `govcloud_deploy` cannot
+complete, the request itself asks for the hand-run test above instead. The payload
+and the Slack workflow setup are in `scripts/sdlc/docs/CI_TEST_COVERAGE.md`
+("GovCloud test request").
 
 `--headless`, and `--govcloud` in a commercial account, stay on-demand (same
 reasoning as `stacktest-*`: a ~1h deploy per run, and these transforms rarely

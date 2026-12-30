@@ -911,10 +911,11 @@ def test_an_unexpected_get_policy_error_is_not_mistaken_for_no_policy(
 # ---------------------------------------------------------------------------
 
 
-def test_the_public_policy_grants_read_on_both_published_prefixes(aws_env) -> None:
-    """`extensions/*` and `host/*` are the two prefixes a cross-account deploy
-    fetches from. Granting only one leaves either the feature artifacts or the
-    host template unreadable, and the deploy 403s halfway."""
+def test_the_default_bucket_policy_grants_read_on_host_only(aws_env) -> None:
+    """`host/*` is where the host accelerator a cross-account pack deploy fetches
+    lives. The extension artifacts are granted per prefix by the publish
+    (`grant_public_read_on_prefix`), so the bucket-wide `extensions/*` grant,
+    which made every extension in the bucket public, is not written (#2980)."""
     with mock_aws():
         s3 = boto3.client("s3", region_name="us-east-1")
         s3.create_bucket(Bucket=_BUCKET)
@@ -927,10 +928,7 @@ def test_the_public_policy_grants_read_on_both_published_prefixes(aws_env) -> No
         s for s in policy["Statement"] if s["Sid"] == "PackPublicArtifactsRead"
     ]
     assert statement["Action"] == "s3:GetObject"
-    assert sorted(statement["Resource"]) == [
-        "arn:aws:s3:::artifacts-bkt/extensions/*",
-        "arn:aws:s3:::artifacts-bkt/host/*",
-    ]
+    assert statement["Resource"] == ["arn:aws:s3:::artifacts-bkt/host/*"]
     # And the bucket is no longer blocking public policies.
     assert pab["BlockPublicPolicy"] is False
     assert pab["RestrictPublicBuckets"] is False
@@ -1371,3 +1369,28 @@ def test_no_service_role_is_sent_when_none_is_given(aws_env) -> None:
         cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
     )
     assert "RoleARN" not in cfn.created[0]
+
+
+@pytest.mark.parametrize(
+    "third_party_sources, passed", [(None, False), (True, False), (False, True)]
+)
+def test_the_accelerator_publish_turns_the_third_party_sources_off_only_when_asked(
+    tmp_path, monkeypatch, third_party_sources, passed
+) -> None:
+    """`deploy-pack --no-third-party-sources` reaches the accelerator publish it runs; the
+    default leaves the bundle on, as `idp-cli publish` does."""
+    (tmp_path / "publish.py").write_text("# host\n", encoding="utf-8")
+    recorded: list = []
+    monkeypatch.setattr(
+        "idp_feature_sdk.pack.subprocess.run",
+        lambda cmd, cwd=None, check=None: recorded.append(cmd),
+    )
+    publish_host_accelerator(
+        source_dir=tmp_path,
+        artifacts_bucket="idp-artifacts-us-east-1",
+        artifacts_prefix="host",
+        region="us-east-1",
+        console=_console(),
+        third_party_sources=third_party_sources,
+    )
+    assert ("--no-third-party-sources" in recorded[0]) is passed

@@ -1,5 +1,6 @@
 ---
 title: "Multi-Tenant Isolation"
+description: "Tenant declarations, strict isolation mode, and hardening a shared deployment in your own AWS environment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -438,7 +439,17 @@ inside the stack. That has these consequences:
   without a check is a cross-tenant read until it is added. `idp-cli tenancy verify`
   and `make verify-tenant-isolation` exercise the boundary on a live stack, and the
   same harness runs on a throwaway Strict stack on the CI's weekly variant-probe
-  schedule (`make stacktest-tenancy` runs that probe by hand).
+  schedule (`make stacktest-tenancy` runs that probe by hand). The group-permission
+  test `make api-test` runs on a stack under `Strict`, `IdpClaim` or `Api` too: it
+  gives its role users a configuration scope matching every profile for the run (a
+  user-table row each, removed afterwards), so each cell reaches the control it
+  tests. The cells that still cannot be exercised there are declared per operation
+  (`strict_refusal:` in `scripts/api_rbac_expectations.yaml`): operations that are
+  Admin-only under tenant isolation, and cells that name an object the stack has no
+  record of, which a scoped caller is refused. A refusal of one of those is reported
+  as `skipped: Strict isolation` (or `skipped: TenantGrantSource=<value>`) with the
+  reason, never as a pass. Run it against a stack in `Off` with `Manual` grants to
+  evaluate those cells as well.
 - **Test sets have no tenant.** An Annotator's test-set scope (`allowedTestSets`) is
   not checked against tenant declarations, because a test set records no tenant. In a
   shared stack, keep test sets built from one tenant's documents assigned only to that

@@ -21,15 +21,27 @@ document's own tracking row and the third from its key:
   happens to look like a run id is not mistaken for one. This is what recognises a
   document stored before the row's markers were recorded.
 
-The module has no dependencies, not even on the rest of ``idp_common``, because
-the two document-list resolvers and the object-read resolver carry no
-``idp_common`` layer and vendor it verbatim. A test in each of those directories
-fails if its copy drifts from this file.
+The module depends on nothing but the standard library and
+``idp_common.cognito_groups``, because the two document-list resolvers and the
+object-read resolver carry no ``idp_common`` and vendor it verbatim, with a
+byte-identical copy of ``cognito_groups.py`` beside it. A test in each of those
+directories fails if its copy drifts from this file, and
+``scripts/tests/test_cognito_groups_vendored.py`` fails if a copy of the parser
+drifts or is missing.
 """
 
 from __future__ import annotations
 
 from typing import Any, Callable, Iterable, Mapping, Optional
+
+# The one parser for the group claim, cognito_groups.py beside this file: in the
+# library that is idp_common.cognito_groups, and a resolver that vendors this module
+# (it carries no idp_common) vendors a byte-identical cognito_groups.py beside it,
+# where the relative import has no package and the plain one finds the copy.
+try:
+    from .cognito_groups import groups_from_claim
+except ImportError:  # pragma: no cover - only where the module is vendored
+    from cognito_groups import groups_from_claim
 
 #: ``SubmissionSource`` on a document the Test Studio copier submitted. The same
 #: value as ``idp_common.config.prefix_mappings.SUBMISSION_SOURCE_TEST_STUDIO``,
@@ -51,19 +63,13 @@ MARKER_ATTRIBUTES = ("TestSetId", "SubmissionSource")
 
 
 def groups_from_claims(claims: Optional[Mapping[str, Any]]) -> list:
-    """``cognito:groups`` from claims the host's API adapter already normalised.
+    """``cognito:groups`` from a claim set, in any form a transport sends.
 
-    A list, or one bare group name. A raw string from an authorizer (the REST
-    API's comma-joined form, the HTTP API's ``"[Admin Reviewer]"``) is read as
-    one group, so a caller holding such claims reads the groups with
-    ``idp_common.cognito_groups.groups_from_claim`` instead. This module is
-    vendored into resolvers with no ``idp_common`` installed, so it does not
-    import that parser.
+    Read with ``idp_common.cognito_groups.groups_from_claim``: a list, the REST
+    API's comma-joined string and the HTTP API's ``"[Admin Reviewer]"`` all read
+    as the host's adapter reads them, and a malformed claim reads as no groups.
     """
-    groups = (claims or {}).get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-    return [str(group) for group in groups]
+    return groups_from_claim((claims or {}).get("cognito:groups"))
 
 
 def may_read_test_run_documents(groups: Iterable[str]) -> bool:

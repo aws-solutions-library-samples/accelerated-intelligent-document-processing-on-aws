@@ -26,9 +26,11 @@ from _workflow_definition import (
     EXECUTION_INPUT_KEYS,
     GEN,
     PLAN_PATH_PREFIX,
+    PLAN_PATH_PREFIXES,
     SHAPES,
     all_states,
     bare,
+    execution_input_path,
     first_work_after,
     is_hook,
     load_definition,
@@ -83,7 +85,7 @@ def _state(name: str) -> dict:
 def _plan_reads(rule: dict) -> list[str]:
     """The plan paths a Choice rule reads, in the order it reads them."""
     paths = []
-    if str(rule.get("Variable", "")).startswith(PLAN_PATH_PREFIX):
+    if str(rule.get("Variable", "")).startswith(PLAN_PATH_PREFIXES):
         paths.append(rule["Variable"])
     for key in ("And", "Or"):
         for member in rule.get(key) or []:
@@ -210,6 +212,7 @@ def test_the_definition_reads_the_plan_in_choices():
     assert readers == {
         "CheckRunPlan",
         "CheckAssessmentSkipped",
+        "CheckChildAssessmentSkipped",
         "CheckReviewToApply",
         "CheckPolicyRuleValidationEnabled",
         "CheckSummarizationSkipped",
@@ -235,7 +238,11 @@ def test_only_the_two_entry_states_read_the_plan_in_a_path_field():
         bare(qualified)
         for qualified, state in STATES.items()
         for field in PATH_FIELDS
-        if any(PLAN_PATH_PREFIX in value for value in strings(state.get(field)))
+        if any(
+            prefix in value
+            for prefix in PLAN_PATH_PREFIXES
+            for value in strings(state.get(field))
+        )
     }
     assert readers == PLAN_PARAMETER_STATES
 
@@ -253,10 +260,11 @@ def test_a_state_that_reads_the_plan_in_parameters_is_reached_only_by_a_plan(nam
 def test_every_plan_key_the_definition_reads_is_one_the_queue_processor_writes():
     """The definition and ``to_execution_input`` agree on the block's keys."""
     read = {
-        value[len(PLAN_PATH_PREFIX) :].split(".")[0].split("[")[0]
+        value[len(prefix) :].split(".")[0].split("[")[0]
         for state in STATES.values()
         for value in strings(state)
-        if value.startswith(PLAN_PATH_PREFIX)
+        for prefix in PLAN_PATH_PREFIXES
+        if value.startswith(prefix)
     }
     written = set(
         to_execution_input(
@@ -320,13 +328,37 @@ def test_the_hook_states_are_found():
 
 @pytest.mark.parametrize("qualified", HOOK_STATES)
 def test_every_hook_is_told_about_the_run(qualified):
+    """The document execution's input, read where the hook's state can read it.
+
+    A hook inside a section's child execution (``PostChildExtractionHook``) reads it
+    from the child's input, where ``ProcessSectionsDistributed``' ItemSelector puts
+    it: there ``$$.Execution.Input`` is the section's input, and its ``runPlan`` is
+    absent, so the hook would be told every run is ``unplanned``. The INLINE
+    ``PostExtractionHook`` reads ``$$.Execution.Input`` directly.
+    """
     payload = STATES[qualified]["Parameters"]["Payload"]
-    assert payload.get("executionInput.$") == "$$.Execution.Input"
+    expected = execution_input_path(DEFINITION, qualified)
+    assert expected is not None, f"{qualified} cannot read the execution input"
+    assert payload.get("executionInput.$") == expected
 
 
 @pytest.mark.parametrize("name", EXECUTION_INPUT_TASKS)
 def test_the_steps_that_read_the_plan_get_the_execution_input(name):
-    assert _state(name)["Parameters"].get("execution_input.$") == "$$.Execution.Input"
+    qualified = next(q for q in STATES if bare(q) == name)
+    expected = execution_input_path(DEFINITION, qualified)
+    assert expected is not None, f"{qualified} cannot read the execution input"
+    assert _state(name)["Parameters"].get("execution_input.$") == expected
+
+
+def test_a_hook_inside_a_section_reads_the_document_executions_arn():
+    """``executionArn`` is the document's execution, not the section's child."""
+    inline = _state("PostExtractionHook")["Parameters"]["Payload"]
+    assert inline["executionArn.$"] == "$$.Execution.Id"
+    child = _state("PostChildExtractionHook")["Parameters"]["Payload"]
+    assert child["executionArn.$"] == "$$.Execution.Input.execution_arn"
+    selector = TOP["ProcessSectionsDistributed"]["ItemSelector"]
+    assert selector["execution_arn.$"] == "$$.Execution.Id"
+    assert selector["execution_input.$"] == "$$.Execution.Input"
 
 
 @pytest.mark.parametrize("name", ASSEMBLY_TASKS)
@@ -416,15 +448,21 @@ def test_only_the_review_check_leads_to_select_assembled_document():
 
 @pytest.mark.parametrize("entry", EXTRACTION_ENTRIES)
 def test_a_run_that_extracts_again_reaches_apply_review_after_the_extraction(entry):
-    """Extraction and its hook are in the section Map; the review comes after."""
+    """Extraction and its hook are in the section Maps; the review comes after.
+
+    A run reaches one of the two section Maps by the section count, and both go on
+    to the assembly, so the review follows the extraction whichever one ran.
+    """
+    section_maps = {"ProcessSections", "ProcessSectionsDistributed"}
     assert "ProcessSections.PostExtractionHook" in STATES
-    assert first_work_after(TOP, PLAN_RULES[entry]) == {"ProcessSections"}
-    assert first_work_after(TOP, "ProcessSections") == {"Pipeline_AssembleDocumentStep"}
+    assert "ProcessSectionsDistributed.PostChildExtractionHook" in STATES
+    assert first_work_after(TOP, PLAN_RULES[entry]) == section_maps
+    for section_map in section_maps:
+        assert first_work_after(TOP, section_map) == {"Pipeline_AssembleDocumentStep"}
 
     after_the_assembly = reachable_from(TOP, "Pipeline_AssembleDocumentStep")
     assert "ApplyReviewChangesStep" in after_the_assembly
-    # There is no way back into the Map: the review is applied once, after it.
-    assert "ProcessSections" not in after_the_assembly
+    assert not section_maps & after_the_assembly
     assert first_work_after(TOP, "SelectAssembledDocument") == {
         "ApplyReviewChangesStep"
     }

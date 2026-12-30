@@ -19,6 +19,20 @@ standalone step auto-skips.
 > `granular.*` keys still validate but are ignored. See
 > `docs/migration-granular-retirement.md`.
 
+> **A group answered with a list is read as the group (#3035).** The confidence
+> model sometimes returns a group (object) field, or a group nested in one, as a
+> list. `_finalize_assessment` reads it through `normalise_group_assessment` when
+> the list's shape says which field each entry is for: objects keyed by the group's
+> own fields (no key repeated, which covers a one-element list holding the whole
+> group), one entry per field in the schema's order where each entry has that
+> field's shape and no two fields share a shape (so `bha_1` to `bha_4`, all
+> `{vibration_feet}`, are not read by position), or a one-element list holding a
+> single leaf. A list it cannot read
+> becomes a null-confidence leaf (`UNREADABLE_LIST_REASON`), which
+> `_missing_scalar_fields` reports and the missing-field retry re-scores, instead of
+> the default 0.5 it used to get, which counted as scored and so was never retried.
+> The same applies to a one-element list holding a simple field's leaf.
+
 > **A list row with a nested group or an inner list is not "unscored."**
 > `batching._row_confidence_missing` used to look exactly one level down, so a
 > nested group inside a list row was mistaken for a confidence leaf (a group has no
@@ -333,10 +347,40 @@ retry (`ExtractionService._retry_missing_integrated_rows`). Simple `separate`
 extraction — the granular-assessment replacement — goes through the standalone
 step and is fully covered.
 
+A truncated reply is also salvaged: `repair_truncated_json` (`idp_common.utils`)
+first closes whatever is open at the end of the reply, and when that does not parse
+it cuts the reply after its last complete element and closes the structures open
+there, in nesting order. One pass over the reply records every place it can be cut
+(before a comma, or after a closing bracket or brace), and a binary search finds the
+latest cut that parses, so a reply of any length costs a few dozen parse attempts.
+The salvage is what the call keeps when the slice is not halved again: a single
+row, a slice the deadline stopped splitting, or a section that took the single-call
+path. When the slice is halved, the halves' rows replace it.
+
+The row the cut falls in keeps the fields that were complete before the cut. Its
+other populated fields get a leaf with `confidence: None` and the reason
+`CUT_ROW_REASON` (`_mark_the_cut_row_unscored` in `service.py`, #2958), added after
+the alerts are built so an unscored field raises no alert. A null leaf is what
+`_row_confidence_missing` in `batching.py` reads as unscored, so the missing-row
+retry re-scores the whole row when the deadline allows; otherwise the row keeps the
+scores it has and the coverage audit counts it as unscored. Only the last row of the
+last list field in the reply is marked, because that is the only row a cut can leave
+half written; nested values inside that row are left as they are. The salvaged reply
+itself is not trimmed: dropping the cut row was tried, and a dropped row of a short
+list, or a dropped lone field, is re-scored by no rung.
+
+The bound on the repair matters because it is not a model call: the
+`deadline_epoch` checks bound every dispatch, but nothing can interrupt a parse, and
+a search over every shorter prefix kept a shard's Lambda function busy until its
+900-second timeout on a Nova Lite reply cut off at its 10,000-token limit
+([#2921](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2921)).
+Simple extraction's truncated-reply recovery uses the same function.
+
 The activity is surfaced for visibility (only when a run actually had to shrink):
 
 - **`metadata.assessment_batch_split_stats`** on the section result — a dict with
-  `truncated_calls`, `splits`, `min_batch_size_used`, `rows_recovered_by_retry`,
+  `truncated_calls`, `splits`, `halving_stopped_calls`, `min_batch_size_used`,
+  `rows_recovered_by_retry`,
   `unrecoverable_rows`, `derived_batch_size`, `configured_batch_size`,
   `escalation_model`, `escalation_rounds`, and `rows_recovered_by_escalation`,
   plus `oversized_row_fields` / `oversized_row_model` /
@@ -393,6 +437,47 @@ mode complete correctly on the first try:
    itself, which gets a call of its own and the ordinary truncation handling, and
    an escalation model with a smaller cap than the primary, whose batch keeps the
    one-row floor.
+
+   The same split is made when a top-level list in the fixed part is longer than
+   the batch the model's capacity would give it on its own (the operator's
+   `list_batch_size` is not the measure) (`split_stats["separated_lists"]` names it).
+   Sent unsliced with every batch, such a list is re-emitted by every call and
+   escapes the per-call row limit: the reliability ceiling every model gets
+   (`_ABS_MAX_LIST_BATCH`) and, on Amazon Nova Lite and Micro, the loop ceiling
+   (`bedrock.sizing.model_list_batch_ceiling`), past which Nova Lite repeats rows
+   to its output budget instead of ending the list. On a 51-page
+   settlement with a 192-row and a 99-row list, every call, one-row slices
+   included, ran to the budget (about 9,700 tokens and 65 seconds), so the splitter
+   bisected every batch to single rows and reported an 83-character row as too
+   large for the model. In its own scope the list is batched like any other. A
+   list no longer than its own batch still rides every batch, because a call of
+   its own would repeat the page images.
+
+   `reconcile_assessment_to_data` also replaces a list-row column the model
+   answered with a bare value (`"hour_ref": "TS09-20270211-HE22"`) instead of a
+   confidence object with a null-confidence leaf whose reason says so. Nova Lite
+   did that to a key column across whole 12-row batches while scoring the other
+   columns, and the row then read as scored, so no recovery rung asked for it
+   again. As a null leaf it is retried like any other unscored row.
+
+   A column the answer leaves out of a row entirely gets the same treatment, with
+   its own reason (`_UNASSESSED_OMITTED_COLUMN_REASON`). Which columns a row must
+   score is decided before the answer is read: the row's populated scalar values
+   (`_expected_row_columns`), limited to the columns the class schema declares for
+   the list's items when it declares them (`_declared_row_columns`, `$ref`
+   resolved). So an off-schema column the extraction produced does not keep a row
+   unscored, a null or blank value needs no score, and a group or list column is
+   still judged by its own leaves. Every reconcile of a pass (each batch, each
+   recovery slice and the final assembly) receives the same `class_schema`, and so
+   do the integrated path's reconcile and recovery slices in `ExtractionService`;
+   without a schema
+   every populated scalar column is expected. Measured on the same settlement:
+   Claude Sonnet 5, as the escalation model, scored two of three columns on 24
+   rows and left `hour_ref` out, and those rows read as scored. Because a row is
+   now often only partly scored, a recovery answer is spliced in column by column
+   (`_merge_scored_columns`): a retry that scores the missing column but echoes
+   another keeps the first answer's score for that one instead of discarding the
+   whole row.
 
    There is no correct fixed value. On a 10,000-token-cap model without a loop
    ceiling (Nova Pro) with bounding boxes the batch that fits is 41 rows for a
@@ -497,6 +582,39 @@ as the 201-leaf row it is rather than as a one-column one. That makes the first 
 batch it correctly; it cannot make a single instance whose own output exceeds the
 cap fit, which is the case this guard reports.
 
+**Halving breaker (one failed row stops halving for the whole pass).** The guard
+above acts on the ladder after the first pass. Inside the first pass, every batch
+used to run its own bisection, so when the cause was shared by every batch (a long
+list sent with every batch, or rows of the same shape) each batch halved down to
+single rows and failed there too. `assess_results_batched` now gives every batch of
+its first pass one shared `threading.Event`, set by `_assess_slice_adaptive` when a
+single row truncates. From then on a truncated batch of any size is called once and
+not halved. Every leaf its reply returned is kept; only reconciliation's padding
+for rows the reply did not reach is relabelled with
+`_UNASSESSED_HALVING_STOPPED_REASON` (`_mark_halving_stopped`). The unscored rows go
+to the ladder, which (the field now being in `oversized_row_fields`) skips the
+same-model retry and escalates at most once, or leaves them unscored when no
+escalation model is configured. `split_stats["halving_stopped_calls"]` counts the
+truncated calls that were not halved (a batch already halving when the breaker
+trips can contribute more than one) and the processing report names the count.
+The trade-off is deliberate: where the cause is not shared (one unusually large row
+among ordinary ones, with a batch size that is merely too large), rows that halving
+would have scored on the confidence model go to the escalation model instead, and
+stay unscored without one. The batch-1 re-chunk no
+longer re-chunks the fan-out at `min_batch_size_used` once the breaker has tripped,
+because that size is then the one row that failed. A sequential pass of N batches
+therefore makes at most one bisection's worth of calls plus one call per other
+batch; in the concurrent fan-out, a batch already halving when the breaker trips
+stops at its next split. The
+recovery rungs' own slices do not share the breaker. Measured in-process on the
+51-page settlement shard with the separate scope above disabled, so the 99-row
+list rode every batch again and every batch shared the cause: without the
+breaker the pass made 251 calls (210 truncated, 2.15 million output tokens,
+1,792 s), because batch 1 ended on a failed row and the fan-out was re-chunked
+at one row; with it, 85 calls (35 truncated, 0.57 million output tokens,
+552 s). Both scored all 731 expected leaves, since the truncation fell after the
+sliced list's rows in each answer.
+
 ⚠️ **The 900s timeout reported on #894 is not explained by this loop.** The observed
 failure was an Assessment Lambda hitting its 900s wall three times
 (`Sandbox.Timedout` x3) after a 45s extraction, with the document stuck in
@@ -537,6 +655,7 @@ without reading raw metadata. Severity ladder:
 | Wall-clock guard stopped recovery, but every row ended up scored anyway | `assessment_deadline_reached` | **warning** |
 | Wall-clock guard stopped recovery with rows still unscored | `assessment_incomplete` (message names the time budget) | **error** |
 | Healed, but needed shrinking/escalation | `assessment_recovered_with_retries` | **info** |
+| OCR grounding stopped at the invocation's deadline (less `GROUNDING_RESERVE_SECONDS`, 60 s) before every value was located; those values have no box, and the stop changes no score (#2957) | `assessment_geometry_deadline_reached` (replaces the section's `assessment_geometry_incomplete` note) | **warning** |
 
 `assessment_schema_mismatch` takes precedence over `assessment_incomplete`: when
 both fire, the schema mismatch is the true root cause and is emitted alone.
@@ -1859,6 +1978,31 @@ reconcile-padded placeholder rows the assessment LLM omitted. The non-sharded
 single-agent path still grounds once at the end (`skip_grounded=True` is a no-op
 there because no leaf is pre-grounded), so behavior is identical.
 
+### Grounding is bounded by the invocation's deadline
+
+The single-agent path's one sweep is the full-section `O(values × lines)` work the
+per-shard split avoids, and it runs after a confidence pass that may already have
+stopped at its own deadline. On a long section it ran the extraction Lambda into its
+900-second limit with no log output, and the document was lost (#2957): measured on
+a synthetic section with half the values lacking a verbatim OCR line, 3,000 rows over
+100 pages took about 170 s. So `ground_assessment_geometry` takes `deadline_epoch`
+and checks it once per leaf (`_GroundingBudget`), and an optional
+`GroundingOutcome` that it fills with the leaves grounded and left and whether it
+stopped. Every caller passes `grounding_deadline(deadline)`, the invocation's
+deadline less `GROUNDING_RESERVE_SECONDS` (60 s, a judgement covering the coverage
+audit, the report and the writes that follow): the extraction step's post-merge
+pass, each shard's own pass, and the standalone Assessment step. When the post-merge
+or standalone pass stops, the section gets `geometry_deadline_issue`
+(`assessment_geometry_deadline_reached`, warning) in place of the audit's
+`assessment_geometry_incomplete` note, which would otherwise blame the OCR match for
+boxes nothing tried to find. A shard's pass that stops records nothing, because the
+merge's `skip_grounded` pass grounds what it left: in an invocation of its own on the
+Step Functions runtime, and in the same, nearly spent invocation on the in-process
+runtime, where that pass's own stop is what records the warning. The repeated-text reconciliation
+that follows (`reconcile_repeated_text_confidence`) builds its text-to-lines index
+once per call rather than scanning every line for each leaf, so it is no longer the
+same quadratic shape. Tests: `tests/unit/assessment/test_grounding_deadline.py`.
+
 ### Indexed value→line matching (performance)
 
 `match_value_to_geometry` builds, once per page and caches on the `pageData` dict,
@@ -2295,7 +2439,14 @@ Here's a comprehensive example showing all three attribute types in a single ass
 The assessment service includes comprehensive error handling:
 
 ### Parsing Failures
-- Automatic fallback to default confidence scores (0.5) when LLM response parsing fails
+- Automatic fallback to default confidence scores (0.5) when LLM response parsing fails,
+  including a reply that is valid JSON but not an object (a bare number, string or
+  `null`, or a one-element array holding one)
+- In the batched path (`assess_results_batched`, which accepts any service with
+  `assess_results`), a call whose service returns a non-object assessment is read as
+  a reply that left every field out, with a warning: its rows become unscored
+  placeholders for the recovery ladder, on the sliced, single-call and retry paths
+  alike
 - Detailed error logging for troubleshooting
 - Continued processing of other sections
 

@@ -5,6 +5,9 @@
   "description": "feature.yaml — the declaration every installable IDP feature ships with.",
   "type": "object",
   "required": ["featureId", "displayName", "version", "template", "ui"],
+  "dependentRequired": {
+    "licenseFile": ["license"]
+  },
   "additionalProperties": false,
   "properties": {
     "featureId": {
@@ -31,10 +34,40 @@
       "type": "string",
       "format": "uri"
     },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "The licence of the extension's own code, as its third-party notice states it, for example 'the proprietary licence in this extension's LICENSE file'. Default: the accelerator's MIT No Attribution licence (MIT-0)."
+    },
+    "licenseFile": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$",
+      "description": "The extension's own licence file, relative to the extension's directory. A licence file in the extension's images whose bytes are identical to it is first-party: it is attributed under 'license' and is not a third-party component. Only identical bytes qualify. Default: LICENSE beside feature.yaml, when 'license' is set and that file exists."
+    },
     "docsUrl": {
       "type": "string",
       "maxLength": 500,
       "description": "OSS features: a docs-site slug (e.g. 'extensions/sample-document-status') resolved against the published docs site for the UI 'Learn more' link. May also be an absolute https URL. Marketplace features omit this and fall back to marketplaceListingUrl."
+    },
+    "translations": {
+      "type": "object",
+      "description": "The extension's name and description in other languages, keyed by language tag (fr-CA, ko). The host's web UI shows them in the extension catalog and the side navigation when the UI is in that language, and the top-level displayName and description otherwise. English is the top-level text, so an en tag is refused.",
+      "propertyNames": {
+        "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+        "not": { "pattern": "^en(-|$)" }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "description": { "type": "string", "maxLength": 1500 }
+        }
+      }
     },
     "showInNav": {
       "type": "boolean",
