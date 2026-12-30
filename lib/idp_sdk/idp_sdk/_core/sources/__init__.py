@@ -23,5 +23,10 @@ and the licence files the base image lacks to every image of a group
 records a new version.
 """
 
-from ..images.sources_spec import SPEC_FILE, SourcesError, load_spec  # noqa: F401
+from ..images.sources_spec import (  # noqa: F401
+    SPEC_FILE,
+    SourcesError,
+    load_spec,
+    render_notice,
+)
 from . import release  # noqa: E402,F401

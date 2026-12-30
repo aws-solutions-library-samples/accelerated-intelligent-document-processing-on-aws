@@ -348,3 +348,57 @@ def test_the_pinned_packages_are_installed_in_the_stage_the_published_one_copies
 def test_the_pins_have_not_moved(package):
     _, version = _pin(package)
     assert version == VERIFIED_RELEASES[package], (package, version)
+
+
+# The font augraphy's Scribbles draws text with, copied unmodified from
+# ofl/indieflower/ of github.com/google/fonts at commit
+# 0b58fb370093f9a9f4ff785d94405710b79de67c (git blob 547ca580... and 5d36552c...).
+FONT_FILES = {
+    "IndieFlower-Regular.ttf": "ccc94b22b156e9c5dfe50fd051f01b097600b252c24473e624bb43a143140a94",
+    "OFL.txt": "d9cdb075679d15a99bab2a8541b9c4fdc71347502111fbe9affd1d462219d96b",
+}
+
+
+def test_the_scribbles_font_and_its_licence_are_the_pinned_upstream_files():
+    import hashlib
+
+    fonts = EXT / "agent-source" / "fonts"
+    assert sorted(p.name for p in fonts.iterdir()) == sorted(FONT_FILES)
+    for name, sha256 in FONT_FILES.items():
+        assert hashlib.sha256((fonts / name).read_bytes()).hexdigest() == sha256
+    assert "SIL Open Font License, Version 1.1" in (fonts / "OFL.txt").read_text()
+
+
+def test_the_font_is_where_scribbles_looks_and_the_adapter_is_pointed_at_it():
+    """Scribbles globs ``fonts/*.ttf`` under the working directory, so the font is
+    under the runtime user's WORKDIR (root-owned and readable, like /app), and
+    IDP_SYNTHESIS_FONT_DIR names the same directory for the adapter's guard; the
+    licence is beside the image's other notices, and image.json refuses a build
+    that lacks either."""
+    steps = _instructions()
+    copies = [rest for keyword, rest in steps if keyword == "COPY" and "fonts/" in rest]
+    assert (
+        "fonts/IndieFlower-Regular.ttf /home/appuser/fonts/IndieFlower-Regular.ttf"
+        in copies
+    )
+    assert "fonts/OFL.txt /usr/share/doc/idp/indie-flower/OFL.txt" in copies
+    assert ("ENV", "IDP_SYNTHESIS_FONT_DIR=/home/appuser/fonts") in steps
+    assert _final("WORKDIR") == "/home/appuser"
+    required = json.loads((EXT / "agent-source" / "image.json").read_text())[
+        "requiredFiles"
+    ]
+    assert "/home/appuser/fonts/IndieFlower-Regular.ttf" in required
+    assert "/usr/share/doc/idp/indie-flower/OFL.txt" in required
+
+
+def test_svglib_is_pinned_to_the_version_whose_source_is_published():
+    """svglib is LGPL-3.0 and its source is published at the exact version the image
+    holds, so the Dockerfile pins it to the version third-party-sources.json lists."""
+    pins = [
+        rest
+        for keyword, rest in _instructions()
+        if keyword == "RUN" and "pip install" in rest
+    ]
+    spec = json.loads((ROOT / "third-party-sources.json").read_text())
+    listed = [p["version"] for p in spec["packages"] if p["name"] == "svglib"]
+    assert listed and any(f'"svglib=={listed[0]}"' in s for s in pins)

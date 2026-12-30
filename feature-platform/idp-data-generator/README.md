@@ -51,6 +51,48 @@ and driven through its typed `Generator` API by `idp_common.synthesis.engine`
   QEMU where that is registered, and otherwise in the remote arm64 builder (an AWS
   CodeBuild arm64 build in the publishing account; `docs/deployment.md`).
 
+### Third-party sources of the runtime image
+
+The runtime image carries components whose source each release of this extension
+publishes, because no Debian package installed them and they are a language
+runtime or under a copyleft or dual licence: the image's CPython, svglib and
+pyphen, certifi (pip's vendored copy and the package), and the FFmpeg and Qt
+libraries the `opencv-python` wheel bundles, with opencv-python's own source
+distribution, whose build scripts produced those libraries. The set is derived
+from the built image by the publish's sources step, not listed here, and
+`third-party-sources.json` at the repository root pins each source at its exact
+version.
+
+The image's group in that spec is the Debian base digest `image.json` pins, and
+its `SOURCES.txt` (`/usr/share/doc/idp/SOURCES.txt`, which the image build adds
+along with pyphen's licence texts in `/usr/share/doc/idp/pyphen/`) points at this
+extension's own `sources/`:
+`<release location>/extensions/idp-data-generator/<extension version>/sources/`,
+with `SOURCES-MANIFEST.json` there listing each file's version, licence and
+SHA-256. Both `idp-cli publish` and `idp-feature-cli publish` write it, and fail,
+naming the component, when the image holds a version no source is pinned for.
+So a change that moves the base image digest, the `seed-data` pin or anything it
+resolves (opencv-python, pyphen, certifi) needs the matching spec entry, added with
+`python -m idp_sdk._core.sources pin`. svglib is pinned in the Dockerfile for this
+reason: a fresh build resolved a newer svglib than the pinned source, and the
+publish refused it. See the deployment guide's
+[Third-party sources](../../docs/deployment.md#third-party-sources).
+
+### Fonts for the scan effects
+
+augraphy's `Scribbles` effect draws handwriting with a TrueType font. Left to
+itself it looks for `fonts/*.ttf` under the working directory and, finding none,
+downloads a font archive from Font Squirrel; and it fetches any font URL it is
+given, which the model choosing the effects can supply. Neither happens here. The
+image carries Indie Flower (SIL Open Font License 1.1, copied unmodified from the
+Google Fonts repository) at `/home/appuser/fonts/IndieFlower-Regular.ttf`, under
+the runtime's working directory, with its licence at
+`/usr/share/doc/idp/indie-flower/OFL.txt`, and the synthesis adapter
+(`idp_common.synthesis.engine._scribbles_without_downloads`) builds every
+`Scribbles` SEED asks for with `scribbles_text_font` set to that directory
+(`IDP_SYNTHESIS_FONT_DIR`), whatever the model passed. Without the font it draws
+line scribbles instead of text.
+
 ### Dependency isolation (important)
 
 `seed-data` brings its own numpy 2.x stack (opencv/scikit-image/numba) and its own

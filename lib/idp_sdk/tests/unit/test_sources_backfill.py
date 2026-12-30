@@ -858,3 +858,101 @@ def test_one_unreadable_tarball_leaves_only_that_package_unresolved(tmp_path):
     a, b = components
     assert a.texts and not b.texts
     assert any("licence files not read" in n for n in b.notes)
+
+
+def test_a_group_is_complete_over_the_release_not_over_each_extension(
+    tmp_path, aws_credentials, checkout
+):
+    """readline is held by the release's own image only: the extension's subset of
+    the images does not fail for lacking it, and the release's sources/ gets it."""
+    from test_sources import NOTE, _sha
+
+    document = spec_document()
+    readline = json.loads(json.dumps(document["packages"][0]))
+    readline.update(name="readline", version="8.1-2", licenceFiles=[], where={})
+    readline["downloads"][0].update(
+        name="readline-8.1-2.src.rpm", urls=["https://example.test/readline.src.rpm"]
+    )
+    document["packages"].append(readline)
+    write_spec(checkout, document)
+    layout = _released_layout(
+        tmp_path / "oci2",
+        {
+            "fn-a": {**python_base_layer(), "var/lang/lib/libreadline.so.8": NOTE % (b"readline", b"8.1-2")},
+            "sample-feature/api": python_base_layer(),
+        },
+    )  # fmt: skip
+    assert _sha(SRPM)
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        manifest = (layout / "images.json").read_bytes()
+        key = f"{PREFIX}/{VERSION}/images/manifests/sha256-{hashlib.sha256(manifest).hexdigest()}.json"
+        s3.put_object(Bucket=BUCKET, Key=key, Body=manifest)
+        s3.put_object(Bucket=BUCKET, Key=f"{PREFIX}/idp-main_{VERSION}.yaml",
+                      Body=f"Resources:\n  B:\n    Properties:\n      ManifestKey: {key}\n".encode())  # fmt: skip
+        for blob in (layout / "blobs" / "sha256").iterdir():
+            s3.put_object(
+                Bucket=BUCKET,
+                Key=f"{PREFIX}/{VERSION}/images/blobs/sha256/{blob.name}",
+                Body=blob.read_bytes(),
+            )
+        s3.put_object(
+            Bucket=BUCKET,
+            Key=f"{PREFIX}/{VERSION}/config_library/catalog.json",
+            Body=json.dumps({"features": [
+                {"featureId": "docs-by-status", "source": "oss", "latestVersion": "1.0.0",
+                 "artifactPrefix": f"{PREFIX}/extensions/docs-by-status"}]}).encode(),
+        )  # fmt: skip
+        report = _run(s3, checkout, tmp_path, dry_run=True)
+    release_target, extension = report.targets
+    assert report.failures == []
+    assert {p.name for p in release_target.packages} == {"gdbm", "readline"}
+    assert {p.name for p in extension.packages} == {"gdbm"}
+
+
+def _lockfile(directory: Path, packages: dict) -> Path:
+    directory.mkdir(parents=True)
+    entries = {"": {"name": "ui", "version": "1.0.0"}}
+    for name, (version, licence) in packages.items():
+        entries[f"node_modules/{name}"] = {
+            "version": version,
+            "license": licence,
+            "resolved": f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz",
+            "integrity": "sha512-AAAA",
+        }
+    path = directory / "package-lock.json"
+    path.write_text(
+        json.dumps({"name": "ui", "lockfileVersion": 3, "packages": entries})
+    )
+    return path
+
+
+def test_the_release_gets_the_web_ui_packages_its_lockfile_names(tmp_path):
+    from test_sources import generator_document
+
+    from idp_sdk._core.images.sources_spec import parse_spec
+
+    spec = parse_spec(json.dumps(generator_document()))
+    covered = _lockfile(
+        tmp_path / "a",
+        {"dompurify": ("3.5.0", "(MPL-2.0 OR Apache-2.0)"), "react": ("19.0.0", "MIT")},
+    )
+    target = bf.Target(
+        "release", f"{PREFIX}/{VERSION}", tmp_path, [("web UI", covered)]
+    )
+    assert [p.name for p in bf._web_ui_packages(spec, target, tmp_path)] == [
+        "dompurify"
+    ]
+    assert target.problems == []
+    other = _lockfile(
+        tmp_path / "b", {"dompurify": ("3.4.0", "(MPL-2.0 OR Apache-2.0)")}
+    )
+    target = bf.Target("release", f"{PREFIX}/{VERSION}", tmp_path, [("web UI", other)])
+    bf._web_ui_packages(spec, target, tmp_path)
+    assert any("dompurify 3.4.0" in p for p in target.problems)
+    assert (
+        bf._web_ui_packages(spec, bf.Target("release", "p/1", tmp_path), tmp_path) == []
+    )

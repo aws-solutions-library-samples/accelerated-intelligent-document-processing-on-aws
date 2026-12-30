@@ -270,4 +270,13 @@ def test_the_generators_paths_follow_the_versions_its_dockerfile_pins():
         f"/usr/local/lib/python{python.group(1)}/site-packages/"
         f"seed_data-{seed}.dist-info/licenses"
     )
-    assert document["requiredFiles"] == [f"{site}/LICENSE", f"{site}/NOTICE"]
+    required = document["requiredFiles"]
+    assert [p for p in required if "/site-packages/" in p] == [
+        f"{site}/LICENSE",
+        f"{site}/NOTICE",
+    ]
+    # The rest are the Scribbles font and its licence, which the Dockerfile copies.
+    assert [p for p in required if "/site-packages/" not in p] == [
+        "/home/appuser/fonts/IndieFlower-Regular.ttf",
+        "/usr/share/doc/idp/indie-flower/OFL.txt",
+    ]

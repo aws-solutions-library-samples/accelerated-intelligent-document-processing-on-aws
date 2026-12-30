@@ -58,16 +58,29 @@ SEPARATOR = "-" * 16
 NO_COPYRIGHT = "No copyright statement was found for this project."
 NO_TEXT = "No licence text was found in the artifact."
 
-#: Components whose complete source a release publishes in ``sources/`` (with the
-#: Java runtime, Amazon Corretto): the Amazon Linux libraries AWS's Python runtime
-#: carries outside the package manager under a copyleft licence. An entry says so
-#: only when the image's ``SOURCES.txt``, which the image build writes, names it
-#: (:meth:`Notice.source_published`).
-PUBLISHED_SOURCES = {
-    ("copied-package", "readline"),
-    ("copied-package", "gdbm"),
-    ("copied-package", "libxcrypt"),
-}
+#: The key of :attr:`Notice.sources_lists` that holds the web UI bundle's list of
+#: the sources the release publishes for it (it has no image to carry one).
+WEB_UI_SOURCES = "(web UI)"
+#: A library a wheel bundles is named ``libavcodec.so.63.1.102 (in the
+#: opencv_python wheel)``; a ``SOURCES.txt`` names it by its file stem.
+_BUNDLED_LIBRARY = re.compile(r"^(lib[^.\s]+)\.so\b.* \(in the [^ ]+ wheel\)$")
+
+
+def _source_needle(component: Component) -> "re.Pattern[str]":
+    """How a ``SOURCES.txt`` names ``component``: Corretto for the Java runtime, a
+    bundled library by its file stem, anything else by its name and version."""
+    if component.kind == "runtime" and component.name.startswith("Java runtime"):
+        return re.compile(r"\bCorretto\b", re.I)
+    library = _BUNDLED_LIBRARY.match(component.name)
+    if library:
+        return re.compile(rf"\b{re.escape(library.group(1))}\b", re.I)
+    if component.version:
+        return re.compile(
+            rf"(?<![\w.-]){re.escape(component.name)} {re.escape(component.version)}(?![\w.-])",
+            re.I,
+        )
+    return re.compile(rf"(?<![\w.-]){re.escape(component.name)}(?![\w.-])", re.I)
+
 
 KIND_ORDER = [
     "python",
@@ -206,22 +219,21 @@ class Notice:
     sources_lists: dict[str, str] = field(default_factory=dict)
 
     def source_published(self, component: Component) -> bool:
-        """Whether an image holding ``component`` names it in its ``SOURCES.txt``.
+        """Whether the release publishes ``component``'s source, as the list that
+        backs the claim says: the ``SOURCES.txt`` of an image holding it, or the web
+        UI's list (:data:`WEB_UI_SOURCES`) for a component of the bundle.
 
-        Only for the components whose source the release is meant to publish; the
-        sentence saying so is printed only when the image build wrote the list
-        that backs it.
+        Only for a component in the class whose source a release publishes
+        (``licences.source_published_class``); nothing is claimed for an image or a
+        bundle without a list.
         """
-        java = component.kind == "runtime" and component.name.startswith("Java runtime")
-        if not java and (component.kind, component.name) not in PUBLISHED_SOURCES:
+        if not licences.source_published_class(component.kind, component.declared):
             return False
-        needle = re.compile(
-            r"\bCorretto\b" if java else rf"\b{re.escape(component.name)}\b", re.I
-        )
-        return any(
-            needle.search(self.sources_lists.get(image, ""))
-            for image in component.images
-        )
+        needle = _source_needle(component)
+        lists = [self.sources_lists.get(image, "") for image in component.images]
+        if component.web_ui:
+            lists.append(self.sources_lists.get(WEB_UI_SOURCES, ""))
+        return any(needle.search(text) for text in lists)
 
     @property
     def blockers(self) -> list[Entry]:
@@ -364,6 +376,9 @@ class Notice:
                 f"Its complete source is published with each release, as {IMAGE_SOURCES_PATH} "
                 f"in the image describes ({SOURCES_MANIFEST} beside the release's images "
                 "lists every file)."
+                if component.images
+                else "Its complete source is published with each release "
+                f"({SOURCES_MANIFEST} beside the release's images lists every file)."
             )
         if not self.image_key and component.images:
             lines.append(

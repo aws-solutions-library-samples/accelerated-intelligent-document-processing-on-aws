@@ -783,6 +783,15 @@ def inventory(
             for listed in dist_records.get(path, []):
                 if listed in view.licence_files:
                     files[listed] = view.licence_files[listed]
+            # The licence texts the image build adds for a distribution whose wheel
+            # only points to them (pyphen's COPYING.* in /usr/share/doc/idp/pyphen/).
+            files.update(
+                {
+                    p: d
+                    for p, d in view.licence_files.items()
+                    if p.startswith(f"{layers.PROJECT_DOC_DIR}{_canonical(name)}/")
+                }
+            )
             attached.update(files)
             wheel_texts.setdefault(_canonical(name), set()).update(files.values())
             _add_wheel_licence_directories(collector, image, name, path, files)
@@ -930,6 +939,7 @@ def inventory(
         owned |= _add_copied_packages(
             collector, image, elf_files, owned, rpm_packages, view
         )
+        _add_project_doc_directories(collector, image, view)
         _add_unowned_binaries(collector, image, elf_files, owned, runtime_roots)
         _add_data_files(
             collector,
@@ -1114,6 +1124,48 @@ def _add_runtimes(
             )
 
 
+def _add_project_doc_directories(
+    collector: _Collector, image: str, view: ImageView
+) -> None:
+    """Each ``/usr/share/doc/idp/<name>/`` directory no component of the image claims
+    by name is one component, as a ``/licenses/<name>/`` directory is.
+
+    The image build puts the licence texts of a library the base image ships
+    without one there (``gdbm``, ``libxcrypt``), and of a Python distribution whose
+    wheel only points to them (``pyphen``); those are attached to the component of
+    that name. A directory of any other name holds the licence of something the
+    image copies in on its own, such as the Test Set Generator's Indie Flower font
+    (``indie-flower``), and is listed with its text.
+    """
+    groups: dict[str, dict[str, str]] = {}
+    for path, digest in view.licence_files.items():
+        if not path.startswith(layers.PROJECT_DOC_DIR):
+            continue
+        parts = path[len(layers.PROJECT_DOC_DIR) :].split("/")
+        if len(parts) >= 2:
+            groups.setdefault(parts[0], {})[path] = digest
+    claimed = {
+        _canonical(c.name)
+        for c in collector.components.values()
+        if image in c.images and c.kind != "licence-directory"
+    }
+    for name, files in sorted(groups.items()):
+        if _canonical(name) in claimed:
+            continue
+        collector.add(
+            image,
+            Component(
+                "licence-directory",
+                name,
+                "",
+                "",
+                declared_from="text",
+                evidence=f"/{layers.PROJECT_DOC_DIR}{name}/ in the image",
+            ),
+            set(files.values()),
+        )
+
+
 def _add_licence_directories(
     collector: _Collector, image: str, view: ImageView, attached: set[str]
 ) -> None:
@@ -1283,7 +1335,27 @@ def library_sections(text: str) -> list[tuple[set[str], str]]:
     return sections
 
 
+#: Libraries that a wheel's licence file lists under the name of the project they
+#: belong to, not under their own: opencv-python's heads FFmpeg's libraries with
+#: "FFmpeg is redistributed ..." and Qt's with "Qt 5 is redistributed ...". Each is
+#: ``(stem pattern, pattern the section's first line starts with)``.
+_LIBRARY_PROJECTS = (
+    (
+        re.compile(
+            r"^(?:avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)$"
+        ),
+        re.compile(r"^FFmpeg\b", re.I),
+    ),
+    (re.compile(r"^qt5[a-z]+$"), re.compile(r"^Qt\s*5\b")),
+)
+
+
 def _section_for(stem: str, sections: list[tuple[set[str], str]]) -> str:
+    for library, heading in _LIBRARY_PROJECTS:
+        if library.match(stem):
+            for _words, section in sections:
+                if heading.match(section.strip()):
+                    return section
     for words, section in sections:
         for word in words:
             if len(word) < 3:

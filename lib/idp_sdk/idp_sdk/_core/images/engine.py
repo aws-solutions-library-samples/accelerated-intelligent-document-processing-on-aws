@@ -694,7 +694,12 @@ def _build_image(
             )
         added = dockerfile_build.stage_added_files(descriptor, build_context, cache)
         notice_layer = (
-            image_notices.for_base(descriptor.base_lock) if image_notices else None
+            image_notices.for_base(
+                descriptor.base_lock,
+                descriptor.base_ref.digest if descriptor.base_ref else None,
+            )
+            if image_notices
+            else None
         )
         generated_dockerfile: Path | None = None
         if added is not None or notice_layer is not None:

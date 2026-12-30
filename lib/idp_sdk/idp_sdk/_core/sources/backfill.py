@@ -13,7 +13,10 @@ The sources describe exactly what customers downloaded, so nothing is rebuilt:
    its digest into a cache, and its SHA-256 is checked against the digest. A blob
    already on disk (the cache, or a local layout given as a seed) is used when its
    bytes hash to the digest: the same bytes, not a rebuild.
-3. The images are checked against this checkout's ``third-party-sources.json``,
+3. The images are checked against this checkout's ``third-party-sources.json``
+   (with the components of their third-party inventory in the class whose source a
+   release publishes, as a publish checks them, and the web UI's packages added
+   from the release tag's UI lockfile),
    with the base images named by the release tag's ``images/base-images.lock.json``,
    as a publish checks them, except for the notice files, which the release's images
    predate: a component the spec does not list at the version found stops the
@@ -369,6 +372,32 @@ def _base_mismatches(spec, source_dir: Path, bases: Dict[str, str], tag: str) ->
     return problems
 
 
+def _web_ui_packages(spec, target: Target, source_dir: Path) -> List[Package]:
+    """The web UI group's packages for the release's ``sources/``, after the tag's
+    UI lockfile's components are checked against them (problems go to the target).
+
+    The module graph of a released build was not recorded, so the lockfile's
+    production packages stand for the bundle, as the backfill's notice reads them.
+    """
+    from ..third_party import webui
+
+    group = spec.web_ui_group
+    if group is None or not target.lockfiles:
+        return []
+    components: list = []
+    for label, path in target.lockfiles:
+        found, _texts = webui.lockfile_inventory(
+            Path(path).parent,
+            bundle=str(label),
+            registry_ui_dir=Path(source_dir) / "src" / "ui",
+        )
+        for component in found:
+            component.web_ui = True
+        components += found
+    target.problems += release.check_web_ui(spec, components)
+    return spec.for_group(group, current=True)
+
+
 def _notice_keys(prefix_and_version: str) -> List[str]:
     """The keys the third-party notice step writes beside ``sources/``."""
     return list(notice_keys(prefix_and_version))
@@ -393,8 +422,19 @@ def backfill(
     seeds: Optional[List[Path]] = None,
     fetch: Optional[collect.Fetch] = None,
     log: Callable[[str], None] = lambda _m: None,
+    work_dir: Optional[Path] = None,
 ) -> BackfillReport:
-    """Plan, and unless ``dry_run`` upload, the third-party sources of a release."""
+    """Plan, and unless ``dry_run`` upload, the third-party sources of a release.
+
+    The images are checked with the components of their third-party inventory in
+    the class whose source a release publishes, as a publish checks them
+    (``release.inventory_components``; ``work_dir`` is an image engine work
+    directory whose Maven repository identifies the classes shaded into a jar). The
+    release's own ``sources/`` gets what the images outside an extension's group
+    hold and the web UI's packages, checked against the tag's lockfile; each
+    extension's gets what its images hold. A group's completeness is checked over
+    the whole release, not over one extension's images.
+    """
     prefix = prefix.strip("/")
     tag = f"v{version}"
     if _git_show(source_dir, tag, "VERSION") is None:
@@ -444,14 +484,25 @@ def backfill(
         ))  # fmt: skip
     planner = s3 or anon
     scans = Path(cache_dir) / "sources" / "scans"
+    derive = release.deriver(Path(cache_dir) / "sources" / "downloads", fetch)
+    # The release's components in the class whose source a release publishes, from
+    # its third-party inventory, read once; an extension's images are some of them.
+    classes = detect.class_findings(
+        release.inventory_components(
+            source_dir, [layout], Path(cache_dir) / "sources", work_dir
+        )
+    )
     for target in targets:
         try:
-            images = detect.layout_images(target.layout, spec, bases, scans)
+            images = detect.layout_images(target.layout, spec, bases, scans, classes)
         except detect.ScanError as error:
             raise SourcesError(str(error)) from None
+        whole = target.label == "release"
         target.problems = [
             _for_an_older_release(problem)
-            for problem in detect.check_images(spec, images, notices=False)
+            for problem in detect.check_images(
+                spec, images, notices=False, complete=whole
+            )
         ]
         if target.label != "release" and not images:
             # An extension in the catalog whose images the release does not key
@@ -460,7 +511,19 @@ def backfill(
                 f"the release holds no image keyed {target.scope}/, so this "
                 "extension's images were not found"
             )
-        target.packages = detect.held_packages(spec, images)
+        if whole:
+            # An extension's group's images are published in that extension's
+            # sources/, as a publish does; the release's gets the rest, and the web
+            # UI's packages once its lockfile's components are checked.
+            images = [i for i in images if not spec.extension_of(i.group)]
+        try:
+            held = [p for i in images for p in release.image_packages(spec, i, derive)]
+        except SourcesError as error:
+            target.problems.append(str(error))
+            held = []
+        target.packages = list({p.key: p for p in held}.values())
+        if whole:
+            target.packages += _web_ui_packages(spec, target, source_dir)
         if not target.packages:
             continue
         root = f"{target.prefix_and_version}/{SOURCES_DIR}"

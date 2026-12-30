@@ -2813,3 +2813,37 @@ def test_the_extension_operation_uses_a_default_licence_file_only_when_it_is_its
         e for e in own.entries if e.component.name == "licence files in /app/skills"
     ]
     assert own.first_party_licence_files == ["/app/skills/LICENSE"]
+
+
+OFL_TEXT = (
+    "Copyright 2010 The Indie Flower Authors (kimberlygeswein.com),\n\n"
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1.\n"
+)
+
+
+def test_a_project_doc_directory_no_component_claims_is_listed_with_its_text(tmp_path):
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "gen",
+        out.blob(
+            _tar_layer(
+                {
+                    "var/lang/lib/libgdbm.so.6": _noted_library("gdbm"),
+                    "usr/share/doc/idp/gdbm/COPYING": GPL3_TEXT.encode(),
+                    "usr/share/doc/idp/indie-flower/OFL.txt": OFL_TEXT.encode(),
+                    "home/appuser/fonts/IndieFlower-Regular.ttf": b"a font",
+                }
+            )
+        ),
+    )
+    found = third_party.scan_images(
+        out.write(), cache_dir=tmp_path / "cache", workers=1
+    )
+    built = third_party.release_notice(version="9.9.9", images_found=found, ui=None)
+    names = {(e.component.kind, e.component.name) for e in built.entries}
+    assert ("licence-directory", "indie-flower") in names
+    # gdbm's licence copy stays with gdbm rather than becoming a component of its own.
+    assert ("licence-directory", "gdbm") not in names
+    font = entry(built.text(), "indie-flower")
+    assert "SIL Open Font License, Version 1.1" in font
+    assert "/usr/share/doc/idp/indie-flower/" in flat(font)

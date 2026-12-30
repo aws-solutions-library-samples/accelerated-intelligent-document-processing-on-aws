@@ -861,6 +861,7 @@
         "idp_sdk/_core/sources/collect.py": 99.38,
         "idp_sdk/_core/sources/detect.py": 98.25,
         "idp_sdk/_core/sources/release.py": 93.75,
+        "idp_sdk/_core/sources/upstream.py": 86.76,
         "idp_sdk/_core/stack.py": 99.8,
         "idp_sdk/_core/stack_info.py": 100.0,
         "idp_sdk/_core/stop_workflows.py": 100.0,
