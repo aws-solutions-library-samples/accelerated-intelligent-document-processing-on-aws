@@ -61,3 +61,72 @@ export const isStepDisabled = (stepName: string, config: StepConfig | null | und
 
   return false;
 };
+
+// ---------------------------------------------------------------------------------------
+// Whether each optional step does its work for a configuration, by step id: the rule of
+// `idp_common.config.feature_flags.step_enabled`, which the run plan and the steps
+// themselves read. The configuration page's Workflow tab draws a profile with it.
+//
+// It differs from `isStepDisabled` above on purpose. That one greys out the states of a
+// run that happened, and reads only a switch that is plainly off. This one answers for a
+// profile, as the backend does: a flag can be a string after a YAML or DynamoDB round
+// trip, confidence is off when its mode is `off`, and Review Routing is off unless
+// `hitl.enabled` says on.
+// ---------------------------------------------------------------------------------------
+
+/** The optional steps, by the step ids of `idp_common.run_plan`. */
+export type OptionalStepId = 'assessment' | 'policy_rule_validation' | 'review_routing' | 'summarization' | 'evaluation';
+
+// Pydantic's spellings, as `idp_common.config.flags.flag_is_true` reads them.
+const TRUE_STRINGS = ['true', 'yes', 'on', '1', 't', 'y'];
+const FALSE_STRINGS = ['false', 'no', 'off', '0', 'f', 'n'];
+
+/**
+ * A flag as `idp_common.config.flags.flag_is_true` reads it: absent is `whenAbsent`, a
+ * number is non-zero, and a string is one of Pydantic's spellings. An unrecognised value
+ * is `whenAbsent` too, so a typo does not switch anything on.
+ */
+export const flagIsTrue = (value: unknown, whenAbsent: boolean): boolean => {
+  if (value === undefined || value === null) return whenAbsent;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  if (typeof value === 'string') {
+    const spelling = value.trim().toLowerCase();
+    if (TRUE_STRINGS.includes(spelling)) return true;
+    if (FALSE_STRINGS.includes(spelling)) return false;
+  }
+  return whenAbsent;
+};
+
+const section = (config: unknown, name: string): Record<string, unknown> => {
+  const value = config && typeof config === 'object' ? (config as Record<string, unknown>)[name] : undefined;
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+};
+
+/** `confidence_enabled`: off when its switch is off or its mode is `off`. */
+const confidenceEnabled = (config: unknown): boolean => {
+  const confidence = section(section(config, 'extraction'), 'confidence');
+  if (!flagIsTrue(confidence.enabled, true)) return false;
+  return (
+    String(confidence.mode ?? '')
+      .trim()
+      .toLowerCase() !== 'off'
+  );
+};
+
+/** `policy_rule_validation_enabled`: on unless switched off, and only with a policy to validate against. */
+const policyRuleValidationEnabled = (config: unknown): boolean => {
+  if (!config || typeof config !== 'object') return false;
+  if (!flagIsTrue(section(config, 'rule_validation').enabled, true)) return false;
+  const policies = (config as Record<string, unknown>).policy_classes;
+  return Array.isArray(policies) && policies.length > 0;
+};
+
+/** Whether each optional step does its work for `config`, by step id. */
+export const stepEnabled = (config: unknown): Record<OptionalStepId, boolean> => ({
+  assessment: confidenceEnabled(config),
+  policy_rule_validation: policyRuleValidationEnabled(config),
+  review_routing: flagIsTrue(section(config, 'hitl').enabled, false),
+  summarization: flagIsTrue(section(config, 'summarization').enabled, true),
+  evaluation: flagIsTrue(section(config, 'evaluation').enabled, true),
+});

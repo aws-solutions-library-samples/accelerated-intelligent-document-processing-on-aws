@@ -121,6 +121,7 @@ fine-tuning,réglage précis,"Noun phrase; training a base model further on labe
 forced tool,outil forcé,"Noun phrase; a schema enforcement that makes the model answer through one tool, in extraction and in the classification packet calls (Schema Enforcement: Forced Tool: Application du schéma : outil forcé; the option Forced tool: Outil forcé). Never outil imposé."
 Gold,Or,"Name of the highest label-quality tier of a test set, on its badge (the Test Sets table, a test set's page) and in the tiers' legend. The tiers are Gold, Silver, Bronze and Unrated."
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
+hold conditions,conditions de mise en attente,"Noun phrase, plural; feminine. What must hold before Review Routing tries a routing rule: Review Routing on, the Default queue on, not a Test Studio run."
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
 hook,point d’ancrage,"Noun; a Lambda function or a routing table that runs after a processing step. Same term as post-processing hook."
 hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
@@ -172,6 +173,7 @@ PDF viewer,visionneuse PDF,Noun phrase (component).
 peak hour,heure de pointe,Noun phrase; feminine. The busiest hour of the processing schedule (Quebec usage).
 pending reviews,révisions en attente,Noun phrase; alternative: examens en attente.
 PII Anonymization,PII Anonymization,"Proper noun; the display name of the PII Anonymization extension, kept in English as its own pages show it."
+pipeline hook,point d’ancrage de pipeline,"Noun phrase; a Lambda function a configuration profile runs after a processing step. Follows post-processing hook."
 placeholder,espace réservé,"Noun; a {NAME} token in a prompt template, filled in at run time."
 policy group,groupe de politiques,Noun phrase.
 policy rule,règle de politique,"Noun phrase; a rule of a policy class that rule validation checks, as the catalog already writes it."
@@ -181,6 +183,7 @@ policy type,type de politique,"Noun phrase; a policy class marked as one rule va
 post-processing hook,point d’ancrage de post-traitement,Noun phrase; alternative: crochet de post-traitement. Team to confirm.
 precision,précision,"Noun; the metric TP/(TP+FP), how many predicted matches are correct (Precision: Précision). Never for accuracy, which is exactitude."
 prefix mapping,mappage des préfixes,Noun phrase; alternative: correspondance des préfixes.
+preprocessing hook,point d’ancrage de prétraitement,"Noun phrase; the hook a configuration profile runs before the first processing step. Follows post-processing hook."
 previous page,page précédente,Noun phrase.
 pricing,tarification,"Noun; feminine. The Pricing page and the price list it edits, as the breadcrumb reads."
 processing schedule,horaire de traitement,"Noun phrase; masculine. The hours and document volumes Capacity Planning plans for (Quebec usage: horaire, never planning)."

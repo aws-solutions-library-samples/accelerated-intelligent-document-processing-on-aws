@@ -100,6 +100,7 @@ field,필드,Noun (extracted field).
 field edits,필드 편집,"Noun phrase, plural; saved changes to extracted field values. 필드 편집 내역 where a sentence needs it."
 field metrics,필드 지표,Noun phrase.
 ground truth,정답 데이터,Noun; ML term. Alternative: 실측 데이터.
+hold conditions,보류 조건,"Noun phrase, plural. What must hold before Review Routing tries a routing rule: Review Routing on, the Default queue on, not a Test Studio run."
 home,홈,"Navigation label (Home, Home › Tasks)."
 hook,훅,"Noun; a Lambda function or a routing table that runs after a processing step."
 hook-only profile,LambdaHook 전용 프로필,Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is.
@@ -136,11 +137,13 @@ page size,페이지 크기,Noun phrase.
 pattern,패턴,"Noun; a deployment's processing pattern (Unified, Pattern-2), as in the side navigation's Deployment Info."
 PDF viewer,PDF 뷰어,Noun phrase (component).
 pending reviews,대기 중인 검토,Noun phrase.
+pipeline hook,파이프라인 훅,"Noun phrase; a Lambda function a configuration profile runs after a processing step."
 placeholder,자리 표시자,"Noun; a {NAME} token in a prompt template, filled in at run time. Also an input's placeholder text."
 policy group,정책 그룹,Noun phrase.
 policy schema,정책 스키마,Noun phrase.
 post-processing hook,후처리 훅,Noun phrase.
 prefix mapping,접두사 매핑,Noun phrase.
+preprocessing hook,전처리 훅,"Noun phrase; the hook a configuration profile runs before the first processing step."
 previous page,이전 페이지,Noun phrase.
 processing settings,처리 설정,Noun phrase.
 production queue,프로덕션 대기열,Noun phrase.

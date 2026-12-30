@@ -6655,6 +6655,10 @@
     "message": "저장되지 않은 변경 사항",
     "sourceHash": "327561c86fa450ee"
   },
+  "configuration.builder.workflowTab": {
+    "message": "워크플로",
+    "sourceHash": "2e2d5c5649b718b5"
+  },
   "configuration.comparison.columnField": {
     "message": "필드",
     "sourceHash": "f45fc1dfdc96db27"
@@ -8278,6 +8282,274 @@
   "configuration.versionsTable.wrapLinesDescription": {
     "message": "테이블 셀의 긴 텍스트를 줄 바꿈하려면 선택하세요.",
     "sourceHash": "33ba7751d0297a41"
+  },
+  "configuration.workflow.blueprintDetail": {
+    "message": "OCR, 분류 및 추출",
+    "sourceHash": "f353bf70164ceaa3"
+  },
+  "configuration.workflow.complete": {
+    "message": "완료",
+    "sourceHash": "143b270a32602d41"
+  },
+  "configuration.workflow.connection": {
+    "message": "{from}에서 {to}(으)로",
+    "sourceHash": "ba318cc195ceff48"
+  },
+  "configuration.workflow.connectionDisabled": {
+    "message": "{connection}(비활성화됨)",
+    "sourceHash": "2938a44ffe950679"
+  },
+  "configuration.workflow.connectionLabelled": {
+    "message": "{from}에서 {to}(으)로: {label}",
+    "sourceHash": "ace98896a32c0160"
+  },
+  "configuration.workflow.connectionsLabel": {
+    "message": "연결",
+    "sourceHash": "dc273117482b4429"
+  },
+  "configuration.workflow.defaultOutcome": {
+    "message": "기본 결과",
+    "sourceHash": "0c9a76a100d19a0b"
+  },
+  "configuration.workflow.defaultOutcomeDetail": {
+    "message": "일치하는 라우팅 규칙 없음",
+    "sourceHash": "2bd9ed73cbffa159"
+  },
+  "configuration.workflow.description": {
+    "message": "이 페이지의 설정으로 그린 다이어그램입니다. 저장하지 않은 변경 사항도 포함됩니다.",
+    "sourceHash": "1bb2d3cd44099762"
+  },
+  "configuration.workflow.diagramLabel": {
+    "message": "처리 시 문서 흐름",
+    "sourceHash": "f3bfe81be84b7def"
+  },
+  "configuration.workflow.disabled": {
+    "message": "비활성화됨",
+    "sourceHash": "75081b593d15cf6e"
+  },
+  "configuration.workflow.drawFailed": {
+    "message": "이 설정으로 워크플로를 그릴 수 없습니다.",
+    "sourceHash": "fcc0a6c2eff4cd65"
+  },
+  "configuration.workflow.edgeAllMet": {
+    "message": "충족",
+    "sourceHash": "6efcbfb1f9f195ce"
+  },
+  "configuration.workflow.edgeComplete": {
+    "message": "완료",
+    "sourceHash": "143b270a32602d41"
+  },
+  "configuration.workflow.edgeNoMatch": {
+    "message": "일치하지 않음",
+    "sourceHash": "9bc94ab9b39bfff4"
+  },
+  "configuration.workflow.edgeNoReview": {
+    "message": "검토 없음",
+    "sourceHash": "61231fe7fa8d6690"
+  },
+  "configuration.workflow.edgeOverrides": {
+    "message": "재정의: {keys}",
+    "sourceHash": "0ff8745405fc4c82"
+  },
+  "configuration.workflow.edgeProfile": {
+    "message": "프로필 {profile}",
+    "sourceHash": "c93f77aec5dc14d1"
+  },
+  "configuration.workflow.edgeProfileOverrides": {
+    "message": "프로필 {profile}, 재정의: {keys}",
+    "sourceHash": "c18533bca5ae92ef"
+  },
+  "configuration.workflow.edgeReject": {
+    "message": "거부",
+    "sourceHash": "ab604a360777735f"
+  },
+  "configuration.workflow.edgeRunAgain": {
+    "message": "정책 규칙 및 라우팅 다시 실행",
+    "sourceHash": "e62ffa553f170e3e"
+  },
+  "configuration.workflow.edgeSendBack": {
+    "message": "되돌려 보내기: 분류부터 다시 처리",
+    "sourceHash": "635baef5735a38d8"
+  },
+  "configuration.workflow.edgeSendBackBlueprint": {
+    "message": "되돌려 보내기: 처음부터 다시 처리",
+    "sourceHash": "5cd2026b18d64e98"
+  },
+  "configuration.workflow.everyDocument": {
+    "message": "모든 문서",
+    "sourceHash": "ca6fdae8a27c70c0"
+  },
+  "configuration.workflow.firstMatch": {
+    "message": "첫 번째 일치 항목이 결정",
+    "sourceHash": "5072ab97e1c1b827"
+  },
+  "configuration.workflow.forEachSection": {
+    "message": "섹션당 한 번",
+    "sourceHash": "485ffcd5678ed47a"
+  },
+  "configuration.workflow.header": {
+    "message": "처리 시 문서 흐름",
+    "sourceHash": "f3bfe81be84b7def"
+  },
+  "configuration.workflow.holdDetail": {
+    "message": "검토 라우팅 켜짐 · 기본 대기열 켜짐 · 테스트 스튜디오 아님",
+    "sourceHash": "13c39298632fe7d2"
+  },
+  "configuration.workflow.holdOutcome": {
+    "message": "충족되지 않음 → 검토 없음",
+    "sourceHash": "edd33d11125f78d7"
+  },
+  "configuration.workflow.holdTitle": {
+    "message": "보류 조건",
+    "sourceHash": "72944ed3588a57cc"
+  },
+  "configuration.workflow.hook": {
+    "message": "훅",
+    "sourceHash": "536ff5051d2541c9"
+  },
+  "configuration.workflow.integratedConfidence": {
+    "message": "추출 호출에서 점수 산정",
+    "sourceHash": "0281b291143d4349"
+  },
+  "configuration.workflow.legendDecision": {
+    "message": "결정",
+    "sourceHash": "640ae4baf96061fe"
+  },
+  "configuration.workflow.legendDisabled": {
+    "message": "비활성화됨",
+    "sourceHash": "75081b593d15cf6e"
+  },
+  "configuration.workflow.legendHook": {
+    "message": "파이프라인 훅",
+    "sourceHash": "daf858551c7bdd38"
+  },
+  "configuration.workflow.legendLabel": {
+    "message": "범례",
+    "sourceHash": "7482e374b5bddc0a"
+  },
+  "configuration.workflow.legendQueue": {
+    "message": "검토 대기열",
+    "sourceHash": "3e1654beab977bad"
+  },
+  "configuration.workflow.legendStep": {
+    "message": "단계",
+    "sourceHash": "8e6a6cca7aae1d1e"
+  },
+  "configuration.workflow.notDrawnHeader": {
+    "message": "표시되지 않은 항목",
+    "sourceHash": "fc433777b0e920f3"
+  },
+  "configuration.workflow.notInBlueprintMode": {
+    "message": "{name}은(는) 블루프린트 모드에 없는 {step} 단계 다음에 있으므로 실행되지 않습니다.",
+    "sourceHash": "e340418181562abc"
+  },
+  "configuration.workflow.ocr": {
+    "message": "OCR",
+    "sourceHash": "5e5bea5354e3f22e"
+  },
+  "configuration.workflow.ocrBda": {
+    "message": "Bedrock Data Automation",
+    "sourceHash": "5abb5985c31e1e88"
+  },
+  "configuration.workflow.ocrBedrock": {
+    "message": "Bedrock 모델",
+    "sourceHash": "64d5c2d6c14615b4"
+  },
+  "configuration.workflow.ocrNone": {
+    "message": "텍스트 없음, 페이지 이미지만",
+    "sourceHash": "86f887a02001359d"
+  },
+  "configuration.workflow.ocrTextract": {
+    "message": "Textract",
+    "sourceHash": "c76b7c21f468b2e1"
+  },
+  "configuration.workflow.ocrTextractInsights": {
+    "message": "Textract Insights",
+    "sourceHash": "a3aaee0523c15b1a"
+  },
+  "configuration.workflow.pageByPage": {
+    "message": "페이지별",
+    "sourceHash": "43fb6510f0901fa5"
+  },
+  "configuration.workflow.placements": {
+    "message": "{count, plural, other {연속 최대 #회 배치}}",
+    "sourceHash": "4dd3e158e65e3ef6"
+  },
+  "configuration.workflow.policies": {
+    "message": "{count, plural, other {정책 #개}}",
+    "sourceHash": "2c4de1bf23a43c9c"
+  },
+  "configuration.workflow.postprocessingHook": {
+    "message": "후처리 훅",
+    "sourceHash": "e3af28962266ec0f"
+  },
+  "configuration.workflow.preprocessingHook": {
+    "message": "전처리 훅",
+    "sourceHash": "56e70d4cb014c699"
+  },
+  "configuration.workflow.rejected": {
+    "message": "거부됨",
+    "sourceHash": "aea4a04a80426ed8"
+  },
+  "configuration.workflow.reviewQueue": {
+    "message": "검토 대기열",
+    "sourceHash": "3e1654beab977bad"
+  },
+  "configuration.workflow.reviewer": {
+    "message": "검토자의 결정",
+    "sourceHash": "f9e337a8aab4dce8"
+  },
+  "configuration.workflow.routingTable": {
+    "message": "라우팅 테이블",
+    "sourceHash": "10f46d1a9dbc6e4c"
+  },
+  "configuration.workflow.ruleTitle": {
+    "message": "{position, number} · {label}",
+    "sourceHash": "a78d7822840f4701"
+  },
+  "configuration.workflow.showDisabled": {
+    "message": "비활성화된 항목 표시",
+    "sourceHash": "6e8028129f4aff16"
+  },
+  "configuration.workflow.splitThenClassify": {
+    "message": "분할 후 분류",
+    "sourceHash": "16fbd13214338923"
+  },
+  "configuration.workflow.toContinue": {
+    "message": "→ 계속",
+    "sourceHash": "1b8fe5aefca10411"
+  },
+  "configuration.workflow.toNoReview": {
+    "message": "→ 검토 없음",
+    "sourceHash": "8096ed2c8dd03c33"
+  },
+  "configuration.workflow.toOther": {
+    "message": "→ {type}",
+    "sourceHash": "1e5ad5370a3d8258"
+  },
+  "configuration.workflow.toOverride": {
+    "message": "→ 이후 단계 변경",
+    "sourceHash": "deefe5e93cc501b0"
+  },
+  "configuration.workflow.toQueue": {
+    "message": "→ {queue}",
+    "sourceHash": "f6f88cf451c9e6d1"
+  },
+  "configuration.workflow.toRunFrom": {
+    "message": "→ {step}부터 다시 실행",
+    "sourceHash": "0441a6a5db3a432b"
+  },
+  "configuration.workflow.unknownStage": {
+    "message": "라우팅 테이블 {table}은(는) {stage}에서 실행되며, 이 보기에서는 아직 이 지점을 표시하지 않습니다.",
+    "sourceHash": "981227ac60b047b1"
+  },
+  "configuration.workflow.upload": {
+    "message": "업로드",
+    "sourceHash": "865e89de78d94c74"
+  },
+  "configuration.workflow.wholePacket": {
+    "message": "패킷 전체",
+    "sourceHash": "90d32887b62e8dc0"
   },
   "discovery.multiDoc.ownUploadFolder.discoveryBucketHint": {
     "message": "디스커버리 버킷에서는 본인이 업로드한 파일만 읽을 수 있습니다. {folder} 아래의 폴더를 사용하세요.",
@@ -21526,6 +21798,10 @@
   "routing.ruleModal.createHeader": {
     "message": "라우팅 규칙 추가",
     "sourceHash": "f0b5b553a838c5ce"
+  },
+  "routing.ruleModal.discardDraft": {
+    "message": "라우팅 규칙 대화 상자에 아직 테이블에 반영되지 않은 변경 사항이 있습니다. 변경 사항을 취소하고 다른 라우팅 규칙을 여시겠습니까?",
+    "sourceHash": "0c40389f293d7b2b"
   },
   "routing.ruleModal.editHeader": {
     "message": "라우팅 규칙 {id} 편집",

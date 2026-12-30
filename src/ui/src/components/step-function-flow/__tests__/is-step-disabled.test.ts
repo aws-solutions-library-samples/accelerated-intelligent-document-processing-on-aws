@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { isStepDisabled, type StepConfig } from '../is-step-disabled';
+import { isStepDisabled, stepEnabled, type StepConfig } from '../is-step-disabled';
 
 const OFF = { enabled: false };
 const ON = { enabled: true };
@@ -92,5 +92,39 @@ describe('isStepDisabled', () => {
       .filter((name) => /const isStepDisabled\b|function isStepDisabled\b/.test(readFileSync(join(folder, name), 'utf-8')));
 
     expect(defining).toEqual(['is-step-disabled.ts']);
+  });
+});
+
+// The rule of idp_common.config.feature_flags.step_enabled, which the Workflow tab draws a
+// profile with: flags read with Pydantic's spellings, confidence off by its mode, Review
+// Routing off unless switched on, and policy rule validation only with a policy.
+describe('stepEnabled', () => {
+  it('reads an empty configuration as the backend does', () => {
+    expect(stepEnabled({})).toEqual({
+      assessment: true,
+      policy_rule_validation: false,
+      review_routing: false,
+      summarization: true,
+      evaluation: true,
+    });
+    expect(stepEnabled(null).policy_rule_validation).toBe(false);
+  });
+
+  it.each([
+    [{ summarization: { enabled: 'false' } }, 'summarization', false],
+    [{ summarization: { enabled: 'no' } }, 'summarization', false],
+    [{ summarization: { enabled: 'typo' } }, 'summarization', true],
+    [{ evaluation: { enabled: 0 } }, 'evaluation', false],
+    [{ hitl: { enabled: 'true' } }, 'review_routing', true],
+    [{ hitl: { enabled: 'typo' } }, 'review_routing', false],
+    [{ extraction: { confidence: { mode: 'off' } } }, 'assessment', false],
+    [{ extraction: { confidence: { mode: 'Off ' } } }, 'assessment', false],
+    [{ extraction: { confidence: { enabled: 'false', mode: 'separate' } } }, 'assessment', false],
+    [{ extraction: { confidence: { mode: 'integrated' } } }, 'assessment', true],
+    [{ policy_classes: [{}] }, 'policy_rule_validation', true],
+    [{ policy_classes: [{}], rule_validation: { enabled: 'off' } }, 'policy_rule_validation', false],
+    [{ policy_classes: [], rule_validation: { enabled: true } }, 'policy_rule_validation', false],
+  ] as [Record<string, unknown>, keyof ReturnType<typeof stepEnabled>, boolean][])('%j: %s is %s', (config, step, expected) => {
+    expect(stepEnabled(config)[step]).toBe(expected);
   });
 });

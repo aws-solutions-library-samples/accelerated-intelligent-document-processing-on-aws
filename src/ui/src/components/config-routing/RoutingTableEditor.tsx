@@ -55,7 +55,7 @@ import ReasonField, { byteLength } from './ReasonField';
 import { conditionText, inputMessage } from './RoutingConditionsEditor';
 import RoutingDmnControls, { type RoutingDmnControlsRef } from './RoutingDmnControls';
 import RoutingOutcomeEditor, { OutcomeIcon, outcomeKindMessage, type QueueChoice } from './RoutingOutcomeEditor';
-import RoutingRuleModal from './RoutingRuleModal';
+import RoutingRuleModal, { type OpenRuleDialog } from './RoutingRuleModal';
 import RoutingTestPanel from './RoutingTestPanel';
 import RunsAfterSelect, { runsAfterMessage, stageMessage } from './RunsAfterSelect';
 import { actionsOf, outcomeKindsFor, outcomeOf, outcomeProblems, sameOutcome, type OutcomeDraft } from './routing-actions';
@@ -870,6 +870,12 @@ interface RoutingTableEditorProps {
   showPlacements: boolean;
   /** False for the only table of the profile. */
   canDelete: boolean;
+  /** A routing rule of this table to open in its dialog: the Workflow tab asks for one. */
+  openRule?: { tableId: string; ruleId: string } | null;
+  /** Called once `openRule` has been handled, so the same rule can be asked for again. */
+  onRuleOpened?: () => void;
+  /** The routing rule dialog open in any table of the tab (see RoutingRuleModal). */
+  openDialog?: React.MutableRefObject<OpenRuleDialog | null>;
   /** False while another tab of the page is shown: the table's dialogs hide with its tab. */
   tabShown?: boolean;
 }
@@ -901,6 +907,9 @@ const RoutingTableEditor = ({
   blueprintMode = false,
   showPlacements,
   canDelete,
+  openRule = null,
+  onRuleOpened,
+  openDialog,
   tabShown = true,
 }: RoutingTableEditorProps): React.JSX.Element => {
   const intl = useIntl();
@@ -910,6 +919,20 @@ const RoutingTableEditor = ({
   const label = tableLabel(table);
 
   const [editing, setEditing] = useState<{ index: number | null; serverError: string | null } | null>(null);
+  // Open the routing rule the Workflow tab asked for. A dialog can be open already, kept
+  // with its changes while its tab was hidden: for the same routing rule it shows again;
+  // for another it closes first, once the user agrees to discard the changes.
+  useEffect(() => {
+    if (!openRule) return;
+    const index = rules.findIndex((rule) => rule.id === openRule.ruleId);
+    const open = openDialog?.current;
+    const isOpen = open?.tableId === table.id && open.ruleId === openRule.ruleId;
+    if (index >= 0 && !isOpen && (!open || open.confirmDiscard())) {
+      open?.close();
+      setEditing({ index, serverError: null });
+    }
+    onRuleOpened?.();
+  }, [openRule]);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [deletingTable, setDeletingTable] = useState(false);
   // The label being edited; null while it is shown.
@@ -1549,6 +1572,7 @@ const RoutingTableEditor = ({
         readOnly={readOnly}
         lastTest={lastTest}
         tabShown={tabShown}
+        openDialog={openDialog}
         onDismiss={() => setEditing(null)}
         onSave={(rule) => {
           setRules(
