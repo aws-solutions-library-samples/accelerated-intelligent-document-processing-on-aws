@@ -1330,14 +1330,20 @@ class PublishOperation:
         notice = _backfill_notice(
             report, dry_run, signed, bucket, log, root, blockers, npm_cache
         )
-        failures = list(report.failures) + [
+        notice_failures = [
             f"{label}: the notice: {problem}"
             for label, problems in blockers.items()
             for problem in problems
         ]
+        failures = list(report.failures) + notice_failures
+        # The summary lists every unresolved item once: the plan's own, then the
+        # notice's.
+        summary = "\n".join(
+            [report.summary(), *(f"  UNRESOLVED {f}" for f in notice_failures)]
+        )
         return BackfillResult(
             version=version, bucket=bucket, dry_run=dry_run, failures=failures,
-            notice=notice, summary=report.summary(),
+            notice=notice, summary=summary,
             targets=[
                 BackfillTarget(
                     label=t.label, prefix=f"{t.prefix_and_version}/sources/",
