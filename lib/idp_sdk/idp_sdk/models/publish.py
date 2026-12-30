@@ -151,7 +151,8 @@ class BackfillResult(BaseModel):
     failures: List[str] = Field(
         default_factory=list,
         description=(
-            "Images holding a component the spec does not list, and conflicting keys"
+            "Images holding a component the spec does not list, conflicting keys, "
+            "existing notice files, and each problem a strict publish refuses a notice for"
         ),
     )
     notice: Optional[str] = Field(

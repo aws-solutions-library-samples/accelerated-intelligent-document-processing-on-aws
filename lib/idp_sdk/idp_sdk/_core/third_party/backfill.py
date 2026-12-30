@@ -21,7 +21,8 @@ outside the target's prefix, and nothing under ``images/``, is written. A dry ru
 writes nothing and describes the plan. A published web UI bundle is not changed,
 so for a backfilled release the notice is beside the images only, and the UI's npm
 packages come from its lockfile (the module graph of that build was not recorded),
-which the notice lists as a blocker.
+each entry saying that the bundle's own contents were not inspected, with its
+licence files read from the tarball the lockfile pins.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from botocore.exceptions import ClientError
 from . import release_notice, scan_images, webui
 from .images import Component
 from .notice import ACCELERATOR_ADDRESS, INVENTORY_FILE, NOTICE_FILE
-from .publishing import notice_keys
+from .publishing import notice_keys, strict_problems
 
 
 class BackfillError(RuntimeError):
@@ -55,31 +56,32 @@ def _exists(s3: Any, bucket: str, key: str) -> bool:
     return True
 
 
-def _ui(lockfiles: Any) -> Any:
+def _ui(
+    lockfiles: Any,
+    tarball_cache: Path | None = None,
+    fetch=None,
+    repo_root: Path | None = None,
+) -> Any:
+    """The published UI's packages, from the release tag's lockfiles.
+
+    The module graph of a released build was not recorded, so every production
+    package of its lockfile is listed, which can name a package the bundle left out
+    and never misses one it holds (``webui.lockfile_inventory``). With
+    ``tarball_cache`` each package's licence files are read from the tarball the
+    lockfile pins, checked against its integrity hash.
+    """
     from . import UiInventory
 
     components: list[Component] = []
     texts: dict[str, str] = {}
     for label, path in lockfiles or []:
         found, found_texts = webui.lockfile_inventory(
-            Path(path).parent, bundle=str(label)
-        )
+            Path(path).parent, bundle=str(label), tarball_cache=tarball_cache,
+            fetch=fetch,
+            registry_ui_dir=Path(repo_root) / "src" / "ui" if repo_root else None,
+        )  # fmt: skip
         components.extend(found)
         texts.update(found_texts)
-        components.append(
-            Component(
-                "npm",
-                f"the bundled npm packages of {label}",
-                "",
-                "",
-                web_ui=True,
-                evidence=(
-                    "backfilled from the release's lockfile: the module graph of the "
-                    "published build was not recorded"
-                ),
-                notes=["not identified"],
-            )
-        )
     return UiInventory(components, texts) if components else None
 
 
@@ -93,20 +95,32 @@ def backfill_notice(
     repo_root: Path = Path("."),
     acl: str | None = "public-read",
     existing_keys: list | None = None,
+    blockers: dict | None = None,
+    refuse_blockers: bool = False,
+    tarball_cache: Path | None = None,
 ) -> str:
     """Write each target's notice; one sentence saying what was (or would be) written.
 
     ``existing_keys``: the notice keys a caller's plan already found in the bucket
     (the backfill's anonymous check), used instead of checking again, so that a dry
     run with no signed client reports the same conflicts as the plan.
+
+    ``blockers``: filled with ``{target label: [problem]}`` for every notice a strict
+    publish would refuse (``publishing.strict_problems``: blockers, items not read,
+    and what no release may ship). With ``refuse_blockers`` (the release backfill's
+    setting, as in a strict ``--public`` publish) such a notice is never written: a
+    dry run says so, and an upload raises before writing any.
     """
+    found_blockers: dict = {} if blockers is None else blockers
     planned: list[tuple[str, bytes, str]] = []
     for target in report.targets:
         prefix = str(target.prefix_and_version).strip("/")
         notice = release_notice(
             version=str(report.version),
             images_found=scan_images(Path(target.layout), repo_root=repo_root, log=log),
-            ui=_ui(getattr(target, "lockfiles", None)),
+            ui=_ui(
+                getattr(target, "lockfiles", None), tarball_cache, repo_root=repo_root
+            ),
             web_ui_bundle="the published build (not changed by the backfill)",
             # Only the release's own notice names the accelerator's repository; an
             # extension's names no address the backfill can know.
@@ -118,6 +132,9 @@ def backfill_notice(
             f"{target.label}: {len(notice.entries)} components, {len(notice.blockers)} "
             f"blockers, {len(notice.texts)} licence texts"
         )
+        problems = strict_problems(notice)
+        if problems:
+            found_blockers[target.label] = problems
         notice_key, inventory_key = notice_keys(prefix)
         planned.append(
             (notice_key, notice.text().encode("utf-8"), "text/plain; charset=utf-8")
@@ -138,6 +155,22 @@ def backfill_notice(
             for key, _, _ in planned
             if key not in existing and _exists(s3, bucket, key)
         ]
+    if found_blockers and refuse_blockers:
+        total = sum(len(v) for v in found_blockers.values())
+        listed = "; ".join(f"{label}: {len(v)}" for label, v in found_blockers.items())
+        message = (
+            f"the notices have {total} problems a strict publish refuses ({listed}): "
+            "blockers, items not read, or what no release may ship, and such a "
+            "notice is not published"
+        )
+        if existing:
+            message += (
+                "; and these notice keys already exist and are not replaced: "
+                + ", ".join(existing)
+            )
+        if dry_run:
+            return f"Would write nothing: {message}; an upload refuses."
+        raise BackfillError(message)
     if dry_run:
         if existing:
             return (

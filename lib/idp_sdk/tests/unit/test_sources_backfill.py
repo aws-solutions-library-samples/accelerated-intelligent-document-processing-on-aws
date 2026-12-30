@@ -347,6 +347,7 @@ def _operation():
 
 
 def test_the_operation_reports_each_target(release, checkout, tmp_path, monkeypatch):
+    _clean_notice(monkeypatch)
     from idp_sdk._core.sources import collect
 
     monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
@@ -456,6 +457,7 @@ def test_a_key_of_the_same_size_without_a_recorded_sha256_is_a_conflict(
 def test_a_failed_upload_is_reported_as_a_stack_error(
     release, checkout, tmp_path, monkeypatch
 ):
+    _clean_notice(monkeypatch)
     import botocore.exceptions
 
     from idp_sdk._core.sources import collect
@@ -556,6 +558,7 @@ def test_an_existing_notice_key_stops_the_run_before_anything_is_written(
 def test_a_dry_run_notice_line_reports_the_conflicts_the_plan_found(
     release, checkout, tmp_path, monkeypatch
 ):
+    _clean_notice(monkeypatch)
     from idp_sdk._core.sources import collect
 
     monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
@@ -594,8 +597,9 @@ def test_the_notice_upload_still_checks_with_its_own_client(monkeypatch):
             )
 
     notice = types.SimpleNamespace(
-        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}"
-    )
+        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}",
+        refused=[], unread=[],
+    )  # fmt: skip
     monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
     monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
     target = types.SimpleNamespace(
@@ -607,3 +611,251 @@ def test_the_notice_upload_still_checks_with_its_own_client(monkeypatch):
             report, dry_run=False, s3=Head(), bucket="b", log=lambda _m: None,
             existing_keys=[],
         )  # fmt: skip
+
+
+def _clean_notice(monkeypatch):
+    """The notice generator, made to report no blocker."""
+    import types
+
+    from idp_sdk._core.third_party import backfill as notice_backfill
+
+    notice = types.SimpleNamespace(
+        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}",
+        refused=[], unread=[],
+    )  # fmt: skip
+    monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
+    monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
+
+
+def _blocked_notice(monkeypatch, refused=()):
+    """The notice generator, made to report one blocker for every target."""
+    import types
+
+    from idp_sdk._core.third_party import backfill as notice_backfill
+
+    entry = types.SimpleNamespace(
+        component=types.SimpleNamespace(name="terraform", version="1.9.0"),
+        blockers=["licence not determined"],
+    )
+    notice = types.SimpleNamespace(
+        entries=[entry], blockers=[entry], texts=[], text=lambda: "n", json=lambda: "{}",
+        refused=refused, unread=[],
+    )  # fmt: skip
+    monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
+    monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
+
+
+def test_a_dry_run_says_a_notice_with_blockers_is_not_published(
+    release, checkout, tmp_path, monkeypatch
+):
+    from idp_sdk._core.sources import collect
+
+    _blocked_notice(monkeypatch)
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    result = _operation().backfill_compliance(
+        VERSION, REGION, source_dir=str(checkout), bucket=BUCKET, prefix=PREFIX,
+        cache_dir=str(tmp_path / "cache"),
+    )  # fmt: skip
+    assert result.notice is not None and result.notice.startswith("Would write nothing")
+    assert "an upload refuses" in result.notice
+    assert (
+        "release: the notice: blocker: terraform 1.9.0: licence not determined"
+        in result.failures
+    )
+
+
+def test_an_upload_with_notice_blockers_writes_nothing(
+    release, checkout, tmp_path, monkeypatch
+):
+    from idp_sdk._core.sources import collect
+    from idp_sdk.exceptions import IDPStackError
+
+    _blocked_notice(monkeypatch)
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    monkeypatch.setattr("boto3.client", lambda *a, **k: release)
+    before = _keys(release)
+    with pytest.raises(IDPStackError, match="refused before writing anything"):
+        _operation().backfill_compliance(
+            VERSION, REGION, source_dir=str(checkout), bucket=BUCKET, prefix=PREFIX,
+            dry_run=False, cache_dir=str(tmp_path / "cache"),
+        )  # fmt: skip
+    assert _keys(release) == before
+
+
+def test_the_registry_gives_the_copied_libraries_their_licence_texts():
+    from idp_sdk._core.third_party import upstream_licences
+
+    entries = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)
+    gdbm = entries[("copied-package", "gdbm", "1.19-2.amzn2023.0.2")]
+    libxcrypt = entries[("copied-package", "libxcrypt", "4.4.33-7.amzn2023")]
+    assert gdbm.licence == "GPL-3.0-or-later" and len(gdbm.files) == 1
+    assert libxcrypt.licence == "LGPL-2.1-or-later" and len(libxcrypt.files) == 3
+
+
+def _npm_tarball(files: dict) -> bytes:
+    import gzip as gz
+
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"package/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return gz.compress(raw.getvalue(), mtime=0)
+
+
+def _integrity(data: bytes) -> str:
+    import base64
+
+    return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+
+
+def test_a_released_ui_package_gets_its_licence_from_the_pinned_tarball(tmp_path):
+    from idp_sdk._core.third_party import webui
+
+    tarball = _npm_tarball(
+        {"LICENSE": b"MIT licence text\r\n", "package.json": b'{"license": "MIT"}'}
+    )
+    undeclared = _npm_tarball({"package.json": b'{"license": "ISC"}'})
+    lock = {
+        "packages": {
+            "": {"name": "ui"},
+            "node_modules/a": {
+                "version": "1.0.0",
+                "license": "MIT",
+                "resolved": "https://registry.example/a-1.0.0.tgz",
+                "integrity": _integrity(tarball),
+            },
+            "node_modules/b": {
+                "version": "2.0.0",
+                "resolved": "https://registry.example/b-2.0.0.tgz",
+                "integrity": _integrity(undeclared),
+            },
+        }
+    }
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "package-lock.json").write_text(json.dumps(lock))
+    served = {
+        "https://registry.example/a-1.0.0.tgz": tarball,
+        "https://registry.example/b-2.0.0.tgz": undeclared,
+    }
+    fetch = fake_fetch(served)
+    components, texts = webui.lockfile_inventory(
+        ui, "web UI", tarball_cache=tmp_path / "npm", fetch=fetch
+    )
+    a, b = components
+    assert texts[next(iter(a.texts))] == "MIT licence text\n"
+    assert (b.declared, b.texts) == ("ISC", set())
+    # The cache is keyed by the integrity hash, so a second read fetches nothing.
+    webui.lockfile_inventory(ui, "web UI", tarball_cache=tmp_path / "npm", fetch=fetch)
+    assert len(fetch.calls) == 2
+
+
+def test_a_tarball_that_does_not_match_its_integrity_is_refused(tmp_path):
+    from idp_sdk._core.third_party import webui
+
+    entry = {
+        "resolved": "https://registry.example/a.tgz",
+        "integrity": _integrity(b"the real bytes"),
+    }
+    with pytest.raises(webui.TarballError, match="does not match"):
+        webui.tarball_licence_texts(
+            entry, tmp_path, fake_fetch({entry["resolved"]: b"other bytes"})
+        )
+    assert not list(tmp_path.iterdir())
+    assert webui.tarball_licence_texts({"resolved": "http://x/a.tgz"}, tmp_path) == (
+        {},
+        {},
+    )
+    with pytest.raises(webui.TarballError, match="cannot be fetched"):
+        webui.tarball_licence_texts(entry, tmp_path, fake_fetch({}))
+
+
+def test_a_backfilled_ui_lists_its_packages_without_a_placeholder(tmp_path):
+    from idp_sdk._core.third_party.backfill import _ui
+
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "package-lock.json").write_text(
+        json.dumps({"packages": {"": {}, "node_modules/a": {"version": "1"}}})
+    )
+    inventory = _ui([("web UI", ui / "package-lock.json")], repo_root=REPO)
+    assert [c.name for c in inventory.components] == ["a"]
+
+
+def test_a_notice_with_what_no_release_may_ship_is_refused_too(
+    release, checkout, tmp_path, monkeypatch
+):
+    from idp_sdk._core.sources import collect
+    from idp_sdk.exceptions import IDPStackError
+
+    _blocked_notice(monkeypatch, refused=["fn: npm"])
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    result = _operation().backfill_compliance(
+        VERSION, REGION, source_dir=str(checkout), bucket=BUCKET, prefix=PREFIX,
+        cache_dir=str(tmp_path / "cache"),
+    )  # fmt: skip
+    assert "release: the notice: may not ship: fn: npm" in result.failures
+    monkeypatch.setattr("boto3.client", lambda *a, **k: release)
+    before = _keys(release)
+    with pytest.raises(IDPStackError, match="refused before writing anything"):
+        _operation().backfill_compliance(
+            VERSION, REGION, source_dir=str(checkout), bucket=BUCKET, prefix=PREFIX,
+            dry_run=False, cache_dir=str(tmp_path / "cache"),
+        )  # fmt: skip
+    assert _keys(release) == before
+
+
+def test_the_strict_check_is_the_one_a_publish_uses():
+    import types
+
+    from idp_sdk._core.third_party.publishing import strict_problems
+
+    entry = types.SimpleNamespace(
+        component=types.SimpleNamespace(name="x", version="1"), blockers=["no text"]
+    )
+    notice = types.SimpleNamespace(
+        refused=["fn: corepack"], blockers=[entry], unread=["layer y"]
+    )
+    assert strict_problems(notice) == [
+        "may not ship: fn: corepack",
+        "blocker: x 1: no text",
+        "not read: layer y",
+    ]
+
+
+def test_one_unreadable_tarball_leaves_only_that_package_unresolved(tmp_path):
+    from idp_sdk._core.third_party import webui
+
+    good = _npm_tarball({"LICENSE": b"MIT text", "package.json": b"{}"})
+    lock = {
+        "packages": {
+            "": {},
+            "node_modules/a": {
+                "version": "1", "license": "MIT",
+                "resolved": "https://registry.example/a.tgz",
+                "integrity": _integrity(good),
+            },
+            "node_modules/b": {
+                "version": "2", "license": "MIT",
+                "resolved": "https://registry.example/b.tgz",
+                "integrity": _integrity(b"never served"),
+            },
+        }
+    }  # fmt: skip
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "package-lock.json").write_text(json.dumps(lock))
+    components, _texts = webui.lockfile_inventory(
+        ui,
+        "web UI",
+        tarball_cache=tmp_path / "npm",
+        fetch=fake_fetch({"https://registry.example/a.tgz": good}),
+    )
+    a, b = components
+    assert a.texts and not b.texts
+    assert any("licence files not read" in n for n in b.notes)

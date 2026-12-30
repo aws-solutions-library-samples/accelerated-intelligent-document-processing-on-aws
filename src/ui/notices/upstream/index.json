@@ -3,7 +3,315 @@
  "components": [
   {
    "kind": "npm",
+   "name": "@napi-rs/canvas-android-arm64",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-darwin-arm64",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-darwin-x64",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-linux-arm-gnueabihf",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-linux-arm64-gnu",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-linux-arm64-musl",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-linux-riscv64-gnu",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-linux-x64-gnu",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-linux-x64-musl",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-win32-arm64-msvc",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@napi-rs/canvas-win32-x64-msvc",
+   "version": "0.1.99",
+   "licence": "MIT",
+   "address": "https://github.com/Brooooooklyn/canvas",
+   "files": [
+    {
+     "file": "texts/Brooooooklyn-canvas-0372a4af68c6-LICENSE",
+     "source": "https://raw.githubusercontent.com/Brooooooklyn/canvas/0372a4af68c6fe4f0e872a0dd7874b7c436bc562/LICENSE",
+     "sha256": "8802fecf9da4367bc23bcf20b21cc143785fc6c92b152f3fa7fbe6ce08d344d6"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/number",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-compose-refs",
+   "version": "1.1.2",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-context",
+   "version": "1.1.2",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
    "name": "@radix-ui/react-direction",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-id",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-use-callback-ref",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-use-escape-keydown",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-use-layout-effect",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-use-previous",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-use-rect",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-use-size",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "@radix-ui/rect",
    "version": "1.1.1",
    "licence": "MIT",
    "address": "https://github.com/radix-ui/primitives",
@@ -29,6 +337,56 @@
     }
    ],
    "note": "the package's repository added this licence file after the 1.0.3 release; the package declares MIT"
+  },
+  {
+   "kind": "npm",
+   "name": "isarray",
+   "version": "1.0.0",
+   "licence": "MIT",
+   "address": "https://github.com/juliangruber/isarray",
+   "files": [
+    {
+     "file": "texts/juliangruber-isarray-9221983728ef-LICENSE",
+     "source": "https://raw.githubusercontent.com/juliangruber/isarray/9221983728ef34aaed87d91f2e3f17a10549cfe4/LICENSE",
+     "sha256": "68f12f6e2c33688699249c01d8f9623c534da20aa71989c57b061b7bc1676d14"
+    }
+   ],
+   "note": "the package's repository added this licence file after the 1.0.0 release; the package declares MIT"
+  },
+  {
+   "kind": "npm",
+   "name": "react-remove-scroll-bar",
+   "version": "2.3.8",
+   "licence": "MIT",
+   "address": "https://github.com/theKashey/react-remove-scroll-bar",
+   "files": [
+    {
+     "file": "texts/theKashey-react-remove-scroll-bar-40feef13e0eb-LICENSE",
+     "source": "https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/40feef13e0eb9df430e0e425c5664de93dc2750b/LICENSE",
+     "sha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84"
+    }
+   ],
+   "note": "the licence file of the package's repository at its default branch; the 2.3.8 package declares MIT and ships none"
+  },
+  {
+   "kind": "npm",
+   "name": "victory-vendor",
+   "version": "37.3.6",
+   "licence": "MIT AND ISC",
+   "address": "https://github.com/FormidableLabs/victory",
+   "files": [
+    {
+     "file": "texts/FormidableLabs-victory-d9d9ca2d5038-LICENSE.txt",
+     "source": "https://raw.githubusercontent.com/FormidableLabs/victory/d9d9ca2d5038d6ef9de91f2cef39e6fb2733baa6/LICENSE.txt",
+     "sha256": "34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4"
+    },
+    {
+     "file": "texts/d3-d3-04628441044a-LICENSE",
+     "source": "https://raw.githubusercontent.com/d3/d3/04628441044a8259892ea722146872eb7c58a41e/LICENSE",
+     "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
+    }
+   ],
+   "note": "the licence files of the victory monorepo at the v37.3.6 release that published victory-vendor 37.3.6 (MIT; the line breaks inside four GitHub addresses are in the upstream file itself), and of d3, whose ISC modules it vendors, at its default branch; the package declares MIT AND ISC and ships neither"
   }
  ]
 }

@@ -98,6 +98,23 @@ def refuse_blockers(
         )
 
 
+def strict_problems(notice: Notice) -> list[str]:
+    """Everything a strict publish refuses a notice for, one line each.
+
+    What no publish may ship (:attr:`Notice.refused`), every blocker, and every item
+    the notice could not read. :func:`refuse_blockers` and :func:`refuse_forbidden`
+    refuse on these in a publish; a backfill of a public release refuses on all of
+    them at once.
+    """
+    problems = [f"may not ship: {item}" for item in notice.refused]
+    problems += [
+        f"blocker: {e.component.name} {e.component.version}: {'; '.join(e.blockers)}"
+        for e in notice.blockers
+    ]
+    problems += [f"not read: {item}" for item in notice.unread]
+    return problems
+
+
 def refuse_forbidden(notice: Notice) -> None:
     """Refuse, in any mode, what no publish may ship: an AGPL component, or a
     JavaScript package manager (npm, npx, corepack, yarn, pnpm) in an image."""
