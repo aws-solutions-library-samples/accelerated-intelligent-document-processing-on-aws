@@ -51,7 +51,7 @@ from typing import Any
 from . import java, rpmdb
 
 #: Bumped whenever the recorded shape changes, so every cached scan is redone.
-SCAN_VERSION = 5
+SCAN_VERSION = 6
 
 #: Basenames read as licence text wherever they appear.
 LICENCE_FILE = re.compile(
@@ -427,20 +427,25 @@ def scan_layer(path: Path) -> dict[str, Any]:
                 kind = "executable"
             if kind is None and wants_text(name):
                 kind = "text"
-            # A package.json is read only for the package it names; it is metadata,
-            # not a packaged file whose digest the distribution check compares.
+            # A package.json names the package it belongs to, and is hashed like any
+            # other file, since a distribution package may install one. The layer is
+            # a stream, so its bytes are read once for both.
             if base == "package.json" and member.size <= MAX_PACKAGE_JSON:
                 handle = tar.extractfile(member)
+                raw = handle.read() if handle else b""
                 try:
-                    package_name = json.loads(handle.read() if handle else b"{}").get(
-                        "name"
-                    )
+                    package_name = json.loads(raw or b"{}").get("name")
                 except (ValueError, AttributeError):
                     package_name = None
                 if package_name in PACKAGE_MANAGER_PACKAGES:
                     record["package_managers"].append(
                         [name, f"the {package_name} package"]
                     )
+                if not name.startswith(UNHASHED_ROOTS):
+                    record["hashes"][name] = [
+                        hashlib.sha256(raw).hexdigest(),
+                        hashlib.md5(raw, usedforsecurity=False).hexdigest(),
+                    ]
                 continue
             hashed = not name.startswith(UNHASHED_ROOTS)
             if DATA_FILE.search(name) and not wants_text(name):

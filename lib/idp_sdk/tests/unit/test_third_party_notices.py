@@ -12,7 +12,7 @@ graph over a ``node_modules`` tree. What is pinned, and why:
 * **Nothing is dropped.** A component with no licence metadata is listed as
   ``NOT DECLARED``, and one whose licence names no known family is listed as
   declared; both appear in the component list and among the blockers, as does a
-  component with no licence text or whose source the bundle lacks. A notice that
+  component with no licence text. A notice that
   silently left a component out would be wrong in the one way a reader cannot
   detect.
 * **The distribution check is computed.** An image whose rpm packages are signed
@@ -962,7 +962,6 @@ def test_the_publisher_uploads_both_files_beside_the_images_once(
         assert (
             bundle.bundle_id.encode() in text and b"** silentlib; version 2.0" in text
         )
-        assert b"source/index.json" not in text and b"written offer" not in text
         monkeypatch.setattr(
             pub.s3_client, "put_object", lambda **_: pytest.fail("re-uploaded")
         )
@@ -2018,3 +2017,124 @@ def test_a_python_licence_is_shown_without_its_metadata_field_names(declared, sh
     )
     assert f"\nLicense: {shown}\n" in built.text()
     assert json.loads(built.json())["components"][0]["licenceDeclared"] == declared
+
+
+def test_an_agpl_package_referred_to_its_distribution_is_refused(tmp_path):
+    database = rpm_database(
+        [
+            rpm_header(
+                "ghostscript",
+                license="AGPL-3.0-or-later",
+                files=[("usr/bin/gs", b"gs", 0)],
+            ),
+            rpm_header(
+                "rpm",
+                files=[("usr/bin/rpm", b"rpm\n", 0), ("usr/bin/microdnf", b"dnf\n", 0)],
+            ),
+        ],
+        tmp_path / "agpl.sqlite",
+    )
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "signed",
+        out.blob(
+            layer_blob(
+                {
+                    "var/lib/rpm/rpmdb.sqlite": database,
+                    "usr/bin/gs": b"gs",
+                    "usr/bin/rpm": b"rpm\n",
+                    "usr/bin/microdnf": b"dnf\n",
+                    "etc/os-release": b'PRETTY_NAME="Amazon Linux 2023"\n',
+                }
+            )
+        ),
+    )
+    found = third_party.scan_images(out.write(), cache_dir=tmp_path / "c", workers=1)
+    assert found.inventory.checks["signed"].referable
+    with pytest.raises(
+        publishing.NoticeError, match="ghostscript 1.0-1.amzn2023 is under"
+    ):
+        third_party.refuse_forbidden_in_images(found)
+
+
+def test_a_package_file_a_later_layer_removes_keeps_the_image_from_being_referred(
+    tmp_path,
+):
+    out = Layout(tmp_path / "oci")
+    base = out.blob(base_layer(tmp_path))
+    slimmed = out.blob(layer_blob({"usr/bin/.wh.bash": b""}))
+    out.image("slimmed", base, slimmed)
+    check = _inventory(out.write(), tmp_path).checks["slimmed"]
+    assert not check.referable
+    assert any(
+        "1 files an rpm package installed are not in the image: bash: /usr/bin/bash"
+        in r
+        for r in check.reasons
+    ), check.reasons
+    removed = _debian_image(tmp_path, "deb", sources=DEBIAN_SOURCES)
+    assert removed.referable  # the Debian fixture's own files are all present
+
+
+def test_the_release_notice_names_the_images_json_that_is_uploaded(
+    tmp_path, monkeypatch
+):
+    import idp_sdk._core.publish as publish_module
+
+    layout = _manifest_layout(tmp_path)
+    monkeypatch.setattr(publish_module, "IMAGE_LAYOUT_DIR", str(layout))
+    monkeypatch.setattr(publish_module, "IMAGE_WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    found = _bare_publisher(tmp_path, monkeypatch).add_third_party_notices_to_images()
+    assert (
+        found.manifest_sha256
+        == hashlib.sha256((layout / "images.json").read_bytes()).hexdigest()
+    )
+
+
+def test_the_blocker_report_names_where_the_blockers_are_and_why():
+    built = notice.build(
+        version="9.9.9", components=[_npm("secret", "UNLICENSED")], texts={}
+    )
+    said: list[str] = []
+    publishing.refuse_blockers(built, {}, said.append)
+    assert said[0] == (
+        "Third-party notice: 1 blockers (a licence or its text is missing; each is "
+        'listed under "blockers" in third-party-inventory.json):'
+    )
+    assert said[1].endswith(
+        "secret 1.0.0: licence not determined; no licence text in the artifact"
+    )
+    assert "section" not in " ".join(said)
+    assert [b["name"] for b in json.loads(built.json())["blockers"]] == ["secret"]
+
+
+def test_a_debian_file_removed_by_a_later_layer_is_reported_and_a_slim_one_is_not(
+    tmp_path,
+):
+    def md5(data: bytes) -> str:
+        return hashlib.md5(data, usedforsecurity=False).hexdigest()
+
+    files = {
+        "var/lib/dpkg/status": b"Package: hello\nStatus: install ok installed\nVersion: 2.10-3\n",
+        "var/lib/dpkg/info/hello.md5sums": (
+            f"{md5(b'hi')}  usr/bin/hello\n{md5(b'man')}  usr/share/man/man1/hello.1.gz\n"
+        ).encode(),
+        "usr/bin/hello": b"hi",
+        "usr/bin/dpkg": b"dpkg",
+        "usr/bin/apt-get": b"apt",
+        "usr/share/doc/hello/copyright": b"License: GPL-2+\n",
+        "etc/os-release": b'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\n',
+        "etc/apt/sources.list.d/debian.sources": DEBIAN_SOURCES,
+    }
+    out = Layout(tmp_path / "oci")
+    base = out.blob(layer_blob(files))
+    out.image("slim", base)
+    out.image("removed", base, out.blob(layer_blob({"usr/bin/.wh.hello": b""})))
+    checks = _inventory(out.write(), tmp_path).checks
+    assert checks["slim"].referable, checks["slim"].reasons
+    assert not checks["removed"].referable
+    assert any(
+        "1 files a Debian package installed are not in the image: hello: /usr/bin/hello"
+        in r
+        for r in checks["removed"].reasons
+    )

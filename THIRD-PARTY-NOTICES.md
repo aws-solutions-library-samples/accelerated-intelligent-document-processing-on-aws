@@ -41,7 +41,7 @@ Linux or Debian) says so and names the distribution's source package for each
 installed version, instead of listing each package; the JSON inventory still lists
 every package. The conditions are checked for every image each time: each package
 carries a vendor signature (Amazon Linux) or comes from an apt configuration that
-accepts only the Debian archive (Debian), no file differs from its package, each
+accepts only the Debian archive (Debian), no file differs from its package or has been removed, each
 package's licence and copyright files are in the image, and the package manager is
 in the image. An image that fails has its packages listed one by one.
 

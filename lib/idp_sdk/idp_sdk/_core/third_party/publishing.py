@@ -77,8 +77,8 @@ def refuse_blockers(
         return
     if blockers:
         log(
-            f"Third-party notice: {len(blockers)} blockers (a licence, licence text or "
-            "source is missing; section 5 of the notice):"
+            f"Third-party notice: {len(blockers)} blockers (a licence or its text is "
+            f'missing; each is listed under "blockers" in {INVENTORY_FILE}):'
         )
     for entry in blockers:
         log(

@@ -240,6 +240,21 @@ def _apt_sources_signed(view: ImageView) -> tuple[bool, str]:
     return True, ""
 
 
+#: What Debian's slim images tell dpkg not to unpack (``path-exclude`` in
+#: ``/etc/dpkg/dpkg.cfg.d/docker``): their packages' files there are recorded but
+#: never installed, so their absence is not a removal. Copyright files are
+#: checked on their own.
+_DEBIAN_SLIM_PATHS = (
+    "usr/share/doc/",
+    "usr/share/man/",
+    "usr/share/info/",
+    "usr/share/locale/",
+    "usr/share/groff/",
+    "usr/share/lintian/",
+    "usr/share/linda/",
+)
+
+
 def distribution_check(
     image: str,
     view: ImageView,
@@ -272,6 +287,7 @@ def distribution_check(
         ):
             reasons.append("the rpm package manager is not in the image")
         unsigned, foreign, modified, licence_missing = [], [], [], []
+        absent: list[str] = []
         for package in rpm_packages:
             name = package.get("name", "?")
             if "error" in package:
@@ -297,8 +313,14 @@ def distribution_check(
                     continue
                 if not verify & rpmdb.VERIFY_DIGEST:
                     continue
-                current = view.hashes.get(path)
-                if current is None or column is None:
+                # A merged /usr records /lib64/x and installs usr/lib64/x.
+                current = view.hashes.get(path) or view.hashes.get(merged_usr(path))
+                if current is None:
+                    present = view.exists(path) or view.exists(merged_usr(path))
+                    if not present and not path.startswith(layers.UNHASHED_ROOTS):
+                        absent.append(f"{name}: /{path}")
+                    continue
+                if column is None:
                     continue
                 checked += 1
                 if current[column] != digest:
@@ -319,6 +341,11 @@ def distribution_check(
             reasons.append(
                 f"{len(licence_missing)} rpm licence files are missing: {', '.join(sorted(licence_missing)[:10])}"
             )
+        if absent:
+            reasons.append(
+                f"{len(absent)} files an rpm package installed are not in the image: "
+                f"{', '.join(sorted(absent)[:10])}"
+            )
     if deb_packages:
         manager = "dpkg" if not manager else manager + " and dpkg"
         if not view.exists("usr/bin/dpkg") or not view.exists("usr/bin/apt-get"):
@@ -329,14 +356,20 @@ def distribution_check(
         if not signed:
             reasons.append(why)
         modified, missing_copyright = [], []
+        removed: list[str] = []
         for package in deb_packages:
             name = package["name"].split(":", 1)[0]
             directory = view.resolve_dir(f"usr/share/doc/{name}")
             if not view.exists(f"{directory}/copyright"):
                 missing_copyright.append(name)
             for path, digest in md5sums.get(name, {}).items():
-                current = view.hashes.get(path)
+                # A merged /usr records /lib64/x and installs usr/lib64/x.
+                current = view.hashes.get(path) or view.hashes.get(merged_usr(path))
                 if current is None:
+                    present = view.exists(path) or view.exists(merged_usr(path))
+                    if not present and not path.startswith(layers.UNHASHED_ROOTS):
+                        if not path.startswith(_DEBIAN_SLIM_PATHS):
+                            removed.append(f"{name}: /{path}")
                     continue
                 checked += 1
                 if current[1] != digest:
@@ -344,6 +377,11 @@ def distribution_check(
         if modified:
             reasons.append(
                 f"{len(modified)} files differ from their Debian package: {', '.join(sorted(modified)[:10])}"
+            )
+        if removed:
+            reasons.append(
+                f"{len(removed)} files a Debian package installed are not in the image: "
+                f"{', '.join(sorted(removed)[:10])}"
             )
         if missing_copyright:
             reasons.append(

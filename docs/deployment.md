@@ -512,7 +512,7 @@ they are.
 Operating system packages are checked image by image: every package must carry a
 vendor signature in its header (rpm; its presence and key ID are read, the signature
 is not verified cryptographically) or come from an apt configuration that accepts
-only the Debian archive, no file may differ from its package, the licence and
+only the Debian archive, no file may differ from its package or have been removed by a later layer, the licence and
 copyright files must be present, and the package manager must be in the image. The
 packages of an image that passes are referred to their distribution (Amazon Linux or
 Debian) and its source packages in one entry; an image that fails has its packages

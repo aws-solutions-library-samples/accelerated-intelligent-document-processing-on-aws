@@ -10,6 +10,7 @@ Upload artifacts to S3 bucket for deployment with CloudFormation
 """
 
 import concurrent.futures
+import dataclasses
 import hashlib
 import json
 import os
@@ -1207,6 +1208,14 @@ STDERR:
         if not enabled:
             return None
         changed = third_party.add_notices_to_images(layout, found, version=self.version)
+        # The layers rewrite images.json, so the release notice names the one that
+        # is uploaded, not the one the scan read.
+        found = dataclasses.replace(
+            found,
+            manifest_sha256=hashlib.sha256(
+                (layout / image_publish.IMAGES_MANIFEST).read_bytes()
+            ).hexdigest(),
+        )
         self.third_party_images_found = found
         self.console.print(
             f"[green]✅ Third-party notice added to {len(changed)} images at "

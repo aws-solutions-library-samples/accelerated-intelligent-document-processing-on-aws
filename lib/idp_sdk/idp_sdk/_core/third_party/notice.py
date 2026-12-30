@@ -223,6 +223,13 @@ class Notice:
             for e in self.entries
             if "AGPL" in licences.families(e.licence)
         ]
+        # An operating system package referred to its distribution is in no entry,
+        # and is refused all the same.
+        found += [
+            f"{c.name} {c.version} is under {c.declared} (AGPL)"
+            for c in self.referred
+            if "AGPL" in licences.families(c.declared)
+        ]
         found += [f"{image}: {what}" for image, what in self.package_managers]
         return found
 
@@ -303,7 +310,7 @@ class Notice:
                 "License: as each package states, in the image's package database",
                 f"{images} holds {check.packages} {check.distribution} packages, installed "
                 f"by {manager}. When this file was generated, {signed}, every file whose "
-                "digest the package manager recorded still had that digest (configuration "
+                "digest the package manager recorded was in the image with that digest (configuration "
                 "files excepted, as the package manager's own verification does), each "
                 "package's licence and copyright files were in the image, and the package "
                 "manager was in the image. They are unmodified distribution packages: their "
