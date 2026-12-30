@@ -16,6 +16,7 @@ For a guided tour of the main features, with the eight-minute overview video and
 
 - [Overview & Getting Started](#overview--getting-started)
 - [IDP in Action walkthroughs](#idp-in-action-walkthroughs)
+- [Korean](#korean)
 - [External Presentations & Demos](#external-presentations--demos)
 - [Web User Interface](#web-user-interface)
 - [Command Line Interface (CLI)](#command-line-interface-cli)
@@ -134,6 +135,43 @@ The pricing table behind every cost estimate, capacity planning from the tokens 
 https://github.com/user-attachments/assets/ccb92a67-c075-4163-8c56-d122b2184a69
 
 **Related Documentation**: [Capacity Planning](./capacity-planning.md), [Multi-Tenant Isolation](./multi-tenancy.md)
+
+---
+
+## Korean
+
+Narrated in Korean (Amazon Polly) with English subtitles, recorded in the Korean web UI with sample and made-up data. See [Interface language](./web-ui.md#interface-language) for switching the web UI to Korean.
+
+### The GenAI IDP Accelerator in Korean: from documents to decisions
+The whole product in Korean, for new viewers. Quick Start drafts a document class for Korean electronic tax invoices from a plain-language description, the sample lending packet is split into six documents, classified and extracted with a confidence score and a page location for every value, a pay slip below its confidence threshold is checked in a review queue, and the Knowledge Base answers a Korean question about English documents in Korean, citing its source. Each document's itemized cost closes the tour.
+
+**Duration**: ~4 minutes
+
+URL_OVERVIEW
+
+**Related Documentation**: [Interface language](./web-ui.md#interface-language), [IDP in Action](./idp-in-action.md), [Language Support](./languages.md)
+
+---
+
+### Korean documents, end to end, in the Korean web UI
+A Korean medical claim packet from start to finish. One PDF holding a medical bill receipt, a medical certificate and a prescription is split into three documents and classified, the receipt's fields are extracted with confidence scores and highlighted on the page, a routing rule written in Korean sends a large claim to a reviewer, the review is completed, and the Knowledge Base answers a Korean question about another claim with the document it drew from.
+
+**Duration**: ~3 minutes
+
+URL_END_TO_END
+
+**Related Documentation**: [Interface language](./web-ui.md#interface-language), [Review Queues](./review-queues.md), [Language Support](./languages.md)
+
+---
+
+### Korean documents in one minute
+The same Korean medical claim packet in one minute: split, classified, extracted with a confidence score and a page location for every value, and routed to a reviewer with a review reason in Korean.
+
+**Duration**: ~1 minute
+
+URL_ONE_MINUTE
+
+**Related Documentation**: [Interface language](./web-ui.md#interface-language)
 
 ---
 
