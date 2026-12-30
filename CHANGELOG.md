@@ -104,6 +104,8 @@ This release tightens access controls across the solution: who can change config
 
 - **`make test` and `make test-packages-cicd` run several test suites at once.** The running suites share every CPU of the machine by default; `TEST_CPUS=4` caps them at four CPUs, and `TEST_CPUS=1` runs one suite at a time with its output shown live. Both commands stop with an error when `PYTEST_WORKERS` or `PYTEST_XDIST` is set without `TEST_CPUS`, which replaces them there. See [Testing](docs/testing.md). (#3076)
 
+- **Function images no longer carry the `idp_common` library's own test code, and a sample image has been removed.** The `idp_common` wheel had been installing its `tests` and `manual_tests` packages into every function image that uses it; it now holds only the library. One sample image was removed from `samples/` and from the sample documents a stack offers; the license notebook and test that used it now draw a fictitious card, and the inference-hook walkthroughs use a page of the synthetic insurance sample.
+
 ### Fixed
 
 - **The Strands Decider image states how its bundled model files were derived from their upstream releases.** `/licenses/MODIFICATIONS.md` names each file under `/opt/model`, the upstream model and revision it comes from, its licence, and how the build changed it (the adapter merge, the GGUF conversions and the quantization, with the tool versions), written by the publish from the same pins it builds with. **Action:** update an installed Decision Model: Strands Decider extension (0.1.10) when it shows **Update available** ([Decision Model: Strands Decider](docs/extensions/decision-model-decider.md#how-the-image-is-built)).
