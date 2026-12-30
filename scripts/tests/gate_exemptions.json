@@ -3858,7 +3858,7 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Each entry is one component, and its own reason names its licence. Three are libraries AWS's Python runtime copies into /var/lang/lib of the Lambda Python base image without the package manager: bzip2's libbz2 is under the permissive bzip2-1.0.6 licence, and xz's liblzma and SQLite's libsqlite3 are in the public domain, so no licence asks for their source. Two are libraries a wheel bundles: ICU in the pypdfium2 wheel, whose licence file names the GPL only for ICU4C's autoconf build scripts, which the wheel does not contain, and the GCC OpenMP runtime in the scikit-learn wheel, under the GCC Runtime Library Exception. Why JUDGEMENT: what a licence requires is a reading of the licence text, which no check here can compute. The loader refuses a pattern or an unknown group, so an entry cannot widen past one component in its groups.",
+      "reason": "Each entry is one component, and its own reason names its licence. Three are libraries AWS's Python runtime copies into /var/lang/lib of the Lambda Python base image without the package manager: bzip2's libbz2 is under the permissive bzip2-1.0.6 licence, and xz's liblzma and SQLite's libsqlite3 are in the public domain, so no licence asks for their source. One is a library a wheel bundles: the GCC OpenMP runtime in the scikit-learn wheel, under the GCC Runtime Library Exception. Why JUDGEMENT: what a licence requires is a reading of the licence text, which no check here can compute. The loader refuses a pattern or an unknown group, so an entry cannot widen past one component in its groups.",
       "ratchet": "staleness",
       "ratchetEvidence": "lib/idp_sdk/idp_sdk/_core/sources/detect.py"
     }

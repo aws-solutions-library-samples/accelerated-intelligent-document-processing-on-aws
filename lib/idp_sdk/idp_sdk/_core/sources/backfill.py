@@ -15,8 +15,8 @@ The sources describe exactly what customers downloaded, so nothing is rebuilt:
    bytes hash to the digest: the same bytes, not a rebuild.
 3. The images are checked against this checkout's ``third-party-sources.json``
    (with the components of their third-party inventory in the class whose source a
-   release publishes, as a publish checks them; the web UI's packages are not
-   backfilled),
+   release publishes, as a publish checks them, and the web UI's packages added
+   from the release tag's UI lockfile),
    with the base images named by the release tag's ``images/base-images.lock.json``,
    as a publish checks them, except for the notice files, which the release's images
    predate: a component the spec does not list at the version found stops the
@@ -484,6 +484,7 @@ def backfill(
         ))  # fmt: skip
     planner = s3 or anon
     scans = Path(cache_dir) / "sources" / "scans"
+    derive = release.deriver(Path(cache_dir) / "sources" / "downloads", fetch)
     # The release's components in the class whose source a release publishes, from
     # its third-party inventory, read once; an extension's images are some of them.
     classes = detect.class_findings(
@@ -515,10 +516,14 @@ def backfill(
             # sources/, as a publish does; the release's gets the rest, and the web
             # UI's packages once its lockfile's components are checked.
             images = [i for i in images if not spec.extension_of(i.group)]
-            target.packages = detect.held_packages(spec, images)
+        try:
+            held = [p for i in images for p in release.image_packages(spec, i, derive)]
+        except SourcesError as error:
+            target.problems.append(str(error))
+            held = []
+        target.packages = list({p.key: p for p in held}.values())
+        if whole:
             target.packages += _web_ui_packages(spec, target, source_dir)
-        else:
-            target.packages = detect.held_packages(spec, images)
         if not target.packages:
             continue
         root = f"{target.prefix_and_version}/{SOURCES_DIR}"

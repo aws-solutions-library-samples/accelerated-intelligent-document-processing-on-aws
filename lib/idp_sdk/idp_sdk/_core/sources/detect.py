@@ -41,6 +41,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ..images.sources_spec import NOTICE_NAME, NOTICES_ROOT, Spec, render_notice
+from .upstream import derivable
 
 #: Bumped when what a layer scan records changes, so older records are not reused.
 SCAN_VERSION = 2
@@ -269,6 +270,8 @@ def check_image(spec: Spec, image: ImageFindings, notices: bool = True) -> list:
             continue
         if spec.skipped(finding.kind, finding.name, image.group):
             continue
+        if finding.licence and derivable(finding.kind, finding.name, finding.version):
+            continue  # its source is derived from upstream (derived_findings)
         unlisted.setdefault((finding.name, finding.version), finding)
     for (name, version), finding in sorted(unlisted.items()):
         if finding.licence and image.group is not None:
@@ -298,8 +301,8 @@ def check_image(spec: Spec, image: ImageFindings, notices: bool = True) -> list:
             )
         problems.append(
             f"image {image.key} holds {name} {version} ({finding.kind}, "
-            f"/{finding.path}), and {hint}: add its source to third-party-sources.json "
-            "(python -m idp_sdk._core.sources pin --help)"
+            f"/{finding.path}), and {hint}: pin its source in third-party-sources.json "
+            "(Third-party sources in docs/deployment.md says how)"
         )
     if image.group is None or not notices:
         return problems
@@ -329,6 +332,21 @@ def check_image(spec: Spec, image: ImageFindings, notices: bool = True) -> list:
                     f"pins ({item.origin})"
                 )
     return problems
+
+
+def derived_findings(spec: Spec, image: ImageFindings) -> list:
+    """The image's class findings no pinned package covers and no entry skips, whose
+    source :mod:`.upstream` derives (an exact PyPI, npm, Maven or CPython release)."""
+    found = []
+    for finding in image.findings:
+        if (
+            finding.licence
+            and package_of(spec, finding, image.group) is None
+            and not spec.skipped(finding.kind, finding.name, image.group)
+            and derivable(finding.kind, finding.name, finding.version)
+        ):
+            found.append(finding)
+    return found
 
 
 def held_packages(spec: Spec, images) -> list:

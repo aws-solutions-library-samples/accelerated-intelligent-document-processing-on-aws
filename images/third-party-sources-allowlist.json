@@ -27,15 +27,6 @@
   },
   {
    "ecosystem": "native-library",
-   "name": "icu (in the pypdfium2 wheel)",
-   "reason": "ICU, built into the pypdfium2 wheel's libpdfium, is under the Unicode-3.0 licence; the GPL-3.0 its licence file also names covers only ICU4C's config.guess and config.sub build scripts, under the Autoconf exception, and no build script is in the wheel.",
-   "groups": [
-    "lambda-python",
-    "idp-data-generator"
-   ]
-  },
-  {
-   "ecosystem": "native-library",
    "name": "libgomp.so.1.0.0 (in the scikit_learn wheel)",
    "reason": "The GCC OpenMP runtime the scikit-learn wheel bundles is under GPL-3.0-or-later WITH the GCC Runtime Library Exception 3.1, which permits distributing it with the compiled program under any terms, so no licence asks for its source.",
    "groups": [

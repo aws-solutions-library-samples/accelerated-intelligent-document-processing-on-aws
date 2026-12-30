@@ -23,6 +23,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NoReturn
 from urllib.parse import quote
 
@@ -1426,6 +1427,7 @@ STDERR:
             "[cyan]Checking and publishing third-party sources...[/cyan]"
         )
         found = getattr(self, "third_party_images_found", None)
+        self.check_web_ui_lockfile_sources()
         try:
             uploads = third_party_sources.release.publish_all_sources(
                 self.s3_client,
@@ -1478,6 +1480,25 @@ STDERR:
                     )
                 )
         return targets
+
+    def check_web_ui_lockfile_sources(self):
+        """Before any source is uploaded, check the web UI's lockfile against the
+        spec's web UI group: every production package in the class whose source a
+        release publishes is covered, and every package of the group is there.
+
+        The lockfile lists at least what the bundle holds (``webui.lockfile_inventory``),
+        so this needs no built bundle; ``check_web_ui_sources`` confirms the result
+        against the bundle's own module graph when the notice is generated.
+        """
+        lockfile = Path("src/ui/package-lock.json")
+        if not lockfile.is_file() or not Path(third_party_sources.SPEC_FILE).is_file():
+            return
+        components, _texts = third_party.webui.lockfile_inventory(
+            lockfile.parent, bundle="the web UI", registry_ui_dir=lockfile.parent
+        )
+        for component in components:
+            component.web_ui = True
+        self.check_web_ui_sources(SimpleNamespace(components=components))
 
     def check_web_ui_sources(self, ui):
         """Fail unless every component of the web UI bundle (``ui``, its inventory) in

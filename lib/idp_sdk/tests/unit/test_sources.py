@@ -1106,7 +1106,6 @@ def test_the_checked_in_skip_list_is_exact_and_scoped():
     spec = spec_module.load_spec(REPO)
     assert sorted((e["name"], tuple(e["groups"])) for e in spec.not_shipped) == [
         ("bzip2", ("lambda-python",)),
-        ("icu (in the pypdfium2 wheel)", ("lambda-python", "idp-data-generator")),
         (
             "libgomp.so.1.0.0 (in the scikit_learn wheel)",
             ("lambda-python", "idp-data-generator"),
@@ -1371,7 +1370,7 @@ def test_an_extension_layout_publishes_what_its_classes_and_detectors_find(
     ]
 
 
-def test_a_class_component_no_package_covers_fails_naming_its_licence(
+def test_a_class_component_no_package_covers_fails_unless_its_source_is_derived(
     generator_project, tmp_path
 ):
     layout = generator_layout(tmp_path / "oci", generator_project)
@@ -1380,15 +1379,29 @@ def test_a_class_component_no_package_covers_fails_naming_its_licence(
         component("runtime", "CPython", "3.12.16", "PSF-2.0", ["gen-ext/runtime"]),
         component("deb", "libc6", "2.36", "LGPL-2.1", ["gen-ext/runtime"]),
     ]
+    # An exact PyPI or CPython release is derived from upstream, not refused.
+    spec, images = release.check_layouts(
+        generator_project, [layout], tmp_path / "cache", components=extra
+    )
+    derived = {f.name for f in detect.derived_findings(spec, images[0])}
+    assert derived == {"certifi", "CPython"}  # libc6 is the distribution's
+    # A library a wheel bundles has no such rule: it needs a pinned source.
+    bundled = extra + [
+        component(
+            "native-library", "libx.so.1 (in the y wheel)", "", "MPL-2.0",
+            ["gen-ext/runtime"],
+        )
+    ]  # fmt: skip
     with pytest.raises(spec_module.SourcesError) as raised:
         release.check_layouts(
-            generator_project, [layout], tmp_path / "cache", components=extra
+            generator_project, [layout], tmp_path / "c2", components=bundled
         )
     message = str(raised.value)
-    assert "holds certifi 2026.11.20" in message and "(MPL-2.0)" in message
-    assert "holds CPython 3.12.16" in message
-    # A distribution package is referred to its distribution, never required here.
+    assert "holds libx.so.1 (in the y wheel)" in message and "(MPL-2.0)" in message
     assert "libc6" not in message and "requests" not in message
+    # Planning without a way to derive is refused rather than silently short.
+    with pytest.raises(spec_module.SourcesError, match="no way to derive"):
+        release.plan_sources(spec, images)
 
 
 def test_a_moved_ffmpeg_version_or_an_unreadable_one_fails(generator_project, tmp_path):
@@ -2156,8 +2169,239 @@ def test_an_extension_holding_certifi_gets_certifi_s_source(tmp_path):
     assert s3.objects["ext/1.0.0/sources/certifi-2026.11.20.tar.gz"][0] == CERTIFI
     # A class component the host spec does not cover still fails the extension.
     other = [component("python", "certifi", "2027.1.1", "MPL-2.0", ["market-ext/fn"])]
-    with pytest.raises(spec_module.SourcesError, match="holds certifi 2027.1.1"):
+    with pytest.raises(spec_module.SourcesError, match="certifi 2027.1.1"):
         release.publish_release_sources(
             FakeS3(), "bucket", "ext/1.0.0", project, [layout], tmp_path / "c3",
             "1.0.0", fetch=fake_fetch({}), components=other,
         )  # fmt: skip
+
+
+# ── Sources derived from upstream, for an image on any base ──
+
+from idp_sdk._core.sources import upstream  # noqa: E402
+
+UV_BASE = "sha256:" + "6" * 64
+PY313 = b"a cpython 3.13.11 archive"
+
+
+def _pypi_listing(name, version, data, filename=None):
+    filename = filename or f"{name}-{version}.tar.gz"
+    return json.dumps(
+        {
+            "urls": [
+                {
+                    "packagetype": "bdist_wheel",
+                    "filename": f"{name}-{version}-py3-none-any.whl",
+                },
+                {
+                    "packagetype": "sdist",
+                    "filename": filename,
+                    "url": f"https://files.example.test/{filename}",
+                    "digests": {"sha256": _sha(data)},
+                    "size": len(data),
+                },
+            ]
+        }
+    ).encode()
+
+
+def _good_signature(path, signature, key, fingerprint):
+    assert signature.read_bytes() == b"signature" and key.read_bytes() == b"key"
+    assert fingerprint == upstream.CPYTHON_SIGNERS["3.13"][0]
+
+
+CPYTHON_UPSTREAM = {
+    "https://www.python.org/ftp/python/3.13.11/Python-3.13.11.tar.xz": PY313,
+    "https://www.python.org/ftp/python/3.13.11/Python-3.13.11.tar.xz.asc": b"signature",
+    upstream.CPYTHON_SIGNERS["3.13"][1]: b"key",
+}
+
+
+def test_an_image_on_a_base_no_group_names_gets_its_cpython_and_certifi_derived(
+    tmp_path,
+):
+    """An extension image on its own Debian Python base (no group of the host spec,
+    no spec in the extension) holding CPython 3.13.11 and certifi publishes both
+    sources, fetched from python.org and PyPI and checked against them."""
+    project = write_project(tmp_path / "host")
+    layout = write_layout(tmp_path / "oci", [("auto-optimizer/agent", UV_BASE, [{}])])
+    held = [
+        component("runtime", "CPython", "3.13.11", "PSF-2.0", ["auto-optimizer/agent"]),
+        component("python", "certifi", "2026.11.20", "License: MPL-2.0", ["auto-optimizer/agent"]),
+        component("native-library", "icu (in the pypdfium2 wheel)", "", "Unicode-3.0 OR ICU", ["auto-optimizer/agent"]),
+    ]  # fmt: skip
+    fetch = fake_fetch(
+        {
+            **CPYTHON_UPSTREAM,
+            collect.PYPI_RELEASE_URL.format(project="certifi", version="2026.11.20"): _pypi_listing("certifi", "2026.11.20", CERTIFI),
+            "https://files.example.test/certifi-2026.11.20.tar.gz": CERTIFI,
+        }
+    )  # fmt: skip
+    s3 = FakeS3()
+    result = release.publish_release_sources(
+        s3, "bucket", "ext/0.2.1", project, [layout], tmp_path / "cache", "0.2.1",
+        fetch=fetch, components=held, signature_check=_good_signature,
+    )  # fmt: skip
+    files = {p["name"]: p["files"][0] for p in result.manifest["packages"]}
+    assert set(files) == {"certifi", "cpython"}
+    assert files["cpython"]["sha256"] == _sha(PY313)
+    assert s3.objects["ext/0.2.1/sources/cpython-3.13.11.tar.xz"][0] == PY313
+    assert s3.objects["ext/0.2.1/sources/certifi-2026.11.20.tar.gz"][0] == CERTIFI
+
+
+def test_a_derived_source_that_does_not_match_its_upstream_fails_naming_it(tmp_path):
+    project = write_project(tmp_path / "host")
+    layout = write_layout(tmp_path / "oci", [("ext/agent", UV_BASE, [{}])])
+    held = [component("python", "certifi", "2026.11.20", "MPL-2.0", ["ext/agent"])]
+    fetch = fake_fetch(
+        {
+            collect.PYPI_RELEASE_URL.format(project="certifi", version="2026.11.20"): _pypi_listing("certifi", "2026.11.20", CERTIFI),
+            "https://files.example.test/certifi-2026.11.20.tar.gz": b"other bytes",
+        }
+    )  # fmt: skip
+    s3 = FakeS3()
+    with pytest.raises(spec_module.SourcesError, match="certifi 2026.11.20"):
+        release.publish_release_sources(
+            s3, "bucket", "ext/1", project, [layout], tmp_path / "cache", "1",
+            fetch=fetch, components=held,
+        )  # fmt: skip
+    assert s3.objects == {}
+
+
+def test_a_component_no_rule_derives_still_needs_a_pinned_source(tmp_path):
+    project = write_project(tmp_path / "host")
+    layout = write_layout(tmp_path / "oci", [("ext/agent", UV_BASE, [{}])])
+    held = [
+        component(
+            "native-library",
+            "libav.so.1 (in the x wheel)",
+            "",
+            "LGPL-2.1",
+            ["ext/agent"],
+        )
+    ]
+    with pytest.raises(spec_module.SourcesError, match="libav.so.1") as raised:
+        release.check_layouts(project, [layout], tmp_path / "cache", components=held)
+    assert "pin --help" not in str(raised.value)
+    assert "docs/deployment.md" in str(raised.value)
+
+
+def test_upstream_derives_npm_and_maven_and_refuses_what_it_cannot_check(tmp_path):
+    import base64
+
+    tgz = b"an npm tarball"
+    npm_meta = json.dumps(
+        {
+            "dist": {
+                "tarball": "https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz",
+                "integrity": "sha512-"
+                + base64.b64encode(hashlib.sha512(tgz).digest()).decode(),
+            }
+        }
+    ).encode()
+    jar = b"a sources jar"
+    base = "https://repo1.maven.org/maven2/org/example/lib/2.0"
+    fetch = fake_fetch(
+        {
+            collect.NPM_VERSION_URL.format(package="pkg", version="1.0.0"): npm_meta,
+            "https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz": tgz,
+            f"{base}/lib-2.0-sources.jar": jar,
+            f"{base}/lib-2.0-sources.jar.sha1": hashlib.sha1(jar, usedforsecurity=False).hexdigest().encode(),
+        }
+    )  # fmt: skip
+    npm = upstream.derive(
+        detect.Finding("pkg", "1.0.0", "x", "npm", licence="MPL-2.0"), tmp_path, fetch
+    )
+    assert npm.sha256 == _sha(tgz) and npm.file_name == "pkg-1.0.0.tgz"
+    maven = upstream.derive(
+        detect.Finding("org.example:lib", "2.0", "x", "maven", licence="EPL-2.0"),
+        tmp_path,
+        fetch,
+    )
+    assert maven.sha256 == _sha(jar) and maven.ext == "sources.jar"
+    no_sdist = json.dumps(
+        {"urls": [{"packagetype": "bdist_wheel", "filename": "w.whl"}]}
+    ).encode()
+    with pytest.raises(spec_module.SourcesError, match="no source distribution"):
+        upstream.derive(
+            detect.Finding("wheelonly", "1.0", "x", "python", licence="LGPL-3.0"),
+            tmp_path,
+            fake_fetch(
+                {
+                    collect.PYPI_RELEASE_URL.format(
+                        project="wheelonly", version="1.0"
+                    ): no_sdist
+                }
+            ),
+        )
+    with pytest.raises(spec_module.SourcesError, match="Sigstore"):
+        upstream.derive(
+            detect.Finding("CPython", "3.14.2", "x", "runtime", licence="PSF-2.0"),
+            tmp_path,
+            fake_fetch({}),
+        )
+    assert upstream.derivable("runtime", "CPython", "3.13.11")
+    assert not upstream.derivable("runtime", "Java runtime", "21.0.1")
+    assert not upstream.derivable("python", "x", "")
+    assert not upstream.derivable("native-library", "libx.so", "1")
+
+
+def test_icu_s_licence_file_reads_as_unicode_not_gpl():
+    """ICU's licence file ends with the GPL of its Autoconf build scripts, which no
+    binary contains; named from the text, ICU is Unicode-3.0 OR ICU."""
+    from idp_sdk._core.third_party import licences
+
+    text = (
+        "UNICODE LICENSE V3\n\nCOPYRIGHT AND PERMISSION NOTICE\n"
+        "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
+        "\n----------------------------------------------------------------------\n\n"
+        "ICU License - ICU 1.8.1 to ICU 57.1\n"
+        "\n----------------------------------------------------------------------\n\n"
+        "File: config.guess (only for ICU4C)\n"
+        "under the terms of the GNU General Public License as published by the Free\n"
+        "Software Foundation; either version 3 of the License, or (at your option)\n"
+        "As a special exception to the GNU General Public License, if you distribute\n"
+        "this file as part of a program that contains a configuration script\n"
+        "generated by Autoconf, you may include it under the same terms.\n"
+    )
+    named = licences.identify_all(text)
+    assert "GPL" not in named and "Unicode" in named
+    assert not licences.source_published_class("native-library", named)
+
+
+def test_the_publisher_checks_the_web_ui_lockfile_before_uploading_sources(
+    generator_project, monkeypatch
+):
+    monkeypatch.chdir(generator_project)
+    pub = _idp_publisher(FakeS3())
+    pub.sources_mode = "on"
+    pub.check_web_ui_lockfile_sources()  # no lockfile: nothing to check
+    ui = generator_project / "src" / "ui"
+    ui.mkdir(parents=True)
+    lock = {
+        "name": "ui",
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"name": "ui", "version": "1.0.0"},
+            "node_modules/dompurify": {
+                "version": "3.5.0",
+                "license": "(MPL-2.0 OR Apache-2.0)",
+                "resolved": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz",
+                "integrity": "sha512-AAAA",
+            },
+        },
+    }
+    (ui / "package-lock.json").write_text(json.dumps(lock))
+    pub.check_web_ui_lockfile_sources()
+    lock["packages"]["node_modules/jszip"] = {
+        "version": "3.10.1",
+        "license": "(MIT OR GPL-3.0-or-later)",
+        "resolved": "https://registry.npmjs.org/jszip/-/jszip-3.10.1.tgz",
+        "integrity": "sha512-AAAA",
+    }
+    (ui / "package-lock.json").write_text(json.dumps(lock))
+    with pytest.raises(Exception, match="jszip 3.10.1"):
+        pub.check_web_ui_lockfile_sources()
+    (generator_project / spec_module.SPEC_FILE).write_text("{}")
+    with pytest.raises(Exception, match="schemaVersion"):
+        pub.check_web_ui_lockfile_sources()

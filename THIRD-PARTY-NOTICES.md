@@ -59,8 +59,11 @@ javaparser-core, Saxon-HE and ECJ, shaded into the decision engine's jar;
 dompurify and jszip in the web UI; and, in the Test Set Generator extension's
 runtime image, its CPython, certifi, svglib, pyphen, and the FFmpeg and Qt libraries
 the opencv-python wheel bundles, with opencv-python's own source. The set is derived from the built
-images and the web UI's module graph by that rule, and `third-party-sources.json`
-pins each source. The release's sources are in `<prefix>/<version>/sources/`, and
+images and the web UI's module graph by that rule. `third-party-sources.json` pins
+the sources the images name in their `SOURCES.txt`, and a PyPI, npm, Maven or
+CPython release that no pin covers, in an image on any base, has its source
+derived from its upstream at the installed version and checked against what that
+upstream publishes. The release's sources are in `<prefix>/<version>/sources/`, and
 an extension's own (the Test Set Generator's) in
 `<prefix>/extensions/<extension id>/<extension version>/sources/`, each with a
 `SOURCES-MANIFEST.json`. The attribution files do not publish that source. Publishing

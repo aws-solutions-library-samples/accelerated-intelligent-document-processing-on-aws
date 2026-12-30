@@ -161,8 +161,9 @@ def check_web_ui(
                 f"{label} holds {finding.name} {finding.version} ({finding.kind}), "
                 f"whose licence ({finding.licence}) puts it in the class whose source a "
                 "release publishes, and no package of third-party-sources.json covers "
-                f"it for {group or 'that bundle'}: add its source to "
-                "third-party-sources.json (python -m idp_sdk._core.sources pin --help)"
+                f"it for {group or 'that bundle'}: pin its source in "
+                "third-party-sources.json (Third-party sources in docs/deployment.md "
+                "says how)"
             )
     if group is not None:
         for package in spec.for_group(group, current=True):
@@ -201,11 +202,41 @@ def _sorted(packages: Iterable) -> list:
     return sorted(unique.values(), key=lambda p: (p.name.lower(), p.version))
 
 
+def deriver(cache_dir: Path, fetch: collect.Fetch | None = None, signature_check=None):
+    """A memoised :func:`upstream.derive` over ``cache_dir``, for :func:`plan_sources`."""
+    from . import upstream
+
+    derived: dict = {}
+
+    def derive(finding):
+        key = (finding.kind, finding.name, finding.version)
+        if key not in derived:
+            derived[key] = upstream.derive(
+                finding, cache_dir, fetch=fetch, signature_check=signature_check
+            )
+        return derived[key]
+
+    return derive
+
+
+def image_packages(spec: Spec, image, derive=None) -> list:
+    """The sources one image needs: the pinned packages it holds, and the source
+    derived from upstream for each class finding no pinned package covers."""
+    found = detect.derived_findings(spec, image)
+    if found and derive is None:
+        raise SourcesError(
+            f"image {image.key} holds components whose source is derived from "
+            "upstream, and this step was given no way to derive it"
+        )
+    return detect.held_packages(spec, [image]) + [derive(f) for f in found]
+
+
 def plan_sources(
     spec: Spec,
     images: list,
     extensions: Iterable[ExtensionTarget] | None = None,
     web_ui: bool = False,
+    derive=None,
 ) -> SourcesPlan:
     """The packages each ``sources/`` gets; :class:`SourcesError` for a misplaced one.
 
@@ -220,12 +251,13 @@ def plan_sources(
         else []
     )
     if extensions is None:
-        return SourcesPlan(spec, _sorted(detect.held_packages(spec, images) + ui))
+        held = [p for image in images for p in image_packages(spec, image, derive)]
+        return SourcesPlan(spec, _sorted(held + ui))
     targets = list(extensions)
     release, by_target, problems = list(ui), {}, []
     for image in images:
         feature_id = spec.extension_of(image.group)
-        held = detect.held_packages(spec, [image])
+        held = image_packages(spec, image, derive)
         if not feature_id:
             release += held
             continue
@@ -288,6 +320,7 @@ def publish_release_sources(
     components: Iterable | None = None,
     work_dir: Path | None = None,
     whole_release: bool = False,
+    signature_check: collect.SignatureCheck | None = None,
 ) -> collect.PublishedSources | None:
     """Check the layouts and upload the sources of what their images hold, to one
     ``sources/`` (an extension's, for ``idp-feature-cli publish``).
@@ -310,6 +343,7 @@ def publish_release_sources(
         components=components,
         work_dir=work_dir,
         whole_release=whole_release,
+        signature_check=signature_check,
     ).release
 
 
@@ -330,6 +364,7 @@ def publish_all_sources(
     components: Iterable | None = None,
     work_dir: Path | None = None,
     whole_release: bool = True,
+    signature_check: collect.SignatureCheck | None = None,
 ) -> ReleaseSources:
     """Check the layouts, then upload the release's ``sources/`` and each extension's.
 
@@ -343,8 +378,10 @@ def publish_all_sources(
         work_dir=work_dir,
         whole_release=whole_release,
     )
-    plan = plan_sources(spec, images, extensions, web_ui)
     downloads = Path(cache_dir) / "downloads"
+    plan = plan_sources(
+        spec, images, extensions, web_ui, deriver(downloads, fetch, signature_check)
+    )
     for package in plan.release + [p for _t, ps in plan.extensions for p in ps]:
         collect.materialize(package, downloads, fetch)
     result = ReleaseSources(None)
@@ -393,6 +430,7 @@ def stage_sources(
     components: Iterable | None = None,
     work_dir: Path | None = None,
     whole_release: bool = True,
+    signature_check: collect.SignatureCheck | None = None,
 ) -> dict:
     """A dry run of the publish step for one ``sources/``: check the layouts, then
     write into ``out_dir/sources/`` every file the publish would upload and its
@@ -406,7 +444,12 @@ def stage_sources(
         work_dir=work_dir,
         whole_release=whole_release,
     )
-    packages = plan_sources(spec, images, web_ui=web_ui).release
+    packages = plan_sources(
+        spec,
+        images,
+        web_ui=web_ui,
+        derive=deriver(Path(cache_dir) / "downloads", fetch, signature_check),
+    ).release
     return collect.stage_sources(
         spec, packages, Path(cache_dir) / "downloads", Path(out_dir), version, fetch
     )

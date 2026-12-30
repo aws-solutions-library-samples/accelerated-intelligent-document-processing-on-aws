@@ -239,7 +239,12 @@ def main(argv: list | None = None) -> int:
         if args.stage:
             document = collect.stage_sources(
                 spec,
-                release.plan_sources(spec, images, web_ui=args.web_ui).release,
+                release.plan_sources(
+                    spec,
+                    images,
+                    web_ui=args.web_ui,
+                    derive=release.deriver(cache / "downloads"),
+                ).release,
                 cache / "downloads",
                 args.stage,
                 args.version,
