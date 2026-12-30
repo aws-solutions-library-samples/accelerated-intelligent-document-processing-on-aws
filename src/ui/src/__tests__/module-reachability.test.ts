@@ -27,7 +27,10 @@ const isExcluded = (rel: string): boolean =>
   rel === 'setupTests.ts' ||
   // Shared test helpers (`renderWithIntl`), imported by tests only, so never by the entry.
   rel.startsWith('test-utils' + sep) ||
-  rel.startsWith(join('graphql', 'generated') + sep);
+  rel.startsWith(join('graphql', 'generated') + sep) ||
+  // The bundled extensions' messages, written for `make ui-i18n-extract` alone: each extension's page is
+  // its own bundle, with its own copy of them (scripts/i18n/extension-messages.mjs).
+  rel === join('i18n', 'extension-messages.generated.ts');
 
 const sourceFiles = (dir: string): string[] =>
   readdirSync(dir).flatMap((entry) => {

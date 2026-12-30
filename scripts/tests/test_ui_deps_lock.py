@@ -66,6 +66,8 @@ LOCK_VARIABLE = "$(UI_DEPS_LOCK)"
 #: installed ``@formatjs/icu-messageformat-parser``. The three catalog targets of
 #: #2080 join them: the todo list and the ingest run that worker, and the ingest and
 #: the drop of stale entries write the catalog, which the lock keeps to one writer.
+#: The bundled extensions' target of #2267 installs, runs ``node`` over the
+#: extensions' sources and then the extractor, as ``ui-i18n-extract`` does.
 UI_TARGETS = (
     "ui-lint",
     "ui-lint-fix",
@@ -73,6 +75,7 @@ UI_TARGETS = (
     "ui-build-only",
     "ui-test",
     "ui-i18n-extract",
+    "ui-i18n-extensions",
     "ui-i18n-coverage",
     "ui-i18n-todo",
     "ui-i18n-ingest",

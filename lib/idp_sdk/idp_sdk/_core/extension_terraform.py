@@ -483,8 +483,8 @@ class ExtensionDeployment:
     stack_name: str
     terraform_bin: str = "terraform"
     state: StateLocation = field(default_factory=StateLocation)
-    #: Tags the provider puts on every resource (the runner's
-    #: idp:extension-runner tag, which its role's writes require).
+    #: Tags the provider puts on every resource (the idp:extension-runner tag
+    #: the retired runner put on everything it created, under runner state).
     default_tags: Dict[str, str] = field(default_factory=dict)
     #: The CloudFormation names of the parameters :meth:`write` kept from the
     #: previous deploy (it was not given them).

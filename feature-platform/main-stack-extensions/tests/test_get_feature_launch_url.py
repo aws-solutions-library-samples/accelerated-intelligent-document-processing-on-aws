@@ -731,7 +731,8 @@ def test_a_terraform_host_builds_no_console_link_and_calls_no_cloudformation(
         None,
     )
     assert result["deploymentTool"] == "terraform"
-    assert result["terraformRunnerEnabled"] is True
+    # The runner was removed in 0.7.1: false even where it used to be on.
+    assert result["terraformRunnerEnabled"] is False
     assert result["launchUrl"] == ""
     assert result["stackName"] == "idp-main-feature-docs-by-status"
 

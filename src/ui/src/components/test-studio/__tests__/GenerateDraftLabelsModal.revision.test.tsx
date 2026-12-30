@@ -11,6 +11,7 @@
 import { render, waitFor } from '@testing-library/react';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import React from 'react';
+import { IntlProvider } from 'react-intl';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const graphql = vi.fn();
@@ -68,7 +69,11 @@ describe('GenerateDraftLabelsModal revision picker', () => {
     [true, 'default', false],
   ])('isAdmin=%s, profile %s: current revision only = %s', async (isAdmin, profile, currentOnly) => {
     role.isAdmin = isAdmin;
-    render(<GenerateDraftLabelsModal visible testSetId="ts1" setTotalCount={0} onDismiss={vi.fn()} onSubmit={vi.fn()} />);
+    render(
+      <IntlProvider locale="en" defaultLocale="en">
+        <GenerateDraftLabelsModal visible testSetId="ts1" setTotalCount={0} onDismiss={vi.fn()} onSubmit={vi.fn()} />
+      </IntlProvider>,
+    );
     await chooseProfile(profile);
     await waitFor(() => expect(lastPropsFor(profile)?.currentOnly).toBe(currentOnly));
   });

@@ -147,6 +147,76 @@ export const unresolvedRefs = (cls: unknown, classes: readonly unknown[] = []): 
   return found;
 };
 
+let englishIntl: IntlShape | null = null;
+/** English formatting for callers without an IntlProvider, which is how the save gate runs. */
+export const english = (): IntlShape => {
+  englishIntl ??= createIntl({ locale: 'en', defaultLocale: 'en', messages: {}, onError: () => undefined });
+  return englishIntl;
+};
+
+const instanceArrayMessages = defineMessages<{
+  noneAvailable: NoMessageValues;
+  notAProperty: { readonly designated: string; readonly available: string };
+  typeUnset: NoMessageValues;
+  notAnArray: { readonly designated: string; readonly type: string };
+  itemsNotObjects: { readonly designated: string; readonly type: string };
+  bothSet: NoMessageValues;
+  instancesShadowed: NoMessageValues;
+  notAName: NoMessageValues;
+}>({
+  noneAvailable: {
+    id: 'schemaBuilder.instanceArray.validation.noneAvailable',
+    defaultMessage: 'none',
+    description:
+      'Shown in place of the list of available property names, inside the error that says the Instance Array names a property the class does not have, when the class has no property at all.',
+  },
+  notAProperty: {
+    id: 'schemaBuilder.instanceArray.validation.notAProperty',
+    defaultMessage: 'Instance Array names "{designated}", which is not a property of this class. Available: {available}.',
+    description:
+      'Save-blocking validation error in the schema builder (also shown under the Instance Array picker) when the Instance Array setting names a property the class does not have. {designated} is the name entered, shown as stored; {available} is the comma-separated list of the property names of the class, or the word for none.',
+  },
+  typeUnset: {
+    id: 'schemaBuilder.instanceArray.validation.typeUnset',
+    defaultMessage: 'unset',
+    description:
+      'Shown in place of the type, inside the error that says the property named by Instance Array is not an array, when that property declares no type.',
+  },
+  notAnArray: {
+    id: 'schemaBuilder.instanceArray.validation.notAnArray',
+    defaultMessage:
+      'Instance Array names "{designated}", which is type "{type}" — it must be an array, because each element is one document.',
+    description:
+      'Save-blocking validation error in the schema builder (also shown under the Instance Array picker) when the property named by Instance Array is not an array. {designated} is the property name, shown as stored; {type} is its JSON Schema type as stored (such as string), or the word for no type.',
+  },
+  itemsNotObjects: {
+    id: 'schemaBuilder.instanceArray.validation.itemsNotObjects',
+    defaultMessage:
+      'Instance Array names "{designated}", whose items are type "{type}" — each element must be an object representing one document.',
+    description:
+      'Save-blocking validation error in the schema builder (also shown under the Instance Array picker) when the items of the array named by Instance Array are not objects. {designated} is the property name, shown as stored; {type} is the JSON Schema type of its items as stored (such as string).',
+  },
+  bothSet: {
+    id: 'schemaBuilder.instanceArray.validation.bothSet',
+    defaultMessage:
+      'A class cannot set both Multi-instance Sections and Instance Array — they are mutually exclusive. Use Multi-instance when the class describes ONE record; use Instance Array when it already lists records.',
+    description:
+      'Save-blocking validation error in the schema builder when a class sets both Multi-instance Sections and Instance Array. Two sentences of advice follow the first.',
+  },
+  instancesShadowed: {
+    id: 'schemaBuilder.instanceArray.validation.instancesShadowed',
+    defaultMessage:
+      'Multi-instance Sections wraps this class in a top-level "instances" property, which would shadow the existing property of that name. Rename that property first.',
+    description:
+      'Save-blocking validation error in the schema builder when Multi-instance Sections is on and the class already has a property named instances.',
+  },
+  notAName: {
+    id: 'schemaBuilder.instanceArray.validation.notAName',
+    defaultMessage: 'Instance Array must be the name of a top-level array-of-objects property.',
+    description: 'Save-blocking validation error in the schema builder when the stored Instance Array setting is not a property name.',
+  },
+});
+
 /**
  * Why `x-aws-idp-instance-array: <name>` on this class would be rejected, or
  * `null` if it would be accepted.
@@ -155,18 +225,21 @@ export const unresolvedRefs = (cls: unknown, classes: readonly unknown[] = []): 
  * validation error or as inline `errorText` on the picker — the point being that
  * both come from here.
  */
-export const designationProblem = (cls: unknown, designated: string): string | null => {
+export const designationProblem = (cls: unknown, designated: string, intl: IntlShape = english()): string | null => {
   if (!cls || typeof cls !== 'object' || !designated) return null;
   const { properties, defsRoot } = readShape(cls as Record<string, unknown>);
   const raw = properties[designated];
   if (!raw || typeof raw !== 'object') {
-    const available = Object.keys(properties).sort().join(', ') || 'none';
-    return `Instance Array names "${designated}", which is not a property of this class. Available: ${available}.`;
+    const available = Object.keys(properties).sort().join(', ') || intl.formatMessage(instanceArrayMessages.noneAvailable);
+    return intl.formatMessage(instanceArrayMessages.notAProperty, { designated, available });
   }
   const spec = derefLocal(raw, defsRoot);
   const specType = spec.type;
   if (specType !== 'array') {
-    return `Instance Array names "${designated}", which is type "${typeof specType === 'string' ? specType : 'unset'}" — it must be an array, because each element is one document.`;
+    return intl.formatMessage(instanceArrayMessages.notAnArray, {
+      designated,
+      type: typeof specType === 'string' ? specType : intl.formatMessage(instanceArrayMessages.typeUnset),
+    });
   }
   // Reject ONLY an inline `items` that is explicitly a non-object, exactly as the
   // backend does. `items` absent, `$ref`'d, or typeless (`oneOf`/`allOf`, or just
@@ -175,7 +248,7 @@ export const designationProblem = (cls: unknown, designated: string): string | n
   if (items && typeof items === 'object') {
     const itemsType = derefLocal(items, defsRoot).type;
     if (typeof itemsType === 'string' && itemsType !== 'object') {
-      return `Instance Array names "${designated}", whose items are type "${itemsType}" — each element must be an object representing one document.`;
+      return intl.formatMessage(instanceArrayMessages.itemsNotObjects, { designated, type: itemsType });
     }
   }
   return null;
@@ -237,13 +310,6 @@ const rowKeyMessages = defineMessages<{
       'Save-blocking validation error in the schema builder when the row key of a list names fields its rows do not declare. {field} is the list attribute; {fields} and {available} are comma-separated field names.',
   },
 });
-
-let englishIntl: IntlShape | null = null;
-/** English formatting for callers without an IntlProvider, which is how the save gate runs. */
-const english = (): IntlShape => {
-  englishIntl ??= createIntl({ locale: 'en', defaultLocale: 'en', messages: {}, onError: () => undefined });
-  return englishIntl;
-};
 
 /**
  * Item field names of a list, through a local `$ref` or a designer class reference.
@@ -399,30 +465,26 @@ export const validateIdpClassExtensions = (
   if (multi && hasDesignation) {
     errors.push({
       path: `/${X_AWS_IDP_MULTI_INSTANCE}`,
-      message:
-        'A class cannot set both Multi-instance Sections and Instance Array — they are mutually exclusive. ' +
-        'Use Multi-instance when the class describes ONE record; use Instance Array when it already lists records.',
+      message: intl.formatMessage(instanceArrayMessages.bothSet),
     });
   }
 
   if (multi && 'instances' in properties) {
     errors.push({
       path: `/${X_AWS_IDP_MULTI_INSTANCE}`,
-      message:
-        'Multi-instance Sections wraps this class in a top-level "instances" property, which would shadow the ' +
-        'existing property of that name. Rename that property first.',
+      message: intl.formatMessage(instanceArrayMessages.instancesShadowed),
     });
   }
 
   if (typeof designated === 'string' && designated !== '') {
-    const problem = designationProblem(cls, designated);
+    const problem = designationProblem(cls, designated, intl);
     if (problem) {
       errors.push({ path: `/${X_AWS_IDP_INSTANCE_ARRAY}`, message: problem });
     }
   } else if (hasDesignation) {
     errors.push({
       path: `/${X_AWS_IDP_INSTANCE_ARRAY}`,
-      message: 'Instance Array must be the name of a top-level array-of-objects property.',
+      message: intl.formatMessage(instanceArrayMessages.notAName),
     });
   }
 

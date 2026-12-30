@@ -1,0 +1,29 @@
+{
+ "description": "Components a detector of third-party-sources.json finds in an image whose licence asks for no source, so the publish's check does not require their source. Each entry is one exact component name in the named groups, with its reason; an entry no image of its groups holds is stale and fails the check. Registered in scripts/tests/gate_exemptions.json.",
+ "notShipped": [
+  {
+   "ecosystem": "amazonlinux",
+   "name": "bzip2",
+   "reason": "libbz2 in the Lambda Python base image's /var/lang is under the permissive bzip2-1.0.6 licence, which asks for no source.",
+   "groups": [
+    "lambda-python"
+   ]
+  },
+  {
+   "ecosystem": "amazonlinux",
+   "name": "sqlite",
+   "reason": "libsqlite3 in the Lambda Python base image's /var/lang is in the public domain, so no licence asks for its source.",
+   "groups": [
+    "lambda-python"
+   ]
+  },
+  {
+   "ecosystem": "amazonlinux",
+   "name": "xz",
+   "reason": "liblzma in the Lambda Python base image's /var/lang is in the public domain, so no licence asks for its source.",
+   "groups": [
+    "lambda-python"
+   ]
+  }
+ ]
+}

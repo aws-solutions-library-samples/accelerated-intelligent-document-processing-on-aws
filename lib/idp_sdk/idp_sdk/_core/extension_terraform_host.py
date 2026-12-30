@@ -4,11 +4,11 @@
 
 On a host deployed with Terraform the web UI does not install an extension
 through CloudFormation. It shows the Terraform root configuration and commands
-for the customer's own pipeline (:func:`generate_configuration`) and, when the
-host's extension Terraform runner is on, starts an ECS task that applies the same
-module in the account (``feature-platform/main-stack-extensions/terraform_runner``).
+for the customer's own pipeline or command line (:func:`generate_configuration`).
+On a host that had the extension Terraform runner (an ECS task, removed in 0.7.1),
+the configuration keeps using the state location the runner kept.
 
-Both read the module the same way, and only from this host's catalog:
+The module is read only from this host's catalog:
 
 * :func:`module_location` turns a catalog entry into the bucket and version-free
   extension base the module is published under, and refuses an entry whose
@@ -22,8 +22,7 @@ Both read the module the same way, and only from this host's catalog:
 
 The root configuration itself is ``extension_terraform``'s (``render_main_tf``,
 ``root_values``, ``StateLocation``), the code ``idp-feature-cli deploy
---terraform`` writes, so the generated files, the CLI and the runner cannot drift
-apart.
+--terraform`` writes, so the generated files and the CLI cannot drift apart.
 """
 
 from __future__ import annotations
@@ -429,10 +428,11 @@ def generate_configuration(
     customer's own: ``{"stackName", "files": [{"name", "content"}], "commands",
     "backendNote", "cliCommand"}``. Nothing is applied.
 
-    With ``runner`` (the host's runner is on) the backend is the runner's own state
-    location and the provider tags every resource as the runner does, so the
-    runner, this configuration and ``idp-feature-cli deploy --terraform
-    --terraform-state runner`` share one state. Without it the host knows no
+    With ``runner`` (the host had the extension Terraform runner and keeps its
+    state location) the backend is that location and the provider tags every
+    resource as the runner did, so this configuration and ``idp-feature-cli
+    deploy --terraform --terraform-state runner`` manage what the runner
+    installed in the state it was installed with. Without it the host knows no
     state location: ``backend.tf`` is a commented example, the CLI command keeps
     its state in its default directory, and ``backendNote`` says so. No command
     holds a placeholder. ``access_log_bucket`` (the host's logging bucket) is set
@@ -472,34 +472,43 @@ def generate_configuration(
         backend = state.backend_tf(
             header=[
                 "# The extension's state where this host's extension Terraform runner",
-                "# keeps it, so the runner and idp-feature-cli --terraform-state runner",
-                "# can update or uninstall what this configuration installs.",
+                "# (removed in 0.7.1) kept it, so this configuration and idp-feature-cli",
+                "# --terraform-state runner manage what the runner installed.",
                 "# use_lockfile needs Terraform or OpenTofu 1.10 or later.",
             ]
         )
         note = (
             "The extension's state is kept where this host's extension Terraform "
-            f"runner keeps it: s3://{state.bucket}/{state.key}, with S3-native "
-            "locking (use_lockfile, Terraform or OpenTofu 1.10 or later)"
+            f"runner (removed in 0.7.1) kept it: s3://{state.bucket}/{state.key}, "
+            "with S3-native locking (use_lockfile, Terraform or OpenTofu 1.10 or "
+            "later)"
             + (
                 f" and the host's KMS key {state.kms_key_id}"
                 if state.kms_key_id
                 else ""
             )
-            + ". So an extension installed this way, from the command line or with "
-            "Run in this account can be updated or uninstalled by either of the "
-            f"others. main.tf tags every resource {RUNNER_TAG}={host}, as the "
-            "runner does, because the runner may change only resources that carry "
-            "that tag. Your identity needs read and write access to that object "
-            "and its lock file. An extension installed with CloudFormation is "
-            "updated and uninstalled through its stack instead."
+            + ". So an extension the runner installed, or one installed with this "
+            "configuration or the command below, is updated and uninstalled in "
+            f"that state. main.tf tags every resource {RUNNER_TAG}={host}, as the "
+            "runner did, so a plan does not remove the tag from what it created. "
+            "Your identity needs read and write access to that object and its "
+            ".tflock lock file"
+            + (
+                ", and kms:Decrypt and kms:GenerateDataKey on the key"
+                if state.kms_key_id
+                else ""
+            )
+            + ". The command below also keeps the installed module beside the "
+            "state, which its next update and its uninstall read, so prefer it "
+            "for an extension the runner installed. An extension installed with "
+            "CloudFormation is updated and uninstalled through its stack instead."
         )
     else:
         backend = "\n".join(
             [
-                "# This host's extension Terraform runner is off, so the host keeps no",
-                "# state location for extensions. As written, Terraform keeps the state",
-                "# in terraform.tfstate in this directory. To keep it in S3, in a bucket",
+                "# This host keeps no state location for extensions. As written,",
+                "# Terraform keeps the state in terraform.tfstate in this directory.",
+                "# To keep it in S3, in a bucket",
                 "# you own (encrypted and versioned), remove the leading # from the",
                 "# block below and fill in the bucket; for an update or an uninstall,",
                 "# use the bucket and key the install used.",
@@ -517,9 +526,9 @@ def generate_configuration(
             ]
         )
         note = (
-            "This host's extension Terraform runner is off, so the host keeps no "
-            "state location for its extensions and cannot know where an install "
-            "made outside it keeps its state. As generated, the state is "
+            "This host keeps no state location for its extensions, and cannot "
+            "know where an install made outside it keeps its state. As generated, "
+            "the state is "
             "terraform.tfstate in the directory you apply from (backend.tf holds "
             "a commented S3 backend to use instead, with a bucket you own). The "
             f"command-line equivalent keeps it in {CLI_DIRECTORY}/{stack_name}. "

@@ -38,7 +38,7 @@ import TestStudioHeader from './TestStudioHeader';
 import TestRunStatusLabel from './TestRunStatusLabel';
 import useAppContext from '../../contexts/app';
 import { formatConfigVersionLink } from './utils/configVersionUtils';
-import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
+import MetricInfo, { ACCURACY_BREAKDOWN_METRIC_MAP, SPLIT_METRIC_MAP, metricRowName } from './utils/MetricInfo';
 import { accuracyIntervalForField, formatBounds, formatMargin, isLowEvidence } from './accuracyInterval';
 import { isSplitRateKey, metricText, withMeasuredValues } from './metricValue';
 import ClassificationErrorsPanel from './ClassificationErrorsPanel';
@@ -46,9 +46,14 @@ import OmittedDetailNotice from './OmittedDetailNotice';
 import RunConfigExportAlert from './RunConfigExportAlert';
 import { configForRun, fetchRunConfig, loadRunConfig, type RunConfig, type RunConfigProblem } from './runConfigExport';
 import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
+import { phaseLabel } from '../common/phase-labels';
+import { pricingUnitLabel } from '../common/pricing-unit-labels';
 import { getErrorMessage } from '../../utils/errorUtils';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
+import { columnWidthsKey, headerWidth } from './headerWidths';
+import { scoreRangeLabel } from './scoreRanges';
 import {
   parseCostBreakdown,
   averageWeightedScoreOf,
@@ -523,7 +528,7 @@ const messages = defineMessages<{
     id: 'testStudio.results.cost.subtotal',
     defaultMessage: '{context} Subtotal',
     description:
-      'Subtotal row of the estimated cost table. {context} is the processing step the costs belong to, such as OCR, as the service reports it.',
+      'Subtotal row of the estimated cost table. {context} is the processing step the costs belong to, as the Context column names it, such as OCR.',
   },
   costTotal: {
     id: 'testStudio.results.cost.total',
@@ -929,11 +934,11 @@ const metricGroup = (chunks: React.ReactNode[]): React.JSX.Element => <span styl
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 const settingCode = (chunks: React.ReactNode[]): React.JSX.Element => <Box variant="code">{chunks}</Box>;
 
-/** Why the last Re-Run attempt started no run; `failed` carries the service's own message. */
+/** Why the last Re-Run attempt started no run; `failed` carries the error, worded when shown. */
 type ReRunProblem =
   | { readonly kind: 'noTestSet' | 'invalidFileCount' | 'noRun' }
   | { readonly kind: 'tooManyFiles'; readonly max: number }
-  | { readonly kind: 'failed'; readonly detail: string };
+  | { readonly kind: 'failed'; readonly cause: unknown };
 
 interface CostItem {
   context: string;
@@ -961,6 +966,9 @@ interface FieldMetricsSectionProps {
   fieldMetrics: Record<string, unknown>;
   confidenceMetrics: unknown;
 }
+
+/** The width of the information icon a header carries after its text (MetricInfo's button and its gap). */
+const INFO_ICON_PX = 24;
 
 // The per-field metrics table. It is a component of its own, rather than a callback
 // rendered inline, because it holds state: hooks called inside a conditional render
@@ -1166,19 +1174,21 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       header: (
         <>
           {intl.formatMessage(messages.colAccuracy)}
-          <MetricInfo metric="Accuracy" />
+          <MetricInfo metric="accuracy" />
         </>
       ),
       cell: (item: (typeof displayItems)[0]) => item.accuracy,
       sortingField: 'accuracy',
-      minWidth: 150,
+      // The table does not wrap its headers: each of these three is as wide as its header in the language shown,
+      // Accuracy with room for its information icon (« Exactitude » did not fit 150 px with the icon).
+      minWidth: Math.max(150, headerWidth(intl.formatMessage(messages.colAccuracy), 0) + INFO_ICON_PX),
     },
     {
       id: 'observations',
       header: intl.formatMessage(messages.colObservations),
       cell: (item: (typeof displayItems)[0]) => (item.observations > 0 ? item.observations : '—'),
       sortingField: 'observations',
-      minWidth: 120,
+      minWidth: headerWidth(intl.formatMessage(messages.colObservations), 120),
     },
     {
       id: 'accuracyMargin',
@@ -1209,14 +1219,14 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
           '—'
         ),
       sortingField: 'accuracyMarginValue',
-      minWidth: 130,
+      minWidth: headerWidth(intl.formatMessage(messages.colMargin), 130),
     },
     {
       id: 'precision',
       header: (
         <>
           {intl.formatMessage(messages.colPrecision)}
-          <MetricInfo metric="Precision" />
+          <MetricInfo metric="precision" />
         </>
       ),
       cell: (item: (typeof displayItems)[0]) => item.precision,
@@ -1228,7 +1238,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       header: (
         <>
           {intl.formatMessage(messages.colRecall)}
-          <MetricInfo metric="Recall" />
+          <MetricInfo metric="recall" />
         </>
       ),
       cell: (item: (typeof displayItems)[0]) => item.recall,
@@ -1242,7 +1252,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
             header: (
               <>
                 AUROC
-                <MetricInfo metric="AUROC" />
+                <MetricInfo metric="auroc" />
               </>
             ),
             cell: (item: (typeof displayItems)[0]) => item.auroc,
@@ -1254,7 +1264,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
             header: (
               <>
                 ECE
-                <MetricInfo metric="ECE" />
+                <MetricInfo metric="ece" />
               </>
             ),
             cell: (item: (typeof displayItems)[0]) => item.ece,
@@ -1265,7 +1275,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
             header: (
               <>
                 {intl.formatMessage(messages.colBrier)}
-                <MetricInfo metric="Brier" />
+                <MetricInfo metric="brier" />
               </>
             ),
             cell: (item: (typeof displayItems)[0]) => item.brier,
@@ -1276,7 +1286,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
             header: (
               <>
                 ECARB@30
-                <MetricInfo metric="ECARB@30" />
+                <MetricInfo metric="ecarb30" />
               </>
             ),
             cell: (item: (typeof displayItems)[0]) => item.ecab30,
@@ -1290,7 +1300,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       header: (
         <>
           TP
-          <MetricInfo metric="TP" />
+          <MetricInfo metric="tp" />
         </>
       ),
       cell: (item: (typeof displayItems)[0]) => item.tp,
@@ -1301,7 +1311,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       header: (
         <>
           FP
-          <MetricInfo metric="FP" />
+          <MetricInfo metric="fp" />
         </>
       ),
       cell: (item: (typeof displayItems)[0]) => item.fp,
@@ -1312,7 +1322,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       header: (
         <>
           TN
-          <MetricInfo metric="TN" />
+          <MetricInfo metric="tn" />
         </>
       ),
       cell: (item: (typeof displayItems)[0]) => item.tn,
@@ -1323,7 +1333,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       header: (
         <>
           FN
-          <MetricInfo metric="FN" />
+          <MetricInfo metric="fn" />
         </>
       ),
       cell: (item: (typeof displayItems)[0]) => item.fn,
@@ -1336,6 +1346,7 @@ const FieldMetricsSection = ({ fieldMetrics, confidenceMetrics }: FieldMetricsSe
       <ExpandableSection headerText={intl.formatMessage(messages.viewDetails)} defaultExpanded={false}>
         <Table
           {...collectionProps}
+          key={columnWidthsKey(allColumnDefinitions)}
           resizableColumns
           visibleColumns={fieldMetricsVisibleColumns}
           filter={
@@ -1463,7 +1474,7 @@ const ComprehensiveBreakdown = ({
                     metric: (
                       <>
                         <FormattedMessage {...messages.rowWeightedOverallScore} values={{ group: metricGroup }} />
-                        <MetricInfo metric="Avg Weighted Score" />
+                        <MetricInfo metric="avgWeightedScore" />
                       </>
                     ),
                     value: formatFixed(averageWeightedScore, 3),
@@ -1477,7 +1488,7 @@ const ComprehensiveBreakdown = ({
                       metric: (
                         <>
                           <FormattedMessage {...messages.rowPageLevelAccuracy} values={{ group: metricGroup }} />
-                          <MetricInfo metric="Page Level Accuracy" />
+                          <MetricInfo metric="pageLevelAccuracy" />
                         </>
                       ),
                       value: metricText(splitClassificationMetrics.page_level_accuracy, fixed3, intl),
@@ -1489,7 +1500,7 @@ const ComprehensiveBreakdown = ({
                       metric: (
                         <>
                           <FormattedMessage {...messages.rowSplitAccuracyWithOrder} values={{ group: metricGroup }} />
-                          <MetricInfo metric="Split Accuracy With Order" />
+                          <MetricInfo metric="splitAccuracyWithOrder" />
                         </>
                       ),
                       value: metricText(splitClassificationMetrics.split_accuracy_with_order, fixed3, intl),
@@ -1515,32 +1526,16 @@ const ComprehensiveBreakdown = ({
                     // All accuracy breakdown metrics
                     ...(accuracyBreakdown
                       ? Object.entries(accuracyBreakdown).map(([key, value]) => {
-                          const displayName = key.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
                           // Map backend keys to MetricInfo keys
-                          const extendedMetricMap: Record<
-                            string,
-                            | 'Accuracy'
-                            | 'Precision'
-                            | 'Recall'
-                            | 'F1'
-                            | 'False Alarm Rate'
-                            | 'False Discovery Rate'
-                            | 'Avg Accuracy'
-                            | 'Avg Confidence'
-                          > = {
-                            average_accuracy: 'Avg Accuracy',
-                            avg_confidence: 'Avg Confidence',
-                            f1_score: 'F1',
-                            false_alarm_rate: 'False Alarm Rate',
-                            false_discovery_rate: 'False Discovery Rate',
-                            ...ACCURACY_METRIC_MAP,
-                          };
-                          const metricKey = extendedMetricMap[key];
+                          const metricKey = ACCURACY_BREAKDOWN_METRIC_MAP[key];
 
                           return {
                             metric: (
                               <>
-                                <FormattedMessage {...messages.rowExtractionMetric} values={{ group: metricGroup, name: displayName }} />
+                                <FormattedMessage
+                                  {...messages.rowExtractionMetric}
+                                  values={{ group: metricGroup, name: metricRowName(key, intl) }}
+                                />
                                 {metricKey && <MetricInfo metric={metricKey} />}
                               </>
                             ),
@@ -1562,7 +1557,7 @@ const ComprehensiveBreakdown = ({
                             metric: (
                               <>
                                 <FormattedMessage {...messages.rowAuroc} values={{ group: metricGroup }} />
-                                <MetricInfo metric="AUROC" />
+                                <MetricInfo metric="auroc" />
                               </>
                             ),
                             value: formatFixed(overall.auroc.value, 3),
@@ -1573,7 +1568,7 @@ const ComprehensiveBreakdown = ({
                             metric: (
                               <>
                                 <FormattedMessage {...messages.rowEce} values={{ group: metricGroup }} />
-                                <MetricInfo metric="ECE" />
+                                <MetricInfo metric="ece" />
                               </>
                             ),
                             value: formatFixed(overall.ece.value, 3),
@@ -1584,7 +1579,7 @@ const ComprehensiveBreakdown = ({
                             metric: (
                               <>
                                 <FormattedMessage {...messages.rowBrier} values={{ group: metricGroup }} />
-                                <MetricInfo metric="Brier" />
+                                <MetricInfo metric="brier" />
                               </>
                             ),
                             value: formatFixed(overall.brier.value, 3),
@@ -1600,7 +1595,7 @@ const ComprehensiveBreakdown = ({
                             metric: (
                               <>
                                 <FormattedMessage {...messages.rowEcarb} values={{ group: metricGroup }} />
-                                <MetricInfo metric="ECARB@30" />
+                                <MetricInfo metric="ecarb30" />
                               </>
                             ),
                             value:
@@ -1623,7 +1618,7 @@ const ComprehensiveBreakdown = ({
                               <>
                                 <span style={{ color: colorTextBodySecondary }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
                                 {intl.formatMessage(messages.aurocIncludingEmpty)}
-                                <MetricInfo metric="AUROC_INCLUDING_EMPTY" />
+                                <MetricInfo metric="aurocIncludingEmpty" />
                               </>
                             ),
                             value: formatFixed(empty.aurocIncludingEmpty, 3),
@@ -1642,7 +1637,7 @@ const ComprehensiveBreakdown = ({
                             <>
                               <span style={{ color: colorTextBodySecondary }}>{intl.formatMessage(messages.confidencePrefix)}</span>{' '}
                               {intl.formatMessage(messages.emptyPredictions)}
-                              <MetricInfo metric="EMPTY_PREDICTIONS" />
+                              <MetricInfo metric="emptyPredictions" />
                             </>
                           ),
                           value:
@@ -1657,7 +1652,7 @@ const ComprehensiveBreakdown = ({
                           metric: (
                             <>
                               <FormattedMessage {...messages.rowCoverage} values={{ group: metricGroup }} />
-                              <MetricInfo metric="Coverage Ratio" />
+                              <MetricInfo metric="coverageRatio" />
                             </>
                           ),
                           value: `${formatPercent(coverage.ratio, { fractionDigits: 1 })} (${coverage.fields_with_confidence}/${coverage.fields_total})`,
@@ -1674,11 +1669,13 @@ const ComprehensiveBreakdown = ({
                     // overlap).
                     ...(hasGradedPacketMetrics
                       ? Object.entries(gradedPacketMetrics!.mean!).map(([key, value]) => {
-                          const displayName = key.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
                           return {
                             metric: (
                               <>
-                                <FormattedMessage {...messages.rowGradedMetric} values={{ group: metricGroup, name: displayName }} />
+                                <FormattedMessage
+                                  {...messages.rowGradedMetric}
+                                  values={{ group: metricGroup, name: metricRowName(key, intl) }}
+                                />
                               </>
                             ),
                             value: metricText(value, fixed3, intl),
@@ -1690,7 +1687,6 @@ const ComprehensiveBreakdown = ({
                       ? Object.entries(splitClassificationMetrics)
                           .filter(([key]) => key !== 'page_level_accuracy' && key !== 'split_accuracy_with_order')
                           .map(([key, value]) => {
-                            const displayName = key.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
                             // Map backend keys to MetricInfo keys
                             const mappedMetric = SPLIT_METRIC_MAP[key];
 
@@ -1699,7 +1695,7 @@ const ComprehensiveBreakdown = ({
                                 <>
                                   <FormattedMessage
                                     {...messages.rowClassificationMetric}
-                                    values={{ group: metricGroup, name: displayName }}
+                                    values={{ group: metricGroup, name: metricRowName(key, intl) }}
                                   />
                                   {mappedMetric && <MetricInfo metric={mappedMetric} />}
                                 </>
@@ -1758,14 +1754,14 @@ const ComprehensiveBreakdown = ({
                   // Unpriced / not-chargeable / charged are three distinct states
                   // that must not collapse to two; costCellLabels holds that rule
                   // and its ordering, and is unit-tested in formatCost.test.ts.
-                  const labels = costCellLabels(unitCost, cost, locale);
+                  const labels = costCellLabels(unitCost, cost, locale, intl);
                   contextSubtotal += cost;
 
                   costItems.push({
                     context,
                     serviceApi: `${service}/${api}`,
                     unit: (details.unit as string) || unit,
-                    value: (details.value as string) || 'N/A',
+                    value: (details.value as string) || notAvailable,
                     unitCost: labels.unitCost,
                     estimatedCost: labels.estimatedCost,
                     sortOrder: 0, // Regular items
@@ -1800,11 +1796,11 @@ const ComprehensiveBreakdown = ({
                   // Add subtotal row for every context
                   finalItems.push({
                     context: '',
-                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: item.context }),
+                    serviceApi: intl.formatMessage(messages.costSubtotal, { context: phaseLabel(item.context, intl) }),
                     unit: '',
                     value: '',
                     unitCost: '',
-                    estimatedCost: formatCostUsd(contextTotals[item.context], locale),
+                    estimatedCost: formatCostUsd(contextTotals[item.context], locale, intl),
                     isSubtotal: true,
                     sortOrder: 1, // Subtotal items
                   });
@@ -1819,7 +1815,7 @@ const ComprehensiveBreakdown = ({
                   unit: '',
                   value: '',
                   unitCost: '',
-                  estimatedCost: formatCostUsd(totalCost, locale),
+                  estimatedCost: formatCostUsd(totalCost, locale, intl),
                   isTotal: true,
                   sortOrder: 2, // Total item
                 });
@@ -1831,7 +1827,7 @@ const ComprehensiveBreakdown = ({
               {
                 id: 'context',
                 header: intl.formatMessage(messages.costContext),
-                cell: (item) => (item.isSubtotal || item.isTotal ? '' : item.context),
+                cell: (item) => (item.isSubtotal || item.isTotal ? '' : phaseLabel(item.context, intl)),
               },
               {
                 id: 'serviceApi',
@@ -1850,7 +1846,7 @@ const ComprehensiveBreakdown = ({
               {
                 id: 'unit',
                 header: intl.formatMessage(messages.costUnit),
-                cell: (item) => (item.isSubtotal || item.isTotal ? '' : item.unit),
+                cell: (item) => (item.isSubtotal || item.isTotal ? '' : pricingUnitLabel(item.unit, intl)),
               },
               {
                 id: 'value',
@@ -1915,10 +1911,12 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // A user who does not open the Configuration page gets profile names as text, not links to the access notice.
   const { groups } = useUserRole();
   const linkConfiguration = opensPage(CONFIGURATION_ROLES, groups);
-  const { formatFixed, formatPercent, formatUsDollars } = useFormatters();
+  const { formatFixed, formatPercent, formatUsDollars, locale } = useFormatters();
   const [results, setResults] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // The load error: the server's text as sent, matched below to tell a run still processing and worded when shown,
+  // and the error itself, for one the UI raised; an empty message is worded at render, in the UI's language.
+  const [error, setError] = useState<{ readonly message: string; readonly cause: unknown } | null>(null);
   const [reRunLoading, setReRunLoading] = useState(false);
   const [showReRunModal, setShowReRunModal] = useState(false);
   const [reRunContext, setReRunContext] = useState('');
@@ -2012,8 +2010,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       } catch (err) {
         if (!isCancelled) {
           const typedErr = err as { errors?: Array<{ message: string }> };
-          const errorMsg = typedErr.errors?.[0]?.message || (err as Error).message || intl.formatMessage(messages.unknownError);
-          setError(errorMsg);
+          setError({ message: typedErr.errors?.[0]?.message || (err as Error).message || '', cause: err });
         }
       } finally {
         if (!isCancelled) {
@@ -2048,12 +2045,22 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
 
     // Determine if this is a processing state or actual error
     const isProcessing =
-      error.includes('evaluating results') || error.includes('not complete') || error.includes('QUEUED') || error.includes('RUNNING');
+      error.message.includes('evaluating results') ||
+      error.message.includes('not complete') ||
+      error.message.includes('QUEUED') ||
+      error.message.includes('RUNNING');
+    // The server's text, worded as the draft-labeling start error is; an error the UI raised
+    // itself is worded as raised.
+    const shownError = !error.message
+      ? intl.formatMessage(messages.unknownError)
+      : error.cause instanceof UiError
+        ? error.cause.wordedWith(intl)
+        : describeServerText(error.message, intl);
 
     return (
       <Container header={<Header variant="h1">{intl.formatMessage(messages.title, { runId: testRunId })}</Header>}>
         <SpaceBetween size="m">
-          <Alert type={isProcessing ? 'info' : 'error'}>{error}</Alert>
+          <Alert type={isProcessing ? 'info' : 'error'}>{shownError}</Alert>
           <Button onClick={handleBackClick}>{intl.formatMessage(messages.backToResults)}</Button>
         </SpaceBetween>
       </Container>
@@ -2329,7 +2336,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           console.error(`Error ${index}:`, errorItem.message);
         });
       }
-      setReRunProblem({ kind: 'failed', detail: getErrorMessage(err) });
+      setReRunProblem({ kind: 'failed', cause: err });
     } finally {
       setReRunLoading(false);
     }
@@ -2339,7 +2346,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const reRunProblemText = (problem: ReRunProblem): string => {
     switch (problem.kind) {
       case 'failed':
-        return problem.detail;
+        return getErrorMessage(problem.cause, intl);
       case 'tooManyFiles':
         return intl.formatMessage(messages.reRunTooManyFiles, { max: problem.max });
       case 'noTestSet':
@@ -2477,7 +2484,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           <Box>
             <Box variant="awsui-key-label">
               {intl.formatMessage(messages.kpiAvgConfidence)}
-              <MetricInfo metric="Avg Confidence" />
+              <MetricInfo metric="avgConfidence" />
             </Box>
             <Box fontSize="heading-l">
               {results.averageConfidence !== null && results.averageConfidence !== undefined
@@ -2488,7 +2495,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           <Box>
             <Box variant="awsui-key-label">
               {intl.formatMessage(messages.kpiAvgAccuracy)}
-              <MetricInfo metric="Avg Accuracy" />
+              <MetricInfo metric="avgAccuracy" />
             </Box>
             <Box fontSize="heading-l">
               {results.overallAccuracy !== null && results.overallAccuracy !== undefined
@@ -2499,7 +2506,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           <Box>
             <Box variant="awsui-key-label">
               {intl.formatMessage(messages.kpiAvgWeightedScore)}
-              <MetricInfo metric="Avg Weighted Score" />
+              <MetricInfo metric="avgWeightedScore" />
             </Box>
             <Box fontSize="heading-l">{averageWeightedScore !== null ? formatFixed(averageWeightedScore, 3) : notAvailable}</Box>
           </Box>
@@ -2512,7 +2519,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
             <Box>
               <Box variant="awsui-key-label">
                 {intl.formatMessage(messages.kpiExcludedDocs)}
-                <MetricInfo metric="Excluded Docs" />
+                <MetricInfo metric="excludedDocs" />
               </Box>
               <Box fontSize="heading-l">{Number(results.excludedDocumentCount)}</Box>
             </Box>
@@ -2625,7 +2632,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                   const sortedDocs = data.docs.sort((a, b) => b.score - a.score);
                   const topDocs = sortedDocs.slice(0, 3);
 
-                  let tooltip = intl.formatMessage(messages.chartTooltipRange, { count: data.count, range }) + '\n\n';
+                  let tooltip =
+                    intl.formatMessage(messages.chartTooltipRange, { count: data.count, range: scoreRangeLabel(range, locale) }) + '\n\n';
                   topDocs.forEach((doc) => {
                     tooltip += intl.formatMessage(messages.chartTooltipDoc, { docId: doc.docId, score: formatFixed(doc.score, 3) }) + '\n';
                   });
@@ -2658,6 +2666,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis
                         dataKey="range"
+                        tickFormatter={(range: string) => scoreRangeLabel(range, locale)}
                         angle={-45}
                         textAnchor="end"
                         height={55}
@@ -2674,7 +2683,9 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                       />
                       <Tooltip
                         formatter={(value, _name) => [value, intl.formatMessage(messages.chartYAxis)]}
-                        labelFormatter={(label) => intl.formatMessage(messages.chartScoreRange, { range: String(label) })}
+                        labelFormatter={(label) =>
+                          intl.formatMessage(messages.chartScoreRange, { range: scoreRangeLabel(String(label), locale) })
+                        }
                       />
                       <Bar
                         dataKey="count"
@@ -2697,6 +2708,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                       <CartesianGrid strokeDasharray="3 3" />
                       <XAxis
                         dataKey="range"
+                        tickFormatter={(range: string) => scoreRangeLabel(range, locale)}
                         angle={-45}
                         textAnchor="end"
                         height={55}
@@ -2713,7 +2725,9 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                       />
                       <Tooltip
                         formatter={(value, _name) => [value, intl.formatMessage(messages.chartYAxis)]}
-                        labelFormatter={(label) => intl.formatMessage(messages.chartScoreRange, { range: String(label) })}
+                        labelFormatter={(label) =>
+                          intl.formatMessage(messages.chartScoreRange, { range: scoreRangeLabel(String(label), locale) })
+                        }
                       />
                       <Line
                         type="monotone"
@@ -2956,18 +2970,22 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       <Modal
         visible={showDocumentsModal}
         onDismiss={() => setShowDocumentsModal(false)}
-        header={intl.formatMessage(messages.rangeHeader, { range: selectedRangeData?.range || '' })}
+        header={intl.formatMessage(messages.rangeHeader, { range: scoreRangeLabel(selectedRangeData?.range || '', locale) })}
         size="medium"
       >
         <Box>
           {selectedRangeData && selectedRangeData.docs?.length > 0 ? (
             <Table
+              // The ids wrap in their links, but the header does not: Document ID is as wide as its header in the
+              // language shown (« Identifiant de document » did not fit Cloudscape's 120 px), keyed by that width.
+              key={headerWidth(intl.formatMessage(messages.colDocumentId), 120)}
               resizableColumns
               items={selectedRangeData.docs}
               columnDefinitions={[
                 {
                   id: 'docId',
                   header: intl.formatMessage(messages.colDocumentId),
+                  width: headerWidth(intl.formatMessage(messages.colDocumentId), 120),
                   cell: (item) => (
                     <Button
                       variant="link"

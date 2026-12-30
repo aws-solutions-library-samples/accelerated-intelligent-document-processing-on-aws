@@ -1126,7 +1126,12 @@ def test_the_decider_image_carries_every_upstream_licence_and_notice():
     )
     assert "/licenses/Qwen3.5-2B-Base/LICENSE" in added
     assert "/licenses/llama.cpp/LICENSE" in added
-    assert all(kind == "context" or digest for _, kind, _, digest in decider.add_files)
+    assert all(
+        kind in ("context", "template") or digest
+        for _, kind, _, digest in decider.add_files
+    )
+    (notice,) = [e for e in decider.add_files if e[1] == "template"]
+    assert notice[0] == "/licenses/MODIFICATIONS.md"
 
 
 # --------------------------------------------------------------------------- #

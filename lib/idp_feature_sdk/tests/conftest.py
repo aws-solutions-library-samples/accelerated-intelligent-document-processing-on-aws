@@ -95,6 +95,17 @@ def _no_outbound_http(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _lenient_third_party_notice(monkeypatch):
+    """Publish tests about other things still generate the notice, but not strictly.
+
+    A public publish is strict by default, and the demo project has no UI build to
+    record a module graph, so its notice has blockers. The tests of the notice
+    itself (``test_publisher_images.py``) clear or set this as they need.
+    """
+    monkeypatch.setenv("IDP_THIRD_PARTY_NOTICE_STRICT", "0")
+
+
+@pytest.fixture(autouse=True)
 def _skip_when_sam_absent(monkeypatch):
     """Skip (not fail) any test that reaches the real `sam build`/`sam package`.
 
@@ -188,6 +199,12 @@ def demo_feature_project(tmp_path: Path) -> Path:
     (root / "feature-ui" / "dist").mkdir(parents=True)
     (root / "feature-ui" / "dist" / "ui-bundle.js").write_text(
         _bundle_body("demo-feature", "1.2.3"), encoding="utf-8"
+    )
+    # What src/ui/scripts/third-party-notices.mjs writes beside the bundle.
+    (root / "feature-ui" / "dist" / "THIRD-PARTY-LICENSES.txt").write_text(
+        "The Demo Feature extension's web UI includes the following third-party "
+        "software/licensing:\n",
+        encoding="utf-8",
     )
     return root
 
@@ -296,3 +313,31 @@ def _assert_first_party_provenance(packages):
 
 
 _assert_first_party_provenance(FIRST_PARTY_UNDER_TEST)
+
+
+@pytest.fixture(autouse=True)
+def third_party_sources_calls(monkeypatch):
+    """The publish's third-party sources step, recorded instead of run.
+
+    Every extension publish with images runs it by default, which scans the image
+    layout and fetches each source from its upstream; the suite has no network and
+    most tests are about something else. ``test_publisher_third_party_sources.py``
+    overrides this fixture and runs the real step against a fake upstream.
+    """
+    calls: list = []
+    try:
+        from idp_sdk.models.publish import ThirdPartySourcesResult
+        from idp_sdk.operations.publish import PublishOperation
+    except ImportError:  # the tests that run without idp_sdk
+        return calls
+
+    def record(self, s3, bucket, prefix_and_version, **kwargs):
+        calls.append(
+            {"bucket": bucket, "prefix_and_version": prefix_and_version, **kwargs}
+        )
+        return ThirdPartySourcesResult(
+            manifest_key=f"{prefix_and_version}/sources/SOURCES-MANIFEST.json"
+        )
+
+    monkeypatch.setattr(PublishOperation, "third_party_sources", record)
+    return calls

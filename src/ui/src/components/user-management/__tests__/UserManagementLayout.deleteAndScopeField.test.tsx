@@ -100,7 +100,8 @@ describe('UserManagementLayout delete and scope field', () => {
     expect(modal.findFooter()!.findAllButtons()[0].isDisabled()).toBe(true);
 
     settle({ data: {} });
-    await waitFor(() => expect(screen.queryByText(/Delete the user viewer@example.com\?/)).not.toBeInTheDocument());
+    // Closed, it keeps its text while it fades (UserManagementLayout.dialogsClose.fr-CA.test.tsx).
+    await waitFor(() => expect(modal.isVisible()).toBe(false));
   });
 
   it('does not show the empty-scope placeholder over the profiles chosen', async () => {

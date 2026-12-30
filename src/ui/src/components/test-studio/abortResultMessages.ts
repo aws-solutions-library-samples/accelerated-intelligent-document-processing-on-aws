@@ -3,6 +3,8 @@
 
 import { defineMessages, type IntlShape } from 'react-intl';
 
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
+
 /** The fields of an abortTestRuns result the Test Studio list displays. */
 export interface AbortTestRunsResult {
   success: boolean;
@@ -44,7 +46,7 @@ const messages = defineMessages<{
  * `errors` may still be processing and the user must not be told otherwise.
  *
  * Both lines are in the UI's language; the per-run detail in the warning is the
- * server's own text.
+ * server's own text, with the codes it starts a line with worded (`extractGraphQLErrorMessage`).
  */
 export const abortSuccessMessages = (result: AbortTestRunsResult, intl: IntlShape): { success: string; warning: string | null } => {
   const { abortedCount, failedCount } = result;
@@ -53,6 +55,9 @@ export const abortSuccessMessages = (result: AbortTestRunsResult, intl: IntlShap
       ? intl.formatMessage(messages.abortedWithFailures, { aborted: abortedCount, failed: failedCount })
       : intl.formatMessage(messages.aborted, { aborted: abortedCount });
   const errors = (result.errors ?? []).filter((e): e is string => Boolean(e));
-  const warning = errors.length > 0 ? intl.formatMessage(messages.incomplete, { details: errors.join(' ') }) : null;
+  const warning =
+    errors.length > 0
+      ? intl.formatMessage(messages.incomplete, { details: errors.map((e) => extractGraphQLErrorMessage(e, intl)).join(' ') })
+      : null;
   return { success, warning };
 };
