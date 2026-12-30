@@ -11,6 +11,8 @@ workflow:
 
 default:
   image: public.ecr.aws/docker/library/python:3.13-bookworm
+  # The parent's default, so a job here without its own timeout gets the same.
+  timeout: 2h
 
 stages:
   - integration_tests

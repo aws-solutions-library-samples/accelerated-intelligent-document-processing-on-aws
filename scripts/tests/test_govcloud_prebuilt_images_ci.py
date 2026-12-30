@@ -221,6 +221,7 @@ def test_child_uses_the_same_setup_and_runner_defaults_as_the_parent(ci):
         assert ci[key] == parent[key], key
     # The child's jobs run on the parent's default image.
     assert ci["default"]["image"] == parent["image"]
+    assert ci["default"]["timeout"] == parent["default"]["timeout"]
 
 
 def test_a_failed_image_build_is_reported_and_fails_the_child(ci, tmp_path):
