@@ -522,7 +522,15 @@ complete source, as `/usr/share/doc/idp/SOURCES.txt` in the image describes and
 `sources/SOURCES-MANIFEST.json` beside the images lists, when the image's
 `SOURCES.txt` names the component; an image without one gets no such sentence.
 
-A component whose licence is not declared or not recognised, or that carries no
+A component the artifact carries no licence text for (pip's vendored packages, the
+Go modules and Go standard library in `aws-lambda-rie`, Maven artifacts shaded into a
+jar, binaries in AWS's base images, the Lambda Web Adapter, npm packages published
+without a licence file) takes the licence file of its public repository at that
+version from a checked-in registry (`lib/idp_sdk/idp_sdk/_core/third_party/upstream/`,
+and `src/ui/notices/upstream/` for the web UI), each file pinned by SHA-256; an
+entry applies only to the exact version it names. Each bundled extension's UI
+`THIRD-PARTY-LICENSES.txt` is uploaded beside its `ui-bundle.js` by the main publish
+too. A component whose licence is not declared or not recognised, or that carries no
 licence text, is a blocker: it is listed, and the publish prints it. In strict mode
 (`IDP_THIRD_PARTY_NOTICE_STRICT=1`, and the default for a public publish; set it to
 `0` to make a public publish report blockers without failing) a blocker, or anything

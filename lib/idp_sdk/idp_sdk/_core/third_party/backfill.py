@@ -31,7 +31,7 @@ from botocore.exceptions import ClientError
 
 from . import release_notice, scan_images, webui
 from .images import Component
-from .notice import INVENTORY_FILE, NOTICE_FILE
+from .notice import ACCELERATOR_ADDRESS, INVENTORY_FILE, NOTICE_FILE
 from .publishing import notice_keys
 
 
@@ -100,6 +100,11 @@ def backfill_notice(
             images_found=scan_images(Path(target.layout), repo_root=repo_root, log=log),
             ui=_ui(getattr(target, "lockfiles", None)),
             web_ui_bundle="the published build (not changed by the backfill)",
+            # Only the release's own notice names the accelerator's repository; an
+            # extension's names no address the backfill can know.
+            first_party_address=(
+                ACCELERATOR_ADDRESS if target.label == "release" else ""
+            ),
         )
         log(
             f"{target.label}: {len(notice.entries)} components, {len(notice.blockers)} "

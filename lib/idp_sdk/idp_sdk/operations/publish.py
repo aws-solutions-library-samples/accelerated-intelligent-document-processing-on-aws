@@ -901,6 +901,7 @@ class PublishOperation:
         product: str,
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
+        first_party_address: str = "",
     ) -> Dict[str, str]:
         """Put each of an extension's images' own notice inside it.
 
@@ -930,6 +931,7 @@ class PublishOperation:
             version=version,
             product=product,
             first_party_licence=first_party_licence,
+            first_party_address=first_party_address,
         )
         images.digests = image_publish.image_digests(
             image_publish.read_records(images.layout_dir)
@@ -951,6 +953,7 @@ class PublishOperation:
         ui_graph: Optional[str] = None,
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
+        first_party_address: str = "",
         public: bool = False,
         ui_notice_file: Optional[str] = None,
     ) -> Any:
@@ -1041,6 +1044,7 @@ class PublishOperation:
                 product=product,
                 first_party_licence=first_party_licence
                 or third_party.DEFAULT_FIRST_PARTY_LICENCE,
+                first_party_address=first_party_address,
             )
             publishing.refuse_forbidden(notice)
             publishing.refuse_blockers(notice, os.environ, say, public=public)

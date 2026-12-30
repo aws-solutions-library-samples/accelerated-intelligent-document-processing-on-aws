@@ -51,7 +51,7 @@ from typing import Any
 from . import java, rpmdb
 
 #: Bumped whenever the recorded shape changes, so every cached scan is redone.
-SCAN_VERSION = 6
+SCAN_VERSION = 8
 
 #: Basenames read as licence text wherever they appear.
 LICENCE_FILE = re.compile(
@@ -98,7 +98,8 @@ DPKG_INFO = "var/lib/dpkg/info/"
 IDENTIFYING_FILES = re.compile(
     r"^(etc/os-release|usr/lib/os-release|etc/system-release|etc/debian_version|"
     r"var/lang/release|etc/apt/sources\.list|etc/apt/sources\.list\.d/[^/]+|"
-    r"(?:.*/)?include/python3\.\d+/patchlevel\.h)$"
+    r"(?:.*/)?include/python3\.\d+/patchlevel\.h|"
+    r"(?:.*/)?site-packages/pip/_vendor/vendor\.txt)$"
 )
 #: Executables recorded by SHA-256 so that they can be matched to a release archive.
 NOTABLE_EXECUTABLE_DIRS = ("opt/idp-terraform/bin/", "opt/extensions/")
@@ -122,6 +123,9 @@ _DIST_LICENCE_DIR = re.compile(
 #: ``/usr/share/doc/lma/``): the notice, SOURCES.txt, and the licence files of the
 #: libraries AWS's Python runtime carries without one. Every file in it is read.
 PROJECT_DOC_DIR = "usr/share/doc/idp/"
+#: The notice the publish itself adds to each image: not an input to the scan, so a
+#: layout that already carries it reads the same as one that does not.
+OWN_NOTICE = PROJECT_DOC_DIR + "THIRD-PARTY-LICENSES.txt"
 #: JavaScript package managers no published image may hold (LMA's rule): the
 #: commands each installs, refused in a ``bin`` or ``.bin`` directory, and the
 #: package names refused in a ``package.json``.
@@ -262,6 +266,8 @@ def _zip_licences(raw: bytes) -> dict[str, str]:
 
 
 def wants_text(name: str) -> bool:
+    if name == OWN_NOTICE:
+        return False
     base = name.rsplit("/", 1)[-1]
     return bool(
         licence_name(base)

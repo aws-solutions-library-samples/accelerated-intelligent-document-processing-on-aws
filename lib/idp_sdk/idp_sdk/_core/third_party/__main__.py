@@ -24,6 +24,7 @@ from pathlib import Path
 from . import (
     INVENTORY_FILE,
     NOTICE_FILE,
+    notice,
     release_notice,
     scan_images,
     web_ui_inventory,
@@ -84,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         images_found=images_found,
         ui=ui,
         web_ui_bundle="the web UI build named by --ui-dir" if ui else "",
+        first_party_address=notice.ACCELERATOR_ADDRESS,
     )
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / NOTICE_FILE).write_text(result.text(), encoding="utf-8")

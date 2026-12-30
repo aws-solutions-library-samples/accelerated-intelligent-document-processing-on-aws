@@ -57,6 +57,18 @@ so the files never claim a source that the image does not describe. No other sou
 is published or needed: every other operating system package's source is its
 distribution's source package.
 
+Some components reach an artifact with no licence text of their own: the packages
+pip vendors inside AWS's Python runtime, the Go modules and the Go standard library
+linked into AWS's `aws-lambda-rie`, Maven artifacts shaded into the decision
+engine's jar, binaries in AWS's base images, the Lambda Web Adapter, and a few npm
+packages published without a licence file. For each, the licence file of the
+component's public repository at the version the artifact holds is checked in,
+with the address it was taken from and its SHA-256: in
+`lib/idp_sdk/idp_sdk/_core/third_party/upstream/` for the images and in
+`src/ui/notices/upstream/` for the web UI, whose build reads it too. An entry applies
+only to the name and version it names, so a new version is a blocker until its
+licence is added.
+
 Beyond package metadata, the files list the Go modules a Go program was built from,
 the libraries a wheel bundles (with the licence of the section of the wheel's licence
 file that names each one), every library or executable no package accounts for, and

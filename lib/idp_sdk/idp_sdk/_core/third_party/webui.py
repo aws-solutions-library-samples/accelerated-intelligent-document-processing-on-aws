@@ -118,6 +118,16 @@ def licence_texts(package_dir: Path) -> dict[str, str]:
     return texts
 
 
+def _upstream(ui_dir: Path, components, texts: dict[str, str]) -> None:
+    """The licences of packages published without a licence file, from the UI's
+    ``notices/upstream/`` registry (which its build reads too)."""
+    from . import upstream_licences
+
+    upstream_licences.apply(
+        components, texts, upstream_licences.load(Path(ui_dir) / "notices" / "upstream")
+    )
+
+
 def inventory(
     ui_dir: Path, graph: dict[str, Any]
 ) -> tuple[list[Component], dict[str, str]]:
@@ -180,6 +190,7 @@ def inventory(
         )
         existing = components.setdefault(component.key, component)
         existing.texts.update(digests)
+    _upstream(ui_dir, components.values(), texts)
     return sorted(components.values(), key=lambda c: c.key), texts
 
 
@@ -246,4 +257,5 @@ def lockfile_inventory(
                 component.texts.add(digest)
         existing = components.setdefault(component.key, component)
         existing.texts.update(component.texts)
+    _upstream(ui_project, components.values(), texts)
     return sorted(components.values(), key=lambda c: c.key), texts

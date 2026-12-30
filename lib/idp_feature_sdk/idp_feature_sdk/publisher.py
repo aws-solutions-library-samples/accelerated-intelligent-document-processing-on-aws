@@ -384,6 +384,7 @@ class FeaturePublisher:
                     product=self._notice_product(manifest),
                     project_dir=str(self.project_dir),
                     first_party_licence=manifest.license,
+                    first_party_address=self._notice_address(manifest),
                 )
                 self.console.log(
                     f"[green]✓[/green] Third-party notice added to {len(changed)} images"
@@ -544,6 +545,13 @@ class FeaturePublisher:
     # Internal helpers
     # ---------------------------------------------------------------------
     @staticmethod
+    def _notice_address(manifest: FeatureManifest) -> str:
+        """Where the notices say the extension is published: its Marketplace listing,
+        else its documentation, else nowhere (never the accelerator's repository,
+        which is not where an extension's own code comes from)."""
+        return manifest.marketplace.listingUrl or manifest.docsUrl or ""
+
+    @staticmethod
     def _notice_product(manifest: FeatureManifest) -> str:
         """The name the notices give the extension, as its UI build's file does
         (``extensionHeader`` in ``src/ui/scripts/third-party-notices.mjs``)."""
@@ -596,6 +604,7 @@ class FeaturePublisher:
                 ui_graph=str(module_graph) if module_graph else None,
                 project_dir=str(self.project_dir),
                 first_party_licence=manifest.license,
+                first_party_address=self._notice_address(manifest),
                 ui_notice_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
                 public=public,
             )

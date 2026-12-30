@@ -1,0 +1,34 @@
+{
+ "schemaVersion": 1,
+ "components": [
+  {
+   "kind": "npm",
+   "name": "@radix-ui/react-direction",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "address": "https://github.com/radix-ui/primitives",
+   "files": [
+    {
+     "file": "texts/radix-ui-primitives-c86dc05ec93f-LICENSE",
+     "source": "https://raw.githubusercontent.com/radix-ui/primitives/c86dc05ec93f24ef1a1475d551124abd7335365a/LICENSE",
+     "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+   ]
+  },
+  {
+   "kind": "npm",
+   "name": "encode-utf8",
+   "version": "1.0.3",
+   "licence": "MIT",
+   "address": "https://github.com/LinusU/encode-utf8",
+   "files": [
+    {
+     "file": "texts/LinusU-encode-utf8-87cba02f7ddf-LICENCE",
+     "source": "https://raw.githubusercontent.com/LinusU/encode-utf8/87cba02f7ddf8792f2e60c4b1a7c1eccf6daa3d2/LICENCE",
+     "sha256": "48f761956f2709d24a8750e2fd37cf347f421125d625f48a53f03d72834d2ab8"
+    }
+   ],
+   "note": "the package's repository added this licence file after the 1.0.3 release; the package declares MIT"
+  }
+ ]
+}

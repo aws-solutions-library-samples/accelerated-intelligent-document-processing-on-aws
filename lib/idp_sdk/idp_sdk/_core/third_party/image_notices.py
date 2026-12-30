@@ -68,6 +68,7 @@ def image_notice(
     version: str,
     product: str | None = None,
     first_party_licence: str | None = None,
+    first_party_address: str = "",
 ) -> Notice:
     """The notice of one image: the release's components, restricted to that image."""
     components: list[Component] = []
@@ -94,6 +95,7 @@ def image_notice(
         images=[image],
         first_party=inventory.first_party,
         image_key=image,
+        first_party_address=first_party_address,
         **({"product": product} if product else {}),
         **({"first_party_licence": first_party_licence} if first_party_licence else {}),
     )

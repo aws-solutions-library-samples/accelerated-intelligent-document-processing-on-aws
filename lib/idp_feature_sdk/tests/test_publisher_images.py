@@ -655,6 +655,12 @@ def test_an_extension_publish_produces_its_third_party_notice(
         "The Demo Feature extension container image demo-feature/api includes the "
         "following third-party software/licensing:\n\n"
     )
+    # The extension's own address (its Marketplace listing), not the accelerator's.
+    assert (
+        "\n\n** Demo Feature extension; version 1.2.3 -- "
+        "https://aws.amazon.com/marketplace/pp/prodview-XYZ\n" in text
+    )
+    assert "accelerated-intelligent-document-processing-on-aws" not in text
     assert "\n\n----------------\n\n** leftpad; version 1.0 -- " in text
     assert "\nCopyright 2020 Leftpad Authors\nLicense: MIT\n" in text
 

@@ -326,6 +326,7 @@ def add_notices_to_images(
     version: str,
     product: str | None = None,
     first_party_licence: str | None = None,
+    first_party_address: str = "",
 ) -> dict[str, str]:
     """Put each image's own notice inside it; ``{key: new manifest digest}``.
 
@@ -343,6 +344,7 @@ def add_notices_to_images(
             version=version,
             product=product,
             first_party_licence=first_party_licence,
+            first_party_address=first_party_address,
         ).text()
         for key in inventory.images
     }
@@ -357,6 +359,7 @@ def release_notice(
     web_ui_bundle: str = "",
     product: str = notice.PRODUCT,
     first_party_licence: str = DEFAULT_FIRST_PARTY_LICENCE,
+    first_party_address: str = "",
 ) -> Notice:
     """The release's notice, from the scanned images and the UI inventory."""
     components: list[Component] = []
@@ -380,6 +383,7 @@ def release_notice(
         first_party=images_found.first_party if images_found else [],
         product=product,
         first_party_licence=first_party_licence,
+        first_party_address=first_party_address,
         package_managers=found.package_managers if found else [],
         sources_lists=found.sources_lists if found else {},
     )

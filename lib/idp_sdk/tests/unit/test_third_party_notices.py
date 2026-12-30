@@ -1104,7 +1104,10 @@ def test_a_library_no_package_owns_is_listed_and_the_runtime_s_own_is_not(uncata
     objx = next(
         e for e in built.entries if e.component.name == "github.com/stretchr/objx"
     )
-    assert objx.component.declared == ""  # a module's licence is not guessed
+    # Not guessed from the binary: the registry holds objx's licence at v0.5.2.
+    assert objx.component.declared == "MIT"
+    assert objx.component.declared_from == "upstream" and objx.text_ids
+    assert any("public repository at this version" in n for n in objx.component.notes)
     program = next(
         e for e in built.entries if e.component.name.startswith("Go program")
     )
@@ -2138,3 +2141,249 @@ def test_a_debian_file_removed_by_a_later_layer_is_reported_and_a_slim_one_is_no
         in r
         for r in checks["removed"].reasons
     )
+
+
+def test_the_first_entry_names_the_address_of_whoever_publishes(tmp_path, monkeypatch):
+    import idp_sdk._core.publish as publish_module
+
+    layout = _manifest_layout(tmp_path)
+    monkeypatch.setattr(publish_module, "IMAGE_LAYOUT_DIR", str(layout))
+    monkeypatch.setattr(publish_module, "IMAGE_WORK_DIR", str(tmp_path / "work"))
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    _bare_publisher(tmp_path, monkeypatch).add_third_party_notices_to_images()
+    _, text = _notice_in_image(layout, "base-only")
+    assert (
+        f"** GenAI IDP Accelerator; version 9.9.9 -- {notice.ACCELERATOR_ADDRESS}\n"
+        in text
+    )
+    # Anyone else names their own address, or none: never the accelerator's.
+    other = notice.build(
+        version="1.0.0",
+        components=[],
+        texts={},
+        product="Demo extension",
+        first_party_address="https://aws.amazon.com/marketplace/pp/prodview-demo",
+    ).text()
+    assert (
+        "** Demo extension; version 1.0.0 -- https://aws.amazon.com/marketplace/pp/prodview-demo\n"
+        in other
+    )
+    bare = notice.build(
+        version="1.0.0", components=[], texts={}, product="Demo extension"
+    )
+    assert "** Demo extension; version 1.0.0 -- no address recorded\n" in bare.text()
+    assert notice.ACCELERATOR_ADDRESS not in other + bare.text()
+
+
+# --------------------------------------------------------------------------- #
+# Licences taken from a component's public repository
+# --------------------------------------------------------------------------- #
+
+
+def test_the_checked_in_registries_load_and_every_file_matches_its_sha256():
+    from idp_sdk._core.third_party import upstream_licences
+
+    repo = Path(__file__).resolve().parents[4]
+    images_ = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)
+    ui_ = upstream_licences.load(repo / "src" / "ui" / "notices" / "upstream")
+    assert ("binary", "aws-lambda-web-adapter", "0.9.1") in images_
+    assert ("python", "certifi", "2024.8.30") in images_
+    assert ("go-module", "Go standard library", "go1.27.5") in images_
+    assert ("npm", "encode-utf8", "1.0.3") in ui_
+    for entry in list(images_.values()) + list(ui_.values()):
+        assert entry.licence and entry.files, entry.name
+
+
+def test_a_registry_file_whose_bytes_changed_is_refused(tmp_path):
+    from idp_sdk._core.third_party import upstream_licences
+
+    (tmp_path / "texts").mkdir()
+    (tmp_path / "texts" / "LICENSE").write_text("MIT License\n")
+    (tmp_path / "index.json").write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "components": [
+                    {
+                        "kind": "binary",
+                        "name": "tool",
+                        "version": "1.0",
+                        "licence": "MIT",
+                        "files": [
+                            {
+                                "file": "texts/LICENSE",
+                                "source": "https://x",
+                                "sha256": "0" * 64,
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+    )
+    with pytest.raises(
+        upstream_licences.RegistryError, match="differs from the SHA-256"
+    ):
+        upstream_licences.load(tmp_path)
+
+
+def _adapter_layout(tmp_path):
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "lwa",
+        out.blob(
+            _tar_layer(
+                {"opt/extensions/lambda-adapter": b"\x7fELF adapter"},
+                executable=("opt/extensions/lambda-adapter",),
+            )
+        ),
+    )
+    return out.write()
+
+
+def test_the_lambda_web_adapter_takes_its_licence_from_its_repository_at_its_version(
+    tmp_path,
+):
+    repo = tmp_path / "repo"
+    (repo / "images").mkdir(parents=True)
+    (repo / "images" / "base-images.lock.json").write_text(
+        json.dumps(
+            {
+                "images": {
+                    "lambda-adapter": {
+                        "ref": "public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1",
+                        "digest": "sha256:ab",
+                    }
+                }
+            }
+        )
+    )
+    found = third_party.scan_images(
+        _adapter_layout(tmp_path), repo_root=repo, cache_dir=tmp_path / "c", workers=1
+    )
+    built = third_party.release_notice(version="9.9.9", images_found=found, ui=None)
+    adapter = entry(built.text(), "aws-lambda-web-adapter")
+    assert "\nLicense: Apache-2.0\n" in adapter
+    assert "Apache License" in adapter and "Version 2.0, January 2004" in adapter
+    assert "public repository at this version" in adapter
+    assert not built.blockers
+
+
+def test_pip_s_vendored_packages_and_go_s_standard_library_are_named(tmp_path):
+    site = "var/lang/lib/python3.12/site-packages"
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "lambda",
+        out.blob(
+            _tar_layer(
+                {
+                    f"{site}/pip/_vendor/vendor.txt": (
+                        b"CacheControl==0.14.1\nrequests==2.32.3\n    certifi==2024.8.30\n"
+                        b"unknown-thing==0.0.1  # a comment\n"
+                    ),
+                    "usr/local/bin/aws-tool": _go_binary(
+                        "corp.example/tool", [("github.com/stretchr/objx", "v0.5.2")]
+                    ),
+                },
+                executable=("usr/local/bin/aws-tool",),
+            )
+        ),
+    )
+    found = third_party.scan_images(out.write(), cache_dir=tmp_path / "c", workers=1)
+    built = third_party.release_notice(version="9.9.9", images_found=found, ui=None)
+    text = built.text()
+    certifi = entry(text, "certifi")
+    assert certifi.startswith(
+        "** certifi; version 2024.8.30 -- https://github.com/certifi/python-certifi\n"
+    )
+    assert "\nLicense: MPL-2.0\n" in certifi and "Mozilla Public License" in certifi
+    assert "vendored inside pip" in certifi
+    assert "\nLicense: Apache-2.0\n" in entry(text, "CacheControl")
+    stdlib = next(e for e in built.entries if e.component.name == "Go standard library")
+    assert (
+        stdlib.component.version == "go1.22.5" and stdlib.blockers
+    )  # not in the registry
+    # A vendored package the registry does not hold is still listed, as a blocker.
+    assert [e for e in built.blockers if e.component.name == "unknown-thing"]
+
+
+def test_a_wheel_licence_file_that_includes_a_shared_one_is_named_by_it():
+    assert (
+        licences.identify_all(
+            "Apache License\nVersion 2.0, January 2004\n\n--- LLVM Exceptions to the Apache "
+            "2.0 License ----\n"
+        )
+        == "Apache-2.0 WITH LLVM-exception"
+    )
+    for text, name in (
+        ("Creative Commons Attribution 4.0 International Public License", "CC-BY-4.0"),
+        ("PNG Reference Library License version 2\n", "libpng-2.0"),
+        (
+            "// Anti-Grain Geometry - Version 2.3\n// Permission to copy",
+            "LicenseRef-AGG-2.3",
+        ),
+        (
+            'HarfBuzz is licensed under the so-called "Old MIT" license.',
+            "MIT-Modern-Variant",
+        ),
+        (
+            "this software is based in part on the work of the Independent JPEG Group",
+            "IJG",
+        ),
+        (
+            "Copyright (c) 1988-1997 Sam Leffler\nPermission to use, copy, modify, "
+            "distribute, and sell this software",
+            "libtiff",
+        ),
+        (
+            "3. This notice may not be removed or altered; altered source versions must be plainly marked",
+            "Zlib",
+        ),
+    ):
+        assert licences.identify_all(text) == name, text
+        assert licences.families(name) not in (
+            [licences.UNRECOGNISED],
+            [licences.NOT_DECLARED],
+        ), name
+
+
+def test_a_wheel_licence_file_is_followed_to_the_shared_text_it_includes(tmp_path):
+    site = "var/task"
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "lambda",
+        out.blob(
+            _tar_layer(
+                {
+                    f"{site}/pdfium-1.0.dist-info/METADATA": metadata(
+                        "pdfium", "1.0", "License: BSD-3-Clause"
+                    ),
+                    f"{site}/pdfium-1.0.dist-info/licenses/LICENSE": b"BSD licence\n",
+                    f"{site}/pdfium-1.0.dist-info/licenses/BUILD_LICENSES/abseil.txt": (
+                        b"#include ./SHARED/Apache-2.0.txt\n"
+                    ),
+                    f"{site}/pdfium-1.0.dist-info/licenses/BUILD_LICENSES/SHARED/Apache-2.0.txt": (
+                        APACHE_TEXT.encode()
+                    ),
+                }
+            )
+        ),
+    )
+    found = third_party.scan_images(out.write(), cache_dir=tmp_path / "c", workers=1)
+    abseil = _by_name(found.inventory, "abseil (in the pdfium wheel)")
+    assert abseil.declared == "Apache-2.0"
+    assert APACHE_TEXT in {found.inventory.texts[d] for d in abseil.texts}
+
+
+def test_a_layout_that_already_carries_the_notices_reads_the_same(tmp_path):
+    layout = _manifest_layout(tmp_path)
+    first = third_party.scan_images(layout, cache_dir=tmp_path / "cache", workers=1)
+    third_party.add_notices_to_images(layout, first, version="9.9.9")
+    again = third_party.scan_images(layout, cache_dir=tmp_path / "cache", workers=1)
+    # The notice is not read as an input (one over 1 MB was reported as unread).
+    assert not layers.wants_text(notice.IMAGE_NOTICE_PATH)
+    assert layers.wants_text("usr/share/doc/idp/gdbm/COPYING")
+    assert again.inventory.unread == first.inventory.unread == []
+    assert [c.key for c in again.inventory.components] == [
+        c.key for c in first.inventory.components
+    ]

@@ -27,6 +27,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import posixpath
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -654,6 +655,7 @@ def inventory(
             known_paths.update(layer["executables"])
             known_paths.update(layer["provider_archives"])
 
+        _add_pip_vendored(collector, image, view)
         listed_sources = view.licence_files.get(SOURCES_LIST)
         if listed_sources in collector.texts:
             sources_lists[image] = collector.texts[listed_sources]
@@ -846,6 +848,13 @@ def inventory(
         sources_lists=sources_lists,
     )
     finalise_declared(result)
+    from . import upstream_licences
+
+    upstream_licences.apply(
+        result.components,
+        result.texts,
+        upstream_licences.load(upstream_licences.IMAGES_REGISTRY),
+    )
     return result
 
 
@@ -1213,6 +1222,33 @@ def _add_vendored_libraries(
         )
 
 
+def _add_pip_vendored(collector: "_Collector", image: str, view: ImageView) -> None:
+    """The packages pip vendors, from its ``pip/_vendor/vendor.txt``.
+
+    pip ships them inside its own package, without metadata or licence files of
+    their own, and lists each with its version in that file; each is a component
+    (their licences come from :mod:`.upstream_licences`).
+    """
+    for path, text in sorted(view.identifying.items()):
+        if not path.endswith("pip/_vendor/vendor.txt"):
+            continue
+        for line in text.splitlines():
+            match = re.match(r"^\s*([A-Za-z0-9._-]+)==([^\s;#]+)", line)
+            if not match:
+                continue
+            collector.add(
+                image,
+                Component(
+                    "python",
+                    match.group(1),
+                    match.group(2),
+                    "",
+                    evidence=f"/{path} (vendored inside pip)",
+                    notes=["vendored inside pip, which carries no licence file for it"],
+                ),
+            )
+
+
 def _add_wheel_licence_directories(
     collector: "_Collector", image: str, dist: str, dist_dir: str, files: dict[str, str]
 ) -> None:
@@ -1230,20 +1266,31 @@ def _add_wheel_licence_directories(
         if not match:
             continue
         stem = re.sub(r"\.(?:txt|md|rst)$", "", match.group("file"), flags=re.I)
+        # pypdfium2 writes a shared licence once and points to it from each file
+        # (``#include ./SHARED/Apache-2.0.txt``); the text is that file's too.
+        digests = {digest}
+        text = collector.texts.get(digest, "")
+        for included in re.findall(r"^#include\s+(\S+)\s*$", text, flags=re.M):
+            target = posixpath.normpath(
+                posixpath.join(posixpath.dirname(path), included)
+            )
+            if target in files:
+                digests.add(files[target])
+                text += "\n" + collector.texts.get(files[target], "")
         collector.add(
             image,
             Component(
                 "native-library",
                 f"{stem} (in the {dist} wheel)",
                 "",
-                licences.identify_all(collector.texts.get(digest, "")),
+                licences.identify_all(text),
                 declared_from="text",
                 evidence=f"/{path}",
                 notes=[
                     f"built into the {dist} wheel's binaries; listed by its licence file"
                 ],
             ),
-            {digest},
+            digests,
         )
 
 
@@ -1318,6 +1365,19 @@ def _add_unowned_binaries(
                     notes=notes,
                 ),
             )
+            if go.get("go"):
+                collector.add(
+                    image,
+                    Component(
+                        "go-module",
+                        "Go standard library",
+                        go["go"],
+                        "",
+                        evidence=f"compiled into /{path} (Go build information)",
+                        homepage="https://go.dev",
+                        notes=["the Go toolchain's runtime and standard library"],
+                    ),
+                )
             for dep in go["deps"]:
                 if dep in own:
                     continue

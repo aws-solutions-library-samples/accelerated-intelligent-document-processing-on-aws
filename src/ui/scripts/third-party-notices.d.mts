@@ -53,3 +53,8 @@ export function buildNotices(
   noticesDir?: string,
   header?: string,
 ): { text: string; packages: BundledPackage[]; entries: NoticeEntry[] };
+export function upstreamEntry(
+  name: string,
+  version: string,
+  noticesDir?: string,
+): { files: { name: string; text: string; source: string }[]; note: string } | null;

@@ -55,7 +55,8 @@ FAMILY_RULES: tuple[tuple[str, str], ...] = (
     (
         r"\bIJG\b|LIBPNG|\bCURL\b|OPENSSL|SSLEAY|UNICODE|NCSA|BZIP2|INDIANA|"
         r"\bW3C\b|\bWTFPL\b|BITSTREAM|DEJAVU|\bFTL\b|FREETYPE|\bSGI\b|\bTCL\b|"
-        r"\bOLDAP|\bGFDL|FREE DOCUMENTATION|\bMIT-0\b|PIL\b|\bFSF",
+        r"\bOLDAP|\bGFDL|FREE DOCUMENTATION|\bMIT-0\b|PIL\b|\bFSF|\bLIBTIFF\b|"
+        r"LICENSEREF-AGG",
         "Other",
     ),
 )
@@ -184,10 +185,17 @@ TITLE_RULES: tuple[tuple[str, str], ...] = (
     (r"UNICODE, INC\. LICENSE AGREEMENT", "Unicode-DFS-2016"),
     (r"\bICU LICENSE\b", "ICU"),
     (r"BSD ZERO CLAUSE LICENSE|\b0BSD\b", "0BSD"),
+    (r"CREATIVE COMMONS ATTRIBUTION 4\.0 INTERNATIONAL", "CC-BY-4.0"),
+    (r"PNG REFERENCE LIBRARY LICENSE VERSION 2", "libpng-2.0"),
+    (r"ANTI-GRAIN GEOMETRY - VERSION 2\.3", "LicenseRef-AGG-2.3"),
+    (r"\"OLD MIT\" LICENSE", "MIT-Modern-Variant"),
 )
 #: ``(pattern, name)`` matched against the first 4,000 characters when no title matched.
 WORDING_RULES: tuple[tuple[str, str], ...] = (
     (r"PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2", "PSF-2.0"),
+    (r"INDEPENDENT JPEG GROUP", "IJG"),
+    (r"SAM LEFFLER.*PERMISSION TO USE, COPY, MODIFY, DISTRIBUTE, AND SELL", "libtiff"),
+    (r"ALTERED SOURCE VERSIONS MUST BE PLAINLY MARKED", "Zlib"),
     (r"PERMISSION IS HEREBY GRANTED, FREE OF CHARGE", "MIT"),
     (r"REDISTRIBUTION AND USE IN SOURCE AND BINARY FORMS", "BSD-style"),
     (r"PERMISSION TO USE, COPY, MODIFY, AND(/OR)? DISTRIBUTE", "ISC-style"),
@@ -219,7 +227,9 @@ def identify_all(text: str) -> str:
 
 
 def _with_exceptions(name: str, flat: str) -> str:
-    """``name`` with the exception the text grants added to its GPL."""
+    """``name`` with the exception the text grants added to its GPL or Apache-2.0."""
+    if name == "Apache-2.0" and "LLVM EXCEPTIONS TO THE APACHE 2.0 LICENSE" in flat:
+        return "Apache-2.0 WITH LLVM-exception"
     if (
         "GPL-3.0" in name
         and "GCC-exception" not in name

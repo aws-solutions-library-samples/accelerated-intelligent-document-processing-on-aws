@@ -1182,8 +1182,9 @@ STDERR:
         so a copy of the image carries its notice. Every digest changes, so this
         runs before the layout is uploaded and before any digest is stamped; the
         layer is deterministic, so an unchanged rebuild keeps its digests. The scan
-        it makes is kept for the release's notice. Nothing is done with the notice
-        turned off.
+        it makes is kept for the release's notice. The scan and the refusal of what
+        no image may hold (an AGPL component, a JavaScript package manager) always
+        run; with the notice turned off only the notice layers are not added.
         """
         try:
             enabled = third_party.publishing.notice_enabled(
@@ -1207,7 +1208,12 @@ STDERR:
             raise Exception(f"The images cannot be published: {e}") from None
         if not enabled:
             return None
-        changed = third_party.add_notices_to_images(layout, found, version=self.version)
+        changed = third_party.add_notices_to_images(
+            layout,
+            found,
+            version=self.version,
+            first_party_address=third_party.notice.ACCELERATOR_ADDRESS,
+        )
         # The layers rewrite images.json, so the release notice names the one that
         # is uploaded, not the one the scan read.
         found = dataclasses.replace(
@@ -1297,6 +1303,7 @@ STDERR:
                 images_found=images_found,
                 ui=ui,
                 web_ui_bundle=ui_bundle.bundle_id,
+                first_party_address=third_party.notice.ACCELERATOR_ADDRESS,
             )
             publishing.refuse_forbidden(notice)
             publishing.refuse_blockers(
@@ -3370,6 +3377,34 @@ STDERR:
         roles = list(manifest.workflowServiceRoles or [])
         return {"workflowServiceRoles": sorted(roles)} if roles else {}
 
+    def _upload_extension_ui_notice(
+        self, feature_id, bundle_path, version_root, upload
+    ):
+        """Upload ``THIRD-PARTY-LICENSES.txt`` from beside an extension's ``ui-bundle.js``.
+
+        With the notice turned off nothing is uploaded. A UI build that wrote none
+        is reported, and refused in strict mode (the default for a public
+        publish), as a missing licence is everywhere else.
+        """
+        publishing = third_party.publishing
+        if not publishing.notice_enabled(self.third_party_notice_mode, os.environ):
+            return
+        notice_file = Path(bundle_path).parent / third_party.NOTICE_FILE
+        if notice_file.is_file():
+            upload(
+                notice_file,
+                f"{version_root}/{third_party.NOTICE_FILE}",
+                "text/plain; charset=utf-8",
+            )
+            return
+        message = (
+            f"Extension {feature_id}: its UI build wrote no {third_party.NOTICE_FILE} "
+            f"beside {Path(bundle_path).name}"
+        )
+        if publishing.strict(os.environ, self.public):
+            raise Exception(f"{message}; the publish is strict")
+        self.console.print(f"[yellow]Third-party notice: {message}[/yellow]")
+
     def _upload_sample_feature_artifacts(
         self, feature_dir, manifest, bundle_path, packaged_template_path=None
     ):
@@ -3476,6 +3511,9 @@ STDERR:
             f"{version_root}/ui-bundle.js",
             "application/javascript",
         )
+        # The licence file the extension's UI build writes beside its bundle
+        # (src/ui/scripts/third-party-notices.mjs), uploaded beside it.
+        self._upload_extension_ui_notice(feature_id, bundle_path, version_root, _upload)
 
         # Config preset — if the manifest declares one. The feature stack's
         # ui-deployer downloads it from

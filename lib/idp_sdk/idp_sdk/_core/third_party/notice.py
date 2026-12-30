@@ -34,15 +34,21 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from . import licences
+from . import layers, licences
 from .images import Component, DistributionCheck
 
 PRODUCT = "GenAI IDP Accelerator"
+#: The accelerator's own address, for the first entry of the main publish's notices.
+#: An extension's notices name the extension's own address, or none.
+ACCELERATOR_ADDRESS = (
+    "https://github.com/aws-solutions-library-samples/"
+    "accelerated-intelligent-document-processing-on-aws"
+)
 #: The release's copy, beside its images, and the name in each image and UI bundle.
 NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
 INVENTORY_FILE = "third-party-inventory.json"
 #: Where each image carries its own notice, the place LMA's images carry theirs.
-IMAGE_NOTICE_PATH = "usr/share/doc/idp/THIRD-PARTY-LICENSES.txt"
+IMAGE_NOTICE_PATH = layers.OWN_NOTICE
 #: What each image carries about the sources the release publishes (written by the
 #: image build, beside the notice).
 IMAGE_SOURCES_PATH = "/usr/share/doc/idp/SOURCES.txt"
@@ -185,6 +191,8 @@ class Notice:
     all_images: list[str] = field(default_factory=list)
     product: str = PRODUCT
     first_party_licence: str = "the MIT No Attribution licence (MIT-0), in the LICENSE file of the source repository"
+    #: Where the first-party code is published; "" names no address.
+    first_party_address: str = ""
     #: The image this notice is the notice of, for the copy inside an image.
     image_key: str = ""
     #: What an image may not hold, whatever the mode: ``[(image, what)]``.
@@ -255,8 +263,7 @@ class Notice:
         own = ", ".join(self.first_party)
         lines = [
             f"** {self.product}; version {self.version or 'as published'} -- "
-            "https://github.com/aws-solutions-library-samples/"
-            "accelerated-intelligent-document-processing-on-aws",
+            f"{self.first_party_address or 'no address recorded'}",
             f"The project's own code is licensed under {self.first_party_licence}, and is "
             "not listed below."
             + (
@@ -515,6 +522,7 @@ def build(
     first_party: Iterable[str] = (),
     product: str = PRODUCT,
     first_party_licence: str | None = None,
+    first_party_address: str = "",
     image_key: str = "",
     package_managers: Iterable[tuple[str, str]] = (),
     sources_lists: dict[str, str] | None = None,
@@ -582,6 +590,7 @@ def build(
         all_images=all_images,
         product=product,
         image_key=image_key,
+        first_party_address=first_party_address,
         package_managers=sorted(set(package_managers)),
         sources_lists=dict(sources_lists or {}),
         **({"first_party_licence": first_party_licence} if first_party_licence else {}),

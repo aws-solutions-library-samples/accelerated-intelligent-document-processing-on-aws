@@ -26,6 +26,7 @@ import thirdPartyNotices, {
   extensionHeader,
   formatNotices,
   packageRoot,
+  upstreamEntry,
 } from '../../scripts/third-party-notices.mjs';
 
 const UI = resolve(__dirname, '..', '..');
@@ -214,5 +215,17 @@ describe('the build', () => {
     };
     expect(() => run(false)).toThrow(/would be empty/);
     expect(run(true)[0].source).toBe(`${extensionHeader('Demo')}\n`);
+  });
+});
+
+describe('packages published without a licence file', () => {
+  it('take the licence of their public repository at that version', () => {
+    const upstream = upstreamEntry('encode-utf8', '1.0.3');
+    expect(upstream?.files[0].text).toContain('MIT License');
+    expect(upstream?.note).toContain('LinusU/encode-utf8');
+    expect(upstreamEntry('encode-utf8', '9.9.9')).toBeNull();
+    const { text } = buildNotices([join(NM, 'encode-utf8/index.js')]);
+    const entry = text.slice(text.indexOf(entryHeading('encode-utf8', version('encode-utf8'))));
+    expect(entry).toMatch(/^\*\* encode-utf8; version 1\.0\.3 -- [^\n]+\nCopyright \(c\) 2017-2021 Linus Unneb/);
   });
 });

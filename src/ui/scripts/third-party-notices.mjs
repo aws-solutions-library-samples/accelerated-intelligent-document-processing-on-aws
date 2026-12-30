@@ -28,6 +28,7 @@
  * No dependency beyond Node.js: the plugin runs inside `vite build`.
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -332,19 +333,54 @@ export const bundledPackages = (moduleIds) => {
 export const PART_NOTES = {};
 
 /* An entry for an npm package directory. */
-export const packageEntry = ({ name, version, dir, pkg, parts }, noticesDir = NOTICES_DIR) =>
-  describe(
+/*
+ * The licence files of a package published without one, taken from its public
+ * repository at that version: notices/upstream/index.json, which the publisher's
+ * inventory reads too. Each file is checked against the SHA-256 recorded for it.
+ */
+export const upstreamEntry = (name, version, noticesDir = NOTICES_DIR) => {
+  const indexFile = join(noticesDir, 'upstream', 'index.json');
+  if (!existsSync(indexFile)) return null;
+  const index = JSON.parse(readFileSync(indexFile, 'utf8'));
+  const item = (index.components || []).find((c) => c.kind === 'npm' && c.name === name && c.version === version);
+  if (!item) return null;
+  const files = item.files.map((f) => {
+    const data = readFileSync(join(noticesDir, 'upstream', f.file));
+    if (createHash('sha256').update(data).digest('hex') !== f.sha256) {
+      throw new Error(`notices/upstream/${f.file} differs from the SHA-256 notices/upstream/index.json records`);
+    }
+    return { name: f.file, text: data.toString('utf8'), source: f.source };
+  });
+  const note =
+    `The package is published without a licence file; the text is from its public repository at this version ` +
+    `(${files.map((f) => f.source).join(', ')}).` +
+    (item.note ? ` Note: ${item.note}.` : '');
+  return { files, note };
+};
+
+export const packageEntry = ({ name, version, dir, pkg, parts }, noticesDir = NOTICES_DIR) => {
+  let files = licenseFiles(dir);
+  const notes = PART_NOTES[name] ? [PART_NOTES[name]([...(parts || [])].sort())] : [];
+  if (!files.length) {
+    const upstream = upstreamEntry(name, version, noticesDir);
+    if (upstream) {
+      files = upstream.files;
+      notes.push(upstream.note);
+    }
+  }
+  return describe(
     {
       name,
       version,
       url: repositoryUrl(pkg),
       declared: declaredLicense(pkg) || UNDECLARED_LICENSES[name] || '',
-      files: licenseFiles(dir),
+      files,
       banners: COPYRIGHT_BANNERS[name] || [],
-      notes: PART_NOTES[name] ? [PART_NOTES[name]([...(parts || [])].sort())] : [],
+      notes,
     },
     noticesDir,
   );
+};
 
 /* Entries for the third-party files under public/ (notices/vendored.json). */
 export const vendoredEntries = (noticesDir = NOTICES_DIR) => {
