@@ -482,6 +482,39 @@ def test_the_forbidden_content_check_runs_on_the_prebuilt_layout(checkout, monke
         publisher.add_third_party_notices_to_images()
 
 
+def test_an_image_selection_error_is_a_refusal_of_the_layout(checkout, monkeypatch):
+    publisher = make_publisher()
+
+    def broken_selection():
+        raise ValueError("no inventory")
+
+    monkeypatch.setattr(publisher, "publish_image_specs", broken_selection)
+    with pytest.raises(prebuilt_images.PrebuiltImagesError, match="no inventory"):
+        publisher.verify_prebuilt_image_layout(checkout)
+
+
+def test_an_invalid_notice_setting_fails_the_notice_step(checkout, monkeypatch):
+    publisher = make_publisher()
+    third_party = publish_mod.third_party
+
+    def invalid(*_args):
+        raise third_party.publishing.NoticeError("bad IDP_THIRD_PARTY_NOTICE")
+
+    monkeypatch.setattr(third_party.publishing, "notice_enabled", invalid)
+    with pytest.raises(Exception, match="bad IDP_THIRD_PARTY_NOTICE"):
+        publisher.add_third_party_notices_to_images()
+
+
+def test_a_layout_the_scan_reads_nothing_from_gets_no_notice(checkout, monkeypatch):
+    layout = _layout_elsewhere(checkout, scan_inputs=True)
+    publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
+    third_party = publish_mod.third_party
+    monkeypatch.setattr(third_party, "scan_built_images", lambda *_a, **_k: None)
+    monkeypatch.setattr(third_party, "add_notices_to_images", _no_build)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    assert publisher.add_third_party_notices_to_images() is None
+
+
 def test_the_parallel_scan_reads_the_prebuilt_layout(checkout, monkeypatch):
     layout = _layout_elsewhere(checkout, scan_inputs=True)
     publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
