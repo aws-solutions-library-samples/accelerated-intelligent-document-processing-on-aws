@@ -220,6 +220,16 @@ govcloud_build_images:
   # third-party notice and sources steps read to identify jar and Terraform
   # components (SCAN_INPUTS in idp_sdk/_core/prebuilt_images.py). A path the build
   # did not create is skipped with a warning.
+  #
+  # Size: with IDP_SKIP_DOCKERFILE_IMAGES=1 the layout measured about 1.8 GB (156
+  # images in 501 blobs; the layers are already gzip-compressed, so the archive
+  # is not much smaller), and the two cache directories add about 250 MB (Maven
+  # repository about 57 MB, Terraform archives about 194 MB), so about 2.1 GB in
+  # all. The whole artifact must stay under the project's maximum artifact size,
+  # an instance or project setting outside this file; GitLab's self-managed
+  # default of 100 MB is far too small. The upload happens after the build, so a
+  # refusal costs the whole build: if this artifact grows, raise the limit before
+  # the job is next run. `du -sh` above prints the layout's size in every run.
   artifacts:
     paths:
       - .aws-sam/images/oci/
@@ -394,8 +404,12 @@ govcloud_notification:
       else:
           print("SLACK_WEBHOOK_URL not set; skipping notification")
 
-      if statuses.get("teardown") not in {"success", "skipped"}:
-          raise SystemExit("GovCloud cleanup failed or did not report a status")
+      # Any FAIL turns the child pipeline red, not only a failed cleanup: the
+      # GovCloud jobs allow failure so that teardown still runs, which would
+      # otherwise leave a failed deploy or test showing green. The parent's
+      # govcloud_validation allows failure, so this gates nothing.
+      if not passed:
+          raise SystemExit(f"GovCloud integration tests failed: {summary}")
       PY
 
 # A failed image build skips govcloud_deploy and everything after it, including

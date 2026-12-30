@@ -713,10 +713,11 @@ def test_a_cause_ending_like_a_run_label_is_still_read(cbd):
     )
 
 
-def _govcloud(tmp_path, statuses, *, teardown_result=True):
+def _govcloud(tmp_path, statuses, *, teardown_result=True, exit_codes=None):
     """Run govcloud_notification's script; return the payload it posted.
 
     The job is in the GovCloud child pipeline that govcloud_validation starts.
+    The script's exit code is appended to ``exit_codes`` when one is given.
     """
     import http.server
     import threading
@@ -754,13 +755,39 @@ def _govcloud(tmp_path, statuses, *, teardown_result=True):
         "NO_PROXY": "127.0.0.1",
         "no_proxy": "127.0.0.1",
     }
-    subprocess.run(
+    result = subprocess.run(
         [sys.executable, "-S", str(script)], cwd=tmp_path, env=env, capture_output=True
     )
     thread.join(10)
     server.server_close()
+    if exit_codes is not None:
+        exit_codes.append(result.returncode)
     (payload,) = posted
     return payload
+
+
+@pytest.mark.parametrize(
+    ("statuses", "teardown_result", "fails"),
+    [
+        ({"deploy": "success", "test": "success", "teardown": "success"}, True, False),
+        # A failed test with a clean teardown: the GovCloud jobs allow failure, so
+        # only this job can turn the child pipeline red.
+        ({"deploy": "success", "test": "failed", "teardown": "success"}, True, True),
+        ({"deploy": "failed", "test": "failed", "teardown": "success"}, True, True),
+        ({"deploy": "success", "test": "success", "teardown": "failed"}, True, True),
+        # A teardown with no result file deleted nothing.
+        ({"deploy": "failed", "test": "failed", "teardown": "success"}, False, True),
+    ],
+)
+def test_any_govcloud_fail_turns_the_child_pipeline_red(
+    tmp_path, statuses, teardown_result, fails
+):
+    codes = []
+    payload = _govcloud(
+        tmp_path, statuses, teardown_result=teardown_result, exit_codes=codes
+    )
+    assert payload["status"].endswith("(FAIL)" if fails else "(PASS)")
+    assert (codes[0] != 0) is fails, (statuses, codes)
 
 
 def test_the_govcloud_post_is_one_line(tmp_path):
