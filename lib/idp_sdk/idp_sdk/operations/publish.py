@@ -31,6 +31,7 @@ from idp_sdk.models.publish import (
     ImagePushResult,
     PublishResult,
     TemplateTransformResult,
+    ThirdPartySourcesResult,
 )
 
 # Where the publisher's local OCI image layout lives, relative to the source
@@ -185,6 +186,22 @@ def _publisher_images(
     )
 
 
+def _sources_result(upload) -> Optional[ThirdPartySourcesResult]:
+    """The SDK model of a ``sources.collect.PublishedSources``, or None."""
+    from idp_sdk._core.sources import collect
+
+    if not isinstance(upload, collect.PublishedSources):
+        return None
+    return ThirdPartySourcesResult(
+        manifest_key=upload.manifest_key,
+        packages=upload.packages,
+        files_uploaded=upload.files_uploaded,
+        bytes_total=upload.bytes_total,
+        bytes_uploaded=upload.bytes_uploaded,
+        manifest_written=upload.manifest_written,
+    )
+
+
 def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
     """The SDK model of an ``image_publish.LayoutUploadResult``, or None."""
     if upload is None:
@@ -288,6 +305,7 @@ class PublishOperation:
         buildkit_image: Optional[str] = None,
         registry_mirrors: Optional[List[str]] = None,
         remote_arm64_builder: Optional[str] = None,
+        third_party_sources: Optional[bool] = None,
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
@@ -355,6 +373,13 @@ class PublishOperation:
                 ``never`` refuses where the host cannot build it. Default
                 ``IDP_REMOTE_ARM64_BUILDER``, then ``auto``. Setting
                 ``IDP_SKIP_DOCKERFILE_IMAGES=1`` leaves those images out instead.
+            third_party_sources: Whether to check the images against
+                ``third-party-sources.json`` and publish the source of their
+                third-party components under ``<prefix>/<version>/sources/``, with
+                ``SOURCES-MANIFEST.json`` listing each file. ``None`` (the default)
+                and ``True`` do; ``False`` is for a developer publish. The publish
+                fails, naming the image and component, when an image holds a
+                component the spec does not list or lacks its licence files.
 
         Returns:
             PublishResult with template paths, URLs, and status.
@@ -435,6 +460,10 @@ class PublishOperation:
                     f"{remote_arm64_builder!r}"
                 )
             publish_args.extend(["--remote-arm64-builder", remote_arm64_builder])
+        if third_party_sources is not None:
+            publish_args.extend(
+                ["--third-party-sources", "on" if third_party_sources else "off"]
+            )
         publish_args.extend(
             _mirror_args(
                 {
@@ -475,6 +504,7 @@ class PublishOperation:
             finally:
                 os.chdir(original_cwd)
             image_push, image_layout, extensions_left_out = _publisher_images(publisher)
+            sources_result = _sources_result(getattr(publisher, "sources_upload", None))
 
             # Read VERSION for result
             version = ""
@@ -700,6 +730,7 @@ class PublishOperation:
                 success=True,
                 image_push=image_push,
                 image_layout=image_layout,
+                third_party_sources=sources_result,
                 extensions_left_out=extensions_left_out,
                 terraform_module_url=terraform_info.get("moduleUrl"),
                 terraform_module_sha256=terraform_info.get("sha256"),
@@ -1081,6 +1112,52 @@ class PublishOperation:
                 else None
             ),
         )
+
+    def third_party_sources(
+        self,
+        s3: Any,
+        bucket: str,
+        prefix_and_version: str,
+        *,
+        project_dir: str,
+        layout_dir: str,
+        cache_dir: str,
+        version: str,
+        log=None,
+    ) -> Optional[ThirdPartySourcesResult]:
+        """Check a layout's images and upload the sources of what they hold.
+
+        The step ``idp-cli publish`` runs (``idp_sdk/_core/sources``), for
+        ``idp-feature-cli publish``: every image of ``layout_dir`` is checked against
+        ``project_dir``'s ``third-party-sources.json`` and
+        ``images/base-images.lock.json``, then each source its images hold is
+        fetched, checked and uploaded to ``<prefix_and_version>/sources/`` with
+        ``SOURCES-MANIFEST.json``. ``None`` when no image holds a listed component.
+
+        Raises:
+            IDPStackError: An image holds a component the spec does not list, lacks
+                a licence file or ``SOURCES.txt``, or a source cannot be fetched or
+                differs from a file already published; the message names each one,
+                and nothing is uploaded when the check fails.
+        """
+        from pathlib import Path
+
+        from idp_sdk._core import sources
+
+        try:
+            upload = sources.release.publish_release_sources(
+                s3,
+                bucket,
+                prefix_and_version,
+                Path(project_dir),
+                [Path(layout_dir)],
+                Path(cache_dir),
+                version,
+                log=log or (lambda _m: None),
+            )
+        except sources.SourcesError as error:
+            raise IDPStackError(f"Third-party sources: {error}") from None
+        return _sources_result(upload)
 
     def refuse_unresolved_tokens(self, text: str, where: str) -> None:
         """Refuse a template that still holds a publish token.

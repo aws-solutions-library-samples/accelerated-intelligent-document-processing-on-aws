@@ -153,7 +153,7 @@ features:
     # installs it with HostValueSource=ssm (docs/feature-platform-developer-guide.md).
     hostValueSources: [exports, ssm]
     # Seed/fallback only — the live value comes from latest.json at runtime.
-    latestVersion: "0.2.0"
+    latestVersion: "0.2.1"
     # Published by the closed-source release tooling to the four buckets listed
     # below, under a separate `artifacts/genai-idp-mp/` prefix so neither release
     # process can overwrite the other's keys. Three of the four are
@@ -223,7 +223,7 @@ features:
     # As above: 0.2.0 declares HostValueSource and publishes a Terraform module.
     hostValueSources: [exports, ssm]
     # Seed/fallback only — the live value comes from latest.json at runtime.
-    latestVersion: "0.2.0"
+    latestVersion: "0.2.1"
     # Same public buckets, regions and `artifacts/genai-idp-mp/` prefix as Auto
     # Optimizer, under this extension's own featureId. See the notes on the entry
     # above for why the keys are version-free, why the objects are public-read, and

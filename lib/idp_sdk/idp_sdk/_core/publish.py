@@ -41,6 +41,7 @@ from rich.progress import (
 )
 
 from . import image_bootstrap_inline, image_publish, third_party, webui_bundle
+from . import sources as third_party_sources
 from .cfn_yaml import load_cfn_template, load_cfn_yaml, make_cfn_loader
 from .images import engine as image_engine
 from .images import settings as image_settings
@@ -243,6 +244,10 @@ MIN_BUILDKIT_VERSION = "0.13.0"
 
 # The image build's local OCI layout and its caches (idp_sdk/_core/images).
 IMAGE_LAYOUT_DIR = os.path.join(".aws-sam", "images", "oci")
+#: The third-party sources' layer scans and downloads (idp_sdk/_core/sources).
+SOURCES_CACHE_DIR = os.path.join(".aws-sam", "sources")
+#: The values of --third-party-sources.
+SOURCES_MODES = ("on", "off")
 IMAGE_WORK_DIR = os.path.join(".aws-sam", "images", "work")
 
 
@@ -348,6 +353,10 @@ class IDPPublisher:
         # What publish_image_layout did: the S3 upload, and the ECR push if any.
         self.layout_upload = None
         self.image_push = None
+        # --third-party-sources on|off; None publishes them, as on does. What the
+        # step uploaded (sources.collect.PublishedSources), if it ran.
+        self.sources_mode = None
+        self.sources_upload = None
         # Extensions left out of the catalog because an image of theirs was.
         self.extensions_left_out = []
         # Each bundled extension's template as uploaded, for the Terraform module
@@ -738,6 +747,12 @@ STDERR:
             "release's third-party notice and upload it beside the images (default on; "
             "IDP_THIRD_PARTY_NOTICE sets the default)"
         )
+        self.console.print(
+            "  [yellow][--third-party-sources on|off][/yellow]: Optional. Check the "
+            "images against third-party-sources.json and publish the source of their "
+            "third-party components under <prefix>/<version>/sources/ (default: on; "
+            "off is for developer publishes)"
+        )
 
     def check_parameters(self, args):
         """Check and validate input parameters"""
@@ -855,6 +870,20 @@ STDERR:
                     self.print_usage()
                     sys.exit(1)
                 self.third_party_notice_mode = value
+                i += 1
+            elif arg == "--third-party-sources":
+                value = (
+                    remaining_args[i + 1].strip().lower()
+                    if i + 1 < len(remaining_args)
+                    else ""
+                )
+                if value not in SOURCES_MODES:
+                    self.console.print(
+                        "[red]Error: --third-party-sources must be on or off[/red]"
+                    )
+                    self.print_usage()
+                    sys.exit(1)
+                self.sources_mode = value
                 i += 1
             elif arg in MIRROR_FLAGS:
                 if i + 1 >= len(remaining_args):
@@ -1334,6 +1363,52 @@ STDERR:
             + "[/green]"
         )
         return notice, ui_bundle
+
+    def publish_third_party_sources(self):
+        """Check the built images and publish their third-party sources under ``sources/``.
+
+        On for every publish unless ``--third-party-sources off``. Every image of the
+        layout is checked against ``third-party-sources.json`` (``sources.detect``):
+        a component the spec does not list for the image's base, or a licence file or
+        ``SOURCES.txt`` the image lacks, fails the publish before any image is
+        uploaded. Then each listed source the images hold is fetched, checked
+        against its pinned SHA-256 and uploaded once to
+        ``<prefix>/<version>/sources/`` with ``SOURCES-MANIFEST.json``, which the
+        public ACL pass covers like the images. A file already there with other
+        bytes is never replaced.
+        """
+        if self.sources_mode == "off":
+            self.console.print(
+                "[yellow]Third-party sources not checked or published "
+                "(--third-party-sources off); a release publish must publish them"
+                "[/yellow]"
+            )
+            return None
+        layout = Path(IMAGE_LAYOUT_DIR)
+        if not (layout.is_dir() and image_publish.read_records(layout)):
+            return None
+        self.console.print(
+            "[cyan]Checking and publishing third-party sources...[/cyan]"
+        )
+        try:
+            result = third_party_sources.release.publish_release_sources(
+                self.s3_client,
+                self.bucket,
+                self.prefix_and_version,
+                Path.cwd(),
+                [layout],
+                Path(SOURCES_CACHE_DIR),
+                self.version,
+                log=self.log_verbose,
+            )
+        except (third_party_sources.SourcesError, ClientError, BotoCoreError) as e:
+            raise Exception(f"Third-party sources: {e}") from None
+        self.sources_upload = result
+        if result is not None:
+            self.console.print(
+                f"[green]✅ Third-party sources: {result.summary()}[/green]"
+            )
+        return result
 
     def push_images_to_ecr(self, layout):
         """Push every image of ``layout`` to ``--ecr-repository``; the copy's result."""
@@ -2642,11 +2717,6 @@ STDERR:
             "US Passport Application (DS-11)",
             "US passport application form.",
             "ds11-passport-application",
-        ),
-        "old_cal_license.png": (
-            "California Driver License",
-            "Driver license image sample.",
-            None,
         ),
         "w2": (
             "W-2 Forms",
@@ -4757,6 +4827,9 @@ STDERR:
                 if self.third_party_notice_published
             ),
         ]
+        sources_upload = getattr(self, "sources_upload", None)
+        if sources_upload is not None:
+            checks.append((sources_upload.manifest_key, "third-party sources manifest"))
 
         self.console.print(
             "\n[cyan]Verifying anonymous readability of advertised keys...[/cyan]"
@@ -4974,6 +5047,11 @@ STDERR:
             self.add_third_party_notices_to_images()
             timing_breakdown["Third-party notices in images"] = time.time() - step_start
             third_party_future, third_party_executor = self.start_third_party_scan()
+            # Check the images against third-party-sources.json and publish the
+            # sources they need, before any image is uploaded.
+            step_start = time.time()
+            self.publish_third_party_sources()
+            timing_breakdown["Publish third-party sources"] = time.time() - step_start
 
             # Publish the layout (or push it to --ecr-repository) before any
             # template that names it.

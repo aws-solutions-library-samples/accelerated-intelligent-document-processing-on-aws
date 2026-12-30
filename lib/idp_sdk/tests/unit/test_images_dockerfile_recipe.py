@@ -55,6 +55,8 @@ def checkout(tmp_path):
     (package / "pkg" / "__init__.py").write_text("X = 1\n")
     (package / "tests").mkdir()
     (package / "tests" / "test_pkg.py").write_text("raise SystemExit\n")
+    (package / "manual_tests" / "agents").mkdir(parents=True)
+    (package / "manual_tests" / "agents" / "run.py").write_text("raise SystemExit\n")
     image = root / "features" / "f" / "runtime"
     (image / "runtime").mkdir(parents=True)
     (image / "Dockerfile").write_text(
@@ -1124,3 +1126,51 @@ def test_a_checkout_file_git_cannot_answer_for_is_refused(
     monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(BuildError, match="git ignores"):
         dockerfile_build.read_descriptor(project, "agent", checkout)
+
+
+def test_a_dockerfile_image_on_a_lambda_base_gets_the_notice_layer_last(
+    tools,  # noqa: F811
+    checkout,
+    tmp_path,
+):
+    repo = Path(__file__).resolve().parents[4]
+    shutil.copy(repo / "third-party-sources.json", checkout)
+    shutil.copytree(repo / "images" / "notices", checkout / "images" / "notices")
+    _build(checkout, tmp_path, "one")
+    argv = _buildx(tools)
+    contexts = dict(c.partition("=")[::2] for c in _options(argv, "--build-context"))
+    tree = Path(contexts["idp-notices"])
+    assert (tree / "usr/share/doc/idp/gdbm/COPYING").is_file()
+    (dockerfile,) = _options(argv, "--file")
+    assert Path(dockerfile).read_text().endswith("COPY --from=idp-notices . /\n")
+
+
+def test_a_dockerfile_image_on_its_own_base_gets_no_notice_layer(
+    tools,  # noqa: F811
+    checkout,
+    tmp_path,
+):
+    repo = Path(__file__).resolve().parents[4]
+    shutil.copy(repo / "third-party-sources.json", checkout)
+    shutil.copytree(repo / "images" / "notices", checkout / "images" / "notices")
+    _descriptor(
+        checkout / "features" / "f" / "runtime",
+        baseImage={
+            "arg": "BASE_IMAGE",
+            "ref": "public.ecr.aws/docker/library/python:3.12-slim",
+            "digest": "sha256:" + "4" * 64,
+        },
+    )
+    _build(checkout, tmp_path, "one")
+    argv = _buildx(tools)
+    assert not any(
+        c.startswith("idp-notices=") for c in _options(argv, "--build-context")
+    )
+
+
+def test_a_context_may_not_take_the_notice_layer_name(checkout):
+    _descriptor(
+        checkout / "features" / "f" / "runtime", contexts={"idp-notices": "lib/pkg"}
+    )
+    with pytest.raises(BuildError, match="is the build's own"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")

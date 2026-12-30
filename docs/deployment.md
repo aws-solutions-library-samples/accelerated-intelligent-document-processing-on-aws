@@ -550,6 +550,57 @@ digest, so a re-publish reads only new layers, and each release file is uploaded
 when its bytes change. [THIRD-PARTY-NOTICES.md](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/THIRD-PARTY-NOTICES.md)
 says where each file is and how to regenerate the release file locally.
 
+### Third-party sources
+
+A few third-party components in the container images were not installed by a distribution's package manager, and their licences ask whoever distributes them to make the source available. They are all in the AWS Lambda base images; with the base image digests `images/base-images.lock.json` pins, they are:
+
+| Component | Where | Licence | Base image |
+|---|---|---|---|
+| readline 8.1-2.amzn2023.0.2 | `/var/lang/lib/libreadline.so.8.1` | GPL-3.0-or-later | `lambda/python:3.12-arm64` |
+| gdbm 1.19-2.amzn2023.0.2 | `/var/lang/lib/libgdbm.so.6.0.0`, `libgdbm_compat.so.4.0.0` | GPL-3.0-or-later | `lambda/python:3.12-arm64` |
+| libxcrypt 4.4.33-7.amzn2023 | `/var/lang/lib/libcrypt.so.2.0.0` | LGPL-2.1-or-later | `lambda/python:3.12-arm64` |
+| Amazon Corretto 21.0.13.1.2 | `/var/lang` (the JDK) | GPL-2.0-only WITH Classpath-exception-2.0 | `lambda/java:21-arm64` |
+
+The checked-in spec `third-party-sources.json` at the repository root lists each one at its exact version, with the source file the release publishes, its SHA-256 and where it comes from: the Amazon Linux 2023 source RPM for the three libraries, and GitHub's archive of the `corretto-21` tag for the JDK. The other libraries AWS's runtime puts in `/var/lang/lib` (bzip2, xz and SQLite) are listed, each by exact name and base-image group with its reason, in `images/third-party-sources-allowlist.json`, because their licences ask for no source; that file is registered as a gate exemption, and an entry no image of its group holds fails the check as stale; everything else in the images that Amazon Linux's package manager installed has its source in the distribution's own source packages, and `rpm -qa` in an image lists it (the build leaves the rpm database and `microdnf` as the base image has them). The one image on neither base, the Test Set Generator's container, is built `FROM` a Debian `python:3.12-slim` image pinned in its own `image.json`: its system libraries were installed by Debian's package manager, so their source is Debian's source packages for the installed versions (`dpkg -l` in the image lists them), and it gets no notice layer and holds none of the components below.
+
+The image build adds one layer to every image built `FROM` one of those two bases, straight after the base image and the same in every image of that base:
+
+```
+/usr/share/doc/idp/SOURCES.txt                  each component of the image, its licence, and its file and SHA-256 under sources/
+/usr/share/doc/idp/gdbm/COPYING                 the Python images: copied unmodified from the gdbm source RPM
+/usr/share/doc/idp/libxcrypt/AUTHORS            the Python images: copied unmodified from the libxcrypt source RPM
+/usr/share/doc/idp/libxcrypt/COPYING.LIB
+/usr/share/doc/idp/libxcrypt/LICENSING
+```
+
+readline's licence is already in the base image (`/usr/share/licenses/readline/COPYING`), and so is Corretto's (`/var/lang/legal/java.base/`). The licence copies are kept in `images/notices/` and checked against the SHA-256 the spec pins, so an edited copy fails the build.
+
+Every publish then checks the images it built and publishes their sources, before it uploads any image:
+
+```
+<prefix>/<version>/sources/<name>-<version>.<ext>       one file per component (a source RPM, or the Corretto tag archive)
+<prefix>/<version>/sources/SOURCES-MANIFEST.json        each file with its version, licence, images, SHA-256 and origin
+```
+
+The check reads every layer of every image as data, including files a later layer deletes. An image belongs to the group of the base image it is built `FROM`, and the publish fails, naming the image and the component, when:
+
+- an image holds a component the spec does not list for its base at the version found (a new base image digest with a newer library, for example). The JDK's version is read from both `/var/lang/release` and `libjvm.so`, so a Java base whose JDK does not match the Corretto archive is refused;
+- an image that holds a component lacks one of its licence files, or holds one with other bytes than the spec pins;
+- an image lacks its `SOURCES.txt`, or holds one the spec no longer renders;
+- the spec lists a component that no image of its base holds.
+
+Each source is downloaded once, from the address the spec pins, checked against its SHA-256 (and the Corretto archive must hold the tag in its `version.txt`), and cached by SHA-256 under `.aws-sam/sources/`, so publishing the same release again or to another Region downloads nothing. Throttling and server errors are retried with backoff. A file is uploaded only when its key is empty: a key that already holds the same SHA-256 is left alone, and one that holds other bytes is never replaced, so the publish stops and names it. The files have the same visibility as the images.
+
+An image of a generated recipe (`python`, `python-lwa`, `java`) built from an overridden base image (`--lambda-python-base-image` and the like) is checked against the group of the base its recipe always uses, so a substitute base that holds other versions of these components fails the check until the spec lists them. A `dockerfile`-recipe image on an overridden base (the decision-model decider) belongs to no group, so the check refuses the components it inherits; publish such a build with `--no-third-party-sources`. `SOURCES-MANIFEST.json` is rewritten when a re-publish of the same version follows a spec edit, while the source files are never replaced. `--no-third-party-sources` (`--third-party-sources off` for `publish.py`) turns the check and the upload off, for a developer publish; the image layer is added either way, so the images are the same. The step needs HTTPS access to `cdn.amazonlinux.com` and `github.com`. `idp-feature-cli publish` runs the same step for an extension's images, against the platform checkout's spec, into `<extension base>/<version>/sources/`.
+
+To update a component (after a base image digest changes in `images/base-images.lock.json`), copy its entry in the spec, set the new version, file names and address with a SHA-256 of 64 zeros and a size of 0, and run `python -m idp_sdk._core.sources pin`, which downloads the file and writes its SHA-256 and size. For a source RPM, take the address `dnf download --source --url <name>-<version>` prints in an Amazon Linux 2023 container of the base image's release, and check the file with `rpm -K` before committing. Then check the new images as a publish does:
+
+```bash
+python -m idp_sdk._core.sources check                    # the spec and the licence copies, offline
+python -m idp_sdk._core.sources scan .aws-sam/images/oci # every image of a local layout
+python -m idp_sdk._core.sources collect /path/to/dir     # fetch and check every source
+```
+
 ### How the stack gets its images
 
 At deployment, `ImageBootstrap` (a custom resource, the first thing the stack creates after its preflight check) copies the images of the root stack and its nested stacks from the artifacts bucket into the stack's own ECR repository, `ImageRepository`, byte for byte through ECR's layer-upload API, skipping blobs the repository already has. Every function then pulls its image from that repository by digest, so CloudFormation and Lambda refuse any image that is not the released one. On a stack update it copies only what changed and deletes images that belong to neither the new release nor the previous one, so a rollback still finds its images. The copier needs read access to `<prefix>/*/images/*` of the artifacts bucket, which the template grants its role.

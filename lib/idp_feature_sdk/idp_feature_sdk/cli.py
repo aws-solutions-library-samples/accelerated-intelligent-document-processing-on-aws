@@ -138,6 +138,7 @@ def image_build_options(command):
         kwargs["image_request"] = {
             "mirror_flags": flags,
             "remote_arm64_builder": kwargs.pop("remote_arm64_builder"),
+            "third_party_sources": kwargs.pop("third_party_sources"),
             "platform_checkout": (
                 str(platform_checkout) if platform_checkout is not None else None
             ),
@@ -161,6 +162,15 @@ def image_build_options(command):
                 "(docs/dependency-mirroring.md)."
             ),
         )(wrapper)
+    wrapper = click.option(
+        "--third-party-sources/--no-third-party-sources",
+        "third_party_sources",
+        default=True,
+        help="Check the extension's images against the platform checkout's "
+        "third-party-sources.json and publish the source of their third-party "
+        "components under <base>/<version>/sources/ (default: on; "
+        "--no-third-party-sources is for developer publishes). Matches `idp-cli publish`.",
+    )(wrapper)
     wrapper = click.option(
         "--extension-root",
         "extension_root",
@@ -775,6 +785,9 @@ def deploy_pack_cmd(
                     region=region,
                     console=console,
                     make_public=make_public,
+                    third_party_sources=(image_request or {}).get(
+                        "third_party_sources"
+                    ),
                 )
             except (RuntimeError, ValueError) as exc:
                 console.print(f"[red]✗ Host accelerator publish failed: {exc}[/red]")

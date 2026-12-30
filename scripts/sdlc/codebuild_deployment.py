@@ -1203,11 +1203,16 @@ def build_publish_command(bucket_basename, prefix, region, iac=None):
     them, and from this x86_64 runner the publish would otherwise build the decider
     in an AWS CodeBuild arm64 build in the CI account on every pipeline (about 8
     minutes and 2.7 GB). The project's release does build them
-    (scripts/aws-release.sh); only CI leaves them out."""
+    (scripts/aws-release.sh); only CI leaves them out.
+
+    The third-party sources step is left out too (`--no-third-party-sources`):
+    this is a developer publish, no CI suite reads `sources/`, and fetching them
+    would make every deploy depend on their upstreams being reachable. The release
+    publishes them."""
     cmd = (
         "IDP_SKIP_DOCKERFILE_IMAGES=1 "
         f"idp-cli publish --source-dir . --bucket-basename {bucket_basename} "
-        f"--prefix {prefix} --region {region}"
+        f"--prefix {prefix} --region {region} --no-third-party-sources"
     )
     if (iac or IAC_CLOUDFORMATION) == IAC_TERRAFORM:
         cmd += " --terraform"

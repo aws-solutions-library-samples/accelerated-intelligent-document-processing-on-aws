@@ -598,9 +598,10 @@ Admin only, and refuse every call with "The extension Terraform runner was remov
 0.7.1; run the commands shown on the extension's page." What the runner left is kept,
 unchanged: its state bucket (versioned and retained) with each extension's state at
 `extensions/<host>-feature-<id>/terraform.tfstate` and the `installed-module.zip` record
-beside it, the permissions boundary policy on every role a run created, and the
-Parameter Store values `/idp/<host>/ExtensionTerraformStateBucketName` and
-`/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`. The runner's runs table is kept
+beside it, and the permissions boundary policy on every role a run created. The update
+also adds the Parameter Store values `/idp/<host>/ExtensionTerraformStateBucketName` and
+`/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`, which a 0.7.0 host does not
+have and `idp-feature-cli deploy --terraform --terraform-state runner` reads. The runner's runs table is kept
 too, unused, and a later release removes it. The parameter stays for this release so
 that parameter files keep working, and now only keeps those resources.
 

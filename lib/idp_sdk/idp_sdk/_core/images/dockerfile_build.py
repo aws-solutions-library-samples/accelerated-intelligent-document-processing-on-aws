@@ -133,8 +133,12 @@ DEFAULT_TIMEOUT_MINUTES = 120
 PLATFORM_CHECKOUT_PREFIX = "${IDP_PLATFORM_CHECKOUT}/"
 #: The named build context ``addFiles`` reaches the Dockerfile through.
 ADDED_FILES_CONTEXT = "idp-added-files"
+#: The named context of the notice layer (``notices.DOCKERFILE_CONTEXT``).
+NOTICES_CONTEXT = "idp-notices"
 #: Directory names left out of a path context, as they are out of a code layer.
-CONTEXT_EXCLUDED_DIRS = frozenset({"tests", "test", "__pycache__", ".pytest_cache"})
+CONTEXT_EXCLUDED_DIRS = frozenset(
+    {"tests", "test", "manual_tests", "__pycache__", ".pytest_cache"}
+)
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -382,9 +386,9 @@ def read_descriptor(
             f"context name {name!r} is not a lowercase build-context name",
         )
         _require(
-            name != ADDED_FILES_CONTEXT,
+            name not in (ADDED_FILES_CONTEXT, NOTICES_CONTEXT),
             where,
-            f"context name {ADDED_FILES_CONTEXT} is the build's own",
+            f"context name {name} is the build's own",
         )
         if isinstance(value, str) and value.startswith(PLATFORM_CHECKOUT_PREFIX):
             contexts.append(

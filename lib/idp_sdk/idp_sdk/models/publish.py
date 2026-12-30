@@ -89,6 +89,27 @@ class ImageLayoutResult(BaseModel):
     )
 
 
+class ThirdPartySourcesResult(BaseModel):
+    """What a publish put under ``<prefix>/<version>/sources/`` of the artifacts bucket."""
+
+    manifest_key: str = Field(
+        description="Key of SOURCES-MANIFEST.json, which lists every source file"
+    )
+    packages: int = Field(
+        default=0, description="Third-party components whose source the release carries"
+    )
+    files_uploaded: int = Field(
+        default=0,
+        description="Source files this publish uploaded (the others were present)",
+    )
+    bytes_total: int = Field(default=0, description="Bytes of the source files")
+    bytes_uploaded: int = Field(default=0, description="Bytes this publish uploaded")
+    manifest_written: bool = Field(
+        default=False,
+        description="Whether SOURCES-MANIFEST.json was written (it was not there yet)",
+    )
+
+
 class PublishResult(BaseModel):
     """Result of a publish (build + upload) operation."""
 
@@ -155,6 +176,13 @@ class PublishResult(BaseModel):
     image_layout: Optional[ImageLayoutResult] = Field(
         default=None,
         description="What the publish uploaded of the image layout (None with no images)",
+    )
+    third_party_sources: Optional[ThirdPartySourcesResult] = Field(
+        default=None,
+        description=(
+            "What the publish uploaded of the third-party sources (None with "
+            "--third-party-sources off)"
+        ),
     )
     extensions_left_out: List[str] = Field(
         default_factory=list,

@@ -313,3 +313,31 @@ def _assert_first_party_provenance(packages):
 
 
 _assert_first_party_provenance(FIRST_PARTY_UNDER_TEST)
+
+
+@pytest.fixture(autouse=True)
+def third_party_sources_calls(monkeypatch):
+    """The publish's third-party sources step, recorded instead of run.
+
+    Every extension publish with images runs it by default, which scans the image
+    layout and fetches each source from its upstream; the suite has no network and
+    most tests are about something else. ``test_publisher_third_party_sources.py``
+    overrides this fixture and runs the real step against a fake upstream.
+    """
+    calls: list = []
+    try:
+        from idp_sdk.models.publish import ThirdPartySourcesResult
+        from idp_sdk.operations.publish import PublishOperation
+    except ImportError:  # the tests that run without idp_sdk
+        return calls
+
+    def record(self, s3, bucket, prefix_and_version, **kwargs):
+        calls.append(
+            {"bucket": bucket, "prefix_and_version": prefix_and_version, **kwargs}
+        )
+        return ThirdPartySourcesResult(
+            manifest_key=f"{prefix_and_version}/sources/SOURCES-MANIFEST.json"
+        )
+
+    monkeypatch.setattr(PublishOperation, "third_party_sources", record)
+    return calls
