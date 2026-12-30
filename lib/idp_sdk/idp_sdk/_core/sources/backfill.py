@@ -56,7 +56,7 @@ from ..images.sources_spec import (
     SourcesError,
     load_spec,
 )
-from . import collect, detect
+from . import collect, detect, release
 
 MANIFEST_KEY = re.compile(
     r"(?P<key>[\w./-]+/images/manifests/sha256-(?P<hex>[0-9a-f]{64})\.json)"
@@ -80,6 +80,8 @@ class Target:
     plan_present: List[str] = field(default_factory=list)
     plan_conflicts: List[str] = field(default_factory=list)
     upload: Optional[collect.PublishedSources] = None
+    #: For an extension: the key prefix its images have in the release's layout.
+    scope: str = ""
 
     @property
     def bytes_total(self) -> int:
@@ -309,6 +311,43 @@ def _tagged_bases(source_dir: Path, tag: str) -> Dict[str, str]:
     }
 
 
+#: What an unlisted component means in a backfill, where the spec is today's.
+OLDER_RELEASE_HINT = (
+    " (in a backfill, third-party-sources.json may have moved on since this "
+    "release: run it with --source-dir set to a checkout whose spec lists the "
+    "versions this release's base images hold, rather than adding them to today's)"
+)
+
+
+def _for_an_older_release(problem: str) -> str:
+    if problem.endswith("(python -m idp_sdk._core.sources pin --help)"):
+        return problem + OLDER_RELEASE_HINT
+    return problem
+
+
+def _base_mismatches(spec, source_dir: Path, bases: Dict[str, str], tag: str) -> list:
+    """A refusal for each group whose base image at ``tag`` is not the one this
+    checkout's spec was pinned against: its sources are those of other images."""
+    try:
+        current = {name: ref for ref, name in release.base_names(source_dir).items()}
+    except SourcesError as error:
+        return [str(error)]
+    tagged = {name: digest for digest, name in bases.items()}
+    problems = []
+    for group, info in sorted(spec.groups.items()):
+        name = info.get("baseImage")
+        if name in tagged and tagged[name] != current.get(name):
+            problems.append(
+                f"{tag} built the {group} images FROM {name} {tagged[name]}, and "
+                f"this checkout's third-party-sources.json is pinned against "
+                f"{current.get(name, 'no such image')}: its sources are those of other "
+                "base images, so refuse. Run the backfill with --source-dir set to a "
+                "checkout whose images/base-images.lock.json pins the release's base "
+                "images"
+            )
+    return problems
+
+
 def _version_of(target: Target) -> str:
     """The version a target's manifest records: the release's, or the extension's."""
     return target.prefix_and_version.rsplit("/", 1)[-1]
@@ -375,6 +414,7 @@ def backfill(
             f"extension {feature_id} {ext_version}", f"{base}/{ext_version}",
             sub_layout(layout, records, scope, work),
             [(f"{feature_id} extension UI", ui)] if ui else [],
+            scope=scope,
         ))  # fmt: skip
     planner = s3 or anon
     scans = Path(cache_dir) / "sources" / "scans"
@@ -383,7 +423,17 @@ def backfill(
             images = detect.layout_images(target.layout, spec, bases, scans)
         except detect.ScanError as error:
             raise SourcesError(str(error)) from None
-        target.problems = detect.check_images(spec, images, notices=False)
+        target.problems = [
+            _for_an_older_release(problem)
+            for problem in detect.check_images(spec, images, notices=False)
+        ]
+        if target.label != "release" and not images:
+            # An extension in the catalog whose images the release does not key
+            # under its directory name would otherwise read as needing nothing.
+            target.problems.append(
+                f"the release holds no image keyed {target.scope}/, so this "
+                "extension's images were not found"
+            )
         target.packages = detect.held_packages(spec, images)
         if not target.packages:
             continue
@@ -411,6 +461,7 @@ def backfill(
             if sha == hashlib.sha256(body).hexdigest()
             else target.plan_conflicts
         ).append(manifest_key)
+    targets[0].problems[:0] = _base_mismatches(spec, source_dir, bases, tag)
     report = BackfillReport(version, bucket, targets, dry_run)
     if dry_run:
         return report

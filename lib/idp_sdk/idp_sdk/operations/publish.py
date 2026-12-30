@@ -1022,7 +1022,9 @@ class PublishOperation:
         Reads the release anonymously, from its template's image list down to every
         blob, checked by digest; checks its images against ``source_dir``'s
         ``third-party-sources.json`` with the base images of the ``v<version>`` tag,
-        as a publish does but without the notice files the release predates; and,
+        as a publish does but without the notice files the release predates (so
+        ``source_dir``'s spec must still list the component versions that release's
+        base images hold); and,
         unless ``dry_run``, uploads only keys that do not exist yet under
         ``<prefix>/<version>/sources/`` and each open-source extension's
         ``<artifactPrefix>/<latestVersion>/sources/`` (the extension's own version

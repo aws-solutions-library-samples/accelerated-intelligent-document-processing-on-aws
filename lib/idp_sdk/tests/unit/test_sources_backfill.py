@@ -479,3 +479,47 @@ def test_a_failed_upload_is_reported_as_a_stack_error(
             dry_run=False,
             cache_dir=str(tmp_path / "cache"),
         )
+
+
+def test_an_extension_whose_images_are_not_found_is_a_failure(
+    release, checkout, tmp_path
+):
+    (checkout / "feature-platform" / "other-name").mkdir()
+    (checkout / "config_library" / "extensions-oss.yaml").write_text(
+        "features:\n  - path: feature-platform/other-name\n"
+    )
+    (checkout / "feature-platform" / "other-name" / "feature.yaml").write_text(
+        "featureId: docs-by-status\n"
+    )
+    _git(checkout, "add", "-A")
+    _git(checkout, "-c", "user.email=t@example.com", "-c", "user.name=t",
+         "commit", "-qm", "moved")  # fmt: skip
+    _git(checkout, "tag", "-f", f"v{VERSION}")
+    report = _run(release, checkout, tmp_path, dry_run=True)
+    assert any(
+        "holds no image keyed other-name/" in f and f.startswith("extension")
+        for f in report.failures
+    )
+
+
+def test_an_unlisted_component_in_a_backfill_names_the_older_spec(
+    release, checkout, tmp_path
+):
+    document = spec_document()
+    document["packages"][0]["version"] = "1.23-1"
+    write_spec(checkout, document)
+    report = _run(release, checkout, tmp_path, dry_run=True)
+    assert any("may have moved on since this release" in f for f in report.failures)
+
+
+def test_a_release_on_other_base_images_is_refused(release, checkout, tmp_path):
+    lock = json.loads((checkout / "images" / "base-images.lock.json").read_text())
+    lock["images"]["lambda-java"]["digest"] = "sha256:" + "7" * 64
+    (checkout / "images" / "base-images.lock.json").write_text(json.dumps(lock))
+    report = _run(release, checkout, tmp_path, dry_run=True)
+    assert any(
+        "lambda-java images FROM lambda-java" in f and "refuse" in f
+        for f in report.failures
+    )
+    with pytest.raises(SourcesError, match="nothing was uploaded"):
+        _run(release, checkout, tmp_path, dry_run=False)
