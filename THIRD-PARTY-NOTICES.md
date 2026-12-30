@@ -45,17 +45,18 @@ accepts only the Debian archive (Debian), no file differs from its package or ha
 package's licence and copyright files are in the image, and the package manager is
 in the image. As the package managers' own verification does, the check leaves out configuration files (and, for rpm, ghost files and files whose verify flags omit the digest); it does not compare files under `/var/task`, `/var/lang`, `/var/runtime`, `/opt`, `/usr/local` and `/tmp`, which hold the image's own code and language runtimes, nor, for Debian, files under the documentation, manual, info, locale, groff, lintian and linda directories of `/usr/share` that a slim Debian image tells dpkg not to unpack. Every digest algorithm rpm records is compared; an image whose database uses one the check cannot compare, or none of whose files could be compared, fails. Each image's entry says how many files were compared. An image that fails has its packages listed one by one.
 
-Four components are ones whose complete source a release publishes with its
-images, in `<prefix>/<version>/sources/`: Amazon Corretto, the Java runtime of the
-workflow decision engine, and readline, gdbm and libxcrypt, the Amazon Linux
-libraries AWS's Python runtime carries in `/var/lang/lib`. There,
-`sources/SOURCES-MANIFEST.json` lists every file with its version, licence, images
-and SHA-256, and each image the image build gives one describes the components it
-holds in `/usr/share/doc/idp/SOURCES.txt`. An entry in the attribution files says
-that a component's source is published only when its image's `SOURCES.txt` names it,
-so the files never claim a source that the image does not describe. No other source
-is published or needed: every other operating system package's source is its
-distribution's source package.
+Four components are ones whose complete source is meant to be published with a
+release: Amazon Corretto, the Java runtime of the workflow decision engine, and
+readline, gdbm and libxcrypt, the Amazon Linux libraries AWS's Python runtime
+carries in `/var/lang/lib`. The attribution files do not publish that source and do
+not assume it is published. Publishing it, in `<prefix>/<version>/sources/` with a
+`sources/SOURCES-MANIFEST.json`, and describing it in each image's
+`/usr/share/doc/idp/SOURCES.txt`, is the job of the image build and the publish's
+third-party sources step. An entry in the attribution files says that a component's
+source is published only when the image's `SOURCES.txt` names that component, so the
+files never claim a source the image does not describe. An image without a
+`SOURCES.txt` gets no such sentence. Every other operating system package's source
+is its distribution's source package.
 
 Some components reach an artifact with no licence text of their own: the packages
 pip vendors inside AWS's Python runtime, the Go modules and the Go standard library
@@ -79,8 +80,10 @@ every data file outside a package.
 A component whose licence is not declared or not recognised, or that carries no
 licence text, is a **blocker**: it is still listed, and the publish prints it.
 Strict mode (`IDP_THIRD_PARTY_NOTICE_STRICT=1`, and the default for a public
-publish) makes a blocker fail the publish before anything but the images and the
-configuration library is uploaded. Two things fail every publish, strict or not: an
+publish) makes a blocker fail the publish before the release's attribution file,
+the web UI bundle, the templates and the version pointer are uploaded; the image
+layout, the configuration library and the artifacts `sam package` uploads are
+already in the bucket by then. Two things fail every publish, strict or not: an
 AGPL component anywhere, and a JavaScript package manager (npm, npx, corepack, yarn
 or pnpm) in a published image. The web UI build stops on a bundled package whose
 licence is AGPL, not declared, or a choice the build does not settle

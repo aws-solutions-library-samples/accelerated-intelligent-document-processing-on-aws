@@ -1278,9 +1278,9 @@ STDERR:
         Every blocker (a component whose licence or licence text is missing) is
         printed. In strict mode (``IDP_THIRD_PARTY_NOTICE_STRICT=1``, and the default
         for a public publish) a blocker, or anything the notice could not read, fails
-        the publish here: after the image layout and the configuration library are
-        uploaded, and before the notice, the web UI bundle, the templates and the
-        version pointer are. An AGPL component fails it in any mode.
+        the publish here: after the image layout, the configuration library and the
+        artifacts ``sam package`` uploads are in the bucket, and before the notice,
+        the web UI bundle, the templates and the version pointer are uploaded. An AGPL component fails it in any mode.
         """
         publishing = third_party.publishing
         try:

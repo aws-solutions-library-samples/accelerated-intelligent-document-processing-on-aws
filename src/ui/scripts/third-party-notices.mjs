@@ -450,11 +450,11 @@ export default function thirdPartyNotices({ header = HEADER, copiedPackages = []
     },
     generateBundle(_options, bundle) {
       const ids = [...chunkModuleIds(bundle), ...copiedPackageIds(copiedPackages, root)];
-      const { text, packages } = buildNotices(ids, noticesDir, header);
+      const { text, packages, entries } = buildNotices(ids, noticesDir, header);
       if (!packages.length && !allowEmpty) {
         this.error('no npm package was found in the bundle, so the notice file would be empty');
       }
-      this.emitFile({ type: 'asset', fileName: NOTICE_FILE, source: packages.length ? text : `${header}\n` });
+      this.emitFile({ type: 'asset', fileName: NOTICE_FILE, source: entries.length ? text : `${header}\n` });
     },
   };
 }

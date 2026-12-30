@@ -534,8 +534,9 @@ too. A component whose licence is not declared or not recognised, or that carrie
 licence text, is a blocker: it is listed, and the publish prints it. In strict mode
 (`IDP_THIRD_PARTY_NOTICE_STRICT=1`, and the default for a public publish; set it to
 `0` to make a public publish report blockers without failing) a blocker, or anything
-the scan could not read, fails the publish at that step: the image layout and the
-configuration library are already uploaded by then, and the release file, the web UI
+the scan could not read, fails the publish at that step: the image layout, the
+configuration library and the artifacts `sam package` uploads for the nested and
+pattern stacks are already in the bucket by then, and the release file, the web UI
 bundle, the templates and the version pointer are not. An AGPL component, or a
 JavaScript package manager (npm, npx, corepack, yarn or pnpm) in an image, fails every
 publish, before the images are uploaded. `IDP_THIRD_PARTY_NOTICE=off` leaves the
