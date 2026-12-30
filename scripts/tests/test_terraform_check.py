@@ -480,30 +480,17 @@ def test_every_locked_binary_covers_every_locked_platform() -> None:
 
 @pytest.mark.unit
 def test_the_lock_holds_exactly_the_keys_its_readers_know() -> None:
-    """The gate reads ``binaries`` and ``providers``; the publish's runner image
-    reads ``runner`` and ``providerArchives`` too (``idp_sdk._core.images.
-    terraform_tools``). A key neither knows is a pin nothing enforces."""
+    """The gate reads ``binaries`` and ``providers``, and nothing else reads the
+    lock: no published image bundles a Terraform binary or provider since the
+    extension Terraform runner was removed (0.7.1), so its ``runner`` and
+    ``providerArchives`` pins are gone. A key nothing reads is a pin nothing
+    enforces."""
     doc = json.loads(tc.LOCK_FILE.read_text())
-    assert set(doc) == {
-        "_comment",
-        "providers",
-        "runner",
-        "providerArchives",
-        "binaries",
-    }
-    assert set(doc["runner"]) == {"terraform"}
-    runner = f"terraform@{doc['runner']['terraform']}"
-    assert "linux_arm64" in doc["binaries"].get(runner, {}), runner
-    assert set(doc["providerArchives"]) == {
-        f"{source}@{version}" for source, version in doc["providers"].items()
-    }
-    for spec, entry in doc["providerArchives"].items():
-        assert set(entry) == {"linux_arm64"}, spec
-        assert re.fullmatch(r"[0-9a-f]{64}", entry["linux_arm64"]), spec
+    assert set(doc) == {"_comment", "providers", "binaries"}
 
 
 @pytest.mark.unit
-def test_recording_a_binary_keeps_the_runner_keys(monkeypatch, tmp_path) -> None:
+def test_recording_a_binary_keeps_the_other_keys(monkeypatch, tmp_path) -> None:
     lock = tmp_path / "lock.json"
     doc = json.loads(tc.LOCK_FILE.read_text())
     lock.write_text(json.dumps(doc))
@@ -515,8 +502,8 @@ def test_recording_a_binary_keeps_the_runner_keys(monkeypatch, tmp_path) -> None
     monkeypatch.setattr(tc, "published_sums", lambda binary: sums)
     assert tc.update_lock(["terraform@9.9.9"]) == 0
     written = json.loads(lock.read_text())
-    assert written["runner"] == doc["runner"]
-    assert written["providerArchives"] == doc["providerArchives"]
+    assert written["providers"] == doc["providers"]
+    assert written["_comment"] == doc["_comment"]
     assert "terraform@9.9.9" in written["binaries"]
 
 

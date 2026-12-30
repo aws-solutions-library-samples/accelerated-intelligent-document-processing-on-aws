@@ -7,7 +7,7 @@
 # feature API backed by the feature's own DynamoDB table.
 featureId: sample-health-insurance-review
 displayName: "Sample: Health Insurance Review"
-version: 0.2.15
+version: 0.2.16
 description: |
   Illustrative lightweight health insurance claims review vertical built on the IDP 
   Accelerator rule validation pipeline. Ships a prior-authorization config preset,
@@ -21,14 +21,15 @@ translations:
   fr-CA:
     displayName: "Exemple : révision d’assurance maladie"
     description: |
-      Volet vertical léger et illustratif de révision des réclamations d’assurance
-      maladie, bâti sur la chaîne de validation des règles de l’accélérateur IDP.
-      Fournit un préréglage de configuration d’autorisation préalable, un crochet
-      postRuleValidation qui établit un statut de réclamation déterministe, et une
-      interface à deux onglets : découvrir des règles de validation à partir du
-      document de politique d’un payeur, et réviser les réclamations traitées avec
-      les résultats par règle. Pour l’essayer, apportez votre propre dossier
-      d’autorisation préalable et le document de politique d’un payeur.
+      Solution sectorielle légère et illustrative de révision des réclamations
+      d’assurance maladie, bâtie sur le pipeline de validation des règles de
+      l’accélérateur IDP. Fournit un préréglage de configuration d’autorisation
+      préalable, un point d’ancrage de pipeline postRuleValidation qui établit un
+      statut de réclamation déterministe, et une interface à deux onglets :
+      découvrir des règles de validation à partir du document de politique d’un
+      payeur, et réviser les réclamations traitées avec les résultats par règle.
+      Pour l’essayer, apportez votre propre dossier d’autorisation préalable et le
+      document de politique d’un payeur.
 # OSS docs-site slug — the UI "Learn more" link resolves this against the
 # published docs site. Source: docs/extensions/sample-health-insurance-review.md.
 docsUrl: extensions/sample-health-insurance-review

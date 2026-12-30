@@ -467,6 +467,142 @@ A publish for another Region reuses every image from the local build cache, beca
 
 The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack has its own image repository and its own `ImageBootstrap`, the same code as the main stack's in copy mode, which copies only the images of that extension's template from the release's layout before any of its functions is created; the extension template names the release's image list and the artifacts bucket, which the publish writes into it. Installing, updating and uninstalling an extension therefore needs nothing from the main stack's repository. A publish that leaves an extension's images out (`IDP_SKIP_DOCKERFILE_IMAGES=1`) leaves that extension out of the catalog; the host answers a launch or update link for it with "not in this deployment's extension catalog".
 
+### Third-party notices
+
+The third-party software a release redistributes is attributed in files named
+`THIRD-PARTY-LICENSES.txt`, in the attribution format Live Meeting Assistant uses (a
+header line, entries separated by a line of 16 dashes, each entry opening with
+`** <name>; version <version> -- <address>`). Each is generated from the artifacts
+themselves:
+
+```
+/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt    in every published image: the third-party software in that image
+THIRD-PARTY-LICENSES.txt                       beside index.html in the web UI bundle: every npm package compiled into it
+<prefix>/<version>/THIRD-PARTY-LICENSES.txt    beside the images: every image and the web UI together
+<prefix>/<version>/third-party-inventory.json  the same inventory, machine-readable
+```
+
+The web UI's file is written by its build (`src/ui/scripts/third-party-notices.mjs`,
+a Vite plugin), from the modules of the bundle's own chunks and the packages copied
+into the build whole (Monaco), and the publish refuses a UI build that has none. The
+build stops on a bundled package that declares no licence, whose licence is AGPL, or
+whose choice of licences the plugin's `ELECTIONS` does not settle, and on a bundled
+package missing from the file.
+
+The images are read as data, layer by layer, after the publish builds them: Python
+distributions from their metadata, operating system packages from the rpm and dpkg
+databases, Java libraries from the jars (a library shaded into a jar without its own
+Maven metadata is identified by matching its classes against the Maven repository the
+build used), and binaries and runtimes from the files that identify them. The
+libraries AWS's Python runtime copies into `/var/lang/lib` are named by the package
+note Amazon Linux stamps into each, and take their licence files from
+`/usr/share/doc/idp/<package>/`, where the image build adds the ones the base image
+lacks. A library a wheel bundles takes its licence from the section of the wheel's
+licence file that names it, and each file in a wheel's `licenses/` subdirectories (what
+pypdfium2's `libpdfium.so` is built from, for example) is a component of its own. A Go
+program is listed with the modules its build information names. Every other library or
+executable no package, wheel, runtime or release archive accounts for is listed by
+path, as is every data file (documents, images, fonts, datasets, model files) outside a
+package, with the terms a licence file beside it states. Each image then gets its file
+as one more layer, so every image digest includes its notice, and a re-publish with
+nothing changed produces the same digests. A public publish (`public`) makes the
+release files anonymously readable with the rest of the release prefix and checks that
+they are.
+
+Operating system packages are checked image by image: every package must carry a
+vendor signature in its header (rpm; its presence and key ID are read, the signature
+is not verified cryptographically) or come from an apt configuration that accepts
+only the Debian archive, no file may differ from its package or have been removed by a later layer, the licence and
+copyright files must be present, and the package manager must be in the image. As the package managers' own verification does, the check leaves out configuration files (and, for rpm, ghost files and files whose verify flags omit the digest); it does not compare files under `/var/task`, `/var/lang`, `/var/runtime`, `/opt`, `/usr/local` and `/tmp`, which hold the image's own code and language runtimes, nor, for Debian, files under the documentation, manual, info, locale, groff, lintian and linda directories of `/usr/share` that a slim Debian image tells dpkg not to unpack. Every digest algorithm rpm records is compared; an image whose database uses one the check cannot compare, or none of whose files could be compared, fails. Each image's entry says how many files were compared. The
+packages of an image that passes are referred to their distribution (Amazon Linux or
+Debian) and its source packages in one entry; an image that fails has its packages
+listed one by one, with the reason in `third-party-inventory.json`. The entries of
+Amazon Corretto, readline, gdbm and libxcrypt say that the release publishes their
+complete source, as `/usr/share/doc/idp/SOURCES.txt` in the image describes and
+`sources/SOURCES-MANIFEST.json` beside the images lists, when the image's
+`SOURCES.txt` names the component; an image without one gets no such sentence.
+
+A component the artifact carries no licence text for (pip's vendored packages, the
+Go modules and Go standard library in `aws-lambda-rie`, Maven artifacts shaded into a
+jar, binaries in AWS's base images, the Lambda Web Adapter, npm packages published
+without a licence file) takes the licence file of its public repository at that
+version from a checked-in registry (`lib/idp_sdk/idp_sdk/_core/third_party/upstream/`,
+and `src/ui/notices/upstream/` for the web UI), each file pinned by SHA-256; an
+entry applies only to the exact version it names. Each bundled extension's UI
+`THIRD-PARTY-LICENSES.txt` is uploaded beside its `ui-bundle.js` by the main publish
+too. A component whose licence is not declared or not recognised, or that carries no
+licence text, is a blocker: it is listed, and the publish prints it. In strict mode
+(`IDP_THIRD_PARTY_NOTICE_STRICT=1`, and the default for a public publish; set it to
+`0` to make a public publish report blockers without failing) a blocker, or anything
+the scan could not read, fails the publish at that step: the image layout, the
+configuration library and the artifacts `sam package` uploads for the nested and
+pattern stacks are already in the bucket by then, and the release file, the web UI
+bundle, the templates and the version pointer are not. An AGPL component, or a
+JavaScript package manager (npm, npx, corepack, yarn or pnpm) in an image, fails every
+publish, before the images are uploaded. `IDP_THIRD_PARTY_NOTICE=off` leaves the
+image and release files out of a publish (`python3 publish.py` also takes
+`--third-party-notice off`; `idp-cli publish` reads the variable); the forbidden-content
+check runs even then. `idp-feature-cli publish` does the same for an extension
+([The extension's third-party notice](feature-platform-developer-guide.md#the-extensions-third-party-notice)).
+
+Layer scans are cached under `.aws-sam/images/work/cache/third-party/` by layer
+digest, so a re-publish reads only new layers, and each release file is uploaded only
+when its bytes change. [THIRD-PARTY-NOTICES.md](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/THIRD-PARTY-NOTICES.md)
+says where each file is and how to regenerate the release file locally.
+
+### Third-party sources
+
+A few third-party components in the container images were not installed by a distribution's package manager, and their licences ask whoever distributes them to make the source available. They are all in the AWS Lambda base images; with the base image digests `images/base-images.lock.json` pins, they are:
+
+| Component | Where | Licence | Base image |
+|---|---|---|---|
+| readline 8.1-2.amzn2023.0.2 | `/var/lang/lib/libreadline.so.8.1` | GPL-3.0-or-later | `lambda/python:3.12-arm64` |
+| gdbm 1.19-2.amzn2023.0.2 | `/var/lang/lib/libgdbm.so.6.0.0`, `libgdbm_compat.so.4.0.0` | GPL-3.0-or-later | `lambda/python:3.12-arm64` |
+| libxcrypt 4.4.33-7.amzn2023 | `/var/lang/lib/libcrypt.so.2.0.0` | LGPL-2.1-or-later | `lambda/python:3.12-arm64` |
+| Amazon Corretto 21.0.13.1.2 | `/var/lang` (the JDK) | GPL-2.0-only WITH Classpath-exception-2.0 | `lambda/java:21-arm64` |
+
+The checked-in spec `third-party-sources.json` at the repository root lists each one at its exact version, with the source file the release publishes, its SHA-256 and where it comes from: the Amazon Linux 2023 source RPM for the three libraries, and GitHub's archive of the `corretto-21` tag for the JDK. The other libraries AWS's runtime puts in `/var/lang/lib` (bzip2, xz and SQLite) are listed, each by exact name and base-image group with its reason, in `images/third-party-sources-allowlist.json`, because their licences ask for no source; that file is registered as a gate exemption, and an entry no image of its group holds fails the check as stale; everything else in the images that Amazon Linux's package manager installed has its source in the distribution's own source packages, and `rpm -qa` in an image lists it (the build leaves the rpm database and `microdnf` as the base image has them). The one image on neither base, the Test Set Generator's container, is built `FROM` a Debian `python:3.12-slim` image pinned in its own `image.json`: its system libraries were installed by Debian's package manager, so their source is Debian's source packages for the installed versions (`dpkg -l` in the image lists them), and it gets no notice layer and holds none of the components below.
+
+The image build adds one layer to every image built `FROM` one of those two bases, straight after the base image and the same in every image of that base:
+
+```
+/usr/share/doc/idp/SOURCES.txt                  each component of the image, its licence, and its file and SHA-256 under sources/
+/usr/share/doc/idp/gdbm/COPYING                 the Python images: copied unmodified from the gdbm source RPM
+/usr/share/doc/idp/libxcrypt/AUTHORS            the Python images: copied unmodified from the libxcrypt source RPM
+/usr/share/doc/idp/libxcrypt/COPYING.LIB
+/usr/share/doc/idp/libxcrypt/LICENSING
+```
+
+readline's licence is already in the base image (`/usr/share/licenses/readline/COPYING`), and so is Corretto's (`/var/lang/legal/java.base/`). The licence copies are kept in `images/notices/` and checked against the SHA-256 the spec pins, so an edited copy fails the build.
+
+Every publish then checks the images it built and publishes their sources, before it uploads any image:
+
+```
+<prefix>/<version>/sources/<name>-<version>.<ext>       one file per component (a source RPM, or the Corretto tag archive)
+<prefix>/<version>/sources/SOURCES-MANIFEST.json        each file with its version, licence, images, SHA-256 and origin
+```
+
+The check reads every layer of every image as data, including files a later layer deletes. An image belongs to the group of the base image it is built `FROM`, and the publish fails, naming the image and the component, when:
+
+- an image holds a component the spec does not list for its base at the version found (a new base image digest with a newer library, for example). The JDK's version is read from both `/var/lang/release` and `libjvm.so`, so a Java base whose JDK does not match the Corretto archive is refused;
+- an image that holds a component lacks one of its licence files, or holds one with other bytes than the spec pins;
+- an image lacks its `SOURCES.txt`, or holds one the spec no longer renders;
+- the spec lists a component that no image of its base holds.
+
+Each source is downloaded once, from the address the spec pins, checked against its SHA-256 (and the Corretto archive must hold the tag in its `version.txt`), and cached by SHA-256 under `.aws-sam/sources/`, so publishing the same release again or to another Region downloads nothing. Throttling and server errors are retried with backoff. A file is uploaded only when its key is empty: a key that already holds the same SHA-256 is left alone, and one that holds other bytes is never replaced, so the publish stops and names it. The files have the same visibility as the images.
+
+An image of a generated recipe (`python`, `python-lwa`, `java`) built from an overridden base image (`--lambda-python-base-image` and the like) is checked against the group of the base its recipe always uses, so a substitute base that holds other versions of these components fails the check until the spec lists them. A `dockerfile`-recipe image on an overridden base (the decision-model decider) belongs to no group, so the check refuses the components it inherits; publish such a build with `--no-third-party-sources`. `SOURCES-MANIFEST.json` is rewritten when a re-publish of the same version follows a spec edit, while the source files are never replaced. `--no-third-party-sources` (`--third-party-sources off` for `publish.py`) turns the check and the upload off, for a developer publish; the image layer is added either way, so the images are the same. The step needs HTTPS access to `cdn.amazonlinux.com` and `github.com`. `idp-feature-cli publish` runs the same step for an extension's images, against the platform checkout's spec, into `<extension base>/<version>/sources/`.
+
+A release published before this step existed gets its sources with `idp-cli backfill-compliance --version <version> --region <region>`. The command reads the release as a customer does, anonymously: the main template, the image list it names, and every image blob, each checked against its digest. It checks the images against `third-party-sources.json` as a publish does, except for the notice files, which the release's images predate (a component the spec does not list at the version found still stops it), and plans the upload of the sources the images hold under `<prefix>/<version>/sources/` and under each open-source extension's `<artifactPrefix>/<latestVersion>/sources/`, where `latestVersion` is the extension's own version in the release's catalog. With `--upload` it writes only keys that do not exist yet, with the release's `public-read` ACL. It refuses to replace a key that holds other bytes, and never writes the images, templates or catalog. The images are checked against the `third-party-sources.json` of the checkout it runs from, so it refuses, naming the base image, when the release's `images/base-images.lock.json` (read from the release's tag) pins a different base image digest than that checkout does. Run it from a checkout that has `third-party-sources.json` (this release or later) and pins the same base images as the release; for 0.7.0 that is the current `develop`, whose pins match. A release whose base images no such checkout pins cannot be backfilled with this command. A component the spec does not list at the version found is refused too, and an open-source extension in the catalog whose images the release does not hold under its directory name is reported as a failure rather than as needing nothing. The release bucket and prefix are read from `CHANGELOG.md`'s template URLs for that release and Region unless `--bucket` and `--prefix` are given, and `--seed-layout` points at a local layout whose blobs are used when they hash to the release's digests. Beside each target's `sources/` it also plans, and with `--upload` writes, the release's third-party notice, `THIRD-PARTY-LICENSES.txt` and `third-party-inventory.json`, generated from the same images (only new keys, `public-read`); the plan lists both keys for every target. The notice is generated before anything is written, and while it has anything a strict `--public` publish refuses (a blocker, an item it could not read, or what no release may ship) the run writes nothing; the dry run lists each one, and a package whose tarball cannot be read is listed as unresolved while the rest of the notice is still generated. For the web UI it lists every production package of the tag's lockfile, with each licence file read from the npm tarball the lockfile pins (checked against its integrity hash), so a backfill also needs HTTPS access to the addresses the lockfile resolves to (the npm registry, for a public lockfile).
+
+To update a component (after a base image digest changes in `images/base-images.lock.json`), copy its entry in the spec, set the new version, file names and address with a SHA-256 of 64 zeros and a size of 0, and run `python -m idp_sdk._core.sources pin`, which downloads the file and writes its SHA-256 and size. For a source RPM, take the address `dnf download --source --url <name>-<version>` prints in an Amazon Linux 2023 container of the base image's release, and check the file with `rpm -K` before committing. Then check the new images as a publish does:
+
+```bash
+python -m idp_sdk._core.sources check                    # the spec and the licence copies, offline
+python -m idp_sdk._core.sources scan .aws-sam/images/oci # every image of a local layout
+python -m idp_sdk._core.sources collect /path/to/dir     # fetch and check every source
+```
+
 ### How the stack gets its images
 
 At deployment, `ImageBootstrap` (a custom resource, the first thing the stack creates after its preflight check) copies the images of the root stack and its nested stacks from the artifacts bucket into the stack's own ECR repository, `ImageRepository`, byte for byte through ECR's layer-upload API, skipping blobs the repository already has. Every function then pulls its image from that repository by digest, so CloudFormation and Lambda refuse any image that is not the released one. On a stack update it copies only what changed and deletes images that belong to neither the new release nor the previous one, so a rollback still finds its images. The copier needs read access to `<prefix>/*/images/*` of the artifacts bucket, which the template grants its role.

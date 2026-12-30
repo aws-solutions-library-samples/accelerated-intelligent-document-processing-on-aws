@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMemo } from 'react';
 import type { AppLayoutProps, PaginationProps } from '@cloudscape-design/components';
-import { defineMessages, useIntl, type IntlShape, type NoMessageValues } from 'react-intl';
+import { defineMessages, useIntl, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 
 /**
  * The AppLayout aria labels every page layout passes, declared here and not per layout so
@@ -111,15 +111,46 @@ export const usePaginationLabels = (): PaginationProps.Labels => {
   );
 };
 
+const labelSourceMessages = defineMessages<{
+  draftMachine: NoMessageValues;
+  reviewedHuman: NoMessageValues;
+  synthetic: NoMessageValues;
+  uploaded: NoMessageValues;
+}>({
+  draftMachine: {
+    id: 'common.labels.labelSource.draftMachine',
+    defaultMessage: 'Draft (machine)',
+    description:
+      'Badge in the Labels column of a test set’s documents (Test Studio, and the test set’s queue page): a model drafted the labels and nobody has reviewed them yet. Short.',
+  },
+  reviewedHuman: {
+    id: 'common.labels.labelSource.reviewedHuman',
+    defaultMessage: 'Reviewed',
+    description: 'Badge in the Labels column of a test set’s documents: a person reviewed the labels. Short.',
+  },
+  synthetic: {
+    id: 'common.labels.labelSource.synthetic',
+    defaultMessage: 'Synthetic',
+    description:
+      'Badge in the Labels column of a test set’s documents: the document and its labels were generated (synthetic data). Short.',
+  },
+  uploaded: {
+    id: 'common.labels.labelSource.uploaded',
+    defaultMessage: 'Uploaded',
+    description: 'Badge in the Labels column of a test set’s documents: the labels were uploaded with the document. Short.',
+  },
+});
+
 /**
  * Shared label-provenance vocabulary. Machine-drafted labels must never render
- * like human-verified ones, so every surface that shows labels uses this map.
+ * like human-verified ones, so every surface that shows labels uses this map. Each
+ * badge's label is a message, formatted where the badge renders.
  */
-export const LABEL_SOURCE_BADGES: Record<string, { color: 'blue' | 'green' | 'grey' | 'severity-neutral'; text: string }> = {
-  'draft-machine': { color: 'blue', text: 'Draft (machine)' },
-  'reviewed-human': { color: 'green', text: 'Reviewed' },
-  synthetic: { color: 'grey', text: 'Synthetic' },
-  uploaded: { color: 'grey', text: 'Uploaded' },
+export const LABEL_SOURCE_BADGES: Record<string, { color: 'blue' | 'green' | 'grey' | 'severity-neutral'; label: MessageDescriptor }> = {
+  'draft-machine': { color: 'blue', label: labelSourceMessages.draftMachine },
+  'reviewed-human': { color: 'green', label: labelSourceMessages.reviewedHuman },
+  synthetic: { color: 'grey', label: labelSourceMessages.synthetic },
+  uploaded: { color: 'grey', label: labelSourceMessages.uploaded },
 };
 
 /** How a field value and the JSON panel are labelled, by where the values come from. */
@@ -214,4 +245,11 @@ export const PROCESS_CHANGES_LABEL = String(sharedLabelMessages.processChanges.d
  * Opening a test set's ground truth for editing, the same on the Test Sets list and the
  * test set's page: both size the review first (ReviewEffortModal).
  */
-export const EDIT_GROUND_TRUTH_LABEL = 'Edit ground truth';
+export const editGroundTruthMessages = defineMessages<{ label: NoMessageValues }>({
+  label: {
+    id: 'common.labels.editGroundTruth',
+    defaultMessage: 'Edit ground truth',
+    description:
+      'Action on Test Studio’s Test Sets list (Actions menu) and button on a test set’s page that opens the set’s ground truth for editing, after sizing the review. Short.',
+  },
+});

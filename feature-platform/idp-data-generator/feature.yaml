@@ -19,7 +19,7 @@
 # ECR/AgentCore cycle to validate. See README.md.
 featureId: idp-data-generator
 displayName: "Test Set Generator"
-version: 0.1.20
+version: 0.1.23
 description: |
   Generate labeled synthetic document test sets from a document-class schema or
   an existing configuration version, using the SEED generator on an Amazon
@@ -32,8 +32,8 @@ translations:
     displayName: "Générateur de jeux de tests"
     description: |
       Générez des jeux de tests de documents synthétiques étiquetés à partir du
-      schéma d’une classe de document ou d’une version de la configuration
-      existante, à l’aide du générateur SEED sur Amazon Bedrock AgentCore Runtime.
+      schéma d’une classe de document ou d’un profil de configuration existant, à
+      l’aide du générateur SEED sur Amazon Bedrock AgentCore Runtime.
       Fournit la génération de données synthétiques que l’agent d’accueil du
       démarrage rapide découvre et à laquelle il délègue le travail.
 docsUrl: extensions/idp-data-generator

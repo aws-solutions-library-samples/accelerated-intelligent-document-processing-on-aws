@@ -55,6 +55,8 @@ def checkout(tmp_path):
     (package / "pkg" / "__init__.py").write_text("X = 1\n")
     (package / "tests").mkdir()
     (package / "tests" / "test_pkg.py").write_text("raise SystemExit\n")
+    (package / "manual_tests" / "agents").mkdir(parents=True)
+    (package / "manual_tests" / "agents" / "run.py").write_text("raise SystemExit\n")
     image = root / "features" / "f" / "runtime"
     (image / "runtime").mkdir(parents=True)
     (image / "Dockerfile").write_text(
@@ -391,6 +393,147 @@ def test_a_git_descriptor_reads_its_source_and_hub_pins(checkout):
     assert dockerfile_build.labels(descriptor)["org.idp.image.source-revision"] == SHA
 
 
+# --------------------------------------------------------------------------- #
+# addFiles templates
+# --------------------------------------------------------------------------- #
+
+OTHER_SHA = "2" * 40
+
+
+def _template_descriptor(checkout, text, **changes):
+    image = checkout / "features/f/runtime"
+    (image / "NOTICE.in").write_text(text)
+    document = {
+        "context": {"git": {"repository": "https://example.com/o/r", "revision": SHA}},
+        "contexts": {},
+        "huggingFaceModels": [
+            {"model": "o/m", "revision": SHA},
+            {"model": "o/base", "revision": OTHER_SHA},
+        ],
+        "addFiles": [{"to": "/licenses/NOTICE.md", "template": "NOTICE.in"}],
+    }
+    document.update(changes)
+    _descriptor(image, **document)
+    return dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
+def _hub_dates(dates):
+    def fetch(url):
+        revision = url.rsplit("/", 1)[1]
+        return {"sha": revision, "lastModified": f"{dates[revision]}T12:00:00.000Z"}
+
+    return fetch
+
+
+def test_a_template_is_written_from_the_pins(checkout, tmp_path):
+    descriptor = _template_descriptor(
+        checkout,
+        "{{ date }} {{ source.repository }}@{{ source.revision }}\n"
+        "{{ hub.o/base }} {{ arg.MODE }} {{ arg.TOOL_REV }} {{ pip.torch }} {{arg.MODE}}\n",
+    )
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text(
+        "ARG MODE=slow\nARG TOOL_REV=abc\nFROM x AS a\nARG TOOL_REV=abc\n"
+        "RUN pip install torch==2.1.0 xtorch==9.9\n"
+    )
+    fetch = _hub_dates({SHA: "2026-05-01", OTHER_SHA: "2026-04-01"})
+
+    staged, content = dockerfile_build.stage_added_files(
+        descriptor, context, tmp_path / "c", hub_fetch=fetch, environ={}
+    )
+
+    assert (staged / "licenses/NOTICE.md").read_text() == (
+        f"2026-05-01 https://example.com/o/r@{SHA}\n{OTHER_SHA} fast abc 2.1.0 fast\n"
+    )
+    again = dockerfile_build.stage_added_files(
+        descriptor, context, tmp_path / "c2", hub_fetch=fetch, environ={}
+    )
+    assert again is not None and again[1] == content
+
+
+@pytest.mark.parametrize(
+    ("text", "changes", "message"),
+    [
+        ("{{ nonsense }}", {}, "unknown placeholder"),
+        ("{{ hub.o/other }}", {}, "does not pin"),
+        ("{{ date }}", {"huggingFaceModels": []}, "pins none"),
+        (
+            "{{ source.revision }}",
+            {"context": {"path": "."}},
+            "needs a git context",
+        ),
+        ("{{ arg.bad-name }}", {}, "not a build-argument name"),
+        ("a {{ stray", {}, "not a placeholder"),
+    ],
+)
+def test_a_template_naming_what_the_descriptor_cannot_supply_is_refused(
+    checkout, text, changes, message
+):
+    with pytest.raises(BuildError, match=message):
+        _template_descriptor(checkout, text, **changes)
+
+
+def test_a_template_that_is_missing_or_a_link_is_refused(checkout, tmp_path):
+    image = checkout / "features/f/runtime"
+    _descriptor(image, addFiles=[{"to": "/n", "template": "absent.in"}])
+    with pytest.raises(BuildError, match="not a file of the descriptor's directory"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+    (tmp_path / "outside.in").write_text("x\n")
+    (image / "linked.in").symlink_to(tmp_path / "outside.in")
+    _descriptor(image, addFiles=[{"to": "/n", "template": "linked.in"}])
+    with pytest.raises(BuildError, match="not a file of the descriptor's directory"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
+@pytest.mark.parametrize(
+    ("text", "dockerfile", "message"),
+    [
+        ("{{ arg.NONE }}", "FROM x\n", "has no value"),
+        ("{{ arg.R }}", "ARG R=1\nFROM x\nARG R=2\n", "the defaults"),
+        ("{{ pip.torch }}", "RUN pip install numpy==1\n", "no version"),
+        ("{{ pip.torch }}", "RUN pip install torch==1 torch==2\n", r"\['1', '2'\]"),
+    ],
+)
+def test_a_template_value_the_dockerfile_does_not_pin_is_refused(
+    checkout, tmp_path, text, dockerfile, message
+):
+    descriptor = _template_descriptor(checkout, text)
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text(dockerfile)
+
+    with pytest.raises(BuildError, match=message):
+        dockerfile_build.stage_added_files(
+            descriptor, context, tmp_path / "c", hub_fetch=_hub_dates({}), environ={}
+        )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"sha": OTHER_SHA, "lastModified": "2026-01-01T00:00:00Z"}, {"sha": SHA}, []],
+)
+def test_a_date_the_hub_does_not_give_for_the_commit_is_refused(
+    checkout, tmp_path, answer
+):
+    descriptor = _template_descriptor(
+        checkout, "{{ date }}", huggingFaceModels=[{"model": "o/m", "revision": SHA}]
+    )
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text("FROM x\n")
+
+    with pytest.raises(BuildError, match="no commit date"):
+        dockerfile_build.stage_added_files(
+            descriptor,
+            context,
+            tmp_path / "c",
+            hub_fetch=lambda url: answer,
+            environ={},
+        )
+
+
 def test_a_lock_name_the_lock_does_not_have_is_refused(checkout):
     _descriptor(
         checkout / "features/f/runtime", baseImage={"arg": "B", "lock": "nothing"}
@@ -489,6 +632,115 @@ def test_the_hub_endpoint_follows_hf_endpoint_and_must_be_https(checkout):
         dockerfile_build.verify_hub_revisions(
             descriptor, {"HF_ENDPOINT": "http://hub"}, lambda url: {"sha": SHA}
         )
+
+
+def _recorded_descriptor(checkout, **record):
+    record = {"model": "o/m", "file": "provenance.json", "key": "base_rev", **record}
+    _descriptor(
+        checkout / "features/f/runtime",
+        huggingFaceModels=[
+            {"model": "o/m", "revision": SHA},
+            {"model": "o/base", "revision": "2" * 40, "recordedBy": record},
+        ],
+    )
+    return dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
+def _hub_with_record(recorded):
+    def fetch(url):
+        if url.endswith("/provenance.json"):
+            return {"base_rev": recorded}
+        return {"sha": url.rsplit("/", 1)[1]}
+
+    return fetch
+
+
+def test_a_pin_another_model_records_must_match_that_record(checkout):
+    descriptor = _recorded_descriptor(checkout)
+    urls = []
+    fetch = _hub_with_record("2" * 40)
+
+    dockerfile_build.verify_hub_revisions(
+        descriptor, {}, lambda url: urls.append(url) or fetch(url)
+    )
+    assert f"https://huggingface.co/o/m/resolve/{SHA}/provenance.json" in urls
+
+    with pytest.raises(BuildError, match="the pin would name other weights"):
+        dockerfile_build.verify_hub_revisions(
+            descriptor, {}, _hub_with_record("3" * 40)
+        )
+
+
+@pytest.mark.parametrize(
+    ("record", "message"),
+    [
+        ({"model": "o/other"}, "not another model huggingFaceModels pins"),
+        ({"model": "o/base"}, "not another model huggingFaceModels pins"),
+        ({"file": "../x.json"}, "stay inside"),
+        ({"key": ""}, "recordedBy of o/base is"),
+    ],
+)
+def test_a_bad_recorded_by_is_refused(checkout, record, message):
+    with pytest.raises(BuildError, match=message):
+        _recorded_descriptor(checkout, **record)
+
+
+def test_a_record_the_hub_cannot_serve_is_refused(checkout):
+    descriptor = _recorded_descriptor(checkout)
+    fetch = _hub_with_record("2" * 40)
+
+    def failing(url):
+        if url.endswith("/provenance.json"):
+            raise OSError("down")
+        return fetch(url)
+
+    with pytest.raises(BuildError, match="could not read provenance.json of o/m"):
+        dockerfile_build.verify_hub_revisions(descriptor, {}, failing)
+
+
+def test_a_template_swapped_for_a_link_after_reading_is_refused(checkout, tmp_path):
+    descriptor = _template_descriptor(checkout, "x {{ arg.MODE }}\n")
+    template = checkout / "features/f/runtime/NOTICE.in"
+    template.unlink()
+    (tmp_path / "elsewhere.in").write_text("host file\n")
+    template.symlink_to(tmp_path / "elsewhere.in")
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text("FROM x\n")
+
+    with pytest.raises(BuildError, match="is a link or leads outside"):
+        dockerfile_build.stage_added_files(descriptor, context, tmp_path / "c")
+
+
+def test_a_template_date_needs_an_https_hub_that_answers(checkout, tmp_path):
+    descriptor = _template_descriptor(checkout, "{{ date }}\n")
+    context = tmp_path / "context"
+    context.mkdir()
+    (context / "Dockerfile").write_text("FROM x\n")
+
+    with pytest.raises(BuildError, match="not an https URL"):
+        dockerfile_build.stage_added_files(
+            descriptor,
+            context,
+            tmp_path / "c",
+            hub_fetch=_hub_dates({}),
+            environ={"HF_ENDPOINT": "http://hub"},
+        )
+
+    def down(url):
+        raise OSError("down")
+
+    with pytest.raises(BuildError, match="could not read the date of revision"):
+        dockerfile_build.stage_added_files(
+            descriptor, context, tmp_path / "c", hub_fetch=down, environ={}
+        )
+
+
+def test_rendering_refuses_a_name_it_has_no_value_for(checkout):
+    descriptor = _template_descriptor(checkout, "x\n", context={"path": "."})
+
+    with pytest.raises(BuildError, match="no value for"):
+        dockerfile_build.render_template(descriptor, "{{ source.revision }}", "")
 
 
 @pytest.fixture
@@ -874,3 +1126,51 @@ def test_a_checkout_file_git_cannot_answer_for_is_refused(
     monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(BuildError, match="git ignores"):
         dockerfile_build.read_descriptor(project, "agent", checkout)
+
+
+def test_a_dockerfile_image_on_a_lambda_base_gets_the_notice_layer_last(
+    tools,  # noqa: F811
+    checkout,
+    tmp_path,
+):
+    repo = Path(__file__).resolve().parents[4]
+    shutil.copy(repo / "third-party-sources.json", checkout)
+    shutil.copytree(repo / "images" / "notices", checkout / "images" / "notices")
+    _build(checkout, tmp_path, "one")
+    argv = _buildx(tools)
+    contexts = dict(c.partition("=")[::2] for c in _options(argv, "--build-context"))
+    tree = Path(contexts["idp-notices"])
+    assert (tree / "usr/share/doc/idp/gdbm/COPYING").is_file()
+    (dockerfile,) = _options(argv, "--file")
+    assert Path(dockerfile).read_text().endswith("COPY --from=idp-notices . /\n")
+
+
+def test_a_dockerfile_image_on_its_own_base_gets_no_notice_layer(
+    tools,  # noqa: F811
+    checkout,
+    tmp_path,
+):
+    repo = Path(__file__).resolve().parents[4]
+    shutil.copy(repo / "third-party-sources.json", checkout)
+    shutil.copytree(repo / "images" / "notices", checkout / "images" / "notices")
+    _descriptor(
+        checkout / "features" / "f" / "runtime",
+        baseImage={
+            "arg": "BASE_IMAGE",
+            "ref": "public.ecr.aws/docker/library/python:3.12-slim",
+            "digest": "sha256:" + "4" * 64,
+        },
+    )
+    _build(checkout, tmp_path, "one")
+    argv = _buildx(tools)
+    assert not any(
+        c.startswith("idp-notices=") for c in _options(argv, "--build-context")
+    )
+
+
+def test_a_context_may_not_take_the_notice_layer_name(checkout):
+    _descriptor(
+        checkout / "features" / "f" / "runtime", contexts={"idp-notices": "lib/pkg"}
+    )
+    with pytest.raises(BuildError, match="is the build's own"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")

@@ -164,7 +164,9 @@ class RerunAborted(Exception):
 class RerunSuperseded(Exception):
     """Another run started on the row while this request was being queued.
 
-    A delivery of the same event handled it already; nothing is written.
+    A delivery of the same event handled it already. Nothing is queued, and the
+    row is not written. The outputs cleared in S3 before the write was refused
+    stay cleared.
     """
 
 
@@ -677,9 +679,10 @@ class RoutingRerunSender:
                 :func:`drop_record`, so a repeat after a failed write is not
                 taken for a stale event.
             RerunAborted: the document was aborted. Nothing was queued; the
-                routing record was moved into the history.
+                routing record was moved into the history. An abort that
+                landed after the outputs were cleared in S3 leaves them cleared.
             RerunSuperseded: another run started on the row meanwhile. Nothing
-                was queued or recorded.
+                was queued or recorded. The outputs cleared in S3 stay cleared.
             LookupError: the document has no tracking row.
         """
         from idp_common.dynamodb.client import CONDITIONAL_CHECK_FAILED
@@ -788,6 +791,8 @@ class RoutingRerunSender:
                 # cleared in S3 stay cleared; the row keeps the abort.
                 not_run(NOT_RUN_ABORTED, ABORTED_MESSAGE)
                 raise RerunAborted(object_key) from error
+            # Another run has the row. The outputs cleared in S3 stay cleared
+            # here too; the row is as that run wrote it.
             raise RerunSuperseded(object_key) from error
         message_id = send_run(
             self._sqs,

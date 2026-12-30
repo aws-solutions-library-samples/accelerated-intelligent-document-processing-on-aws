@@ -13,6 +13,17 @@ import type {
   ClaimsListResponse,
   FeatureConfigResponse,
 } from './types';
+import { WordedError, defineMessages, type NoMessageValues } from './i18n.generated';
+
+const messages = defineMessages<{
+  noEndpoint: NoMessageValues;
+}>({
+  noEndpoint: {
+    id: 'extensions.sampleHealthInsuranceReview.errors.noEndpoint',
+    defaultMessage: 'No feature API endpoint configured.',
+    description: "Error when the extension has no web address for its own API, so it cannot load the claims. A feature API is the extension's own API.",
+  },
+});
 
 export interface ApiClient {
   getConfig: () => Promise<FeatureConfigResponse>;
@@ -37,7 +48,7 @@ export function createApiClient(
     method = 'GET',
   ): Promise<unknown> {
     if (!endpoint) {
-      throw new ApiError('No feature API endpoint configured.');
+      throw new WordedError(messages.noEndpoint);
     }
     const token = await getAuthToken();
     const resp = await fetch(`${endpoint}${path}`, {

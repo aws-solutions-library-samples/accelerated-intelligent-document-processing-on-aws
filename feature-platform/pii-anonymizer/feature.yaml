@@ -12,7 +12,7 @@
 # catalog as available to install.
 featureId: pii-anonymizer
 displayName: "PII Anonymization"
-version: 0.3.13
+version: 0.3.14
 description: |
   [EXPERIMENTAL] Detect and redact PII (names, SSNs, dates of birth, addresses,
   phone numbers, emails, and more) from documents BEFORE they reach the
@@ -40,20 +40,21 @@ translations:
       [EXPÉRIMENTAL] Détectez et caviardez les renseignements personnels (noms,
       numéros d’assurance sociale, dates de naissance, adresses, numéros de
       téléphone, courriels, etc.) dans les documents AVANT qu’ils n’atteignent les
-      modèles de classification et d’extraction, afin que la chaîne de traitement et
-      ses résultats stockés ne portent que sur du contenu dépersonnalisé. (L’étape
-      de détection elle-même utilise un modèle Bedrock, qui voit l’original.) Un
-      crochet de prétraitement écrit une copie dépersonnalisée de chaque document
-      source et la soumet de nouveau sous un profil de configuration associé.
+      modèles de classification et d’extraction, afin que le pipeline de traitement
+      et ses résultats stockés ne portent que sur du contenu dépersonnalisé.
+      (L’étape de détection elle-même utilise un modèle Bedrock, qui, lui, voit
+      l’original.) Un point d’ancrage de prétraitement écrit une copie
+      dépersonnalisée de chaque document source et la soumet de nouveau sous un
+      profil de configuration compagnon.
 
-      EXPÉRIMENTAL et non éprouvé : validez vous-même le résultat; ne vous y fiez
-      pas comme seul contrôle des renseignements personnels. Vos commentaires sont
-      les bienvenus dans GitHub Issues.
+      EXPÉRIMENTAL et non éprouvé : validez vous-même le résultat; cette extension
+      ne doit pas être le seul contrôle des renseignements personnels. Vos
+      commentaires sont les bienvenus dans GitHub Issues.
 
       « Redact copy and stop » traite uniquement la copie dépersonnalisée et
-      supprime l’original; « redact copy and continue » traite aussi l’original,
-      avec une portée limitée par le contrôle d’accès basé sur les rôles.
-      Remplacement synthétique ou masquage noir; PDF, images, TXT, CSV.
+      supprime l’original; « Redact copy and continue » traite aussi l’original,
+      dans un périmètre défini par le contrôle d’accès basé sur les rôles
+      (RBAC). Remplacement synthétique ou masquage noir; PDF, images, TXT, CSV.
 
       « Tokenize and restore » remplace les renseignements personnels dans la sortie
       de l’OCR par des jetons à l’aide de Comprehend et d’expressions régulières

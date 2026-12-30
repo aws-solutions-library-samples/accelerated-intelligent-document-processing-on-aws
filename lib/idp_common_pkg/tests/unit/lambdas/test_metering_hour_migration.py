@@ -230,7 +230,11 @@ class TestContractResponse:
                 mig.handler, cr_testing.event("Create", {"ReportingBucket": "b"})
             )
         assert response.status == cr.SUCCESS
-        assert response.data == {"Migrated": 0, "Reason": "No old-layout files"}
+        assert response.data == {
+            "Migrated": 0,
+            "Reason": "No old-layout files",
+            "Swept": 0,
+        }
 
 
 @pytest.mark.unit
@@ -271,6 +275,7 @@ class TestConcurrentMigrationRace:
         mock_s3.copy_object.assert_not_called()
         # And must NOT have tried to delete a non-existent source.
         mock_s3.delete_object.assert_not_called()
+        mock_s3.delete_objects.assert_not_called()
 
 
 @pytest.mark.unit
