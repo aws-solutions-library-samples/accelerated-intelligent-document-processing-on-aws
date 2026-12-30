@@ -1395,9 +1395,9 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       id: 'version',
       header: intl.formatMessage(messages.columnConfigProfile),
       cell: (item: DiscoveryJob) => formatConfigVersionLink(item.version, versions as unknown as ConfigVersion[]),
-      // 205 rather than 140: the fr-CA header « Profil de configuration » is 157 px wide at the
-      // default font and a header cell keeps 40 px for its padding and sort icon, so 140 cut it
-      // to « Profil de con… » (measured in the browser). 157 + 40 = 197, plus a few to spare.
+      // 205: the fr-CA header « Profil de configuration » is 157 px wide at the default font
+      // (measured in the browser) and a header cell keeps 40 px for its padding and sort icon.
+      // 157 + 40 = 197, plus a few to spare.
       width: 205,
     },
     {
@@ -1405,9 +1405,8 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       header: intl.formatMessage(messages.columnStatus),
       cell: (item: DiscoveryJob) => getStatusIcon(item.status),
       sortingField: 'status',
-      // 215 rather than 140: the widest fr-CA status, « Échec de l’optimisation », is 169 px wide with
-      // its icon at the default font and a cell keeps 40 px for its padding, so 140 cut it (and
-      // « Optimisation en cours », and the English "Optimization Failed"; measured in the browser).
+      // 215: the widest fr-CA status, « Échec de l’optimisation », is 169 px wide with its icon
+      // at the default font (measured in the browser), and a cell keeps 40 px for its padding.
       width: 215,
     },
     {
@@ -1464,9 +1463,9 @@ const DiscoveryPanel = ({ discoveryType = 'classes' }: DiscoveryPanelProps = {})
       cell: (item: DiscoveryJob) => (
         <Box fontSize="body-s" color="text-body-secondary">{item.jobId.substring(0, 12)}...</Box>
       ),
-      // 195 rather than 140: the fr-CA header « Identifiant du travail » is 146 px wide at the
-      // default font and a header cell keeps 40 px for its padding, so 140 cut it (measured in
-      // the browser with the column shown). 146 + 40 = 186, plus a few to spare.
+      // 195: the fr-CA header « Identifiant du travail » is 146 px wide at the default font
+      // (measured in the browser with the column shown) and a header cell keeps 40 px for its
+      // padding. 146 + 40 = 186, plus a few to spare.
       width: 195,
     },
   ];

@@ -59,7 +59,7 @@ describe('the sample extension page in French (Canada)', () => {
     await waitFor(() => expect(screen.getByText(fr('summary.total'))).toBeTruthy());
     expect(screen.getByText(fr('summary.window'))).toBeTruthy();
     expect(screen.getByText(fr('summary.asOf'))).toBeTruthy();
-    // The period the API counted over, and the selected option, both « Depuis toujours ».
+    // The period the API counted over, and the selected option, both « Toute la période ».
     expect(screen.getAllByText(fr('window.allTime')).length).toBeGreaterThanOrEqual(2);
   });
 

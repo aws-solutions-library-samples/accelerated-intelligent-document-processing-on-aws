@@ -238,12 +238,12 @@ const jobStatusLabel = (status: string, intl: IntlShape): string =>
 /** Renders a `<strong>...</strong>` element value: the document key. */
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
-/** The job's error in the UI language. */
 const isDescriptorError = (error: TroubleshootError): error is { message: TypedMessageDescriptor<NoMessageValues> } => {
   const message = (error as { message?: unknown }).message;
   return !(error instanceof Error) && typeof message === 'object' && message !== null;
 };
 
+/** The job's error in the UI language. */
 const errorText = (error: TroubleshootError | null, intl: IntlShape): string | null => {
   if (error === null) return null;
   // The job's own error is the server's text: its codes are worded.

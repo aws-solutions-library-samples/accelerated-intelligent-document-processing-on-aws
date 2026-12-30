@@ -238,7 +238,7 @@ export const sharedLabelMessages = defineMessages<{ processChanges: NoMessageVal
   },
 });
 
-/** English, for its reader not translated yet (Test Studio's annotation-edit-flags.ts) and for the direct edit model's English reasons. */
+/** English, for the direct edit model's English reasons (direct-edit-model.tsx). */
 export const PROCESS_CHANGES_LABEL = String(sharedLabelMessages.processChanges.defaultMessage);
 
 /**

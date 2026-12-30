@@ -52,7 +52,7 @@ describe('SchemaDiagram in English', () => {
     expect(screen.getByText('Unreferenced shared classes: Orphan')).toBeInTheDocument();
   });
 
-  it('writes the type of list attributes and the row of the attributes it does not show', () => {
+  it('writes the row of the attributes it does not show', () => {
     const many = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`field${i}`, { type: 'string' }]));
     wrap(
       <SchemaDiagram

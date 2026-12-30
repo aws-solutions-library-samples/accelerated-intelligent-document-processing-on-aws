@@ -88,9 +88,6 @@ const DATA = [
   'Informations',
   'Réussi',
   "Ignorer l'alerte",
-  'Effacer',
-  // Cloudscape's French name for the spinner in the syncing alert.
-  'Chargement',
 ];
 
 afterEach(() => {

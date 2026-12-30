@@ -90,7 +90,7 @@ describe("Test Studio's French terms", () => {
     }
   });
 
-  it('words the other product terms it first puts in French as the glossary does, in every entry that names them', () => {
+  it('words the other Test Studio product terms as the glossary does, in every entry that names them', () => {
     for (const term of ['active reference', 'estimated label accuracy', 'review effort', 'team annotation']) {
       const french = GLOSSARY.get(term);
       expect(french, `the glossary row for ${term}`).toBeDefined();

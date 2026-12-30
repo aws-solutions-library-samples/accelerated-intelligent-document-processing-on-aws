@@ -5,9 +5,9 @@
  * French (Canada) lines that count part of a total, with the committed catalog. The English puts the plural on the
  * total ("{completed} of {total, plural, …} files processed") and the build's parity check keeps each argument's kind,
  * so the French cannot branch on the count: the count stands alone and every word that agrees goes with the total
- * (« 1 sur 3 fichiers traités »). The defect put the total's plural noun right after the count (« 1 fichiers sur 3
- * traités »), as reviewQueues.queueProgress.completed once did; the losing-labels warning put a plural noun after a
- * selection of one (« 1 des 1 documents sélectionnés »). French puts 0 and 1 in the singular, so each line is read at
+ * (« 1 sur 3 fichiers traités »), never with the total's plural noun right after the count
+ * (« 1 fichiers sur 3 traités ») or a plural noun after a selection of one (« 1 des 1 documents sélectionnés »).
+ * French puts 0 and 1 in the singular, so each line is read at
  * a count of 0, 1 and 2 under a total of 3, and at 1 of 1.
  */
 

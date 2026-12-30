@@ -71,7 +71,7 @@ afterEach(() => {
 });
 
 describe('DiscoveryPage under fr-CA', () => {
-  it('labels its three tabs from the catalog and shows only catalog text in each', async () => {
+  it('labels its three tabs from the catalog and shows only catalog text on the Single Document and Policy Discovery tabs', async () => {
     const { container } = renderWithIntl(
       <MemoryRouter>
         <DiscoveryPage />

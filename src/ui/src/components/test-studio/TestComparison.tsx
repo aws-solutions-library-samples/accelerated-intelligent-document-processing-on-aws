@@ -2159,7 +2159,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
               // The table does not wrap. Its phases, units and subtotals, longer in French than their columns, wrap in
               // them (`wrapping`); widened to one line, they made the table wider than the page in French. The
               // amounts cannot wrap, so each run's column is as wide as its longest amount on one line. Service/Api's
-              // services and APIs read the same in every language and keep develop's single line.
+              // services and APIs read the same in every language and stay on one line.
               const zeroCost = formatUsDollars(0, { fractionDigits: 4 });
               const costColumns: TableProps.ColumnDefinition<CostComparisonRow>[] = [
                 {

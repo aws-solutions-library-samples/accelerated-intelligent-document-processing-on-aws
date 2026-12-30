@@ -101,8 +101,8 @@ const numbers = (e: ReviewEffortEstimate): string[] => [
   ),
 ];
 
-/** Cloudscape's own French built-ins: Alert status labels, the slider. */
-const CLOUDSCAPE = ['Informations', 'Avertissement', 'Erreur', 'Réussi', 'Succès'];
+/** Cloudscape's own French built-ins: Alert status labels. */
+const CLOUDSCAPE = ['Informations', 'Avertissement', 'Erreur', 'Réussi'];
 
 const outside = (extra: string[] = []) =>
   textOutsideCatalog(document.body, { allowed: [...CLOUDSCAPE, ...extra], attributes: ['aria-label'] });
@@ -241,7 +241,7 @@ describe('the Set up team annotation dialog under fr-CA', () => {
     expect(outside(['lending-set'])).toEqual([]);
   });
 
-  it('takes the partial sample states, of a known and an unknown size, from the catalog', async () => {
+  it('takes the partial sample state of a known size from the catalog', async () => {
     await open(estimate({ totalDocs: 0, docsToReview: 0, inspectedDocs: 200, setDocs: 500, wholeSetInspected: false }));
     await screen.findByText('⟦No draft labels in the sample⟧');
     expect(screen.getByText(/⟦The estimate read ⟧200⟦ of ⟧500⟦ documents⟧/)).toBeInTheDocument();
@@ -255,7 +255,7 @@ describe('the Set up team annotation dialog under fr-CA', () => {
     expect(outside(['lending-set', '200'])).toEqual([]);
   });
 
-  it('takes both errors and the loading state from the catalog', async () => {
+  it('takes the loading state and the no-estimate error from the catalog', async () => {
     graphql.mockReturnValue(new Promise(() => {}));
     const { unmount } = renderWithIntl(
       <ReviewEffortModal visible testSetId="lending-set" onDismiss={() => {}} onContinue={() => {}} onReviewDocuments={() => {}} />,

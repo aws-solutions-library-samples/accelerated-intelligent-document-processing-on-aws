@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 /**
  * Skip All Reviews by profile keeps the chosen profile's name, not its option, so after a
- * language switch the profile field shows « {name} (Active) » in the new language (ruling 25).
+ * language switch the profile field shows « {name} (Active) » in the new language.
  */
 import React from 'react';
 import { act, screen } from '@testing-library/react';

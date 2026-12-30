@@ -679,7 +679,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
         linkConfiguration,
       ),
     sortingField: 'configVersion',
-    // 170 rather than 150: 110 + 56 + 4 (see the widths above); 150 showed « Profil de co… ».
+    // 170: 110 + 56 + 4 (see the widths above).
     width: 170,
   },
   {
@@ -708,7 +708,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
     header: labelOf(columnMessages.evaluationStatus, intl),
     cell: (item) => (item.evaluationStatus ? shownEvaluationStatus(item.evaluationStatus, intl) : labelOf(messages.notApplicable, intl)),
     sortingField: 'evaluationStatus',
-    // Sorted by the label shown; a document with no status sorts first, as it did by the stored value.
+    // Sorted by the label shown; a document with no status sorts first.
     sortingComparator: compareByShownText(
       (item: MappedDocument) => (item.evaluationStatus ? shownEvaluationStatus(item.evaluationStatus, intl) : ''),
       intl?.locale ?? 'en',
@@ -721,7 +721,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
     header: labelOf(columnMessages.confidenceAlertCount, intl),
     cell: (item) => item.confidenceAlertCount || 0,
     sortingField: 'confidenceAlertCount',
-    // 203 rather than 150: 143 + 56 + 4; 150 showed « Alertes de c… ».
+    // 203: 143 + 56 + 4.
     width: 203,
   },
   {
@@ -732,7 +732,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
     // dash, not a 0 the row cannot substantiate.
     cell: (item) => (item.missingRequiredFieldCount == null ? '-' : item.missingRequiredFieldCount),
     sortingField: 'missingRequiredFieldCount',
-    // 288 rather than 180: 228 + 56 + 4.
+    // 288: 228 + 56 + 4.
     width: 288,
   },
   {
@@ -746,7 +746,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
       return count === 0 ? <StatusIndicator type="success">0</StatusIndicator> : <StatusIndicator type="warning">{count}</StatusIndicator>;
     },
     sortingField: 'processingIssueCount',
-    // 235 rather than 150: 175 + 56 + 4.
+    // 235: 175 + 56 + 4.
     width: 235,
   },
   {
@@ -759,7 +759,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
       intl?.locale ?? 'en',
       (item) => item.hitlStatus ?? '',
     ),
-    // 200 rather than 150: 140 + 56 + 4.
+    // 200: 140 + 56 + 4.
     width: 200,
   },
   {
@@ -767,7 +767,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
     header: labelOf(columnMessages.hitlReviewOwner, intl),
     cell: (item) => item.hitlReviewOwnerEmail || item.hitlReviewOwner || '-',
     sortingField: 'hitlReviewOwner',
-    // 245 rather than 180: 185 + 56 + 4.
+    // 245: 185 + 56 + 4.
     width: 245,
   },
   {
@@ -775,7 +775,7 @@ export const COLUMN_DEFINITIONS_MAIN = (
     header: labelOf(columnMessages.hitlReviewedBy, intl),
     cell: (item) => item.hitlReviewedByEmail || item.hitlReviewedBy || '-',
     sortingField: 'hitlReviewedBy',
-    // 215 rather than 180: 155 + 56 + 4.
+    // 215: 155 + 56 + 4.
     width: 215,
   },
 ];

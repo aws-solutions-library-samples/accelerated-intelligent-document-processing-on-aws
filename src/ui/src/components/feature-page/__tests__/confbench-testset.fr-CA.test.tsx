@@ -176,7 +176,7 @@ describe('the ConfBench test set extension page in French (Canada)', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Dialogs, sections, notices and plurals (review findings F25, F26)
+// Dialogs, sections, notices and plurals
 // ---------------------------------------------------------------------------------------------
 
 type Locale = 'en' | 'fr-CA';

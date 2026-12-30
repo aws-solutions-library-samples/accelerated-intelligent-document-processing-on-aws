@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MIT-0
 /**
  * The copy `annotation-edit-flags.ts` words with the caller's `intl`, under `fr-CA` from the
- * marked catalog, and again in English after a language switch. The English shims the edit
- * screen still reads keep the English they had.
+ * marked catalog, and again in English after a language switch.
  */
 import { cleanup, waitFor } from '@testing-library/react';
 import { I18n } from 'aws-amplify/utils';

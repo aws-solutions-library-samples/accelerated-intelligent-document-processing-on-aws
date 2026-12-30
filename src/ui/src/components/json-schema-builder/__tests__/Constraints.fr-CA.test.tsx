@@ -65,7 +65,7 @@ const classes = [
 const REF_SCHEMA = { $ref: '#/$defs/Address' };
 
 describe('ArrayConstraints under fr-CA', () => {
-  it('shows only catalog text, with the pattern matching section open in every mode', async () => {
+  it('shows only catalog text, with the pattern matching section open', async () => {
     const { container } = renderWithIntl(
       <ArrayConstraints
         attribute={{ type: 'array', contains: REF_SCHEMA, minContains: 1 }}

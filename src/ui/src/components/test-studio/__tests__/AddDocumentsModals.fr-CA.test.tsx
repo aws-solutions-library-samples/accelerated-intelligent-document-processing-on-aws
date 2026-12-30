@@ -5,8 +5,8 @@
  * The Add documents dialogs (by pattern, by zip upload, and the Matching Files list) under
  * `fr-CA`, from a fixture catalog: headers, labels, descriptions, placeholders, buttons, notes,
  * the zip picker and its structure notes, and every error and message the dialogs produce read
- * from the catalog, and none of the dialogs' English is left. The same messages under `en` equal
- * the literals they replaced, including the rich note and the number in the list header.
+ * from the catalog, and none of the dialogs' English is left. The same messages under `en` read
+ * as the dialogs' English, including the rich note and the number in the list header.
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -330,10 +330,10 @@ describe('AddDocumentsModals English for the same messages', () => {
     graphql.mockReset();
   });
 
-  it('keeps the literals it replaced: rich note, tree note, list header, calendar label, zip size error', async () => {
+  it('reads the English of the rich note, tree note, zip picker and zip size error', async () => {
     render(dialog({ mode: 'upload' }), { wrapper: English });
     expect(document.querySelector('pre')!.textContent).toContain(
-      // The note sits on its own line under baseline/ (review C5); the file names are unchanged.
+      // The note sits on its own line under baseline/, above its files.
       '└── baseline/\n        (optional — omit to add unlabeled documents)\n        ├── document1.pdf/',
     );
     expect(document.querySelector('b')!.parentElement!.textContent).toBe(

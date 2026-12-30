@@ -5,8 +5,8 @@
  * The Single Document and Policy Discovery tabs under `fr-CA` with a marked catalog: every text
  * the upload form, its alerts, its upload results, the jobs table, its drop-downs and its
  * preferences dialog show comes from the catalog. File names, class names, profile names and
- * the texts the server sends for a job are data and stay as stored. In English the plurals read
- * at 0, 1 and 2, and the Status column sorts by the label it shows.
+ * the texts the server sends for a job are data and stay as stored. The Status column sorts by the
+ * label it shows.
  */
 
 import React from 'react';
@@ -126,7 +126,7 @@ const FIXTURE_DATA = [
   // The file names the tests choose.
   'rider.pdf',
   'truth.json',
-  // Cloudscape's own French built-ins (the information alert's icon label, the external link note, the page size words).
+  // Cloudscape's own French built-ins: the Alert icons' labels and dismiss button, the pagination and the clear button.
   'Informations',
   'Avertissement',
   'Erreur',
@@ -353,7 +353,7 @@ describe('DiscoveryPanel under fr-CA', () => {
     expect(textOutsideCatalog(missing.container, { allowed: FIXTURE_DATA })).toEqual([]);
   });
 
-  it('words the errors and the upload results in the new language on a language switch, and requests nothing again', async () => {
+  it('words the upload error in the new language on a language switch, and requests nothing again', async () => {
     const view = renderPanel();
     await jobsLoaded();
     choosePdf(view.container);
@@ -399,7 +399,7 @@ describe('DiscoveryPanel under fr-CA', () => {
   });
 
   describe("the server's text and a caught error, worded when drawn", () => {
-    // The French of the backend's codes and generic error, as the catalog has them.
+    // The test's own French for a backend code and the generic error, in place of their marked entries.
     const WITH_CODES = {
       ...markedCatalog(),
       'common.apiError.code.staleEdit': 'Modification périmée : {detail}',

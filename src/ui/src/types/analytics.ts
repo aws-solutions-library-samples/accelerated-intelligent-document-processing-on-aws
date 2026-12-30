@@ -5,7 +5,8 @@ import type { NoMessageValues, TypedMessageDescriptor } from 'react-intl';
 import type { UiError } from '../hooks/utils/graphql-error';
 
 /**
- * An error on the agents page: text from the server or from a thrown error, kept as it arrives, or
+ * An error on the agents page: the server's or a thrown error's text, with its codes worded in the
+ * UI's language when it is caught, or
  * one of the page's messages or an error the UI raised (UiError), formatted at render so it follows
  * a language switch. `detail` is the thrown error's own text, for the message's `{error}`.
  */

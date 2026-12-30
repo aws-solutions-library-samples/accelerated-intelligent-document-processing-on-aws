@@ -108,7 +108,7 @@ const ROWS = [
 ];
 const SERVER_REASON = 'Denied by the server';
 
-/** Fixture data, `Intl` output, the lead's label and Cloudscape's own French built-ins. */
+/** Fixture data, `Intl` output and Cloudscape's own French built-ins. */
 const ALLOWED = [
   ...ROWS.flatMap((r) => [r.name, r.id, r.description, r.filePattern]).filter(Boolean),
   // A source, label state, class type and status this page does not know, shown as stored.
@@ -205,7 +205,7 @@ describe('the Test Sets page under fr-CA', () => {
     expect(outside()).toEqual([]);
   });
 
-  it('words a code that starts the failure reason, and leaves other reasons as sent', async () => {
+  it('words a code that starts the failure reason', async () => {
     const coded = { ...ROWS[5], id: 'coded', name: 'Coded', error: 'INVALID_STATE: Set is copying' };
     serve([[coded]]);
     renderPage();

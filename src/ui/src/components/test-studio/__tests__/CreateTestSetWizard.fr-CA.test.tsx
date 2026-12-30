@@ -9,7 +9,7 @@
  * tiles and their notes, the Configure step of every source (the zip structure, the
  * bucket, pattern and custom date fields, the check results and errors), the Review step
  * with its notes, the step errors, the submit errors and the messages a created set
- * reports. The generation form is its own test (useGenerateSyntheticForm.fr-CA.test.tsx);
+ * reports. The generation form is tested with its dialog (GenerateSyntheticDataModal.fr-CA.test.tsx);
  * here it is a stub with an error, so the wizard's own generation texts show.
  */
 

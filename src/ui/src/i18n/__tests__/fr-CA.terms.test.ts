@@ -108,7 +108,7 @@ describe('the fr-CA terms one glossary row settles', () => {
   });
 
   it('says « exactitude » for accuracy in the schema editors and Discovery (« précision » is precision)', () => {
-    // Scoped to this change's own screens: older entries elsewhere are swept in a change of their own.
+    // The schema editors' and Discovery's entries, the ids under schemaBuilder. and discovery.
     const accuracy = Object.keys(english).filter(
       (id) => /^(schemaBuilder|discovery)\./.test(id) && /accura/i.test(english[id].defaultMessage),
     );
@@ -119,7 +119,7 @@ describe('the fr-CA terms one glossary row settles', () => {
     }
   });
 
-  it('writes a French ellipsis in prose as the one character …, on the screens this change translates', () => {
+  it('writes a French ellipsis in prose as the one character … on the configuration, Discovery, schema, page grouping and routing screens', () => {
     // An ellipsis inside an example ARN stays as the English writes it.
     const examples = new Set(['configuration.bdaSync.arnPlaceholder', 'configuration.bdaSync.arnPlaceholderTextractInsights']);
     const prose = Object.keys(french).filter(

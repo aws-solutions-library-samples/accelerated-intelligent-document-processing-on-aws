@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT-0
 /**
  * The Upload page keeps the chosen profile's name, not its option, so after a language switch
- * the profile field shows « {name} (Active) » in the new language (ruling 25). The sample
- * picker's trigger shows only the sample's name, as the server sends it, so it needs no change.
+ * the profile field shows « {name} (Active) » in the new language. The sample
+ * picker's trigger shows only the sample's name, as the server sends it, in every language.
  */
 import React from 'react';
 import { waitFor } from '@testing-library/react';

@@ -78,7 +78,7 @@ describe('the Estimated Cost phases', () => {
     expect(text).not.toContain('OCR Subtotal');
   });
 
-  it('labels every phase the backend meters, including the eight that had no message', async () => {
+  it('labels eight more phases the backend meters, as metered under en and from the catalog under fr-CA', async () => {
     const phases = [
       'Evaluation',
       'ExtractionEscalation',

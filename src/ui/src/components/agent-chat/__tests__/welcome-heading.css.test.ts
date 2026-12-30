@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * The Agent Chat welcome heading wraps without its lines overlapping (review of PR 1, C6).
+ * The Agent Chat welcome heading wraps without its lines overlapping.
  * At 2rem, a fixed line height from the page styles drew a wrapped second line over the
  * first (« Bienvenue dans le Clavardage avec l’agent / compagnon »); the heading's own rule
  * sets a unitless line height, which scales with its font size, in the chat and in the

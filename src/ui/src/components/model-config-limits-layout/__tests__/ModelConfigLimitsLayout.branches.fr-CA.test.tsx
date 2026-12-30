@@ -59,7 +59,7 @@ const setHook = (overrides: Record<string, unknown> = {}, limits: unknown = stat
 
 const fr = { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: markedCatalog() } as const;
 
-// Fixture data shown as it is, and Cloudscape's own French built-ins on the alerts and the page.
+// Fixture data shown as it is, and Cloudscape's own French built-ins on the alerts.
 const DATA = [
   'claude-sonnet-4-5',
   'Sonnet',
@@ -76,13 +76,10 @@ const DATA = [
   'Informations',
   'Réussi',
   "Ignorer l'alerte",
-  'Effacer',
   'Avertissement',
   // Error texts the tests raise themselves.
   'boom',
   'abc',
-  // Cloudscape's French name for the spinner in the syncing alert.
-  'Chargement',
 ];
 
 afterEach(() => {

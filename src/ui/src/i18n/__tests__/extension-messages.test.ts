@@ -229,7 +229,7 @@ describe("the formatter an extension's bundle carries", () => {
     expect(module.createText('fr-CA').t(fixture.size, { size: 1346.5 })).toBe(`1${'\u00a0'}346,5 octets`);
   });
 
-  it("writes numbers and dates as toLocaleString and toFixed did, in English, and in the language's own way in French", () => {
+  it("writes numbers and dates in English as toLocaleString and toFixed do, and in the language's own way in French", () => {
     const at = new Date(Date.UTC(2026, 11, 29, 17, 40, 5));
     expect(module.createText('en').date(at)).toBe(at.toLocaleString());
     expect(module.createText('en').number(1234.5)).toBe((1234.5).toLocaleString());

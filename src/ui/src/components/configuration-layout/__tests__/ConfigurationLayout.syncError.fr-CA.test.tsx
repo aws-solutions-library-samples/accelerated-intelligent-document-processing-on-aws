@@ -5,12 +5,6 @@
  * A blueprint sync the server refuses, under fr-CA: the server's code reads in French, in the alert that
  * stays on the page, and a language switch rewords it with no further request.
  * (Setup as in ConfigurationLayout.bdaSyncRoles.test.tsx.)
- *
- * On a Blueprint-mode profile's page, Sync blueprints from project and Sync blueprints to
- * project are offered only to the roles the API admits for syncBlueprints, and a sync the
- * API refuses is shown with words the user can act on. The banner names the linked
- * project and the Blueprint service the profile selects. The page and the real `useUserRole` are rendered for a user in each app group;
- * the expected answer is read from scripts/api_rbac_expectations.yaml.
  */
 import React from 'react';
 import { act } from '@testing-library/react';

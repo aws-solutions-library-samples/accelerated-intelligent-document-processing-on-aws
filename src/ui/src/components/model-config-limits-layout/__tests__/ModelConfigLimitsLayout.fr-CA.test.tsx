@@ -4,7 +4,7 @@
 /**
  * The Model Limits page under `fr-CA` with a marked catalog: every text the page, each dialog,
  * the model-ID tester and the error alerts show comes from the catalog. The same renders under
- * `en` read the English the page showed before its text became messages.
+ * `en` read the English messages.
  */
 
 import React from 'react';
@@ -71,7 +71,6 @@ const DATA = [
   // Cloudscape's own French built-ins on an Alert: its type label and its dismiss button.
   'Erreur',
   "Ignorer l'alerte",
-  // Cloudscape's French name for a dialog's close button.
   // Cloudscape's French names for the input's clear button and the success alert's type.
   'Effacer',
   'Réussi',

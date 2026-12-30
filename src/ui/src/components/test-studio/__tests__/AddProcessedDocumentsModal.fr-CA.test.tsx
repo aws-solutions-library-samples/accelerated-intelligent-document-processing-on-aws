@@ -6,7 +6,7 @@
  * fixed set from its detail page, the Document List's preselection with a set picker) read their
  * header, intro, table, filter, warnings and buttons from the catalog, none of the dialog's English
  * is left, and every ICU plural reads right at 0, 1 and 2 in French and at 1 and 2 in English.
- * The English text of each message that replaced a literal is compared with that literal.
+ * Under `en`, each message is compared with the dialog's English, word for word.
  */
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -422,7 +422,7 @@ describe('AddProcessedDocumentsModal English for the same messages', () => {
     expect(screen.getByText('It is added unlabeled. Generate draft labels for the set afterwards.')).toBeInTheDocument();
   });
 
-  it('keeps the title, buttons, filter counts and submission text it replaced, at 1 and 2', async () => {
+  it('reads the English title, buttons, filter counts and submission text, at 1 and 2', async () => {
     answer([doc('a.pdf', 'NOT_EVALUATED'), doc('b.pdf', 'NOT_EVALUATED')]);
     const onSubmitted = vi.fn();
     render(fixed({ onSubmitted }), { wrapper: English });

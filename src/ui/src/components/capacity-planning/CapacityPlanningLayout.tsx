@@ -3952,11 +3952,10 @@ const CapacityPlanningLayout = () => {
                       <FormattedMessage {...documentTypesMessages.colDocumentType} values={{ line: lineChunks }} />
                     </div>
                   ),
-                  // 286 rather than 220: the Select's French placeholder, « Sélectionnez un type de
-                  // document », is 210 px wide at the default font and the Select takes 72 px of the
-                  // column for the cell's padding and its own, with the caret, so 220 cut it at
-                  // « Sélectionnez un type ... ». 210 + 72 = 282, plus 4 px to spare. The English
-                  // placeholder fitted in 220.
+                  // 286: the Select's French placeholder, « Sélectionnez un type de document », is
+                  // 210 px wide at the default font and the Select takes 72 px of the column for the
+                  // cell's padding and its own, with the caret. 210 + 72 = 282, plus 4 px to spare.
+                  // The English placeholder is narrower.
                   width: 286,
                   cell: (item) => (
                     <Select
@@ -3975,11 +3974,10 @@ const CapacityPlanningLayout = () => {
                       <FormattedMessage {...documentTypesMessages.colAvgPages} values={{ line: lineChunks }} />
                     </div>
                   ),
-                  // 123 rather than 110: the number field's placeholder, « Pages » as in English, is
-                  // 38 px wide and the field leaves 29 of the 110 for it (the cell's padding, its own,
-                  // and the 15 px Chrome keeps for its spin buttons), so both languages read « Page ».
-                  // 38 + 81 = 119, plus 4 px to spare; the French header's line « Pages moy./ » (72 px,
-                  // which 110 cut by 2) fits in it too.
+                  // 123: the number field's placeholder, « Pages » as in English, is 38 px wide and
+                  // the field takes 81 px of the column (the cell's padding, its own, and the 15 px
+                  // Chrome keeps for its spin buttons). 38 + 81 = 119, plus 4 px to spare; the French
+                  // header's line « Pages moy./ » (72 px) fits in it too.
                   width: 123,
                   cell: (item) => (
                     <Input
@@ -4275,7 +4273,7 @@ const CapacityPlanningLayout = () => {
                   // At least 288: a row whose hour has no option (Import Schedule CSV makes one from a
                   // bad hour) shows the French placeholder « Sélectionnez l’heure de traitement », 209 px
                   // wide, and the Select takes 75 px of this first column for the cell's padding and its
-                  // own, with the caret, so the 280 px the even share gave it on the stack cut it.
+                  // own, with the caret, so the 280 px an even share gives it would cut it.
                   // 209 + 75 = 284, plus 4 px to spare. The English placeholder (138 px) fitted.
                   minWidth: 288,
                   header: intl.formatMessage(scheduleMessages.colHours),

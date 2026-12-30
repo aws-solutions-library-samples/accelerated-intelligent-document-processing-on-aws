@@ -227,14 +227,14 @@ const apiErrorMessages = defineMessages<{
   },
 });
 
-/** Words the English form, for the screens not translated yet. */
+/** Words the English form, for a caller that passes no `intl`. */
 const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 
 /**
  * An error the UI's own code raises where `intl` does not reach, such as an API module: it
  * carries its message, and the code that shows it words it in the UI's language, through
  * `extractGraphQLErrorMessage`, `describeApiError` or `getErrorMessage` given `intl`. Its
- * `message` is the English, for the log and for a screen not translated yet.
+ * `message` is the English, for the log and for a caller that passes no `intl`.
  */
 export class UiError extends Error {
   readonly descriptor: MessageDescriptor;
@@ -763,7 +763,7 @@ export function describeServerText(text: string, intl: Pick<IntlShape, 'formatMe
     .join('\n');
 }
 
-/** The sentence in English, for a screen not translated yet: `action` is an English phrase. */
+/** The sentence in English, for a caller that passes no `intl`: `action` is an English phrase. */
 export function describeApiError(err: unknown, action: string): string;
 /** The sentence in the UI's language: `action` is a phrase message, worded with `intl` like the sentence around it. */
 export function describeApiError(

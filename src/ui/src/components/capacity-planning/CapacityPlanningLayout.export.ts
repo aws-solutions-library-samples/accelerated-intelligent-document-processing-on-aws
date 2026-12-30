@@ -5,8 +5,8 @@
  *
  * Column headers, section headings and the words in the cells stay English on purpose, in every
  * language of the page: the files are read by other tools and people, and the import on this page
- * parses the same headers back. Numbers are written as en-US, as the page wrote them under English
- * before it showed other languages, so a file reads the same in every language and browser.
+ * parses the same headers back. Numbers are written as en-US, grouped with commas, so a file reads
+ * the same in every language and browser.
  * Nothing here is a message and nothing here formats for the screen.
  *
  * The constants that hold the files' words have camelCase names, not ALL_CAPS ones: the string-debt
@@ -74,9 +74,9 @@ export interface AggregatedModelQuota {
 export const metricLabels = { totalDocs: 'Total Docs', totalPages: 'Total Pages', totalTokens: 'Total Tokens' } as const;
 
 /**
- * A number in a file as the page wrote it before it showed other languages (`toLocaleString()` under
- * English): grouped with commas, with `fractionDigits` decimals when given. The locale is fixed, so
- * a file reads the same whatever language the page is in or the browser's own language.
+ * A number in a file in en-US format: grouped with commas, with `fractionDigits` decimals when
+ * given. The locale is fixed, so a file reads the same whatever language the page is in or the
+ * browser's own language.
  */
 export const fileNumber = (value: number, fractionDigits?: number): string =>
   value.toLocaleString(

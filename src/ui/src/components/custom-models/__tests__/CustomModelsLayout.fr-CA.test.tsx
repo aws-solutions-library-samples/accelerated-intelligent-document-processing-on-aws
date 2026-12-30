@@ -68,7 +68,7 @@ const FIXTURE_DATA = [
   'receipts-v2',
   'Invoices 2026',
   ARN,
-  // Today's date as the French formatter writes it (digits and the h/min/s units).
+  // The fixture's creation date as the French formatter writes it (digits and the h/min/s units).
   formatDateTime(new Date(CREATED_AT), 'fr-CA'),
   // Cloudscape's own French built-ins: the information alert's icon label and the external link's note.
   'Informations',
@@ -222,7 +222,7 @@ describe('Custom Models page under fr-CA', () => {
 describe('the Status column', () => {
   it('sorts by the label it shows, in the UI language', async () => {
     respond([job('a', 'job-a', 'COMPLETED'), job('b', 'job-b', 'FAILED'), job('c', 'job-c', 'IN_PROGRESS')]);
-    // In English the order is COMPLETED, FAILED, IN_PROGRESS; these labels reverse it.
+    // In English the order is COMPLETED, FAILED, IN_PROGRESS; these labels sort FAILED, IN_PROGRESS, COMPLETED.
     const messages = {
       ...markedCatalog(),
       'customModels.status.completed': 'Terminé',
@@ -350,8 +350,7 @@ describe('plurals on the Custom Models page', () => {
         </IntlProvider>,
       ),
     );
-    // Anchored to the option's end, as the French case is: "1 document" must not be the start of "1 documents",
-    // the option's English while its count had no plural form.
+    // Anchored to the option's end, as the French case is: "1 document" must not be the start of "1 documents".
     expect(options[0]).toMatch(new RegExp(`(^|[^\\d])${text}$`));
   });
 

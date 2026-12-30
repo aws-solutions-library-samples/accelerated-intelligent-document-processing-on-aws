@@ -1102,10 +1102,9 @@ const MultiDocDiscoveryPanel = () => {
       sortingField: 'status',
       // The widths of Status, Current Step, Duration and Result fit their widest fr-CA cell,
       // measured in the browser at the default font, with the 40 px a cell keeps for its padding:
-      // the status « REGROUPEMENT » with its icon is 131 px (130 cut it, and « En file d’attente »,
-      // « PLONGEMENT », « PRÉPARATION »), the step « Regroupement des documents » 201 px (170 cut it),
-      // the duration « 159 min 59 s » about 83 px (90 cut « 9 min 59 s »), and the same step with its
-      // icon in Result 223 px (250 cut it). Each width is that plus 40, plus a few to spare.
+      // the status « REGROUPEMENT » with its icon is 131 px, the step « Regroupement des documents »
+      // 201 px, the duration « 159 min 59 s » about 83 px, and the same step with its icon in Result
+      // 223 px. Each width is that plus 40, plus a few to spare.
       width: 177,
     },
     {
@@ -1119,10 +1118,9 @@ const MultiDocDiscoveryPanel = () => {
       header: intl.formatMessage(messages.columnDocuments),
       cell: (item: MultiDocJob) => (item.totalDocuments != null ? formatNumber(item.totalDocuments) : '—'),
       // These three widths fit their fr-CA headers, measured in the browser at the default font: a
-      // header cell keeps 40 px for its padding and sort icon. « Documents » is 80 px (100 cut it to
-      // « Docu… », as it did the English), « Groupes » 58 px (90 cut it to « Grou… ») and
-      // « Profil de configuration » 157 px (140 cut it to « Profil de con… »); each width is the
-      // text plus 40, plus a few to spare.
+      // header cell keeps 40 px for its padding and sort icon. « Documents » is 80 px, « Groupes »
+      // 58 px and « Profil de configuration » 157 px; each width is the text plus 40, plus a few to
+      // spare.
       width: 125,
     },
     {
@@ -1174,9 +1172,9 @@ const MultiDocDiscoveryPanel = () => {
           {item.jobId.substring(0, 12)}...
         </Box>
       ),
-      // 195 rather than 140: the fr-CA header « Identifiant du travail » is 146 px wide at the
-      // default font and a header cell keeps 40 px for its padding, so 140 cut it (measured in
-      // the browser with the column shown). 146 + 40 = 186, plus a few to spare.
+      // 195: the fr-CA header « Identifiant du travail » is 146 px wide at the default font
+      // (measured in the browser with the column shown) and a header cell keeps 40 px for its
+      // padding. 146 + 40 = 186, plus a few to spare.
       width: 195,
     },
   ];

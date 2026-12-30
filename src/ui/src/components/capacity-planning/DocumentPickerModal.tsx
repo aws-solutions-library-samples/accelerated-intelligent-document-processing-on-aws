@@ -257,7 +257,7 @@ const COLUMN_DEFINITIONS = (configuration: Record<string, unknown> | null | unde
     cell: (item: DocumentItem) => shownTime(item.InitialEventTime, locale),
     sortingField: 'InitialEventTime',
     // Wide enough for the longest French date and header, « 2026-12-08 18 h 57 min 25 s » and
-    // « Date et heure de soumission », which need 223 and 256 px in Open Sans; 200 cut both.
+    // « Date et heure de soumission », which need 223 and 256 px in Open Sans.
     width: 270,
   },
   {
@@ -296,9 +296,8 @@ const COLUMN_DEFINITIONS = (configuration: Record<string, unknown> | null | unde
     header: intl.formatMessage(columnMessages.pages),
     cell: (item: DocumentItem) => (item.metering?.avgPages as string | number) || '-',
     sortingField: 'avgPages',
-    // 104 rather than 80: the header « Pages », as in English, is 40 px wide and the header cell
-    // takes 60 px of the column for its padding and the sort button, so 80 showed « P... » in both
-    // languages. 40 + 60 = 100, plus 4 px to spare.
+    // 104: the header « Pages », as in English, is 40 px wide and the header cell takes 60 px of
+    // the column for its padding and the sort button. 40 + 60 = 100, plus 4 px to spare.
     width: 104,
   },
   {

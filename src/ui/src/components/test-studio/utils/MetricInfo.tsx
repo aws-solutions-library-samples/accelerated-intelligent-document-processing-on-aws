@@ -642,7 +642,7 @@ const ROW_NAMES = new Map<string, MessageDescriptor>([
   ['avg_ordering_score', rowNames.avgOrderingScore],
 ]);
 
-/** A backend key spelled out (`f1_score` → `F1 Score`), as the tables named every row before. */
+/** A backend key spelled out (`f1_score` → `F1 Score`), for a key with no message. */
 const spelledOut = (key: string): string => key.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
 
 /**

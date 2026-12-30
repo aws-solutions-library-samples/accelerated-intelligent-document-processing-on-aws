@@ -110,7 +110,9 @@ intl.formatMessage(messages.count, { count: rows.length });
 ### Cloudscape and Amplify strings
 
 Cloudscape's built-in strings come from its own `fr` and `ko` bundles, mounted by
-[`cloudscape.ts`](cloudscape.ts) through `I18nProvider`. An explicit `i18nStrings` prop always
+[`cloudscape.ts`](cloudscape.ts) through `I18nProvider`. One comes from the catalog instead:
+where the catalog translates `cloudscape.modal.closeAriaLabel`, `cloudscapeOverrides` lays it
+over the bundle as a dialog's close-button label. An explicit `i18nStrings` prop always
 beats the provider, so the UI's hand-written `i18nStrings` blocks (file upload, wizard, guided
 tour, chat) are converted to messages like any other text; the counting rule below counts their
 members. Under `en` the provider gets `messages={[]}` and never loads Cloudscape's `all.en`: that
@@ -478,16 +480,15 @@ re-measure it, and the figures will shrink as the conversion PRs land):
    constructor are excluded callees): those messages reach users through `.message` paths that
    the stable-error-code work addresses separately.
 3. **Single lowercase tokens** (`[a-z][a-zA-Z0-9]*`, about 1,300 strings such as `'error'`,
-   `'link'`, `'primary'`) are treated as technical. Some of them are user-facing, such as the
-   wizard's `optional: 'optional'` in [`CreateTestSetWizard.tsx`](../components/test-studio/CreateTestSetWizard.tsx),
-   and the conversion PRs find the others by reading each screen.
+   `'link'`, `'primary'`) are treated as technical. Some of them are user-facing, and the
+   conversion PRs find them by reading each screen.
    To re-measure: remove that pattern from `WORDS` in `eslint.i18n.config.js`, run
    `npm run i18n:lint`, and count the findings it adds (then restore the pattern: the gate pins
    the configuration's hash).
 4. **Object literals keyed by enum-like names.** `LEAF_KEYS` excludes keys matching `[A-Z_-]+` and
    the plugin skips the whole value under an excluded key, so a map keyed `CLOSED`/`HALF_OPEN`/`OPEN`
    never counts: **16 findings in 4 files** when this entry was added, 6 of them user-facing (the
-   circuit-breaker panel's state labels, since converted, and `TestSets.tsx`'s type badges). To
+   circuit-breaker panel's state labels and `TestSets.tsx`'s type badges, both since converted). To
    re-measure: remove that pattern from `LEAF_KEYS` in `eslint.i18n.config.js`, run
    `npm run i18n:lint`, diff against the committed run, restore it.
 5. **Words that contain a slash.** The `WORDS` pattern for MIME types and slash paths
@@ -581,8 +582,8 @@ a drafted catalog is committed only in the change that enables its language.
   before a colon that ends a phrase, and « » quotation marks; Korean gets no typography pass.
 - **The glossary.** [`glossary.fr-CA.csv`](glossary.fr-CA.csv) is imported as the custom terminology `idp-ui-fr-CA`,
   its first two columns only, again whenever they change. Translate applies a term wherever its English occurs and
-  reads no note, so a row whose note limits where it applies (a verb such as claim or pan, a word with two meanings
-  such as reason) can be wrong in a Translate draft; the Bedrock tools read every note. A multi-word term matched in Title Case
+  reads no note, so a row whose note limits where it applies (claim, the noun only, or reason, a word with two meanings)
+  can be wrong in a Translate draft; the Bedrock tools read every note. A multi-word term matched in Title Case
   English is put back in the glossary's own case, before the parity check, so the check judges the text written. A new
   screen's new term goes in the same change as the screen.
 - **Cost.** Translate bills the characters sent. The run refuses to start above `--max-chars` (by default about
@@ -763,7 +764,7 @@ a rule in `STYLE_RULES["ko"]` and rows of `glossary.ko.csv`. Help text names a b
 or tab as the screen shows it, so a control's English name in Korean help text is a gap like
 the control itself, and both go when the control converts. In the text that list keeps English, the
 unit suffixes on durations and sizes (`s`, `m`, `KB`, `MB`) and the English `%` placement on
-integer percents built in template strings (`${progressPct}%`) stay until that text converts.
+integer percents built in template strings stay until that text converts.
 The follow-ups (keeping the choice with the user account, stable error
 codes, agent-convention docs) are listed in
 [issue #1770](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1770).

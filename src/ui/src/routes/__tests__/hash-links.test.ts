@@ -1,8 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 /**
- * The hash-link builders produce the same links as before their query pieces became named
- * constants: the expected values are written out in full.
+ * The links the hash-link builders produce, with the expected values written out in full.
  */
 import { describe, expect, it } from 'vitest';
 import {

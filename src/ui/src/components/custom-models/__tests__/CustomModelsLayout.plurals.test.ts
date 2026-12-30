@@ -4,7 +4,7 @@
  * The Custom Models page's counted messages at 0, 1 and 2: the English from the extracted
  * catalog, and the French (Canada) from the committed `fr-CA.json`, so the French is the text
  * that ships. French puts 0 and 1 in the `one` form. The delete dialog never opens with 0 jobs
- * selected, and the partial-list notice needs at least one job; 0 is here for the French rule.
+ * selected; 0 is here for the French rule.
  * Spaces compare as plain spaces, since the French uses no-break ones.
  */
 import { createIntl, type IntlShape } from 'react-intl';

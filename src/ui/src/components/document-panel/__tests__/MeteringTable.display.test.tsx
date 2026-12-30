@@ -73,7 +73,7 @@ describe('the Estimated Cost display', () => {
     expect(bodyRows().map((r) => r[3])).toContain('21.9');
   });
 
-  it('labels the Unit column under fr-CA, leaves an unlabelled unit as stored, and reads the stored units under en', async () => {
+  it('labels the Unit column under fr-CA and leaves an unlabelled unit as stored', async () => {
     renderWithIntl(<MeteringTable meteringData={METERING} />, { locale: 'fr-CA', enabledLocales: ['en', 'fr-CA'], messages: FR });
     await waitFor(() => expect(bodyRows().map((r) => r[2])).toContain('jetons d’entrée'));
     expect(bodyRows().map((r) => r[2])).toContain('jetons lus du cache');

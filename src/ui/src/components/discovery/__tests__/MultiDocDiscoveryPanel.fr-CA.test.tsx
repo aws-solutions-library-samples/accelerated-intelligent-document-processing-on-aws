@@ -225,7 +225,7 @@ describe('MultiDocDiscoveryPanel under fr-CA', () => {
     check(container);
   });
 
-  it('shows catalog text for a refused start, and when the start button is working', async () => {
+  it('shows catalog text for a refused start', async () => {
     const { container } = renderPanel();
     await jobsLoaded();
     const profile = createWrapper(container).findSelect()!;
@@ -367,7 +367,7 @@ describe('MultiDocDiscoveryPanel under fr-CA', () => {
 });
 
 describe("the server's text and a caught error on the Multiple Documents tab, worded when drawn", () => {
-  // The French of the backend's codes and generic error, as the catalog has them.
+  // The test's own French for a backend code and the generic error, in place of their marked entries.
   const WITH_CODES = {
     locale: 'fr-CA',
     enabledLocales: ['en', 'fr-CA'],

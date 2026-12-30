@@ -3,7 +3,7 @@
 
 /**
  * What a screen reader hears while a routing rule is dragged by keyboard on the Routing Rules tab:
- * the instructions on the drag handle and the announcements (picked up, over a place, dropped,
+ * the instructions on the drag handle and the announcements (over a place, dropped,
  * cancelled). Rules are named by their id and places by position, never by dnd-kit's internal ids.
  * Under fr-CA with a marked catalog the same text comes from the catalog.
  */
