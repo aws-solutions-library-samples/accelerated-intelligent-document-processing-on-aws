@@ -1106,6 +1106,15 @@ def test_the_checked_in_skip_list_is_exact_and_scoped():
     spec = spec_module.load_spec(REPO)
     assert sorted((e["name"], tuple(e["groups"])) for e in spec.not_shipped) == [
         ("bzip2", ("lambda-python",)),
+        ("libgfortran.so.5.0.0 (in the numpy wheel)", ("lambda-python",)),
+        (
+            "libgfortran.so.5.0.0 (in the opencv_python wheel)",
+            ("idp-data-generator",),
+        ),
+        (
+            "libgfortran.so.5.0.0 (in the scipy wheel)",
+            ("lambda-python", "idp-data-generator"),
+        ),
         (
             "libgomp.so.1.0.0 (in the scikit_learn wheel)",
             ("lambda-python", "idp-data-generator"),

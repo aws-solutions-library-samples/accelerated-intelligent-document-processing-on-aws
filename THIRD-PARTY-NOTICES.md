@@ -90,8 +90,10 @@ licence is added.
 
 Beyond package metadata, the files list the Go modules a Go program was built from,
 the libraries a wheel bundles (with the licence of the section of the wheel's licence
-file that names each one), every library or executable no package accounts for, and
-every data file outside a package.
+file that names each one, except GCC's runtime libraries under the GCC Runtime Library
+Exception, which are always GPL-3.0-or-later WITH GCC-exception-3.1 with GCC's own
+texts), every library or executable no package accounts for, and every data file
+outside a package.
 
 ## What the publish checks
 

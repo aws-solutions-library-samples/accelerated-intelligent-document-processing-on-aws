@@ -24,9 +24,13 @@ then removes the image's note that no terms are stated.
 An entry applies only to the exact name and version it names (a Python name is
 compared after normalising it), so a new version is a blocker again until its
 licence is added; a version-less entry names a binary, a class tree with no Maven
-metadata or a group of data files by the name it is listed under. An entry
-supplies the licence only when the component declares none or one the notice
-cannot classify, and its texts only when the component carries none.
+metadata or a group of data files by the name it is listed under. A component the
+scan recognised as one of a class names its entry in ``registry_name``: every GCC
+runtime library under the GCC Runtime Library Exception that a wheel bundles is
+attributed by the entry ``GCC runtime library``.
+
+An entry supplies the licence only when the component declares none or one the
+notice cannot classify, and its texts only when the component carries none.
 """
 
 from __future__ import annotations
@@ -115,8 +119,9 @@ def apply(
 ) -> None:
     """Give each component the registry names its licence and texts, in place."""
     for component in components:
+        name = component.registry_name or component.name
         entry = entries.get(
-            (component.kind, _key(component.kind, component.name), component.version)
+            (component.kind, _key(component.kind, name), component.version)
         )
         if entry is None:
             continue

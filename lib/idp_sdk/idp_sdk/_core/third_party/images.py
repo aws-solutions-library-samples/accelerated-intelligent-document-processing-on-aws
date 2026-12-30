@@ -57,6 +57,17 @@ _OWNED_LICENCE_ROOTS = (
 _SITE_PACKAGES = re.compile(r"(?:^|/)(?:site|dist)-packages/")
 #: The content hash auditwheel adds to a vendored library's name, once per repair.
 _AUDITWHEEL_HASH = re.compile(r"(?:-[0-9a-f]{8})+(?=\.so)")
+#: The GCC runtime libraries (by the stem of their file name, see
+#: ``_library_stem``) that a wheel may bundle and that GCC licenses under
+#: GPL-3.0-or-later WITH GCC-exception-3.1, so a bundled copy takes that licence and
+#: GCC's texts from the registry entry ``GCC_RUNTIME_ENTRY``, never from the
+#: wheel's own licence files, which attribute the wheel and may not name it.
+#: libquadmath is not one: GCC licenses it under LGPL-2.1-or-later, with no
+#: exception, so it keeps the section of its wheel's licence file that names it.
+GCC_RUNTIME_LIBRARIES = frozenset(
+    {"gcc_s", "stdc++", "gfortran", "gomp", "atomic", "itm", "ssp", "objc"}
+)
+GCC_RUNTIME_ENTRY = "GCC runtime library"
 _ARCHIVE_NAME = re.compile(r"^(?P<product>[A-Za-z0-9.-]+)_(?P<version>[0-9][^_]*)_")
 _PROVIDER = re.compile(
     r"terraform-provider-(?P<name>[a-z0-9-]+)_(?P<version>[0-9][^_]*)_"
@@ -86,6 +97,10 @@ class Component:
     #: The source package a distribution package was built from, and its version.
     source_name: str = ""
     source_version: str = ""
+    #: The registry entry (``upstream_licences``) that attributes this component
+    #: when it is not the one its own name keys: every GCC runtime library a
+    #: wheel bundles is attributed by one entry, whatever the wheel.
+    registry_name: str = ""
 
     @property
     def key(self) -> tuple[str, str, str, str]:
@@ -1401,6 +1416,26 @@ def _add_vendored_libraries(
         owner = match.group("dir")[: -len(".libs")]
         texts = wheel_texts.get(_canonical(owner), set())
         stem = _library_stem(match.group("lib"))
+        # The allowlist names these components exactly, so both branches use it.
+        name = f"{_AUDITWHEEL_HASH.sub('', match.group('lib'))} (in the {owner} wheel)"
+        if stem in GCC_RUNTIME_LIBRARIES:
+            # Recognised by its file name: its licence and texts are GCC's, from the
+            # registry, not a guess from the wheel's files. Without the registry
+            # entry it is a blocker, not a misattribution.
+            collector.add(
+                image,
+                Component(
+                    "native-library",
+                    name,
+                    "",
+                    "",
+                    evidence=f"/{lib}",
+                    notes=[f"a GCC runtime library bundled inside the {owner} wheel"],
+                    homepage="https://gcc.gnu.org/",
+                    registry_name=GCC_RUNTIME_ENTRY,
+                ),
+            )
+            continue
         declared, notes = "", []
         for digest in sorted(texts):
             section = _section_for(
@@ -1432,7 +1467,7 @@ def _add_vendored_libraries(
             image,
             Component(
                 "native-library",
-                f"{_AUDITWHEEL_HASH.sub('', match.group('lib'))} (in the {owner} wheel)",
+                name,
                 "",
                 declared,
                 declared_from="text",

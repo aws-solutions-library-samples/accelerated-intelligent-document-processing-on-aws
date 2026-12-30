@@ -498,7 +498,11 @@ libraries AWS's Python runtime copies into `/var/lang/lib` are named by the pack
 note Amazon Linux stamps into each, and take their licence files from
 `/usr/share/doc/idp/<package>/`, where the image build adds the ones the base image
 lacks. A library a wheel bundles takes its licence from the section of the wheel's
-licence file that names it, and each file in a wheel's `licenses/` subdirectories (what
+licence file that names it, except a GCC runtime library under the GCC Runtime Library
+Exception (libgfortran, libgomp, libgcc_s, libstdc++ and the like, recognised by file
+name). Whatever the wheel's files say, that library is GPL-3.0-or-later WITH
+GCC-exception-3.1, with GCC's own licence and exception texts from the registry below.
+Each file in a wheel's `licenses/` subdirectories (what
 pypdfium2's `libpdfium.so` is built from, for example) is a component of its own. A Go
 program is listed with the modules its build information names. Every other library or
 executable no package, wheel, runtime or release archive accounts for is listed by
