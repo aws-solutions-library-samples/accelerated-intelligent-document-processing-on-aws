@@ -350,8 +350,12 @@ export const upstreamEntry = (name, version, noticesDir = NOTICES_DIR) => {
     }
     return { name: f.file, text: data.toString('utf8'), source: f.source };
   });
+  // textNote says where the texts come from when it is not the package's repository
+  // (its README's licence section, the SPDX License List's standard text).
+  const lead =
+    item.textNote || 'The package is published without a licence file; the text is from its public repository at this version';
   const note =
-    `The package is published without a licence file; the text is from its public repository at this version ` +
+    `${lead.charAt(0).toUpperCase()}${lead.slice(1)} ` +
     `(${files.map((f) => f.source).join(', ')}).` +
     (item.note ? ` Note: ${item.note}.` : '');
   return { files, note };

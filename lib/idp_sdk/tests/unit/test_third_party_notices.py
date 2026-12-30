@@ -2234,6 +2234,11 @@ def test_registry_texts_for_model_files_replace_the_unstated_terms_note():
     upstream_licences.apply([model, other], texts, entries)
     assert model.declared == "Apache-2.0" and len(model.texts) == 2
     assert DATA_TERMS_NOT_STATED not in model.notes
+    # The entry's own textNote says where the texts are, not the default sentence.
+    assert any(
+        n.startswith("the image carries these licence files") for n in model.notes
+    )
+    assert not any("carries no licence text for it" in n for n in model.notes)
     # A group the registry does not name keeps the note, and stays unattributed.
     assert other.notes == [DATA_TERMS_NOT_STATED] and not other.texts
 

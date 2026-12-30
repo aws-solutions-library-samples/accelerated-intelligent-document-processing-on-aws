@@ -1305,7 +1305,7 @@
      "sha256": "612b14bc77c944ce229cbba0d14919162cfea8ed802cbf06a8e865e032d03201"
     }
    ],
-   "note": "the classes of com.fasterxml.jackson.core:jackson-databind 2.21.7 and com.fasterxml.jackson.core:jackson-annotations 2.21, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in that artifact's jar"
+   "note": "the classes of com.fasterxml.jackson.core:jackson-databind 2.21.7 and com.fasterxml.jackson.core:jackson-annotations 2.21, shaded into dmn-engine-0.1.0.jar without a pom.properties of their own; each class is identical by name and CRC-32 to the one in the jar of one of those artifacts"
   },
   {
    "kind": "java",
@@ -1922,7 +1922,8 @@
      "sha256": "50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32"
     }
    ],
-   "note": "built from the model StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 at Hugging Face revision 4d27d8d7edcf and its base model Qwen/Qwen3.5-2B-Base at revision b1485b2fa6df; the texts are the LICENSE.md and LICENSE files of those two repositories at those revisions, both the Apache License 2.0; the image carries both files under /licenses/ too, not beside the model files"
+   "note": "built from the model StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 at Hugging Face revision 4d27d8d7edcf and its base model Qwen/Qwen3.5-2B-Base at revision b1485b2fa6df, both under the Apache License 2.0",
+   "textNote": "the image carries these licence files under /licenses/, not beside the model files; the texts are those files, from the model repositories at the pinned revisions"
   },
   {
    "kind": "data",
@@ -1942,7 +1943,8 @@
      "sha256": "50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32"
     }
    ],
-   "note": "built from the model StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 at Hugging Face revision 4d27d8d7edcf and its base model Qwen/Qwen3.5-2B-Base at revision b1485b2fa6df; the texts are the LICENSE.md and LICENSE files of those two repositories at those revisions, both the Apache License 2.0; the image carries both files under /licenses/ too, not beside the model files"
+   "note": "built from the model StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 at Hugging Face revision 4d27d8d7edcf and its base model Qwen/Qwen3.5-2B-Base at revision b1485b2fa6df, both under the Apache License 2.0",
+   "textNote": "the image carries these licence files under /licenses/, not beside the model files; the texts are those files, from the model repositories at the pinned revisions"
   }
  ]
 }
