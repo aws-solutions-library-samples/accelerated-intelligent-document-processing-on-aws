@@ -10,6 +10,8 @@
   python -m idp_sdk._core.sources collect DIR    # fetch and check every source into DIR
   python -m idp_sdk._core.sources scan LAYOUT... # check the images of local OCI
                                                  #   layouts, as a publish does
+                                                 #   (--no-notices for a release
+                                                 #   that predates the notice files)
 
 Run from the repository root (or pass --project-dir). To move a component to a new
 version (a new base image digest in images/base-images.lock.json), copy its entry,
@@ -100,6 +102,12 @@ def main(argv: list | None = None) -> int:
     c.add_argument("out", type=Path)
     s = sub.add_parser("scan")
     s.add_argument("layouts", type=Path, nargs="+")
+    s.add_argument(
+        "--no-notices",
+        action="store_true",
+        help="leave out the notice files, for a release published before the build "
+        "added them",
+    )
     args = parser.parse_args(argv)
     project = args.project_dir.resolve()
     cache = (args.cache_dir or project / DEFAULT_CACHE).resolve()
@@ -121,7 +129,9 @@ def main(argv: list | None = None) -> int:
                 shutil.copyfile(path, args.out / package.file_name)
                 print(f"{package.file_name}  {package.sha256}  {package.size}")
             return 0
-        spec, images = release.check_layouts(project, args.layouts, cache)
+        spec, images = release.check_layouts(
+            project, args.layouts, cache, notices=not args.no_notices
+        )
         for image in images:
             held = sorted(
                 {

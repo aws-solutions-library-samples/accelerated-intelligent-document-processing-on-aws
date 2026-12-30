@@ -94,6 +94,7 @@ def spec_document() -> dict:
             {
                 "ecosystem": "amazonlinux",
                 "name": "xz",
+                "groups": ["lambda-python"],
                 "reason": "liblzma is in the public domain, so nothing asks for it.",
             }
         ],
@@ -159,10 +160,19 @@ def write_project(root: Path, document: dict | None = None) -> Path:
         root / "images" / "base-images.lock.json",
     )
     (root / "images" / "notices" / "gdbm" / "COPYING").write_bytes(COPYING)
-    (root / spec_module.SPEC_FILE).write_text(
-        json.dumps(document or spec_document(), indent=1), encoding="utf-8"
-    )
+    write_spec(root, document or spec_document())
     return root
+
+
+def write_spec(root: Path, document: dict) -> None:
+    """The spec, with its notShipped entries in their own file, as the repository
+    keeps them."""
+    document = dict(document)
+    skipped = document.pop("notShipped", [])
+    (root / spec_module.SPEC_FILE).write_text(json.dumps(document, indent=1))
+    (root / spec_module.NOT_SHIPPED_FILE).write_text(
+        json.dumps({"notShipped": skipped}, indent=1)
+    )
 
 
 @pytest.fixture
@@ -800,7 +810,7 @@ def test_pin_records_the_sha256_and_size_of_a_new_entry(project, tmp_path, monke
     entry = document["packages"][0]
     entry["sha256"] = entry["downloads"][0]["sha256"] = "0" * 64
     entry["size"] = entry["downloads"][0]["size"] = 0
-    (project / spec_module.SPEC_FILE).write_text(json.dumps(document))
+    write_spec(project, document)
     monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
     assert (
         cli.main(
@@ -975,7 +985,7 @@ def test_a_spec_edit_rewrites_the_manifest_but_not_the_files(project, tmp_path):
     document["notShipped"][0]["reason"] = (
         "liblzma asks for no source at all, it is public domain."
     )
-    (project / spec_module.SPEC_FILE).write_text(json.dumps(document))
+    write_spec(project, document)
     again = publish(project, layout, tmp_path, s3, fetch=fake_fetch({}))
     assert again is not None
     assert (again.files_uploaded, again.manifest_written) == (0, True)
@@ -986,3 +996,73 @@ def test_a_source_file_without_a_recorded_sha256_is_not_replaced(project, tmp_pa
     s3 = FakeS3({"idp/0.7.1/sources/gdbm-1.19-2.src.rpm": (SRPM, {})})
     with pytest.raises(spec_module.SourcesError, match="not recorded"):
         publish(project, layout, tmp_path, s3)
+
+
+def test_a_skip_entry_no_image_holds_is_stale(project, tmp_path):
+    base = python_base_layer()
+    del base["var/lang/lib/liblzma.so.5"]
+    layout = write_layout(
+        tmp_path / "oci",
+        [("fn-a", PYTHON_BASE, [base, notice_layer(project, "lambda-python")])],
+    )
+    with pytest.raises(spec_module.SourcesError, match="skips xz for lambda-python"):
+        check(project, layout, tmp_path)
+
+
+def test_a_skip_entry_applies_only_to_its_groups(project, tmp_path):
+    base = java_base_layer()
+    base["var/lang/lib/liblzma.so.5"] = NOTE % (b"xz", b"5.2.5")
+    layout = write_layout(
+        tmp_path / "oci",
+        [("dmn", JAVA_BASE, [base, notice_layer(project, "lambda-java")])],
+    )
+    with pytest.raises(
+        spec_module.SourcesError, match="does not list xz for lambda-java"
+    ):
+        check(project, layout, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "entry, message",
+    [
+        ({"name": "lib*"}, "name one component exactly"),
+        ({"groups": []}, "groups must name groups"),
+        ({"groups": ["nope"]}, "groups must name groups"),
+    ],
+)
+def test_a_skip_entry_names_one_component_in_known_groups(entry, message):
+    document = spec_document()
+    document["notShipped"][0].update(entry)
+    with pytest.raises(spec_module.SourcesError, match=message):
+        spec_module.parse_spec(json.dumps(document))
+
+
+def test_skip_entries_live_only_in_their_registered_file(project):
+    document = spec_document()
+    (project / spec_module.SPEC_FILE).write_text(json.dumps(document))
+    with pytest.raises(spec_module.SourcesError, match="belongs in images/"):
+        spec_module.load_spec(project)
+    write_spec(project, document)
+    (project / spec_module.NOT_SHIPPED_FILE).write_text("{}")
+    with pytest.raises(spec_module.SourcesError, match="needs a notShipped list"):
+        spec_module.load_spec(project)
+    (project / spec_module.NOT_SHIPPED_FILE).unlink()
+    assert spec_module.load_spec(project).not_shipped == []
+
+
+def test_scan_can_leave_out_the_notices(project, tmp_path):
+    layout = write_layout(
+        tmp_path / "oci", [("fn-a", PYTHON_BASE, [python_base_layer()])]
+    )
+    common = ["--project-dir", str(project), "--cache-dir", str(tmp_path / "cache")]
+    assert cli.main([*common, "scan", str(layout)]) == 1
+    assert cli.main([*common, "scan", "--no-notices", str(layout)]) == 0
+
+
+def test_the_checked_in_skip_list_is_exact_and_scoped():
+    spec = spec_module.load_spec(REPO)
+    assert sorted((e["name"], tuple(e["groups"])) for e in spec.not_shipped) == [
+        ("bzip2", ("lambda-python",)),
+        ("sqlite", ("lambda-python",)),
+        ("xz", ("lambda-python",)),
+    ]

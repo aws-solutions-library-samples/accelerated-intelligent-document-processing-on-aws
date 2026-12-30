@@ -12,7 +12,11 @@
   ``(?P<name>...)`` group when the detector has no ``name``), and optionally a
   ``version`` template built from the groups (``{version}.{build}``);
 * ``notShipped``: components a detector finds whose licence asks for no source,
-  each with the reason;
+  each with the groups it is in and the reason. They are kept in their own file,
+  ``images/third-party-sources-allowlist.json``, because each one turns the check off
+  for a component, and that file is registered as a gate exemption
+  (``scripts/tests/gate_exemptions.json``); an entry is one exact component name,
+  and one that no image of its groups holds is stale and fails the check;
 * ``packages``: every component, at one exact version, with its licence, the groups
   it is in, the file the release publishes (``<name>-<version>.<ext>``, its SHA-256
   and size) and the one upstream download it is. ``alsoDetectedAs`` lists other
@@ -29,7 +33,6 @@ and the ``copy`` licence files into every image of a group (:func:`image_files`)
 
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import json
 import re
@@ -37,6 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SPEC_FILE = "third-party-sources.json"
+#: The components the check skips, each with its reason (``notShipped``).
+NOT_SHIPPED_FILE = "images/third-party-sources-allowlist.json"
 SCHEMA_VERSION = 1
 #: Where the release's sources are, relative to ``<prefix>/<version>/``.
 SOURCES_DIR = "sources"
@@ -146,11 +151,14 @@ class Spec:
                 return name
         return None
 
-    def skipped(self, ecosystem: str, name: str) -> str:
-        """The reason the spec gives for not shipping the source of ``name``, or ''."""
+    def skipped(self, ecosystem: str, name: str, group: str | None) -> str:
+        """The reason the spec gives for not shipping the source of ``name`` in
+        ``group``, or ''; an image in no group skips nothing."""
         for entry in self.not_shipped:
-            if entry["ecosystem"] == ecosystem and fnmatch.fnmatchcase(
-                name, entry["name"]
+            if (
+                entry["ecosystem"] == ecosystem
+                and entry["name"] == name
+                and group in entry["groups"]
             ):
                 return entry["reason"]
         return ""
@@ -264,8 +272,18 @@ def parse_spec(text: str) -> Spec:
     ]
     not_shipped = list(data.get("notShipped") or [])
     for entry in not_shipped:
-        for key in ("ecosystem", "name", "reason"):
+        for key in ("ecosystem", "name", "groups", "reason"):
             _need(entry, key, "notShipped entry")
+        if not re.fullmatch(r"[A-Za-z0-9._+-]+", str(entry["name"])):
+            raise SourcesError(
+                f"notShipped {entry['name']!r}: name one component exactly"
+            )
+        unknown = [g for g in entry["groups"] if g not in groups]
+        if not entry["groups"] or unknown:
+            raise SourcesError(
+                f"notShipped {entry['name']}: groups must name groups of the spec "
+                f"(unknown: {unknown})"
+            )
         if len(entry["reason"].split()) < 6:
             raise SourcesError(
                 f"notShipped {entry['name']}: give the reason in a sentence"
@@ -337,11 +355,31 @@ def parse_spec(text: str) -> Spec:
 
 
 def load_spec(project_dir: str | Path) -> Spec:
+    """The spec of ``project_dir``, with the ``notShipped`` entries of its own file."""
     path = Path(project_dir) / SPEC_FILE
+    allowlist = Path(project_dir) / NOT_SHIPPED_FILE
     try:
-        return parse_spec(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        skipped = allowlist.read_text(encoding="utf-8") if allowlist.is_file() else None
     except OSError as error:
         raise SourcesError(f"{path} cannot be read: {error}") from None
+    try:
+        data = json.loads(text)
+        extra = json.loads(skipped) if skipped is not None else {"notShipped": []}
+    except ValueError as error:
+        raise SourcesError(f"{SPEC_FILE} or {NOT_SHIPPED_FILE}: {error}") from None
+    if isinstance(data, dict) and "notShipped" in data:
+        raise SourcesError(
+            f"{SPEC_FILE}: notShipped belongs in {NOT_SHIPPED_FILE}, the registered "
+            "exemption list"
+        )
+    if not isinstance(extra, dict) or not isinstance(extra.get("notShipped"), list):
+        raise SourcesError(f"{NOT_SHIPPED_FILE}: needs a notShipped list")
+    merged = dict(data) if isinstance(data, dict) else data
+    if isinstance(merged, dict):
+        merged["notShipped"] = extra["notShipped"]
+    # The spec's text (and so its SHA-256) is the two files' content together.
+    return parse_spec(json.dumps(merged, indent=1, sort_keys=True))
 
 
 # ── Notices ──────────────────────────────────────────────────

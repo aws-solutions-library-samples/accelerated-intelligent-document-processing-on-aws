@@ -30,9 +30,16 @@ def base_names(project_dir: str | Path) -> dict:
 
 
 def check_layouts(
-    project_dir: str | Path, layouts: Iterable[Path], cache_dir: Path
+    project_dir: str | Path,
+    layouts: Iterable[Path],
+    cache_dir: Path,
+    notices: bool = True,
 ) -> tuple:
-    """``(spec, images)`` of the layouts, or :class:`SourcesError` naming every problem."""
+    """``(spec, images)`` of the layouts, or :class:`SourcesError` naming every problem.
+
+    ``notices=False`` leaves out the files the image build adds, for the layout of a
+    release published before it added them.
+    """
     spec = load_spec(project_dir)
     bases = base_names(project_dir)
     images: list = []
@@ -43,7 +50,7 @@ def check_layouts(
             )
     except detect.ScanError as error:
         raise SourcesError(str(error)) from None
-    problems = detect.check_images(spec, images)
+    problems = detect.check_images(spec, images, notices)
     if problems:
         raise SourcesError(
             f"{len(problems)} problem(s) with the images' third-party sources:\n  "
