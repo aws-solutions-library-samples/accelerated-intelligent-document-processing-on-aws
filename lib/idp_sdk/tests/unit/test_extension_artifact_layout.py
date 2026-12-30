@@ -222,3 +222,60 @@ def test_set_public_acls_covers_version_free_extension_base(monkeypatch, tmp_pat
     assert _acl_is_public(s3, _BUCKET, ext_template_key)
     assert _acl_is_public(s3, _BUCKET, ext_bundle_key)
     assert _acl_is_public(s3, _BUCKET, main_template_key)
+
+
+@mock_aws
+def test_the_ui_build_s_licence_file_is_uploaded_beside_the_bundle(
+    monkeypatch, tmp_path
+):
+    import pytest
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT", raising=False)
+    boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=_BUCKET)
+
+    def publisher():
+        pub = IDPPublisher(verbose=False)
+        pub.bucket, pub.prefix, pub.version = _BUCKET, _PREFIX, "0.5.0"
+        pub.prefix_and_version = f"{_PREFIX}/0.5.0"
+        pub.s3_client = boto3.client("s3", region_name="us-east-1")
+        pub.log_success = lambda *a, **k: None
+        pub.console.quiet = True
+        return pub
+
+    feature_dir = tmp_path / "feature-platform" / _FEATURE_ID
+    dist = feature_dir / "feature-ui" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "ui-bundle.js").write_text("bundle();")
+    licences_file = dist / "THIRD-PARTY-LICENSES.txt"
+    licences_file.write_text(
+        "The Sample: Health Insurance Review extension web UI includes the following "
+        "third-party software/licensing:\n"
+    )
+    (feature_dir / "template.yaml").write_text("Description: x\n")
+    base = f"{_PREFIX}/extensions/{_FEATURE_ID}/{_VERSION}"
+
+    uploaded = publisher()._upload_sample_feature_artifacts(
+        feature_dir, _manifest(), dist / "ui-bundle.js"
+    )
+    assert f"{_VERSION}/THIRD-PARTY-LICENSES.txt" in uploaded
+    assert (
+        _get(_BUCKET, f"{base}/THIRD-PARTY-LICENSES.txt") == licences_file.read_text()
+    )
+
+    # A UI build that wrote none is reported, and refused when the publish is strict.
+    licences_file.unlink()
+    boto3.client("s3", region_name="us-east-1").delete_object(
+        Bucket=_BUCKET, Key=f"{base}/THIRD-PARTY-LICENSES.txt"
+    )
+    publisher()._upload_sample_feature_artifacts(
+        feature_dir, _manifest(), dist / "ui-bundle.js"
+    )
+    assert not _exists(_BUCKET, f"{base}/THIRD-PARTY-LICENSES.txt")
+    strict = publisher()
+    strict.public = True
+    with pytest.raises(Exception, match="wrote no THIRD-PARTY-LICENSES.txt"):
+        strict._upload_sample_feature_artifacts(
+            feature_dir, _manifest(), dist / "ui-bundle.js"
+        )

@@ -14,6 +14,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { colorBackgroundCellShaded, colorBorderDividerDefault } from '@cloudscape-design/design-tokens';
 import { Box, Button, SpaceBetween, Input, StatusIndicator } from '@cloudscape-design/components';
+import { FormattedMessage, defineMessages, useIntl, type NoMessageValues } from 'react-intl';
+
+import { getErrorMessage } from '../../utils/errorUtils';
 
 // Color palette for page range highlighting. Hardcoded on purpose: each range needs an
 // identity colour with a translucent fill of the same hue, and no design token has that role.
@@ -27,6 +30,96 @@ const RANGE_COLORS = [
 ];
 
 const RANGE_BORDER_COLORS = ['#0073bb', '#158443', '#e87200', '#9440c4', '#c9252d', '#00a8a8'];
+
+// The 2D drawing context of the off-screen canvas the thumbnails are rendered on; not text shown.
+const CANVAS_CONTEXT = '2d';
+
+const messages = defineMessages<{
+  loadFailed: { readonly message: string };
+  loading: NoMessageValues;
+  previewHeading: { readonly count: number };
+  previewHelp: NoMessageValues;
+  pageAlt: { readonly number: number };
+  rangeLabel: { readonly number: number };
+  pages: NoMessageValues;
+  to: NoMessageValues;
+  rangeSize: { readonly count: number };
+  labelPlaceholder: NoMessageValues;
+  removeRange: { readonly number: number };
+  addRange: NoMessageValues;
+  autoDetect: NoMessageValues;
+}>({
+  loadFailed: {
+    id: 'discovery.pdfPageSelector.loadFailed',
+    defaultMessage: 'Failed to load PDF preview: {message}',
+    description:
+      'Error shown in place of the page thumbnails of the PDF chosen for multi-section discovery when the PDF cannot be read. {message} is the reason the PDF reader gave, shown as it is.',
+  },
+  loading: {
+    id: 'discovery.pdfPageSelector.loading',
+    defaultMessage: 'Loading PDF pages...',
+    description: 'Loading indicator shown while the page thumbnails of the PDF chosen for multi-section discovery are drawn.',
+  },
+  previewHeading: {
+    id: 'discovery.pdfPageSelector.previewHeading',
+    defaultMessage: '📄 Document Preview ({count, plural, one {# page} other {# pages}})',
+    description:
+      'Heading above the page thumbnails of the PDF chosen for multi-section discovery, which starts with a page emoji. {count} is the number of pages of the PDF.',
+  },
+  previewHelp: {
+    id: 'discovery.pdfPageSelector.previewHelp',
+    defaultMessage:
+      'Define page ranges below to discover multiple classes from different sections of this document. Each range will create a separate discovery job.',
+    description: 'Help text under the heading of the page thumbnails of the PDF chosen for multi-section discovery.',
+  },
+  pageAlt: {
+    id: 'discovery.pdfPageSelector.pageAlt',
+    defaultMessage: 'Page {number}',
+    description:
+      'Alternative text of one page thumbnail of the PDF chosen for multi-section discovery. {number} is the page number, starting at 1.',
+  },
+  rangeLabel: {
+    id: 'discovery.pdfPageSelector.rangeLabel',
+    defaultMessage: 'Range {number}:',
+    description:
+      'Label at the start of one page-range row of the multi-section discovery form. {number} is the position of the range, starting at 1.',
+  },
+  pages: {
+    id: 'discovery.pdfPageSelector.pages',
+    defaultMessage: 'Pages',
+    description: 'Word before the first-page field of a page-range row: the range runs over "Pages 3 to 5".',
+  },
+  to: {
+    id: 'discovery.pdfPageSelector.to',
+    defaultMessage: 'to',
+    description: 'Word between the first-page field and the last-page field of a page-range row: the range runs over "Pages 3 to 5".',
+  },
+  rangeSize: {
+    id: 'discovery.pdfPageSelector.rangeSize',
+    defaultMessage: '({count, plural, one {# page} other {# pages}})',
+    description: 'Size of one page range, in parentheses after its last-page field. {count} is the number of pages the range covers.',
+  },
+  labelPlaceholder: {
+    id: 'discovery.pdfPageSelector.labelPlaceholder',
+    defaultMessage: 'Document type (optional)',
+    description: 'Placeholder of the field where the user names the type of document found in a page range.',
+  },
+  removeRange: {
+    id: 'discovery.pdfPageSelector.removeRange',
+    defaultMessage: 'Remove range {number}',
+    description: 'Accessible name of the button that removes one page range. {number} is the position of the range, starting at 1.',
+  },
+  addRange: {
+    id: 'discovery.pdfPageSelector.addRange',
+    defaultMessage: 'Add page range',
+    description: 'Button that adds a page range to the multi-section discovery form.',
+  },
+  autoDetect: {
+    id: 'discovery.pdfPageSelector.autoDetect',
+    defaultMessage: '✨ Auto-detect sections',
+    description: 'Button that asks the model to find the sections of the PDF and fill the page ranges. Starts with a sparkles emoji.',
+  },
+});
 
 export interface PageRange {
   start: number;
@@ -56,10 +149,11 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
   onAutoDetect,
   isAutoDetecting = false,
 }) => {
+  const intl = useIntl();
   const [thumbnails, setThumbnails] = useState<string[]>([]);
   const [numPages, setNumPages] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ cause: unknown } | null>(null);
 
   // Load PDF and render thumbnails when file changes
   useEffect(() => {
@@ -111,7 +205,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
           const canvas = document.createElement('canvas');
           canvas.width = scaledViewport.width;
           canvas.height = scaledViewport.height;
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext(CANVAS_CONTEXT);
 
           if (ctx) {
             await page.render({
@@ -130,7 +224,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
       } catch (err) {
         if (!cancelled) {
           console.error('Error rendering PDF thumbnails:', err);
-          setLoadError(`Failed to load PDF preview: ${(err as Error).message}`);
+          setLoadError({ cause: err });
         }
       } finally {
         if (!cancelled) {
@@ -197,24 +291,27 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
       {/* Thumbnail grid */}
       {isLoading && (
         <Box padding="s">
-          <StatusIndicator type="loading">Loading PDF pages...</StatusIndicator>
+          <StatusIndicator type="loading">
+            <FormattedMessage {...messages.loading} />
+          </StatusIndicator>
         </Box>
       )}
 
       {loadError && (
         <Box padding="s">
-          <StatusIndicator type="error">{loadError}</StatusIndicator>
+          <StatusIndicator type="error">
+            {intl.formatMessage(messages.loadFailed, { message: getErrorMessage(loadError.cause, intl) })}
+          </StatusIndicator>
         </Box>
       )}
 
       {thumbnails.length > 0 && (
         <Box>
           <Box variant="h4" margin={{ bottom: 'xs' }}>
-            📄 Document Preview ({numPages} pages)
+            <FormattedMessage {...messages.previewHeading} values={{ count: numPages }} />
           </Box>
           <Box fontSize="body-s" color="text-body-secondary" margin={{ bottom: 's' }}>
-            Define page ranges below to discover multiple classes from different sections of this document. Each range will create a
-            separate discovery job.
+            <FormattedMessage {...messages.previewHelp} />
           </Box>
 
           {/* Thumbnail strip */}
@@ -253,7 +350,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
                 >
                   <img
                     src={thumb}
-                    alt={`Page ${pageNum}`}
+                    alt={intl.formatMessage(messages.pageAlt, { number: pageNum })}
                     style={{
                       width: '80px',
                       height: 'auto',
@@ -286,10 +383,12 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
               >
                 <div style={{ minWidth: '70px' }}>
                   <Box fontSize="body-s" fontWeight="bold" color="text-body-secondary">
-                    Range {idx + 1}:
+                    <FormattedMessage {...messages.rangeLabel} values={{ number: idx + 1 }} />
                   </Box>
                 </div>
-                <Box fontSize="body-s">Pages</Box>
+                <Box fontSize="body-s">
+                  <FormattedMessage {...messages.pages} />
+                </Box>
                 <div style={{ width: '70px' }}>
                   <Input
                     value={String(range.start)}
@@ -299,7 +398,9 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
                     inputMode="numeric"
                   />
                 </div>
-                <Box fontSize="body-s">to</Box>
+                <Box fontSize="body-s">
+                  <FormattedMessage {...messages.to} />
+                </Box>
                 <div style={{ width: '70px' }}>
                   <Input
                     value={String(range.end)}
@@ -310,7 +411,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
                   />
                 </div>
                 <Box fontSize="body-s" color="text-body-secondary">
-                  ({range.end - range.start + 1} page{range.end - range.start + 1 !== 1 ? 's' : ''})
+                  <FormattedMessage {...messages.rangeSize} values={{ count: range.end - range.start + 1 }} />
                 </Box>
                 <div style={{ flex: 1, minWidth: '120px' }}>
                   <Input
@@ -320,7 +421,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
                       updated[idx] = { ...updated[idx], label: detail.value };
                       onPageRangesChange(updated);
                     }}
-                    placeholder="Document type (optional)"
+                    placeholder={intl.formatMessage(messages.labelPlaceholder)}
                     disabled={disabled}
                   />
                 </div>
@@ -329,14 +430,14 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
                   variant="icon"
                   onClick={() => removeRange(idx)}
                   disabled={disabled}
-                  ariaLabel={`Remove range ${idx + 1}`}
+                  ariaLabel={intl.formatMessage(messages.removeRange, { number: idx + 1 })}
                 />
               </div>
             ))}
 
             <SpaceBetween size="xs" direction="horizontal">
               <Button iconName="add-plus" onClick={addRange} disabled={disabled || isAutoDetecting || numPages === 0} variant="link">
-                Add page range
+                <FormattedMessage {...messages.addRange} />
               </Button>
               {onAutoDetect && (
                 <Button
@@ -345,7 +446,7 @@ const PdfPageSelector: React.FC<PdfPageSelectorProps> = ({
                   disabled={disabled || isAutoDetecting || numPages === 0}
                   variant="link"
                 >
-                  ✨ Auto-detect sections
+                  <FormattedMessage {...messages.autoDetect} />
                 </Button>
               )}
             </SpaceBetween>

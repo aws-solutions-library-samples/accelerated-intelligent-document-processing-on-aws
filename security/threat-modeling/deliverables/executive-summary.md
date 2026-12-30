@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Document Version** | 3.8 |
-| **Last Updated** | 2026-12-25 |
+| **Last Updated** | 2026-12-29 |
 | **Applies to release** | v0.7.1 |
 | **Classification** | Internal |
 | **System** | GenAI Intelligent Document Processing (IDP) Accelerator |
@@ -28,8 +28,8 @@ is published, and a deployed stack builds nothing: the stack copies the release'
 images from the artifacts bucket into its own ECR repository, pinned by digest, and
 deploys the prebuilt web UI. An in-place upgrade runs an upgrade neutraliser that keeps
 the previous release's custom resources from deleting state. Extensions read the host's
-values from Parameter Store, and on a Terraform deployment install as Terraform modules,
-optionally through an opt-in in-account runner. `idp-cli` and the SDK locate a
+values from Parameter Store, and on a Terraform deployment install as Terraform modules
+that the operator applies with the operator's own credentials. `idp-cli` and the SDK locate a
 deployment from the same Parameter Store values when it publishes them, so they need
 no CloudFormation stack to read.
 
@@ -37,7 +37,7 @@ no CloudFormation stack to read.
 
 | Metric | Value |
 |--------|-------|
-| **AWS Services Used** | 15+ (Bedrock incl. Data Automation/AgentCore, Textract incl. Textract Insights, Lambda, ECR, Step Functions, DynamoDB, S3, **API Gateway**, Cognito, Athena, Glue, OpenSearch, CloudFront, WAF, SQS, EventBridge, CloudWatch, Systems Manager Parameter Store; ECS for the opt-in extension Terraform runner) |
+| **AWS Services Used** | 15+ (Bedrock incl. Data Automation/AgentCore, Textract incl. Textract Insights, Lambda, ECR, Step Functions, DynamoDB, S3, **API Gateway**, Cognito, Athena, Glue, OpenSearch, CloudFront, WAF, SQS, EventBridge, CloudWatch, Systems Manager Parameter Store) |
 | **Lambda Functions** | 140+, all container images except the inline image bootstrap |
 | **DynamoDB Tables** | 17 across the parent and nested stacks (20 with Workflows enabled) |
 | **S3 Buckets** | 13 (Workflows adds none from v0.7.0); `SectionVectorSearch=ENABLED` adds an S3 Vectors bucket and index for section search |
@@ -160,10 +160,10 @@ upgrade the upgrade neutraliser holds configuration rights over the previous rel
 functions of that stack, bounded by tag and removed on rollback (SDK.T12). Installed
 extensions take the host's identity, and `idp-cli` and the SDK the deployment's
 addresses, from Parameter Store values that a host update, or any principal allowed to
-write them, can change; drift is reported and re-applied by `idp-cli` (FEAT.T08). On a Terraform host the opt-in extension Terraform runner is a
-privileged in-account principal: its writes are tag- and name-scoped and every role it
-creates carries a boundary, but that boundary's data access is the reach of the code
-it installs (FEAT.T07). The choice of model also decides where inference runs: a
+write them, can change; drift is reported and re-applied by `idp-cli` (FEAT.T08). The in-account extension Terraform runner was removed in 0.7.1; on a
+Terraform host that used it, the runner's retained state bucket decides what the next
+update of the extensions it installed does, and the boundary on the roles it created
+has data access that is the reach of the code it installed (FEAT.T07). The choice of model also decides where inference runs: a
 `global.` profile routes to any commercial Region (PM.T11).
 
 ## 5. Recommendations
@@ -207,8 +207,9 @@ it installs (FEAT.T07). The choice of model also decides where inference runs: a
    artifacts bucket and any external image repository, and restrict
    `ssm:PutParameter` on `parameter/idp/<StackName>/*` to the host's deploying
    principals
-10. **Keep the extension Terraform runner off unless it is needed (FEAT.T07)**, and
-   set the host's `PermissionsBoundaryArn` when it is on
+10. **On a Terraform host that used the extension Terraform runner, limit who can write
+   its retained state bucket (FEAT.T07)**, and manage the extensions it installed with
+   `idp-feature-cli deploy --terraform --terraform-state runner`
 11. **Schedule the chat streaming Function URL cells** — `make api-test` covers that transport (`run_chat_session_idor_suite`), but it runs only when invoked, so a runtime regression there is caught at the next live run rather than by CI
 
 ### Ongoing

@@ -569,11 +569,10 @@ jobs:
       - name: Translate offline, then init, validate and mock-plan with each binary
         run: make terraform-check
 
-  # The DMN engine (Java): compile, run its JUnit suite and build the jar, the
-  # same `mvn -B -q package` the engine stack's CodeBuild project runs during
-  # deployment, where a failing test rolls the stack back. Before this job nothing
-  # built the engine before a deployment did, so a dependency bump that broke it
-  # (one Jackson module moved without the others) merged green. No path filter, so
+  # The DMN engine (Java): compile, run its JUnit suite and build the jar, the same
+  # project the publish builds into the engine's container image. This finds a
+  # dependency bump that breaks the engine (one Jackson module moved without the
+  # others) before a publish does. No path filter, so
   # Dependabot's Maven pull requests run it and the context is always produced.
   # Mirrors GitLab's `dmn_engine_checks`.
   #
@@ -628,12 +627,15 @@ jobs:
   # Docker Hub; the repository variables BUILDKIT_IMAGE (a mirror copy, as
   # <ref>@sha256:<digest>) and IDP_REGISTRY_MIRRORS (PREFIX=REPLACEMENT, comma-
   # separated) point the build at a mirror instead, to stay clear of Docker Hub's
-  # anonymous pull limits. Unset, they are empty and the pins apply.
+  # anonymous pull limits. Unset, BUILDKIT_IMAGE is empty and the pin applies, and
+  # the steps below set IDP_REGISTRY_MIRRORS to the run's local registry when
+  # they can; the digests are the lock's either way.
   # The arm64 Lambda base images come from Amazon ECR Public, which refuses an
   # anonymous runner address that has used its monthly allowance with "Data
   # limit exceeded", or a busy one with "Rate exceeded";
   # rerun-registry-limited-jobs.yml reruns the job on a new runner when one of
-  # those is the run's only failure (#2939, #3039).
+  # those is the run's only failure (#2939, #3039). A run that restores the
+  # base-image cache below pulls none of them from ECR Public.
   # Mirrors GitLab's `images_smoke`.
   images_smoke:
     name: Image Build Smoke
@@ -656,9 +658,102 @@ jobs:
       - name: Set up Python 3.12
         run: uv venv --python 3.12 .venv
 
+      # The ECR Public base images, kept in the Actions cache as the storage of a
+      # local registry, so a run whose lock is unchanged pulls none of them from ECR
+      # Public. The next step serves that storage on localhost:5000 and points the
+      # build at it through IDP_REGISTRY_MIRRORS. A mirror keeps each digest, and the
+      # digest is what the cache keys and the build pull by, so the images are the
+      # ones a direct pull builds. Skipped when the IDP_REGISTRY_MIRRORS repository
+      # variable names a mirror. An entry saved by a pull request is visible to that
+      # pull request only; a `workflow_dispatch` run on develop saves one every pull
+      # request to develop can restore. An entry is about 1.1 GB of the repository's
+      # shared Actions cache, which evicts the least recently used entries first: a
+      # develop entry is restored by every pull request's run, so it stays recent, and
+      # a run that restores it saves nothing, so pull requests save entries of their
+      # own only between a lock change and the next run on develop.
+      - name: Restore the base images from the cache
+        id: base-images
+        if: ${{ !vars.IDP_REGISTRY_MIRRORS }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/base-images
+          key: images-smoke-base-images-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('images/base-images.lock.json') }}
+
+      # Best effort: when the registry cannot start or an image cannot be copied, it
+      # warns and exports no mirror, and the build pulls from ECR Public as it would
+      # without the cache. The builder is created here, with the host network so
+      # that BuildKit reaches localhost; the build uses an existing builder as it is.
+      # The registry image comes from Docker Hub because a pull from ECR Public would
+      # spend the allowance this saves; if Docker Hub refuses it, the step gives up.
+      - name: Serve the base images from a local registry
+        id: local-mirror
+        if: ${{ !vars.IDP_REGISTRY_MIRRORS }}
+        env:
+          BUILDKIT_IMAGE: ${{ vars.BUILDKIT_IMAGE }}
+          REGISTRY_IMAGE: docker.io/library/registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+          MIRROR: localhost:5000
+        run: |
+          set +e
+          store="$RUNNER_TEMP/base-images"
+          mkdir -p "$store"
+          give_up() { echo "::warning::$1; the build pulls the base images from ECR Public"; exit 0; }
+          # The lock's ECR Public images and the builder's BuildKit image, read by the
+          # image build's own settings code.
+          .venv/bin/python - > "$RUNNER_TEMP/base-images.list" <<'EOF' || give_up "could not read the lock"
+          import importlib.util, sys
+          spec = importlib.util.spec_from_file_location(
+              "image_settings", "lib/idp_sdk/idp_sdk/_core/images/settings.py"
+          )
+          settings = importlib.util.module_from_spec(spec)
+          sys.modules[spec.name] = settings
+          spec.loader.exec_module(settings)
+          lock = settings.load_lock(".")
+          print("buildkit", settings.buildkit_reference(settings.MirrorSettings.from_sources(), lock))
+          for ref in lock.values():
+              if ref.name.startswith("public.ecr.aws/"):
+                  print("image", ref.pinned)
+          EOF
+          docker run -d --name base-image-mirror --user "$(id -u):$(id -g)" \
+            -p "127.0.0.1:5000:5000" -v "$store:/var/lib/registry" "$REGISTRY_IMAGE" \
+            > /dev/null || give_up "the local registry did not start"
+          for attempt in $(seq 30); do
+            curl -fs "http://$MIRROR/v2/" > /dev/null && break
+            sleep 1
+          done
+          accept="application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+          has() { curl -fsI -H "Accept: $accept" "http://$MIRROR/v2/$1/manifests/$2" > /dev/null; }
+          copied=false
+          buildkit=""
+          while read -r kind ref; do
+            if [ "$kind" = buildkit ]; then buildkit="$ref"; continue; fi
+            name="${ref%%@*}"; name="${name#public.ecr.aws/}"; digest="${ref#*@}"
+            if has "${name%%:*}" "$digest"; then
+              echo "base image restored from the cache: $ref"
+              continue
+            fi
+            echo "copying $ref into the local registry"
+            docker buildx imagetools create --tag "$MIRROR/$name" "$ref" \
+              || give_up "could not copy $ref"
+            has "${name%%:*}" "$digest" || give_up "the local registry lacks $ref after the copy"
+            copied=true
+          done < "$RUNNER_TEMP/base-images.list"
+          [ -n "$buildkit" ] || give_up "no BuildKit image was read from the lock"
+          docker buildx create --name idp-publish --driver docker-container \
+            --driver-opt "image=$buildkit" --driver-opt network=host \
+            || give_up "could not create the idp-publish builder"
+          echo "copied=$copied" >> "$GITHUB_OUTPUT"
+          echo "mirrors=public.ecr.aws=$MIRROR" >> "$GITHUB_OUTPUT"
+
+      - name: Save the base images to the cache
+        if: steps.local-mirror.outputs.copied == 'true' && steps.base-images.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/base-images
+          key: ${{ steps.base-images.outputs.cache-primary-key }}
+
       - name: Build images twice and compare them
         env:
           IMAGES_SMOKE_REQUIRE_DOCKER: "1"
           BUILDKIT_IMAGE: ${{ vars.BUILDKIT_IMAGE }}
-          IDP_REGISTRY_MIRRORS: ${{ vars.IDP_REGISTRY_MIRRORS }}
+          IDP_REGISTRY_MIRRORS: ${{ vars.IDP_REGISTRY_MIRRORS || steps.local-mirror.outputs.mirrors }}
         run: make images-smoke PYTHON=.venv/bin/python

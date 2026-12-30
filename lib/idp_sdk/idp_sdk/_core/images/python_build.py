@@ -69,7 +69,9 @@ BYTECODE_SHARES = 4
 #: Names never copied from a function's source directory into its code layer. The
 #: tree is otherwise what git tracks (or would track) there, so an ignored file such
 #: as ``__pycache__`` or a local ``.env`` cannot reach an image.
-CODE_EXCLUDED_DIRS = frozenset({"tests", "test", "__pycache__", ".pytest_cache"})
+CODE_EXCLUDED_DIRS = frozenset(
+    {"tests", "test", "manual_tests", "__pycache__", ".pytest_cache"}
+)
 CODE_EXCLUDED_FILES = re.compile(
     r"^(requirements[^/]*\.txt|conftest\.py|test_[^/]*\.py|[^/]*_test\.py|Makefile"
     r"|[^/]*\.pyc)$"

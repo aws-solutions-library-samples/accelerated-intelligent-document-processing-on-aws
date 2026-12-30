@@ -56,10 +56,10 @@ from typing import Callable, Iterable, Mapping, Sequence
 from . import (
     dockerfile_build,
     java_build,
+    notices,
     python_build,
     recipes,
     remote,
-    terraform_tools,
 )
 from .requirements import (
     RequirementSet,
@@ -123,9 +123,6 @@ class BuildOptions:
         "in the publishing account; python -m idp_sdk._core.images build takes "
         "--remote-bucket)"
     )
-    #: Downloads one URL to a file: the python-terraform recipe's Terraform and
-    #: provider archives (``terraform_tools.py``), checked against the lock after.
-    fetch: Callable[[str, Path], None] = terraform_tools.fetch_url
     #: Lines of a remote build's log as they arrive; ``None`` sends them to ``log``.
     progress: Callable[[str], None] | None = None
     #: The accelerator checkout, when it is not ``source_dir``: an extension
@@ -406,15 +403,6 @@ def _validate(
                 f"image {spec.key}: the python-lwa recipe starts {recipes.LWA_ENTRYPOINT}, "
                 f"and {spec.source}/run.sh does not exist"
             )
-        if (
-            spec.recipe == "python-terraform"
-            and not (source_dir / spec.source / recipes.TERRAFORM_RUNNER).is_file()
-        ):
-            raise BuildError(
-                f"image {spec.key}: the python-terraform recipe runs "
-                f"{recipes.TERRAFORM_ENTRYPOINT[1]}, and "
-                f"{spec.source}/{recipes.TERRAFORM_RUNNER} does not exist"
-            )
         if spec.recipe in recipes.DOCKERFILE_RECIPES:
             try:
                 dockerfile_build.read_descriptor(
@@ -553,6 +541,8 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             )
         )
 
+        image_notices = notices.Notices(platform_dir, cache)
+
         def build_one(spec: ImageSpec) -> tuple[dict, bool]:
             return _build_image(
                 spec,
@@ -572,6 +562,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
                 locks,
                 jobs,
                 arm64,
+                image_notices,
             )
 
         results = list(pool.map(build_one, specs))
@@ -664,6 +655,7 @@ def _build_image(
     locks: _KeyedLocks,
     jobs: int,
     arm64: "_Arm64Placement | None" = None,
+    image_notices: "notices.Notices | None" = None,
 ) -> tuple[dict, bool]:
     contexts: dict[str, Path] = {}
     build_args: dict[str, str] = {}
@@ -701,13 +693,20 @@ def _build_image(
                 "build context"
             )
         added = dockerfile_build.stage_added_files(descriptor, build_context, cache)
+        notice_layer = (
+            image_notices.for_base(descriptor.base_lock) if image_notices else None
+        )
         generated_dockerfile: Path | None = None
-        if added is not None:
-            contexts[dockerfile_build.ADDED_FILES_CONTEXT], added_hash = added
-            inputs.append(("added-files", added_hash))
-            text = dockerfile_build.with_added_files(
-                dockerfile_path.read_text(encoding="utf-8")
-            )
+        if added is not None or notice_layer is not None:
+            text = dockerfile_path.read_text(encoding="utf-8")
+            if added is not None:
+                contexts[dockerfile_build.ADDED_FILES_CONTEXT], added_hash = added
+                inputs.append(("added-files", added_hash))
+                text = dockerfile_build.with_added_files(text)
+            if notice_layer is not None:
+                contexts[notices.DOCKERFILE_CONTEXT], notices_hash = notice_layer
+                inputs.append(("notices", notices_hash))
+                text = notices.with_notices(text)
             # BuildKit reads <Dockerfile>.dockerignore beside the Dockerfile it is
             # given, so a Dockerfile-specific ignore file moves with it.
             own_ignore = dockerfile_path.with_name(
@@ -759,6 +758,12 @@ def _build_image(
                 )
             inputs.append(("added", added_hash))
         base = images["lambda-python"]
+        notice_layer = (
+            image_notices.for_base("lambda-python") if image_notices else None
+        )
+        if notice_layer is not None:
+            contexts[notices.CONTEXT], notices_hash = notice_layer
+            inputs.append(("notices", notices_hash))
         if lock is not None:
             lock_info = python_build.lock_summary(lock)
             labels["org.idp.image.lock-sha256"] = lock.sha256
@@ -770,21 +775,6 @@ def _build_image(
         if spec.recipe == "python-lwa":
             build_args["LAMBDA_ADAPTER_IMAGE"] = images["lambda-adapter"].pinned
             inputs.append(("adapter", images["lambda-adapter"].digest))
-        if spec.recipe == "python-terraform":
-            # The bundled Terraform and providers, pinned by the checkout's lock;
-            # the context's content hash keys the image, so no other recipe's key
-            # moves and a changed pin rebuilds only this image.
-            contexts[recipes.TERRAFORM_CONTEXT], terraform_hash = (
-                terraform_tools.stage_terraform_context(
-                    source_dir
-                    if options.platform_dir is None
-                    else Path(options.platform_dir).resolve(),
-                    cache,
-                    options.settings.terraform_releases_url,
-                    options.fetch,
-                )
-            )
-            inputs.append(("terraform", terraform_hash))
     else:
         maven = images["maven"]
         with locks(f"jar:{spec.source}"):
@@ -798,6 +788,10 @@ def _build_image(
             )
         contexts["code"] = code
         base = images["lambda-java"]
+        notice_layer = image_notices.for_base("lambda-java") if image_notices else None
+        if notice_layer is not None:
+            contexts[notices.CONTEXT], notices_hash = notice_layer
+            inputs.append(("notices", notices_hash))
         inputs += [("jar", code_hash, maven.digest, java_build.JAVA_RECIPE_VERSION)]
     if descriptor is None:
         build_args["BASE_IMAGE"] = base.pinned
@@ -806,6 +800,7 @@ def _build_image(
             deps="deps" in contexts,
             code=True,
             added="added" in contexts,
+            notices=notices.CONTEXT in contexts,
         )
         text = recipes.dockerfile(spec.recipe, layers, _common_command(spec), labels)
     else:

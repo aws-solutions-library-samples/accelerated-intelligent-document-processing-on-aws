@@ -2441,6 +2441,38 @@ Resources:
                 - s3:GetObject
                 - s3:DeleteObject
               Resource: !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/*"
+            # The bucket is versioned, so a delete without a version id leaves the
+            # rows recoverable as a noncurrent version. delete_every_version lists
+            # each deleted key's versions and delete markers (ListObjectVersions with
+            # the key as prefix, so s3:ListBucketVersions) and deletes them by
+            # VersionId (s3:DeleteObjectVersion). Both are limited to the folders
+            # that hold per-document rows, REPORTING_ROW_FOLDERS in
+            # idp_common/reporting/document_objects.py, and not the query-result
+            # folders; scripts/tests/test_reporting_row_version_grants.py keeps the
+            # two lists equal.
+            - Effect: Allow
+              Action:
+                - s3:ListBucketVersions
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}"
+              Condition:
+                StringLike:
+                  "s3:prefix":
+                    - "document_reviews/*"
+                    - "document_sections/*"
+                    - "evaluation_metrics/*"
+                    - "metering/*"
+                    - "rule_validation_details/*"
+                    - "rule_validation_summary/*"
+            - Effect: Allow
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/document_reviews/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/document_sections/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/evaluation_metrics/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/metering/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/rule_validation_details/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${ReportingBucketName}/rule_validation_summary/*"
             # An existing ReportingBucketName encrypted with a key of its own:
             # reading an object's rows decrypts it, through S3 in this Region.
             - !If

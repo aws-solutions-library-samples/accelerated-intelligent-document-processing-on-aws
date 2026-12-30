@@ -123,7 +123,6 @@ _ADMIN_GROUP = os.environ.get("ADMIN_GROUP", "Admin")
 # "terraform" on a host deployed with Terraform (the HostDeploymentTool template
 # parameter, which the translator fixes), else "cloudformation".
 _HOST_DEPLOYMENT_TOOL = os.environ.get("HOST_DEPLOYMENT_TOOL", "cloudformation")
-_TERRAFORM_RUNNER_ENABLED = os.environ.get("TERRAFORM_RUNNER_ENABLED") == "true"
 
 # Catalog lives in the stack's own ConfigurationBucket (Lambda's default region).
 _config_s3 = boto3.client("s3")
@@ -701,7 +700,9 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
             "stackName": stack_name,
             "parameters": json.dumps(params),
             "deploymentTool": "terraform",
-            "terraformRunnerEnabled": _TERRAFORM_RUNNER_ENABLED,
+            # The extension Terraform runner was removed in 0.7.1; the field
+            # stays in the schema for one release and is always false.
+            "terraformRunnerEnabled": False,
             "terraformUnavailable": _terraform_unavailable(feature_id, catalog_entry),
             # The Terraform dialog shows the command with the state location
             # (getExtensionTerraformConfiguration); this one is the fallback.

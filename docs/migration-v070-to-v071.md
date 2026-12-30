@@ -1,6 +1,6 @@
 ---
 title: "v0.7.0 → v0.7.1 Migration"
-description: "The tightened access controls and what each role can no longer do, Terraform state in S3, short sections read by one agent, discovery uploads, reporting tables, saved prices, idp-cli permissions, and host contract revisions 2 to 7"
+description: "The tightened access controls and what each role can no longer do, the extension Terraform runner's removal, Terraform state in S3, short sections read by one agent, discovery uploads, reporting tables, saved prices, idp-cli permissions, and host contract revisions 2 to 7"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -40,6 +40,7 @@ Check each of these that applies to you:
 | use few-shot examples with images, document name or page-content patterns, or `$ref` in class schemas | [Configuration checks on save](#configuration-checks-on-save) |
 | run `idp-cli delete`, `remove-deleted-stack-resources`, `process --test-set` or the blueprint commands with a narrowly scoped identity | [idp-cli and SDK](#idp-cli-and-sdk) |
 | deploy with `idp-cli deploy --terraform` or a Terraform root configuration of your own | [Terraform](#terraform) |
+| deployed with Terraform and `EnableExtensionTerraformRunner=true` | [The extension Terraform runner is removed](#the-extension-terraform-runner-is-removed) |
 | have extensions installed, or build or install your own extensions | [Extensions](#extensions) and [Host contract revisions 2 to 7](#host-contract-revisions-2-to-7) |
 | use the PII Anonymizer's Tokenize and restore mode with the LLM method | [PII Anonymizer](#pii-anonymizer) |
 
@@ -409,8 +410,36 @@ have no other custom prices, **Restore default (All)** does it in one step. See
 ## Reporting database
 
 ⚠️ **Who:** deployments with a class whose name contains `/ \ : * ? " < > |` or `~`,
-and anyone who reads the reporting bucket's Parquet files by name rather than through
-Athena.
+anyone who reads the reporting bucket's Parquet files by name rather than through
+Athena, and deployments whose roles carry a permissions boundary or are under a
+service control policy.
+
+**Metering files the hour-partition migration moved.** The metering migration now
+deletes each file it moves with every version, and on this update it runs once more
+to delete every version of each old-layout `metering/date=X/` key whose latest entry
+is a delete marker, which is how a migration in an earlier release left the files it
+moved; a key deleted by any other means, such as a lifecycle expiration, is deleted
+the same way. Its role needs `s3:ListBucketVersions` and
+`s3:DeleteObjectVersion` for both. If a permissions boundary or service control policy
+denies them, the two steps behave differently. On a stack that still has metering
+files in the old layout, moving them fails and the stack update rolls back, and every
+file copied before the delete was refused is left under both its old and its new
+name; once the rollback restores the earlier `metering` table, Athena reads both and
+counts those rows twice. To clear them, grant the two actions to the identity that
+runs `scripts/migrate_metering_hour_partition.py` and run it: it copies each such file
+again and deletes the original with every version. The sweep of earlier versions
+does not fail the update: when it is refused, or runs out of the time its invocation
+has left, it records that only in the `MeteringHourMigrationFunction` log group (CloudFormation names it `<stack name>-MeteringHourMigrationFunctionLogGroup-<suffix>`), and the versions it left are deleted when you
+run the same script.
+
+The custom resource now migrates at most 25,000 old-layout metering files inline,
+where it migrated 30,000 before, because each file also has its versions listed. A
+stack with more fails the update before its `metering` table changes, and the stack
+rolls back. Count the old-layout files first with the listing in
+[`metering` partitioning](./reporting-sql-layer.md#23-metering-partitioning-write-time-not-queue-time),
+and above that number run `scripts/migrate_metering_hour_partition.py` before the
+update. Only a stack that has not updated since a release before 0.6.7 has them in any
+number; a stack that ingested during an earlier update may hold a few.
 
 **What changes:** every document and every class keeps reporting data of its own. A
 document key with characters other than letters, digits, `.` and `-` gets a new file
@@ -421,13 +450,19 @@ table points at the earlier prefix, a new table
 `document_sections_<name>_<12 hex digits>`. Two classes whose table names would
 collide (`bank-statement` and `bank_statement`) get a table each. A data set the
 reporting step did not save is now logged and counted in the `ReportingDataNotSaved`
-metric. Deleting a Test Studio run deletes its rows from the reporting database.
+metric. Deleting a Test Studio run deletes its rows from the reporting database,
+with every earlier version of each object, so they cannot be restored from the
+versioned bucket. The evaluation, review and section tables recognise dates with no
+fixed end, where they stopped at 2030-12-31; a section table created earlier is
+updated the next time a document of its class is saved.
 
 **What to do:** for such a class, query both tables, or combine them in a view with
 `UNION ALL`, because its rows from earlier releases stay in the earlier table. No shipped
 configuration has such a class. To remove the reporting rows of Test Studio runs deleted
 before this release, run `idp-cli clean-test-run-reporting` and then again with
-`--apply`. See [Object and table names](./reporting-database.md#object-and-table-names).
+`--apply`. The identity that runs it needs the permissions listed under
+[`clean-test-run-reporting`](./idp-cli.md#clean-test-run-reporting), which include
+`s3:ListBucketVersions` and `s3:DeleteObjectVersion` on the reporting bucket. See [Object and table names](./reporting-database.md#object-and-table-names).
 
 ## idp-cli and SDK
 
@@ -549,6 +584,55 @@ relied on the exit status of `remove-deleted-stack-resources`.
   role while the Region's setting still names it. See
   [Monitoring](./monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role).
 
+## The extension Terraform runner is removed
+
+**Who:** deployments made with Terraform whose `EnableExtensionTerraformRunner` was
+`true`, where an Admin installed, updated or uninstalled extensions with **Run in this
+account** on the extension's page.
+
+**What changes:** v0.7.1 no longer bundles a Terraform binary, and the extension
+Terraform runner is removed: the update deletes its ECS cluster, task definition,
+roles, managed policies and log group, and the extension page no longer offers **Run in
+this account**. `startExtensionTerraformRun` and `getExtensionTerraformRun` remain,
+Admin only, and refuse every call with "The extension Terraform runner was removed in
+0.7.1; run the commands shown on the extension's page." What the runner left is kept,
+unchanged: its state bucket (versioned and retained) with each extension's state at
+`extensions/<host>-feature-<id>/terraform.tfstate` and the `installed-module.zip` record
+beside it, and the permissions boundary policy on every role a run created. The update
+also adds the Parameter Store values `/idp/<host>/ExtensionTerraformStateBucketName` and
+`/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`, which a 0.7.0 host does not
+have and `idp-feature-cli deploy --terraform --terraform-state runner` reads. The runner's runs table is kept
+too, unused, and a later release removes it. The parameter stays for this release so
+that parameter files keep working, and now only keeps those resources.
+
+**What to do:**
+
+1. Before you update, let every run in progress finish. A run's task stopped by the
+   update can leave its lock file, `extensions/<host>-feature-<id>/terraform.tfstate.tflock`,
+   in the state bucket.
+2. Leave `EnableExtensionTerraformRunner` as it was. Setting it to `false` removes the
+   bucket policy, the boundary policy and the Parameter Store values that the state and
+   the roles the runner created depend on.
+3. After the update, install, update and uninstall extensions with the commands the
+   extension's page shows. On this host the page's configuration keeps its state in the
+   runner's bucket, tags every resource `idp:extension-runner=<host>` as the runner did,
+   and gives the command with `--terraform-state runner`. For an extension the runner
+   installed, prefer that `idp-feature-cli deploy --terraform --terraform-state runner`
+   command: it also keeps the `installed-module.zip` record that its next update and
+   its uninstall read.
+4. Give whoever runs those commands read and write access to the extension's state
+   object, its `.tflock` lock file and `installed-module.zip` in the state bucket,
+   `kms:Decrypt` and `kms:GenerateDataKey` on the stack's `CustomerManagedEncryptionKeyArn`
+   when it has one, and `ssm:GetParameter` on the two Parameter Store values for the
+   command line. The commands need Terraform or OpenTofu 1.10 or later, for S3-native
+   locking.
+5. If a command reports that the state is locked and no other apply is running, release
+   it with `terraform force-unlock <lock id>` from the directory configured with that
+   backend, or delete the `.tflock` object.
+
+See [Extensions on a Terraform host](./feature-platform.md#extensions-on-a-terraform-host)
+and [One state per extension](./feature-platform.md#one-state-per-extension).
+
 ## Extensions
 
 - **`idp-cli deploy --wait` and `idp-cli upgrade reapply-extensions` switch
@@ -561,11 +645,11 @@ relied on the exit status of `remove-deleted-stack-resources`.
 - **Extension backend APIs write an access log** to `/<stack name>/apigateway/FeatureApi`.
   Whoever installs an extension with a backend API needs the CloudWatch Logs delivery
   actions API Gateway requires for that logging; the example CloudFormation service role
-  already holds `logs:*`, and the host's extension Terraform runner gains
-  `logs:PutResourcePolicy`.
-- **On a Terraform host, one state per extension.** `idp-feature-cli deploy --terraform
-  --terraform-state runner` keeps an extension's state where the web UI's runner keeps
-  it, so either can manage what the other installed. See
+  already holds `logs:*`.
+- **On a Terraform host, one state per extension.** On a host that used the extension
+  Terraform runner, the extension page's configuration and `idp-feature-cli deploy
+  --terraform --terraform-state runner` keep an extension's state where the runner kept
+  it, so they manage what the runner installed. See
   [One state per extension](./feature-platform.md#one-state-per-extension).
 - **`idp-feature-cli publish --public`** and `seller-service publish-endpoint` grant read
   through a bucket policy instead of object ACLs, and need `s3:GetBucketPublicAccessBlock`,
@@ -590,7 +674,7 @@ version 0.3.7.
 
 **What changes:** the wizard now asks for the detection model. A profile it wrote
 earlier has none, so every document under it failed. The extension's version in this
-release is 0.3.13; from 0.3.10 the tokenizer also treats the W-2 values Amazon
+release is 0.3.14; from 0.3.10 the tokenizer also treats the W-2 values Amazon
 Comprehend misreports differently, and a failed tokenizer deletes the untokenized page
 artifacts of its run.
 

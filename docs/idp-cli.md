@@ -35,6 +35,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
 - [Commands Reference](#commands-reference)
   - [deploy](#deploy)
   - [publish](#publish)
+  - [backfill-compliance](#backfill-compliance)
   - [delete](#delete)
   - [bootstrap](#bootstrap)
   - [fit-check](#fit-check)
@@ -462,6 +463,7 @@ idp-cli deploy [OPTIONS]
 
 **Optional Parameters:**
 - `--from-code`: Deploy from local code by building and publishing artifacts (path to project root). With `--terraform`, it also publishes the Terraform module from that checkout and deploys it
+- `--third-party-sources` / `--no-third-party-sources`: With `--from-code`, check the images and publish their third-party sources (default) or skip that step, as `idp-cli publish` does ([Third-party sources](./deployment.md#third-party-sources)). `--no-third-party-sources` suits a development deploy, which then does not depend on the sources' upstreams being reachable
 - `--template-url`: URL to CloudFormation template in S3 (optional, auto-selected based on region)
 - `--template-file`: Local path to a pre-built CloudFormation template (from a previous `publish`)
 - `--custom-config`: Path to local config file or S3 URI
@@ -709,6 +711,7 @@ idp-cli publish [OPTIONS]
 - `--lambda-python-base-image <ref>`, `--lambda-java-base-image <ref>`, `--maven-image <ref>`, `--lambda-adapter-image <ref>`, `--buildkit-image <ref>`: Replace a container image pinned in `images/base-images.lock.json`. Give `<ref>@sha256:<digest>`; a base, Maven or adapter image without a digest is pinned by asking the registry when the build starts, and a BuildKit image without one is used as given. Each defaults from an environment variable (`IDP_LAMBDA_PYTHON_BASE_IMAGE`, `IDP_LAMBDA_JAVA_BASE_IMAGE`, `IDP_MAVEN_IMAGE`, `IDP_LAMBDA_ADAPTER_IMAGE`, `BUILDKIT_IMAGE`)
 - `--registry-mirror <prefix>=<replacement>` (repeatable): Rewrite every container image reference that starts with the prefix, keeping its digest, for a mirror that serves the public registries under one host. Default: `IDP_REGISTRY_MIRRORS`, comma-separated. Because the digest is kept, an image built through a mirror is byte-identical to one built without it
 - `--remote-arm64-builder auto|always|never`: Where an image whose build steps run arm64 code (the Strands Decider image, and the Test Set Generator's container) is built. `auto`, the default, builds it locally on an arm64 host, locally under QEMU when the image is declared safe there, and otherwise in an AWS CodeBuild arm64 build in the publishing account, whose log the publish prints as it runs; `always` builds it in CodeBuild even on an arm64 host; `never` makes the publish stop with an error where CodeBuild would be needed. Default: `IDP_REMOTE_ARM64_BUILDER`, then `auto`. `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves those images out instead. What the CodeBuild build creates in your account, the permissions it needs and its network access are in [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+- `--third-party-sources` / `--no-third-party-sources`: Check the images against `third-party-sources.json` and publish the source of their third-party components (readline, gdbm and libxcrypt in the Python base image, the Corretto JDK in the Java one) under `<prefix>/<version>/sources/`, with `SOURCES-MANIFEST.json` listing each file. Default: on; `--no-third-party-sources` is for a developer publish. The step downloads each source from the address the spec pins (`cdn.amazonlinux.com`, `github.com`) and checks its SHA-256, and fails the publish, naming the image, when an image holds a component the spec does not list or lacks its licence files. See [Deployment](./deployment.md#third-party-sources)
 - `--max-workers`: Maximum concurrent build workers (default: auto-detect)
 - `--clean-build`: Force full rebuild by deleting all checksum files
 - `--no-validate`: Skip CloudFormation template validation
@@ -776,6 +779,26 @@ On success, `publish` prints:
 > **Legacy**: The standalone `publish.py` script and `scripts/generate_govcloud_template.py` are deprecated. Use `idp-cli publish` (with or without `--headless`) instead.
 
 ---
+
+### `backfill-compliance`
+
+Add the third-party sources to a release that was published without them. Beside each target's `sources/` it also writes the third-party notice, `THIRD-PARTY-LICENSES.txt` and `third-party-inventory.json`, generated from the same images; the plan lists both keys under each target, and the `Notice:` line says what was, or would be, written. It describes exactly what the release holds: the template, the image list it names and every blob are read anonymously from the release bucket and checked by digest, and the images are checked against this checkout's `third-party-sources.json`, with the base images of the release's `v<version>` tag, as a publish checks them, except for the notice files the release's images predate. See [Third-party sources](./deployment.md#third-party-sources).
+
+```bash
+# Plan only (the default): reads the public release, writes nothing
+idp-cli backfill-compliance --version 0.7.0 --region us-west-2
+
+# Upload, with credentials that may write to the release bucket
+idp-cli backfill-compliance --version 0.7.0 --region us-west-2 --upload
+```
+
+- `--version` (required), `--region` (required): The release and its Region
+- `--bucket`, `--prefix`: The release bucket and key prefix. Default: read from the release's template URLs in `CHANGELOG.md`
+- `--source-dir`: A checkout holding the release tag and `CHANGELOG.md` (default: `.`)
+- `--dry-run` / `--upload`: Plan only (default), or upload
+- `--seed-layout <dir>` (repeatable): A local OCI layout whose blobs are used when they hash to the release's digests, to avoid downloading them again
+
+The upload writes only keys that do not exist yet, under `sources/` of the release and of each open-source extension in its catalog (`<artifactPrefix>/<latestVersion>/sources/`, the extension's own version), with the `public-read` ACL. It stops before writing anything when a notice it generates has anything a strict `--public` publish refuses: a blocker, an item it could not read, or what no release may ship (an AGPL component, a JavaScript package manager) (the same check; the dry run's `Notice:` line and its failures name them). For the web UI the notice lists every production package of the release tag's `package-lock.json`, with each licence file read from the package tarball the lockfile pins, checked against its integrity hash and cached under the backfill's cache directory, and from the UI's licence registry for a package that ships none. It also stops when a key already holds other bytes, a notice file already exists, an image holds a component the spec does not list, or a source cannot be fetched, and it never writes the images, templates or catalog. The caller needs `s3:GetObject`, `s3:PutObject` and `s3:PutObjectAcl` on the release bucket.
 
 ### `delete`
 
@@ -1129,7 +1152,7 @@ ended. That is more than the buckets. The retained resources encrypted with it a
 | `ConfigurationBucket`, `TestSetBucket`, `WebUIBucket` | `template.yaml` | `Retain` | yes |
 | The other data buckets: `InputBucket`, `OutputBucket`, `WorkingBucket`, `DiscoveryBucket`, `ReportingBucket`, `EvaluationBaselineBucket`, `MCPContentBucket`, `FinetuningDataBucket` (see [S3 Bucket Behavior](#delete)) | `template.yaml` | `RetainExceptOnCreate` | yes |
 | `InstalledFeaturesTable` (DynamoDB) | the `FeaturePlatformStack` nested stack (`feature-platform/main-stack-extensions/template.yaml`) | `Retain` | yes |
-| `ExtensionTerraformStateBucket`, when the extension Terraform runner is enabled | the `FeaturePlatformStack` nested stack | `Retain` | yes |
+| `ExtensionTerraformStateBucket`, on a Terraform deployment with `EnableExtensionTerraformRunner=true` (the state of the extensions the runner, removed in 0.7.1, installed) | the `FeaturePlatformStack` nested stack | `Retain` | no: `--force-delete-all` is refused with `--terraform`, and `delete --terraform` keeps retained resources |
 | `WorkflowsTable`, `CasesTable`, `PoliciesTable` (DynamoDB), when the workflows stack is enabled | the `WORKFLOWSSTACK` nested stack (`nested/workflows/template.yaml`) | `RetainExceptOnCreate` | yes |
 | An installed PII anonymizer's `RestrictedBucket` | the extension's own stack, which encrypts it with the host's key | `Retain`, when the extension's stack is deleted | no; it belongs to the extension's stack |
 
@@ -1151,8 +1174,11 @@ printed with these steps instead. The check calls `dynamodb:ListTables`,
 `kms:DescribeKey`; what a missing permission keeps it from reading is listed under
 "Not checked", and the command is then not printed. The
 `remove-deleted-stack-resources` sweep does not remove an `ExtensionTerraformStateBucket`,
-because CloudFormation shortens a nested stack's bucket names unpredictably; delete it
-yourself when `delete` names it.
+because CloudFormation shortens a nested stack's bucket names unpredictably. Keep it
+while any extension the runner installed is still deployed: it holds their Terraform
+state, which `idp-feature-cli deploy --terraform --terraform-state runner` reads to
+update or uninstall them. Delete it yourself only after those extensions are
+uninstalled.
 
 Its alias, `alias/<stack-name>-customer-encryption-key`, is deleted with the stack, so
 a new stack with the same name creates its own key and alias. The key's description
@@ -4131,7 +4157,8 @@ idp-cli clean-test-run-reporting --stack-name my-stack --apply
 ```
 
 **Behavior:**
-- Runs with your own AWS credentials, which need `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject` on the reporting bucket and `dynamodb:GetItem` on the tracking table
+- Runs with your own AWS credentials, which need `s3:ListBucket`, `s3:ListBucketVersions`, `s3:GetObject`, `s3:DeleteObject` and `s3:DeleteObjectVersion` on the reporting bucket and `dynamodb:GetItem` on the tracking table
+- The reporting bucket is versioned, so each object is deleted with every version and delete marker it has, and its rows cannot be restored from a noncurrent version. Without `s3:ListBucketVersions` or `s3:DeleteObjectVersion` the command fails rather than leaving the rows recoverable
 - Rows of a run that still exists, and of any document outside a run's folder, are never selected
 - A folder is recognised as a run's by its name shape alone, so an upload folder of your own named like `<name>-YYYYMMDD-HHMMSS` is treated as a deleted run; the report lists every folder it treats as one, so check it before using `--apply`
 - Every object is deleted only after its owner metadata, or for an object written by an earlier release its rows, confirm the document it belongs to

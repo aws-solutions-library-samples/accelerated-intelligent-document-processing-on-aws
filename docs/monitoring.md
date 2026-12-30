@@ -856,8 +856,8 @@ What you may be used to seeing that is absent at `WARN` comes back only by setti
 - **Review Routing decisions.** The `event=routing_decision` line, one per
   decision at the Review Routing step. The `RoutingDecisions` metric counts them at
   any level, and a document's own decision is `$.RoutingResult` in its execution
-  history. A refused `run_from` outcome and a table that cannot be evaluated are
-  `WARNING` lines and are still written.
+  history. A refused `run_from` outcome (`WARNING`) and a table that cannot be
+  evaluated (`ERROR`) are still written.
 - **The Web UI REST API access log.** Access logging on the API Gateway stage is
   only configured when `LogLevel` is `INFO` or `DEBUG` (finding API-GW-006). It
   records request metadata only, never bodies, but it is the only trace of

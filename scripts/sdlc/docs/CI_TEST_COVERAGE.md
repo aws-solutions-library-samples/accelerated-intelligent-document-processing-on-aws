@@ -160,6 +160,7 @@ nightly schedule or on request.
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **integration_tests** (`integration_marked_tests`) | The pytest `integration` marker tier⁶, `make test-integration-all`, advisory: real Bedrock, Textract and bedrock-mantle calls, no stack deployed and no resource created; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and as a manual button on a push to `develop` | Yes (Bedrock, Textract, through the job's own role) | `needs: []`, so it waits for nothing; inside a 1-hour job |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
+| **integration_tests** (`govcloud_test_request`) | Advisory: posts a "GovCloud test needed" request to Slack with a link to the pipeline, for the release candidate (a `develop` push or MR to it that changes `VERSION` to a final version), the release (the `main` push `make release` makes), or on request; only where the manual `govcloud_deploy` exists - see "GovCloud test request" below | No | `needs: []`, seconds |
 | **integration_tests** (`load_probe`) | The load probe, only on the **weekly load-probe schedule** (`IDP_RUN_LOAD_PROBE=true`): through CodeBuild, it updates the long-lived `idp-loadprobe` stack to the run's template, then probes it; that schedule runs no primary suite — see "Weekly load probe" below | Yes (updates one long-lived stack, processes documents) | under an hour, capped by an estimated-cost limit |
 | **notify** | `nightly_notification`: on a scheduled pipeline, posts the result to Slack when `integration_tests` did not | No | seconds |
 | **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, tier `p0`, in parallel shards, and every tier on the weekly full-set night), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to a dollar cap derived from its flows and to the catalogue's deadline inside a 120-minute job |
@@ -997,8 +998,10 @@ Terraform nightly does, and passes its TFDeployRole to the driver as
 `TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS` (`create_iam_resources(...,
 extension_runner=True)`): the ECS cluster and task-definition lifecycle and
 `iam:PassRole` of the run's own roles to `ecs-tasks` only, which a host with
-`EnableExtensionTerraformRunner=true` needs and the customer service role it is
-derived from does not grant, because no CloudFormation stack creates the runner.
+`EnableExtensionTerraformRunner=true` needed while it created the extension
+Terraform runner, and which the customer service role it is derived from does not
+grant. The runner was removed in 0.7.1, so such a host creates no ECS resource and
+nothing it deploys uses these grants; they are still added.
 Each phase that runs as the denied identity (the deploy, the re-plan, every
 extension phase and the closing CloudTrail marker) calls `sts:AssumeRole` on that role from
 the build's own session with an inline session policy that allows `*` and explicitly
@@ -1019,39 +1022,41 @@ destroy's providers assume the TFDeployRole without the deny
 `PermissionsBoundaryArn`, as on the upgrade run.
 
 **The extension phases.** The host is deployed with `EnableFeaturePlatform=true` and
-`EnableExtensionTerraformRunner=true`, and the bundled sample extension
-(`docs-by-status`) is installed both ways a Terraform host installs one. First with
-`idp-feature-cli deploy --terraform`, taking the `--template-url` from the command
-`getExtensionTerraformConfiguration` returns for the web UI's Terraform tab; its
-root configuration is then re-planned (it must be empty), updated (`deploy
---terraform` again into the same directory with `--log-level DEBUG`, after which the
-extension's functions must be the same functions and carry `LOG_LEVEL=DEBUG`), and
-uninstalled with `--destroy`. Then through the extension Terraform runner, the web
-UI's "Run in this account": `startExtensionTerraformRun(install)` and
-`getExtensionTerraformRun` polled until the Fargate task's run ends, which must
-SUCCEED, then the same with `uninstall`. The CLI's install is removed before the
-runner's because the runner refuses an extension installed another way. The web
-UI's API is reached as the UI reaches it: the API and the user pool from the UI's
-`runtime-config.json`, an Admin the driver creates in the pool, signed in with SRP.
-After each install `listInstalledFeatures` must list the extension as installed by
-Terraform, and after each uninstall it must not, with none of the extension's
-functions, repository, HTTP API or log groups left. On a failure the driver removes
-the extension first (`extension-teardown`: the CLI's destroy or a runner uninstall
-run) and then the host. The build deploys the host into the persistent test VPC
-(`DeployInVPC=true` and the `IDP_TEST_*` ids, `_test_vpc_params`), so the runner's
-task runs in its private subnets and reaches ECR and the other AWS APIs through the
-VPC's NAT gateway; a build without those ids is refused before the `-iam` pre-stack.
-Outside a VPC the runner would use the account's default VPC with a public IP, and
-the CI account has VPC Block Public Access in `block-ingress` mode, which drops the
-replies to traffic through an internet gateway and allows only NAT-gateway and
-egress-only paths, so the task could not pull its image (`ResourceInitializationError
-... GetAuthorizationToken ... i/o timeout`). Run by hand without the VPC parameters,
-the driver still deploys outside a VPC, which needs a default VPC whose internet
-gateway traffic is not blocked. ⚠️ So no CI run starts the runner on a host outside a
-VPC: that branch of the runner's network choice (`_network` in
-`feature-platform/main-stack-extensions/lambdas/extension_terraform/index.py`) is
-covered by its unit tests and by a manual run of the driver in an account without
-Block Public Access, not by a schedule.
+`EnableExtensionTerraformRunner=true`. The extension Terraform runner (an ECS Fargate
+task) was removed in 0.7.1, and on a Terraform host that parameter now keeps only the
+runner's state location: its state bucket, the permissions boundary its roles
+carried, and the host values `/idp/<stack>/ExtensionTerraformStateBucketName` and
+`/idp/<stack>/ExtensionTerraformPermissionsBoundaryArn`. The bundled sample extension
+(`docs-by-status`) is installed twice. First with `idp-feature-cli deploy
+--terraform` and a local state, taking the `--template-url` from the command
+`getExtensionTerraformConfiguration` returns for the web UI's Terraform tab, which must
+carry `--terraform-state runner`; its root configuration is then re-planned (it must
+be empty), updated (`deploy --terraform` again into the same directory with
+`--log-level DEBUG`, after which the extension's functions must be the same functions
+and carry `LOG_LEVEL=DEBUG`), and uninstalled with `--destroy`. Then the runner's two
+API operations, `startExtensionTerraformRun` and `getExtensionTerraformRun`, must each
+be refused with "The extension Terraform runner was removed in 0.7.1", the extension
+must still be uninstalled with nothing of it standing, and the host's state must hold
+none of the runner's resources and still hold its state bucket (`runner-retired`).
+Last, `idp-feature-cli deploy --terraform --terraform-state runner` installs it again
+from a directory of its own: the state object
+`extensions/<stack>-feature-docs-by-status/terraform.tfstate` in the bucket the host
+value names must then hold its resources and the directory no local state of its own
+(`runner-state-deploy`), and `--destroy --terraform-state runner` must leave no state
+object, or an empty one (`runner-state-destroy`). The web UI's API is reached as the
+UI reaches it: the API and the user pool from the UI's `runtime-config.json`, an Admin
+the driver creates in the pool, signed in with SRP. After each install
+`listInstalledFeatures` must list the extension as installed by Terraform, and after
+each uninstall it must not, with none of the extension's functions, repository, HTTP
+API or log groups left. On a failure the driver removes the extension first
+(`extension-teardown`: the CLI's destroy of whichever install still stands) and then
+the host. The build deploys the host into the persistent test VPC (`DeployInVPC=true`
+and the `IDP_TEST_*` ids, `_test_vpc_params`), and a build without those ids is
+refused before the `-iam` pre-stack. The VPC was chosen for the runner's Fargate task,
+which needed the VPC's NAT gateway because the CI account has VPC Block Public Access
+in `block-ingress` mode; with the runner gone the run keeps deploying the VPC
+configuration it has been measured with. Run by hand without the VPC parameters, the
+driver deploys outside a VPC.
 
 ⚠️ **The one-hour limit.** Assuming the TFDeployRole from the build's session is role
 chaining, which AWS caps at one hour. Each denied phase assumes the role again, but
@@ -1069,18 +1074,17 @@ document whose state machine execution does not SUCCEED; an extension phase that
 fails any of the checks above; and any event from
 `cloudformation.amazonaws.com` or `cloudcontrolapi.amazonaws.com` since the run
 started that was made by a denied session (the deploy's, the re-plan's or an
-extension phase's) or by a role whose name starts with `<stack>-`. The runner's
-Fargate task role and execution role and every role an extension install creates
-(`<stack>-feature-docs-by-status-...`) fall under that second rule, and the run
-shows it rather than assuming it: the two runner roles (read from the host's state
-by resource name) and the extension's roles must be named after the deployment, and
-event history must hold, during the runner's install, an event by the task role and
-one by a role the run created, each read back with that role's name. The CloudTrail phase first waits, for at most half an hour, until event
+extension phase's) or by a role whose name starts with `<stack>-`. Every role an
+extension install creates (`<stack>-feature-docs-by-status-...`) falls under that
+second rule, and the run checks the names of the roles the local-state install
+created, read from its state; it does not require event history to return an event
+by one of them. The CloudTrail phase first waits, for at most half an hour, until event
 history holds a refused `ListStacks` and a refused Cloud Control `ListResources` from
 both the deploy-time probe and a closing probe made after everything else, and fails
 if any of the four is missing rather than reading an incomplete window, or a service
 whose events never arrived, as clean. The run covers the deploy, the re-plan, one
-document's processing and the sample extension's lifecycle by both routes; it does
+document's processing and the sample extension's lifecycle with a local state and
+with the runner's state; it does
 not drive the agents, the other features or the extension's own page and API, so a
 call made only when one of those is used is not seen. Refused calls by the deploy session fail the run as allowed ones
 do, and are also counted separately; there is no exception. With the label off,
@@ -1327,6 +1331,126 @@ outside one, `make stacktest-load STACK_NAME=… DRY_RUN=1` shows the plan and
 validates the configurations without touching AWS, and the same command without
 `DRY_RUN` runs it (`LOAD_PROBE_ARGS="…"` passes driver options).
 
+### GovCloud test request
+
+The real-GovCloud `--govcloud` deploy test is three jobs on the GovCloud runners
+(`govcloud_deploy`, `govcloud_test`, `govcloud_teardown`), and `govcloud_deploy` is a
+manual button that only a person on the GovCloud access list can press: a project
+access token or a bot account is refused before the clone. The test therefore cannot
+start itself. `govcloud_test_request` tells the GovCloud testers which pipeline needs
+it: it posts to Slack, with a link to that exact pipeline, as soon as the pipeline
+starts (`needs: []`). It runs on the standard runner and declares no `environment`
+and no `AWS_CREDS_TARGET_ROLE`, so it is never vended the GovCloud role. It
+is advisory (`allow_failure: true`, and `scripts/sdlc/request_govcloud_test.py` exits
+0 whatever Slack answers) and absent from `SHARED_GATES`. The result still comes from
+`govcloud_notification`, as **GovCloud integration tests (PASS)** or **(FAIL)**, once
+teardown finishes.
+
+⚠️ **The button the request points at cannot complete today.** `govcloud_deploy`
+needs the docker-in-docker service for its image build, which must run privileged,
+and its `gov:amd64` runner is not, so it fails at the toolchain check before it
+publishes or deploys anything (see the comment on `.docker_in_docker_service` in
+`.gitlab-ci.yml`, and the `--govcloud` item under "Fast-gate additions" below). Until it has a
+privileged runner, the request is the prompt to run the same test by hand,
+`make transform-deploy-test-govcloud REGION=us-gov-west-1`, from a host with Docker
+and GovCloud credentials, and the release runbook waits for that run's pass.
+
+It asks at two points of a release, and the post's `status` and `reason` say which:
+
+| Pipeline | `status` | `reason` |
+|---|---|---|
+| A push to `develop`, or a merge request to it, that changes `VERSION` to a final `x.y.z`: the release candidate, which has to pass before it is tagged | `GovCloud test needed: release candidate` | `release candidate v1.2.3` |
+| The push to `main` that `make release` makes (it merges `develop` with `--no-ff`, then tags the merge): the release | `GovCloud test needed: release` | `release v1.2.3` |
+| `REQUEST_GOVCLOUD_TEST=true` on Run pipeline for `develop`, `main` or a merge request to `develop`, or a merge request to `develop` labelled `govcloud-test`, on any version | `GovCloud test needed: requested` | `requested via REQUEST_GOVCLOUD_TEST` or `requested via govcloud-test label` |
+
+GitLab starts no pipeline for a tag push here, because no `workflow: rules` entry
+admits one, so the `main` push is the one pipeline per release, and its commit is the
+tagged one. The GovCloud jobs exist on `main` pipelines for that reason, as manual
+buttons, like `develop`'s. A version that is not final (`.dev1`, a release candidate
+suffix) posts nothing, so the post-release `.dev1` bump on `develop` stays quiet.
+
+The job's rules, in order. The first that matches decides:
+
+1. never when `GOVCLOUD_CI_ROLE_ARN` is unset or empty (the GovCloud jobs are not
+   created either);
+2. never on a scheduled pipeline (nor are they);
+3. run when `REQUEST_GOVCLOUD_TEST == "true"` on a merge request pipeline targeting
+   `develop` or a `develop` or `main` branch pipeline. It is a per-run variable, set
+   on Run pipeline; saved as a project variable it would post on every such
+   pipeline;
+4. run on a merge request pipeline targeting `develop` whose labels include
+   `govcloud-test`;
+5. run on a merge request pipeline targeting `develop` with `changes: [VERSION]`;
+6. run on a `develop` or `main` branch pipeline from a **push** with
+   `changes: [VERSION]`;
+7. otherwise never.
+
+Every pipeline that matches 3 to 6 also has `govcloud_deploy` as a manual job, and
+`scripts/tests/test_request_govcloud_test.py` checks that over a set of pipeline
+shapes. `changes:` compares an MR's whole diff with its target on a merge request
+pipeline, and a branch push with the previous push to that branch. For any other
+pipeline source GitLab reads `changes:` as true, which is why rule 6 is limited to
+pushes. A merge request pipeline and a branch pipeline cannot both post for one push,
+because the workflow rules create no branch pipeline while the branch has an open
+merge request. Each push to a merge request that changes `VERSION` posts again,
+since each is a new commit to test. A label added to an open merge request starts no
+pipeline, so it applies from the next push or from Run pipeline on the merge request.
+
+**The payload.** A flat JSON object, every value a string, because a Slack Workflow
+Builder webhook variable is a string:
+
+| Key | Value |
+|---|---|
+| `status` | one of the three `status` lines above |
+| `version` | the contents of `VERSION` |
+| `commit` | the first 8 characters of `CI_COMMIT_SHA` |
+| `branch` | `CI_COMMIT_REF_NAME` |
+| `pipeline_url` | `CI_PIPELINE_URL`, the pipeline whose button to press |
+| `mr_url` | the merge request's URL on a merge request pipeline, otherwise an empty string |
+| `reason` | as above, followed by the merge request's title in parentheses when there is one |
+| `instructions` | while `govcloud_deploy` cannot complete on its runner, a sentence asking for the hand-run `make transform-deploy-test-govcloud REGION=us-gov-west-1` instead, then `Once it can: click ▶ on govcloud_deploy in this pipeline; the result posts here when teardown finishes` |
+
+`python3 scripts/sdlc/request_govcloud_test.py --dry-run` prints the payload and the
+variable it would post to, and posts nothing.
+
+**Setting up the Slack workflow**, once:
+
+1. In Slack, create a workflow in Workflow Builder that starts **from a webhook**.
+   Add each key in the table above as a variable of type Text.
+2. Add a step that sends a message to the CI/CD channel the GovCloud results are
+   posted to. Begin it with the people who can press the button, ideally a user group
+   such as `@idp-govcloud-testers` rather than individuals, then the `status`,
+   `reason`, `version`, `branch`, `commit`, `pipeline_url`, `mr_url` and
+   `instructions` variables.
+3. Publish the workflow and copy its webhook URL.
+4. In GitLab, **Settings → CI/CD → Variables**, add `GOVCLOUD_REQUEST_WEBHOOK_URL`
+   with that URL, **Visibility** Masked and **Protect variable** set. A protected
+   variable reaches only pipelines on protected branches and tags, so a merge request
+   pipeline from an unprotected branch does not see it and uses the fallback below,
+   which it can see only while `SLACK_WEBHOOK_URL` itself is not protected; with
+   both protected, such a pipeline posts nothing.
+5. Create a project label named `govcloud-test`, for asking on a merge request that
+   does not change `VERSION`.
+
+Without `GOVCLOUD_REQUEST_WEBHOOK_URL` the request goes to `SLACK_WEBHOOK_URL`, the
+workflow `govcloud_notification` posts results to, in that workflow's own four keys:
+`status` (the request's `status` followed by `(a request, not a result)`), `commit`,
+`job_url` (the pipeline) and `summary` (the reason, version, branch, merge request
+and instructions). That message reaches the result channel but mentions only
+whoever the result workflow mentions. With neither variable set the job prints that it
+posted nothing. Neither URL is ever printed, and neither belongs in the repository:
+keep both in CI/CD variables. (`scripts/check_account_ids.py` fails on an account id;
+nothing scans for a webhook URL.)
+
+The merge request's title, the branch name and `VERSION` are text a merge request's
+author controls. The script reduces the title and the branch to plain words before it
+posts: it removes the characters Slack reads as links and mentions (`<`, `>`, `&`,
+`@`, `|`), control, zero-width and bidirectional characters, `://` and any full stop
+that could join a domain name, so Slack finds no link, mention or bare URL, and it
+truncates the title. `VERSION` is posted only when it has a version's shape (`x.y.z`,
+optionally with a `.devN`, `rcN`, `-rc.N`, `aN` or `bN` suffix), and as `unknown`
+otherwise.
+
 ### Why fast_checks is eight jobs
 
 It was one `static_checks` job that ran lint, typecheck and every pytest suite in
@@ -1480,6 +1604,13 @@ because the arm64 Lambda base images exist on ECR Public only.
 `DMN Engine Build and Tests` no longer pulls an image at all: it uses Amazon
 Corretto 21 from `actions/setup-java` and the runner's Maven. GitLab's runners run
 in AWS, where ECR Public transfers are not metered, so it has no counterpart.
+`Image Build Smoke` also keeps the ECR Public images in the Actions cache, as
+the storage of a local registry the build uses as its `IDP_REGISTRY_MIRRORS`
+mirror, so a run that restores an entry pulls none of them from ECR Public. An
+entry saved by a pull request is readable by that pull request only; a
+`workflow_dispatch` run of `Developer Tests` on `develop` saves one every pull
+request to `develop` can restore, and is needed again after each change to
+`images/base-images.lock.json`.
 
 Four further contexts must **not** be required, because none of them reports on
 every pull request and a required check that does not report sits pending forever
@@ -4106,6 +4237,10 @@ additions.
       GitLab as three manual jobs on the GovCloud runners (`govcloud_deploy`,
       `govcloud_test`, `govcloud_teardown`), split because those runners'
       credentials last one hour and a whole run takes longer. Not a gate.
+      They exist on `develop`, `main` and MR-to-`develop` pipelines, and
+      `govcloud_test_request` asks the GovCloud testers in Slack to press
+      the button for a release candidate and for a release (see "GovCloud
+      test request").
       ⚠️ `govcloud_deploy` cannot build its container images on its current
       runner, so starting it gets a failed run: the build needs the
       docker-in-docker service, which must run privileged, and the

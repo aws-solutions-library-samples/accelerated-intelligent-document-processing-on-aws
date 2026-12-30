@@ -2415,8 +2415,7 @@
       "ratchet": "staleness",
       "reason": "Creating roles is these templates' function; they are assumed by CloudFormation or a human deployer, never by stack runtime code. Found by this registry via its COMMENT, not its name -- it is exempted in the same boolean expression as PASS_ROLE_WILDCARD_ALLOWED, and two name-based surveys found the empty list beside it and missed this one.",
       "crossReferences": [
-        "scripts/tests/test_iam_privilege_escalation.py::PASS_ROLE_WILDCARD_ALLOWED",
-        "scripts/tests/test_iam_privilege_escalation.py::RUNTIME_ROLE_EXEMPT"
+        "scripts/tests/test_iam_privilege_escalation.py::PASS_ROLE_WILDCARD_ALLOWED"
       ],
       "memberKind": "deployable path",
       "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py",
@@ -3836,20 +3835,6 @@
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_harness_user_invites.py"
     },
-    "scripts/tests/test_iam_privilege_escalation.py::RUNTIME_ROLE_EXEMPT": {
-      "kind": "exemption",
-      "turnsOff": "the IAM permission-mutation finding for one named runtime role resource",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "non-vacuity",
-      "reason": "One member, the extension Terraform runner's ECS task role. Applying an extension's Terraform module creates that extension's IAM roles, so the role must create roles and put and attach their policies. Exempted as a resource rather than its template, and only while test_an_exempt_runtime_role_is_capped_by_the_extension_role_boundary holds: every permission write is on <MainStackName>-feature-* roles or policies, the boundary-keyed writes require the extension role boundary, the role denies removing a boundary and assuming any role, and the fallback boundary grants no permission write. The structure is computed in that test; whether the runner should exist at all is the judgement (an Admin-only, opt-in Terraform-host feature).",
-      "crossReferences": [
-        "scripts/tests/test_iam_privilege_escalation.py::DEPLOYMENT_ROLE_TEMPLATES"
-      ],
-      "memberKind": "template resource",
-      "ratchetEvidence": "scripts/tests/test_iam_privilege_escalation.py"
-    },
     "lib/idp_common_pkg/tests/unit/reporting/test_anthropic_pricing_bands.py::NOT_IN_THIS_OFFER": {
       "kind": "exemption",
       "memberKind": "a Claude model id suffix in config_library/pricing.yaml whose model the AmazonBedrockFoundationModels offer file does not list",
@@ -3877,6 +3862,17 @@
         2891
       ],
       "reason": "Discovered by name (EXPECTED_ fragment); not an exemption. JUDGEMENT because membership is the reading of which configurations have no Pipeline classification prompt, which the same test also checks against the service. A stale member, one no configuration in CONFIGS carries, fails its own test."
+    },
+    "images/third-party-sources-allowlist.json::third-party-sources-allowlist.json": {
+      "kind": "exemption",
+      "memberKind": "an Amazon Linux component, by exact rpm name, that a detector of third-party-sources.json finds in the images of the named base-image groups",
+      "turnsOff": "the publish's requirement (idp_sdk/_core/sources/detect.py) that a component detected in an image has its source listed in third-party-sources.json and published under sources/, for that one component in the named groups",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each entry is one library AWS's Python runtime copies into /var/lang/lib of the Lambda Python base image without the package manager, and its own reason names its licence: bzip2's libbz2 is under the permissive bzip2-1.0.6 licence, and xz's liblzma and SQLite's libsqlite3 are in the public domain, so no licence asks for their source. Why JUDGEMENT: what a licence requires is a reading of the licence text, which no check here can compute. The loader refuses a pattern or an unknown group, so an entry cannot widen past one component in its groups.",
+      "ratchet": "staleness",
+      "ratchetEvidence": "lib/idp_sdk/idp_sdk/_core/sources/detect.py"
     }
   }
 }
