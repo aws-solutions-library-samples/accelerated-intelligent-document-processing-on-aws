@@ -147,7 +147,7 @@ The whole product in Korean, for new viewers. Quick Start drafts a document clas
 
 **Duration**: ~4 minutes
 
-URL_OVERVIEW
+https://github.com/user-attachments/assets/7a7188e0-3dc8-45cc-98c8-e2dce6f83b42
 
 **Related Documentation**: [Interface language](./web-ui.md#interface-language), [IDP in Action](./idp-in-action.md), [Language Support](./languages.md)
 
@@ -158,7 +158,7 @@ A Korean medical claim packet from start to finish. One PDF holding a medical bi
 
 **Duration**: ~3 minutes
 
-URL_END_TO_END
+https://github.com/user-attachments/assets/f28ef058-49c7-4572-bbb3-8e75277b597d
 
 **Related Documentation**: [Interface language](./web-ui.md#interface-language), [Review Queues](./review-queues.md), [Language Support](./languages.md)
 
@@ -169,7 +169,7 @@ The same Korean medical claim packet in one minute: split, classified, extracted
 
 **Duration**: ~1 minute
 
-URL_ONE_MINUTE
+https://github.com/user-attachments/assets/16b54abd-6c40-4556-be43-eaeb6681454c
 
 **Related Documentation**: [Interface language](./web-ui.md#interface-language)
 
