@@ -20,7 +20,7 @@ export interface RoutingCondition {
 
 /** One thing that happens to a document a routing rule matches. */
 export interface RoutingAction {
-  /** `review_queue` is the only type the server accepts. */
+  /** `review_queue` or `run_from`. The editor offers `review_queue` only. */
   type: string;
   /** The review queue id, for a `review_queue` action. */
   queue: string;

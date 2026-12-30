@@ -263,6 +263,9 @@ _RERUN_SENDER_CACHE: Dict[str, Any] = {}
 
 
 def rerun_sender():
+    """The ``RoutingRerunSender``, built once. Without the document history it still
+    queues runs and records nothing, and it is not kept, so a later event tries the
+    history again."""
     if "sender" not in _RERUN_SENDER_CACHE:
         from idp_common.config.configuration_manager import (
             ConfigurationManager,  # type: ignore[import-untyped]
@@ -271,7 +274,7 @@ def rerun_sender():
             RoutingRerunSender,  # type: ignore[import-untyped]
         )
 
-        _RERUN_SENDER_CACHE["sender"] = RoutingRerunSender(
+        sender = RoutingRerunSender(
             document_service=document_service,
             sqs_client=boto3.client("sqs", config=_CLIENT_CONFIG),
             queue_url=os.environ["QUEUE_URL"],
@@ -280,8 +283,11 @@ def rerun_sender():
             output_bucket=OUTPUT_BUCKET or "",
             working_bucket=os.environ.get("WORKING_BUCKET"),
             config_manager=ConfigurationManager(),
-            history_store=history_store(),
+            history_store=_history_store_or_none(),
         )
+        if "store" not in _HISTORY_STORE_CACHE:
+            return sender
+        _RERUN_SENDER_CACHE["sender"] = sender
     return _RERUN_SENDER_CACHE["sender"]
 
 
@@ -441,7 +447,8 @@ def _write_document_issues(object_key: str, document: Any) -> None:
             ":has": "true",
             ":aborted": Status.ABORTED.value,
         },
-        condition_expression="#status <> :aborted",
+        # Spelled as ``update_document(unless_status=...)`` spells it.
+        condition_expression="attribute_not_exists(#status) OR #status <> :aborted",
         return_values="NONE",
     )
 

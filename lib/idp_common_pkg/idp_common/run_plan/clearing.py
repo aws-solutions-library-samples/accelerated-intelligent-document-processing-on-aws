@@ -297,7 +297,8 @@ def requeue_for_later_start(
 
     ``write_options`` are passed to ``update_document`` for the row write (its
     conditions, and the attributes it may write). A refused condition raises
-    before any attribute is removed.
+    before any attribute is removed from the row; the outputs in S3 are cleared
+    by then.
 
     Returns the document, ready to send.
     """
