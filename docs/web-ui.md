@@ -1281,6 +1281,10 @@ switches the page in place, without a reload.
 
 https://github.com/user-attachments/assets/33b46ac6-00ff-49e6-951e-bfd107e524d5
 
+Korean documents processed in the Korean web UI, in one minute (Korean narration, English subtitles). More Korean demos are on the [Demo Videos](./demo-videos.md#korean) page.
+
+https://github.com/user-attachments/assets/16b54abd-6c40-4556-be43-eaeb6681454c
+
 
 
 **Which language a browser opens in.** The UI takes the first of these that applies:
