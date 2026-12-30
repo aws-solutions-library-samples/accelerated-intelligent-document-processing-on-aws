@@ -1740,9 +1740,9 @@ load_probe:
 #   CI/CD variables (scripts/check_account_ids.py fails on an account id, and
 #   nothing scans for a webhook URL).
 #
-# The child pipeline has not yet completed a GovCloud run, so the request also
-# names the hand-run fallback, `make transform-deploy-test-govcloud
-# REGION=us-gov-west-1`; docs/release-runbook.md says the same.
+# The request also names the hand-run fallback, `make
+# transform-deploy-test-govcloud REGION=us-gov-west-1`, for when the child
+# pipeline cannot run; docs/release-runbook.md says the same.
 #
 # Not a gate: allow_failure, a script that exits 0 whatever Slack answers, and
 # absent from SHARED_GATES. `needs: []` so it posts as soon as the pipeline

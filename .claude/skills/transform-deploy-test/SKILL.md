@@ -113,12 +113,12 @@ Never report a green commercial `govcloud` run as "GovCloud works".
 
 ## In CI: the GovCloud jobs (one manual button)
 
-⚠️ **The CI route has not yet completed a GovCloud run.** If it cannot run (for
-example, the person pressing the button is not on the GovCloud runner access
-list) or does not complete, the route for a real GovCloud run is the `--govcloud`
-transform deploy test run by hand, from a host with Docker and GovCloud
-credentials: `make transform-deploy-test-govcloud REGION=us-gov-west-1` (whole
-run, or the `PHASE=` split below).
+When the CI route cannot run (for example, the person pressing the button is
+not on the GovCloud runner access list) or does not complete, the route for a
+real GovCloud run is the `--govcloud` transform deploy test run by hand, from a
+host with Docker and GovCloud credentials:
+`make transform-deploy-test-govcloud REGION=us-gov-west-1` (whole run, or the
+`PHASE=` split below).
 
 `--govcloud` in a real GovCloud account starts with the manual
 `govcloud_validation` job on GitLab. Its child pipeline runs

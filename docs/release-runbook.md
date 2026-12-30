@@ -376,8 +376,8 @@ the CI/CD Slack channel when a pipeline needs one:
 The request asks a tester to press `govcloud_validation` on that pipeline. It starts
 a child pipeline that builds the container images on a privileged commercial runner
 and then deploys, tests and tears down in GovCloud from the GovCloud runner, which
-cannot run Docker itself. ⚠️ That pipeline has not yet completed a GovCloud run. If it
-cannot run or complete, run the same test by hand from a host with Docker and
+cannot run Docker itself. If it cannot run or complete (for example, when the person
+pressing the button is not on the GovCloud runner access list), run the same test by hand from a host with Docker and
 GovCloud credentials, `make transform-deploy-test-govcloud REGION=us-gov-west-1` (see
 `.claude/skills/transform-deploy-test/SKILL.md`).
 

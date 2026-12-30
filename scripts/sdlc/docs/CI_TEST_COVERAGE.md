@@ -1350,12 +1350,12 @@ is advisory (`allow_failure: true`, and `scripts/sdlc/request_govcloud_test.py` 
 `govcloud_notification`, as **GovCloud integration tests (PASS)** or **(FAIL)**, once
 teardown finishes.
 
-⚠️ **The child pipeline has not yet completed a GovCloud run.** The image build
-moved to the commercial runner because the docker-in-docker service cannot start on
-the unprivileged `gov:amd64` runner (see the comment on `.docker_in_docker_service`
-in `.gitlab-ci.yml`, and the `--govcloud` item under "Fast-gate additions" below), and
-the deploy publishes that build through `IDP_PREBUILT_IMAGES` with no Docker. Until a
-run passes, the request also names the hand-run fallback,
+The image build runs on the commercial runner because the docker-in-docker service
+cannot start on the unprivileged `gov:amd64` runner (see the comment on
+`.docker_in_docker_service` in `.gitlab-ci.yml`, and the `--govcloud` item under
+"Fast-gate additions" below), and the deploy publishes that build through
+`IDP_PREBUILT_IMAGES` with no Docker. For when the child pipeline cannot run, the
+request also names the hand-run fallback,
 `make transform-deploy-test-govcloud REGION=us-gov-west-1` from a host with Docker and
 GovCloud credentials, and the release runbook accepts either run's pass.
 
@@ -4249,8 +4249,8 @@ additions.
       build succeeds. Not a gate. The trigger exists on `develop`, `main` and
       MR-to-`develop` pipelines, and `govcloud_test_request` asks the GovCloud
       testers in Slack to press it for a release candidate and for a release
-      (see "GovCloud test request"). The child pipeline has not yet completed
-      a GovCloud run, so the hand-run `--govcloud` transform deploy test,
+      (see "GovCloud test request"). For when the child pipeline cannot
+      run, the hand-run `--govcloud` transform deploy test,
       `make transform-deploy-test-govcloud REGION=us-gov-west-1` from a host
       with Docker and GovCloud credentials, stays the fallback.
 - [x] **Register the `pytest.mark.unit` marker repo-wide.** A minimal repo-root
