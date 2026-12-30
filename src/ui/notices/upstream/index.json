@@ -157,6 +157,22 @@
   },
   {
    "kind": "npm",
+   "name": "@nodable/entities",
+   "version": "3.1.0",
+   "licence": "MIT",
+   "address": "https://github.com/nodable/val-parsers",
+   "files": [
+    {
+     "file": "texts/spdx-license-list-data-v3.29.0-MIT.txt",
+     "source": "https://raw.githubusercontent.com/spdx/license-list-data/v3.29.0/text/MIT.txt",
+     "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    }
+   ],
+   "note": "its package.json at 3.1.0 states MIT in its license field, and its README's licence section states MIT",
+   "textNote": "the package is published without a licence file; the text is the standard text of the licence it states, from the SPDX License List"
+  },
+  {
+   "kind": "npm",
    "name": "@radix-ui/number",
    "version": "1.1.1",
    "licence": "MIT",
@@ -325,6 +341,27 @@
   },
   {
    "kind": "npm",
+   "name": "agent-base",
+   "version": "6.0.2",
+   "licence": "MIT",
+   "address": "https://github.com/TooTallNate/node-agent-base",
+   "files": [
+    {
+     "file": "texts/agent-base-6.0.2-README-licence.txt",
+     "source": "the licence section of package/README.md in https://registry.npmjs.org/agent-base/-/agent-base-6.0.2.tgz",
+     "sha256": "5aa012c5c5e970177d1ff9144121a598fa082434391061504b2d77a70289097f"
+    },
+    {
+     "file": "texts/spdx-license-list-data-v3.29.0-MIT.txt",
+     "source": "https://raw.githubusercontent.com/spdx/license-list-data/v3.29.0/text/MIT.txt",
+     "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    }
+   ],
+   "note": "its package.json at 6.0.2 states MIT in its license field, and its README's licence section states the MIT License; the README writes the angle brackets around the author's address as the HTML entities &lt; and &gt;, and the text keeps them as published",
+   "textNote": "the package is published without a licence file; the texts are the licence section of its README at this version and the standard text of the licence it states, from the SPDX License List"
+  },
+  {
+   "kind": "npm",
    "name": "encode-utf8",
    "version": "1.0.3",
    "licence": "MIT",
@@ -337,6 +374,48 @@
     }
    ],
    "note": "the package's repository added this licence file after the 1.0.3 release; the package declares MIT"
+  },
+  {
+   "kind": "npm",
+   "name": "format",
+   "version": "0.2.2",
+   "licence": "MIT",
+   "address": "https://github.com/samsonjs/format",
+   "files": [
+    {
+     "file": "texts/format-0.2.2-Readme-licence.txt",
+     "source": "the licence section of package/Readme.md in https://registry.npmjs.org/format/-/format-0.2.2.tgz",
+     "sha256": "46c8966215382da0074a1ace6a4221f04520ac817ddfeab5ce26be8714368bdd"
+    },
+    {
+     "file": "texts/spdx-license-list-data-v3.29.0-MIT.txt",
+     "source": "https://raw.githubusercontent.com/spdx/license-list-data/v3.29.0/text/MIT.txt",
+     "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    }
+   ],
+   "note": "its package.json at 0.2.2 states MIT in its licenses field, and its README's licence section states the MIT License",
+   "textNote": "the package is published without a licence file; the texts are the licence section of its README at this version and the standard text of the licence it states, from the SPDX License List"
+  },
+  {
+   "kind": "npm",
+   "name": "https-proxy-agent",
+   "version": "5.0.1",
+   "licence": "MIT",
+   "address": "https://github.com/TooTallNate/node-https-proxy-agent",
+   "files": [
+    {
+     "file": "texts/https-proxy-agent-5.0.1-README-licence.txt",
+     "source": "the licence section of package/README.md in https://registry.npmjs.org/https-proxy-agent/-/https-proxy-agent-5.0.1.tgz",
+     "sha256": "5aa012c5c5e970177d1ff9144121a598fa082434391061504b2d77a70289097f"
+    },
+    {
+     "file": "texts/spdx-license-list-data-v3.29.0-MIT.txt",
+     "source": "https://raw.githubusercontent.com/spdx/license-list-data/v3.29.0/text/MIT.txt",
+     "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    }
+   ],
+   "note": "its package.json at 5.0.1 states MIT in its license field, and its README's licence section states the MIT License; the README writes the angle brackets around the author's address as the HTML entities &lt; and &gt;, and the text keeps them as published",
+   "textNote": "the package is published without a licence file; the texts are the licence section of its README at this version and the standard text of the licence it states, from the SPDX License List"
   },
   {
    "kind": "npm",
@@ -386,7 +465,7 @@
      "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
     }
    ],
-   "note": "the licence files of the victory monorepo at the v37.3.6 release that published victory-vendor 37.3.6 (MIT; the line breaks inside four GitHub addresses are in the upstream file itself), and of d3, whose ISC modules it vendors, at its default branch; the package declares MIT AND ISC and ships neither"
+   "note": "the licence files of the victory monorepo at the v37.3.6 release that published victory-vendor 37.3.6 (MIT; the line breaks inside three GitHub addresses are in the upstream file itself), and of d3, whose ISC modules it vendors, at its default branch; the package declares MIT AND ISC and ships neither"
   }
  ]
 }

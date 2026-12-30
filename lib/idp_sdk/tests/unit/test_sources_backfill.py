@@ -695,15 +695,13 @@ def test_the_registry_gives_the_copied_libraries_their_licence_texts():
 
 
 def _npm_tarball(files: dict) -> bytes:
-    import gzip as gz
-
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w") as tar:
         for name, data in files.items():
             info = tarfile.TarInfo(f"package/{name}")
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
-    return gz.compress(raw.getvalue(), mtime=0)
+    return gzip.compress(raw.getvalue(), mtime=0)
 
 
 def _integrity(data: bytes) -> str:
@@ -800,6 +798,7 @@ def test_a_notice_with_what_no_release_may_ship_is_refused_too(
         cache_dir=str(tmp_path / "cache"),
     )  # fmt: skip
     assert "release: the notice: may not ship: fn: npm" in result.failures
+    assert result.summary.count("UNRESOLVED release: the notice: may not ship") == 1
     monkeypatch.setattr("boto3.client", lambda *a, **k: release)
     before = _keys(release)
     with pytest.raises(IDPStackError, match="refused before writing anything"):

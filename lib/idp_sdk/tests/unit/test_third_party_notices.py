@@ -2206,6 +2206,64 @@ def test_the_checked_in_registries_load_and_every_file_matches_its_sha256():
     assert ("npm", "encode-utf8", "1.0.3") in ui_
     for entry in list(images_.values()) + list(ui_.values()):
         assert entry.licence and entry.files, entry.name
+    # What the 0.7.0 release holds with no licence text of its own: a shaded
+    # artifact, a class tree with no Maven metadata, the decider's model files, the
+    # retired runner's Terraform binary, and an npm package with no licence file.
+    jar = "dmn-engine-0.1.0.jar"
+    assert images_[("maven", "org.kie:kie-dmn-core", "10.2.0")].licence == "Apache-2.0"
+    saxon = f"unidentified classes under net/sf/saxon/ in {jar}"
+    assert images_[("java", saxon, "")].licence == "MPL-2.0"
+    assert images_[("data", "data files in /opt/model", "")].licence == "Apache-2.0"
+    terraform = "unidentified executable /opt/idp-terraform/bin/terraform"
+    assert images_[("binary", terraform, "")].licence == "BUSL-1.1"
+    assert ui_[("npm", "agent-base", "6.0.2")].licence == "MIT"
+
+
+def test_the_model_file_entries_pin_the_revisions_the_decider_image_builds_from():
+    """The model-file entries are keyed by path alone, so a model bump would keep
+    them applying; tie their Hub revisions to the image's pins instead."""
+    from idp_sdk._core.third_party import upstream_licences
+
+    repo = Path(__file__).resolve().parents[4]
+    image = json.loads(
+        (repo / "feature-platform/decision-model-decider/image/image.json").read_text()
+    )
+    pinned = {(m["model"], m["revision"]) for m in image["huggingFaceModels"]}
+    entries = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)
+    models = [e for (kind, _n, _v), e in entries.items() if kind == "data"]
+    assert models
+    for entry in models:
+        cited = set()
+        for source, _text in entry.files:
+            prefix = "https://huggingface.co/"
+            assert source.startswith(prefix), source
+            owner, name, _resolve, revision = source[len(prefix) :].split("/")[:4]
+            cited.add((f"{owner}/{name}", revision))
+        assert cited == pinned, entry.name
+
+
+def test_registry_texts_for_model_files_replace_the_unstated_terms_note():
+    from idp_sdk._core.third_party import upstream_licences
+    from idp_sdk._core.third_party.images import DATA_TERMS_NOT_STATED, Component
+
+    entries = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)
+    model = Component(
+        "data", "data files in /opt/model", "", "", notes=[DATA_TERMS_NOT_STATED]
+    )
+    other = Component(
+        "data", "data files in /opt/other", "", "", notes=[DATA_TERMS_NOT_STATED]
+    )
+    texts: dict[str, str] = {}
+    upstream_licences.apply([model, other], texts, entries)
+    assert model.declared == "Apache-2.0" and len(model.texts) == 2
+    assert DATA_TERMS_NOT_STATED not in model.notes
+    # The entry's own textNote says where the texts are, not the default sentence.
+    assert any(
+        n.startswith("the image carries these licence files") for n in model.notes
+    )
+    assert not any("carries no licence text for it" in n for n in model.notes)
+    # A group the registry does not name keeps the note, and stays unattributed.
+    assert other.notes == [DATA_TERMS_NOT_STATED] and not other.texts
 
 
 def test_a_registry_file_whose_bytes_changed_is_refused(tmp_path):
