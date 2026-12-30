@@ -192,6 +192,12 @@ export const historyEventMessageByCode = defineMessages({
     description:
       "Event in a document's history: a routing rule asked to process the document again under another configuration profile, and that run was not started (the document was aborted, the profile could no longer be used, or the run failed first).",
   },
+  overridden_by_routing: {
+    id: 'documentHistory.event.overriddenByRouting',
+    defaultMessage: 'Settings changed by a routing rule',
+    description:
+      "Event in a document's history: a routing rule changed settings of the steps still to run in this run, such as the extraction model, without running anything again.",
+  },
   reprocessed: {
     id: 'documentHistory.event.reprocessed',
     defaultMessage: 'Reprocessed',

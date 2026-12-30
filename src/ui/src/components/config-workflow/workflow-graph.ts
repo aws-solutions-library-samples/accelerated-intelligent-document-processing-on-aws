@@ -24,10 +24,13 @@
 // hooks, ordered by `order`. A table at `post_extraction` runs once for the document, so
 // it is drawn after the per-section steps and before policy rule validation. A table at a
 // stage this view does not know is listed in `notDrawn`. A field this file does not read
-// is ignored, so a newer configuration still draws.
+// is ignored, so a newer configuration still draws. A rule that runs the document again
+// has an edge back to its start step, and a rule that overrides settings an edge to each
+// later step whose settings it changes.
 import { defineMessages, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 
 import { conditionText } from '../config-routing/RoutingConditionsEditor';
+import { overrideKey } from '../config-routing/routing-actions';
 import { BUILT_IN_RULES, type RoutingCondition } from '../config-routing/routing-types';
 import { stepMessage } from '../run-plan/StartStepPicker';
 import { flagIsTrue, stepEnabled } from '../step-function-flow/is-step-disabled';
@@ -65,8 +68,10 @@ export interface WorkflowNode {
  * - `review`: from a queue to the reviewer, and the reviewer's decisions.
  * - `loop`: back into the main line after a review.
  * - `rerun`: from a row whose action runs the document again, to the step it starts at.
+ * - `override`: from a row whose action overrides settings, to each step whose settings it
+ *   changes. That step runs later in the same run.
  */
-export type WorkflowEdgeKind = 'flow' | 'table' | 'queue' | 'review' | 'loop' | 'rerun';
+export type WorkflowEdgeKind = 'flow' | 'table' | 'queue' | 'review' | 'loop' | 'rerun' | 'override';
 
 export interface WorkflowEdge {
   id: string;
@@ -139,8 +144,10 @@ const messages = defineMessages<{
   toNoReview: NoMessageValues;
   toContinue: NoMessageValues;
   toRunFrom: { readonly step: string };
-  toOverride: NoMessageValues;
+  toOverride: { readonly settings: string };
   toOther: { readonly type: string };
+  overrideNoEffect: { readonly table: string; readonly row: string; readonly settings: string };
+  onByRule: NoMessageValues;
   reviewQueue: NoMessageValues;
   reviewer: NoMessageValues;
   edgeNoReview: NoMessageValues;
@@ -330,9 +337,21 @@ const messages = defineMessages<{
   },
   toOverride: {
     id: 'configuration.workflow.toOverride',
-    defaultMessage: '→ Change later steps',
+    defaultMessage: '→ Override {settings}',
     description:
-      'Right of a routing rule on the Workflow tab: for a matching document, the settings of the steps that have not run yet are changed.',
+      'Right of a routing rule on the Workflow tab: for a matching document, the settings of the steps that have not run yet are changed. {settings} is the list of configuration keys it changes, such as extraction.model.',
+  },
+  overrideNoEffect: {
+    id: 'configuration.workflow.overrideNoEffect',
+    defaultMessage: '{table}, {row}: overriding {settings} changes nothing, because this profile does not use it.',
+    description:
+      'Note under the diagram on the Workflow tab. {table} is the name of a routing table; {row} is the name of its routing rule, or Default outcome; {settings} is the list of configuration keys it changes, such as classification.combined.llm.model.',
+  },
+  onByRule: {
+    id: 'configuration.workflow.onByRule',
+    defaultMessage: 'Only when a rule turns it on',
+    description:
+      'Under the Summarization step on the Workflow tab, in a profile that has summarization off: it runs only for a document whose routing rule overrides that setting.',
   },
   toOther: {
     id: 'configuration.workflow.toOther',
@@ -565,7 +584,29 @@ interface ActionView {
   outcome: WorkflowText;
   queue?: string;
   runFrom?: { startAt: string; label?: WorkflowText };
+  /** For an override: the settings it changes, by configuration key. */
+  overrides?: Rec;
+  /** The action turns summarization on in a run under this profile. */
+  summarizes?: boolean;
 }
+
+const SUMMARIZATION_ENABLED = 'summarization.enabled';
+
+const turnsSummarizationOn = (overrides: Rec): boolean => flagIsTrue(overrides[SUMMARIZATION_ENABLED], false);
+
+/**
+ * Whether the step reads the setting `key` in a run under this profile, as
+ * `_idle_override_reason` in routing_validation.py answers for a save. `summarizes` is
+ * whether summarization is on in a run that has the override.
+ */
+const overrideHasEffect = (config: Rec, key: string, summarizes: boolean): boolean => {
+  if (key.startsWith('classification.combined.')) return asString(at(config, 'classification', 'strategy')) !== 'split_then_classify';
+  if (key.startsWith('extraction.confidence.')) {
+    return stepEnabled(config).assessment && asString(at(config, 'extraction', 'confidence', 'method')) !== 'decision_model';
+  }
+  if (key.startsWith('summarization.')) return summarizes || key === SUMMARIZATION_ENABLED;
+  return true;
+};
 
 /** What the first action of an outcome does. An outcome holds at most one. */
 const readAction = (actions: unknown, atReviewRouting: boolean): ActionView => {
@@ -587,9 +628,17 @@ const readAction = (actions: unknown, atReviewRouting: boolean): ActionView => {
     return {
       outcome: (intl) => intl.formatMessage(messages.toRunFrom, { step: stepName(startAt)(intl) }),
       runFrom: { startAt, label },
+      summarizes: !profile && turnsSummarizationOn(asRecord(action.overrides)),
     };
   }
-  if (type === ACTION_OVERRIDE) return { outcome: say(messages.toOverride) };
+  if (type === ACTION_OVERRIDE) {
+    const overrides = asRecord(action.overrides);
+    return {
+      outcome: (intl) => intl.formatMessage(messages.toOverride, { settings: Object.keys(overrides).join(', ') || '—' }),
+      overrides,
+      summarizes: !atReviewRouting && turnsSummarizationOn(overrides),
+    };
+  }
   return { outcome: (intl) => intl.formatMessage(messages.toOther, { type }) };
 };
 
@@ -633,6 +682,12 @@ class GraphBuilder {
 
   /** Rows whose action runs the document again, resolved once the main line is known. */
   readonly reruns: { from: string; startAt: string; label?: WorkflowText; disabled: boolean }[] = [];
+
+  /** Rows whose action overrides settings, resolved the same way. */
+  readonly overrides: { from: string; name: WorkflowText; table: TableEntry; settings: Rec; disabled: boolean }[] = [];
+
+  /** The rows that are on and turn summarization on for a document. */
+  readonly summarizes = new Set<string>();
 
   constructor(private readonly showDisabled: boolean) {}
 
@@ -691,11 +746,13 @@ const addTableRows = (
     if (builder.add({ ...row, disabled: row.disabled || disabled })) rows.push(row.id);
   });
   const target = (ruleId?: string): WorkflowTarget => ({ kind: 'routing', tableId: entry.id, ruleId });
-  const linkAction = (rowId: string, action: ActionView, rowDisabled: boolean): void => {
+  const linkAction = (rowId: string, name: WorkflowText, action: ActionView, rowDisabled: boolean): void => {
     if (action.queue) {
       builder.edge({ from: rowId, to: builder.queue(action.queue, rowDisabled), kind: 'queue', disabled: rowDisabled });
     }
     if (action.runFrom) builder.reruns.push({ from: rowId, ...action.runFrom, disabled: rowDisabled });
+    if (action.overrides) builder.overrides.push({ from: rowId, name, table: entry, settings: action.overrides, disabled: rowDisabled });
+    if (action.summarizes && !rowDisabled) builder.summarizes.add(rowId);
   };
 
   asList(entry.table.rules).forEach((value, index) => {
@@ -716,7 +773,7 @@ const addTableRows = (
     });
     if (!added) return;
     rows.push(id);
-    linkAction(id, action, rowDisabled);
+    linkAction(id, raw(label), action, rowDisabled);
   });
 
   const fallback = readAction(asRecord(entry.table.default_outcome).actions, atReviewRouting);
@@ -733,7 +790,7 @@ const addTableRows = (
     })
   ) {
     rows.push(defaultId);
-    linkAction(defaultId, fallback, disabled);
+    linkAction(defaultId, say(messages.defaultOutcome), fallback, disabled);
   }
 
   builder.columns.push({ decision, rows });
@@ -1010,12 +1067,13 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOp
     ]);
   }
 
+  // A routing rule can turn summarization on for its documents in a profile that has it off.
   builder.step({
     id: SUMMARIZATION,
     kind: 'step',
     title: stepName(SUMMARIZATION),
-    details: modelLine(at(cfg, 'summarization', 'model')),
-    disabled: !enabled.summarization,
+    details: [...modelLine(at(cfg, 'summarization', 'model')), ...(enabled.summarization ? [] : [say(messages.onByRule)])],
+    disabled: !enabled.summarization && builder.summarizes.size === 0,
     target: settings('summarization'),
   });
   addHookPoint(builder, cfg, 'summarization', []);
@@ -1042,6 +1100,49 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOp
     const start = blueprint && BLUEPRINT_STEPS.has(rerun.startAt) ? BLUEPRINT : rerun.startAt;
     const to = builder.resolve(start);
     if (to) builder.edge({ from: rerun.from, to, kind: 'rerun', label: rerun.label, disabled: rerun.disabled });
+  });
+
+  // A routing rule that overrides settings points at each step it changes. A step that is
+  // not drawn, or that does not follow the rule's table, gets no edge: the save refuses an
+  // override of a step that has run. An override the step does not read in this profile
+  // gets none either, and is listed under the drawing.
+  builder.overrides.forEach((override) => {
+    const position = (id: string | undefined): number => builder.line.findIndex((entry) => entry.id === id);
+    const column = builder.columns.find(({ rows }) => rows.includes(override.from));
+    // The Review Routing step takes no override: a stored one is not followed.
+    if (!column || column.decision === REVIEW_ROUTING) return;
+    // Another table's override merges with this one, so it can turn summarization on for it.
+    const summarizes =
+      enabled.summarization ||
+      builder.summarizes.has(override.from) ||
+      builder.overrides.some((other) => !column.rows.includes(other.from) && builder.summarizes.has(other.from));
+    const idle: string[] = [];
+    const steps = new Map<string, boolean>();
+    Object.keys(override.settings).forEach((key) => {
+      const step = overrideKey(key)?.step;
+      if (!step || position(step) < position(column.decision)) return;
+      const works = overrideHasEffect(cfg, key, summarizes);
+      if (!works) idle.push(key);
+      steps.set(step, works || Boolean(steps.get(step)));
+    });
+    steps.forEach((works, step) => {
+      if (!builder.nodes.has(step) || (!works && !showDisabled)) return;
+      builder.edge({
+        from: override.from,
+        to: step,
+        kind: 'override',
+        disabled: override.disabled || !works || Boolean(builder.nodes.get(step)?.disabled),
+      });
+    });
+    if (idle.length > 0 && !override.disabled) {
+      builder.notDrawn.push((intl) =>
+        intl.formatMessage(messages.overrideNoEffect, {
+          table: asString(override.table.table.label) || override.table.id,
+          row: override.name(intl),
+          settings: idle.join(', '),
+        }),
+      );
+    }
   });
 
   // A held document is reviewed. Complete applies the corrections and runs policy rule

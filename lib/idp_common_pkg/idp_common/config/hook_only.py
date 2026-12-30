@@ -501,7 +501,7 @@ def hook_only_violations(config: Any) -> list[HookOnlyViolation]:
 
     ``config`` is the merged profile about to be stored (an ``IDPConfig`` or its
     dict form). One entry per offending setting, each naming it. The settings a
-    routing rule's ``run_from`` action overrides for a run under this same profile
+    routing rule overrides for a run under this same profile
     are checked too (:func:`override_violations`).
     """
     data = _as_dict(config)
@@ -516,9 +516,9 @@ def override_violations(
     """What ``overrides`` make a hook-only ``config`` select that is refused.
 
     ``overrides`` are dotted settings and their values, which a routing rule's
-    ``run_from`` action changes for one run (``config.run_overrides``). Only what
-    they add is returned: a violation ``config`` already has is not theirs. Empty
-    when ``config`` is not hook-only.
+    ``run_from`` or ``override`` action changes for one run
+    (``config.run_overrides``). Only what they add is returned: a violation
+    ``config`` already has is not theirs. Empty when ``config`` is not hook-only.
     """
     data = _as_dict(config)
     if not overrides or not requires_lambda_hook(data):
@@ -538,7 +538,11 @@ def override_violations(
 
 
 def _routing_override_violations(data: dict[str, Any]) -> list[HookOnlyViolation]:
-    """The violations of the ``run_from`` actions that keep this profile."""
+    """The violations of the actions whose overrides apply to this profile.
+
+    A ``run_from`` action that names no other profile, and an ``override`` action,
+    which changes the run in progress and so never names one.
+    """
     found: list[HookOnlyViolation] = []
     for table in _get(data, "routing.tables") or []:
         outcomes = [("the default outcome", _get(table, "default_outcome.actions"))]

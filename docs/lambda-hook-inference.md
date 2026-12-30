@@ -230,7 +230,9 @@ Configuration page, the `updateConfiguration` API, `idp-cli config-validate`, an
 
 The settings a routing rule's `run_from` action
 [overrides for a run](./review-routing.md#overriding-settings-for-the-run) are held
-to the same rules, under the profile that run uses.
+to the same rules, under the profile that run uses. So are the settings an
+`override` action
+[changes in the run in progress](./review-routing.md#overriding-settings-in-this-run).
 
 Agentic extraction, SEMANTIC evaluation and classification by embeddings are
 accepted, as long as their models are `LambdaHook`: they all have hook paths.

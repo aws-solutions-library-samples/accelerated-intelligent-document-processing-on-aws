@@ -5,7 +5,8 @@
 // each (the queue's details as the review item's history reads them, then the document
 // events' own), the note (shown through TruncatedText), the review result a result event
 // recorded (`details.review`, snake_case as the server stores it), and the field changes
-// of a `field_edited` entry, as History › Field Edits rows.
+// of a `field_edited` entry, as History › Field Edits rows. An `overridden_by_routing`
+// entry lists the keys of the settings it changed (`details.override_keys`), not their values.
 import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 
 import type { ReviewResultEntry } from '../../graphql/generated/operation-types';
@@ -93,7 +94,7 @@ const messages = defineMessages<{
     id: 'documentHistory.detail.overrideKeys',
     defaultMessage: 'Settings changed: {keys}',
     description:
-      "Details of a Run again by a routing rule entry in a document's History: the settings the routing rule changed for the run, by name, such as extraction.model. {keys} is the list of names.",
+      "Details of a Run again by a routing rule or a Settings changed by a routing rule entry in a document's History: the configuration settings the routing rule changed, for the run it asked for or for the rest of this run, by name, such as extraction.model. {keys} is the list of names.",
   },
 });
 
@@ -188,7 +189,8 @@ export const historyNote = (entry: DocumentHistoryEntry): string | undefined => 
 /**
  * What an entry's details say, one line each: the lines the review item's history shows
  * (queue, routing rule, reasons, steps, the review result), then the document events'
- * own (section, fields changed, run status, sections and pages). The note is not a line.
+ * own (section, fields changed, run status, sections, pages and settings changed). The
+ * note is not a line.
  */
 export const historyDetailLines = (intl: IntlShape, entry: DocumentHistoryEntry): string[] => {
   const details = historyDetails(entry);
@@ -220,6 +222,9 @@ export const historyDetailLines = (intl: IntlShape, entry: DocumentHistoryEntry)
   if (sections) lines.push(intl.formatMessage(messages.sections, { sections: intl.formatList(sections, { type: 'conjunction' }) }));
   const pages = ids(details.pages);
   if (pages) lines.push(intl.formatMessage(messages.pages, { pages: intl.formatList(pages, { type: 'conjunction' }) }));
+  const settings = Array.isArray(details.override_keys) ? details.override_keys.filter((key): key is string => !!text(key)) : [];
+  if (settings.length > 0)
+    lines.push(intl.formatMessage(messages.overrideKeys, { keys: intl.formatList(settings, { type: 'conjunction' }) }));
   return lines;
 };
 

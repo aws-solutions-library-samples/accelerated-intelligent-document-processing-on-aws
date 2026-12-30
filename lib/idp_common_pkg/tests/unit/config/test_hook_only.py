@@ -271,6 +271,28 @@ def test_an_override_that_keeps_the_hook_is_accepted(overrides):
     assert hook_only_violations(_with_run_from(_compliant(), overrides)) == []
 
 
+@pytest.mark.parametrize("where", ["rules", "default_outcome"])
+def test_an_override_action_is_checked_as_a_run_from_is(where):
+    """An ``override`` changes the steps still to run of the run in progress."""
+    outcome = {
+        "actions": [{"type": "override", "overrides": {"extraction.model": BEDROCK}}]
+    }
+    table = {"id": "escalate", "stage": "post_classification"}
+    if where == "rules":
+        table["rules"] = [{"id": "long", **outcome}]
+    else:
+        table["default_outcome"] = outcome
+    cfg = _compliant()
+    _set(cfg, "routing.tables", [table])
+
+    (violation,) = hook_only_violations(cfg)
+
+    assert violation.setting == "routing.tables[escalate]"
+    assert f"extraction.model is '{BEDROCK}'" in violation.message
+    with pytest.raises(ConfigurationValidationError, match="escalate"):
+        ConfigurationManager._reject_hook_only_violations(IDPConfig.model_validate(cfg))
+
+
 def test_an_override_for_another_profile_is_not_this_profiles():
     cfg = _with_run_from(_compliant(), {"extraction.model": BEDROCK}, profile="open")
 

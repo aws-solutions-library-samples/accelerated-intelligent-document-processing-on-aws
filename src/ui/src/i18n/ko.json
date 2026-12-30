@@ -8427,6 +8427,10 @@
     "message": "범례",
     "sourceHash": "7482e374b5bddc0a"
   },
+  "configuration.workflow.legendOverride": {
+    "message": "설정 변경됨",
+    "sourceHash": "4a2681d6ee74bb80"
+  },
   "configuration.workflow.legendQueue": {
     "message": "검토 대기열",
     "sourceHash": "3e1654beab977bad"
@@ -8466,6 +8470,14 @@
   "configuration.workflow.ocrTextractInsights": {
     "message": "Textract Insights",
     "sourceHash": "a3aaee0523c15b1a"
+  },
+  "configuration.workflow.onByRule": {
+    "message": "규칙이 켤 때만 실행",
+    "sourceHash": "a33ffbfa6ad726ff"
+  },
+  "configuration.workflow.overrideNoEffect": {
+    "message": "{table}, {row}: 이 프로필은 {settings} 설정을 사용하지 않으므로 재정의해도 바뀌는 것이 없습니다.",
+    "sourceHash": "a5bcba3aad0ba642"
   },
   "configuration.workflow.pageByPage": {
     "message": "페이지별",
@@ -8528,8 +8540,8 @@
     "sourceHash": "1e5ad5370a3d8258"
   },
   "configuration.workflow.toOverride": {
-    "message": "→ 이후 단계 변경",
-    "sourceHash": "deefe5e93cc501b0"
+    "message": "→ {settings} 재정의",
+    "sourceHash": "32f17d2c7a43c911"
   },
   "configuration.workflow.toQueue": {
     "message": "→ {queue}",
@@ -9231,6 +9243,10 @@
     "message": "담당 기한 만료",
     "sourceHash": "7e64e0df41487b3d"
   },
+  "documentHistory.event.overriddenByRouting": {
+    "message": "라우팅 규칙이 설정을 변경함",
+    "sourceHash": "62a63f665d8eafe5"
+  },
   "documentHistory.event.pageClassReset": {
     "message": "페이지 클래스 재설정됨",
     "sourceHash": "2c11bca910aa4334"
@@ -9252,11 +9268,11 @@
     "sourceHash": "b89204eeb0f00663"
   },
   "documentHistory.event.rerunByRouting": {
-    "message": "라우팅 규칙에 따라 다시 실행됨",
+    "message": "라우팅 규칙이 다시 실행함",
     "sourceHash": "ac5037433590c964"
   },
   "documentHistory.event.rerunByRoutingNotRun": {
-    "message": "라우팅 규칙에 따라 다시 실행됨: 시작되지 않음",
+    "message": "라우팅 규칙에 따른 다시 실행: 시작되지 않음",
     "sourceHash": "32f5153891df471e"
   },
   "documentHistory.event.reuploaded": {
@@ -9608,7 +9624,7 @@
     "sourceHash": "68ca930f5197e4de"
   },
   "documents.configSource.routingRule": {
-    "message": "라우팅 규칙으로 선택됨",
+    "message": "라우팅 규칙이 선택함",
     "sourceHash": "c0c1fa19615d8d02"
   },
   "documents.deleteModal.body": {
@@ -20952,7 +20968,7 @@
     "sourceHash": "13159df2349fdb3c"
   },
   "routing.fallback.rerunUnavailable": {
-    "message": "라우팅 규칙이 문서를 지금 실행할 수 없는 프로필로 다시 실행하려고 합니다.",
+    "message": "라우팅 규칙이 지금은 실행할 수 없는 프로필로 문서를 다시 실행하도록 지정합니다.",
     "sourceHash": "bab3b2488fa580a6"
   },
   "routing.guided.between": {
@@ -21591,10 +21607,6 @@
     "message": "여기에서 실행되는 테이블은 이 결과를 사용할 수 없습니다. 다른 결과를 선택하거나 테이블이 실행되는 시점을 변경하세요.",
     "sourceHash": "19ff43c81c223ccf"
   },
-  "routing.outcome.kindNotSupported": {
-    "message": "이 결과는 아직 지원되지 않습니다. 다른 결과를 선택하세요.",
-    "sourceHash": "2f259360a91d0547"
-  },
   "routing.outcome.noAction": {
     "message": "작업 없음",
     "sourceHash": "d9c3df4862a6bba1"
@@ -21602,10 +21614,6 @@
   "routing.outcome.noActionDescription": {
     "message": "처리가 계속됩니다.",
     "sourceHash": "5c506eae0d5db7e5"
-  },
-  "routing.outcome.notSupported": {
-    "message": "아직 지원되지 않습니다.",
-    "sourceHash": "6f32a27baab376c0"
   },
   "routing.outcome.override": {
     "message": "설정 재정의",

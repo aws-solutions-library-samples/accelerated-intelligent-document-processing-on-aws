@@ -5,9 +5,10 @@
 
 A section holds up to 20 tables with unique ids, and at most one enabled table at
 the Review Routing step. A table at a hook stage reads the inputs its stage has,
-runs the document again or does nothing, and is at a stage the profile's
+runs the document again, overrides later steps or does nothing, and is at a stage the profile's
 processing mode reaches. ``test_routing_validation.py`` covers what a table at the
-Review Routing step is held to.
+Review Routing step is held to, and ``test_routing_override_action.py`` the
+``override`` action.
 """
 
 import copy
@@ -346,18 +347,20 @@ class TestActionsAtAHookStage:
         assert message == (
             "Routing table 'ocr-quality', rule 'low', action 1: a review_queue action "
             "holds the document for review, which only a table at the Review Routing "
-            "step (after_policy_rule_validation) does; at post_ocr use run_from, or "
-            "no action"
+            "step (after_policy_rule_validation) does; at post_ocr use run_from, "
+            "override, or no action"
         )
 
     @pytest.mark.parametrize("stage", STAGES)
-    def test_an_override_action_is_not_supported_yet(self, stage):
+    def test_an_override_action_is_taken_at_a_hook_stage_only(self, stage):
+        """``test_routing_override_action.py`` holds the override's own checks."""
         actions = [{"type": "override", "overrides": {"summarization.enabled": False}}]
         table = _hook_table(stage=stage, actions=actions)
         if stage not in HOOK_STAGES:
             table["id"] = "review-routing"
-
-        assert "the override action is not supported yet" in _refused(_config(table))
+            assert "put the table at post_rule_validation" in _refused(_config(table))
+        else:
+            validate_routing(_config(table))
 
     def test_a_table_that_does_nothing_is_accepted(self):
         validate_routing(_config(_hook_table(actions=[])))
@@ -583,6 +586,105 @@ class TestOverridesAtAHookStage:
         assert "not a model this deployment offers" in str(raised.value)
         validate_routing(
             config, model_choices=lambda key: ["us.anthropic.claude-sonnet-4-6"]
+        )
+
+
+class TestOverridesTheProfileDoesNotUse:
+    """A save accepts an override this profile's settings leave idle, and says so."""
+
+    _MODEL = "us.anthropic.claude-sonnet-4-6"
+
+    def _warnings(self, overrides, settings, action=None, more=()):
+        action = {"type": "override", **(action or {}), "overrides": overrides}
+        table = _hook_table(actions=[action])
+        config = _config(table, *more, hooks=settings)
+        validate_routing(config)
+        return [w for w in routing_warnings(config) if "no effect" in w]
+
+    @pytest.mark.parametrize(
+        "key, settings, reason",
+        [
+            (
+                "classification.combined.llm.model",
+                {"classification": {"strategy": "split_then_classify"}},
+                "this profile classifies with split_then_classify, which uses its "
+                "own models",
+            ),
+            (
+                "extraction.confidence.model",
+                {"extraction": {"confidence": {"mode": "off"}}},
+                "confidence scoring is off for this profile",
+            ),
+            (
+                "extraction.confidence.model",
+                {
+                    "extraction": {
+                        "confidence": {
+                            "method": "decision_model",
+                            "decision_model": {
+                                "endpoint": "arn:aws:lambda:us-east-1:123456789012:"
+                                "function:GENAIIDP-decider"
+                            },
+                        }
+                    }
+                },
+                "a decision model scores confidence in this profile",
+            ),
+            (
+                "summarization.model",
+                {"summarization": {"enabled": False}},
+                "summarization is off for this profile",
+            ),
+        ],
+    )
+    def test_the_save_warns(self, key, settings, reason):
+        assert self._warnings({key: self._MODEL}, settings) == [
+            f"Routing table 'ocr-quality', rule 'low': the override of {key} has no "
+            f"effect, because {reason}."
+        ]
+        assert self._warnings({key: self._MODEL}, {}) == []
+
+    def test_confidence_in_the_extraction_call_gives_no_warning(self):
+        """A section can still be scored in a separate pass there."""
+        settings = {"extraction": {"confidence": {"mode": "integrated"}}}
+
+        assert (
+            self._warnings({"extraction.confidence.model": self._MODEL}, settings) == []
+        )
+
+    def test_an_outcome_that_turns_summarization_on_gives_no_warning(self):
+        overrides = {"summarization.enabled": True, "summarization.model": self._MODEL}
+
+        assert self._warnings(overrides, {"summarization": {"enabled": False}}) == []
+
+    @pytest.mark.parametrize("enabled, count", [(True, 0), (False, 1)])
+    def test_another_table_that_is_on_can_turn_summarization_on(self, enabled, count):
+        on = _hook_table(
+            stage="post_rule_validation",
+            actions=[
+                {"type": "override", "overrides": {"summarization.enabled": True}}
+            ],
+            id="summarize",
+            enabled=enabled,
+        )
+
+        warnings = self._warnings(
+            {"summarization.model": self._MODEL},
+            {"summarization": {"enabled": False}},
+            more=(on,),
+        )
+
+        assert len(warnings) == count
+
+    def test_a_run_from_that_keeps_the_profile_is_checked_and_another_is_not(self):
+        overrides = {"classification.combined.llm.model": self._MODEL}
+        settings = {"classification": {"strategy": "split_then_classify"}}
+        run_from = {"type": "run_from", "start_at": "classification"}
+
+        assert len(self._warnings(overrides, settings, run_from)) == 1
+        assert (
+            self._warnings(overrides, settings, {**run_from, "profile": "careful"})
+            == []
         )
 
 

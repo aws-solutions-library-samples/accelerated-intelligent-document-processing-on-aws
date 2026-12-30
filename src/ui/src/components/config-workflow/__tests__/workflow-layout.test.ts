@@ -5,8 +5,9 @@
  * Where the Workflow tab puts each node. Every node of the graph gets a box, no two boxes
  * overlap, the main line runs left to right, a routing table's rows hang under its
  * decision in order, and the queues stand right of the rows that send to them. An edge
- * that runs a document again crosses no box, and no edge label, in English or French,
- * lies on a box or on another label. No edge runs through the label of a run-again edge.
+ * that runs a document again, or that overrides a later step, crosses no box, and no edge
+ * label, in English or French, lies on a box or on another label. No edge runs through the
+ * label of a run-again edge.
  */
 import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
@@ -51,6 +52,32 @@ const CONFIG = {
         id: 'review-routing',
         rules: [rule('a', 'default'), rule('b', 'default'), rule('c', '', false), rule('d', 'ap'), rule('e', 'compliance')],
       },
+    ],
+  },
+};
+
+/** Overrides after OCR and after policy rule validation, which point forward at later steps. */
+const OVERRIDES = {
+  ...CONFIG,
+  routing: {
+    tables: [
+      {
+        id: 'ocr-gate',
+        stage: 'post_ocr',
+        rules: [
+          {
+            id: 'bigger',
+            conditions: [],
+            actions: [{ type: 'override', overrides: { 'extraction.model': 'x', 'summarization.model': 'y' } }],
+          },
+        ],
+      },
+      {
+        id: 'cheaper',
+        stage: 'post_rule_validation',
+        rules: [{ id: 'off', conditions: [], actions: [{ type: 'override', overrides: { 'summarization.enabled': false } }] }],
+      },
+      CONFIG.routing.tables[2],
     ],
   },
 };
@@ -148,6 +175,7 @@ describe.each([
   ['the profile', CONFIG, false],
   ['the profile', CONFIG, true],
   ['a short routing table', SHORT, false],
+  ['overrides', OVERRIDES, false],
   ['two run-again tables at one hook point', TWO_AT_ONE_POINT, false],
   ['a run again with a long label', LONG_LABEL, false],
   ['two runs again back to OCR', BACK_TO_OCR, false],
@@ -220,8 +248,8 @@ describe.each([
       });
   });
 
-  it('runs no run-again edge through a box', () => {
-    const reruns = new Set(graph.edges.filter((edge) => edge.kind === 'rerun').map((edge) => edge.id));
+  it('runs no edge that runs a document again or overrides a later step through a box', () => {
+    const reruns = new Set(graph.edges.filter((edge) => edge.kind === 'rerun' || edge.kind === 'override').map((edge) => edge.id));
     layout.edges
       .filter((edge) => reruns.has(edge.id))
       .forEach((edge) =>

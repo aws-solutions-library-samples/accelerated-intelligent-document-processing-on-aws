@@ -28,7 +28,6 @@ import { HOOK_ONLY_POLICY } from '../../utils/hook-only-policy';
 import { hookOnlyFieldMessages } from '../common/hook-only-messages';
 import { stepMessage } from '../run-plan/StartStepPicker';
 import {
-  outcomeSupported,
   overrideIsHookOnly,
   overrideKey,
   overrideKeysFor,
@@ -54,8 +53,6 @@ const messages = defineMessages<{
   outcomeOverride: NoMessageValues;
   outcomeOverrideDescription: NoMessageValues;
   kindNotHere: NoMessageValues;
-  kindNotSupported: NoMessageValues;
-  outcomeNotSupported: NoMessageValues;
   queuePlaceholder: NoMessageValues;
   queueRequired: NoMessageValues;
   queueEmpty: NoMessageValues;
@@ -149,18 +146,6 @@ const messages = defineMessages<{
     id: 'routing.outcome.kindNotHere',
     defaultMessage: 'A table that runs here cannot take this outcome. Choose another, or change when the table runs.',
     description: 'Error under the outcome choice when the chosen outcome is not one the table can take where it runs.',
-  },
-  kindNotSupported: {
-    id: 'routing.outcome.kindNotSupported',
-    defaultMessage: 'This outcome is not supported yet. Choose another.',
-    description:
-      'Error under the outcome choice when the chosen outcome is one the server does not carry out yet (Override settings): a save of the profile refuses it.',
-  },
-  outcomeNotSupported: {
-    id: 'routing.outcome.notSupported',
-    defaultMessage: 'Not supported yet.',
-    description:
-      'Help under an outcome of a routing rule that is shown but cannot be chosen (Override settings), because the server does not carry it out yet.',
   },
   queuePlaceholder: {
     id: 'routing.ruleModal.queuePlaceholder',
@@ -485,7 +470,6 @@ const RoutingOutcomeEditor = ({
     set({ overrides: value.overrides.map((row, position) => (position === index ? { ...row, ...change } : row)) });
 
   const offered = kinds.includes(value.kind) ? kinds : [...kinds, value.kind];
-  // An outcome the server does not carry out yet is listed, unavailable, with the reason.
   const kindItems: RadioGroupProps.RadioButtonDefinition[] = offered.map((kind) => ({
     value: kind,
     label: (
@@ -494,12 +478,7 @@ const RoutingOutcomeEditor = ({
         {intl.formatMessage(outcomeKindMessage(kind, stage))}
       </span>
     ),
-    disabled: !outcomeSupported(kind),
-    description: !outcomeSupported(kind)
-      ? intl.formatMessage(messages.outcomeNotSupported)
-      : kindDescriptions
-        ? intl.formatMessage(outcomeKindDescription(kind, stage))
-        : undefined,
+    description: kindDescriptions ? intl.formatMessage(outcomeKindDescription(kind, stage)) : undefined,
   }));
 
   const queueOptions: SelectProps.Option[] = [
@@ -632,11 +611,7 @@ const RoutingOutcomeEditor = ({
       <FormField
         label={label}
         description={description}
-        errorText={
-          shown(problems.kind)
-            ? intl.formatMessage(problems.kind === 'notSupported' ? messages.kindNotSupported : messages.kindNotHere)
-            : undefined
-        }
+        errorText={shown(problems.kind) ? intl.formatMessage(messages.kindNotHere) : undefined}
       >
         <RadioGroup
           value={value.kind}

@@ -4,7 +4,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Version** | 3.43 |
+| **Version** | 3.44 |
 | **Last Updated** | 2026-12-30 |
 | **Applies to release** | v0.7.1 |
 | **Last reviewed against version** | 0.7.1 |
@@ -401,6 +401,7 @@ strictly worse than the red build.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 3.44 | 2026-12-30 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.1.** **HITL.T06** and **HITL.T07** (`feature-threats/review-queues.md`, `deliverables/threat-model.tc.json`): a routing rule at a hook point can change the settings of the steps still to run (`override`). The entries state who can write such a rule, which settings it can change at each point, the hook-only refusal at save and at run time, that a refused override fails the document, that a pipeline hook cannot change the settings, how long they last, and what the document history, the logs and the execution data hold. No threat is added or removed, and no rating or status changes. |
 | 3.43 | 2026-12-30 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.1.** **HITL.T06**, **HITL.T07** (`feature-threats/review-queues.md`), **WF.T04** (`feature-threats/workflows.md`) and the configuration check of **PII.T07** (`feature-threats/pii-anonymization.md`), with `deliverables/threat-model.tc.json`: routing tables can run at hook points. The entries state which start steps and outcomes a table there can have, what it can read from a hook, that it fails the document when it cannot be evaluated or a result it needs cannot be read, that one which could run the document again before the PII tokenizer is refused, that it runs with Review Routing off, and where a hook's answer is recorded. No threat is added or removed, and no rating or status changes. |
 | 3.42 | 2026-12-30 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.1.** **WF.T04** (`feature-threats/workflows.md`, `deliverables/threat-model.tc.json`) and **TB9** (`architecture/system-overview.md`): the DMN engine is in a nested stack of its own, on every stack except a headless one, and also evaluates review routing tables that name `engine: kie`. The entries state who can write such a table, what checks it before the engine reads it, who may invoke the engine and what happens to a document when the engine cannot answer. No threat is added or removed, and no rating or status changes. |
 | 3.41 | 2026-12-30 | **A control change, not a re-review — `Last reviewed against version` stays at 0.7.1.** **HITL.T06** and **HITL.T07** (`feature-threats/review-queues.md`, `deliverables/threat-model.tc.json`): a routing rule can run a document again under another profile or with other settings (`run_from`). The entries state who can write such a rule, which settings it can change, the hook-only refusal at save and at run time, the once-per-chain limit, the runs that keep a person's edits or review, that a hook-only profile may name one that is not, the abort and late-event guards, and what the document history records. No threat is added or removed, and no rating or status changes. |
