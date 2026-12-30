@@ -30,8 +30,10 @@ component's licence and notice files.
 | `<prefix>/<version>/THIRD-PARTY-LICENSES.txt` beside the release's images | Every image and the web UI together, with `third-party-inventory.json`, the same inventory in machine-readable form, including each operating system package. |
 | `<extension base>/<version>/THIRD-PARTY-LICENSES.txt` beside an extension's `ui-bundle.js` | The npm packages compiled into the extension's UI bundle. Its header is `The <extension> extension web UI includes the following third-party software/licensing:`. Each of the extension's images carries its own file, as above. |
 
-For the project's public releases, from 0.7.1 on, the prefix is `artifacts/genai-idp`,
-in the buckets the CHANGELOG's `## Templates` list names for each release. For
+The project's public releases from 0.7.0 on carry the release files. Their prefix is
+`artifacts/genai-idp`, in the buckets the CHANGELOG's `## Templates` list names for
+each release. A release from 0.7.1 on gets its files when it is published; the 0.7.0
+release's files were added after its release by `idp-cli backfill-compliance`. For
 example, once 0.7.1 is published its release file in us-east-1 is
 `https://s3.us-east-1.amazonaws.com/aws-ml-blog-us-east-1/artifacts/genai-idp/0.7.1/THIRD-PARTY-LICENSES.txt`.
 

@@ -144,6 +144,8 @@ class ImageInventory:
 
 #: Where an image says which of its components' source the release publishes.
 SOURCES_LIST = "usr/share/doc/idp/SOURCES.txt"
+#: The note on a group of data files with no licence file beside them.
+DATA_TERMS_NOT_STATED = "no licence or terms are stated for these files in the image"
 
 
 @dataclass
@@ -1751,9 +1753,7 @@ def _add_data_files(
                 declared_from="text",
                 evidence=f"{len(paths)} files ({sum(data_files[p] for p in paths)} bytes): {shown}"
                 + (", ..." if len(paths) > 5 else ""),
-                notes=[]
-                if texts
-                else ["no licence or terms are stated for these files in the image"],
+                notes=[] if texts else [DATA_TERMS_NOT_STATED],
             ),
             set(texts.values()),
         )

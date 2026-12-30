@@ -13,11 +13,20 @@ the version the artifact holds, in a registry checked in beside this module
 component's kind, name and version, the licence, the repository, and for each
 file the address it was taken from and its SHA-256.
 
+Where a component's repository holds no licence file for that version, the texts
+come from what the component's author states instead, and the entry's
+``textNote`` says so in place of the default sentence: for an npm package, the
+licence section of its README and the standard text of the licence its
+``package.json`` names, from the SPDX License List. An entry can also name a
+group of data files (model weights) whose image states no terms beside them, and
+then removes the image's note that no terms are stated.
+
 An entry applies only to the exact name and version it names (a Python name is
 compared after normalising it), so a new version is a blocker again until its
-licence is added; a version-less entry names a binary by the path it is listed
-at. An entry supplies the licence only when the component declares none or one
-the notice cannot classify, and its texts only when the component carries none.
+licence is added; a version-less entry names a binary, a class tree with no Maven
+metadata or a group of data files by the name it is listed under. An entry
+supplies the licence only when the component declares none or one the notice
+cannot classify, and its texts only when the component carries none.
 """
 
 from __future__ import annotations
@@ -30,7 +39,7 @@ from pathlib import Path
 from typing import Iterable
 
 from . import layers, licences
-from .images import Component
+from .images import DATA_TERMS_NOT_STATED, Component
 
 #: The registry for the published images.
 IMAGES_REGISTRY = Path(__file__).with_name("upstream")
@@ -50,6 +59,9 @@ class Entry:
     #: ``(source address, text)`` for each file.
     files: tuple[tuple[str, str], ...]
     note: str = ""
+    #: Where the texts come from, when that is not the component's public repository
+    #: at this version (an npm package's README, the SPDX License List).
+    text_note: str = ""
 
 
 def _key(kind: str, name: str) -> str:
@@ -90,6 +102,7 @@ def load(directory: Path) -> dict[tuple[str, str, str], Entry]:
             item.get("address", ""),
             tuple(files),
             item.get("note", ""),
+            item.get("textNote", ""),
         )
         entries[(entry.kind, _key(entry.kind, entry.name), entry.version)] = entry
     return entries
@@ -120,10 +133,14 @@ def apply(
                 texts[digest] = text
                 component.texts.add(digest)
             sources = ", ".join(source for source, _ in entry.files)
-            component.notes.append(
-                f"the artifact carries no licence text for it; the text is from its "
-                f"public repository at this version ({sources})"
+            lead = entry.text_note or (
+                "the artifact carries no licence text for it; the text is from its "
+                "public repository at this version"
             )
+            component.notes.append(f"{lead} ({sources})")
+            # The registry now states the terms the image left unstated.
+            if DATA_TERMS_NOT_STATED in component.notes:
+                component.notes.remove(DATA_TERMS_NOT_STATED)
         if entry.note and entry.note not in component.notes:
             component.notes.append(entry.note)
         if not component.homepage and entry.address:

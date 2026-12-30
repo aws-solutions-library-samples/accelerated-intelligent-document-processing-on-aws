@@ -228,4 +228,12 @@ describe('packages published without a licence file', () => {
     const entry = text.slice(text.indexOf(entryHeading('encode-utf8', version('encode-utf8'))));
     expect(entry).toMatch(/^\*\* encode-utf8; version 1\.0\.3 -- [^\n]+\nCopyright \(c\) 2017-2021 Linus Unneb/);
   });
+
+  it('say where the text comes from when it is not the repository', () => {
+    const upstream = upstreamEntry('agent-base', '6.0.2');
+    expect(upstream?.files.map((f) => f.text).join('\n')).toContain('Copyright (c) 2013');
+    expect(upstream?.note).toMatch(/^The package is published without a licence file; the texts are the licence section of its README/);
+    expect(upstream?.note).toContain('SPDX License List');
+    expect(upstream?.note).not.toContain('public repository');
+  });
 });
