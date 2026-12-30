@@ -1965,6 +1965,22 @@
    ],
    "note": "built from the model StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 at Hugging Face revision 4d27d8d7edcf and its base model Qwen/Qwen3.5-2B-Base at revision b1485b2fa6df, both under the Apache License 2.0",
    "textNote": "the image carries these licence files under /licenses/, not beside the model files; the texts are those files, from the model repositories at the pinned revisions"
+  },
+  {
+   "kind": "data",
+   "name": "data files in /home/appuser/fonts",
+   "version": "",
+   "licence": "OFL-1.1",
+   "address": "https://github.com/google/fonts/tree/0b58fb370093f9a9f4ff785d94405710b79de67c/ofl/indieflower",
+   "files": [
+    {
+     "file": "texts/google-fonts-0b58fb370093-ofl-indieflower-OFL.txt",
+     "source": "https://raw.githubusercontent.com/google/fonts/0b58fb370093f9a9f4ff785d94405710b79de67c/ofl/indieflower/OFL.txt",
+     "sha256": "d9cdb075679d15a99bab2a8541b9c4fdc71347502111fbe9affd1d462219d96b"
+    }
+   ],
+   "note": "the Indie Flower font, IndieFlower-Regular.ttf, copied unmodified from ofl/indieflower/ of github.com/google/fonts at commit 0b58fb370093",
+   "textNote": "the image carries this licence at /usr/share/doc/idp/indie-flower/OFL.txt, not beside the font; the text is the font's OFL.txt from the same commit"
   }
  ]
 }

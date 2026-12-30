@@ -2328,8 +2328,12 @@ def test_the_model_file_entries_pin_the_revisions_the_decider_image_builds_from(
     )
     pinned = {(m["model"], m["revision"]) for m in image["huggingFaceModels"]}
     entries = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)
-    models = [e for (kind, _n, _v), e in entries.items() if kind == "data"]
-    assert models
+    models = [
+        e
+        for (kind, name, _v), e in entries.items()
+        if kind == "data" and name.startswith("data files in /opt/model")
+    ]
+    assert len(models) == 2
     for entry in models:
         cited = set()
         for source, _text in entry.files:
@@ -2338,6 +2342,27 @@ def test_the_model_file_entries_pin_the_revisions_the_decider_image_builds_from(
             owner, name, _resolve, revision = source[len(prefix) :].split("/")[:4]
             cited.add((f"{owner}/{name}", revision))
         assert cited == pinned, entry.name
+
+
+def test_the_generator_font_entry_matches_the_font_the_image_build_copies():
+    """The font entry is keyed by its directory, so it must name exactly what the
+    generator's build context puts there, and its text must be the OFL.txt the
+    build copies beside it into /usr/share/doc/idp/indie-flower/."""
+    from idp_sdk._core.third_party import upstream_licences
+
+    repo = Path(__file__).resolve().parents[4]
+    fonts = repo / "feature-platform/idp-data-generator/agent-source/fonts"
+    assert sorted(p.name for p in fonts.iterdir()) == [
+        "IndieFlower-Regular.ttf",
+        "OFL.txt",
+    ]
+    entry = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)[
+        ("data", "data files in /home/appuser/fonts", "")
+    ]
+    assert entry.licence == "OFL-1.1"
+    assert [text for _source, text in entry.files] == [
+        (fonts / "OFL.txt").read_text(encoding="utf-8")
+    ]
 
 
 def test_registry_texts_for_model_files_replace_the_unstated_terms_note():
