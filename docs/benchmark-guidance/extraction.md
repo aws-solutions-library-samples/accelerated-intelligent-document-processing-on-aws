@@ -564,6 +564,160 @@ Structured output scored the same as the schema in the prompt on RealKIE invoice
 
 </details>
 
+### Schema enforcement and long lists
+
+![Structured output can lose line items; asking for every row helps: list recall against cost per 1,000 documents, one point per schema enforcement, by model](../../images/benchmark-guidance/EX-14-fields.svg)
+
+*Bands show ±2 standard errors.*
+
+**Finding** (0.6.17.dev1-799757b, December 2026; data `sha256:5aef06c27da1`): If your documents have lists, start with the schema in the prompt. Structured output lost line items: the average list score fell from 0.55 to 0.44 with Claude Haiku 5.5 and from 0.59 to 0.52 with Claude Sonnet 5.5, and it scored the same when we ran it on 0.7.1. Weighted accuracy fell only with Haiku 5.5, from 0.83 to 0.79. If you use structured output, ask for every row in the list's description. That brought Sonnet 5.5 back to 0.58 and Haiku 5.5 to 0.49, and on 0.7.1 to 0.60 and 0.52. Avoid the forced tool: it returned the string `"null"` for missing numbers, and Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6 don't support it ([supported models](../schema-enforcement.md#supported-models)).
+
+<details>
+<summary>Details</summary>
+
+*Measured on release 0.6.17.dev1-799757b, December 2026, us-east-1. Source: 63 Test Studio runs, listed in `benchmarks/results/guidance/EX-14.json`.*
+
+These runs used a build from before structured output was released. We also ran four of the setups on 0.7.1 (build `0.7.1-develop-495c1df`): structured output, with and without "list every row", for Claude Haiku 5.5 and Claude Sonnet 5.5, on the same 75 invoices, 3 runs each. Their figures are marked "0.7.1" here and come from `benchmarks/results/guidance/reruns/0.7.1-develop-495c1df/EX-14.json`. The Finding, the chart and the tables further down use the earlier build. In all 900 results on 0.7.1, structured output was applied and nothing fell back to the prompt.
+
+One thing differs between the builds' invoice requests: structured output now lets `Agency` and `Advertiser`, the two required fields, come back as null. The prompt and forced tool requests are the same, so we didn't rerun them. Comparing a 0.7.1 figure with the prompt therefore compares two builds.
+
+List recall below pools the line items of all 75 invoices, so the longest ones decide it: one invoice has 1,490 of them. Averaging Stickler's list score over the 71 invoices with line items gives them equal weight:
+
+| | Claude Haiku 5.5 | Claude Sonnet 5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+|---|---|---|---|---|
+| Schema in prompt | 0.55 | 0.56 | 0.59 | 0.65 |
+| Forced tool | 0.39 | 0.56 | — | — |
+| Structured output | 0.44 | 0.56 | 0.52 | 0.62 |
+| Structured output, 0.7.1 | 0.44 | — | 0.53 | — |
+| Structured output, list every row | 0.49 | — | 0.58 | — |
+| Structured output, list every row, 0.7.1 | 0.52 | — | 0.60 | — |
+
+The comparisons below are between the same invoices, ±2 standard errors.
+
+Structured output's drop from the prompt is measurable for Claude Haiku 5.5 (0.11 ± 0.05) and Claude Sonnet 5.5 (0.07 ± 0.04), and 0.7.1 scored the same as the earlier build (within 0.01 for both). For Claude Opus 5.5 the drop shows only on the 5 invoices with more than 100 line items. Claude Sonnet 5 shows none. Weighted accuracy counts the whole list as one field. It fell for Claude Haiku 5.5 (0.04 ± 0.02), and not measurably for the other models.
+
+[EX-12](#schema-enforcement) ran five of these setups on a 0.7.1 build, on 20 of these invoices. Claude Haiku 5.5 dropped by the same amount: 0.67 to 0.51 there, 0.66 to 0.51 here on the same invoices. For Claude Sonnet 5.5, 20 invoices are too few to tell. We haven't run Textract Tables, Claude Sonnet 5 or Claude Opus 5.5 on 0.7.1.
+
+On invoices with more than 30 line items, the models sometimes return one row for the whole table ("… 392 spots", with the total as the rate). They do it with the schema in the prompt too, but both kinds of enforcement make it more frequent. The replies weren't cut off, and Textract Tables didn't prevent it. Claude Sonnet 5 kept its rows.
+
+"List every row" adds this to the description of the `LineItems` list: "Return one entry for every row printed in the document, in document order. List every row, however many there are; never combine, total or summarize rows." We haven't tried it with the schema in the prompt. It raised structured output's list score on both builds:
+
+| | Claude Haiku 5.5 | Claude Sonnet 5.5 |
+|---|---|---|
+| Gain over structured output, earlier build | 0.05 ± 0.04 | 0.06 ± 0.04 |
+| Gain over structured output, 0.7.1 | 0.08 ± 0.05 | 0.07 ± 0.05 |
+| Difference from the prompt, earlier build | −0.06 ± 0.05 | −0.01 ± 0.04 |
+| Difference from the prompt, 0.7.1 (two builds) | −0.03 ± 0.05 | +0.01 ± 0.04 |
+
+So Claude Sonnet 5.5 gets back to the prompt's level. Claude Haiku 5.5 gets back about half of what it lost on the earlier build and about three quarters on 0.7.1.
+
+Very long lists are hit or miss. The invoices with 247, 309 and 392 line items come back complete in some runs and as a few rows in others. With "list every row", Claude Sonnet 5.5 returned them complete in 2 of 9 tries on the earlier build and 8 of 9 on 0.7.1. That is why its pooled list recall rose from 0.22 to 0.33 while its average list score barely moved. No setup returned more than 3 rows of the 1,490-item invoice.
+
+More rows cost more. On 0.7.1, "list every row" took Claude Sonnet 5.5 from $114 to $152 per 1,000 invoices. The prompt cost $125 on the earlier build. Don't compare Claude Haiku 5.5's costs: they depend on how much cached prompt each run reused. Structured output cost $34 on the earlier build and $42 on 0.7.1.
+
+Share of invoices that passed schema validation:
+
+| | Claude Haiku 5.5 | Claude Sonnet 5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+|---|---|---|---|---|
+| Schema in prompt | 0.96 | 0.90 | 0.96 | 0.99 |
+| Forced tool | 0.80 | 0.86 | — | — |
+| Structured output | 1.00 | 1.00 | 1.00 | 1.00 |
+| Structured output, 0.7.1 | 0.96 | — | 0.97 | — |
+| Structured output, list every row | 1.00 | — | 1.00 | — |
+| Structured output, list every row, 0.7.1 | 0.96 | — | 0.98 | — |
+
+On 0.7.1, every structured output failure was a null `Agency`. The earlier build couldn't leave a required field empty, so Claude Haiku 5.5 wrote the string `"null"` there on three invoices. On 0.7.1 that string never appeared. A null in a required field was the prompt's only kind of failure too. Mark a field required only if every document has it. Most of the forced tool's failures were numbers returned as the string `"null"`.
+
+On OmniAI, every setup passed schema validation and weighted accuracy was level. Structured output got more documents fully right with Claude Haiku 5.5 (0.42 against 0.39) and fewer with Claude Sonnet 5.5 (0.46 against 0.47). Delivery notes have 36 optional fields and structured output allows 28, so they used the prompt. OmniAI's list recall isn't shown: its nested shift cells match almost nothing in any setup. Counted by employee, Claude Sonnet 5.5 with structured output missed 25 to 30 of 384 employees in 2 of 3 runs; the prompt missed 1.
+
+| | |
+|---|---|
+| **Changes** | Schema enforcement (`extraction.structured_output.enabled`, `extraction.forced_tool.enabled`) |
+| **Everything else** | The [baseline setup](index.md#baseline-setup) |
+| **Datasets** | [RealKIE-FCC-Verified, all 75 invoices](datasets.md#realkie-fcc-verified-all-75-invoices); [OmniAI-OCR-Benchmark, all 9 formats (293 documents)](datasets.md#omniai-ocr-benchmark-all-9-formats-293-documents) |
+| **Models** | OCR: varies (the setting under test) · Extraction: varies (the setting under test) · Scoring: Claude Haiku 5.5. Classification by dataset: OmniAI — Claude Haiku 5.5, holistic. |
+| **Runs** | 3 per document, per value; N: RealKIE, all — 75 documents × 3 runs; OmniAI — 293 documents × 3 runs |
+
+**RealKIE, all: list recall**
+
+| | Claude Haiku 5.5 | Claude Sonnet 5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+|---|---|---|---|---|
+| Schema in prompt | 0.15 ± 0.01 | 0.22 ± 0.00 | 0.21 ± 0.01 | **0.36 ± 0.04** |
+| Forced tool | 0.06 ± 0.01 | 0.20 ± 0.01 | — | — |
+| Structured output | 0.09 ± 0.01 | 0.22 ± 0.01 | 0.13 ± 0.01 | 0.21 ± 0.01 |
+| Structured output, list every row | 0.17 ± 0.03 | — | 0.22 ± 0.04 | — |
+| Schema in prompt, Textract Tables | 0.16 ± 0.00 | — | — | — |
+| Structured output, Textract Tables | 0.10 ± 0.01 | — | — | — |
+
+**RealKIE, all: weighted accuracy**
+
+| | Claude Haiku 5.5 | Claude Sonnet 5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+|---|---|---|---|---|
+| Schema in prompt | 0.83 ± 0.02 | 0.82 ± 0.02 | 0.83 ± 0.02 | 0.85 ± 0.02 |
+| Forced tool | 0.80 ± 0.02 | 0.82 ± 0.02 | — | — |
+| Structured output | 0.79 ± 0.02 | 0.83 ± 0.02 | 0.83 ± 0.02 | 0.85 ± 0.02 |
+| Structured output, list every row | 0.80 ± 0.02 | — | 0.83 ± 0.02 | — |
+| Schema in prompt, Textract Tables | 0.82 ± 0.02 | — | — | — |
+| Structured output, Textract Tables | 0.77 ± 0.02 | — | — | — |
+
+**RealKIE, all: documents with every field right**
+
+| | Claude Haiku 5.5 | Claude Sonnet 5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+|---|---|---|---|---|
+| Schema in prompt | 0.04 ± 0.00 | 0.03 ± 0.01 | 0.03 ± 0.01 | 0.05 ± 0.01 |
+| Forced tool | 0.00 | 0.02 ± 0.00 | — | — |
+| Structured output | 0.01 ± 0.01 | 0.03 ± 0.01 | 0.01 ± 0.01 | 0.04 ± 0.01 |
+| Structured output, list every row | 0.00 | — | 0.02 ± 0.00 | — |
+| Schema in prompt, Textract Tables | 0.02 ± 0.00 | — | — | — |
+| Structured output, Textract Tables | 0.00 | — | — | — |
+
+**RealKIE, all: cost per 1,000 documents (USD)**
+
+| | Claude Haiku 5.5 | Claude Sonnet 5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+|---|---|---|---|---|
+| Schema in prompt | $41.9 ± $2.25 | $132 ± $2.84 | $125 ± $4.15 | $240 ± $7.72 |
+| Forced tool | $31.5 ± $0.87 | $130 ± $2.37 | — | — |
+| Structured output | $34.3 ± $2.64 | $126 ± $1.50 | $112 ± $0.87 | $211 ± $1.79 |
+| Structured output, list every row | $44.2 ± $4.05 | — | $131 ± $5.97 | — |
+| Schema in prompt, Textract Tables | $96.5 ± $1.28 | — | — | — |
+| Structured output, Textract Tables | $91.9 ± $0.54 | — | — | — |
+
+**OmniAI: weighted accuracy**
+
+| | Claude Haiku 5.5 | Claude Sonnet 5.5 |
+|---|---|---|
+| Schema in prompt | 0.96 ± 0.00 | 0.97 ± 0.00 |
+| Forced tool | 0.97 ± 0.00 | — |
+| Structured output | 0.96 ± 0.00 | 0.97 ± 0.00 |
+| Schema in prompt, Textract Tables | 0.96 ± 0.00 | — |
+| Structured output, Textract Tables | 0.96 ± 0.00 | — |
+
+**OmniAI: documents with every field right**
+
+| | Claude Haiku 5.5 | Claude Sonnet 5.5 |
+|---|---|---|
+| Schema in prompt | 0.39 ± 0.00 | **0.47 ± 0.00** |
+| Forced tool | 0.41 ± 0.01 | — |
+| Structured output | 0.42 ± 0.01 | 0.46 ± 0.00 |
+| Schema in prompt, Textract Tables | 0.37 ± 0.00 | — |
+| Structured output, Textract Tables | 0.38 ± 0.00 | — |
+
+**OmniAI: cost per 1,000 documents (USD)**
+
+| | Claude Haiku 5.5 | Claude Sonnet 5.5 |
+|---|---|---|
+| Schema in prompt | $9.51 ± $0.01 | $29.4 ± $0.06 |
+| Forced tool | **$8.91 ± $0.10** | — |
+| Structured output | $9.21 ± $0.01 | $29.0 ± $0.18 |
+| Schema in prompt, Textract Tables | $20.6 ± $0.04 | — |
+| Structured output, Textract Tables | $20.5 ± $0.12 | — |
+
+*The [baseline setup](index.md#baseline-setup) is *Structured output* with *Claude Haiku 5.5*. A bold figure beats every other in its table by more than twice the combined standard error.*
+
+*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Amazon Bedrock and Amazon Textract only; Lambda and other AWS charges are not included.*
+
+</details>
+
 ### Blueprint mode
 
 ![Blueprint mode matched Pipeline accuracy at five to seven times the cost: weighted accuracy and documents with every field right against cost per 1,000 documents, one point per the processing mode and, in Blueprint mode, the managed service](../../images/benchmark-guidance/EX-16-fields.svg)

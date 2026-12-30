@@ -1,0 +1,47 @@
+{
+  "ablation": "EX-14",
+  "verdict": "Measured; see the table.",
+  "runs": {
+    "realkie_all": {
+      "Structured output \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261228-234654",
+        "RealKIE-FCC-Verified-20261228-234704",
+        "RealKIE-FCC-Verified-20261228-234709"
+      ],
+      "Structured output \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261228-234659",
+        "RealKIE-FCC-Verified-20261228-235157",
+        "RealKIE-FCC-Verified-20261228-235346"
+      ],
+      "Structured output, list every row \u00b7 Claude Haiku 5.5": [
+        "RealKIE-FCC-Verified-20261228-235500",
+        "RealKIE-FCC-Verified-20261228-235351",
+        "RealKIE-FCC-Verified-20261228-235605"
+      ],
+      "Structured output, list every row \u00b7 Claude Sonnet 5.5": [
+        "RealKIE-FCC-Verified-20261228-235930",
+        "RealKIE-FCC-Verified-20261229-000033",
+        "RealKIE-FCC-Verified-20261229-000342"
+      ]
+    }
+  },
+  "max_failed": {},
+  "stack": "sr-testing",
+  "region": "us-east-1",
+  "release": "0.7.1-develop-495c1df",
+  "measured": "December 2026",
+  "cache_isolated": [
+    "RealKIE-FCC-Verified-20261228-234654",
+    "RealKIE-FCC-Verified-20261228-234659",
+    "RealKIE-FCC-Verified-20261228-234704",
+    "RealKIE-FCC-Verified-20261228-234709",
+    "RealKIE-FCC-Verified-20261228-235157",
+    "RealKIE-FCC-Verified-20261228-235346",
+    "RealKIE-FCC-Verified-20261228-235351",
+    "RealKIE-FCC-Verified-20261228-235500",
+    "RealKIE-FCC-Verified-20261228-235605",
+    "RealKIE-FCC-Verified-20261228-235930",
+    "RealKIE-FCC-Verified-20261229-000033",
+    "RealKIE-FCC-Verified-20261229-000342"
+  ]
+}

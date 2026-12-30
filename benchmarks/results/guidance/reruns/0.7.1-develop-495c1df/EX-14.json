@@ -1,0 +1,3138 @@
+{
+  "release": "0.7.1-develop-495c1df",
+  "measured": "December 2026",
+  "region": "us-east-1",
+  "source": "Test Studio runs RealKIE-FCC-Verified-20261228-234654, RealKIE-FCC-Verified-20261228-234704, RealKIE-FCC-Verified-20261228-234709, RealKIE-FCC-Verified-20261228-234659, RealKIE-FCC-Verified-20261228-235157, RealKIE-FCC-Verified-20261228-235346, RealKIE-FCC-Verified-20261228-235500, RealKIE-FCC-Verified-20261228-235351, RealKIE-FCC-Verified-20261228-235605, RealKIE-FCC-Verified-20261228-235930, RealKIE-FCC-Verified-20261229-000033, RealKIE-FCC-Verified-20261229-000342",
+  "verdict": "If your documents have lists, start with the schema in the prompt. Structured output matched its weighted accuracy but lost line items: the average list score fell from 0.55 to 0.44 with Claude Haiku 5.5 and from 0.59 to 0.52 with Claude Sonnet 5.5. Asking for every row in the list's description brought Sonnet 5.5 back to 0.58 and Haiku 5.5 to 0.50. Avoid the forced tool: it returned the string `\"null\"` for missing numbers, and Claude Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6 don't support it ([supported models](../schema-enforcement.md#supported-models)).",
+  "finding": {
+    "release": "0.6.17.dev1-799757b",
+    "measured": "December 2026",
+    "data": "sha256:5aef06c27da1"
+  },
+  "cells": {
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|weighted_accuracy": {
+      "mean": 0.796906,
+      "se": 0.017449
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|extraction_tokens": {
+      "mean": 6966.096939,
+      "se": 4.580511
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|scoring_tokens": {
+      "mean": 12476.75085,
+      "se": 339.087691
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|total_tokens": {
+      "mean": 19442.847789,
+      "se": 342.17317
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|median_seconds": {
+      "mean": 56.714447,
+      "se": 2.898429
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|list_recall": {
+      "mean": 0.090657,
+      "se": 0.005051
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|list_precision": {
+      "mean": 0.352182,
+      "se": 0.01945
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|all_fields_right": {
+      "mean": 0.004444,
+      "se": 0.004444
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|auroc": {
+      "mean": 0.840653,
+      "se": 0.030898
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|calibration_error": {
+      "mean": 0.142493,
+      "se": 0.012464
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|errors_caught_30": {
+      "mean": 0.745481,
+      "se": 0.041189
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|errors_caught_30_random": {
+      "mean": 0.299648,
+      "se": 1.8e-05
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|ecarb_30": {
+      "mean": 2.487842,
+      "se": 0.137338
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|page_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|section_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5|extraction_cost_per_1000_docs": {
+      "mean": 6.364096,
+      "se": 0.017162
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|weighted_accuracy": {
+      "mean": 0.82511,
+      "se": 0.017338
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|extraction_tokens": {
+      "mean": 6953.411565,
+      "se": 13.61945
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|scoring_tokens": {
+      "mean": 12763.848639,
+      "se": 604.714918
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|total_tokens": {
+      "mean": 19717.260204,
+      "se": 618.312062
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|median_seconds": {
+      "mean": 64.779832,
+      "se": 2.861323
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|list_recall": {
+      "mean": 0.133711,
+      "se": 0.007484
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|list_precision": {
+      "mean": 0.454391,
+      "se": 0.007138
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|all_fields_right": {
+      "mean": 0.026667,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|auroc": {
+      "mean": 0.734298,
+      "se": 0.022745
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|calibration_error": {
+      "mean": 0.06585,
+      "se": 0.002073
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|errors_caught_30": {
+      "mean": 0.661289,
+      "se": 0.017677
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|errors_caught_30_random": {
+      "mean": 0.299827,
+      "se": 3.7e-05
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|ecarb_30": {
+      "mean": 2.205555,
+      "se": 0.058691
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|page_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|section_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5|extraction_cost_per_1000_docs": {
+      "mean": 86.106015,
+      "se": 0.807743
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|weighted_accuracy": {
+      "mean": 0.808162,
+      "se": 0.017086
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|extraction_tokens": {
+      "mean": 7191.552721,
+      "se": 8.560419
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|scoring_tokens": {
+      "mean": 16758.038265,
+      "se": 919.063613
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|total_tokens": {
+      "mean": 23949.590986,
+      "se": 924.846177
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|median_seconds": {
+      "mean": 53.31233,
+      "se": 3.527757
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|list_recall": {
+      "mean": 0.176437,
+      "se": 0.009523
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|list_precision": {
+      "mean": 0.457285,
+      "se": 0.016311
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|all_fields_right": {
+      "mean": 0.004444,
+      "se": 0.004444
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|auroc": {
+      "mean": 0.796932,
+      "se": 0.008701
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|calibration_error": {
+      "mean": 0.14421,
+      "se": 0.017544
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|errors_caught_30": {
+      "mean": 0.66927,
+      "se": 0.013438
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|errors_caught_30_random": {
+      "mean": 0.299878,
+      "se": 1.4e-05
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|ecarb_30": {
+      "mean": 2.231811,
+      "se": 0.044888
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|page_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|section_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5|extraction_cost_per_1000_docs": {
+      "mean": 7.006176,
+      "se": 0.01524
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|weighted_accuracy": {
+      "mean": 0.837182,
+      "se": 0.016547
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|extraction_tokens": {
+      "mean": 7257.885204,
+      "se": 17.339596
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|scoring_tokens": {
+      "mean": 29186.143707,
+      "se": 554.311608
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|total_tokens": {
+      "mean": 36444.028912,
+      "se": 567.901817
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|median_seconds": {
+      "mean": 60.749437,
+      "se": 5.265779
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|list_recall": {
+      "mean": 0.327655,
+      "se": 0.005918
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|list_precision": {
+      "mean": 0.431248,
+      "se": 0.023719
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|all_fields_right": {
+      "mean": 0.026667,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|auroc": {
+      "mean": 0.676172,
+      "se": 0.023535
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|calibration_error": {
+      "mean": 0.152638,
+      "se": 0.01015
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|errors_caught_30": {
+      "mean": 0.506488,
+      "se": 0.030583
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|errors_caught_30_random": {
+      "mean": 0.299953,
+      "se": 3.3e-05
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|ecarb_30": {
+      "mean": 1.688576,
+      "se": 0.102133
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|page_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|section_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|grouping_score": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|boundary_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|label_accuracy": {
+      "mean": 1.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|classification_cost_per_1000_docs": {
+      "mean": 0.0,
+      "se": 0.0
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5|extraction_cost_per_1000_docs": {
+      "mean": 102.947957,
+      "se": 0.963808
+    }
+  },
+  "sample": {
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5": {
+      "docs": [
+        75,
+        75,
+        75
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5": {
+      "docs": [
+        75,
+        75,
+        75
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5": {
+      "docs": [
+        75,
+        75,
+        75
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5": {
+      "docs": [
+        75,
+        75,
+        75
+      ],
+      "failed": [
+        0,
+        0,
+        0
+      ],
+      "runs": 3
+    }
+  },
+  "models": {
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, holistic (no calls billed)",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, holistic (no calls billed)",
+      "Extraction": "Claude Sonnet 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5-5"
+        ]
+      }
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, holistic (no calls billed)",
+      "Extraction": "Claude Haiku 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-haiku-5-5"
+        ]
+      }
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5": {
+      "OCR": "Amazon Textract (Layout)",
+      "Classification": "Claude Haiku 5.5, holistic (no calls billed)",
+      "Extraction": "Claude Sonnet 5.5, single-pass",
+      "Confidence": "Claude Haiku 5.5",
+      "billed": {
+        "Assessment": [
+          "us.anthropic.claude-haiku-5-5"
+        ],
+        "Extraction": [
+          "us.anthropic.claude-sonnet-5-5"
+        ]
+      }
+    }
+  },
+  "usage": {
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 21972.7067,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 35984.12,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 34484.9467,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 6550.5867,
+        "textract/analyze_document-Layout|pages": 5.2267
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 17381.4667,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 42768.4267,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 34381.9333,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 6303.4533,
+        "textract/analyze_document-Layout|pages": 5.2267
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 21129.92,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 42534.32,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 34565.16,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 6806.8133,
+        "textract/analyze_document-Layout|pages": 5.2267
+      }
+    ],
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 46263.36,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 7757.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 2034.0133,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4768.1867,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 2656.32,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 110.68,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 32249.5333,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 1197.2133,
+        "textract/analyze_document-Layout|pages": 5.2267
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 62937.7467,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 234.1067,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 2459.5867,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 6015.0667,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 2619.4267,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 147.5733,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 32249.5333,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 1442.72,
+        "textract/analyze_document-Layout|pages": 5.2267
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 36667.16,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 23162.8267,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 2249.96,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5587.3333,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 2730.1067,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 36.8933,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 32249.5333,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 1339.96,
+        "textract/analyze_document-Layout|pages": 5.2267
+      }
+    ],
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 70949.6667,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 151.84,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 35271.6133,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9240.88,
+        "textract/analyze_document-Layout|pages": 5.2267
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 49179.8133,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 34207.64,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 35651.1867,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 9687.4,
+        "textract/analyze_document-Layout|pages": 5.2267
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 84474.1333,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 1002.88,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 35528.32,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 10184.2133,
+        "textract/analyze_document-Layout|pages": 5.2267
+      }
+    ],
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5": [
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 121355.4533,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 15637.3467,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4611.4933,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11240.7067,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 2619.24,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 227.76,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 32249.5333,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 2959.0667,
+        "textract/analyze_document-Layout|pages": 5.2267
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 111387.4933,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 29499.5333,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4687.44,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11833.8267,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 2771.08,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 75.92,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 32249.5333,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 2894.32,
+        "textract/analyze_document-Layout|pages": 5.2267
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 91385.36,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 39819.5867,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4519.6133,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11660.88,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheReadInputTokens": 2619.24,
+        "bedrock/us.anthropic.claude-sonnet-5-5|cacheWriteInputTokens": 227.76,
+        "bedrock/us.anthropic.claude-sonnet-5-5|inputTokens": 32249.5333,
+        "bedrock/us.anthropic.claude-sonnet-5-5|outputTokens": 2660.6533,
+        "textract/analyze_document-Layout|pages": 5.2267
+      }
+    ]
+  },
+  "cost_basis": {
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5": {
+      "mode": "cache-isolated"
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5": {
+      "mode": "cache-isolated"
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5": {
+      "mode": "cache-isolated"
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5": {
+      "mode": "cache-isolated"
+    }
+  },
+  "long_context": {
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 225,
+      "long_documents": 12,
+      "requests": 514,
+      "long_requests": 18,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 225,
+          "long_documents": 12,
+          "requests": 289,
+          "long_requests": 12,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 225,
+          "long_documents": 6,
+          "requests": 225,
+          "long_requests": 6,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.0078756,
+        0.00785619,
+        0.0078636
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 225,
+      "long_documents": 12,
+      "requests": 290,
+      "long_requests": 12,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 225,
+          "long_documents": 12,
+          "requests": 290,
+          "long_requests": 12,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.00073176,
+        0.00071809,
+        0.00494511
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 225,
+      "long_documents": 12,
+      "requests": 567,
+      "long_requests": 37,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 225,
+          "long_documents": 12,
+          "requests": 342,
+          "long_requests": 31,
+          "unsized_documents": 0
+        },
+        "Extraction": {
+          "documents": 225,
+          "long_documents": 6,
+          "requests": 225,
+          "long_requests": 6,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.00281586,
+        0.01009368,
+        0.00563389
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5": {
+      "rules": {
+        "anthropic.claude-haiku-5-5": {
+          "threshold": 100000,
+          "multiplier": 5.0
+        }
+      },
+      "documents": 225,
+      "long_documents": 12,
+      "requests": 457,
+      "long_requests": 120,
+      "unsized_documents": 0,
+      "by_step": {
+        "Assessment": {
+          "documents": 225,
+          "long_documents": 12,
+          "requests": 457,
+          "long_requests": 120,
+          "unsized_documents": 0
+        }
+      },
+      "surcharge": [
+        0.01480807,
+        0.01860843,
+        0.01504298
+      ],
+      "unsized_ceiling": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "per_doc": {
+    "realkie_all|Structured output \u00b7 Claude Haiku 5.5": {
+      "033f718b16cb597c065930410752c294.pdf": {
+        "list_score": 0.798025,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978513,
+        "cost": 0.014568
+      },
+      "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
+        "list_score": 0.3,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.691489,
+        "cost": 0.006786
+      },
+      "08e2649c3291ee569a116260d46e9866.pdf": {
+        "list_score": 0.333333,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.716312,
+        "cost": 0.00666
+      },
+      "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
+        "list_score": 0.651409,
+        "list_rows": 57,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.873398,
+        "cost": 0.028656
+      },
+      "1220d048d2a75d910c52e7f290e32ca0.pdf": {
+        "list_score": 0.194805,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.467532,
+        "cost": 0.031788
+      },
+      "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
+        "list_score": 0.670588,
+        "list_rows": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.94368,
+        "cost": 0.071386
+      },
+      "1b238269de30dec67297e7ad8630116e.pdf": {
+        "list_score": 0.6,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.926325,
+        "cost": 0.007399
+      },
+      "1b26192b674944e82347df9cfa3288ff.pdf": {
+        "list_score": 0.02,
+        "list_rows": 80,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.753901,
+        "cost": 0.059306
+      },
+      "21762bcc61029b7a5020647d7ced6aa5.pdf": {
+        "list_score": 0.8,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.519307,
+        "cost": 0.044861
+      },
+      "26372a567adab41e404cab267067d73f.pdf": {
+        "list_score": 0.674444,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.965366,
+        "cost": 0.007538
+      },
+      "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
+        "list_score": 0.4,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.843972,
+        "cost": 0.031538
+      },
+      "33fe0051cbf2e777e47a1e717091c61f.pdf": {
+        "list_score": 0.321296,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.686451,
+        "cost": 0.052487
+      },
+      "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
+        "list_score": 0.8,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.553191,
+        "cost": 0.007674
+      },
+      "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
+        "list_score": 0.577056,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.862807,
+        "cost": 0.035286
+      },
+      "3b9f33e058641d47cf2ebe76b9382648.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.751773,
+        "cost": 0.006642
+      },
+      "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
+        "list_score": 0.671543,
+        "list_rows": 17,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.894136,
+        "cost": 0.020428
+      },
+      "3dabc131205d3a2c74a73eb545494d3f.pdf": {
+        "list_score": 0.810171,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.979805,
+        "cost": 0.01273
+      },
+      "4d96667dff249bbfb513294f95313b71.pdf": {
+        "list_score": 0.005797,
+        "list_rows": 69,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.894234,
+        "cost": 0.029633
+      },
+      "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
+        "list_score": 0.622222,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.747045,
+        "cost": 0.007289
+      },
+      "536c5c90c803552970cad769b6caef45.pdf": {
+        "list_score": 0.660714,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.884911,
+        "cost": 0.039039
+      },
+      "5b79d718c8ac073a5b3c3ba2162173cb.pdf": {
+        "list_score": 0.116078,
+        "list_rows": 85,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.905966,
+        "cost": 0.056581
+      },
+      "5cca3cc07f830f202928faa5a8f316af.pdf": {
+        "list_score": 0.397323,
+        "list_rows": 43,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.935885,
+        "cost": 0.053647
+      },
+      "64e40cb2f126bad63679f19505e8b0bf.pdf": {
+        "list_score": 0.796667,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978369,
+        "cost": 0.051034
+      },
+      "7429ba503d96718740c2f714598b40a4.pdf": {
+        "list_score": 0.128736,
+        "list_rows": 58,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.694546,
+        "cost": 0.039401
+      },
+      "74c8d84d79f73e08eb87fdd673193ba8.pdf": {
+        "list_score": 0.023077,
+        "list_rows": 182,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.896072,
+        "cost": 0.047912
+      },
+      "75986ca8ed4b97420672b7782390c742.pdf": {
+        "list_score": 0.372,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.713777,
+        "cost": 0.007693
+      },
+      "77e4c8dfae992bc561e181c9a0fb4251.pdf": {
+        "list_score": 0.466667,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.943262,
+        "cost": 0.006711
+      },
+      "796ff0059c7e2d3310f3d4e6afc66516.pdf": {
+        "list_score": 0.407229,
+        "list_rows": 83,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.511407,
+        "cost": 0.051345
+      },
+      "7bc4cc14d20c04204f81948012da50c9.pdf": {
+        "list_score": 0.619643,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.930948,
+        "cost": 0.01609
+      },
+      "7c4e113ac908349db24caff741a89313.pdf": {
+        "list_score": 0.8,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.765957,
+        "cost": 0.013645
+      },
+      "7ec895784100dd7287978ab5cac9f283.pdf": {
+        "list_score": 0.666667,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.893617,
+        "cost": 0.006181
+      },
+      "8064c51e90f5e7bb8b36c1dcf68f9feb.pdf": {
+        "list_score": 0.003367,
+        "list_rows": 99,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.681209,
+        "cost": 0.025492
+      },
+      "8ecb95435a6eeb3dd384d6eb2f007c3c.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.006455
+      },
+      "99bcbdbef0480727179f27eb4899b8f8.pdf": {
+        "list_score": 0.5625,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.719415,
+        "cost": 0.070342
+      },
+      "9a5b4d80b3d2fa19526ec0f1fafa1b24.pdf": {
+        "list_score": 0.621053,
+        "list_rows": 19,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.74692,
+        "cost": 0.027354
+      },
+      "9bb60d3c7732561e0576613f0ea97ea2.pdf": {
+        "list_score": 0.00102,
+        "list_rows": 392,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.893726,
+        "cost": 0.221297
+      },
+      "9e977067f404eaf0840ff4d8c87edf60.pdf": {
+        "list_score": 0.1,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.904255,
+        "cost": 0.034316
+      },
+      "a501c2b139c99cc56e6d41a8f9df17a1.pdf": {
+        "list_score": 0.4,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.93617,
+        "cost": 0.006914
+      },
+      "aac03825090fe7c0a55c2dffce4605cc.pdf": {
+        "list_score": 0.731957,
+        "list_rows": 46,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.971485,
+        "cost": 0.016051
+      },
+      "acd999ab74841ff7c9b8f3e2fb00df9f.pdf": {
+        "list_score": 0.079654,
+        "list_rows": 77,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.689325,
+        "cost": 0.033142
+      },
+      "ad34d418249cfeb23d1986824160016d.pdf": {
+        "list_score": 0.480952,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.575988,
+        "cost": 0.062213
+      },
+      "b55d327a4141362f2b2c9a3eab1a6ba2.pdf": {
+        "list_score": 0.0,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.011111
+      },
+      "b798ae73d6da562122e7d2f94e29571e.pdf": {
+        "list_score": 0.011798,
+        "list_rows": 67,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.570924,
+        "cost": 0.055234
+      },
+      "b839a844556a9c3414f0cc8c3f386ebd.pdf": {
+        "list_score": 0.6,
+        "list_rows": 24,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.953841,
+        "cost": 0.021903
+      },
+      "b9c03770cf700075de53e44c70b20f4f.pdf": {
+        "list_score": 0.830769,
+        "list_rows": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.973813,
+        "cost": 0.020627
+      },
+      "bd6cfc5de633f9ded20312a2b2169b3f.pdf": {
+        "list_score": 0.6,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.01671
+      },
+      "beedfe6996eb6c310858b05c7df6bea3.pdf": {
+        "list_score": 0.008097,
+        "list_rows": 247,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.440578,
+        "cost": 0.170732
+      },
+      "c179dadf6e00d237dbd773f2625979ca.pdf": {
+        "list_score": 0.019048,
+        "list_rows": 21,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.895643,
+        "cost": 0.023368
+      },
+      "c2c347be879f649389d51e143c7d2b90.pdf": {
+        "list_score": 0.406061,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.936815,
+        "cost": 0.025575
+      },
+      "c37905bd2051f90731a3cfbbd6214119.pdf": {
+        "list_score": 0.718954,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.757335,
+        "cost": 0.02485
+      },
+      "c840a967e02f2119ff0ec15a7b782b7e.pdf": {
+        "list_score": 0.202574,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.702401,
+        "cost": 0.044798
+      },
+      "c86d3402da034360ee3b62f8183c3e17.pdf": {
+        "list_score": 0.130567,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.402495,
+        "cost": 0.030758
+      },
+      "c904ae14f36aceb1151d976d74e39e9a.pdf": {
+        "list_score": 0.738462,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.900587,
+        "cost": 0.025959
+      },
+      "caa7473ca2633d4a48445cd1d0ef2881.pdf": {
+        "list_score": 0.536508,
+        "list_rows": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.933468,
+        "cost": 0.022945
+      },
+      "cb4e0286d5b42a83c5d505d29d8a775b.pdf": {
+        "list_score": 0.555766,
+        "list_rows": 72,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.86855,
+        "cost": 0.044382
+      },
+      "cd3fc7791eda2953c2ef8364bd17418c.pdf": {
+        "list_score": 0.6,
+        "list_rows": 23,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.723404,
+        "cost": 0.017053
+      },
+      "cee75ca6adb0224732696bff7ee5dc32.pdf": {
+        "list_score": 0.000537,
+        "list_rows": 1490,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680908,
+        "cost": 0.528638
+      },
+      "cfa6bc56d5a21930a89f42b31ce5de4a.pdf": {
+        "list_score": 0.449383,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.701782,
+        "cost": 0.028706
+      },
+      "d1a83bbb1eeb256a325dab9e0ce6235b.pdf": {
+        "list_score": 0.001294,
+        "list_rows": 309,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.893755,
+        "cost": 0.122631
+      },
+      "d5db82c9c27ffcb1fcf25583fab2feaa.pdf": {
+        "list_score": 0.790531,
+        "list_rows": 54,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.743673,
+        "cost": 0.064217
+      },
+      "d6523f5ba0b04167641f296bd3991e7f.pdf": {
+        "list_score": 0.666667,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.964539,
+        "cost": 0.016995
+      },
+      "d66e599a539fd5f8061a85e5e8c61003.pdf": {
+        "list_score": 0.133333,
+        "list_rows": 36,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.907801,
+        "cost": 0.036229
+      },
+      "dbaedc3226690f4dfc19f401c9b6db2a.pdf": {
+        "list_score": 0.006667,
+        "list_rows": 60,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.468794,
+        "cost": 0.01828
+      },
+      "dc1df85e4e29cc5406286fc8d909f17c.pdf": {
+        "list_score": 0.8,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.93617,
+        "cost": 0.0063
+      },
+      "e0e8f4257b2fc8144b5d1d30d7bfb2ae.pdf": {
+        "list_score": 0.708333,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.756206,
+        "cost": 0.013841
+      },
+      "e519085a4bfc0211f4139c332bc3d60c.pdf": {
+        "list_score": 0.075556,
+        "list_rows": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.863042,
+        "cost": 0.052204
+      },
+      "e8dcdc39047de03f648321f61583b10f.pdf": {
+        "list_score": 0.764164,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.755053,
+        "cost": 0.027684
+      },
+      "e8dda1aad4be9ddf95ced75e544fec69.pdf": {
+        "list_score": 0.013115,
+        "list_rows": 61,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.682246,
+        "cost": 0.06586
+      },
+      "ea99cd29b83332f41d8bc16511f4bd6d.pdf": {
+        "list_score": 0.665381,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.93665,
+        "cost": 0.037295
+      },
+      "ef3f9ec55c8438337f6f45d65b57ceef.pdf": {
+        "list_score": 0.79127,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.830041,
+        "cost": 0.036642
+      },
+      "f07820a290eb3f3ff606b0153c9f38f1.pdf": {
+        "list_score": 0.6,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.595745,
+        "cost": 0.006387
+      },
+      "f3eb65041a1a9704ee706cd259765ddf.pdf": {
+        "list_score": 0.805131,
+        "list_rows": 25,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.979269,
+        "cost": 0.037047
+      },
+      "f6317ae6a3c9975c6a9e65acc6672736.pdf": {
+        "list_score": 0.798182,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.836686,
+        "cost": 0.029813
+      },
+      "fa1d6b17927c2218ccd0abc33e001c3f.pdf": {
+        "list_score": 0.4,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.914894,
+        "cost": 0.014119
+      },
+      "fa565ac45dba24366c6da8b86c775691.pdf": {
+        "list_score": 0.360575,
+        "list_rows": 34,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.71921,
+        "cost": 0.071813
+      }
+    },
+    "realkie_all|Structured output \u00b7 Claude Sonnet 5.5": {
+      "033f718b16cb597c065930410752c294.pdf": {
+        "list_score": 0.8,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978723,
+        "cost": 0.049392
+      },
+      "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
+        "list_score": 0.233333,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.684397,
+        "cost": 0.024584
+      },
+      "08e2649c3291ee569a116260d46e9866.pdf": {
+        "list_score": 1.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.787234,
+        "cost": 0.01835
+      },
+      "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
+        "list_score": 0.584742,
+        "list_rows": 57,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.919498,
+        "cost": 0.116644
+      },
+      "1220d048d2a75d910c52e7f290e32ca0.pdf": {
+        "list_score": 0.194805,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.467532,
+        "cost": 0.099192
+      },
+      "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
+        "list_score": 0.647059,
+        "list_rows": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.870254,
+        "cost": 0.225051
+      },
+      "1b238269de30dec67297e7ad8630116e.pdf": {
+        "list_score": 0.4,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.931313,
+        "cost": 0.022905
+      },
+      "1b26192b674944e82347df9cfa3288ff.pdf": {
+        "list_score": 0.249309,
+        "list_rows": 80,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.898863,
+        "cost": 0.23814
+      },
+      "21762bcc61029b7a5020647d7ced6aa5.pdf": {
+        "list_score": 1.0,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.540583,
+        "cost": 0.135504
+      },
+      "26372a567adab41e404cab267067d73f.pdf": {
+        "list_score": 0.741111,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.972459,
+        "cost": 0.02578
+      },
+      "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
+        "list_score": 0.4,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.70922,
+        "cost": 0.0987
+      },
+      "33fe0051cbf2e777e47a1e717091c61f.pdf": {
+        "list_score": 0.396633,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.694466,
+        "cost": 0.157927
+      },
+      "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
+        "list_score": 0.6,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.702128,
+        "cost": 0.025435
+      },
+      "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
+        "list_score": 0.772727,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.954545,
+        "cost": 0.111816
+      },
+      "3b9f33e058641d47cf2ebe76b9382648.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.021337
+      },
+      "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
+        "list_score": 0.850451,
+        "list_rows": 17,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.984091,
+        "cost": 0.076661
+      },
+      "3dabc131205d3a2c74a73eb545494d3f.pdf": {
+        "list_score": 0.85,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.984043,
+        "cost": 0.042502
+      },
+      "4d96667dff249bbfb513294f95313b71.pdf": {
+        "list_score": 0.011594,
+        "list_rows": 69,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.89485,
+        "cost": 0.092733
+      },
+      "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
+        "list_score": 0.8,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.765957,
+        "cost": 0.024643
+      },
+      "536c5c90c803552970cad769b6caef45.pdf": {
+        "list_score": 0.790377,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.898705,
+        "cost": 0.122753
+      },
+      "5b79d718c8ac073a5b3c3ba2162173cb.pdf": {
+        "list_score": 1.0,
+        "list_rows": 85,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.262328
+      },
+      "5cca3cc07f830f202928faa5a8f316af.pdf": {
+        "list_score": 0.8,
+        "list_rows": 43,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978723,
+        "cost": 0.170314
+      },
+      "64e40cb2f126bad63679f19505e8b0bf.pdf": {
+        "list_score": 0.796667,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978369,
+        "cost": 0.156152
+      },
+      "7429ba503d96718740c2f714598b40a4.pdf": {
+        "list_score": 0.096552,
+        "list_rows": 58,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.691123,
+        "cost": 0.121933
+      },
+      "74c8d84d79f73e08eb87fdd673193ba8.pdf": {
+        "list_score": 0.023077,
+        "list_rows": 182,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.896072,
+        "cost": 0.167311
+      },
+      "75986ca8ed4b97420672b7782390c742.pdf": {
+        "list_score": 0.38963,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.715652,
+        "cost": 0.025833
+      },
+      "77e4c8dfae992bc561e181c9a0fb4251.pdf": {
+        "list_score": 0.666667,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.964539,
+        "cost": 0.021143
+      },
+      "796ff0059c7e2d3310f3d4e6afc66516.pdf": {
+        "list_score": 0.057831,
+        "list_rows": 83,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.687003,
+        "cost": 0.126626
+      },
+      "7bc4cc14d20c04204f81948012da50c9.pdf": {
+        "list_score": 0.6,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.921986,
+        "cost": 0.060187
+      },
+      "7c4e113ac908349db24caff741a89313.pdf": {
+        "list_score": 1.0,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.787234,
+        "cost": 0.045678
+      },
+      "7ec895784100dd7287978ab5cac9f283.pdf": {
+        "list_score": 0.333333,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.716312,
+        "cost": 0.021855
+      },
+      "8064c51e90f5e7bb8b36c1dcf68f9feb.pdf": {
+        "list_score": 0.002694,
+        "list_rows": 99,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.681138,
+        "cost": 0.080968
+      },
+      "8ecb95435a6eeb3dd384d6eb2f007c3c.pdf": {
+        "list_score": 1.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.018897
+      },
+      "99bcbdbef0480727179f27eb4899b8f8.pdf": {
+        "list_score": 0.5625,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.790337,
+        "cost": 0.215968
+      },
+      "9a5b4d80b3d2fa19526ec0f1fafa1b24.pdf": {
+        "list_score": 0.6,
+        "list_rows": 19,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.744681,
+        "cost": 0.091434
+      },
+      "9bb60d3c7732561e0576613f0ea97ea2.pdf": {
+        "list_score": 0.005272,
+        "list_rows": 392,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.894178,
+        "cost": 0.339794
+      },
+      "9e977067f404eaf0840ff4d8c87edf60.pdf": {
+        "list_score": 0.141667,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.908688,
+        "cost": 0.111641
+      },
+      "a501c2b139c99cc56e6d41a8f9df17a1.pdf": {
+        "list_score": 0.6,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.021571
+      },
+      "aac03825090fe7c0a55c2dffce4605cc.pdf": {
+        "list_score": 0.796052,
+        "list_rows": 46,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978303,
+        "cost": 0.070478
+      },
+      "acd999ab74841ff7c9b8f3e2fb00df9f.pdf": {
+        "list_score": 0.101299,
+        "list_rows": 77,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.684535,
+        "cost": 0.127171
+      },
+      "ad34d418249cfeb23d1986824160016d.pdf": {
+        "list_score": 0.417316,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.491204,
+        "cost": 0.191129
+      },
+      "b55d327a4141362f2b2c9a3eab1a6ba2.pdf": {
+        "list_score": 0.844444,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.53084,
+        "cost": 0.037653
+      },
+      "b798ae73d6da562122e7d2f94e29571e.pdf": {
+        "list_score": 0.016063,
+        "list_rows": 67,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.436183,
+        "cost": 0.17585
+      },
+      "b839a844556a9c3414f0cc8c3f386ebd.pdf": {
+        "list_score": 0.6,
+        "list_rows": 24,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.811997,
+        "cost": 0.080767
+      },
+      "b9c03770cf700075de53e44c70b20f4f.pdf": {
+        "list_score": 1.0,
+        "list_rows": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.991817,
+        "cost": 0.069113
+      },
+      "bd6cfc5de633f9ded20312a2b2169b3f.pdf": {
+        "list_score": 0.666667,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.964539,
+        "cost": 0.052007
+      },
+      "beedfe6996eb6c310858b05c7df6bea3.pdf": {
+        "list_score": 0.019433,
+        "list_rows": 247,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680554,
+        "cost": 0.278424
+      },
+      "c179dadf6e00d237dbd773f2625979ca.pdf": {
+        "list_score": 0.6,
+        "list_rows": 21,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.098004
+      },
+      "c2c347be879f649389d51e143c7d2b90.pdf": {
+        "list_score": 0.6,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.093431
+      },
+      "c37905bd2051f90731a3cfbbd6214119.pdf": {
+        "list_score": 0.825259,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.768645,
+        "cost": 0.09192
+      },
+      "c840a967e02f2119ff0ec15a7b782b7e.pdf": {
+        "list_score": 0.563664,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.953581,
+        "cost": 0.150401
+      },
+      "c86d3402da034360ee3b62f8183c3e17.pdf": {
+        "list_score": 0.136539,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.470969,
+        "cost": 0.107065
+      },
+      "c904ae14f36aceb1151d976d74e39e9a.pdf": {
+        "list_score": 0.8,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.907134,
+        "cost": 0.085671
+      },
+      "caa7473ca2633d4a48445cd1d0ef2881.pdf": {
+        "list_score": 0.409524,
+        "list_rows": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.927052,
+        "cost": 0.07076
+      },
+      "cb4e0286d5b42a83c5d505d29d8a775b.pdf": {
+        "list_score": 0.4,
+        "list_rows": 72,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.851979,
+        "cost": 0.131707
+      },
+      "cd3fc7791eda2953c2ef8364bd17418c.pdf": {
+        "list_score": 0.6,
+        "list_rows": 23,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.723404,
+        "cost": 0.062446
+      },
+      "cee75ca6adb0224732696bff7ee5dc32.pdf": {
+        "list_score": 0.000537,
+        "list_rows": 1490,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680908,
+        "cost": 0.757135
+      },
+      "cfa6bc56d5a21930a89f42b31ce5de4a.pdf": {
+        "list_score": 0.3,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.68589,
+        "cost": 0.086263
+      },
+      "d1a83bbb1eeb256a325dab9e0ce6235b.pdf": {
+        "list_score": 0.005609,
+        "list_rows": 309,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.894214,
+        "cost": 0.233153
+      },
+      "d5db82c9c27ffcb1fcf25583fab2feaa.pdf": {
+        "list_score": 0.993841,
+        "list_rows": 54,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.765302,
+        "cost": 0.209473
+      },
+      "d6523f5ba0b04167641f296bd3991e7f.pdf": {
+        "list_score": 0.6,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.050228
+      },
+      "d66e599a539fd5f8061a85e5e8c61003.pdf": {
+        "list_score": 0.133333,
+        "list_rows": 36,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.907801,
+        "cost": 0.113863
+      },
+      "dbaedc3226690f4dfc19f401c9b6db2a.pdf": {
+        "list_score": 0.009216,
+        "list_rows": 60,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.681831,
+        "cost": 0.056141
+      },
+      "dc1df85e4e29cc5406286fc8d909f17c.pdf": {
+        "list_score": 0.8,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.723404,
+        "cost": 0.022131
+      },
+      "e0e8f4257b2fc8144b5d1d30d7bfb2ae.pdf": {
+        "list_score": 0.865476,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.772923,
+        "cost": 0.047034
+      },
+      "e519085a4bfc0211f4139c332bc3d60c.pdf": {
+        "list_score": 0.842453,
+        "list_rows": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.98324,
+        "cost": 0.173426
+      },
+      "e8dcdc39047de03f648321f61583b10f.pdf": {
+        "list_score": 0.901242,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.989494,
+        "cost": 0.096546
+      },
+      "e8dda1aad4be9ddf95ced75e544fec69.pdf": {
+        "list_score": 0.170023,
+        "list_rows": 61,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.698939,
+        "cost": 0.218572
+      },
+      "ea99cd29b83332f41d8bc16511f4bd6d.pdf": {
+        "list_score": 0.718446,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.919517,
+        "cost": 0.113428
+      },
+      "ef3f9ec55c8438337f6f45d65b57ceef.pdf": {
+        "list_score": 0.912849,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.984818,
+        "cost": 0.120515
+      },
+      "f07820a290eb3f3ff606b0153c9f38f1.pdf": {
+        "list_score": 0.8,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.971631,
+        "cost": 0.026021
+      },
+      "f3eb65041a1a9704ee706cd259765ddf.pdf": {
+        "list_score": 0.911824,
+        "list_rows": 25,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.99062,
+        "cost": 0.132368
+      },
+      "f6317ae6a3c9975c6a9e65acc6672736.pdf": {
+        "list_score": 0.761818,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.9007,
+        "cost": 0.102232
+      },
+      "fa1d6b17927c2218ccd0abc33e001c3f.pdf": {
+        "list_score": 0.4,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.934534,
+        "cost": 0.04449
+      },
+      "fa565ac45dba24366c6da8b86c775691.pdf": {
+        "list_score": 0.36036,
+        "list_rows": 34,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.719187,
+        "cost": 0.209975
+      }
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Haiku 5.5": {
+      "033f718b16cb597c065930410752c294.pdf": {
+        "list_score": 0.798025,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978513,
+        "cost": 0.012976
+      },
+      "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
+        "list_score": 0.3,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.762411,
+        "cost": 0.00623
+      },
+      "08e2649c3291ee569a116260d46e9866.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.006067
+      },
+      "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
+        "list_score": 0.784742,
+        "list_rows": 57,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.887583,
+        "cost": 0.027777
+      },
+      "1220d048d2a75d910c52e7f290e32ca0.pdf": {
+        "list_score": 0.493465,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.499305,
+        "cost": 0.032268
+      },
+      "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
+        "list_score": 0.647059,
+        "list_rows": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.941176,
+        "cost": 0.060759
+      },
+      "1b238269de30dec67297e7ad8630116e.pdf": {
+        "list_score": 0.733333,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.923961,
+        "cost": 0.006733
+      },
+      "1b26192b674944e82347df9cfa3288ff.pdf": {
+        "list_score": 0.015,
+        "list_rows": 80,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.824291,
+        "cost": 0.053088
+      },
+      "21762bcc61029b7a5020647d7ced6aa5.pdf": {
+        "list_score": 0.633333,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.490544,
+        "cost": 0.041332
+      },
+      "26372a567adab41e404cab267067d73f.pdf": {
+        "list_score": 0.623333,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.959929,
+        "cost": 0.006917
+      },
+      "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
+        "list_score": 0.4,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.702128,
+        "cost": 0.028143
+      },
+      "33fe0051cbf2e777e47a1e717091c61f.pdf": {
+        "list_score": 0.25,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.678866,
+        "cost": 0.048398
+      },
+      "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
+        "list_score": 0.797436,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.552919,
+        "cost": 0.006707
+      },
+      "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
+        "list_score": 0.643723,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.940822,
+        "cost": 0.031155
+      },
+      "3b9f33e058641d47cf2ebe76b9382648.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.005944
+      },
+      "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
+        "list_score": 0.582818,
+        "list_rows": 17,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.955619,
+        "cost": 0.020449
+      },
+      "3dabc131205d3a2c74a73eb545494d3f.pdf": {
+        "list_score": 0.835714,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.982523,
+        "cost": 0.01156
+      },
+      "4d96667dff249bbfb513294f95313b71.pdf": {
+        "list_score": 0.537927,
+        "list_rows": 69,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.950843,
+        "cost": 0.037817
+      },
+      "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
+        "list_score": 0.666667,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.751773,
+        "cost": 0.006652
+      },
+      "536c5c90c803552970cad769b6caef45.pdf": {
+        "list_score": 0.646324,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.88338,
+        "cost": 0.036215
+      },
+      "5b79d718c8ac073a5b3c3ba2162173cb.pdf": {
+        "list_score": 0.112941,
+        "list_rows": 85,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.905632,
+        "cost": 0.051506
+      },
+      "5cca3cc07f830f202928faa5a8f316af.pdf": {
+        "list_score": 0.222511,
+        "list_rows": 43,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.917288,
+        "cost": 0.056864
+      },
+      "64e40cb2f126bad63679f19505e8b0bf.pdf": {
+        "list_score": 0.796667,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978369,
+        "cost": 0.046174
+      },
+      "7429ba503d96718740c2f714598b40a4.pdf": {
+        "list_score": 0.112644,
+        "list_rows": 58,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.692834,
+        "cost": 0.034581
+      },
+      "74c8d84d79f73e08eb87fdd673193ba8.pdf": {
+        "list_score": 0.023077,
+        "list_rows": 182,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.896072,
+        "cost": 0.044984
+      },
+      "75986ca8ed4b97420672b7782390c742.pdf": {
+        "list_score": 0.46963,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.724163,
+        "cost": 0.007029
+      },
+      "77e4c8dfae992bc561e181c9a0fb4251.pdf": {
+        "list_score": 0.6,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.006079
+      },
+      "796ff0059c7e2d3310f3d4e6afc66516.pdf": {
+        "list_score": 0.592771,
+        "list_rows": 83,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.531146,
+        "cost": 0.056786
+      },
+      "7bc4cc14d20c04204f81948012da50c9.pdf": {
+        "list_score": 0.6125,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.923316,
+        "cost": 0.015348
+      },
+      "7c4e113ac908349db24caff741a89313.pdf": {
+        "list_score": 0.988889,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.786052,
+        "cost": 0.01162
+      },
+      "7ec895784100dd7287978ab5cac9f283.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.822695,
+        "cost": 0.00647
+      },
+      "8064c51e90f5e7bb8b36c1dcf68f9feb.pdf": {
+        "list_score": 0.854239,
+        "list_rows": 99,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.771728,
+        "cost": 0.043566
+      },
+      "8ecb95435a6eeb3dd384d6eb2f007c3c.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.539007,
+        "cost": 0.006739
+      },
+      "99bcbdbef0480727179f27eb4899b8f8.pdf": {
+        "list_score": 0.5625,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.719415,
+        "cost": 0.059529
+      },
+      "9a5b4d80b3d2fa19526ec0f1fafa1b24.pdf": {
+        "list_score": 0.621053,
+        "list_rows": 19,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.817842,
+        "cost": 0.024375
+      },
+      "9bb60d3c7732561e0576613f0ea97ea2.pdf": {
+        "list_score": 0.005782,
+        "list_rows": 392,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.894232,
+        "cost": 0.136288
+      },
+      "9e977067f404eaf0840ff4d8c87edf60.pdf": {
+        "list_score": 0.103704,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.833727,
+        "cost": 0.032782
+      },
+      "a501c2b139c99cc56e6d41a8f9df17a1.pdf": {
+        "list_score": 0.533333,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.950355,
+        "cost": 0.006603
+      },
+      "aac03825090fe7c0a55c2dffce4605cc.pdf": {
+        "list_score": 0.995871,
+        "list_rows": 46,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.999561,
+        "cost": 0.015468
+      },
+      "acd999ab74841ff7c9b8f3e2fb00df9f.pdf": {
+        "list_score": 0.085714,
+        "list_rows": 77,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.68997,
+        "cost": 0.038654
+      },
+      "ad34d418249cfeb23d1986824160016d.pdf": {
+        "list_score": 0.463203,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.503178,
+        "cost": 0.055104
+      },
+      "b55d327a4141362f2b2c9a3eab1a6ba2.pdf": {
+        "list_score": 0.6,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.584784,
+        "cost": 0.01061
+      },
+      "b798ae73d6da562122e7d2f94e29571e.pdf": {
+        "list_score": 0.200255,
+        "list_rows": 67,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.713446,
+        "cost": 0.057143
+      },
+      "b839a844556a9c3414f0cc8c3f386ebd.pdf": {
+        "list_score": 0.6,
+        "list_rows": 24,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.953841,
+        "cost": 0.0205
+      },
+      "b9c03770cf700075de53e44c70b20f4f.pdf": {
+        "list_score": 0.907692,
+        "list_rows": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.981997,
+        "cost": 0.018671
+      },
+      "bd6cfc5de633f9ded20312a2b2169b3f.pdf": {
+        "list_score": 0.6,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.943262,
+        "cost": 0.015696
+      },
+      "beedfe6996eb6c310858b05c7df6bea3.pdf": {
+        "list_score": 0.331714,
+        "list_rows": 247,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.555383,
+        "cost": 0.310281
+      },
+      "c179dadf6e00d237dbd773f2625979ca.pdf": {
+        "list_score": 0.645455,
+        "list_rows": 21,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.962282,
+        "cost": 0.025342
+      },
+      "c2c347be879f649389d51e143c7d2b90.pdf": {
+        "list_score": 0.8,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978723,
+        "cost": 0.023546
+      },
+      "c37905bd2051f90731a3cfbbd6214119.pdf": {
+        "list_score": 0.898701,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.776458,
+        "cost": 0.024026
+      },
+      "c840a967e02f2119ff0ec15a7b782b7e.pdf": {
+        "list_score": 0.426532,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.726227,
+        "cost": 0.043692
+      },
+      "c86d3402da034360ee3b62f8183c3e17.pdf": {
+        "list_score": 0.191304,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.476795,
+        "cost": 0.034746
+      },
+      "c904ae14f36aceb1151d976d74e39e9a.pdf": {
+        "list_score": 0.779487,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.952678,
+        "cost": 0.02433
+      },
+      "caa7473ca2633d4a48445cd1d0ef2881.pdf": {
+        "list_score": 0.533333,
+        "list_rows": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.926039,
+        "cost": 0.02039
+      },
+      "cb4e0286d5b42a83c5d505d29d8a775b.pdf": {
+        "list_score": 0.599206,
+        "list_rows": 72,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.731327,
+        "cost": 0.040156
+      },
+      "cd3fc7791eda2953c2ef8364bd17418c.pdf": {
+        "list_score": 0.864329,
+        "list_rows": 23,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.751524,
+        "cost": 0.014566
+      },
+      "cee75ca6adb0224732696bff7ee5dc32.pdf": {
+        "list_score": 0.000716,
+        "list_rows": 1490,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680927,
+        "cost": 0.366756
+      },
+      "cfa6bc56d5a21930a89f42b31ce5de4a.pdf": {
+        "list_score": 0.682716,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.726605,
+        "cost": 0.026356
+      },
+      "d1a83bbb1eeb256a325dab9e0ce6235b.pdf": {
+        "list_score": 0.005394,
+        "list_rows": 309,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.894191,
+        "cost": 0.081877
+      },
+      "d5db82c9c27ffcb1fcf25583fab2feaa.pdf": {
+        "list_score": 0.946737,
+        "list_rows": 54,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.760291,
+        "cost": 0.058571
+      },
+      "d6523f5ba0b04167641f296bd3991e7f.pdf": {
+        "list_score": 0.6,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.015642
+      },
+      "d66e599a539fd5f8061a85e5e8c61003.pdf": {
+        "list_score": 0.133333,
+        "list_rows": 36,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.907801,
+        "cost": 0.032943
+      },
+      "dbaedc3226690f4dfc19f401c9b6db2a.pdf": {
+        "list_score": 0.254837,
+        "list_rows": 60,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.566117,
+        "cost": 0.021514
+      },
+      "dc1df85e4e29cc5406286fc8d909f17c.pdf": {
+        "list_score": 0.8,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.93617,
+        "cost": 0.006021
+      },
+      "e0e8f4257b2fc8144b5d1d30d7bfb2ae.pdf": {
+        "list_score": 0.816667,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.76773,
+        "cost": 0.012577
+      },
+      "e519085a4bfc0211f4139c332bc3d60c.pdf": {
+        "list_score": 0.215873,
+        "list_rows": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.895568,
+        "cost": 0.049927
+      },
+      "e8dcdc39047de03f648321f61583b10f.pdf": {
+        "list_score": 0.795215,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978214,
+        "cost": 0.026503
+      },
+      "e8dda1aad4be9ddf95ced75e544fec69.pdf": {
+        "list_score": 0.051979,
+        "list_rows": 61,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.686381,
+        "cost": 0.059921
+      },
+      "ea99cd29b83332f41d8bc16511f4bd6d.pdf": {
+        "list_score": 0.549798,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.924354,
+        "cost": 0.034596
+      },
+      "ef3f9ec55c8438337f6f45d65b57ceef.pdf": {
+        "list_score": 0.787302,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.758696,
+        "cost": 0.031679
+      },
+      "f07820a290eb3f3ff606b0153c9f38f1.pdf": {
+        "list_score": 0.2,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.843972,
+        "cost": 0.006565
+      },
+      "f3eb65041a1a9704ee706cd259765ddf.pdf": {
+        "list_score": 0.681298,
+        "list_rows": 25,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.966095,
+        "cost": 0.034441
+      },
+      "f6317ae6a3c9975c6a9e65acc6672736.pdf": {
+        "list_score": 0.786061,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.835397,
+        "cost": 0.028634
+      },
+      "fa1d6b17927c2218ccd0abc33e001c3f.pdf": {
+        "list_score": 0.4,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.914894,
+        "cost": 0.01292
+      },
+      "fa565ac45dba24366c6da8b86c775691.pdf": {
+        "list_score": 0.313477,
+        "list_rows": 34,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.7142,
+        "cost": 0.067575
+      }
+    },
+    "realkie_all|Structured output, list every row \u00b7 Claude Sonnet 5.5": {
+      "033f718b16cb597c065930410752c294.pdf": {
+        "list_score": 0.866667,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.985816,
+        "cost": 0.050117
+      },
+      "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
+        "list_score": 0.266667,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.687943,
+        "cost": 0.027398
+      },
+      "08e2649c3291ee569a116260d46e9866.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.02137
+      },
+      "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
+        "list_score": 0.584742,
+        "list_rows": 57,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.919498,
+        "cost": 0.120538
+      },
+      "1220d048d2a75d910c52e7f290e32ca0.pdf": {
+        "list_score": 0.398182,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.489168,
+        "cost": 0.112339
+      },
+      "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
+        "list_score": 0.670588,
+        "list_rows": 20,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.872758,
+        "cost": 0.230459
+      },
+      "1b238269de30dec67297e7ad8630116e.pdf": {
+        "list_score": 0.533333,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.935782,
+        "cost": 0.026247
+      },
+      "1b26192b674944e82347df9cfa3288ff.pdf": {
+        "list_score": 0.481307,
+        "list_rows": 80,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.923543,
+        "cost": 0.276128
+      },
+      "21762bcc61029b7a5020647d7ced6aa5.pdf": {
+        "list_score": 0.703704,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.509062,
+        "cost": 0.140027
+      },
+      "26372a567adab41e404cab267067d73f.pdf": {
+        "list_score": 0.8,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978723,
+        "cost": 0.028812
+      },
+      "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
+        "list_score": 0.4,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.723404,
+        "cost": 0.100661
+      },
+      "33fe0051cbf2e777e47a1e717091c61f.pdf": {
+        "list_score": 0.396633,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.694466,
+        "cost": 0.163019
+      },
+      "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
+        "list_score": 0.733333,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.716312,
+        "cost": 0.030821
+      },
+      "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
+        "list_score": 0.772727,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.96873,
+        "cost": 0.116667
+      },
+      "3b9f33e058641d47cf2ebe76b9382648.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.023509
+      },
+      "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
+        "list_score": 0.787706,
+        "list_rows": 17,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.977416,
+        "cost": 0.074093
+      },
+      "3dabc131205d3a2c74a73eb545494d3f.pdf": {
+        "list_score": 0.85,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.984043,
+        "cost": 0.041963
+      },
+      "4d96667dff249bbfb513294f95313b71.pdf": {
+        "list_score": 0.666667,
+        "list_rows": 69,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.964539,
+        "cost": 0.176985
+      },
+      "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
+        "list_score": 0.8,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.765957,
+        "cost": 0.022674
+      },
+      "536c5c90c803552970cad769b6caef45.pdf": {
+        "list_score": 0.663938,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.892346,
+        "cost": 0.125446
+      },
+      "5b79d718c8ac073a5b3c3ba2162173cb.pdf": {
+        "list_score": 1.0,
+        "list_rows": 85,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.929078,
+        "cost": 0.270509
+      },
+      "5cca3cc07f830f202928faa5a8f316af.pdf": {
+        "list_score": 0.25974,
+        "list_rows": 43,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.921249,
+        "cost": 0.212355
+      },
+      "64e40cb2f126bad63679f19505e8b0bf.pdf": {
+        "list_score": 0.996667,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.999645,
+        "cost": 0.161322
+      },
+      "7429ba503d96718740c2f714598b40a4.pdf": {
+        "list_score": 0.096552,
+        "list_rows": 58,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.691123,
+        "cost": 0.126614
+      },
+      "74c8d84d79f73e08eb87fdd673193ba8.pdf": {
+        "list_score": 0.023077,
+        "list_rows": 182,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.896072,
+        "cost": 0.164521
+      },
+      "75986ca8ed4b97420672b7782390c742.pdf": {
+        "list_score": 0.358667,
+        "list_rows": 4,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.712358,
+        "cost": 0.028851
+      },
+      "77e4c8dfae992bc561e181c9a0fb4251.pdf": {
+        "list_score": 0.733333,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.971631,
+        "cost": 0.021845
+      },
+      "796ff0059c7e2d3310f3d4e6afc66516.pdf": {
+        "list_score": 0.416867,
+        "list_rows": 83,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.725199,
+        "cost": 0.189961
+      },
+      "7bc4cc14d20c04204f81948012da50c9.pdf": {
+        "list_score": 0.6125,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.923316,
+        "cost": 0.062105
+      },
+      "7c4e113ac908349db24caff741a89313.pdf": {
+        "list_score": 1.0,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.787234,
+        "cost": 0.047198
+      },
+      "7ec895784100dd7287978ab5cac9f283.pdf": {
+        "list_score": 0.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680851,
+        "cost": 0.024154
+      },
+      "8064c51e90f5e7bb8b36c1dcf68f9feb.pdf": {
+        "list_score": 0.670401,
+        "list_rows": 99,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.75217,
+        "cost": 0.18635
+      },
+      "8ecb95435a6eeb3dd384d6eb2f007c3c.pdf": {
+        "list_score": 1.0,
+        "list_rows": 0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.021856
+      },
+      "99bcbdbef0480727179f27eb4899b8f8.pdf": {
+        "list_score": 0.5625,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.861259,
+        "cost": 0.221019
+      },
+      "9a5b4d80b3d2fa19526ec0f1fafa1b24.pdf": {
+        "list_score": 0.6,
+        "list_rows": 19,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.744681,
+        "cost": 0.094924
+      },
+      "9bb60d3c7732561e0576613f0ea97ea2.pdf": {
+        "list_score": 0.666636,
+        "list_rows": 392,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.964536,
+        "cost": 1.296777
+      },
+      "9e977067f404eaf0840ff4d8c87edf60.pdf": {
+        "list_score": 0.125,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.906915,
+        "cost": 0.115153
+      },
+      "a501c2b139c99cc56e6d41a8f9df17a1.pdf": {
+        "list_score": 0.2,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.914894,
+        "cost": 0.022216
+      },
+      "aac03825090fe7c0a55c2dffce4605cc.pdf": {
+        "list_score": 0.796052,
+        "list_rows": 46,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978303,
+        "cost": 0.071475
+      },
+      "acd999ab74841ff7c9b8f3e2fb00df9f.pdf": {
+        "list_score": 0.085714,
+        "list_rows": 77,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.682877,
+        "cost": 0.127986
+      },
+      "ad34d418249cfeb23d1986824160016d.pdf": {
+        "list_score": 0.510823,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.572073,
+        "cost": 0.196249
+      },
+      "b55d327a4141362f2b2c9a3eab1a6ba2.pdf": {
+        "list_score": 0.933333,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.540297,
+        "cost": 0.041263
+      },
+      "b798ae73d6da562122e7d2f94e29571e.pdf": {
+        "list_score": 0.101493,
+        "list_rows": 67,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.580948,
+        "cost": 0.182884
+      },
+      "b839a844556a9c3414f0cc8c3f386ebd.pdf": {
+        "list_score": 0.6,
+        "list_rows": 24,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.953841,
+        "cost": 0.081638
+      },
+      "b9c03770cf700075de53e44c70b20f4f.pdf": {
+        "list_score": 1.0,
+        "list_rows": 13,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.991817,
+        "cost": 0.071347
+      },
+      "bd6cfc5de633f9ded20312a2b2169b3f.pdf": {
+        "list_score": 0.533333,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.950355,
+        "cost": 0.052525
+      },
+      "beedfe6996eb6c310858b05c7df6bea3.pdf": {
+        "list_score": 0.412416,
+        "list_rows": 247,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.724725,
+        "cost": 0.699798
+      },
+      "c179dadf6e00d237dbd773f2625979ca.pdf": {
+        "list_score": 0.6,
+        "list_rows": 21,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.099147
+      },
+      "c2c347be879f649389d51e143c7d2b90.pdf": {
+        "list_score": 0.6,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.957447,
+        "cost": 0.097821
+      },
+      "c37905bd2051f90731a3cfbbd6214119.pdf": {
+        "list_score": 0.647431,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.749727,
+        "cost": 0.092251
+      },
+      "c840a967e02f2119ff0ec15a7b782b7e.pdf": {
+        "list_score": 0.641912,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.961906,
+        "cost": 0.159427
+      },
+      "c86d3402da034360ee3b62f8183c3e17.pdf": {
+        "list_score": 0.191304,
+        "list_rows": 22,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.476795,
+        "cost": 0.123055
+      },
+      "c904ae14f36aceb1151d976d74e39e9a.pdf": {
+        "list_score": 0.8,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.907134,
+        "cost": 0.089278
+      },
+      "caa7473ca2633d4a48445cd1d0ef2881.pdf": {
+        "list_score": 0.409524,
+        "list_rows": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.919959,
+        "cost": 0.071908
+      },
+      "cb4e0286d5b42a83c5d505d29d8a775b.pdf": {
+        "list_score": 0.8,
+        "list_rows": 72,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.894532,
+        "cost": 0.172722
+      },
+      "cd3fc7791eda2953c2ef8364bd17418c.pdf": {
+        "list_score": 0.796494,
+        "list_rows": 23,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.744308,
+        "cost": 0.060782
+      },
+      "cee75ca6adb0224732696bff7ee5dc32.pdf": {
+        "list_score": 0.000358,
+        "list_rows": 1490,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.680889,
+        "cost": 0.837509
+      },
+      "cfa6bc56d5a21930a89f42b31ce5de4a.pdf": {
+        "list_score": 0.766667,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.735536,
+        "cost": 0.089554
+      },
+      "d1a83bbb1eeb256a325dab9e0ce6235b.pdf": {
+        "list_score": 0.76523,
+        "list_rows": 309,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.975024,
+        "cost": 0.93327
+      },
+      "d5db82c9c27ffcb1fcf25583fab2feaa.pdf": {
+        "list_score": 0.993141,
+        "list_rows": 54,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.765228,
+        "cost": 0.209952
+      },
+      "d6523f5ba0b04167641f296bd3991e7f.pdf": {
+        "list_score": 0.733333,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.971631,
+        "cost": 0.051548
+      },
+      "d66e599a539fd5f8061a85e5e8c61003.pdf": {
+        "list_score": 0.133333,
+        "list_rows": 36,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.907801,
+        "cost": 0.112992
+      },
+      "dbaedc3226690f4dfc19f401c9b6db2a.pdf": {
+        "list_score": 0.267778,
+        "list_rows": 60,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.709338,
+        "cost": 0.080334
+      },
+      "dc1df85e4e29cc5406286fc8d909f17c.pdf": {
+        "list_score": 0.8,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.865248,
+        "cost": 0.022277
+      },
+      "e0e8f4257b2fc8144b5d1d30d7bfb2ae.pdf": {
+        "list_score": 0.872619,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.773683,
+        "cost": 0.046715
+      },
+      "e519085a4bfc0211f4139c332bc3d60c.pdf": {
+        "list_score": 0.87873,
+        "list_rows": 15,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.987099,
+        "cost": 0.177973
+      },
+      "e8dcdc39047de03f648321f61583b10f.pdf": {
+        "list_score": 0.818793,
+        "list_rows": 16,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.980723,
+        "cost": 0.099835
+      },
+      "e8dda1aad4be9ddf95ced75e544fec69.pdf": {
+        "list_score": 0.295659,
+        "list_rows": 61,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.712304,
+        "cost": 0.242274
+      },
+      "ea99cd29b83332f41d8bc16511f4bd6d.pdf": {
+        "list_score": 0.676445,
+        "list_rows": 10,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.940314,
+        "cost": 0.118231
+      },
+      "ef3f9ec55c8438337f6f45d65b57ceef.pdf": {
+        "list_score": 0.977607,
+        "list_rows": 12,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.991708,
+        "cost": 0.123126
+      },
+      "f07820a290eb3f3ff606b0153c9f38f1.pdf": {
+        "list_score": 0.8,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978723,
+        "cost": 0.024073
+      },
+      "f3eb65041a1a9704ee706cd259765ddf.pdf": {
+        "list_score": 0.970797,
+        "list_rows": 25,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.996893,
+        "cost": 0.134651
+      },
+      "f6317ae6a3c9975c6a9e65acc6672736.pdf": {
+        "list_score": 0.761818,
+        "list_rows": 11,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.9007,
+        "cost": 0.103787
+      },
+      "fa1d6b17927c2218ccd0abc33e001c3f.pdf": {
+        "list_score": 0.4,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.921986,
+        "cost": 0.045704
+      },
+      "fa565ac45dba24366c6da8b86c775691.pdf": {
+        "list_score": 0.329782,
+        "list_rows": 34,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.715934,
+        "cost": 0.275004
+      }
+    }
+  },
+  "pages_per_doc": {
+    "realkie_all": 5.2267
+  },
+  "sections_per_doc": {
+    "realkie_all": 1.0
+  }
+}

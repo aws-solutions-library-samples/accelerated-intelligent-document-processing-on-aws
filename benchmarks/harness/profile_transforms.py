@@ -132,3 +132,25 @@ def short_class_descriptions(cfg: dict[str, Any]) -> None:
         cls["description"] = SHORT_DOCSPLIT_DESCRIPTIONS[name]
     if not classes:
         raise SystemExit("short_class_descriptions: the profile has no classes")
+
+
+ONE_ENTRY_PER_ROW = (
+    " Return one entry for every row printed in the document, in document order. "
+    "List every row, however many there are; never combine, total or summarize rows."
+)
+
+
+def one_entry_per_row(cfg: dict[str, Any]) -> None:
+    """Tell the model to list every row: append ONE_ENTRY_PER_ROW to the description
+    of each class's top-level array fields (RealKIE's `LineItems`)."""
+    changed = 0
+    for cls in cfg.get("classes") or []:
+        for prop in (cls.get("properties") or {}).values():
+            if isinstance(prop, dict) and prop.get("type") == "array":
+                text = (prop.get("description") or "").rstrip()
+                if text and text[-1] not in ".!?":
+                    text += "."
+                prop["description"] = text + ONE_ENTRY_PER_ROW
+                changed += 1
+    if not changed:
+        raise SystemExit("one_entry_per_row: the profile has no top-level array field")
