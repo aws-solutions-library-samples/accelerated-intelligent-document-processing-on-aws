@@ -23,7 +23,7 @@ profile (set AWS_PROFILE=default for the active deployment account).
 Usage:
   AWS_PROFILE=default python test_deployed.py \
       --bucket <idp-working-bucket> \
-      --image <your-page-image>.png \
+      --image ../sample-page.png \
       [--function GENAIIDP-cohere-parse-hook] [--region us-west-2]
 """
 

@@ -1062,7 +1062,7 @@ instance-hour rather than per page.
 ```bash
 cd samples/lambda-hook-inference/GENAIIDP-cohere-parse-hook
 export COHERE_API_KEY="your-api-key"
-python test_local.py <your-page-image>.png   # markdown + table/figure geometry
+python test_local.py ../sample-page.png   # markdown + table/figure geometry
 python test_translation.py                       # offline unit tests (no API/AWS)
 ```
 

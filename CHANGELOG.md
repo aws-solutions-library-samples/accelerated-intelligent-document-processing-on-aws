@@ -104,7 +104,7 @@ This release tightens access controls across the solution: who can change config
 
 - **`make test` and `make test-packages-cicd` run several test suites at once.** The running suites share every CPU of the machine by default; `TEST_CPUS=4` caps them at four CPUs, and `TEST_CPUS=1` runs one suite at a time with its output shown live. Both commands stop with an error when `PYTEST_WORKERS` or `PYTEST_XDIST` is set without `TEST_CPUS`, which replaces them there. See [Testing](docs/testing.md). (#3076)
 
-- **Function images no longer carry the `idp_common` library's own test code, and a sample image has been removed.** The `idp_common` wheel had been installing its `tests` and `manual_tests` packages into every function image that uses it; it now holds only the library. One sample image was removed from `samples/` and from the sample documents a stack offers, and the examples that used it now use other documents.
+- **Function images no longer carry the `idp_common` library's own test code, and a sample image has been removed.** The `idp_common` wheel had been installing its `tests` and `manual_tests` packages into every function image that uses it; it now holds only the library. One sample image was removed from `samples/` and from the sample documents a stack offers; the license notebook and test that used it now draw a fictitious card, and the inference-hook walkthroughs use a page of the synthetic insurance sample.
 
 ### Fixed
 
