@@ -94,7 +94,7 @@ This release tightens access controls across the solution: who can change config
 
 - **The migration guide's private-network procedure has been verified end to end.** An upstream `v0.6.9-tf.0` deployment using `private_network` migrates in place into the same VPC with `DeployInVPC=true`. The guide now says upstream's releases do not deploy this shape as released, gives a command that reads the old subnets and security group, and explains that once the old deployment is destroyed its Lambda network interfaces are left `available`, with the command that finds them. See [Private network (VPC)](docs/terraform-migration.md#private-network-vpc) (#2002).
 
-- **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.0, installable on Terraform deployments.** Both now read their host values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
+- **The marketplace catalog lists Monitor (Beta) and Auto Optimizer (Beta) at 0.2.1, installable on Terraform deployments.** Both now read their host values from Parameter Store, and on a Terraform deployment the web UI offers their published Terraform modules ([Feature Platform developer guide](docs/feature-platform-developer-guide.md)).
 
 - **Install and Update on the Extensions page open one dialog on both kinds of host, with a command ready to paste.** A CloudFormation host offers the pre-filled console stack and the `idp-feature-cli deploy` command; a Terraform host offers its Terraform configuration and its command. Every value is filled in by the host, and anything it cannot know is explained beside it rather than left as a placeholder. See [Installing, updating and uninstalling from the Extensions page](docs/feature-platform.md#installing-updating-and-uninstalling-from-the-extensions-page). ([#2889](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2889))
 
@@ -105,6 +105,8 @@ This release tightens access controls across the solution: who can change config
 - **The upgrade neutraliser's role is denied every API resolver, with no exception.** The exception it kept for the MCP credential manager served only some December 2026 development builds, and no release needs it ([AWS services and IAM roles](docs/aws-services-and-roles.md), #2783).
 
 - **`make test` and `make test-packages-cicd` run several test suites at once.** The running suites share every CPU of the machine by default; `TEST_CPUS=4` caps them at four CPUs, and `TEST_CPUS=1` runs one suite at a time with its output shown live. Both commands stop with an error when `PYTEST_WORKERS` or `PYTEST_XDIST` is set without `TEST_CPUS`, which replaces them there. See [Testing](docs/testing.md). (#3076)
+
+- **Function images no longer carry the `idp_common` library's own test code, and a sample image has been removed.** The `idp_common` wheel had been installing its `tests` and `manual_tests` packages into every function image that uses it; it now holds only the library. One sample image was removed from `samples/` and from the sample documents a stack offers; the license notebook and test that used it now draw a fictitious card, and the inference-hook walkthroughs use a page of the synthetic insurance sample.
 
 ### Fixed
 

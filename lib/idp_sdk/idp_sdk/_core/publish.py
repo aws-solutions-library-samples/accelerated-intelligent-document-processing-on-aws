@@ -2528,11 +2528,6 @@ STDERR:
             "US passport application form.",
             "ds11-passport-application",
         ),
-        "old_cal_license.png": (
-            "California Driver License",
-            "Driver license image sample.",
-            None,
-        ),
         "w2": (
             "W-2 Forms",
             "Batch of W-2 tax form documents.",
