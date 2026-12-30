@@ -58,6 +58,7 @@ from idp_sdk._core.third_party import (
     notice,
     publishing,
     rpmdb,
+    upstream_licences,
     webui,
 )
 
@@ -528,7 +529,10 @@ def test_other_artifacts_are_identified(layout, tmp_path, terraform_archive):
     assert unknown.declared == "" and "not identified" in unknown.notes
     assert _by_name(found, "model-x").declared == "Apache-2.0"
     assert _by_name(found, "CPython").version == "3.12.16"
-    assert _by_name(found, "libgfortran.so.5.0.0 (in the numpy wheel)").declared == ""
+    assert (
+        _by_name(found, "libgfortran.so.5.0.0 (in the numpy wheel)").declared
+        == "GPL-3.0-or-later WITH GCC-exception-3.1"
+    )
     assert _by_name(found, "licence files in /var/task/vendor").images == {"good"}
     assert (
         _by_name(
@@ -1167,6 +1171,86 @@ def test_a_bundled_library_takes_its_licence_from_the_wheel_s_section_for_it(
     brotli = _by_name(found, "libbrotlicommon.so.1.1.0 (in the pillow wheel)")
     assert aom.declared == "BSD-style" and "'AOM'" in aom.notes[0]
     assert brotli.declared == "MIT" and "'BROTLI'" in brotli.notes[0]
+
+
+def test_every_gcc_runtime_library_a_wheel_bundles_is_attributed_to_gcc(tmp_path):
+    """The three wheels of the generator image, as their licence files are shaped:
+    opencv-python's names no section for libgfortran, scipy's has one whose
+    licence the generator read as BSD-style, scikit-learn's has the GCC section.
+    Each GCC runtime library takes GCC's licence and texts whatever the wheel's
+    files say; a library that is not GCC's keeps the wheel's section."""
+    site = "usr/local/lib/python3.12/site-packages"
+    gcc_section = (
+        "----\nName: GCC runtime library\nFiles: scikit_learn.libs/libgomp*.so*\n"
+        f"{GPL3_TEXT}\nGCC RUNTIME LIBRARY EXCEPTION\nVersion 3.1, 31 March 2009\n"
+    )
+    files = {
+        f"{site}/opencv_python-4.11.0.dist-info/METADATA": metadata(
+            "opencv-python", "4.11.0", "License: Apache 2.0"
+        ),
+        f"{site}/opencv_python-4.11.0.dist-info/licenses/LICENSE": MIT_TEXT.encode(),
+        f"{site}/opencv_python-4.11.0.dist-info/licenses/LICENSE-3RD-PARTY.txt": (
+            f"libvpx is redistributed within opencv-python.\n{APACHE_TEXT}\n".encode()
+        ),
+        f"{site}/opencv_python.libs/libgfortran-af03c508.so.5.0.0": b"\x7fELF gfortran",
+        f"{site}/scipy-1.16.0.dist-info/METADATA": metadata(
+            "scipy", "1.16.0", "License-Expression: BSD-3-Clause"
+        ),
+        f"{site}/scipy-1.16.0.dist-info/licenses/LICENSE.txt": (
+            "Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.\n"
+            "Redistribution and use in source and binary forms, with or without "
+            "modification, are permitted (BSD-style)\n"
+            "----\nName: libquadmath\nFiles: scipy.libs/libquadmath*.so\n"
+            "License: LGPL-2.1-or-later\n"
+            "----\nName: OpenBLAS\nFiles: scipy.libs/libscipy_openblas*.so\n"
+            "License: BSD-3-Clause\n"
+            f"{gcc_section.replace('libgomp', 'libgfortran')}"
+        ).encode(),
+        f"{site}/scipy.libs/libgfortran-daac5196-038a5e3c.so.5.0.0": b"\x7fELF gf2",
+        f"{site}/scipy.libs/libquadmath-96973f99.so.0.0.0": b"\x7fELF quadmath",
+        f"{site}/scipy.libs/libscipy_openblas-68440149.so": b"\x7fELF openblas",
+        f"{site}/scikit_learn-1.7.0.dist-info/METADATA": metadata(
+            "scikit-learn", "1.7.0", "License-Expression: BSD-3-Clause"
+        ),
+        f"{site}/scikit_learn-1.7.0.dist-info/licenses/COPYING": (
+            f"BSD 3-Clause License\n{gcc_section}"
+        ).encode(),
+        f"{site}/scikit_learn.libs/libgomp-dcaa4144.so.1.0.0": b"\x7fELF gomp",
+        f"{site}/scikit_learn.libs/libgcc_s-0a1b2c3d.so.1": b"\x7fELF gcc_s",
+    }
+    out = Layout(tmp_path / "oci")
+    out.image("generator", out.blob(_tar_layer(files)))
+    found = images.inventory(out.write(), workers=1)
+    gcc = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)[
+        ("native-library", "GCC runtime library", "")
+    ]
+    gcc_texts = {text for _source, text in gcc.files}
+    assert any(t.startswith("GCC RUNTIME LIBRARY EXCEPTION") for t in gcc_texts)
+    assert any("GNU GENERAL PUBLIC LICENSE" in t for t in gcc_texts)
+    for name in (
+        "libgfortran.so.5.0.0 (in the opencv_python wheel)",
+        "libgfortran.so.5.0.0 (in the scipy wheel)",
+        "libquadmath.so.0.0.0 (in the scipy wheel)",
+        "libgomp.so.1.0.0 (in the scikit_learn wheel)",
+        "libgcc_s.so.1 (in the scikit_learn wheel)",
+    ):
+        library = _by_name(found, name)
+        assert library.declared == "GPL-3.0-or-later WITH GCC-exception-3.1", name
+        assert {found.texts[d] for d in library.texts} == gcc_texts, name
+        assert library.homepage == "https://gcc.gnu.org/", name
+    openblas = _by_name(found, "libscipy_openblas.so (in the scipy wheel)")
+    assert openblas.declared.startswith("BSD") and not openblas.registry_name
+    assert "its licence is the section headed" in openblas.notes[0]
+    built = notice.build(
+        version="9.9.9",
+        components=found.components,
+        texts=found.texts,
+        images=found.images,
+    )
+    gomp = entry(built.text(), "libgomp.so.1.0.0 (in the scikit_learn wheel)")
+    assert "\nLicense: GPL-3.0-or-later WITH GCC-exception-3.1\n" in gomp
+    assert "GCC RUNTIME LIBRARY EXCEPTION" in gomp
+    assert not [e for e in built.blockers if "(in the" in e.component.name]
 
 
 def test_first_party_packages_are_recognised_and_their_licence_is_stated(uncatalogued):

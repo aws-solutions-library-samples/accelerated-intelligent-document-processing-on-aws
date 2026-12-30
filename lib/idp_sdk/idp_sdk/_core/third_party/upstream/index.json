@@ -1668,6 +1668,26 @@
    "note": "Terraform 1.17.1: the file is byte-identical to terraform in HashiCorp's terraform_1.17.1_linux_arm64.zip release archive; it is in the image of the extension Terraform runner, which later releases do not build; the licence is the LICENSE of the hashicorp/terraform repository at the v1.17.1 tag"
   },
   {
+   "kind": "native-library",
+   "name": "GCC runtime library",
+   "version": "",
+   "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+   "address": "https://gcc.gnu.org/",
+   "files": [
+    {
+     "file": "texts/gcc-releases-gcc-14.2.0-COPYING3",
+     "source": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING3",
+     "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    {
+     "file": "texts/gcc-releases-gcc-14.2.0-COPYING.RUNTIME",
+     "source": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/COPYING.RUNTIME",
+     "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74"
+    }
+   ],
+   "textNote": "GCC licenses its runtime libraries under GPL-3.0-or-later with the GCC Runtime Library Exception 3.1; the texts are GCC's COPYING3 and COPYING.RUNTIME from its repository at the releases/gcc-14.2.0 tag, byte-identical at releases/gcc-10.1.0, so they do not depend on the GCC release that built the library"
+  },
+  {
    "kind": "go-module",
    "name": "github.com/davecgh/go-spew",
    "version": "v1.1.1",
