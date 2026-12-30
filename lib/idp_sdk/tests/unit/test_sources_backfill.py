@@ -435,3 +435,18 @@ def test_the_notice_hook_is_called_when_the_checkout_has_it(monkeypatch):
         _backfill_notice("report", True, None, "b", None, "/repo")
     monkeypatch.setitem(sys.modules, "idp_sdk._core.third_party", None)
     assert "not generated" in _backfill_notice("report", True, None, "b", None, "/repo")
+
+
+def test_a_key_of_the_same_size_without_a_recorded_sha256_is_a_conflict(
+    release, checkout, tmp_path
+):
+    release.put_object(
+        Bucket=BUCKET,
+        Key=f"{PREFIX}/{VERSION}/sources/gdbm-1.19-2.src.rpm",
+        Body=b"x" * len(SRPM),
+    )
+    report = _run(release, checkout, tmp_path, dry_run=True)
+    assert (
+        f"{PREFIX}/{VERSION}/sources/gdbm-1.19-2.src.rpm"
+        in report.targets[0].plan_conflicts
+    )

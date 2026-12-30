@@ -390,12 +390,12 @@ def backfill(
         root = f"{target.prefix_and_version}/{SOURCES_DIR}"
         for package in target.packages:
             key = f"{root}/{package.file_name}"
-            exists, sha, size = _exists(planner, bucket, key)
+            exists, sha, _size = _exists(planner, bucket, key)
             if not exists:
                 target.plan_new.append(key)
-            elif sha == package.sha256 or (
-                sha is None and size == package.size and s3 is None
-            ):
+            elif sha == package.sha256:
+                # Only the recorded SHA-256 proves the bytes: a key of the same size
+                # with none is a conflict in the plan, as it is in the upload.
                 target.plan_present.append(key)
             else:
                 target.plan_conflicts.append(key)
