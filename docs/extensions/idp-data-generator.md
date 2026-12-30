@@ -227,6 +227,22 @@ underneath every library in the container. One caveat: an error that arrives *mi
 cannot be retried by the SDK, so a failure after a long run is still possible and simply
 re-running is the remedy.
 
+## Third-party sources and fonts
+
+Each release of this extension publishes, in its own
+`<release location>/extensions/idp-data-generator/<extension version>/sources/`,
+the source of the runtime image's components that no Debian package installed
+and that are a language runtime or under a copyleft or dual licence: its CPython,
+certifi, svglib and pyphen, and the FFmpeg and Qt libraries the opencv-python wheel
+bundles, with opencv-python's own source. `/usr/share/doc/idp/SOURCES.txt` in the
+image lists each file and its SHA-256, and `SOURCES-MANIFEST.json` beside them lists
+their versions and licences. See [Third-party sources](../deployment.md#third-party-sources).
+
+The scan and fax effects never download a font. The image carries the Indie Flower
+font (SIL Open Font License 1.1) in `/home/appuser/fonts/`, where augraphy's
+Scribbles effect looks, and the generator draws handwriting with it whatever font
+the model asks for.
+
 ## Command line
 
 The [`idp-cli bootstrap`](../idp-cli.md) command runs the same synthesis pipeline

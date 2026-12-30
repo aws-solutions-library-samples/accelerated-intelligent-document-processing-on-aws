@@ -344,11 +344,19 @@ def held_packages(spec: Spec, images) -> list:
     return [p for p in spec.packages if p.key in keys]
 
 
-def check_images(spec: Spec, images: list, notices: bool = True) -> list:
-    """Problems with a layout's images: each image's, then the groups' completeness."""
+def check_images(
+    spec: Spec, images: list, notices: bool = True, complete: bool = True
+) -> list:
+    """Problems with a layout's images: each image's, then the groups' completeness.
+
+    ``complete=False`` checks each image only, for some of a release's images (an
+    extension's, in a backfill), which need not hold everything their groups list.
+    """
     problems: list = []
     for image in images:
         problems += check_image(spec, image, notices)
+    if not complete:
+        return problems
     held = {p.key for p in held_packages(spec, images)}
     present = {i.group for i in images if i.group is not None}
     for entry in spec.not_shipped:
@@ -366,7 +374,7 @@ def check_images(spec: Spec, images: list, notices: bool = True) -> list:
                 )
     for group in sorted(present):
         count = sum(1 for i in images if i.group == group)
-        for package in spec.for_group(group):
+        for package in spec.for_group(group, current=True):
             if package.key not in held:
                 problems.append(
                     f"third-party-sources.json lists {package.name} {package.version} "

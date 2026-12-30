@@ -225,7 +225,7 @@ def _release_location(
 
 def _backfill_notice(
     report, dry_run: bool, s3, bucket: str, log, repo_root, blockers=None,
-    tarball_cache=None,
+    tarball_cache=None, maven_repositories=(),
 ) -> str:  # fmt: skip
     """The third-party notice for a backfilled release, from the notice generator.
 
@@ -247,6 +247,7 @@ def _backfill_notice(
             # rule: one with a blocker is not written.
             refuse_blockers=True,
             tarball_cache=tarball_cache,
+            maven_repositories=list(maven_repositories),
         )  # fmt: skip
     except Exception as error:  # noqa: BLE001 - the generator's BackfillError
         raise IDPStackError(
@@ -1269,9 +1270,9 @@ class PublishOperation:
         ``third-party-sources.json``; [] if none.
 
         A component in the class whose source a release publishes (a copyleft or
-        dual licence) must be covered by the spec's web UI group. An extension's UI
-        (``label`` other than ``"the web UI"``) has no group, so any such component
-        in it is a problem. See ``idp_sdk/_core/sources/release.check_web_ui``.
+        dual licence) is a problem: an extension's UI has no group of the spec, so
+        no source is published for it. ``label`` names the UI in the messages. See
+        ``idp_sdk/_core/sources/release.check_web_ui``.
         """
         from pathlib import Path
 
@@ -1283,7 +1284,9 @@ class PublishOperation:
             spec = sources.load_spec(Path(project_dir))
         except sources.SourcesError as error:
             return [str(error)]
-        return sources.release.check_web_ui(spec, ui_components, label)
+        return sources.release.check_web_ui(
+            spec, ui_components, label, extension_ui=True
+        )
 
     def backfill_compliance(
         self,
@@ -1297,6 +1300,7 @@ class PublishOperation:
         cache_dir: Optional[str] = None,
         seed_layouts: Optional[List[str]] = None,
         log=None,
+        image_work_dir: Optional[str] = None,
     ) -> BackfillResult:
         """Add the third-party sources to a published release.
 
@@ -1328,6 +1332,10 @@ class PublishOperation:
             cache_dir: Blob and download cache (default ``<source_dir>/.aws-sam/backfill``).
             seed_layouts: Local OCI layouts whose blobs are used when they hash to
                 the release's digests.
+            image_work_dir: An image engine work directory (default
+                ``<source_dir>/.aws-sam/images/work`` when it exists), whose Maven
+                repository identifies the classes shaded into a released jar, as a
+                publish's scan does; without one those classes are not identified.
 
         The third-party notice is generated before anything is written; while it has
         anything a strict publish refuses (``publishing.strict_problems``: a blocker,
@@ -1358,6 +1366,10 @@ class PublishOperation:
                 )
             bucket, prefix = bucket or found[0], prefix or found[1]
         signed = None if dry_run else boto3.client("s3", region_name=region)
+        work = Path(image_work_dir) if image_work_dir else root / ".aws-sam/images/work"
+        work = work if work.is_dir() else None
+        repository = work / "cache" / "maven-repository" if work else None
+        maven = [repository] if repository and repository.is_dir() else []
 
         def run(upload: bool):
             return bf.backfill(
@@ -1366,6 +1378,7 @@ class PublishOperation:
                 dry_run=not upload, s3=signed if upload else None,
                 seeds=[Path(p) / "blobs" / "sha256" for p in seed_layouts or []],
                 log=log or (lambda _m: None),
+                work_dir=work,
             )  # fmt: skip
 
         blockers: dict = {}
@@ -1379,8 +1392,9 @@ class PublishOperation:
                 # The notice is checked before anything is written: a notice with a
                 # blocker is not published, so neither are the sources beside it.
                 _backfill_notice(
-                    report, True, None, bucket, log, root, blockers, npm_cache
-                )
+                    report, True, None, bucket, log, root, blockers, npm_cache,
+                    maven,
+                )  # fmt: skip
                 if blockers:
                     raise IDPStackError(
                         "Backfill refused before writing anything: the notices have "
@@ -1398,7 +1412,7 @@ class PublishOperation:
                 raise IDPConfigurationError(message) from None
             raise IDPStackError(f"Backfill failed: {message}") from None
         notice = _backfill_notice(
-            report, dry_run, signed, bucket, log, root, blockers, npm_cache
+            report, dry_run, signed, bucket, log, root, blockers, npm_cache, maven
         )
         failures = list(report.failures) + [
             f"{label}: the notice: {problem}"

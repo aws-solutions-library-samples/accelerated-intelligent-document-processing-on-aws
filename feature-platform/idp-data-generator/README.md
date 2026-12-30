@@ -78,6 +78,21 @@ reason: a fresh build resolved a newer svglib than the pinned source, and the
 publish refused it. See the deployment guide's
 [Third-party sources](../../docs/deployment.md#third-party-sources).
 
+### Fonts for the scan effects
+
+augraphy's `Scribbles` effect draws handwriting with a TrueType font. Left to
+itself it looks for `fonts/*.ttf` under the working directory and, finding none,
+downloads a font archive from Font Squirrel; and it fetches any font URL it is
+given, which the model choosing the effects can supply. Neither happens here. The
+image carries Indie Flower (SIL Open Font License 1.1, copied unmodified from the
+Google Fonts repository) at `/home/appuser/fonts/IndieFlower-Regular.ttf`, under
+the runtime's working directory, with its licence at
+`/usr/share/doc/idp/indie-flower/OFL.txt`, and the synthesis adapter
+(`idp_common.synthesis.engine._scribbles_without_downloads`) builds every
+`Scribbles` SEED asks for with `scribbles_text_font` set to that directory
+(`IDP_SYNTHESIS_FONT_DIR`), whatever the model passed. Without the font it draws
+line scribbles instead of text.
+
 ### Dependency isolation (important)
 
 `seed-data` brings its own numpy 2.x stack (opencv/scikit-image/numba) and its own

@@ -67,3 +67,63 @@ def test_no_third_party_sources_and_no_images_skip_the_step(
     )
     publisher._publish_third_party_sources(object(), "bucket", PREFIX, None, {})
     assert third_party_sources_calls == []
+
+
+def test_the_step_passes_the_engine_work_dir_so_the_scan_reads_the_build(
+    demo_feature_project, third_party_sources_calls, tmp_path
+):
+    images = SimpleNamespace(
+        checkout=tmp_path / "checkout",
+        layout_dir=tmp_path / "oci",
+        work_dir=tmp_path / "work",
+    )
+    FeaturePublisher(demo_feature_project)._publish_third_party_sources(
+        object(), "bucket", PREFIX, images, {}
+    )
+    (call,) = third_party_sources_calls
+    assert call["work_dir"] == str(tmp_path / "work")
+
+
+def _ui_notice(*components):
+    return SimpleNamespace(entries=[SimpleNamespace(component=c) for c in components])
+
+
+def test_an_extension_ui_with_a_copyleft_component_stops_the_publish(
+    demo_feature_project, tmp_path, monkeypatch
+):
+    seen = []
+
+    def check(self, project_dir, components, label):
+        seen.append((project_dir, [c.name for c in components], label))
+        return [f"{label} holds dompurify 3.5.0"] if components else []
+
+    monkeypatch.setattr(PublishOperation, "check_ui_sources", check)
+    publisher = FeaturePublisher(demo_feature_project)
+    manifest = SimpleNamespace(featureId="demo-feature")
+    ui = SimpleNamespace(name="dompurify", web_ui=True)
+    image_only = SimpleNamespace(name="certifi", web_ui=False)
+    with pytest.raises(RuntimeError, match="holds dompurify"):
+        publisher._check_ui_sources(
+            manifest, _images(tmp_path), _ui_notice(ui, image_only), {}
+        )
+    # Only the UI's entries are checked, against the platform checkout.
+    assert seen == [
+        (str(tmp_path / "checkout"), ["dompurify"], "the demo-feature extension's UI")
+    ]
+
+
+def test_the_ui_check_is_skipped_without_images_a_notice_or_with_the_flag(
+    demo_feature_project, tmp_path, monkeypatch
+):
+    def refuse(self, *args, **kwargs):
+        raise AssertionError("the UI check ran")
+
+    monkeypatch.setattr(PublishOperation, "check_ui_sources", refuse)
+    publisher = FeaturePublisher(demo_feature_project)
+    manifest = SimpleNamespace(featureId="demo-feature")
+    notice = _ui_notice(SimpleNamespace(name="dompurify", web_ui=True))
+    publisher._check_ui_sources(manifest, None, notice, {})
+    publisher._check_ui_sources(manifest, _images(tmp_path), None, {})
+    publisher._check_ui_sources(
+        manifest, _images(tmp_path), notice, {"third_party_sources": False}
+    )

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "about": "The Test Set Generator's AgentCore Runtime container, built at publish time by the dockerfile recipe (lib/idp_sdk/idp_sdk/_core/images/dockerfile_build.py) from Dockerfile in this directory. The build context is this directory, and lib/idp_common_pkg is the named context idp_common_pkg; both are the files git tracks there. The Debian Python base is pinned by digest here (a --registry-mirror rewrites its host). The Dockerfile's RUN steps install Debian packages and Python wheels for arm64, so the build needs an arm64 host, QEMU (it is qemuSafe: its two-stage build built under QEMU on an x86_64 host in December 2026, in 497 s) or the remote arm64 builder. requiredFiles names the LICENSE and NOTICE that the pinned seed-data wheel installs into its dist-info (the path carries the Python and seed-data versions the Dockerfile pins), so a build whose image lacks either is refused.",
+  "about": "The Test Set Generator's AgentCore Runtime container, built at publish time by the dockerfile recipe (lib/idp_sdk/idp_sdk/_core/images/dockerfile_build.py) from Dockerfile in this directory. The build context is this directory, and lib/idp_common_pkg is the named context idp_common_pkg; both are the files git tracks there. The Debian Python base is pinned by digest here (a --registry-mirror rewrites its host). The Dockerfile's RUN steps install Debian packages and Python wheels for arm64, so the build needs an arm64 host, QEMU (it is qemuSafe: its two-stage build built under QEMU on an x86_64 host in December 2026, in 497 s) or the remote arm64 builder. requiredFiles names the LICENSE and NOTICE that the pinned seed-data wheel installs into its dist-info (the path carries the Python and seed-data versions the Dockerfile pins), so a build whose image lacks either is refused. It also names the font augraphy's Scribbles draws text with and the font's licence, which the Dockerfile copies in so nothing downloads a font at run time.",
   "dockerfile": "Dockerfile",
   "context": {
     "path": "."
@@ -15,7 +15,9 @@
   },
   "requiredFiles": [
     "/usr/local/lib/python3.12/site-packages/seed_data-0.0.7.dist-info/licenses/LICENSE",
-    "/usr/local/lib/python3.12/site-packages/seed_data-0.0.7.dist-info/licenses/NOTICE"
+    "/usr/local/lib/python3.12/site-packages/seed_data-0.0.7.dist-info/licenses/NOTICE",
+    "/home/appuser/fonts/IndieFlower-Regular.ttf",
+    "/usr/share/doc/idp/indie-flower/OFL.txt"
   ],
   "qemuSafe": true,
   "timeoutMinutes": 120

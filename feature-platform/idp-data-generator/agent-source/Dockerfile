@@ -138,6 +138,22 @@ COPY runtime/*.py /app/
 # handler.py imports no sibling module, so nothing needs it there.
 ENV PYTHONSAFEPATH=1
 RUN useradd --create-home --uid 10001 appuser
+
+# The font augraphy's Scribbles draws text with, so it never downloads one.
+# Scribbles looks for fonts/*.ttf under the working directory (/home/appuser) and
+# otherwise fetches a font archive from Font Squirrel at run time; the synthesis
+# adapter (idp_common.synthesis.engine._scribbles_without_downloads) also points
+# every Scribbles the model asks for at this directory, IDP_SYNTHESIS_FONT_DIR,
+# so a font URL the model supplies is never fetched. Indie Flower (SIL Open Font
+# License 1.1) is fonts/IndieFlower-Regular.ttf and fonts/OFL.txt in this build
+# context, copied unmodified from ofl/indieflower/ of github.com/google/fonts at
+# commit 0b58fb370093f9a9f4ff785d94405710b79de67c; their SHA-256 values are pinned
+# by scripts/tests/test_data_generator_image.py. The font stays root-owned and
+# world-readable, like /app: Scribbles only reads it, and the runtime user cannot
+# replace it.
+COPY fonts/IndieFlower-Regular.ttf /home/appuser/fonts/IndieFlower-Regular.ttf
+COPY fonts/OFL.txt /usr/share/doc/idp/indie-flower/OFL.txt
+ENV IDP_SYNTHESIS_FONT_DIR=/home/appuser/fonts
 USER appuser
 WORKDIR /home/appuser
 

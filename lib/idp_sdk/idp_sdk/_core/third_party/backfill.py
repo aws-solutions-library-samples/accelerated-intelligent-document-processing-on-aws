@@ -98,8 +98,12 @@ def backfill_notice(
     blockers: dict | None = None,
     refuse_blockers: bool = False,
     tarball_cache: Path | None = None,
+    maven_repositories: list | None = None,
 ) -> str:
     """Write each target's notice; one sentence saying what was (or would be) written.
+
+    ``maven_repositories`` are read to identify the classes shaded into a jar, as a
+    publish's scan reads the image engine's.
 
     ``existing_keys``: the notice keys a caller's plan already found in the bucket
     (the backfill's anonymous check), used instead of checking again, so that a dry
@@ -117,7 +121,12 @@ def backfill_notice(
         prefix = str(target.prefix_and_version).strip("/")
         notice = release_notice(
             version=str(report.version),
-            images_found=scan_images(Path(target.layout), repo_root=repo_root, log=log),
+            images_found=scan_images(
+                Path(target.layout),
+                repo_root=repo_root,
+                log=log,
+                maven_repositories=[Path(p) for p in maven_repositories or []],
+            ),
             ui=_ui(
                 getattr(target, "lockfiles", None), tarball_cache, repo_root=repo_root
             ),

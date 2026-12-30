@@ -20,7 +20,8 @@
   ``version`` template built from the groups (``{version}.{build}``).
   ``contentRequired`` makes a file the path matches but the content does not a
   finding of its own, at a version no package lists, so a version string that
-  moves fails the check instead of hiding the component;
+  moves fails the check instead of hiding the component (such a file is read
+  whatever its size, so ``maxSize`` does not apply to it);
 * ``notShipped``: components a detector finds whose licence asks for no source,
   each with the groups it is in and the reason. They are kept in their own file,
   ``images/third-party-sources-allowlist.json``, because each one turns the check off
@@ -35,7 +36,10 @@
   downloaded archive that must hold a given text, and ``licenceFiles`` the licence
   texts every image of its groups that holds it must carry, each at its path in the
   image with its SHA-256 and, for one the image build adds itself, the checked-in
-  ``copy`` it is made from. ``covers`` names the components of the third-party
+  ``copy`` it is made from. ``retiredAfter`` names the last release whose images
+  hold a package a later release no longer ships: it covers that release's
+  components (for ``idp-cli backfill-compliance``), and no current image's notice
+  lists it or is required to hold it. ``covers`` names the components of the third-party
   inventory (``idp_sdk._core.third_party``) the package is the source of: each a
   ``kind``, a ``name`` (or ``re:<pattern>`` over the whole name) and a ``version``
   (the package's own when left out). A component in the class whose source a
@@ -156,6 +160,10 @@ class Package:
     description: str = ""
     licence_files: tuple = ()
     covers: tuple = ()
+    #: The last release whose images hold the package, for a component a later
+    #: release no longer ships (``retiredAfter``): it still covers that release's
+    #: components in a backfill, and is in no current notice.
+    retired_after: str = ""
 
     @property
     def file_name(self) -> str:
@@ -219,8 +227,14 @@ class Spec:
                 return name
         return None
 
-    def for_group(self, group: str) -> list:
-        return [p for p in self.packages if group in p.groups]
+    def for_group(self, group: str, current: bool = False) -> list:
+        """The packages of ``group``; with ``current``, only those today's images
+        hold (not ``retiredAfter`` an earlier release)."""
+        return [
+            p
+            for p in self.packages
+            if group in p.groups and not (current and p.retired_after)
+        ]
 
     def group_for_base(self, base_image: str | None) -> str | None:
         """The group of the images built ``FROM`` the lock entry ``base_image``."""
@@ -363,6 +377,14 @@ def _licence_file(entry: dict, where: str) -> LicenceFile:
     return LicenceFile(path, sha, str(_need(entry, "from", where)), copy)
 
 
+def _retired_after(value: object, where: str) -> str:
+    if value is None:
+        return ""
+    if not re.fullmatch(r"\d+\.\d+\.\d+", str(value)):
+        raise SourcesError(f"{where}: retiredAfter {value!r} is not a release version")
+    return str(value)
+
+
 def _cover(entry: dict, where: str) -> Cover:
     kind = str(_need(entry, "kind", where))
     name = str(_need(entry, "name", where))
@@ -432,9 +454,14 @@ def parse_spec(text: str) -> Spec:
         _need(group, "title", f"group {key}")
         named = [k for k in ("baseImage", "baseDigest") if k in group]
         if group.get("webUi"):
-            if named or group["webUi"] is not True or "extension" in group:
+            if (
+                named
+                or group["webUi"] is not True
+                or {"extension", "distribution"} & set(group)
+            ):
                 raise SourcesError(
-                    f"group {key}: a webUi group has no base image and no extension"
+                    f"group {key}: a webUi group has no base image, extension or "
+                    "distribution"
                 )
             continue
         if len(named) != 1:
@@ -535,6 +562,7 @@ def parse_spec(text: str) -> Spec:
             covers=tuple(
                 _cover(c, f"{where} covers") for c in entry.get("covers") or ()
             ),
+            retired_after=_retired_after(entry.get("retiredAfter"), where),
         )
         if package.key in seen:
             raise SourcesError(
@@ -664,7 +692,7 @@ def render_notice(spec: Spec, group: str) -> str:
         else _DISTRIBUTION_NOTES[info.get("distribution", DISTRIBUTIONS[0])]
     )
     for package in sorted(
-        spec.for_group(group), key=lambda p: (p.name.lower(), p.version)
+        spec.for_group(group, current=True), key=lambda p: (p.name.lower(), p.version)
     ):
         text += (
             f"\n  {package.name} {package.version}\n    licence: {package.licence}\n"
@@ -691,7 +719,7 @@ def image_files(spec: Spec, group: str, project_dir: str | Path) -> dict:
     files = {
         f"{NOTICES_ROOT}/{NOTICE_NAME}": render_notice(spec, group).encode("utf-8")
     }
-    for package in spec.for_group(group):
+    for package in spec.for_group(group, current=True):
         for item in package.licence_files:
             if not item.copy:
                 continue

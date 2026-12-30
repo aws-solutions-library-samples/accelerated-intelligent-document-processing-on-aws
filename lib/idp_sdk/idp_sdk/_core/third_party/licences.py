@@ -100,12 +100,12 @@ def source_published_class(kind: str, declared: str) -> bool:
     """Whether a release publishes the source of a component of ``kind`` declaring
     ``declared``, whatever licence it elects.
 
-    Two classes, the ones Live Meeting Assistant publishes: a language runtime that
-    no package manager installed (CPython, the Java runtime), whatever its licence;
-    and any other component no distribution package manager installed whose
-    declared licence names a family that asks for source (:data:`SOURCE_FAMILIES`),
-    counted before an election, so a dual licence such as ``MPL-2.0 OR Apache-2.0``
-    is in the class.
+    Two classes: a language runtime that no package manager installed (CPython,
+    the Java runtime), whatever its licence; and any other component no
+    distribution package manager installed whose declared licence names a family
+    that asks for source (:data:`SOURCE_FAMILIES`), counted before an election, so
+    a dual licence such as ``MPL-2.0 OR Apache-2.0`` is in the class. They are the
+    same two classes Live Meeting Assistant publishes the source of.
     """
     if kind in DISTRIBUTION_KINDS:
         return False

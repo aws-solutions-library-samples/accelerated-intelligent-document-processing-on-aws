@@ -937,6 +937,7 @@ def inventory(
         owned |= _add_copied_packages(
             collector, image, elf_files, owned, rpm_packages, view
         )
+        _add_project_doc_directories(collector, image, view)
         _add_unowned_binaries(collector, image, elf_files, owned, runtime_roots)
         _add_data_files(
             collector,
@@ -1119,6 +1120,48 @@ def _add_runtimes(
                 ),
                 set(legal.values()),
             )
+
+
+def _add_project_doc_directories(
+    collector: _Collector, image: str, view: ImageView
+) -> None:
+    """Each ``/usr/share/doc/idp/<name>/`` directory no component of the image claims
+    by name is one component, as a ``/licenses/<name>/`` directory is.
+
+    The image build puts the licence texts of a library the base image ships
+    without one there (``gdbm``, ``libxcrypt``), and of a Python distribution whose
+    wheel only points to them (``pyphen``); those are attached to the component of
+    that name. A directory of any other name holds the licence of something the
+    image copies in on its own, such as the Test Set Generator's Indie Flower font
+    (``indie-flower``), and is listed with its text.
+    """
+    groups: dict[str, dict[str, str]] = {}
+    for path, digest in view.licence_files.items():
+        if not path.startswith(layers.PROJECT_DOC_DIR):
+            continue
+        parts = path[len(layers.PROJECT_DOC_DIR) :].split("/")
+        if len(parts) >= 2:
+            groups.setdefault(parts[0], {})[path] = digest
+    claimed = {
+        _canonical(c.name)
+        for c in collector.components.values()
+        if image in c.images and c.kind != "licence-directory"
+    }
+    for name, files in sorted(groups.items()):
+        if _canonical(name) in claimed:
+            continue
+        collector.add(
+            image,
+            Component(
+                "licence-directory",
+                name,
+                "",
+                "",
+                declared_from="text",
+                evidence=f"/{layers.PROJECT_DOC_DIR}{name}/ in the image",
+            ),
+            set(files.values()),
+        )
 
 
 def _add_licence_directories(

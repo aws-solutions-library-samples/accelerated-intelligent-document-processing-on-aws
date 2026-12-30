@@ -326,6 +326,9 @@ def test_the_checked_in_spec_parses_and_its_licence_copies_are_pinned():
         ("qtbase", ("idp-data-generator",)),
         ("readline", ("lambda-python",)),
         ("svglib", ("idp-data-generator",)),
+        ("terraform-provider-aws", ("lambda-python",)),
+        ("terraform-provider-random", ("lambda-python",)),
+        ("terraform-provider-time", ("lambda-python",)),
         ("tqdm", ("lambda-python",)),
     }
     # Every package says which inventory components it is the source of, so the
@@ -1515,7 +1518,9 @@ def test_the_web_ui_is_checked_against_its_group(generator_project):
     assert len(problems) == 1 and "jszip 3.10.1" in problems[0]
     stale = release.check_web_ui(spec, [])
     assert stale and "does not hold" in stale[0]
-    extension = release.check_web_ui(spec, covered, "the x extension's UI")
+    extension = release.check_web_ui(
+        spec, covered, "the x extension's UI", extension_ui=True
+    )
     assert extension and "the x extension's UI holds dompurify" in extension[0]
 
 
@@ -1597,7 +1602,8 @@ def test_a_file_must_match_the_checksum_upstream_publishes(tmp_path):
     path.write_bytes(SDIST)
     url = "https://example.test/pkg-1.0.tar.gz.sha1"
     download = _download({"checksum": {"url": url, "algorithm": "sha1"}})
-    bare = hashlib.sha1(SDIST).hexdigest().encode()  # noqa: S324 - the upstream's checksum
+    # The checksum Maven Central publishes, not a security use.
+    bare = hashlib.sha1(SDIST, usedforsecurity=False).hexdigest().encode()
     assert "sha1" in collect.verify_upstream(
         download, path, fetch=fake_fetch({url: bare})
     )
@@ -2031,3 +2037,127 @@ def test_the_sdk_ui_check_reports_a_malformed_spec(generator_project):
         str(generator_project), [], "the x extension's UI"
     )
     assert problems and "schemaVersion" in problems[0]
+
+
+def test_a_retired_package_covers_an_older_release_and_is_in_no_current_notice(
+    generator_project, tmp_path
+):
+    document = generator_document()
+    retired = json.loads(json.dumps(document["packages"][0]))
+    retired.update(
+        name="old-provider",
+        version="1.0.0",
+        retiredAfter="0.7.0",
+        licenceFiles=[],
+        covers=[{"kind": "binary", "name": "old-provider"}],
+    )
+    retired["downloads"][0]["name"] = "old-provider-1.0.0.src.rpm"
+    document["packages"].append(retired)
+    spec = spec_module.parse_spec(json.dumps(document))
+    package = next(p for p in spec.packages if p.name == "old-provider")
+    assert package.retired_after == "0.7.0"
+    assert "old-provider" not in spec_module.render_notice(spec, "lambda-python")
+    assert package not in spec.for_group("lambda-python", current=True)
+    # No current image holds it, and that is not a stale entry.
+    write_spec(generator_project, document)
+    layout = good_layout(tmp_path / "oci", generator_project)
+    release.check_layouts(
+        generator_project, [layout], tmp_path / "cache", components=[]
+    )
+    # An older release's image that holds it is covered.
+    old = component("binary", "old-provider", "1.0.0", "MPL-2.0", ["fn-a"])
+    _spec, images = release.check_layouts(
+        generator_project, [layout], tmp_path / "c2", components=[old], notices=True
+    )
+    assert "old-provider" in {p.name for p in detect.held_packages(_spec, images)}
+    with pytest.raises(spec_module.SourcesError, match="release version"):
+        spec_module.parse_spec(
+            json.dumps({**document, "packages": [{**retired, "retiredAfter": "next"}]})
+        )
+
+
+def test_an_extension_s_images_alone_are_checked_without_group_completeness(
+    generator_project, tmp_path
+):
+    spec = spec_module.load_spec(generator_project)
+    image = detect.ImageFindings("ext/fn", "lambda-python", "lambda-python", ())
+    assert detect.check_images(spec, [image], notices=False, complete=False) == []
+    assert any(
+        "which none of the layout's" in p
+        for p in detect.check_images(spec, [image], notices=False)
+    )
+
+
+CERTIFI = b"a certifi sdist"
+
+
+def _with_certifi(document: dict) -> dict:
+    document["packages"].append(
+        {
+            "name": "certifi",
+            "version": "2026.11.20",
+            "ecosystem": "pypi",
+            "licence": "MPL-2.0",
+            "groups": ["lambda-python"],
+            "ext": "tar.gz",
+            "sha256": _sha(CERTIFI),
+            "size": len(CERTIFI),
+            "downloads": [
+                {
+                    "name": "certifi-2026.11.20.tar.gz",
+                    "urls": ["https://example.test/certifi-2026.11.20.tar.gz"],
+                    "sha256": _sha(CERTIFI),
+                    "size": len(CERTIFI),
+                }
+            ],
+            "covers": [{"kind": "python", "name": "certifi"}],
+        }
+    )
+    return document
+
+
+def test_an_extension_holding_none_of_the_host_s_components_publishes_cleanly(
+    tmp_path,
+):
+    """The host's spec lists gdbm and certifi for the Lambda Python images and skips
+    xz there; an extension whose one Lambda Python image holds none of them is
+    neither missing those packages nor holding a stale skip entry."""
+    project = write_project(tmp_path / "host", _with_certifi(spec_document()))
+    layout = write_layout(
+        tmp_path / "oci",
+        [("market-ext/fn", PYTHON_BASE, [{}, notice_layer(project, "lambda-python")])],
+    )
+    s3 = FakeS3()
+    result = release.publish_release_sources(
+        s3, "bucket", "ext/1.0.0", project, [layout], tmp_path / "cache", "1.0.0",
+        fetch=fake_fetch({}), components=[],
+    )  # fmt: skip
+    assert result is None and s3.objects == {}
+    # The same layout checked as a whole release is incomplete, as it should be.
+    with pytest.raises(spec_module.SourcesError, match="none of the layout's"):
+        release.check_layouts(project, [layout], tmp_path / "c2", components=[])
+
+
+def test_an_extension_holding_certifi_gets_certifi_s_source(tmp_path):
+    project = write_project(tmp_path / "host", _with_certifi(spec_document()))
+    layout = write_layout(
+        tmp_path / "oci",
+        [("market-ext/fn", PYTHON_BASE, [{}, notice_layer(project, "lambda-python")])],
+    )
+    held = [component("python", "certifi", "2026.11.20", "MPL-2.0", ["market-ext/fn"])]
+    s3 = FakeS3()
+    result = release.publish_release_sources(
+        s3, "bucket", "ext/1.0.0", project, [layout], tmp_path / "cache", "1.0.0",
+        fetch=fake_fetch({"https://example.test/certifi-2026.11.20.tar.gz": CERTIFI}),
+        components=held,
+    )  # fmt: skip
+    assert result is not None
+    assert [p["name"] for p in result.manifest["packages"]] == ["certifi"]
+    assert s3.objects["ext/1.0.0/sources/certifi-2026.11.20.tar.gz"][0] == CERTIFI
+    # A class component the host spec does not cover still fails the extension.
+    other = [component("python", "certifi", "2027.1.1", "MPL-2.0", ["market-ext/fn"])]
+    with pytest.raises(spec_module.SourcesError, match="holds certifi 2027.1.1"):
+        release.publish_release_sources(
+            FakeS3(), "bucket", "ext/1.0.0", project, [layout], tmp_path / "c3",
+            "1.0.0", fetch=fake_fetch({}), components=other,
+        )  # fmt: skip

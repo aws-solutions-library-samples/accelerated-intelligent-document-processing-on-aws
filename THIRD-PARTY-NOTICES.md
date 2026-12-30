@@ -55,8 +55,8 @@ Linux libraries AWS's Python runtime carries in `/var/lang/lib`; certifi (pip's
 vendored copy and the package), pathspec and tqdm in the Lambda images;
 javaparser-core, Saxon-HE and ECJ, shaded into the decision engine's jar;
 dompurify and jszip in the web UI; and, in the Test Set Generator extension's
-runtime image, svglib, pyphen, and the FFmpeg and Qt libraries the opencv-python
-wheel bundles, with opencv-python's own source. The set is derived from the built
+runtime image, its CPython, certifi, svglib, pyphen, and the FFmpeg and Qt libraries
+the opencv-python wheel bundles, with opencv-python's own source. The set is derived from the built
 images and the web UI's module graph by that rule, and `third-party-sources.json`
 pins each source. The release's sources are in `<prefix>/<version>/sources/`, and
 an extension's own (the Test Set Generator's) in

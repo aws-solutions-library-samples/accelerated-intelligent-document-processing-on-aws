@@ -95,8 +95,16 @@ def check_layouts(
     notices: bool = True,
     components: Iterable | None = None,
     work_dir: Path | None = None,
+    whole_release: bool = True,
 ) -> tuple:
     """``(spec, images)`` of the layouts, or :class:`SourcesError` naming every problem.
+
+    ``whole_release`` says the layouts are a whole release (``idp-cli publish``), so
+    the spec's groups are checked for completeness and its ``notShipped`` entries
+    for staleness against them. An extension publish checks only its own images:
+    the spec is the host's, and an extension's images need not hold what the
+    host's groups list, so ``whole_release=False`` checks each image's components,
+    licence files and ``SOURCES.txt`` and nothing about the groups.
 
     ``components`` is the third-party inventory of the layouts' images, when the
     caller has it; otherwise the layouts are scanned (:func:`inventory_components`,
@@ -118,7 +126,7 @@ def check_layouts(
             )
     except detect.ScanError as error:
         raise SourcesError(str(error)) from None
-    problems = detect.check_images(spec, images, notices)
+    problems = detect.check_images(spec, images, notices, complete=whole_release)
     if problems:
         raise SourcesError(
             f"{len(problems)} problem(s) with the images' third-party sources:\n  "
@@ -127,15 +135,21 @@ def check_layouts(
     return spec, images
 
 
-def check_web_ui(spec: Spec, components: Iterable, label: str = "the web UI") -> list:
+def check_web_ui(
+    spec: Spec,
+    components: Iterable,
+    label: str = "the web UI",
+    extension_ui: bool = False,
+) -> list:
     """Problems with a web UI bundle's components (the UI inventory's); [] if none.
 
     Every component in the class whose source a release publishes must be covered by
     a package of the spec's ``webUi`` group, and every package of that group must
-    cover a component of the bundle. ``label`` names the bundle (an extension's UI
-    has no group, so any such component in it is a problem).
+    cover a component of the bundle. ``label`` names the bundle in the messages.
+    ``extension_ui`` checks an extension's UI, which has no group of the spec, so
+    any such component in it is a problem.
     """
-    group = spec.web_ui_group if label == "the web UI" else None
+    group = None if extension_ui else spec.web_ui_group
     findings = detect.class_findings(components, web_ui=True).get(detect.WEB_UI, [])
     problems, held = [], set()
     for finding in findings:
@@ -151,7 +165,7 @@ def check_web_ui(spec: Spec, components: Iterable, label: str = "the web UI") ->
                 "third-party-sources.json (python -m idp_sdk._core.sources pin --help)"
             )
     if group is not None:
-        for package in spec.for_group(group):
+        for package in spec.for_group(group, current=True):
             if package.key not in held:
                 problems.append(
                     f"third-party-sources.json lists {package.name} {package.version} "
@@ -200,7 +214,11 @@ def plan_sources(
     ``sources/``, and that image must be one of the extension's. ``web_ui`` adds the
     packages of the spec's ``webUi`` group to the release's (or the one) target.
     """
-    ui = spec.for_group(spec.web_ui_group) if web_ui and spec.web_ui_group else []
+    ui = (
+        spec.for_group(spec.web_ui_group, current=True)
+        if web_ui and spec.web_ui_group
+        else []
+    )
     if extensions is None:
         return SourcesPlan(spec, _sorted(detect.held_packages(spec, images) + ui))
     targets = list(extensions)
@@ -269,11 +287,14 @@ def publish_release_sources(
     fetch: collect.Fetch | None = None,
     components: Iterable | None = None,
     work_dir: Path | None = None,
+    whole_release: bool = False,
 ) -> collect.PublishedSources | None:
     """Check the layouts and upload the sources of what their images hold, to one
     ``sources/`` (an extension's, for ``idp-feature-cli publish``).
 
-    ``None`` when no image holds a package of the spec (nothing to publish).
+    The layouts are one extension's, not a whole release, unless ``whole_release``
+    (see :func:`check_layouts`). ``None`` when no image holds a package of the spec
+    (nothing to publish).
     """
     return publish_all_sources(
         s3,
@@ -288,6 +309,7 @@ def publish_release_sources(
         fetch=fetch,
         components=components,
         work_dir=work_dir,
+        whole_release=whole_release,
     ).release
 
 
@@ -307,13 +329,19 @@ def publish_all_sources(
     web_ui: bool = False,
     components: Iterable | None = None,
     work_dir: Path | None = None,
+    whole_release: bool = True,
 ) -> ReleaseSources:
     """Check the layouts, then upload the release's ``sources/`` and each extension's.
 
     Every source of every target is fetched and checked before the first upload.
     """
     spec, images = check_layouts(
-        project_dir, layouts, cache_dir, components=components, work_dir=work_dir
+        project_dir,
+        layouts,
+        cache_dir,
+        components=components,
+        work_dir=work_dir,
+        whole_release=whole_release,
     )
     plan = plan_sources(spec, images, extensions, web_ui)
     downloads = Path(cache_dir) / "downloads"
@@ -364,13 +392,19 @@ def stage_sources(
     web_ui: bool = False,
     components: Iterable | None = None,
     work_dir: Path | None = None,
+    whole_release: bool = True,
 ) -> dict:
     """A dry run of the publish step for one ``sources/``: check the layouts, then
     write into ``out_dir/sources/`` every file the publish would upload and its
     manifest. Nothing is uploaded. Returns the manifest.
     """
     spec, images = check_layouts(
-        project_dir, layouts, cache_dir, components=components, work_dir=work_dir
+        project_dir,
+        layouts,
+        cache_dir,
+        components=components,
+        work_dir=work_dir,
+        whole_release=whole_release,
     )
     packages = plan_sources(spec, images, web_ui=web_ui).release
     return collect.stage_sources(

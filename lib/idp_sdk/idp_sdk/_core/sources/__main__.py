@@ -167,6 +167,12 @@ def main(argv: list | None = None) -> int:
         "as the publish does",
     )
     s.add_argument(
+        "--extension",
+        action="store_true",
+        help="the layouts are one extension's, as idp-feature-cli publish checks "
+        "them: each image's components, not the host spec's groups' completeness",
+    )
+    s.add_argument(
         "--web-ui",
         action="store_true",
         help="with --stage, also stage the web UI group's packages, as the release's "
@@ -217,6 +223,7 @@ def main(argv: list | None = None) -> int:
             cache,
             notices=not args.no_notices,
             work_dir=args.work_dir,
+            whole_release=not args.extension,
         )
         for image in images:
             held = sorted(

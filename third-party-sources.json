@@ -66,7 +66,6 @@
    "name": "ffmpeg",
    "ecosystem": "ffmpeg",
    "path": "(?:^|/)[^/]+\\.libs/libavutil(?:-[0-9a-f]{8})?\\.so(?:\\.\\d+)*$",
-   "maxSize": 50000000,
    "content": "FFmpeg version (?P<version>[0-9][0-9A-Za-z.+~-]*)",
    "contentRequired": true
   },
@@ -887,6 +886,120 @@
     {
      "kind": "python",
      "name": "svglib"
+    }
+   ]
+  },
+  {
+   "name": "terraform-provider-aws",
+   "version": "6.72.0",
+   "ecosystem": "terraform-provider",
+   "licence": "MPL-2.0",
+   "groups": [
+    "lambda-python"
+   ],
+   "ext": "tar.gz",
+   "sha256": "73d710ffdf1b29dd60774d7566e69ade3e019a11a5f1740792448b3c386392ef",
+   "size": 128838465,
+   "downloads": [
+    {
+     "name": "terraform-provider-aws-6.72.0.tar.gz",
+     "urls": [
+      "https://github.com/hashicorp/terraform-provider-aws/archive/refs/tags/v6.72.0.tar.gz"
+     ],
+     "sha256": "73d710ffdf1b29dd60774d7566e69ade3e019a11a5f1740792448b3c386392ef",
+     "size": 128838465
+    }
+   ],
+   "archiveCheck": {
+    "member": "terraform-provider-aws-6.72.0/CHANGELOG.md",
+    "contains": "## 6.72.0 (November 4, 2026)"
+   },
+   "retiredAfter": "0.7.0",
+   "where": {
+    "lambda-python": "/opt/idp-terraform/providers/registry.terraform.io/hashicorp/aws/ in the extension Terraform runner image of releases up to 0.7.0 (HashiCorp's release archive, unmodified)"
+   },
+   "description": "GitHub's archive of the tag v6.72.0 of hashicorp/terraform-provider-aws, the source of the terraform-provider-aws 6.72.0 release archive the Terraform runner image bundled",
+   "upstream": "https://github.com/hashicorp/terraform-provider-aws",
+   "covers": [
+    {
+     "kind": "binary",
+     "name": "terraform-provider-aws"
+    }
+   ]
+  },
+  {
+   "name": "terraform-provider-random",
+   "version": "3.9.1",
+   "ecosystem": "terraform-provider",
+   "licence": "MPL-2.0",
+   "groups": [
+    "lambda-python"
+   ],
+   "ext": "tar.gz",
+   "sha256": "080e2aa8dd95ff9ecac18a11cac981013b6e755e90c324d77d1c46dd0f0f3fb7",
+   "size": 137234,
+   "downloads": [
+    {
+     "name": "terraform-provider-random-3.9.1.tar.gz",
+     "urls": [
+      "https://github.com/hashicorp/terraform-provider-random/archive/refs/tags/v3.9.1.tar.gz"
+     ],
+     "sha256": "080e2aa8dd95ff9ecac18a11cac981013b6e755e90c324d77d1c46dd0f0f3fb7",
+     "size": 137234
+    }
+   ],
+   "archiveCheck": {
+    "member": "terraform-provider-random-3.9.1/CHANGELOG.md",
+    "contains": "## 3.9.1 (September 11, 2026)"
+   },
+   "retiredAfter": "0.7.0",
+   "where": {
+    "lambda-python": "/opt/idp-terraform/providers/registry.terraform.io/hashicorp/random/ in the extension Terraform runner image of releases up to 0.7.0 (HashiCorp's release archive, unmodified)"
+   },
+   "description": "GitHub's archive of the tag v3.9.1 of hashicorp/terraform-provider-random, the source of the terraform-provider-random 3.9.1 release archive the Terraform runner image bundled",
+   "upstream": "https://github.com/hashicorp/terraform-provider-random",
+   "covers": [
+    {
+     "kind": "binary",
+     "name": "terraform-provider-random"
+    }
+   ]
+  },
+  {
+   "name": "terraform-provider-time",
+   "version": "0.14.2",
+   "ecosystem": "terraform-provider",
+   "licence": "MPL-2.0",
+   "groups": [
+    "lambda-python"
+   ],
+   "ext": "tar.gz",
+   "sha256": "b7741cb3b0485307b1af592f017a77714967971e5fdd9c22534b6ecbd5b80217",
+   "size": 100409,
+   "downloads": [
+    {
+     "name": "terraform-provider-time-0.14.2.tar.gz",
+     "urls": [
+      "https://github.com/hashicorp/terraform-provider-time/archive/refs/tags/v0.14.2.tar.gz"
+     ],
+     "sha256": "b7741cb3b0485307b1af592f017a77714967971e5fdd9c22534b6ecbd5b80217",
+     "size": 100409
+    }
+   ],
+   "archiveCheck": {
+    "member": "terraform-provider-time-0.14.2/CHANGELOG.md",
+    "contains": "## 0.14.2 (September 11, 2026)"
+   },
+   "retiredAfter": "0.7.0",
+   "where": {
+    "lambda-python": "/opt/idp-terraform/providers/registry.terraform.io/hashicorp/time/ in the extension Terraform runner image of releases up to 0.7.0 (HashiCorp's release archive, unmodified)"
+   },
+   "description": "GitHub's archive of the tag v0.14.2 of hashicorp/terraform-provider-time, the source of the terraform-provider-time 0.14.2 release archive the Terraform runner image bundled",
+   "upstream": "https://github.com/hashicorp/terraform-provider-time",
+   "covers": [
+    {
+     "kind": "binary",
+     "name": "terraform-provider-time"
     }
    ]
   },

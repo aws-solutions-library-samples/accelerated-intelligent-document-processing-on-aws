@@ -612,7 +612,8 @@ class FeaturePublisher:
         """Refuse an extension UI that bundles a component whose source a release
         must publish (a copyleft or dual licence): an extension's UI has no group of
         the platform checkout's ``third-party-sources.json``, so no such source is
-        published for it. Read from the notice's UI entries, before any upload."""
+        published for it. Read from the notice's UI entries, before anything else is
+        uploaded (the code zips ``sam package`` uploaded are already there)."""
         if (
             images is None
             or notice is None
