@@ -2462,3 +2462,91 @@ def test_an_rpm_digest_algorithm_that_cannot_be_compared_fails_the_check(tmp_pat
         for r in check.reasons
     )
     assert any("no file of its packages could be compared" in r for r in check.reasons)
+
+
+# --------------------------------------------------------------------------- #
+# An extension's own licence file
+# --------------------------------------------------------------------------- #
+
+OWN_LICENCE = (
+    b"Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.\n\n"
+    b"This software is licensed under the AWS proprietary licence.\n"
+)
+
+
+def _skills_layout(tmp_path, licence_bytes):
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "optimizer",
+        out.blob(
+            _tar_layer(
+                {
+                    "app/skills/LICENSE": licence_bytes,
+                    "app/skills/skill.md": b"# a skill\n",
+                }
+            )
+        ),
+    )
+    return out.write()
+
+
+def _skills_notice(tmp_path, licence_bytes, declared):
+    found = third_party.scan_images(
+        _skills_layout(tmp_path, licence_bytes),
+        cache_dir=tmp_path / "cache",
+        first_party_licence_files=declared,
+        workers=1,
+    )
+    return found, third_party.release_notice(
+        version="0.2.1",
+        images_found=found,
+        ui=None,
+        product="Demo extension",
+        first_party_licence="the AWS proprietary licence in the LICENSE file",
+    )
+
+
+def test_a_licence_file_identical_to_the_declared_one_is_first_party(tmp_path):
+    own = tmp_path / "project" / "LICENSE"
+    own.parent.mkdir()
+    own.write_bytes(OWN_LICENCE)
+    found, built = _skills_notice(tmp_path, OWN_LICENCE, [own])
+    assert not [c for c in found.inventory.components if "/app/skills" in c.name]
+    assert not built.blockers
+    assert found.inventory.first_party_licence_files == {
+        "optimizer": ["/app/skills/LICENSE"]
+    }
+    first = built.text().split(f"\n\n{notice.SEPARATOR}\n\n")[0]
+    assert "licensed under the AWS proprietary licence in the LICENSE file" in flat(
+        first
+    )
+    assert (
+        "Its licence file, byte-identical to the one in its source repository, is at /app/skills/LICENSE"
+        in flat(first)
+    )
+
+
+@pytest.mark.parametrize(
+    "image_bytes",
+    [
+        OWN_LICENCE[:-2] + b"!\n",  # one byte changed
+        OWN_LICENCE.replace(b"\n", b"\r\n"),  # the same text with other line endings
+    ],
+)
+def test_a_licence_file_that_differs_by_any_byte_stays_a_blocker(tmp_path, image_bytes):
+    own = tmp_path / "project" / "LICENSE"
+    own.parent.mkdir()
+    own.write_bytes(OWN_LICENCE)
+    found, built = _skills_notice(tmp_path, image_bytes, [own])
+    assert [
+        e for e in built.blockers if e.component.name == "licence files in /app/skills"
+    ]
+    assert found.inventory.first_party_licence_files == {}
+
+
+def test_with_no_declared_licence_file_nothing_changes(tmp_path):
+    found, built = _skills_notice(tmp_path, OWN_LICENCE, [])
+    assert [
+        e for e in built.blockers if e.component.name == "licence files in /app/skills"
+    ]
+    assert "Its licence file" not in built.text()

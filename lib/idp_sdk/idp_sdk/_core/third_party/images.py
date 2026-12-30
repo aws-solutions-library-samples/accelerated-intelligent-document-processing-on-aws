@@ -130,6 +130,9 @@ class ImageInventory:
     unread: list[str]
     #: The project's own Python distributions found in the images (not listed).
     first_party: list[str] = field(default_factory=list)
+    #: ``{image: [path]}``: licence files byte-identical to the project's own
+    #: declared licence file.
+    first_party_licence_files: dict[str, list[str]] = field(default_factory=dict)
     #: ``(image, what)`` for every JavaScript package manager an image holds.
     package_managers: list[tuple[str, str]] = field(default_factory=list)
     #: The text of each image's ``/usr/share/doc/idp/SOURCES.txt``, which the image
@@ -149,6 +152,8 @@ class ImageView:
     symlinks: dict[str, str] = field(default_factory=dict)
     licence_files: dict[str, str] = field(default_factory=dict)
     identifying: dict[str, str] = field(default_factory=dict)
+    #: The SHA-256 of each licence file's own bytes.
+    licence_sha256: dict[str, str] = field(default_factory=dict)
 
     def apply(self, scan: dict[str, Any]) -> None:
         for whiteout in scan["whiteouts"]:
@@ -163,13 +168,26 @@ class ImageView:
         self.symlinks.update(scan["symlinks"])
         self.licence_files.update(scan["licence_files"])
         self.identifying.update(scan["identifying"])
+        self.licence_sha256.update(scan.get("licence_sha256", {}))
 
     def _remove(self, path: str) -> None:
-        for table in (self.hashes, self.symlinks, self.licence_files, self.identifying):
+        for table in (
+            self.hashes,
+            self.symlinks,
+            self.licence_files,
+            self.identifying,
+            self.licence_sha256,
+        ):
             table.pop(path, None)
 
     def _remove_prefix(self, prefix: str) -> None:
-        for table in (self.hashes, self.symlinks, self.licence_files, self.identifying):
+        for table in (
+            self.hashes,
+            self.symlinks,
+            self.licence_files,
+            self.identifying,
+            self.licence_sha256,
+        ):
             for key in [k for k in table if k.startswith(prefix)]:
                 del table[key]
 
@@ -593,10 +611,17 @@ def inventory(
     known_executables: Iterable[KnownExecutable] = (),
     first_party_python: Iterable[str] = (),
     first_party_maven_groups: Iterable[str] = (),
+    first_party_licence_sha256: Iterable[str] = (),
     workers: int = 4,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImageInventory:
-    """The components of every image in ``layout_dir`` (see the module docstring)."""
+    """The components of every image in ``layout_dir`` (see the module docstring).
+
+    A licence file whose bytes have a SHA-256 in ``first_party_licence_sha256``
+    (an extension's own ``LICENSE``, declared in its ``feature.yaml``) is the
+    project's own: it is listed in :attr:`ImageInventory.first_party_licence_files`
+    and not as a third-party component. Only identical bytes qualify.
+    """
     layout_dir = Path(layout_dir)
     data = json.loads((layout_dir / "images.json").read_text(encoding="utf-8"))
     records = data.get("images") or []
@@ -640,6 +665,8 @@ def inventory(
         collector.texts.update(layer["texts"])
     checks: dict[str, DistributionCheck] = {}
     first_party_found: set[str] = set()
+    own_licences = set(first_party_licence_sha256)
+    own_licence_files: dict[str, list[str]] = {}
     package_managers: set[tuple[str, str]] = set()
     sources_lists: dict[str, str] = {}
     jar_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -768,6 +795,10 @@ def inventory(
             )
         _add_vendored_libraries(collector, image, vendored, wheel_texts)
         _add_runtimes(collector, image, view, attached)
+        for path, raw_sha256 in view.licence_sha256.items():
+            if raw_sha256 in own_licences and path in view.licence_files:
+                attached.add(path)
+                own_licence_files.setdefault(image, []).append(f"/{path}")
         _add_licence_directories(collector, image, view, attached)
 
         rpm_packages = [rpm_by_name[k] for k in sorted(rpm_by_name)]
@@ -927,6 +958,7 @@ def inventory(
         images=sorted(image_layers),
         unread=sorted(set(unread)),
         first_party=sorted(first_party_found),
+        first_party_licence_files={k: sorted(v) for k, v in own_licence_files.items()},
         package_managers=sorted(package_managers),
         sources_lists=sources_lists,
     )
@@ -1078,6 +1110,8 @@ def _add_licence_directories(
     """Each ``/licenses/<name>/`` directory the image build adds is one component."""
     groups: dict[str, dict[str, str]] = {}
     for path, digest in view.licence_files.items():
+        if path in attached:
+            continue
         parts = path.split("/")
         if parts[0] == "licenses" and len(parts) >= 3:
             groups.setdefault(parts[1], {})[path] = digest

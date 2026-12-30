@@ -560,6 +560,9 @@ def test_an_out_of_tree_extension_is_published_with_the_checkout_it_names(
 class _RealLayerEngine(_FakeEngine):
     """The fake engine, with each image's layer a real tar stream holding a package."""
 
+    #: More files for the layer, ``{path: bytes}``.
+    extra_files: dict = {}
+
     def __call__(self, specs, options):
         import gzip
         import io
@@ -575,6 +578,7 @@ class _RealLayerEngine(_FakeEngine):
                     b"License-Expression: MIT\n"
                 ),
                 "var/task/leftpad-1.0.dist-info/licenses/LICENSE": b"MIT License\nCopyright 2020 Leftpad Authors\n",
+                **self.extra_files,
             }.items():
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
@@ -808,3 +812,65 @@ def test_a_public_extension_publish_is_strict_by_default(
         FeaturePublisher(project).publish(
             feature_bucket=feature_bucket, region="us-east-1", make_public=True
         )
+
+
+OWN_LICENCE = b"Copyright Example Corp.\n\nProprietary licence: all rights reserved.\n"
+
+
+@pytest.mark.parametrize("declared", ["licenseFile", "default"])
+def test_an_extension_s_own_licence_file_in_its_image_is_first_party(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch, declared
+):
+    monkeypatch.setattr(
+        FeaturePublisher,
+        "image_engine",
+        type(
+            "E",
+            (_RealLayerEngine,),
+            {"extra_files": {"var/task/skills/LICENSE": OWN_LICENCE}},
+        )(),
+    )
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT", raising=False)
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    _lockfile(project)
+    (project / "legal").mkdir()
+    licence = project / (
+        "legal/OWN-LICENSE" if declared == "licenseFile" else "LICENSE"
+    )
+    licence.write_bytes(OWN_LICENCE)
+    manifest = project / "feature.yaml"
+    manifest.write_text(
+        manifest.read_text()
+        + "\nlicense: the proprietary licence in this extension's LICENSE file\n"
+        + ("licenseFile: legal/OWN-LICENSE\n" if declared == "licenseFile" else "")
+    )
+
+    FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
+
+    objects = _objects(feature_bucket)
+    inventory = json.loads(objects[f"{BASE}/{VERSION}/third-party-inventory.json"])
+    assert not [c for c in inventory["components"] if "/var/task/skills" in c["name"]]
+    assert not [b for b in inventory["blockers"] if "/var/task/skills" in b["name"]]
+    text = " ".join(_image_notice(objects).split())
+    assert (
+        "licensed under the proprietary licence in this extension's LICENSE file"
+        in text
+    )
+    assert "is at /var/task/skills/LICENSE" in text
+
+
+def test_a_declared_licence_file_that_does_not_exist_is_refused(demo_feature_project):
+    from idp_feature_sdk.manifest import ManifestError, load_manifest
+
+    manifest = demo_feature_project / "feature.yaml"
+    manifest.write_text(manifest.read_text() + "\nlicenseFile: MISSING-LICENSE\n")
+    with pytest.raises(ManifestError, match="licence file not found"):
+        load_manifest(demo_feature_project)
+    manifest.write_text(
+        manifest.read_text().replace(
+            "licenseFile: MISSING-LICENSE", "licenseFile: ../x"
+        )
+    )
+    with pytest.raises(ManifestError):
+        load_manifest(demo_feature_project)

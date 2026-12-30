@@ -1950,7 +1950,13 @@ unless `feature.yaml` says otherwise:
 
 ```yaml
 license: the proprietary licence in this extension's LICENSE file
+licenseFile: LICENSE   # optional; the default when `license` is set and LICENSE exists
 ```
+
+A licence file in the extension's images whose bytes are identical to `licenseFile`
+(relative to the extension's directory) is the extension's own: the notice names it
+under `license` and does not list it as a third-party component. Only identical bytes
+count, so a copy with a single byte or a line ending changed is still a blocker.
 
 The extension's own Python packages (every `pyproject.toml` in the project, and any
 `idp-` or `idp_` package) are first-party and not listed. An AGPL component or a

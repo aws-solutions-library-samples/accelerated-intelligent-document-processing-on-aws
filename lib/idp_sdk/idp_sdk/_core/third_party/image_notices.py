@@ -94,6 +94,7 @@ def image_notice(
         checks=checks,
         images=[image],
         first_party=inventory.first_party,
+        first_party_licence_files=inventory.first_party_licence_files.get(image, []),
         image_key=image,
         first_party_address=first_party_address,
         **({"product": product} if product else {}),

@@ -932,6 +932,7 @@ class PublishOperation:
         product: str,
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
+        first_party_licence_file: Optional[str] = None,
         first_party_address: str = "",
     ) -> Dict[str, str]:
         """Put each of an extension's images' own notice inside it.
@@ -949,6 +950,9 @@ class PublishOperation:
             images.work_dir,
             repo_root=images.checkout,
             project_roots=[Path(project_dir)] if project_dir else [],
+            first_party_licence_files=(
+                [Path(first_party_licence_file)] if first_party_licence_file else []
+            ),
         )
         if found is None:
             return {}
@@ -981,6 +985,7 @@ class PublishOperation:
         ui_graph: Optional[str] = None,
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
+        first_party_licence_file: Optional[str] = None,
         first_party_address: str = "",
         public: bool = False,
         ui_notice_file: Optional[str] = None,
@@ -1002,7 +1007,9 @@ class PublishOperation:
         ``project_dir``'s own Python packages are first-party,
         ``first_party_licence`` is what the notice says their licence is (default:
         MIT-0), and ``first_party_address`` is where the extension is published (none
-        by default). Every blocker is passed to ``log``; in strict mode one is
+        by default). A licence file in the images byte-identical to
+        ``first_party_licence_file`` (the extension's own ``LICENSE``) is first-party,
+        not a component; :meth:`add_extension_image_notices` takes the same argument. Every blocker is passed to ``log``; in strict mode one is
         refused. Upload the result with :meth:`upload_third_party_notice`.
 
         Raises:
@@ -1020,6 +1027,11 @@ class PublishOperation:
                     images.work_dir,
                     repo_root=images.checkout,
                     project_roots=[Path(project_dir)] if project_dir else [],
+                    first_party_licence_files=(
+                        [Path(first_party_licence_file)]
+                        if first_party_licence_file
+                        else []
+                    ),
                 )
                 if images is not None
                 else None

@@ -241,6 +241,7 @@ def scan_images(
     cache_dir: Path | None = None,
     maven_repositories: Iterable[Path] = (),
     reference_archives: Iterable[Path] = (),
+    first_party_licence_files: Iterable[Path] = (),
     workers: int = 4,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImagesFound | None:
@@ -248,7 +249,9 @@ def scan_images(
 
     ``first_party_names`` defaults to the Python packages ``repo_root/lib``
     declares (:func:`project_package_names`), so every caller treats the project's
-    own packages the same way.
+    own packages the same way. A licence file in an image whose bytes are identical
+    to one of ``first_party_licence_files`` (an extension's declared ``LICENSE``)
+    is the project's own, not a third-party component.
     """
     if first_party_names is None:
         first_party_names = project_package_names(Path(repo_root) / "lib")
@@ -264,6 +267,10 @@ def scan_images(
         reference_archives=reference_archives,
         known_executables=known_executables(repo_root),
         first_party_maven_groups=first_party_maven_groups(repo_root, records),
+        first_party_licence_sha256=[
+            hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            for path in first_party_licence_files
+        ],
         workers=workers,
         log=log,
     )
@@ -278,6 +285,7 @@ def scan_built_images(
     *,
     repo_root: Path,
     project_roots: Iterable[Path] = (),
+    first_party_licence_files: Iterable[Path] = (),
     workers: int | None = None,
     log: Callable[[str], None] = lambda _message: None,
 ) -> ImagesFound | None:
@@ -298,6 +306,7 @@ def scan_built_images(
         cache_dir=cache / "third-party",
         maven_repositories=[cache / "maven-repository"],
         reference_archives=sorted((cache / "terraform" / "archives").glob("*/*.zip")),
+        first_party_licence_files=first_party_licence_files,
         workers=workers or min(8, os.cpu_count() or 4),
         log=log,
     )
@@ -380,6 +389,11 @@ def release_notice(
         web_ui_bundle=web_ui_bundle,
         unread=found.unread if found else [],
         first_party=images_found.first_party if images_found else [],
+        first_party_licence_files=[
+            path
+            for paths in (found.first_party_licence_files.values() if found else [])
+            for path in paths
+        ],
         product=product,
         first_party_licence=first_party_licence,
         first_party_address=first_party_address,
