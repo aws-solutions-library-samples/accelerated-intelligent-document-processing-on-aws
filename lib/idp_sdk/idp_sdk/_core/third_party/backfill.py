@@ -21,7 +21,8 @@ outside the target's prefix, and nothing under ``images/``, is written. A dry ru
 writes nothing and describes the plan. A published web UI bundle is not changed,
 so for a backfilled release the notice is beside the images only, and the UI's npm
 packages come from its lockfile (the module graph of that build was not recorded),
-which the notice lists as a blocker.
+each entry saying that the bundle's own contents were not inspected, with its
+licence files read from the tarball the lockfile pins.
 """
 
 from __future__ import annotations

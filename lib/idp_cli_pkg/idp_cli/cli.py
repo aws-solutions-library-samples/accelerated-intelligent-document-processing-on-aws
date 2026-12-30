@@ -9196,6 +9196,8 @@ def backfill_compliance(
         sys.exit(1)
     console.print(escape(result.summary))
     console.print(f"Notice: {escape(str(result.notice))}")
+    for failure in result.failures:
+        console.print(f"  UNRESOLVED {escape(failure)}", highlight=False)
     if result.failures:
         sys.exit(1)
 

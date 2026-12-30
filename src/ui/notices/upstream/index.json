@@ -372,16 +372,21 @@
    "kind": "npm",
    "name": "victory-vendor",
    "version": "37.3.6",
-   "licence": "MIT",
+   "licence": "MIT AND ISC",
    "address": "https://github.com/FormidableLabs/victory",
    "files": [
     {
      "file": "texts/FormidableLabs-victory-76154528958e-LICENSE.txt",
      "source": "https://raw.githubusercontent.com/FormidableLabs/victory/76154528958e9182e12abb4b77314b89fc3bd4fe/LICENSE.txt",
      "sha256": "5da462e6df31ee859ce22a4ddee2729b7587e8e429707f83da8af2df311972aa"
+    },
+    {
+     "file": "texts/d3-d3-04628441044a-LICENSE",
+     "source": "https://raw.githubusercontent.com/d3/d3/04628441044a8259892ea722146872eb7c58a41e/LICENSE",
+     "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3"
     }
    ],
-   "note": "the licence file of the victory monorepo, which publishes victory-vendor, at its default branch; the 37.3.6 package declares MIT AND ISC for the code it vendors"
+   "note": "the licence files of the victory monorepo, which publishes victory-vendor (MIT), and of d3, whose ISC modules it vendors, at their default branches; the 37.3.6 package declares MIT AND ISC and ships neither"
   }
  ]
 }

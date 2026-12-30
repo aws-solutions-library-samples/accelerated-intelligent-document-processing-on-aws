@@ -1259,6 +1259,11 @@ class PublishOperation:
             seed_layouts: Local OCI layouts whose blobs are used when they hash to
                 the release's digests.
 
+        The third-party notice is generated before anything is written; while it has
+        a blocker the run writes nothing (each blocker is listed in ``failures``),
+        and an upload raises. An upload plans twice on purpose: once to check, and
+        once with the signed client that writes.
+
         Raises:
             IDPConfigurationError: The bucket cannot be determined, or the tag is missing.
             IDPStackError: An image holds a component the spec does not list, a source
