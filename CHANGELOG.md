@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Two npm dependencies updated for HIGH advisories.** The web UI takes js-yaml 4.3.3 (GHSA-2xrw-5p2q-h55j), which its configuration editor uses to read YAML, and the docs site takes the same release at build time; the web UI's development tooling takes ws 8.23.4 (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr), which is not part of the UI bundle.
+
 ## [0.7.1]
 
 This release tightens access controls across the solution: who can change configuration settings and create configuration profiles, who can read documents, review data and discovery jobs, what the Analytics agent's code can do, which reporting data each role sees, who can continue a chat, and which origins the web UI's content security policy allows. These changes come from the maintainers' own testing, and upgrading is recommended. It also adds the web UI in Korean, section search, an opt-in correction pass for sharded Advanced extraction, and answers in the web UI's language from the chat and analytics agents, and fixes many Terraform, delete and CLI issues. A stack on 0.7.0 upgrades with one stack update, and [v0.7.0 → v0.7.1 Migration](docs/migration-v070-to-v071.md) lists, for each change, who is affected and what to do; earlier releases upgrade as [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) describes, except that a Terraform deployment on 0.6.15 or 0.6.16 now upgrades directly. Read the ⚠️ entries below if you deploy new stacks with `idp-cli deploy --terraform`, call the discovery API from scripts, query the reporting database's section tables for a class whose name holds a character such as `/` or `:`, or have saved the Pricing page.
