@@ -2219,6 +2219,29 @@ def test_the_checked_in_registries_load_and_every_file_matches_its_sha256():
     assert ui_[("npm", "agent-base", "6.0.2")].licence == "MIT"
 
 
+def test_the_model_file_entries_pin_the_revisions_the_decider_image_builds_from():
+    """The model-file entries are keyed by path alone, so a model bump would keep
+    them applying; tie their Hub revisions to the image's pins instead."""
+    from idp_sdk._core.third_party import upstream_licences
+
+    repo = Path(__file__).resolve().parents[4]
+    image = json.loads(
+        (repo / "feature-platform/decision-model-decider/image/image.json").read_text()
+    )
+    pinned = {(m["model"], m["revision"]) for m in image["huggingFaceModels"]}
+    entries = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)
+    models = [e for (kind, _n, _v), e in entries.items() if kind == "data"]
+    assert models
+    for entry in models:
+        cited = set()
+        for source, _text in entry.files:
+            prefix = "https://huggingface.co/"
+            assert source.startswith(prefix), source
+            owner, name, _resolve, revision = source[len(prefix) :].split("/")[:4]
+            cited.add((f"{owner}/{name}", revision))
+        assert cited == pinned, entry.name
+
+
 def test_registry_texts_for_model_files_replace_the_unstated_terms_note():
     from idp_sdk._core.third_party import upstream_licences
     from idp_sdk._core.third_party.images import DATA_TERMS_NOT_STATED, Component

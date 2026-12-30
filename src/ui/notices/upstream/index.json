@@ -357,7 +357,7 @@
      "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
     }
    ],
-   "note": "its package.json at 6.0.2 states MIT in its license field, and its README's licence section states the MIT License",
+   "note": "its package.json at 6.0.2 states MIT in its license field, and its README's licence section states the MIT License; the README writes the angle brackets around the author's address as the HTML entities &lt; and &gt;, and the text keeps them as published",
    "textNote": "the package is published without a licence file; the texts are the licence section of its README at this version and the standard text of the licence it states, from the SPDX License List"
   },
   {
@@ -414,7 +414,7 @@
      "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
     }
    ],
-   "note": "its package.json at 5.0.1 states MIT in its license field, and its README's licence section states the MIT License",
+   "note": "its package.json at 5.0.1 states MIT in its license field, and its README's licence section states the MIT License; the README writes the angle brackets around the author's address as the HTML entities &lt; and &gt;, and the text keeps them as published",
    "textNote": "the package is published without a licence file; the texts are the licence section of its README at this version and the standard text of the licence it states, from the SPDX License List"
   },
   {
