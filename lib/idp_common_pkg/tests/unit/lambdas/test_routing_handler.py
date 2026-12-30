@@ -13,6 +13,7 @@ import json
 import logging
 from unittest.mock import MagicMock
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
 
@@ -427,7 +428,7 @@ class TestARerun:
                 {"runPlan": PLAN},
                 cfg=_rescan_config(),
                 create_document_service=lambda *a, **kw: documents,
-                rerun_check=lambda document, manager: lambda start_at, profile: "",
+                rerun_check=lambda document, manager: lambda start_at, profile, _: "",
             )
         return response, documents
 
@@ -491,7 +492,7 @@ class TestARerun:
                 {"runPlan": PLAN},
                 cfg=_rescan_config(),
                 create_document_service=lambda *a, **kw: documents,
-                rerun_check=lambda document, manager: lambda start_at, profile: "",
+                rerun_check=lambda document, manager: lambda start_at, profile, _: "",
             )
 
     def test_the_profile_check_reads_the_configuration_only_when_asked(
@@ -507,7 +508,9 @@ class TestARerun:
         monkeypatch.setattr(
             routing_index,
             "rerun_check",
-            lambda document, manager: lambda start_at, profile: f"{start_at}>{profile}",
+            lambda document, manager: (
+                lambda start_at, profile, overrides: f"{start_at}>{profile}>{overrides}"
+            ),
         )
 
         def decide(doc, cfg, **kwargs):
@@ -518,8 +521,129 @@ class TestARerun:
         (kwargs,) = calls
         assert built == []
 
-        assert kwargs["rerun_check"]("extraction", "careful") == "extraction>careful"
+        assert (
+            kwargs["rerun_check"]("extraction", "careful") == "extraction>careful>None"
+        )
         assert built == [1]
+
+
+#: The larger model a routing rule escalates extraction to.
+_LARGE_MODEL = "us.anthropic.claude-sonnet-4-6"
+
+
+def _escalation_config():
+    """A profile whose routing rule extracts again on a larger model."""
+    config = _rescan_config()
+    action = config.routing.tables[0].rules[0].actions[0]
+    action.profile = ""
+    action.overrides = {"extraction.model": _LARGE_MODEL, "extraction.top_k": 3}
+    return config
+
+
+class TestARerunWithOverrides:
+    """The overrides travel in the answer, and the log names their keys only."""
+
+    @pytest.fixture(autouse=True)
+    def no_configuration_table(self, monkeypatch):
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: MagicMock(),
+        )
+
+    def test_the_answer_carries_them_and_the_log_does_not(self, review_env, caplog):
+        documents = MagicMock()
+        doc = document(
+            section(
+                review_env,
+                "1",
+                result={"inference_result": {"Vendor": _READ_VALUE, "Total": 100}},
+            )
+        )
+        checked = []
+
+        with caplog.at_level(logging.INFO):
+            response, _ = _run(
+                review_env,
+                doc,
+                {"runPlan": PLAN},
+                cfg=_escalation_config(),
+                create_document_service=lambda *a, **kw: documents,
+                rerun_check=lambda document, manager: (
+                    lambda *args: checked.append(args) or ""
+                ),
+            )
+
+        overrides = {"extraction.model": _LARGE_MODEL, "extraction.top_k": 3}
+        assert response["rerun"]["overrides"] == overrides
+        assert response["rerun"]["profile"] == ""
+        assert checked == [("extraction", "", overrides)]
+        logged = [record.getMessage() for record in caplog.records]
+        (answer,) = [m for m in logged if m.startswith("Response: ")]
+        assert '"overrides": ["extraction.model", "extraction.top_k"]' in answer
+        assert not [m for m in logged if _LARGE_MODEL in m]
+        # The routing record on the row holds them too, for the history entry.
+        ((_, attributes), _kwargs) = documents.update_review_attributes.call_args
+        assert attributes["RoutingRerun"]["routed_by"]["overrides"] == overrides
+
+
+class TestARerunWithAFloatOverride:
+    """C1: a number that is not an integer (a temperature) reaches DynamoDB.
+
+    Through the real document service on a moto tracking table, where boto3
+    refuses a float: the doubles above accept anything."""
+
+    @pytest.fixture(autouse=True)
+    def no_configuration_table(self, monkeypatch):
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: MagicMock(),
+        )
+
+    def test_the_routing_record_is_stored_and_read_back(self, review_env):
+        from idp_common.dynamodb.service import DocumentDynamoDBService
+        from idp_common.run_plan.routing_rerun import read_record, rerun_token
+
+        boto3.client("dynamodb", region_name="us-east-1").create_table(
+            TableName="tracking",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        documents = DocumentDynamoDBService(table_name="tracking")
+        documents.client.put_item({"PK": f"doc#{KEY}", "SK": "none"})
+        config = _rescan_config()
+        action = config.routing.tables[0].rules[0].actions[0]
+        action.profile = ""
+        action.overrides = {"extraction.temperature": 0.2, "extraction.top_p": 0.9}
+        doc = document(
+            section(
+                review_env,
+                "1",
+                result={"inference_result": {"Vendor": _READ_VALUE, "Total": 100}},
+            )
+        )
+
+        response, _ = _run(
+            review_env,
+            doc,
+            {"runPlan": PLAN},
+            cfg=config,
+            create_document_service=lambda *a, **kw: documents,
+            rerun_check=lambda document, manager: lambda *args: "",
+        )
+
+        assert response["decision"] == "rerun"
+        routed_by = read_record(documents, KEY, rerun_token(EXEC))
+        assert routed_by["overrides"] == {
+            "extraction.temperature": 0.2,
+            "extraction.top_p": 0.9,
+        }
 
 
 class _nothing:

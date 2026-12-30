@@ -211,7 +211,13 @@ def _handle(event, context):
     # Load configuration - use document's version if specified, otherwise use active version
     config_version = getattr(full_document, "config_version", None)
     config_revision = getattr(full_document, "config_revision", None)
-    config = get_config(as_model=True, version=config_version, revision=config_revision)
+    # With the settings a routing rule changed for this run, if any.
+    config = get_config(
+        as_model=True,
+        version=config_version,
+        revision=config_revision,
+        overrides=getattr(full_document, "config_overrides", None),
+    )
 
     if config_version:
         logger.info(

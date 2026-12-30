@@ -8907,6 +8907,10 @@
     "message": "시작되지 않음: 실행이 남긴 요청을 읽을 수 없습니다.",
     "sourceHash": "6734e39bf9bbb905"
   },
+  "documentHistory.detail.overrideKeys": {
+    "message": "변경된 설정: {keys}",
+    "sourceHash": "44358b94ee0704a9"
+  },
   "documentHistory.detail.pages": {
     "message": "페이지: {pages}",
     "sourceHash": "2467e992e38c5240"

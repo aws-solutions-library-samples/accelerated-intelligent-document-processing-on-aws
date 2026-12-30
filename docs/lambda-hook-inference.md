@@ -228,6 +228,10 @@ Configuration page, the `updateConfiguration` API, `idp-cli config-validate`, an
 | `ocr.backend` | `bda` | The Bedrock Data Automation OCR backend runs its own models on the document |
 | `classification.section_vectors.enabled` | `true` | Section search embeds each section with the stack's pinned Bedrock embedding model, which no profile setting can route through a hook |
 
+The settings a routing rule's `run_from` action
+[overrides for a run](./review-routing.md#overriding-settings-for-the-run) are held
+to the same rules, under the profile that run uses.
+
 Agentic extraction, SEMANTIC evaluation and classification by embeddings are
 accepted, as long as their models are `LambdaHook`: they all have hook paths.
 
@@ -306,6 +310,11 @@ fails when this section and that module disagree.
 - **It is not an IAM control.** It is a check when the profile is saved and a
   refusal at the routes above. A deployment that must never reach Bedrock should
   also deny it in IAM.
+- **It does not follow a document to another profile.** A routing rule's
+  [`run_from` action](./review-routing.md#running-a-document-again) can name a
+  profile that isn't hook-only, and the save is accepted. That run uses the named
+  profile's models, which can call Bedrock directly. Only an Admin can write such a
+  rule. To keep the document on hooks, name a profile that is hook-only too.
 - **The setting is not inherited from `default`.** A profile is hook-only only
   when its own configuration says so. A profile saved before the setting existed
   stays as it is when `default` is made hook-only, because it was never checked;

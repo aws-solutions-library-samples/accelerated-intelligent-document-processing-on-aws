@@ -31,8 +31,10 @@ control: a deployment that must never reach Bedrock denies it in IAM as well.
 
 from __future__ import annotations
 
+import copy
 import logging
 import threading
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, Optional
 
@@ -498,11 +500,69 @@ def hook_only_violations(config: Any) -> list[HookOnlyViolation]:
     """What a hook-only ``config`` selects that is refused; empty when it is not hook-only.
 
     ``config`` is the merged profile about to be stored (an ``IDPConfig`` or its
-    dict form). One entry per offending setting, each naming it.
+    dict form). One entry per offending setting, each naming it. The settings a
+    routing rule's ``run_from`` action overrides for a run under this same profile
+    are checked too (:func:`override_violations`).
     """
     data = _as_dict(config)
     if not requires_lambda_hook(data):
         return []
+    return _setting_violations(data) + _routing_override_violations(data)
+
+
+def override_violations(
+    config: Any, overrides: Optional[Mapping[str, Any]]
+) -> list[HookOnlyViolation]:
+    """What ``overrides`` make a hook-only ``config`` select that is refused.
+
+    ``overrides`` are dotted settings and their values, which a routing rule's
+    ``run_from`` action changes for one run (``config.run_overrides``). Only what
+    they add is returned: a violation ``config`` already has is not theirs. Empty
+    when ``config`` is not hook-only.
+    """
+    data = _as_dict(config)
+    if not overrides or not requires_lambda_hook(data):
+        return []
+    changed = copy.deepcopy(data)
+    for key, value in overrides.items():
+        *parents, leaf = str(key).split(".")
+        node = changed
+        for name in parents:
+            child = node.get(name)
+            if not isinstance(child, dict):
+                child = node[name] = {}
+            node = child
+        node[leaf] = value
+    before = set(_setting_violations(data))
+    return [v for v in _setting_violations(changed) if v not in before]
+
+
+def _routing_override_violations(data: dict[str, Any]) -> list[HookOnlyViolation]:
+    """The violations of the ``run_from`` actions that keep this profile."""
+    found: list[HookOnlyViolation] = []
+    for table in _get(data, "routing.tables") or []:
+        outcomes = [("the default outcome", _get(table, "default_outcome.actions"))]
+        outcomes += [
+            (f"rule '{_get(rule, 'id')}'", _get(rule, "actions"))
+            for rule in _get(table, "rules") or []
+        ]
+        for name, actions in outcomes:
+            for action in actions or []:
+                if _get(action, "profile"):
+                    continue
+                for violation in override_violations(data, _get(action, "overrides")):
+                    found.append(
+                        HookOnlyViolation(
+                            f"routing.tables[{_get(table, 'id')}]",
+                            f"with the overrides of {name} in routing table "
+                            f"'{_get(table, 'id')}', {violation.message}",
+                        )
+                    )
+    return found
+
+
+def _setting_violations(data: dict[str, Any]) -> list[HookOnlyViolation]:
+    """The violations of a hook-only profile's own settings."""
     found: list[HookOnlyViolation] = []
 
     for option in REJECTED_OPTIONS.values():

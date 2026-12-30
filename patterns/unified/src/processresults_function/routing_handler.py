@@ -59,17 +59,26 @@ def processing_mode(execution_input):
 
 
 def _rerun_check(document):
-    """``check(start_at, profile)`` for a run_from outcome, built on first use."""
+    """``check(start_at, profile, overrides)`` for a run_from outcome, built on
+    first use."""
     built = {}
 
-    def check(start_at, profile):
+    def check(start_at, profile, overrides=None):
         if "check" not in built:
             from idp_common.config.configuration_manager import ConfigurationManager
 
             built["check"] = rerun_check(document, ConfigurationManager())
-        return built["check"](start_at, profile)
+        return built["check"](start_at, profile, overrides)
 
     return check
+
+
+def _loggable(response):
+    """The answer as it is logged: a rerun's overrides by key, without values."""
+    rerun = response.get(OUTPUT_KEY)
+    if not isinstance(rerun, dict) or not rerun.get("overrides"):
+        return response
+    return {**response, OUTPUT_KEY: {**rerun, "overrides": sorted(rerun["overrides"])}}
 
 
 def handler(event, context):
@@ -132,7 +141,9 @@ def _handle(event, context):
         "rule_id": decision.rule_id,
     }
     if decision.decision == RERUN:
-        request = request_for(decision.start_at, decision.profile, execution_arn)
+        request = request_for(
+            decision.start_at, decision.profile, execution_arn, decision.overrides
+        )
         # The routing record holds the values the routing rule read, which can
         # be extracted values: it is kept on the tracking row, where the
         # document's access rules apply, and the execution carries only where
@@ -146,5 +157,5 @@ def _handle(event, context):
             else {},
         )
         response[OUTPUT_KEY] = request.model_dump(mode="json")
-    logger.info(f"Response: {json.dumps(response, default=str)}")
+    logger.info(f"Response: {json.dumps(_loggable(response), default=str)}")
     return response

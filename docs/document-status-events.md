@@ -79,7 +79,7 @@ preprocessing hook replaced with a redacted copy (`REDACTED_SUPERSEDED`) is dele
 rather than written, and the redacted copy publishes its own event when it
 finishes. A redelivered terminal event for a review that has since moved on writes
 nothing, so it publishes nothing. A run that a routing rule ended to
-[run the document again](./review-routing.md#running-a-document-again-under-another-profile)
+[run the document again](./review-routing.md#running-a-document-again)
 leaves it `QUEUED`, which is not a final status, so that run publishes nothing and
 the run that follows publishes its own event. When that run isn't queued after all,
 the tracker publishes the status the document ended in, `FAILED` or `ABORTED`, with

@@ -43,6 +43,7 @@ from idp_common.config.hook_only import (
     HookOnlyFeatureRefused,
     HookOnlyProfileError,
     hook_only_violations,
+    override_violations,
     reject_hook_only_violations,
 )
 from idp_common.config.lambda_hook_coverage import (
@@ -216,6 +217,75 @@ def test_with_the_setting_off_nothing_is_refused(profile):
     assert hook_only_violations(profile) == []
     reject_hook_only_violations(profile)
     ConfigurationManager._reject_hook_only_violations(IDPConfig.model_validate(profile))
+
+
+# ---------------------------------------------------------------------------
+# Settings a routing rule overrides for a run
+# ---------------------------------------------------------------------------
+
+
+def _with_run_from(cfg: dict, overrides: dict, profile: str = "") -> dict:
+    action = {"type": "run_from", "start_at": "extraction", "overrides": overrides}
+    if profile:
+        action["profile"] = profile
+    _set(
+        cfg,
+        "routing.tables",
+        [{"id": "review-routing", "rules": [{"id": "escalate", "actions": [action]}]}],
+    )
+    return cfg
+
+
+def test_an_override_that_names_a_bedrock_model_is_refused():
+    """The rule changes this profile's own model for a run, so it is checked here."""
+    cfg = _with_run_from(_compliant(), {"extraction.model": BEDROCK})
+
+    (violation,) = hook_only_violations(cfg)
+
+    assert violation.setting == "routing.tables[review-routing]"
+    assert "rule 'escalate'" in violation.message
+    assert f"extraction.model is '{BEDROCK}'" in violation.message
+    with pytest.raises(ConfigurationValidationError, match="rule 'escalate'"):
+        ConfigurationManager._reject_hook_only_violations(IDPConfig.model_validate(cfg))
+
+
+def test_the_default_outcomes_overrides_are_checked():
+    cfg = _compliant()
+    action = {
+        "type": "run_from",
+        "start_at": "extraction",
+        "overrides": {"extraction.model": BEDROCK},
+    }
+    _set(cfg, "routing.tables", [{"id": "t", "default_outcome": {"actions": [action]}}])
+
+    (violation,) = hook_only_violations(cfg)
+
+    assert "the default outcome" in violation.message
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"extraction.model": LAMBDA_HOOK_MODEL}, {"extraction.temperature": 0.2}],
+)
+def test_an_override_that_keeps_the_hook_is_accepted(overrides):
+    assert hook_only_violations(_with_run_from(_compliant(), overrides)) == []
+
+
+def test_an_override_for_another_profile_is_not_this_profiles():
+    cfg = _with_run_from(_compliant(), {"extraction.model": BEDROCK}, profile="open")
+
+    assert hook_only_violations(cfg) == []
+
+
+def test_only_what_the_overrides_add_is_reported():
+    cfg = _compliant()
+    _set(cfg, "summarization.model", BEDROCK)
+
+    assert override_violations(cfg, {"extraction.top_k": 5}) == []
+    (added,) = override_violations(cfg, {"extraction.model": BEDROCK})
+    assert added.setting == "extraction.model"
+    # The profile given is not changed.
+    assert _get(cfg, "extraction.model") == LAMBDA_HOOK_MODEL
 
 
 @pytest.mark.parametrize("profile", _offending_profiles())

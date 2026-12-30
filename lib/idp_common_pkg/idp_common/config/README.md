@@ -325,11 +325,12 @@ to compare, so this gate says nothing about it.
 | `revisions.py` | `ConfigRevisionStore` — immutable numbered snapshots of a Configuration Profile's configuration. See [Configuration Profiles and revisions](#configuration-profiles-and-revisions). |
 | `routing_models.py` | The `routing` section: `RoutingConfig`, `RoutingTable`, `RoutingRule`, `RoutingCondition`, `RoutingAction`, `RoutingDefaultOutcome`, `builtin_rules()`, and the two helpers every reader of an outcome uses, `review_queue_of()` and `queue_actions()`. See [Review routing](#review-routing--the-routing-section). |
 | `routing_validation.py` | `validate_routing()` and the input catalogue (`ROUTING_INPUTS`): what a routing table may read and what is checked when one is saved. `check_routing_condition()` runs the same checks on one condition. Also `routing_warnings()` (what an accepted save will not do) and `refuse_single_outcome_shape()`. |
+| `run_overrides.py` | The settings a routing rule's `run_from` action can override for the run it asks for: `OVERRIDE_KEYS` (the allowlist, with the step a key belongs to), `override_problem()` (the save and run-time checks), `hook_only_problem()` (whether they would make a hook-only profile call a model without its hook), `apply_overrides()` (what `get_config` applies) and `schema_model_choices()`. See [Run overrides](#run-overrides--run_overridespy). |
 | `routing_reason.py` | The reason of a routing rule: `parse_reason()` (its placeholders, checked at save) and `render_reason()` (the text a reviewer reads), `format_value()`, `cut_bytes()`. Standard library only. |
 | `feature_flags.py` | Whether an optional step does its work for a configuration, one answer per step for every caller: `policy_rule_validation_enabled()`, `review_routing_enabled()` (`hitl.enabled`), `confidence_enabled()`, and `step_enabled()`, which gives all of them by step id. |
 | `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
 | `lambda_hook_coverage.py` | The LambdaHook coverage inventory: `HOOKABLE_SETTINGS` (each model setting that reaches a hook when set to `LambdaHook`, with the `model_lambda_hook_arn` field its call reads and the configuration that takes it off the hook route), `UNCOVERED_MODEL_SETTINGS` and `UNCOVERED_MODEL_FEATURES` (each model call that cannot reach a hook, with its reason and the issue that will change it), and `MODEL_CLIENT_SITES` (every place that builds a model client, and what it serves). `profile_uses_lambda_hook()` says whether a profile sends any call to a hook. `multi_doc_analysis_hook_refusal()` returns `MULTI_DOC_ANALYSIS_HOOK_MESSAGE` when a configuration, or the delta a save submits, sets `discovery.multi_document.analysis_model_id` to `LambdaHook`, which the cluster analysis agent cannot use; `validate_config` reports it, a `ConfigurationManager` write that submits it raises `ConfigurationValidationError` (including a Save as or Save as default that sends a stored value), and `startMultiDocDiscovery` refuses a job whose profile has it. `coverage_as_dict()` returns the whole inventory as JSON-serialisable data. Plain data with no imports, so hook-only profiles can drive the UI and save-time validation from it. `scripts/tests/test_lambda_hook_coverage.py` fails when the inventory, `IDPConfig`, the code that builds model clients or the [hook guide](../../../../docs/lambda-hook-inference.md#supported-steps) disagree. A setting that becomes hookable moves from the uncovered list to `HOOKABLE_SETTINGS` in the change that makes it so. |
-| `hook_only.py` | Hook-only profiles (`model_routing.require_lambda_hook`), with every rule derived from `lambda_hook_coverage.py`. `hook_only_violations(config)` lists what a hook-only profile may not select (a hookable setting the profile can call that is not `LambdaHook`, `LambdaHook` with no hook ARN, a class-schema model override that is not `LambdaHook`, an option in `REJECTED_OPTIONS`), each naming its setting; `ConfigurationManager` refuses such a save with `ConfigurationValidationError` (reset to default and restoring a revision excepted) and `validate_config` reports each as an error. `USED_ONLY_WHEN` and `NOT_CHECKED` say when a hookable setting's call cannot be made. `REFUSED_FEATURES` are the features with no hook path; `refuse_if_active_profile_is_hook_only(key)` raises `HookOnlyFeatureRefused` (a `ValueError`) while the active profile is hook-only, read with `GetItem` only (the active-profile pointer, then that profile; `ConfigurationManager.active_version_from_pointer`) and cached for 15 s, refusing too while the pointer is absent, which `ensure_active_pointer` at every deployment makes unreachable, and `refuse_direct_agent_if_active_profile_is_hook_only()` is the backstop in `create_strands_bedrock_model`. `refuse_if_job_profile_is_hook_only(key, version)` is the check a pipeline step makes for the profile its job runs under (`job_profile_hook_only_state`), then for the active profile; the embed, cluster analysis and save steps of multi-document discovery call it before their model calls, so a profile made hook-only while a job runs stops at the next of them. A read that fails (a throttle, a network error) answers with the last state read for that profile in the process, however old (`profile_hook_only_state` keeps one per table and profile, and the 15 s cache entry is kept past its window for this), and with `POLICY_UNCONFIRMED` when none was, which is never cached and raises `HookOnlyPolicyUnconfirmed`: a `HookOnlyFeatureRefused` subclass whose message says to retry, whose `retry_later` is True (so `is_transient_error` reports it as transient), and whose class name the REST dispatcher maps to HTTP 503. `HOOK_ONLY_TREATMENT` gives every uncovered inventory entry exactly one treatment, and a test fails when one has none. Each profile head carries `RequireLambdaHook`, reported by `list_config_versions` as `requireLambdaHook` for the web UI. `scripts/generate_hook_only_policy.py` writes `hook_only_policy_as_dict()` to `src/ui/src/constants/hook-only-policy.json`, which the Configuration page reads; `tests/unit/config/test_hook_only.py` fails when that file is stale or the [hook guide](../../../../docs/lambda-hook-inference.md#hook-only-profiles) disagrees. |
+| `hook_only.py` | Hook-only profiles (`model_routing.require_lambda_hook`), with every rule derived from `lambda_hook_coverage.py`. `hook_only_violations(config)` lists what a hook-only profile may not select (a hookable setting the profile can call that is not `LambdaHook`, `LambdaHook` with no hook ARN, a class-schema model override that is not `LambdaHook`, an option in `REJECTED_OPTIONS`, a routing rule's `run_from` overrides that would add one of these to a run under the same profile, which `override_violations(config, overrides)` finds), each naming its setting; `ConfigurationManager` refuses such a save with `ConfigurationValidationError` (reset to default and restoring a revision excepted) and `validate_config` reports each as an error. `USED_ONLY_WHEN` and `NOT_CHECKED` say when a hookable setting's call cannot be made. `REFUSED_FEATURES` are the features with no hook path; `refuse_if_active_profile_is_hook_only(key)` raises `HookOnlyFeatureRefused` (a `ValueError`) while the active profile is hook-only, read with `GetItem` only (the active-profile pointer, then that profile; `ConfigurationManager.active_version_from_pointer`) and cached for 15 s, refusing too while the pointer is absent, which `ensure_active_pointer` at every deployment makes unreachable, and `refuse_direct_agent_if_active_profile_is_hook_only()` is the backstop in `create_strands_bedrock_model`. `refuse_if_job_profile_is_hook_only(key, version)` is the check a pipeline step makes for the profile its job runs under (`job_profile_hook_only_state`), then for the active profile; the embed, cluster analysis and save steps of multi-document discovery call it before their model calls, so a profile made hook-only while a job runs stops at the next of them. A read that fails (a throttle, a network error) answers with the last state read for that profile in the process, however old (`profile_hook_only_state` keeps one per table and profile, and the 15 s cache entry is kept past its window for this), and with `POLICY_UNCONFIRMED` when none was, which is never cached and raises `HookOnlyPolicyUnconfirmed`: a `HookOnlyFeatureRefused` subclass whose message says to retry, whose `retry_later` is True (so `is_transient_error` reports it as transient), and whose class name the REST dispatcher maps to HTTP 503. `HOOK_ONLY_TREATMENT` gives every uncovered inventory entry exactly one treatment, and a test fails when one has none. Each profile head carries `RequireLambdaHook`, reported by `list_config_versions` as `requireLambdaHook` for the web UI. `scripts/generate_hook_only_policy.py` writes `hook_only_policy_as_dict()` to `src/ui/src/constants/hook-only-policy.json`, which the Configuration page reads; `tests/unit/config/test_hook_only.py` fails when that file is stale or the [hook guide](../../../../docs/lambda-hook-inference.md#hook-only-profiles) disagrees. |
 | `flags.py` | `flag_is_true(value)`: the one tolerant reading of a boolean configuration flag, which accepts a bool or the strings Pydantic accepts (`"true"`, `"false"`, `"yes"`, ...) and reads an unrecognised string as the default, where plain truthiness reads `"false"` as true. `blueprint_mode_value(config)`: the raw processing mode flag of a configuration dict or model: for a dict `use_aws_blueprints`, or the former `use_bda` when only that is present; for a model the `use_aws_blueprints` attribute (on `IDPConfig`, `use_bda` is a property over it). A reader of a raw mode flag (a dict, an event payload, a stored row) uses `flag_is_true(blueprint_mode_value(...))`; a reader of a validated `IDPConfig` may read the attribute, which is already a bool; the pipeline hooks dispatcher and the feature-hook registration function read the state machine's own copy with their own tolerant coercion, and the review routing handler compares it with `is True`, which rejects a string on purpose because the state machine's own `BooleanEquals` choice routes a string to Pipeline mode, and the PII anonymizer's tokenize check reads the stored row and the document wrapper with its own string comparison. `scripts/tests/test_blueprint_mode_flag_reads.py` fails on `bool(...)` around the flag and on a raw read of it used directly as a condition, in the shipped trees; a raw read assigned to a name and tested later is not caught. |
 | `admin_settings.py` | The settings only an Admin may change from the web UI. `ADMIN_ONLY_SECTIONS` are compared whole (`routing`, `hitl`, `malware_scanning`, `model_routing`, `preprocessing`, `postprocessing`, `value_protection`); beside them, every declared field at any depth that names something a step invokes (`names_an_invoked_target`: `arn`, `endpoint`, a name ending in `_arn`, and every `postHook` list). `admin_only_settings(config)` returns them as `{path: value}` and `admin_only_setting_changes(before, after)` names the paths that differ, `None` standing for the built-in defaults. Only declared model fields are read, so a class schema's property names are never taken for settings. The configuration resolver's write guard refuses a non-Admin save that changes any of them. `admin_only_field_paths()` lists the same settings as paths through the declared models (a list's items share the list's path), and `mark_admin_only_schema(schema)` returns a copy of the editor's schema with `adminOnly: true` on each of them, ghost groups flattened as the editor flattens them; `getConfigVersion` serves the schema through it, so the editor shows exactly these settings read-only to a non-Admin. |
 | `hook_function_names.py` | The save-time form of the `GENAIIDP-` function-name rule. `hook_function_name_problems(before, after)` names every `model_lambda_hook_arn`, and every `endpoint` of a decision model whose backend is `lambda`, that `after` sets or changes to a function without the prefix, reusing `bedrock.client.validate_lambda_hook_arn` and `decision_model.invoker.function_name`; a value unchanged from `before` is not checked, so a profile stored before the rule stays editable. `check_hook_function_names` raises `HookFunctionNameError`, a `ConfigurationValidationError`, which the configuration resolver's write guard raises for every caller on every save mode except a revision restore and Reset to default; Save as Default compares with the stored `default`, so a value carried into it is checked there. A save that creates a profile is checked in full instead: `new_profile_hook_function_name_problems(after)` names every such function whether or not the save changed it, and `check_new_profile_hook_function_names(profile, after, sources)` raises, naming the profile (`default`, the `copyOf` source) a refused value was copied from unchanged. `ConfigurationManager.handle_update_custom_configuration` calls it for every caller (web UI, SDK, CLI) when a save creates the profile, except a Reset to default; a revision restore never creates one. A value copied unchanged with Save as Profile's `copyOf`, or inherited from `default`, therefore cannot spread through those saves; a Reset to default onto a new name still copies `default` as it is, deliberately. The class-only writers that go through `save_raw_configuration` (Quick Start, class discovery, the blueprint optimizer) store a profile holding only its classes, which names no function, so they are not checked. |
@@ -814,7 +815,8 @@ config-delete` allows that; the web UI does not) or writing its head directly.
 loads a specific revision's stored body instead of the profile head. Every pipeline
 Lambda passes `document.config_revision`, which the queue processor pins at queue
 time, so a save made mid-flight cannot change the configuration under an in-flight
-document.
+document. `get_config(..., overrides=…)` then applies a run's overrides to what
+loaded (see [Run overrides](#run-overrides--run_overridespy)).
 
 Three deliberate choices:
 
@@ -1018,9 +1020,10 @@ The default outcome has `actions` and `reason`.
   `overrides`). `ACTION_REVIEW_QUEUE` (`"review_queue"`) sends the document to the
   review queue that `queue` names. `ACTION_RUN_FROM` (`"run_from"`) ends the run and
   runs the document again from `start_at` (one of `RUN_FROM_STARTS`:
-  `classification`, `extraction`, `assessment`, `policy_rule_validation`) under the
-  profile `profile`; `overrides` is reserved for settings changed for that run and
-  is refused by a save. An empty list means the document is not reviewed. A dump
+  `classification`, `extraction`, `assessment`, `policy_rule_validation`), under the
+  profile `profile`, with `overrides` (settings changed for that run, by dotted
+  key; see [Run overrides](#run-overrides--run_overridespy)), or both. An empty
+  list means the document is not reviewed. A dump
   leaves out the fields an action's type does not use, so a `review_queue` action
   is stored as `{type, queue}`.
 - `run_from_of(actions)` is the first `run_from` action, `None` when there is
@@ -1080,11 +1083,13 @@ in this order:
    3. the actions of the default outcome and of every routing rule: each action's
       `type` is `review_queue` or `run_from`, and an outcome holds at most one
       action. A `review_queue` action names a queue whose id has the queue-id form
-      and no `run_from` field. A `run_from` action names no queue and no overrides
-      (not supported yet), a `profile` in the configuration API's name form that is
-      not the profile being saved (`profile=`), and a `start_at` in
-      `RUN_FROM_STARTS` that is not the beginning in this profile's mode (Blueprint
-      mode starts again at `policy_rule_validation` only);
+      and no `run_from` field. A `run_from` action names no queue; a profile,
+      overrides or both; a `profile` in the configuration API's name form that is
+      not the profile being saved (`profile=`); a `start_at` in `RUN_FROM_STARTS`
+      that is not the beginning in this profile's mode (Blueprint mode starts again
+      at `policy_rule_validation` only); and overrides that
+      `run_overrides.override_problem` accepts for that start, with the
+      `model_choices` lookup when one is given;
    4. the reason of the default outcome and of every routing rule (below);
    5. each condition: the input is in the catalogue, it has a path exactly where the
       catalogue needs one, the aggregate fits the input, and the test parses
@@ -1113,7 +1118,13 @@ in this order:
       `routing_allowed_profiles` the configuration resolver gives (the caller's
       `allowedConfigVersions`), so a scoped caller cannot name a profile outside
       the scope for a run that has no caller. Each profile is looked up once per
-      save.
+      save;
+   9. with `model_choices` (`ModelChoices`), an override's model is one the stack
+      offers for that setting. `ConfigurationManager.routing_model_choices()`
+      reads the `enum` of the setting from the stack's `Schema` record, once per
+      save and only when an override names a model. Without it, or for a setting
+      the schema lists no models for, the model id is checked for its form and
+      refused when it reached end of life.
 
 It raises `ConfigurationValidationError` naming the table, the routing rule, and the
 input, the action or the reason placeholder. A refusal of a condition's test also sets
@@ -1150,6 +1161,47 @@ rerouted; a rejected or skipped review returns before the table is read.
 validation. `class_present` (`PATH_CLASS`, boolean) is true when a processed
 section has the class its path names; it is the condition for a package that lacks
 a document it should contain.
+
+### Run overrides — `run_overrides.py`
+
+A `run_from` action's `overrides` change settings for the run it asks for, and for
+no other run. `OVERRIDE_KEYS` is the allowlist, in pipeline order, as
+`OverrideKey(key, step, kind)` entries:
+
+| Keys | Step | Kind |
+|---|---|---|
+| `classification.combined.llm.{model,temperature,top_p,top_k,max_tokens}` | `classification` | model, number, count |
+| `extraction.{model,temperature,top_p,top_k}` | `extraction` | model, number |
+| `extraction.confidence.{model,temperature,top_p,top_k}` | `assessment` | model, number |
+| `summarization.{model,temperature,top_p,top_k,max_tokens}` | `summarization` | model, number, count |
+| `summarization.enabled` | `summarization` | flag |
+
+The keys are the field paths of `models.py`, and a test walks them through the
+models. Extraction has no `max_tokens` field, as it asks for the model's maximum.
+Assessment has no `enabled` field: `extraction.confidence.mode` switches it off.
+
+- `override_problem(overrides, start_at, *, model_choices=None)` is why the
+  overrides cannot apply to a run from `start_at`, or `""`. In order: a mapping of
+  at most `MAX_OVERRIDES` (20) keys; keys on the allowlist; a key's step at or
+  after `start_at`; a value of the kind's JSON type (text for a model, a number,
+  a whole number above 0, a boolean) that passes the configuration model's own
+  field (`model_validate({field: value})` on the model that holds it, so its
+  range and validators apply); a model id of at most 256 bytes that has not
+  reached end of life; and, with `model_choices`, a model the stack offers. The
+  save (`routing_validation`), the routing step and the workflow tracker's sender
+  ask it.
+- `apply_overrides(config, overrides)` is the configuration with the overrides at
+  their dotted keys, validated again as a whole `IDPConfig`. It checks the keys and
+  values first, raises `ConfigurationValidationError` naming the keys and not the
+  values, and returns `config` itself when there are none.
+- `get_config(..., overrides=...)` and `ConfigurationReader.get_merged_configuration`
+  apply them after the pinned profile and revision load, before prompt comments
+  are stripped, and log `event=config_overrides_applied` with the keys. The
+  classification, extraction, assessment and summarization Lambdas pass
+  `document.config_overrides`, which the queue processor sets from the run plan
+  (see [The run a routing rule asks for](../run_plan/README.md#the-run-a-routing-rule-asks-for)).
+- `schema_model_choices(schema, key)` is the `enum` the configuration schema lists
+  for a model setting, or `None`.
 
 ### The reason — `routing_reason.py`
 

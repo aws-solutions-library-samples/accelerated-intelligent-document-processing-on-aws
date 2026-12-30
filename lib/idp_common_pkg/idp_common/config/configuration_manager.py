@@ -3075,7 +3075,9 @@ class ConfigurationManager:
                 ``run_from`` action must name a profile that exists, is in this
                 scope and processes in the same mode (``routing_profile_lookup``).
                 The run that follows has no caller, so this is where access to
-                that profile is checked.
+                that profile is checked. An override's model id is checked
+                against the models the stack's configuration schema offers for
+                that setting (``routing_model_choices``).
             warnings: A list this operation adds to: what the configuration it
                 saves will not do although the save is accepted
                 (``routing_validation.routing_warnings``). Every save adds them,
@@ -3169,6 +3171,8 @@ class ConfigurationManager:
         # The profiles a routing rule's run_from action may name, read only when
         # the write carries a routing section that names one.
         profile_lookup = self.routing_profile_lookup(routing_allowed_profiles)
+        # The models the stack offers, read only when an override names a model.
+        model_choices = self.routing_model_choices()
 
         # === Reset to default ===
         #
@@ -3222,6 +3226,7 @@ class ConfigurationManager:
                 routing_queue_lookup,
                 profile=version,
                 profile_lookup=profile_lookup,
+                model_choices=model_choices,
             )
             self._collect_routing_warnings(config, warnings)
             self._collect_model_region_warnings(config, config_dict, warnings)
@@ -3288,6 +3293,7 @@ class ConfigurationManager:
                     warnings,
                     profile=version,
                     profile_lookup=profile_lookup,
+                    model_choices=model_choices,
                 )
                 self._collect_routing_warnings(full_config, warnings)
                 self._collect_model_region_warnings(
@@ -3331,6 +3337,7 @@ class ConfigurationManager:
                     warnings,
                     profile=version,
                     profile_lookup=profile_lookup,
+                    model_choices=model_choices,
                 )
                 self._collect_routing_warnings(config, warnings)
                 self._collect_model_region_warnings(config, config_dict, warnings)
@@ -3408,6 +3415,7 @@ class ConfigurationManager:
             routing_queue_lookup,
             profile=version,
             profile_lookup=profile_lookup,
+            model_choices=model_choices,
         )
         self._collect_routing_warnings(updated_config, warnings)
         self._collect_model_region_warnings(updated_config, config_dict, warnings)
@@ -3644,6 +3652,7 @@ class ConfigurationManager:
         *,
         profile: Optional[str] = None,
         profile_lookup: Optional[Callable[[str], Any]] = None,
+        model_choices: Optional[Callable[[str], Any]] = None,
     ) -> None:
         """Refuse a write whose ``routing`` section could not be evaluated.
 
@@ -3683,6 +3692,7 @@ class ConfigurationManager:
             queue_lookup=queue_lookup,
             profile=profile,
             profile_lookup=profile_lookup,
+            model_choices=model_choices,
         )
 
     def _copy_source_config(self, copy_of: Any) -> Optional[IDPConfig]:
@@ -3708,6 +3718,7 @@ class ConfigurationManager:
         *,
         profile: Optional[str] = None,
         profile_lookup: Optional[Callable[[str], Any]] = None,
+        model_choices: Optional[Callable[[str], Any]] = None,
     ) -> None:
         """``_validate_routing`` for a Save as, which may copy another profile.
 
@@ -3735,6 +3746,7 @@ class ConfigurationManager:
                 queue_lookup,
                 profile=profile,
                 profile_lookup=profile_lookup,
+                model_choices=model_choices,
             )
         except ConfigurationValidationError as refusal:
             source = (
@@ -3806,9 +3818,38 @@ class ConfigurationManager:
                 blueprint_mode=runs_in_blueprint_mode(config, project),
                 has_preprocessing_hook=preprocessing_hook_enabled(config),
                 project_linked=bool(project),
+                config=config,
             )
 
         return lookup
+
+    def routing_model_choices(self) -> Callable[[str], Optional[List[str]]]:
+        """Looks up the models the stack offers for an override's model setting.
+
+        The lookup returns the ``enum`` the configuration schema (the ``Schema``
+        record the stack writes at deployment, already filtered for the Region)
+        lists for that setting, such as ``extraction.model``, or ``None`` when it
+        lists none. The record is read once, on the first call. A record that
+        cannot be read is logged, and the model ids are then checked for their
+        form only.
+        """
+        from .run_overrides import schema_model_choices
+
+        read: Dict[str, Any] = {}
+
+        def choices(key: str) -> Optional[List[str]]:
+            if "schema" not in read:
+                try:
+                    record = self.get_configuration(CONFIG_TYPE_SCHEMA)
+                    read["schema"] = (
+                        record.model_dump(mode="python") if record is not None else {}
+                    )
+                except Exception:  # noqa: BLE001 — the form is still checked
+                    logger.warning("event=routing_model_choices_unread", exc_info=True)
+                    read["schema"] = {}
+            return schema_model_choices(read["schema"], key)
+
+        return choices
 
     @staticmethod
     def _collect_model_region_warnings(
