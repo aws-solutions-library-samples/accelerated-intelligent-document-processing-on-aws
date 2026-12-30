@@ -2638,3 +2638,109 @@ def test_the_extension_operations_refuse_a_stock_first_party_licence(tmp_path):
             log=lambda _l: None,
             first_party_licence_file=str(declared),
         )
+
+
+def _rpm_owned_licence_layout(tmp_path, licence_bytes):
+    """An image whose rpm package installs a licence file outside the licence roots."""
+    database = rpm_database(
+        [
+            rpm_header(
+                "tool",
+                files=[("opt/tool/LICENSE", licence_bytes, rpmdb.FILE_LICENSE)],
+            ),
+            rpm_header(
+                "rpm",
+                files=[("usr/bin/rpm", b"rpm\n", 0), ("usr/bin/microdnf", b"dnf\n", 0)],
+            ),
+        ],
+        tmp_path / "owned.sqlite",
+    )
+    out = Layout(tmp_path / "oci")
+    out.image(
+        "img",
+        out.blob(
+            layer_blob(
+                {
+                    "var/lib/rpm/rpmdb.sqlite": database,
+                    "opt/tool/LICENSE": licence_bytes,
+                    "usr/bin/rpm": b"rpm\n",
+                    "usr/bin/microdnf": b"dnf\n",
+                    "etc/os-release": b'PRETTY_NAME="Amazon Linux 2023"\n',
+                }
+            )
+        ),
+    )
+    return out.write()
+
+
+def test_a_package_owned_licence_file_is_listed_as_before_and_never_claimed(tmp_path):
+    layout = _rpm_owned_licence_layout(tmp_path, OWN_LICENCE)
+    plain = images.inventory(layout, cache_dir=tmp_path / "c", workers=1)
+    claimed = images.inventory(
+        layout,
+        cache_dir=tmp_path / "c",
+        first_party_licence_sha256=[hashlib.sha256(OWN_LICENCE).hexdigest()],
+        workers=1,
+    )
+    # Listed exactly as without a declaration, and not claimed.
+    assert [(c.key, sorted(c.texts)) for c in claimed.components] == [
+        (c.key, sorted(c.texts)) for c in plain.components
+    ]
+    assert any(
+        OWN_LICENCE.decode() in [plain.texts[d] for d in c.texts]
+        for c in plain.components
+    )
+    assert claimed.first_party_licence_files == {}
+
+
+def test_a_default_licence_file_with_a_stock_text_turns_the_rule_off(tmp_path):
+    from idp_sdk._core.third_party import standard_licence
+
+    repo = Path(__file__).resolve().parents[4]
+    stock = tmp_path / "LICENSE"
+    stock.write_text(MIT_TEXT)
+    own = tmp_path / "OWN"
+    own.write_bytes(OWN_LICENCE)
+    assert third_party.default_licence_file(stock, repo) is None
+    assert third_party.default_licence_file(own, repo) == own
+    assert third_party.default_licence_file(tmp_path / "missing", repo) is None
+    assert standard_licence(OWN_LICENCE, repo) is None
+
+
+def test_the_extension_operation_uses_a_default_licence_file_only_when_it_is_its_own(
+    tmp_path,
+):
+    from types import SimpleNamespace
+
+    from idp_sdk import IDPClient
+
+    def run(text: bytes, where: str):
+        layout = _skills_layout(tmp_path / where, text)
+        default = tmp_path / where / "LICENSE"
+        default.write_bytes(text)
+        images_ = SimpleNamespace(
+            layout_dir=str(layout),
+            work_dir=str(tmp_path / where / "work"),
+            checkout=str(Path(__file__).resolve().parents[4]),
+            digests={},
+        )
+        return IDPClient(region="us-east-1").publish.extension_third_party_notice(
+            images=images_,
+            ui_project=str(tmp_path),
+            ui_bundle="demo ui-bundle.js",
+            version="1.0.0",
+            product="Demo extension",
+            log=lambda _l: None,
+            first_party_licence_file=str(default),
+            first_party_licence_file_declared=False,
+        )
+
+    stock = run(MIT_TEXT.encode(), "stock")  # no error, and no claim
+    assert [
+        e for e in stock.entries if e.component.name == "licence files in /app/skills"
+    ]
+    own = run(OWN_LICENCE, "own")
+    assert not [
+        e for e in own.entries if e.component.name == "licence files in /app/skills"
+    ]
+    assert own.first_party_licence_files == ["/app/skills/LICENSE"]

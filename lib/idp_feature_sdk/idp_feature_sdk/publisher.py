@@ -425,6 +425,7 @@ class FeaturePublisher:
                     project_dir=str(self.project_dir),
                     first_party_licence=manifest.license,
                     first_party_licence_file=self._licence_file(manifest),
+                    first_party_licence_file_declared=bool(manifest.licenseFile),
                     first_party_address=self._notice_address(manifest),
                 )
                 self.console.log(
@@ -643,6 +644,7 @@ class FeaturePublisher:
                 project_dir=str(self.project_dir),
                 first_party_licence=manifest.license,
                 first_party_licence_file=self._licence_file(manifest),
+                first_party_licence_file_declared=bool(manifest.licenseFile),
                 first_party_address=self._notice_address(manifest),
                 ui_notice_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
                 public=public,

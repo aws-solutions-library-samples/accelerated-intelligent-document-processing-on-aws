@@ -887,3 +887,53 @@ def test_a_licence_file_without_a_licence_is_refused(demo_feature_project):
     manifest.write_text(manifest.read_text() + "\nlicenseFile: LICENSE\n")
     with pytest.raises(ManifestError, match="license"):
         load_manifest(demo_feature_project)
+
+
+def test_a_stock_default_licence_leaves_the_publish_as_it_was(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    mit = b"MIT License\n\nCopyright 2026 Example\n\nPermission is hereby granted, free of charge, to any person.\n"
+    monkeypatch.setattr(
+        FeaturePublisher,
+        "image_engine",
+        type(
+            "E", (_RealLayerEngine,), {"extra_files": {"var/task/skills/LICENSE": mit}}
+        )(),
+    )
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE_STRICT", raising=False)
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    _lockfile(project)
+    (project / "LICENSE").write_bytes(mit)
+    manifest = project / "feature.yaml"
+    manifest.write_text(manifest.read_text() + "\nlicense: MIT\n")
+
+    FeaturePublisher(project).publish(feature_bucket=feature_bucket, region="us-east-1")
+
+    inventory = json.loads(
+        _objects(feature_bucket)[f"{BASE}/{VERSION}/third-party-inventory.json"]
+    )
+    # No error and no claim: the stock file is listed as it would be anyway.
+    assert [
+        c
+        for c in inventory["components"]
+        if c["name"] == "licence files in /var/task/skills"
+    ]
+
+
+def test_an_explicit_stock_licence_file_is_refused(
+    tmp_path, demo_feature_project, feature_bucket, engine, monkeypatch
+):
+    monkeypatch.setattr(FeaturePublisher, "image_engine", _RealLayerEngine())
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    project = _checkout_project(tmp_path, demo_feature_project, _template())
+    _lockfile(project)
+    (project / "LICENSE").write_bytes(
+        b"MIT License\n\nPermission is hereby granted, free of charge, to any person.\n"
+    )
+    manifest = project / "feature.yaml"
+    manifest.write_text(manifest.read_text() + "\nlicense: MIT\nlicenseFile: LICENSE\n")
+    with pytest.raises(Exception, match="holds a standard licence text"):
+        FeaturePublisher(project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )

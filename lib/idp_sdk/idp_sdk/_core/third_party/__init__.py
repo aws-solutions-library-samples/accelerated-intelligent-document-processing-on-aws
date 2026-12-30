@@ -250,11 +250,8 @@ def first_party_licence_sha256(path: Path, repo_root: Path) -> str:
         raise publishing.NoticeError(
             f"the declared first-party licence file {path} cannot be read: {error}"
         ) from None
-    text = raw.decode("utf-8", "replace")
-    named = licences.identify_text(text)
-    flat = " ".join(text.split())
-    standard = {" ".join(t.split()) for t in _standard_licence_texts(Path(repo_root))}
-    if named or flat in standard:
+    named = standard_licence(raw, Path(repo_root))
+    if named is not None:
         raise publishing.NoticeError(
             f"the declared first-party licence file {path} holds a standard licence text"
             + (f" ({named})" if named else "")
@@ -263,6 +260,34 @@ def first_party_licence_sha256(path: Path, repo_root: Path) -> str:
             "from feature.yaml"
         )
     return hashlib.sha256(raw).hexdigest()
+
+
+def standard_licence(raw: bytes, repo_root: Path) -> str | None:
+    """The standard licence a file's bytes hold: the name a rule gives it, ``""``
+    when only the registries hold the text, or ``None`` when it is not standard."""
+    text = raw.decode("utf-8", "replace")
+    named = licences.identify_text(text)
+    if named:
+        return named
+    flat = " ".join(text.split())
+    standard = {" ".join(t.split()) for t in _standard_licence_texts(Path(repo_root))}
+    return "" if flat in standard else None
+
+
+def default_licence_file(path: Path | None, repo_root: Path) -> Path | None:
+    """``path`` unless it holds a standard licence text, for an implicit default.
+
+    An extension that sets ``license`` but no ``licenseFile`` gets its ``LICENSE``
+    as the first-party licence file only when that file is its own text; a stock
+    MIT-0 or Apache-2.0 ``LICENSE`` leaves the rule off, with no error.
+    """
+    if path is None:
+        return None
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return None
+    return None if standard_licence(raw, Path(repo_root)) is not None else Path(path)
 
 
 def _standard_licence_texts(repo_root: Path) -> list[str]:

@@ -258,6 +258,23 @@ def _image_copy_error(error: Exception) -> IDPError:
     return IDPProcessingError(str(error))
 
 
+def _first_party_licence_files(path, declared, checkout) -> List[Path]:
+    """The declared first-party licence file, as a list for the scan.
+
+    A file named by ``licenseFile`` (``declared``) is always used, and the scan
+    refuses one that holds a standard licence text. The implicit default (``LICENSE``
+    beside ``feature.yaml``) is used only when it is the extension's own text.
+    """
+    from idp_sdk._core import third_party
+
+    if not path:
+        return []
+    if declared:
+        return [Path(path)]
+    found = third_party.default_licence_file(Path(path), Path(checkout))
+    return [found] if found is not None else []
+
+
 class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
@@ -933,6 +950,7 @@ class PublishOperation:
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
         first_party_licence_file: Optional[str] = None,
+        first_party_licence_file_declared: bool = True,
         first_party_address: str = "",
     ) -> Dict[str, str]:
         """Put each of an extension's images' own notice inside it.
@@ -951,8 +969,10 @@ class PublishOperation:
                 images.work_dir,
                 repo_root=images.checkout,
                 project_roots=[Path(project_dir)] if project_dir else [],
-                first_party_licence_files=(
-                    [Path(first_party_licence_file)] if first_party_licence_file else []
+                first_party_licence_files=_first_party_licence_files(
+                    first_party_licence_file,
+                    first_party_licence_file_declared,
+                    images.checkout,
                 ),
             )
         except third_party.publishing.NoticeError as e:
@@ -989,6 +1009,7 @@ class PublishOperation:
         project_dir: Optional[str] = None,
         first_party_licence: Optional[str] = None,
         first_party_licence_file: Optional[str] = None,
+        first_party_licence_file_declared: bool = True,
         first_party_address: str = "",
         public: bool = False,
         ui_notice_file: Optional[str] = None,
@@ -1030,10 +1051,10 @@ class PublishOperation:
                     images.work_dir,
                     repo_root=images.checkout,
                     project_roots=[Path(project_dir)] if project_dir else [],
-                    first_party_licence_files=(
-                        [Path(first_party_licence_file)]
-                        if first_party_licence_file
-                        else []
+                    first_party_licence_files=_first_party_licence_files(
+                        first_party_licence_file,
+                        first_party_licence_file_declared,
+                        images.checkout,
                     ),
                 )
                 if images is not None

@@ -1155,10 +1155,15 @@ def _add_loose_licence_files(
             _SITE_PACKAGES.search(path)
             or "/node_modules/" in f"/{path}"
             or ".dist-info/" in path
-            or merged_usr(path) in owned
         ):
             continue
-        if view.licence_sha256.get(path) in own_licences:
+        # A file a package manager installed is never claimed; it is listed as it
+        # would be without a declaration.
+        if (
+            own_licences
+            and merged_usr(path) not in owned
+            and view.licence_sha256.get(path) in own_licences
+        ):
             claimed.add(path)
             continue
         groups.setdefault(path.rsplit("/", 1)[0] if "/" in path else "", {})[path] = (
