@@ -450,3 +450,32 @@ def test_a_key_of_the_same_size_without_a_recorded_sha256_is_a_conflict(
         f"{PREFIX}/{VERSION}/sources/gdbm-1.19-2.src.rpm"
         in report.targets[0].plan_conflicts
     )
+
+
+def test_a_failed_upload_is_reported_as_a_stack_error(
+    release, checkout, tmp_path, monkeypatch
+):
+    import botocore.exceptions
+
+    from idp_sdk._core.sources import collect
+    from idp_sdk.exceptions import IDPStackError
+
+    def refuse(*args, **kwargs):
+        raise botocore.exceptions.ClientError(
+            {"Error": {"Code": "AccessControlListNotSupported"}}, "PutObject"
+        )
+
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    monkeypatch.setattr(release, "upload_file", refuse)
+    monkeypatch.setattr("boto3.client", lambda *a, **k: release)
+    with pytest.raises(IDPStackError, match="AccessControlListNotSupported"):
+        _operation().backfill_compliance(
+            VERSION,
+            REGION,
+            source_dir=str(checkout),
+            bucket=BUCKET,
+            prefix=PREFIX,
+            dry_run=False,
+            cache_dir=str(tmp_path / "cache"),
+        )

@@ -1055,6 +1055,7 @@ class PublishOperation:
         from pathlib import Path
 
         import boto3
+        from botocore.exceptions import BotoCoreError, ClientError
 
         from idp_sdk._core.images.sources_spec import SourcesError
         from idp_sdk._core.sources import backfill as bf
@@ -1077,6 +1078,8 @@ class PublishOperation:
                 seeds=[Path(p) / "blobs" / "sha256" for p in seed_layouts or []],
                 log=log or (lambda _m: None),
             )  # fmt: skip
+        except (ClientError, BotoCoreError) as error:
+            raise IDPStackError(f"Backfill failed: {error}") from None
         except SourcesError as error:
             message = str(error)
             if "has no tag" in message or "lists no" in message:
