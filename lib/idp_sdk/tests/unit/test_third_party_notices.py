@@ -1174,11 +1174,14 @@ def test_a_bundled_library_takes_its_licence_from_the_wheel_s_section_for_it(
 
 
 def test_every_gcc_runtime_library_a_wheel_bundles_is_attributed_to_gcc(tmp_path):
-    """The three wheels of the generator image, as their licence files are shaped:
-    opencv-python's names no section for libgfortran, scipy's has one whose
-    licence the generator read as BSD-style, scikit-learn's has the GCC section.
-    Each GCC runtime library takes GCC's licence and texts whatever the wheel's
-    files say; a library that is not GCC's keeps the wheel's section."""
+    """The three wheels whose GCC runtime libraries the generator image holds,
+    shaped as their licence files are: opencv-python's and scipy's name no section
+    for libgfortran, so the generator took the wheel's own licences (Apache-2.0 AND
+    MIT, BSD-style), and scikit-learn's has the GCC section. Each GCC runtime
+    library takes GCC's licence and texts whatever the wheel's files say (libgcc_s
+    is added to cover a second stem); a library that is not under the Runtime
+    Library Exception, libquadmath (LGPL-2.1-or-later) or OpenBLAS, keeps the
+    wheel's section."""
     site = "usr/local/lib/python3.12/site-packages"
     gcc_section = (
         "----\nName: GCC runtime library\nFiles: scikit_learn.libs/libgomp*.so*\n"
@@ -1201,10 +1204,14 @@ def test_every_gcc_runtime_library_a_wheel_bundles_is_attributed_to_gcc(tmp_path
             "Redistribution and use in source and binary forms, with or without "
             "modification, are permitted (BSD-style)\n"
             "----\nName: libquadmath\nFiles: scipy.libs/libquadmath*.so\n"
-            "License: LGPL-2.1-or-later\n"
+            "License: LGPL-2.1-or-later\n\n"
+            "    GCC Quad-Precision Math Library\n"
+            "    Libquadmath is free software; you can redistribute it and/or\n"
+            "    modify it under the terms of the GNU Library General Public\n"
+            "    License as published by the Free Software Foundation; either\n"
+            "    version 2.1 of the License, or (at your option) any later version.\n"
             "----\nName: OpenBLAS\nFiles: scipy.libs/libscipy_openblas*.so\n"
             "License: BSD-3-Clause\n"
-            f"{gcc_section.replace('libgomp', 'libgfortran')}"
         ).encode(),
         f"{site}/scipy.libs/libgfortran-daac5196-038a5e3c.so.5.0.0": b"\x7fELF gf2",
         f"{site}/scipy.libs/libquadmath-96973f99.so.0.0.0": b"\x7fELF quadmath",
@@ -1230,7 +1237,6 @@ def test_every_gcc_runtime_library_a_wheel_bundles_is_attributed_to_gcc(tmp_path
     for name in (
         "libgfortran.so.5.0.0 (in the opencv_python wheel)",
         "libgfortran.so.5.0.0 (in the scipy wheel)",
-        "libquadmath.so.0.0.0 (in the scipy wheel)",
         "libgomp.so.1.0.0 (in the scikit_learn wheel)",
         "libgcc_s.so.1 (in the scikit_learn wheel)",
     ):
@@ -1238,9 +1244,17 @@ def test_every_gcc_runtime_library_a_wheel_bundles_is_attributed_to_gcc(tmp_path
         assert library.declared == "GPL-3.0-or-later WITH GCC-exception-3.1", name
         assert {found.texts[d] for d in library.texts} == gcc_texts, name
         assert library.homepage == "https://gcc.gnu.org/", name
-    openblas = _by_name(found, "libscipy_openblas.so (in the scipy wheel)")
-    assert openblas.declared.startswith("BSD") and not openblas.registry_name
-    assert "its licence is the section headed" in openblas.notes[0]
+    for name in (
+        "libquadmath.so.0.0.0 (in the scipy wheel)",
+        "libscipy_openblas.so (in the scipy wheel)",
+    ):
+        library = _by_name(found, name)
+        assert not library.registry_name, name
+        assert "GCC-exception" not in library.declared, name
+        assert "its licence is the section headed" in library.notes[0], name
+    # libquadmath is GCC's but LGPL, with no Runtime Library Exception.
+    quadmath = _by_name(found, "libquadmath.so.0.0.0 (in the scipy wheel)")
+    assert licences.families(quadmath.declared) == ["LGPL"]
     built = notice.build(
         version="9.9.9",
         components=found.components,
@@ -1250,7 +1264,7 @@ def test_every_gcc_runtime_library_a_wheel_bundles_is_attributed_to_gcc(tmp_path
     gomp = entry(built.text(), "libgomp.so.1.0.0 (in the scikit_learn wheel)")
     assert "\nLicense: GPL-3.0-or-later WITH GCC-exception-3.1\n" in gomp
     assert "GCC RUNTIME LIBRARY EXCEPTION" in gomp
-    assert not [e for e in built.blockers if "(in the" in e.component.name]
+    assert not [e for e in built.blockers if e.component.registry_name]
 
 
 def test_first_party_packages_are_recognised_and_their_licence_is_stated(uncatalogued):

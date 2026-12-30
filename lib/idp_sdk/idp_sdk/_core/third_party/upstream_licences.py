@@ -26,10 +26,11 @@ compared after normalising it), so a new version is a blocker again until its
 licence is added; a version-less entry names a binary, a class tree with no Maven
 metadata or a group of data files by the name it is listed under. A component the
 scan recognised as one of a class names its entry in ``registry_name``: every GCC
-runtime library a wheel bundles is attributed by the entry ``GCC runtime
-library``. An entry
-supplies the licence only when the component declares none or one the notice
-cannot classify, and its texts only when the component carries none.
+runtime library under the GCC Runtime Library Exception that a wheel bundles is
+attributed by the entry ``GCC runtime library``.
+
+An entry supplies the licence only when the component declares none or one the
+notice cannot classify, and its texts only when the component carries none.
 """
 
 from __future__ import annotations
