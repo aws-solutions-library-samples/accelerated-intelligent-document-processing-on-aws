@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Document Version** | 3.9 |
-| **Last Updated** | 2026-12-25 |
+| **Last Updated** | 2026-12-29 |
 | **Applies to release** | v0.7.1 |
 | **Classification** | Internal |
 | **Total Threat IDs** | 141 |
@@ -206,7 +206,7 @@ Threat IDs follow the pattern: `{CATEGORY}.T{NN}`
 | FEAT.T04 | Stale or downgraded feature bundle served to users | Tampering, DoS | 3 (Medium) |
 | FEAT.T05 | Test Set Generator's model-written HTML reaches the network while rendering | ID, Tampering | 2 (Low) |
 | FEAT.T06 | An extension builds third-party code and model weights into an in-account image | Tampering, ID | 3 (Medium) |
-| FEAT.T07 | The extension Terraform runner is a standing high-privilege principal that applies published modules | EoP, Tampering, ID | 3 (Medium) |
+| FEAT.T07 | The removed extension Terraform runner's state bucket and role boundary still govern the extensions it installed | EoP, Tampering, ID | 3 (Medium) |
 | FEAT.T08 | Host values in Parameter Store can change under an installed extension | Tampering, EoP, DoS | 3 (Medium) |
 
 ### JOB — Jobs API (3 threats)

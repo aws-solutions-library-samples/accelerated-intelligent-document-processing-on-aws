@@ -8,12 +8,13 @@
 import React from 'react';
 import { Alert, FormField, Multiselect, RadioGroup, SpaceBetween, StatusIndicator } from '@cloudscape-design/components';
 import { useIntl } from 'react-intl';
+import { formatSaid, type Said } from './localizedText';
 import { groupChangeMessages, groupChangeProblem, type GroupLookup, type PolicyGroupMode } from './policyGroup';
 
 interface PolicyGroupChangeFieldProps {
   lookup: GroupLookup;
   loading?: boolean;
-  loadError?: string | null;
+  loadError?: Said | string | null;
   mode: PolicyGroupMode;
   onModeChange: (mode: PolicyGroupMode) => void;
   supersededRules: readonly string[];
@@ -35,7 +36,7 @@ const PolicyGroupChangeField = ({
   const m = groupChangeMessages;
 
   if (loading) return <StatusIndicator type="loading">{intl.formatMessage(m.loading)}</StatusIndicator>;
-  if (loadError) return <Alert type="error">{intl.formatMessage(m.loadError, { message: loadError })}</Alert>;
+  if (loadError) return <Alert type="error">{intl.formatMessage(m.loadError, { message: formatSaid(intl, loadError) })}</Alert>;
   if (lookup.status === 'ambiguous') {
     return <Alert type="error">{intl.formatMessage(m.groupAmbiguous, { classNames: lookup.classNames.join(', ') })}</Alert>;
   }

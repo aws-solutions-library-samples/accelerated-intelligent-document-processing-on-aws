@@ -67,7 +67,8 @@ describe('searching a test set from its detail page', () => {
    * thing that failed them.
    */
   it('says the search covers the set, in the box and in the empty state', () => {
-    expect(DETAIL).toMatch(/filteringPlaceholder="Find documents in this set"/);
+    expect(DETAIL).toMatch(/filteringPlaceholder=\{intl\.formatMessage\(messages\.findDocuments\)\}/);
+    expect(DETAIL).toMatch(/defaultMessage: 'Find documents in this set'/);
     expect(DETAIL).not.toMatch(/Find documents on this page/);
     expect(DETAIL).toMatch(/No document in this test set matches/);
   });
@@ -84,8 +85,9 @@ describe('searching a test set from its detail page', () => {
     // Two distinctive substrings rather than one span of source: embedding the
     // exact JSX indentation would make any prettier reflow of this block a test
     // failure with no behaviour change.
-    expect(DETAIL).toMatch(/No document in this test set matches "\$\{searchText\}"/);
-    expect(DETAIL).not.toMatch(/No document in this test set matches "\$\{filterText\}"/);
+    expect(DETAIL).toMatch(/No document in this test set matches "\{search\}"/);
+    expect(DETAIL).toMatch(/\{\.\.\.messages\.noMatch\} values=\{\{ search: searchText \}\}/);
+    expect(DETAIL).not.toMatch(/\{\.\.\.messages\.noMatch\} values=\{\{ search: filterText \}\}/);
   });
 
   /**
@@ -106,7 +108,10 @@ describe('searching a test set from its detail page', () => {
    * explains it are both pinned.
    */
   it('marks a truncated search as a lower bound', () => {
-    expect(DETAIL).toMatch(/searchTruncated \? '\+' : ''/);
+    expect(DETAIL).toMatch(/searchTruncated \? messages\.counterRowsOfMatchingAtLeast : messages\.counterRowsOfMatching/);
+    expect(DETAIL).toMatch(/searchTruncated \? messages\.counterMatchingAtLeast : messages\.counterMatching/);
+    expect(DETAIL).toMatch(/defaultMessage: '\(\{shown, number\} of \{matches, number\}\+ matching\)'/);
+    expect(DETAIL).toMatch(/defaultMessage: '\(\{matches, number\}\+ matching\)'/);
     expect(DETAIL).toMatch(/too large to search in full/);
   });
 

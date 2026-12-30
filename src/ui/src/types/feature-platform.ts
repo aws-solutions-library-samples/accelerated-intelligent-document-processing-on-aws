@@ -5,7 +5,7 @@
  * Types for the feature platform UI.
  *
  * The API shapes (catalog features, installed features, entitlements, launch URLs
- * and the extension Terraform configuration and runs) are derived from the types
+ * and the extension Terraform configuration) are derived from the types
  * codegen emits into `graphql/generated/schema-types.ts` from the schema of record,
  * `nested/api-resolvers/src/api/schema.graphql`. Each is a `Pick` of the generated
  * type restricted to the fields the matching operation in `graphql/feature-platform.ts`
@@ -27,7 +27,6 @@ import type {
   CatalogFeature as GqlCatalogFeature,
   ExtensionTerraformConfiguration as GqlExtensionTerraformConfiguration,
   ExtensionTerraformFile as GqlExtensionTerraformFile,
-  ExtensionTerraformRun as GqlExtensionTerraformRun,
   FeatureEntitlement as GqlFeatureEntitlement,
   FeatureEntitlementState as GqlFeatureEntitlementState,
   FeatureLaunchUrl as GqlFeatureLaunchUrl,
@@ -105,7 +104,6 @@ export const FEATURE_LAUNCH_URL_FIELDS = [
   'stackName',
   'parameters',
   'deploymentTool',
-  'terraformRunnerEnabled',
   'terraformUnavailable',
   'cliCommand',
 ] as const satisfies readonly (keyof GqlFeatureLaunchUrl)[];
@@ -115,7 +113,6 @@ export const EXTENSION_TERRAFORM_CONFIGURATION_FIELDS = [
   'featureId',
   'action',
   'deploymentTool',
-  'runnerEnabled',
   'version',
   'stackName',
   'moduleUrl',
@@ -124,23 +121,7 @@ export const EXTENSION_TERRAFORM_CONFIGURATION_FIELDS = [
   'commands',
   'backendNote',
   'cliCommand',
-  'activeRun',
 ] as const satisfies readonly (keyof GqlExtensionTerraformConfiguration)[];
-
-/** `startExtensionTerraformRun`, `getExtensionTerraformRun`, and `activeRun` above. */
-export const EXTENSION_TERRAFORM_RUN_FIELDS = [
-  'featureId',
-  'runId',
-  'action',
-  'status',
-  'version',
-  'startedAt',
-  'finishedAt',
-  'startedBy',
-  'message',
-  'logLines',
-  'nextLogToken',
-] as const satisfies readonly (keyof GqlExtensionTerraformRun)[];
 
 // --- Vocabulary: the values the UI knows how to present ---
 
@@ -176,11 +157,8 @@ export type FeatureLicenseMode = 'none' | 'simulated' | 'marketplace-live';
  */
 export type FeatureEntitlementSource = 'marketplace-live' | 'simulated' | 'advisory' | 'auto' | 'oss' | 'none';
 
-/** What an extension Terraform configuration or run does to the extension. */
+/** What an extension Terraform configuration does to the extension. */
 export type ExtensionTerraformAction = 'install' | 'update' | 'uninstall';
-
-/** The state of one run of the extension Terraform runner. */
-export type ExtensionTerraformRunStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED';
 
 // --- Comparators: compare a schema string against the vocabulary ---
 // The API fields are plain strings, so `field === 'terraform'` compiles whatever is
@@ -195,8 +173,6 @@ export const catalogSourceIs = (value: WireString, source: CatalogFeatureSource)
 export const licenseModeIs = (value: WireString, mode: FeatureLicenseMode): boolean => value === mode;
 
 export const entitlementSourceIs = (value: WireString, source: FeatureEntitlementSource): boolean => value === source;
-
-export const terraformRunStatusIs = (value: WireString, status: ExtensionTerraformRunStatus): boolean => value === status;
 
 // --- API types ---
 
@@ -243,24 +219,14 @@ export type FeatureLaunchUrl = Pick<GqlFeatureLaunchUrl, (typeof FEATURE_LAUNCH_
 export type ExtensionTerraformFile = GqlExtensionTerraformFile;
 
 /**
- * One run of the extension Terraform runner (an ECS task in the host's account),
- * as `startExtensionTerraformRun` and `getExtensionTerraformRun` return it.
- * `logLines` is the page of the log after the `logToken` the call was given, and
- * `nextLogToken` reads the next page.
- */
-export type ExtensionTerraformRun = Pick<GqlExtensionTerraformRun, (typeof EXTENSION_TERRAFORM_RUN_FIELDS)[number]>;
-
-/**
  * The Terraform root configuration and commands for one extension action on a
  * Terraform host (`getExtensionTerraformConfiguration`). Nothing is applied by
- * reading it. `activeRun` is a run for this extension that has not finished; it is
- * re-declared so that it follows `EXTENSION_TERRAFORM_RUN_FIELDS` (what the
- * operation selects) rather than the full generated run type.
+ * reading it.
  */
-export type ExtensionTerraformConfiguration = Omit<
-  Pick<GqlExtensionTerraformConfiguration, (typeof EXTENSION_TERRAFORM_CONFIGURATION_FIELDS)[number]>,
-  'activeRun'
-> & { activeRun?: ExtensionTerraformRun | null };
+export type ExtensionTerraformConfiguration = Pick<
+  GqlExtensionTerraformConfiguration,
+  (typeof EXTENSION_TERRAFORM_CONFIGURATION_FIELDS)[number]
+>;
 
 /**
  * Contract the feature's UMD bundle must implement when it is loaded into the

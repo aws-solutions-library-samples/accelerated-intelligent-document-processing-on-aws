@@ -434,8 +434,9 @@ class TestStudioProcessor:
         whose run has no record in the tracking table
         (``idp_common.reporting.document_objects.delete_deleted_runs_objects``).
         Runs with the caller's own AWS credentials, which need ``s3:ListBucket``,
-        ``s3:GetObject`` and ``s3:DeleteObject`` on the bucket and
-        ``dynamodb:GetItem`` on the tracking table.
+        ``s3:ListBucketVersions``, ``s3:GetObject``, ``s3:DeleteObject`` and
+        ``s3:DeleteObjectVersion`` on the bucket and ``dynamodb:GetItem`` on the
+        tracking table.
 
         Args:
             since: Optional ``datetime.date``; earlier ``date=`` partitions are

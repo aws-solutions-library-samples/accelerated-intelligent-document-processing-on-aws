@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Document Version** | 3.4 |
-| **Last Updated** | 2026-12-25 |
+| **Last Updated** | 2026-12-29 |
 | **Applies to release** | v0.7.1 |
 | **Feature** | Web UI (React SPA) |
 | **Classification** | Internal |
@@ -24,7 +24,7 @@ The Web UI is a React single-page application (SPA) built with Cloudscape and Vi
 - **Document version history**: View/compare/delete prior processing runs
 - **Configuration Profiles**: a list page and a page per profile; Activate, Delete, BDA sync and RuleJSON generation are offered only to the roles that may perform them, and a refusal is shown when one happens
 - **Landing navigation**: with `DefaultFeatureId` set, `LandingFeatureGroups` gives listed non-Admin groups a reduced side navigation; it changes no route or API permission, and pages outside a role's navigation show an access notice. Both are affordances, and every check is repeated server-side
-- **Extensions**: Host surface for installed Feature Platform extensions. An extension's bundle URL is relative to the UI's own page, so it loads under either hosting mode. On a Terraform deployment the extension pages show the Terraform root configuration and commands instead of a CloudFormation console link, and with `EnableExtensionTerraformRunner=true` an Admin can start an in-account install, update or uninstall run and watch its log (the three Admin-only `*ExtensionTerraform*` operations; the runner is modelled in `feature-platform.md`). The main stack's **Update** link lists the installed extensions that read host values and opens the console only after an Admin acknowledges that those extensions may keep old values. These are affordances; the operations behind them are checked server-side
+- **Extensions**: Host surface for installed Feature Platform extensions. An extension's bundle URL is relative to the UI's own page, so it loads under either hosting mode. On a Terraform deployment the extension pages show Admins the generated Terraform root configuration, the `terraform` commands and the equivalent `idp-feature-cli deploy --terraform` command instead of a CloudFormation console link (`getExtensionTerraformConfiguration`, Admin-only). The in-account run view was removed in 0.7.1 with the extension Terraform runner; its two Admin-only operations stay and always refuse (FEAT.T07 in `feature-platform.md`). The main stack's **Update** link lists the installed extensions that read host values and opens the console only after an Admin acknowledges that those extensions may keep old values. These are affordances; the operations behind them are checked server-side
 - **Administration**: User management, model limits, service tier configuration, the **MCP Configuration** page (Admin-only MCP service credentials; the secret is shown once, see `mcp-integration.md`)
 
 ## 2. Architecture

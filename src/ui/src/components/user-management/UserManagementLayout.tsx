@@ -27,7 +27,14 @@ import useUserRole from '../../hooks/use-user-role';
 import useAppContext from '../../contexts/app';
 import useSettingsContext from '../../contexts/settings';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
-import useTenants, { NO_TENANT_GRANTED } from '../../hooks/use-tenants';
+import useTenants, {
+  GRANT_API,
+  GRANT_IDP_CLAIM,
+  GRANT_MANUAL,
+  ISOLATION_OFF,
+  ISOLATION_STRICT,
+  NO_TENANT_GRANTED,
+} from '../../hooks/use-tenants';
 import {
   listUsers,
   createUser as createUserMutation,
@@ -42,6 +49,13 @@ import useLocaleCollection from '../../hooks/use-locale-collection';
 import { testSetScopeApplies } from './testSetScope';
 
 const logger = new ConsoleLogger('UserManagementLayout');
+
+// Cognito group names: the values the backend stores, never text a person reads.
+const GROUP_ADMIN = 'Admin';
+const GROUP_AUTHOR = 'Author';
+const GROUP_REVIEWER = 'Reviewer';
+const GROUP_ANNOTATOR = 'Annotator';
+const GROUP_VIEWER = 'Viewer';
 
 const messages = defineMessages<{
   testSetsLabel: NoMessageValues;
@@ -650,6 +664,9 @@ interface User {
   isAnnotator?: boolean | null;
 }
 
+// A header that wraps when its column is narrower than its text; table headers do not wrap on their own.
+const WRAPPING_HEADER: React.CSSProperties = { whiteSpace: 'normal' };
+
 const UserManagementLayout = (): React.JSX.Element => {
   const intl = useIntl();
   const { awsConfig } = useAppContext();
@@ -665,11 +682,11 @@ const UserManagementLayout = (): React.JSX.Element => {
   // field is shown read-only rather than offered and then refused.
   // Read-only unless the source is known to be Manual: an unknown source (the read
   // failed, or the field is absent) must not offer an edit the server may refuse.
-  const externalGrants = grantSource !== 'Manual';
+  const externalGrants = grantSource !== GRANT_MANUAL;
   const grantedByText = intl.formatMessage(
-    grantSource === 'IdpClaim'
+    grantSource === GRANT_IDP_CLAIM
       ? messages.grantedByIdpClaim
-      : grantSource === 'Api'
+      : grantSource === GRANT_API
         ? messages.grantedByApi
         : tenancyLoaded
           ? messages.grantedByUnreadable
@@ -679,12 +696,16 @@ const UserManagementLayout = (): React.JSX.Element => {
   // guidance is then stated for both modes rather than defaulting to Off's, which
   // would tell an Admin on a Strict stack the opposite of what an empty scope does.
   const emptyScopeMeaning = intl.formatMessage(
-    isolationMode === 'Strict' ? messages.emptyScopeStrict : isolationMode === 'Off' ? messages.emptyScopeOff : messages.emptyScopeUnknown,
+    isolationMode === ISOLATION_STRICT
+      ? messages.emptyScopeStrict
+      : isolationMode === ISOLATION_OFF
+        ? messages.emptyScopeOff
+        : messages.emptyScopeUnknown,
   );
   const scopePlaceholder = intl.formatMessage(
-    isolationMode === 'Strict'
+    isolationMode === ISOLATION_STRICT
       ? messages.scopePlaceholderStrict
-      : isolationMode === 'Off'
+      : isolationMode === ISOLATION_OFF
         ? messages.scopePlaceholderOff
         : messages.scopePlaceholderUnknown,
   );
@@ -694,15 +715,20 @@ const UserManagementLayout = (): React.JSX.Element => {
   const [refreshing, setRefreshing] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditScopeModal, setShowEditScopeModal] = useState(false);
+  // The user the Edit scope dialog shows, and the user the Delete dialog asks about, are kept after their dialog
+  // closes, until the next open sets them: emptied on close, the dialogs lost the address and the scope they
+  // showed while they still faded. Each dialog shows while its own flag is set.
   const [editingUser, setEditingUser] = useState<User | null>(null);
-  // The user the Delete dialog asks about; null while it is closed.
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   // True while the Delete dialog's own call runs; the dialog cannot be dismissed then.
   const [deleting, setDeleting] = useState(false);
   const [email, setEmail] = useState('');
-  const [persona, setPersona] = useState('Reviewer');
-  const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly { label: string; value: string }[]>([]);
-  const [editScopeVersions, setEditScopeVersions] = useState<readonly { label: string; value: string }[]>([]);
+  const [persona, setPersona] = useState(GROUP_REVIEWER);
+  // The chosen profiles' names only: the Multiselects show them as options of the current list
+  // (scopeOptions), so their labels follow a language switch.
+  const [selectedConfigVersions, setSelectedConfigVersions] = useState<readonly string[]>([]);
+  const [editScopeVersions, setEditScopeVersions] = useState<readonly string[]>([]);
   // Test-set scope for Annotators — a separate axis from config-version scope.
   const [selectedTestSets, setSelectedTestSets] = useState<readonly { label: string; value: string }[]>([]);
   const [editScopeTestSets, setEditScopeTestSets] = useState<readonly { label: string; value: string }[]>([]);
@@ -726,29 +752,51 @@ const UserManagementLayout = (): React.JSX.Element => {
 
   // `value` is the Cognito group name the backend stores; only the label and description are shown.
   const personaOptions = [
-    { label: intl.formatMessage(messages.roleAdmin), value: 'Admin', description: intl.formatMessage(messages.roleAdminDescription) },
-    { label: intl.formatMessage(messages.roleAuthor), value: 'Author', description: intl.formatMessage(messages.roleAuthorDescription) },
+    { label: intl.formatMessage(messages.roleAdmin), value: GROUP_ADMIN, description: intl.formatMessage(messages.roleAdminDescription) },
+    {
+      label: intl.formatMessage(messages.roleAuthor),
+      value: GROUP_AUTHOR,
+      description: intl.formatMessage(messages.roleAuthorDescription),
+    },
     {
       label: intl.formatMessage(messages.roleReviewer),
-      value: 'Reviewer',
+      value: GROUP_REVIEWER,
       description: intl.formatMessage(messages.roleReviewerDescription),
     },
     {
       label: intl.formatMessage(messages.roleAnnotator),
-      value: 'Annotator',
+      value: GROUP_ANNOTATOR,
       description: intl.formatMessage(messages.roleAnnotatorDescription),
     },
-    { label: intl.formatMessage(messages.roleViewer), value: 'Viewer', description: intl.formatMessage(messages.roleViewerDescription) },
+    {
+      label: intl.formatMessage(messages.roleViewer),
+      value: GROUP_VIEWER,
+      description: intl.formatMessage(messages.roleViewerDescription),
+    },
   ];
 
   const configVersionOptions = useMemo(() => {
     return [...versions]
-      .sort((a, b) => a.versionName.localeCompare(b.versionName, undefined, { numeric: true, sensitivity: 'base' }))
+      .sort((a, b) => a.versionName.localeCompare(b.versionName, intl.locale, { numeric: true, sensitivity: 'base' }))
       .map((v) => ({
         label: v.isActive ? intl.formatMessage(messages.versionActive, { name: v.versionName }) : v.versionName,
         value: v.versionName,
       }));
   }, [versions, intl]);
+
+  // The chosen profiles as options of the current list; a value the list does not hold keeps an
+  // option of its own: the no-tenant marker its message (never shown as though it were a profile
+  // name), any other value its name.
+  const scopeOptions = (values: readonly string[]): readonly { label: string; value: string }[] =>
+    values.map(
+      (value) =>
+        configVersionOptions.find((option) => option.value === value) ?? {
+          label: value === NO_TENANT_GRANTED ? intl.formatMessage(messages.noTenantOption) : value,
+          value,
+        },
+    );
+  const chosenValues = (options: readonly { value?: string }[]): string[] =>
+    options.flatMap((option) => (option.value === undefined ? [] : [option.value]));
 
   const validateEmail = useCallback(
     (emailValue: string): string => {
@@ -818,7 +866,7 @@ const UserManagementLayout = (): React.JSX.Element => {
         setUsers(usersList);
       } catch (err) {
         logger.error('Failed to load users:', err);
-        setError(intl.formatMessage(messages.loadUsersFailed, { error: getErrorMessage(err) }));
+        setError(intl.formatMessage(messages.loadUsersFailed, { error: getErrorMessage(err, intl) }));
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -850,8 +898,7 @@ const UserManagementLayout = (): React.JSX.Element => {
 
     try {
       const client = generateClient();
-      const allowedConfigVersions =
-        !externalGrants && selectedConfigVersions.length > 0 ? selectedConfigVersions.map((opt) => opt.value) : undefined;
+      const allowedConfigVersions = !externalGrants && selectedConfigVersions.length > 0 ? [...selectedConfigVersions] : undefined;
       const allowedTestSets = selectedTestSets.length > 0 ? selectedTestSets.map((opt) => opt.value) : undefined;
       logger.debug('Creating user:', { email, persona, allowedConfigVersions, allowedTestSets });
       await client.graphql({
@@ -863,13 +910,13 @@ const UserManagementLayout = (): React.JSX.Element => {
       setSuccess(intl.formatMessage(messages.userCreated, { email }));
       setShowCreateModal(false);
       setEmail('');
-      setPersona('Reviewer');
+      setPersona(GROUP_REVIEWER);
       setSelectedConfigVersions([]);
       setSelectedTestSets([]);
       await loadUsers();
     } catch (err) {
       logger.error('Failed to create user:', err);
-      setError(intl.formatMessage(messages.createFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.createFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
     }
@@ -880,13 +927,7 @@ const UserManagementLayout = (): React.JSX.Element => {
     setEditingUser(user);
     // Pre-populate with current scope
     const currentScope = user.allowedConfigVersions?.filter((v): v is string => v !== null) || [];
-    setEditScopeVersions(
-      currentScope.map((v) => ({
-        // The no-tenant marker is never shown as though it were a profile name.
-        label: v === NO_TENANT_GRANTED ? intl.formatMessage(messages.noTenantOption) : v,
-        value: v,
-      })),
-    );
+    setEditScopeVersions(currentScope);
     const currentTestSets = user.allowedTestSets?.filter((v): v is string => v !== null) || [];
     setEditScopeTestSets(currentTestSets.map((v) => ({ label: v, value: v })));
     setShowEditScopeModal(true);
@@ -903,7 +944,7 @@ const UserManagementLayout = (): React.JSX.Element => {
 
     try {
       const client = generateClient();
-      const allowedConfigVersions = editScopeVersions.length > 0 ? editScopeVersions.map((opt) => opt.value) : null;
+      const allowedConfigVersions = editScopeVersions.length > 0 ? [...editScopeVersions] : null;
       // Only send the test-set axis when it applies (the user holds Annotator): the resolver treats an
       // argument's *presence* as "change this axis", so sending null for a
       // user it does not apply to would clear a scope that was never shown.
@@ -924,13 +965,10 @@ const UserManagementLayout = (): React.JSX.Element => {
       logger.debug('User scope updated successfully');
       setSuccess(intl.formatMessage(messages.scopeUpdated, { email: editingUser.email }));
       setShowEditScopeModal(false);
-      setEditingUser(null);
-      setEditScopeVersions([]);
-      setEditScopeTestSets([]);
       await loadUsers();
     } catch (err) {
       logger.error('Failed to update user scope:', err);
-      setError(intl.formatMessage(messages.updateScopeFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.updateScopeFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
     }
@@ -938,7 +976,7 @@ const UserManagementLayout = (): React.JSX.Element => {
 
   const deleteUser = async (userId: string, userEmail: string): Promise<void> => {
     if (!awsConfig) {
-      setDeletingUser(null);
+      setDeleteOpen(false);
       setError(intl.formatMessage(messages.configNotReady));
       return;
     }
@@ -961,19 +999,19 @@ const UserManagementLayout = (): React.JSX.Element => {
       await loadUsers();
     } catch (err) {
       logger.error('Failed to delete user:', err);
-      setError(intl.formatMessage(messages.deleteFailed, { error: getErrorMessage(err) }));
+      setError(intl.formatMessage(messages.deleteFailed, { error: getErrorMessage(err, intl) }));
     } finally {
       setLoading(false);
       setDeleting(false);
       // Closed once the call settles, so its Delete button shows the call running.
-      setDeletingUser(null);
+      setDeleteOpen(false);
     }
   };
 
   const handleCreateModalClose = () => {
     setShowCreateModal(false);
     setEmail('');
-    setPersona('Reviewer');
+    setPersona(GROUP_REVIEWER);
     setSelectedConfigVersions([]);
     setError('');
     setEmailError('');
@@ -991,8 +1029,6 @@ const UserManagementLayout = (): React.JSX.Element => {
   const handleEditScopeModalClose = () => {
     setError('');
     setShowEditScopeModal(false);
-    setEditingUser(null);
-    setEditScopeVersions([]);
   };
 
   const handleRefresh = () => {
@@ -1095,12 +1131,15 @@ const UserManagementLayout = (): React.JSX.Element => {
     },
     {
       id: 'allowedConfigVersions',
-      header: intl.formatMessage(messages.configScopeColumn),
+      // The two scope headers may wrap. In French (« Périmètre des profils », « Périmètre des jeux de
+      // tests ») they made the table 1,436 px wide at 1,600 px with the navigation open, in a 1,191 px
+      // box, and pushed the Actions column out of view; the English (1,203 px) fitted but for 12 px.
+      header: <span style={WRAPPING_HEADER}>{intl.formatMessage(messages.configScopeColumn)}</span>,
       cell: (item: User) => formatConfigVersions(item.allowedConfigVersions, item),
     },
     {
       id: 'allowedTestSets',
-      header: intl.formatMessage(messages.testSetScopeColumn),
+      header: <span style={WRAPPING_HEADER}>{intl.formatMessage(messages.testSetScopeColumn)}</span>,
       cell: (item: User) => {
         // Only meaningful for a user who holds Annotator; for every other role the axis is unused,
         // and rendering "All test sets" would wrongly imply they can annotate.
@@ -1145,19 +1184,25 @@ const UserManagementLayout = (): React.JSX.Element => {
     {
       id: 'actions',
       header: intl.formatMessage(messages.actionsColumn),
-      // Wide enough for both buttons on one line; narrower, the column wrapped its
-      // header and buttons one letter per line.
-      minWidth: 240,
+      // « Modifier le » on one line (75.5 px in the button's font, plus 40 for the button's padding, 40 for the
+      // cell's and 4): « Modifier le périmètre » then takes two lines, with « Supprimer » under it. Narrower, the
+      // column wrapped its header and buttons one letter per line. At 240, where both English buttons fit on one
+      // line, the French table needed 1,215 px for 17 users in its 1,161 px box with the navigation open, and
+      // pushed Actions past the edge; at 160 it needs 1,135.
+      minWidth: 160,
       cell: (item: User) => (
         <SpaceBetween direction="horizontal" size="xs">
-          {item.persona !== 'Admin' && (
+          {item.persona !== GROUP_ADMIN && (
             <Button variant="link" onClick={() => handleEditScope(item)} disabled={loading || refreshing}>
               {intl.formatMessage(messages.editScope)}
             </Button>
           )}
           <Button
             variant="link"
-            onClick={() => setDeletingUser(item)}
+            onClick={() => {
+              setDeletingUser(item);
+              setDeleteOpen(true);
+            }}
             disabled={loading || refreshing}
             ariaLabel={intl.formatMessage(messages.deleteAriaLabel, { email: item.email })}
           >
@@ -1279,8 +1324,8 @@ const UserManagementLayout = (): React.JSX.Element => {
               >
                 <Multiselect
                   disabled={externalGrants}
-                  selectedOptions={selectedConfigVersions}
-                  onChange={({ detail }) => setSelectedConfigVersions(detail.selectedOptions as { label: string; value: string }[])}
+                  selectedOptions={scopeOptions(selectedConfigVersions)}
+                  onChange={({ detail }) => setSelectedConfigVersions(chosenValues(detail.selectedOptions))}
                   options={configVersionOptions}
                   placeholder={selectedConfigVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
@@ -1290,7 +1335,7 @@ const UserManagementLayout = (): React.JSX.Element => {
               </FormField>
               {/* Optional: an annotator with no test set opens no test set and works
                   only the Production review queues that list them. */}
-              {persona === 'Annotator' && (
+              {persona === GROUP_ANNOTATOR && (
                 <FormField
                   label={<span>{intl.formatMessage(messages.testSetsLabelOptional, { em: (chunks) => <em>{chunks}</em> })}</span>}
                   description={intl.formatMessage(messages.testSetsCreateDescription)}
@@ -1313,15 +1358,15 @@ const UserManagementLayout = (): React.JSX.Element => {
         </Modal>
 
         <Modal
-          visible={deletingUser != null}
+          visible={deleteOpen}
           onDismiss={() => {
-            if (!deleting) setDeletingUser(null);
+            if (!deleting) setDeleteOpen(false);
           }}
           header={intl.formatMessage(messages.deleteTitle)}
           footer={
             <Box float="right">
               <SpaceBetween direction="horizontal" size="xs">
-                <Button variant="link" disabled={deleting} onClick={() => setDeletingUser(null)}>
+                <Button variant="link" disabled={deleting} onClick={() => setDeleteOpen(false)}>
                   {intl.formatMessage(messages.deleteCancel)}
                 </Button>
                 <Button
@@ -1366,8 +1411,8 @@ const UserManagementLayout = (): React.JSX.Element => {
               >
                 <Multiselect
                   disabled={externalGrants}
-                  selectedOptions={editScopeVersions}
-                  onChange={({ detail }) => setEditScopeVersions(detail.selectedOptions as { label: string; value: string }[])}
+                  selectedOptions={scopeOptions(editScopeVersions)}
+                  onChange={({ detail }) => setEditScopeVersions(chosenValues(detail.selectedOptions))}
                   options={configVersionOptions}
                   placeholder={editScopeVersions.length > 0 ? intl.formatMessage(messages.scopeChoosePlaceholder) : scopePlaceholder}
                   filteringType="auto"
@@ -1383,7 +1428,7 @@ const UserManagementLayout = (): React.JSX.Element => {
                   label={intl.formatMessage(messages.testSetsLabel)}
                   description={intl.formatMessage(messages.testSetsEditDescription)}
                   constraintText={
-                    editScopeTestSets.length === 0 && editingUser.persona === 'Annotator'
+                    editScopeTestSets.length === 0 && editingUser.persona === GROUP_ANNOTATOR
                       ? intl.formatMessage(messages.testSetsNoneNote)
                       : undefined
                   }

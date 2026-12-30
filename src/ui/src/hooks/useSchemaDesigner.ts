@@ -108,6 +108,12 @@ const pageContentRegexOf = (schema: JsonSchemaProperty): Record<string, unknown>
 };
 
 /**
+ * Appended to a list attribute's name to name the class made from its inline items (a stored configuration value,
+ * which the screen shows unchanged). Shown, so its name is not ALL-CAPS and the string-debt gate counts it.
+ */
+const extractedItemSuffix = 'Item';
+
+/**
  * Extract a human-readable name from a JSON Schema $id field.
  * If $id is a URL (e.g., "https://schema.example.com/BankCheck"), returns the last path segment ("BankCheck").
  * If $id is already a simple name, returns it as-is.
@@ -195,7 +201,7 @@ const extractInlineObjectsToClasses = (
         !propSchema.items.$ref
       ) {
         // Extract array item object to a shared class
-        const className = propName.endsWith('s') ? propName.slice(0, -1) : `${propName}Item`;
+        const className = propName.endsWith('s') ? propName.slice(0, -1) : propName + extractedItemSuffix;
         const classId = `class-${timestamp}-extracted-${className}`;
 
         // Recursively extract nested objects

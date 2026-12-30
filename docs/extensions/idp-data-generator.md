@@ -90,8 +90,10 @@ its functions, or the runtime, is created, and keeps the previous generation for
 commands: on an arm64 host or under QEMU the publish builds it locally, and
 otherwise in an AWS CodeBuild build in the publishing account (see
 [Deployment](../deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
-The stack you install builds nothing; allow a few minutes on first install for
-the runtime to start.
+The image is built in two stages, so the published image holds the generator's
+Python packages and the operating-system libraries they load, and no compiler
+toolchain. The stack you install builds nothing; allow a few minutes on first
+install for the runtime to start.
 
 The generator requires Amazon Bedrock model access for the models SEED uses
 (Claude, Nova, GPT-OSS, etc.); requests run in your account.

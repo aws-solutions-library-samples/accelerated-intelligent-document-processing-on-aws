@@ -153,6 +153,46 @@ def model_identity(xml: str) -> Optional[tuple[str, str]]:
     return root.get("namespace", ""), root.get("name", "")
 
 
+class ModelNotIdentified(ValueError):
+    """The model under a key cannot be told to the engine. ``code`` is the guard's
+    finding code (``NO_MODEL_NAME`` or ``DUPLICATE_MODEL_NAME``)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def engine_identity(models: Mapping[str, str], key: str) -> tuple[str, str]:
+    """The ``(namespace, name)`` to send the engine for the model stored under ``key``.
+
+    The engine finds a model by the namespace and name on its ``definitions`` element,
+    which the key need not equal. A key that names no model, or a model that cannot be
+    read, gives ``("", key)``, so the engine refuses it by that key. Raises
+    ``ModelNotIdentified`` for a model with no definitions name, and for one whose
+    namespace and name another key's model shares."""
+    xml = models.get(key) if key else None
+    identity = model_identity(xml) if isinstance(xml, str) else None
+    if identity is None:
+        return "", key
+    if not identity[1].strip():
+        raise ModelNotIdentified(
+            "NO_MODEL_NAME", f"the model {key!r} has no definitions name"
+        )
+    # Every other key with the same identity, so the message names them all.
+    others = sorted(
+        other
+        for other, text in models.items()
+        if other != key and isinstance(text, str) and model_identity(text) == identity
+    )
+    if others:
+        raise ModelNotIdentified(
+            "DUPLICATE_MODEL_NAME",
+            f"the model {key!r} has the same namespace and definitions name as "
+            f"{', '.join(repr(o) for o in others)}",
+        )
+    return identity
+
+
 def check_model(
     name: str, xml: str, revision_namespaces: frozenset[str]
 ) -> list[Finding]:

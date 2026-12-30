@@ -9,6 +9,10 @@ build never assembles a combined context directory:
 
 ``base``
     The pinned AWS Lambda base image (``BASE_IMAGE``).
+``notices``
+    ``/usr/share/doc/idp/SOURCES.txt`` and the licence files the base image's own
+    components lack, for the group of ``third-party-sources.json`` the base image
+    is in (``notices.py``); the same layer in every image of that base.
 ``fp-<n>``
     One first-party package each (``idp_common`` today), installed ``--no-deps``,
     so the layer is byte-identical in every image that uses the package.
@@ -30,15 +34,6 @@ Recipes, named by ``Metadata.IdpImage.recipe`` in the templates:
     arm64 variant to ``/opt/extensions/``. The adapter owns the Runtime API, so the
     image's ``ENTRYPOINT`` is the function's ``run.sh``, which only starts the web
     server on port 8080; ``AWS_LWA_INVOKE_MODE=response_stream`` streams responses.
-``python-terraform``
-    Not a Lambda function: the image of the ECS Fargate task that runs Terraform
-    for an extension on a Terraform host. Python's layers on the same Lambda
-    Python base (for its interpreter and the AWS SDK), plus a ``terraform`` named
-    context copied to ``/opt/idp-terraform/`` (``terraform_tools.py``: the pinned
-    Terraform binary, a packed provider mirror and a ``terraformrc`` that installs
-    providers from that mirror only). ``ENTRYPOINT`` is ``/var/task/runner.py``
-    under the base's interpreter, with an empty ``CMD``, so the base image's Lambda
-    entrypoint and handler are never used.
 ``java``
     The Lambda java21 base plus the module's shaded jar in ``/var/task/lib/``; the
     functions must agree on ``ImageConfig.Command`` (the handler), which becomes
@@ -60,24 +55,15 @@ from dataclasses import dataclass
 #: Bumped when a recipe's generated Dockerfile changes, so every cache key moves.
 RECIPE_VERSION = 1
 
-RECIPES = ("python", "python-lwa", "python-terraform", "java", "dockerfile")
-PYTHON_RECIPES = ("python", "python-lwa", "python-terraform")
+#: No recipe bundles a Terraform binary: the extension Terraform runner's
+#: ``python-terraform`` recipe was removed with the runner in 0.7.1
+#: (scripts/tests/test_extension_runner_retirement.py).
+RECIPES = ("python", "python-lwa", "java", "dockerfile")
+PYTHON_RECIPES = ("python", "python-lwa")
 #: Recipes whose image is described by a Dockerfile of its own, not generated here.
 DOCKERFILE_RECIPES = ("dockerfile",)
 DEFAULT_PYTHON_COMMAND = ("index.handler",)
 LWA_ENTRYPOINT = "/var/task/run.sh"
-#: The python-terraform recipe: its named context, where the image holds it, the
-#: program the task runs, and the environment that points Terraform at the bundle.
-TERRAFORM_CONTEXT = "terraform"
-TERRAFORM_ROOT = "/opt/idp-terraform"
-TERRAFORM_RUNNER = "runner.py"
-TERRAFORM_ENTRYPOINT = ("/var/lang/bin/python3", f"/var/task/{TERRAFORM_RUNNER}")
-TERRAFORM_ENVIRONMENT = (
-    ("TF_CLI_CONFIG_FILE", f"{TERRAFORM_ROOT}/terraformrc"),
-    ("IDP_TERRAFORM_BIN", f"{TERRAFORM_ROOT}/bin/terraform"),
-    ("TF_IN_AUTOMATION", "1"),
-    ("CHECKPOINT_DISABLE", "1"),
-)
 
 
 class RecipeError(ValueError):
@@ -94,6 +80,8 @@ class Layers:
     #: ``Metadata.IdpImage.addFiles``: one more context, ``added``, copied to ``/``
     #: last. Absent, the Dockerfile is what it was, so no other image moves.
     added: bool = False
+    #: The ``notices`` context, copied to ``/`` straight after the base image.
+    notices: bool = False
 
 
 def _cmd(values: tuple[str, ...]) -> str:
@@ -122,6 +110,8 @@ def dockerfile(
             "LABEL "
             + " ".join(f"{k}={json.dumps(v)}" for k, v in sorted(labels.items()))
         )
+    if layers.notices:
+        lines.append("COPY --from=notices . /")
     if recipe == "python-lwa":
         lines.append(
             "COPY --from=adapter /lambda-adapter /opt/extensions/lambda-adapter"
@@ -134,18 +124,9 @@ def dockerfile(
         lines.append("COPY --from=code . /var/task/")
     if layers.added:
         lines.append("COPY --from=added . /")
-    if recipe == "python-terraform":
-        lines.append(f"COPY --from={TERRAFORM_CONTEXT} . {TERRAFORM_ROOT}/")
     if recipe in PYTHON_RECIPES:
         lines.append("ENV PYTHONDONTWRITEBYTECODE=1 GIT_PYTHON_REFRESH=quiet")
-    if recipe == "python-terraform":
-        lines.append(
-            "ENV "
-            + " ".join(f"{name}={value}" for name, value in TERRAFORM_ENVIRONMENT)
-        )
-        lines.append(f"ENTRYPOINT {_cmd(TERRAFORM_ENTRYPOINT)}")
-        lines.append("CMD []")
-    elif recipe == "python-lwa":
+    if recipe == "python-lwa":
         lines.append("ENV AWS_LWA_INVOKE_MODE=response_stream PORT=8080")
         lines.append(f'ENTRYPOINT ["{LWA_ENTRYPOINT}"]')
     elif recipe == "java":

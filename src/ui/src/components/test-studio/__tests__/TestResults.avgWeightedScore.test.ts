@@ -24,7 +24,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SOURCE = readFileSync(join(__dirname, '..', 'TestResults.tsx'), 'utf-8');
-const COMPARISON = readFileSync(join(__dirname, '..', 'TestComparison.tsx'), 'utf-8');
+// The comparison page and the CSV it downloads, which TestComparison.export.ts builds.
+const COMPARISON = ['TestComparison.tsx', 'TestComparison.export.ts']
+  .map((file) => readFileSync(join(__dirname, '..', file), 'utf-8'))
+  .join('\n');
 const QUERY = readFileSync(join(__dirname, '..', '..', '..', 'graphql', 'operations', 'queries', 'GetTestRun.graphql'), 'utf-8');
 
 describe('TestResults average weighted score', () => {

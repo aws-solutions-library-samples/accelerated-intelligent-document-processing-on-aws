@@ -130,6 +130,8 @@ def env(monkeypatch):
                 announced=announced,
             )
 
+            harness.real_rerun_sender = module.rerun_sender
+
             def sender():
                 from idp_common.run_plan.routing_rerun import RoutingRerunSender
 
@@ -605,3 +607,42 @@ class TestTheRunRecordLabels:
             None,
             "rerun_by_routing",
         )
+
+
+class TestTheHistoryIsUnavailable:
+    def test_the_run_is_still_queued_and_a_later_event_tries_the_history_again(
+        self, env, monkeypatch
+    ):
+        """The history is best effort: a store that cannot be built must not keep
+        the run a routing rule asked for from being queued."""
+        from idp_common.config import configuration_manager
+
+        monkeypatch.setenv("QUEUE_URL", QUEUE_URL)
+        monkeypatch.setattr(
+            configuration_manager, "ConfigurationManager", lambda: env.manager
+        )
+        real_client = env.module.boto3.client
+        monkeypatch.setattr(
+            env.module.boto3,
+            "client",
+            lambda name, **kw: env.queue if name == "sqs" else real_client(name, **kw),
+        )
+        monkeypatch.setattr(env.module, "rerun_sender", env.real_rerun_sender)
+        env.module._RERUN_SENDER_CACHE.clear()
+        env.module._HISTORY_STORE_CACHE.clear()
+        build = env.module.history_store
+
+        def unavailable():
+            raise RuntimeError("the store cannot be built")
+
+        monkeypatch.setattr(env.module, "history_store", unavailable)
+        _stored(env)
+
+        env.module.handler(_event(), None)
+
+        assert len(env.queue.sent) == 1
+        assert _row(env)["ObjectStatus"] == "QUEUED"
+
+        monkeypatch.setattr(env.module, "history_store", build)
+        assert env.module.rerun_sender()._history is not None
+        assert env.module.rerun_sender() is env.module.rerun_sender()
