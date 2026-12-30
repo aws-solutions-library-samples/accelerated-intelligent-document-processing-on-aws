@@ -1256,22 +1256,30 @@ def _env(variables: Any, name: str) -> Any:
     return next(v["Value"] for v in variables if v["Name"] == name)
 
 
-def test_the_runner_the_configuration_and_the_cli_apply_one_boundary():
-    """The runner puts its task's PERMISSIONS_BOUNDARY_ARN on every role an
-    extension creates. ``--terraform-state runner`` reads the boundary from
+def test_the_configuration_and_the_cli_apply_the_runners_boundary():
+    """The extension Terraform runner (removed in 0.7.1) put the host's
+    PermissionsBoundaryArn, else ExtensionRoleBoundaryPolicy, on every role an
+    extension created. ``--terraform-state runner`` reads the boundary from
     ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn`` and the generated
     configuration gets it from the configuration Lambda's environment; a value
-    that differs on either path plans the boundary's removal from the roles the
-    runner made, the next time it shares the runner's state."""
+    that differs from the runner's on either path plans the boundary's removal
+    from the roles the runner made."""
     resources = image_inventory.load_template(HOST_TEMPLATE, REPO)["Resources"]
-    container = resources["ExtensionTerraformRunnerTaskDefinition"]["Properties"][
-        "ContainerDefinitions"
-    ][0]
-    runner = _env(container["Environment"], "PERMISSIONS_BOUNDARY_ARN")
     entry = current_host_values()[host_values.RUNNER_PERMISSIONS_BOUNDARY_NAME]
     assert entry["template"] == HOST_TEMPLATE
     assert entry["body"]["Condition"] == "IsExtensionTerraformRunner"
-    assert entry["body"]["Properties"]["Value"] == runner
+    published = entry["body"]["Properties"]["Value"]
+    branches = published.get("Fn::If") or published.get("!If")
+    assert branches is not None, published
+    assert branches[0] == "HasPermissionsBoundary"
+    assert branches[1] in (
+        {"Ref": "PermissionsBoundaryArn"},
+        {"!Ref": "PermissionsBoundaryArn"},
+    )
+    assert branches[2] in (
+        {"Ref": "ExtensionRoleBoundaryPolicy"},
+        {"!Ref": "ExtensionRoleBoundaryPolicy"},
+    )
     lambda_value = _env(
         resources["ExtensionTerraformFunction"]["Properties"]["Environment"][
             "Variables"
@@ -1281,7 +1289,7 @@ def test_the_runner_the_configuration_and_the_cli_apply_one_boundary():
     branches = lambda_value.get("Fn::If") or lambda_value.get("!If")
     assert branches is not None, lambda_value
     assert branches[0] == "IsExtensionTerraformRunner"
-    assert branches[1] == runner
+    assert branches[1] == published
 
 
 def test_register_feature_knows_what_deployed_the_host():
@@ -1583,7 +1591,7 @@ def require_release_tags() -> None:
     release tags, and with none it compares nothing and passes, which reads exactly
     like a pass on the evidence. Every CI job of this repository that runs it clones
     the full history with tags (``fetch-depth: 0`` on GitHub, ``GIT_DEPTH: 0`` and
-    ``--tags`` on GitLab's ``unit_tests``, held by
+    ``--tags`` on GitLab's ``coverage_trees``, held by
     ``test_the_two_ci_jobs_running_this_suite_clone_the_release_tags``), so there a
     tagless clone is a broken checkout, not an input to accept. An extension
     repository's run (``IDP_EXTENSION_CONTRACT_TEMPLATES`` set) checks its own
@@ -1668,14 +1676,14 @@ def _gitlab_job(name: str) -> Dict[str, Any]:
 def test_the_two_ci_jobs_running_this_suite_clone_the_release_tags():
     """The jobs that run the ``scripts`` suite clone with full history and tags.
 
-    GitLab's ``unit_tests`` runs it under ``make coverage-all-cicd`` and GitHub's
+    GitLab's ``coverage_trees`` runs it under ``make coverage-all-cicd`` and GitHub's
     ``scripts_coverage`` does on GitHub. A shallow GitLab clone fetches no release
     tag, and the name check then compared nothing (#2820); ``require_release_tags``
     now fails there instead, so these two settings are what keep it green.
     """
     import yaml  # noqa: PLC0415
 
-    variables = _gitlab_job("unit_tests").get("variables") or {}
+    variables = _gitlab_job("coverage_trees").get("variables") or {}
     assert str(variables.get("GIT_DEPTH")) == "0", variables
     flags = str(variables.get("GIT_FETCH_EXTRA_FLAGS", "")).split()
     assert "--tags" in flags, variables

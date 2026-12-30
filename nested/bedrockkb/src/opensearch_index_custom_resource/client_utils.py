@@ -35,26 +35,6 @@ def get_credentials(session):
     return session.get_credentials()
 
 
-def get_caller_id(sts_client):
-    return sts_client.get_caller_identity()
-
-
-def get_caller_arn(sts_client):
-    logger.info("Getting caller arn")
-    caller_id = get_caller_id(sts_client)
-    caller_arn = caller_id["Arn"]
-    logger.info("Caller arn: {}".format(caller_arn))
-    return caller_arn
-
-
-def get_sts_client(session, region):
-    return session.client("sts", region_name=region)
-
-
-def get_oss_client(session, region):
-    return session.client("opensearchserverless", region_name=region)
-
-
 def get_oss_http_client(session, region, host):
     credentials = get_credentials(session)
     access_key = credentials.access_key

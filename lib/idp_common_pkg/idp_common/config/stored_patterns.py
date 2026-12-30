@@ -74,6 +74,9 @@ LEGACY_PATTERN_KEYS = frozenset(
         "document_page_content_regex",
         "documentNamePattern",
         "pageContentPattern",
+        # Read on a policy class that does not set the current page-content
+        # key (see LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX in schema_constants).
+        "x-aws-idp-page-content-regex",
     }
 )
 

@@ -1,5 +1,6 @@
 ---
 title: "PII Anonymization"
+description: "Experimental PII redaction as a preprocessing hook"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -157,7 +158,10 @@ passed; its start time is unknown then, so every version and delete marker under
 `pages/` path is deleted, an earlier run's included. The cleanup lists the document's
 pages once and deletes them a thousand objects per call. The tokenizer also stops 90
 seconds before its Lambda timeout, so a document too large to finish in time is
-cleaned up instead of being left by the timeout.
+cleaned up instead of being left by the timeout. Only the document's own page
+artifacts, `<input key>/pages/<page id>/<file>`, are deleted: a document uploaded
+beneath its key (`<input key>/pages/<name>`) keeps its outputs, which sit deeper
+under the same path.
 
 Nothing is kept for a retry because none is needed: reprocessing the document from
 the beginning (or with `resume`, which starts it there) runs OCR and the tokenizer
@@ -645,7 +649,10 @@ Access follows the accelerator's existing **configuration-profile scoping**
   consumer: a caller **restricted** to a set of Configuration Profiles gets the
   mapping only if the **original** document's profile is in that set, an Admin always
   passes, and — deliberately — so does a caller carrying **no** restriction at all,
-  which is the default for a user with no User Management record. Scoping is opt-in
+  which is the default for a user with no User Management record. The exception is a
+  host with `TenantIsolationMode=Strict`, or whose `TenantGrantSource` is `IdpClaim`
+  or `Api`: there a non-Admin caller with no restriction is denied (see
+  [Who grants a tenant](../multi-tenancy.md#who-grants-a-tenant)). Scoping is opt-in
   per user across the whole product and this route is not an exception to it; if the
   mapping should be reachable by fewer people than that, scope them. It **fails
   closed** where the scope cannot be *evaluated*: a lookup that errors for any reason

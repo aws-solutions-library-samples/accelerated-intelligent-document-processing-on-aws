@@ -7,7 +7,6 @@ Lambda tools for document context extraction.
 
 import json
 import logging
-import os
 from collections.abc import Hashable
 from datetime import datetime
 from typing import Any, Dict, List, NamedTuple, Optional
@@ -15,6 +14,7 @@ from typing import Any, Dict, List, NamedTuple, Optional
 import boto3
 from strands import tool
 
+from idp_common import deployment_env
 from idp_common.monitoring.stepfunctions_service import (
     failed_child_execution,
     terminal_map_run_arn,
@@ -25,7 +25,7 @@ from idp_common.stepfunctions_history import (
     to_chronological,
 )
 
-from ...common.caller_context import authorize_document
+from ...common.caller_context import authorize_document, withholds_stack_traces
 from ..config import create_error_response, get_ea_param
 
 logger = logging.getLogger(__name__)
@@ -37,6 +37,7 @@ _NEWEST_HISTORY_EVENTS = 100
 
 
 @tool
+@withholds_stack_traces
 def retrieve_document_context(document_id: str) -> Dict[str, Any]:
     """
     Retrieve comprehensive document processing context via Lambda lookup function.
@@ -103,7 +104,9 @@ def retrieve_document_context(document_id: str) -> Dict[str, Any]:
         # The lookup returns the document's record and its execution history:
         # the checks getDocument and getStepFunctionExecution apply.
         authorize_document(document_id)
-        lambda_client = boto3.client("lambda")
+        lambda_client = boto3.client(
+            "lambda", region_name=deployment_env.bound_region()
+        )
         function_name = get_lookup_function_name()
 
         logger.info(
@@ -213,7 +216,7 @@ def get_lookup_function_name() -> str:
     Raises:
         ValueError: If neither environment variable is configured
     """
-    function_name = os.environ.get("LOOKUP_FUNCTION_NAME")
+    function_name = deployment_env.getenv("LOOKUP_FUNCTION_NAME")
     if function_name:
         return function_name
 
@@ -757,7 +760,9 @@ def _failed_child_context(
     client = None
     if not any(event.get("type") in EXECUTION_LEVEL_FAILURE_EVENTS for event in events):
         try:
-            client = boto3.client("stepfunctions")
+            client = boto3.client(
+                "stepfunctions", region_name=deployment_env.bound_region()
+            )
             events = (
                 client.get_execution_history(
                     executionArn=execution_arn,
@@ -781,7 +786,10 @@ def _failed_child_context(
     max_pages = max(1, int(get_ea_param("max_stepfunction_history_pages", 10)))
     try:
         child = failed_child_execution(
-            client or boto3.client("stepfunctions"), events, max_pages=max_pages
+            client
+            or boto3.client("stepfunctions", region_name=deployment_env.bound_region()),
+            events,
+            max_pages=max_pages,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning(

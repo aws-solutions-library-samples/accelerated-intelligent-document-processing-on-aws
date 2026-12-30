@@ -348,6 +348,12 @@ def apply_corrections(
             outcome.locations = []
             return merged, outcome
         corrected = validated.model_dump(mode="json")
+        # A sharded section's model carries the optional multi-instance probe
+        # (#772), which the caller removed before the pass. Re-dumping through the
+        # model writes it back as null; keep it out unless the merged result itself
+        # held the field (a class that declares a property of that name).
+        if _probe_field() not in merged:
+            corrected.pop(_probe_field(), None)
     outcome.status = "applied"
     return corrected, outcome
 
@@ -385,6 +391,15 @@ def build_prompt(
             },
         ],
     }
+
+
+def correction_targets(
+    merged: dict[str, Any], conflicts: list[dict[str, Any]] | None
+) -> int:
+    """How many values the prompt asks the agent to look at: the empty paths it
+    lists and the conflicts, which is what the expected answer is sized by."""
+    merged = {k: v for k, v in merged.items() if k != _probe_field()}
+    return len(empty_paths(merged)) + len(conflicts or [])
 
 
 def prompt_tokens(prompt: dict[str, Any]) -> int:

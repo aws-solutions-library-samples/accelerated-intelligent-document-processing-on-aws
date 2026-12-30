@@ -8,6 +8,7 @@ ListObjectsV2 (asserted indirectly — no bucket-listing fixtures exist).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import boto3
 import pytest
@@ -84,6 +85,8 @@ def test_lists_features_sorted_by_display_name(
         "latestVersion": "2.1.0",
         "iconUrl": "https://example.com/a.png",
         "description": None,
+        # A catalog before schema 1.2 carries no translations.
+        "translations": [],
         "docsUrl": None,
         "showInNav": True,
         "source": "oss",
@@ -389,3 +392,91 @@ def test_a_terraform_host_marks_a_release_with_no_module(
         ) == TerraformOperation.host_extension_terraform_unavailable(entry)
     monkeypatch.setattr(mod, "_INSTALL_TOOL", "cloudformation")
     assert mod._terraform_unavailable({"featureId": "x"}) is None
+
+
+def test_translations_reach_the_ui_as_a_list_per_language(
+    monkeypatch, configuration_bucket, load_lambda
+):
+    """Catalog schema 1.2: the name and description in other languages, which the
+    UI shows in the extension catalog and the side navigation."""
+    _put_catalog(
+        configuration_bucket,
+        [
+            {
+                "featureId": "idp-data-generator",
+                "displayName": "Test Set Generator",
+                "description": "Generate test sets.",
+                "translations": {
+                    "ko": {"displayName": "  테스트 세트 생성기 "},
+                    "fr-CA": {
+                        "displayName": "Générateur de jeux de tests",
+                        "description": "Générez des jeux de tests.",
+                    },
+                },
+            }
+        ],
+    )
+    mod = _preload(monkeypatch, load_lambda, configuration_bucket=configuration_bucket)
+    (feature,) = mod.handler(make_appsync_event("listCatalogFeatures"), None)
+    # The English stays where it was, for the UI's fallback and for older UIs.
+    assert feature["displayName"] == "Test Set Generator"
+    assert feature["description"] == "Generate test sets."
+    assert feature["translations"] == [
+        {
+            "locale": "fr-CA",
+            "displayName": "Générateur de jeux de tests",
+            "description": "Générez des jeux de tests.",
+        },
+        {"locale": "ko", "displayName": "테스트 세트 생성기", "description": None},
+    ]
+
+
+def test_a_catalog_without_translations_gives_an_empty_list(
+    monkeypatch, configuration_bucket, load_lambda
+):
+    """A catalog published before schema 1.2 shows the English."""
+    _put_catalog(configuration_bucket, [{"featureId": "a", "displayName": "A"}])
+    mod = _preload(monkeypatch, load_lambda, configuration_bucket=configuration_bucket)
+    (feature,) = mod.handler(make_appsync_event("listCatalogFeatures"), None)
+    assert feature["translations"] == []
+
+
+def test_malformed_translations_are_skipped_not_fatal(
+    monkeypatch, configuration_bucket, load_lambda
+):
+    """The resolver reads a file: one bad item must not hide the catalog."""
+    _put_catalog(
+        configuration_bucket,
+        [
+            {"featureId": "a", "displayName": "A", "translations": ["fr-CA"]},
+            {
+                "featureId": "b",
+                "displayName": "B",
+                "translations": {
+                    "not a tag": {"displayName": "x"},
+                    "fr-CA": "Bé",
+                    "de": {"displayName": 3, "description": ""},
+                    "ko": {"description": "설명"},
+                },
+            },
+        ],
+    )
+    mod = _preload(monkeypatch, load_lambda, configuration_bucket=configuration_bucket)
+    a, b = mod.handler(make_appsync_event("listCatalogFeatures"), None)
+    assert a["translations"] == []
+    assert b["translations"] == [
+        {"locale": "ko", "displayName": None, "description": "설명"}
+    ]
+
+
+def test_the_language_tag_rule_is_the_publishers():
+    """The publisher refuses what this resolver would skip, and the reverse: the
+    resolver cannot import the SDK, so the two patterns are compared here."""
+    from idp_feature_sdk import translations as sdk_translations
+
+    resolver = (
+        Path(__file__).resolve().parents[1] / "lambdas/list_catalog_features/index.py"
+    ).read_text(encoding="utf-8")
+    assert f're.compile(r"{sdk_translations.LOCALE_PATTERN.pattern}")' in resolver
+    assert '_TRANSLATABLE_FIELDS = ("displayName", "description")' in resolver
+    assert tuple(sdk_translations.TRANSLATABLE_FIELDS) == ("displayName", "description")

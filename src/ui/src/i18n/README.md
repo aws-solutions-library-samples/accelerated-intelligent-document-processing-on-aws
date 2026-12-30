@@ -95,6 +95,17 @@ intl.formatMessage(messages.count, { count: rows.length });
   (`components/agent-chat/panelContext.ts`): it stays English, counted by the string-debt gate,
   with a comment at its builder, and what the user sees instead is a message of its own, such as
   `agentChat.quickStart.attachedDocuments`, or nothing.
+- **Errors the UI raises.** An error the UI's own code throws where `intl` does not reach (an API
+  module, a helper) is a `UiError` from `hooks/utils/graphql-error.ts`:
+  `new UiError(descriptor, values)`. Its `message` is the English, for the log; the code that shows
+  it words it in the UI's language with `wordedWith(intl)`. An error thrown where `intl` is in scope
+  can carry `intl.formatMessage(...)` as its text instead.
+- **Showing an error.** A screen shows an error through `describeApiError`,
+  `extractGraphQLErrorMessage` or `getErrorMessage`, given `intl`: a `UiError` is worded once, with
+  `wordedWith`, and the server's text goes through `describeServerText`, which words the codes the
+  server puts before its text and its generic error, and leaves any other text as sent. In English
+  the text is unchanged. Code that reads a code out of the text, or matches it, calls them without
+  `intl`, which gives the text as raised or as sent.
 
 ### Cloudscape and Amplify strings
 
@@ -122,6 +133,51 @@ is a user name and the UI creates an account. The corrections are a JSON file ra
 literal in `amplify.ts` because the string-debt gate counts every literal in a `.ts` module as
 untranslated English. The UI's own sign-in strings ([`UnauthRoutes.tsx`](../routes/UnauthRoutes.tsx),
 [`SessionStates.tsx`](../routes/SessionStates.tsx)) are ordinary messages.
+
+### Configuration schema text
+
+The configuration editor's setting labels, section headings, help text and drop-down option
+names are not in the UI's source: they come from the configuration schema in
+`patterns/unified/template.yaml` (`UpdateSchemaConfigG2.Properties.Schema`: each property's
+`title`, or the label made from its key when it has none, and its `description`,
+`sectionLabel`, `listLabel`, `itemLabel` and `enumLabels`). Neither the extraction nor the
+string-debt gate can see YAML, so `make ui-i18n-config-schema`
+([`config-schema-messages.mjs`](../../scripts/i18n/config-schema-messages.mjs)) writes every
+one of them into
+[`config-schema-messages.generated.ts`](../components/configuration-layout/config-schema-messages.generated.ts)
+as an ordinary message, id `configSchema.<setting path>.<kind>` (`configSchema.useAwsBlueprints.title`,
+`configSchema.blueprintService.enum.textractInsights`), with the English ICU-escaped so a literal
+`{` or `<` stays literal. Run it after changing the schema's text, then `make ui-i18n-extract`
+and translate as for any message. `config-schema-messages.test.ts` fails when the generated
+module does not match the template, so a setting added without it fails both CIs rather than
+showing English.
+
+At render time `ConfigBuilder` passes the fetched schema through
+[`localizeConfigSchema`](../components/configuration-layout/localize-config-schema.ts), which
+walks it the same way ([`config-schema-text.ts`](../components/configuration-layout/config-schema-text.ts)
+is shared by both) and replaces a text with its translation only when the catalog has one
+and the message's English is exactly the text the schema holds. A setting this build does not
+catalogue, from a newer stack or an extension, or one whose English changed, keeps its English
+instead of showing the translation of something else. Under English the schema is used as it
+is.
+
+### The bundled extensions' text
+
+Each extension in `feature-platform/` with a page has its own bundle, which the UI loads at run
+time and which cannot read these catalogs. Its English is declared as above, in the file that
+renders it, with the `defineMessages` (and `NoMessageValues`) its `feature-ui/src/i18n.generated.ts`
+exports, ids `extensions.<featureId in camelCase>.<area>.<name>`, string literals only.
+`make ui-i18n-extensions` ([`extension-messages.mjs`](../../scripts/i18n/extension-messages.mjs))
+reads every such call and writes the messages into
+[`extension-messages.generated.ts`](extension-messages.generated.ts), so the extraction puts them in
+`en.json` and they are translated, reviewed and checked like the UI's own; and it writes each
+extension's messages, with every current translation, into its `feature-ui/src/i18n.generated.ts`
+with the formatter the page calls (`createText(locale)` with `t`, `rich`, `number`, `fixed`,
+`date`). Run it after changing an extension's messages and after any change to an `extensions.*` entry of a
+catalog (revise, ingest, drop-stale), then commit both. `extension-messages.test.ts` fails when
+either file is out of date. Either change alters that extension's bundle, so it needs a patch bump
+of the extension's `version` in its `feature.yaml`: an installed stack offers an update only for a
+new version.
 
 ## Dates, numbers, money
 
@@ -173,8 +229,34 @@ Every displayed date, time and amount goes through the helpers, and so does near
 number. What remains on `toFixed` or `toLocaleString` is either technical (exports,
 parse-backs, text comparisons, debug timings, chart data) or one of the exceptions named here:
 the test-run comparison's colour-graded cells and its field-metrics string, which are parsed
-back; and the capacity planner's quota strings, a follow-up. The comparison screen's CSV test
-pins an export beside its localized cell.
+back. The capacity planner shows the figures its calculator sends as English text ("1,234",
+"0.01M", "10.0s") in the UI's format, with the decimals they came with. The comparison screen's
+CSV test pins an export beside its localized cell.
+
+## Sorting tables
+
+A table sorts in the UI's language, not the browser's: `String.prototype.localeCompare` with no
+locale collates for the browser, and French (Canada) orders accents differently from English.
+
+- **Use `useLocaleCollection`** (`src/hooks/use-locale-collection.ts`) wherever a table would
+  use Cloudscape's `useCollection`; it takes the same arguments. A column that names only a
+  `sortingField` is collated for `intl.locale` (strings through an `Intl.Collator`, numbers in
+  numeric order), and a column with its own `sortingComparator` is left alone. ESLint refuses a
+  named `useCollection` import outside the hook and tests. On a language switch a column the
+  hook sorts stays sorted, in the new language; a column sorted by its own comparator cannot
+  follow (the sorting state holds the comparator from the click), so the table goes back to its
+  default sort, or to none when it has no default state.
+- **A comparator the table matches by identity** (a column with no `sortingField`) must stay
+  the same function across a language switch: read the locale through a ref, as
+  `compareByObjectKey` in `TestSetDetail.tsx` does, rather than rebuilding it per locale.
+- **A column that shows a translated value** (a status, type, role) sorts by the label, with
+  `compareByShownText(label, intl.locale, storedValue)` from `collate.ts`, so French statuses
+  are not ordered by their English codes.
+- **A column whose key is not a top-level field** (a nested value) uses `compareByValue`.
+- **A comparator of your own** collates through one of those, or an `Intl.Collator` built from
+  `intl.locale`, never a bare `localeCompare`.
+- Keep a `sortingField` beside a comparator when you can: Cloudscape recognises the sorted
+  column by its field, so a comparator recreated on each render still marks its header.
 
 ## Catalogs and the build
 
@@ -383,8 +465,7 @@ re-measure it, and the figures will shrink as the conversion PRs land):
 1. **ALL-CAPS constants.** `eslint-plugin-i18next` skips every string inside a
    `const ALL_CAPS = ...` declaration unconditionally (not an option): **679 strings in 184
    constants across 78 files** are invisible to the gate, 552 of them inside object or array
-   literals under user-facing keys (`COLUMN_DEFINITIONS_MAIN`, `FORMAT_OPTIONS`, `METRIC_CONFIGS`,
-   `LANGUAGE_CODES`), 77 bare string constants (`const DISMISS_LABEL = 'Dismiss tour'`), the rest
+   literals under user-facing keys (`COLUMN_DEFINITIONS_MAIN`, `FORMAT_OPTIONS`, `METRIC_CONFIGS`), 77 bare string constants (`const DISMISS_LABEL = 'Dismiss tour'`), the rest
    in arrow functions and templates. Each conversion PR converts the ALL-CAPS constants of its
    folders along with the visible strings, the everyday-screen folders must be at zero before
    `fr-CA` is enabled, and a supplementary count for strings under ALL-CAPS names is a committed
@@ -430,6 +511,14 @@ narrows it. It is
 advisory: exit 0 for any report, 2 only for a tool error (no `en.json`, malformed JSON, a
 `--locale` with no file); it is in none of `lint`, `fastlint` or `lint-cicd`. `en-XA` is never a
 candidate (it is never a file). This is the figure release notes quote.
+
+⚠️ **The figures count messages, not screens.** Text that was never declared as a message has
+no id in `en.json`, so a screen of hardcoded English reads as fully translated: the 0.7.0
+release reported every `fr-CA` message translated while the configuration editor, the Test
+Studio results page and the User Management create form were mostly English (issue #3061). The
+text report therefore ends with a `Not counted above:` line giving the string-debt baseline's
+count of hardcoded strings (the `--json` form leaves it out). Quote both when a release states
+translation coverage.
 
 ## Translating in the same change
 
@@ -491,8 +580,9 @@ a drafted catalog is committed only in the change that enables its language.
   refused. The rebuilt French gets the typographic apostrophe, no space before `;`, `?` and `!`, a no-break space
   before a colon that ends a phrase, and « » quotation marks; Korean gets no typography pass.
 - **The glossary.** [`glossary.fr-CA.csv`](glossary.fr-CA.csv) is imported as the custom terminology `idp-ui-fr-CA`,
-  its first two columns only, again whenever they change. Translate applies a term wherever its English occurs, so
-  the file holds names and nouns that are safe in every context, never verbs. A multi-word term matched in Title Case
+  its first two columns only, again whenever they change. Translate applies a term wherever its English occurs and
+  reads no note, so a row whose note limits where it applies (a verb such as claim or pan, a word with two meanings
+  such as reason) can be wrong in a Translate draft; the Bedrock tools read every note. A multi-word term matched in Title Case
   English is put back in the glossary's own case, before the parity check, so the check judges the text written. A new
   screen's new term goes in the same change as the screen.
 - **Cost.** Translate bills the characters sent. The run refuses to start above `--max-chars` (by default about
@@ -674,6 +764,6 @@ or tab as the screen shows it, so a control's English name in Korean help text i
 the control itself, and both go when the control converts. In the text that list keeps English, the
 unit suffixes on durations and sizes (`s`, `m`, `KB`, `MB`) and the English `%` placement on
 integer percents built in template strings (`${progressPct}%`) stay until that text converts.
-The follow-ups (keeping the choice with the user account, the configuration editor, stable error
+The follow-ups (keeping the choice with the user account, stable error
 codes, agent-convention docs) are listed in
 [issue #1770](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1770).

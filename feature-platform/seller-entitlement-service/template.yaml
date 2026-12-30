@@ -46,7 +46,7 @@ Mappings:
   # would ever substitute it. Hence a literal.
   ServiceMeta:
     ServiceVersion:
-      Value: '0.7.1.dev1'
+      Value: '0.7.1'
 
 Parameters:
   ProductRegistryJson:

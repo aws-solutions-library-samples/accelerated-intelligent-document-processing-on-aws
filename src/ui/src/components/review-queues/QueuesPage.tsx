@@ -17,7 +17,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { createIntl, defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import type { ButtonDropdownProps, TableProps } from '@cloudscape-design/components';
 import {
   Alert,
@@ -54,6 +54,7 @@ import { fetchQueuesOverview, reviewErrorCode } from './review-api';
 import { deleteReviewQueue, listAnnotatorEmails, listReviewQueues, listTestSetQueues } from './reviewer-assignment';
 import useQueueReferences from './use-queue-references';
 import useSavedQueueDefinitions from './use-saved-queue-definitions';
+import { compareByShownText } from '../../i18n/collate';
 
 const logger = new ConsoleLogger('QueuesPage');
 
@@ -558,7 +559,7 @@ const QueuesPage = (): React.JSX.Element => {
     setListingTestSets(true);
     try {
       const sets = await listTestSetQueues();
-      setTestSetRefs(sets.filter((t) => (t.fileCount ?? 0) > 0).sort((a, b) => a.name.localeCompare(b.name)));
+      setTestSetRefs(sets.filter((t) => (t.fileCount ?? 0) > 0));
       setTestSetError(null);
     } catch (err) {
       logger.error('listTestSetQueues failed', err);
@@ -609,21 +610,26 @@ const QueuesPage = (): React.JSX.Element => {
         health: h,
       });
     }
-    return rows.sort((a, b) => (b.definition?.priority ?? 0) - (a.definition?.priority ?? 0) || a.name.localeCompare(b.name));
-  }, [definitions, overview]);
+    // Highest priority first, then by name in the UI's language.
+    const byName = compareByShownText((row: { name: string }) => row.name, intl.locale);
+    return rows.sort((a, b) => (b.definition?.priority ?? 0) - (a.definition?.priority ?? 0) || byName(a, b));
+  }, [definitions, overview, intl.locale]);
 
   const testSetRows: TestSetRow[] = useMemo(
     () =>
-      (testSetRefs ?? []).map((ref) => ({
-        id: ref.id,
-        name: ref.name || ref.id,
-        href: `#${testSetQueuePath(ref.id)}`,
-        ref,
-      })),
-    [testSetRefs],
+      (testSetRefs ?? [])
+        .map((ref) => ({
+          id: ref.id,
+          name: ref.name || ref.id,
+          href: `#${testSetQueuePath(ref.id)}`,
+          ref,
+        }))
+        // By the name shown, in the UI's language.
+        .sort(compareByShownText((row: { name: string }) => row.name, intl.locale)),
+    [testSetRefs, intl.locale],
   );
 
-  const production = useCollection(productionRows, {
+  const production = useLocaleCollection(productionRows, {
     filtering: {
       empty: (
         <Box textAlign="center" color="inherit" padding="s">
@@ -637,7 +643,7 @@ const QueuesPage = (): React.JSX.Element => {
     sorting: {},
   });
 
-  const testStudio = useCollection(testSetRows, {
+  const testStudio = useLocaleCollection(testSetRows, {
     filtering: {
       empty: <NoDataState />,
       noMatch: <TableNoMatchState onClearFilter={() => testStudio.actions.setFiltering('')} />,

@@ -192,6 +192,10 @@ in-process from DynamoDB. See `docs/migration-appsync-to-rest.md`.
 - **Components**: Arrow functions enforced (`react/function-component-definition`)
 - **Unused vars**: Warn (ignore `_` prefixed)
 - **No explicit any**: Warn
+- **react-hooks/rules-of-hooks**: error. Call every hook before any early return and
+  never inside a callback; a component inside a `vi.mock` factory needs a capitalised
+  name (`const SchemaBuilderMock = () => ...`), not an anonymous `default`, for the rule to
+  read it as a component
 - **react-hooks/exhaustive-deps**: OFF (intentionally disabled)
 - **Linebreak**: Unix only
 

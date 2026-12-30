@@ -472,6 +472,12 @@ def lambda_manages(eni: Dict[str, Any]) -> bool:
     )
 
 
+# The product copy of this sweep, with the same description pattern and bounds, is
+# idp_sdk/_core/lambda_enis.py, which idp-cli delete uses (#3071); fix both together.
+# That copy's function list also holds the functions an earlier update replaced,
+# read from the stack's events; record_stack's holds only the current ones.
+# cleanup_stack runs `idp-cli delete --wait` first, so this sweep normally finds
+# nothing left; with an interface another deployment still uses, both wait in turn.
 def sweep_lambda_enis(
     record: StackRecord,
     ec2: Any,
@@ -497,6 +503,9 @@ def sweep_lambda_enis(
     deadline = clock() + wait_seconds
     findings: List[str] = []
     deleted = 0
+    # An interface whose delete is refused is still listed on the next poll, so
+    # without this each poll repeated the same finding.
+    refused = set()
     while True:
         attached = []
         for eni in _lambda_enis(ec2, record.functions):
@@ -511,7 +520,9 @@ def sweep_lambda_enis(
             except Exception as e:  # noqa: BLE001 - reported per interface
                 if "InvalidNetworkInterfaceID.NotFound" in str(e):
                     continue
-                findings.append(f"Lambda ENI {eni_id} not deleted: {e}")
+                if eni_id not in refused:
+                    refused.add(eni_id)
+                    findings.append(f"Lambda ENI {eni_id} not deleted: {e}")
         if not attached or clock() >= deadline:
             break
         sleep(poll_seconds)

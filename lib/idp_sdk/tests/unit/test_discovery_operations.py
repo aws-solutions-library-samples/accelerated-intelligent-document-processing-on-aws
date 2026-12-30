@@ -181,10 +181,20 @@ class TestDiscoveryOperations:
             }
         ]
 
+        import contextvars
+
+        from idp_common import deployment_env
+
         client = IDPClient(stack_name="test-stack")
-        table = client.discovery._configure_config_env("test-stack")
+
+        def run():
+            table = client.discovery._configure_config_env("test-stack")
+            return table, deployment_env.getenv("CONFIGURATION_BUCKET")
+
+        table, bucket = contextvars.copy_context().run(run)
         assert table == "test-config-table"
-        assert os.environ["CONFIGURATION_BUCKET"] == "test-config-bucket"
+        assert bucket == "test-config-bucket"
+        assert "CONFIGURATION_BUCKET" not in os.environ
 
     @patch("boto3.client")
     def test_configure_config_env_without_a_table_raises(self, mock_boto3, monkeypatch):
@@ -1022,21 +1032,32 @@ class TestStackModeConfiguresTheRevisionBucket:
         )
         return client
 
-    def test_the_helper_sets_both_the_table_and_the_bucket(self, client):
+    def test_the_helper_binds_both_the_table_and_the_bucket(self, client):
+        import contextvars
         import os
 
-        assert client.discovery._configure_config_env("test-stack") == "T-cfg"
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == "T-cfg"
-        assert os.environ["CONFIGURATION_BUCKET"] == "b-cfg"
+        from idp_common import deployment_env
+
+        def run():
+            table = client.discovery._configure_config_env("test-stack")
+            return (
+                table,
+                deployment_env.getenv("CONFIGURATION_TABLE_NAME"),
+                deployment_env.getenv("CONFIGURATION_BUCKET"),
+            )
+
+        assert contextvars.copy_context().run(run) == ("T-cfg", "T-cfg", "b-cfg")
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
+        assert "CONFIGURATION_BUCKET" not in os.environ
 
     def test_stack_mode_discovery_sets_the_bucket_before_saving(self, client, tmp_path):
-        import os
+        from idp_common import deployment_env
 
         seen = {}
 
         class FakeDiscovery:
             def __init__(self, *args, **kwargs):
-                seen["bucket"] = os.environ.get("CONFIGURATION_BUCKET")
+                seen["bucket"] = deployment_env.getenv("CONFIGURATION_BUCKET")
                 raise RuntimeError("stop after construction")
 
         doc = tmp_path / "doc.pdf"
@@ -1044,8 +1065,15 @@ class TestStackModeConfiguresTheRevisionBucket:
         with patch(
             "idp_common.discovery.classes_discovery.ClassesDiscovery", FakeDiscovery
         ):
-            client.discovery._run_with_stack(
-                "test-stack", doc, doc.read_bytes(), None, None
+            import contextvars
+
+            contextvars.copy_context().run(
+                client.discovery._run_with_stack,
+                "test-stack",
+                doc,
+                doc.read_bytes(),
+                None,
+                None,
             )
         assert seen["bucket"] == "b-cfg"
 

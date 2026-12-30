@@ -12,6 +12,12 @@ The DMN engine applies the same rules again before it loads a model
 (``nested/workflows/src/dmn_engine/.../ModelGuard.java``), so a model that reaches the
 engine some other way is refused there too. Both are tested against the same malicious
 fixtures.
+
+Two findings here are not about code. The engine finds a model by the namespace and
+name on its ``definitions`` element, so a model with no name (``NO_MODEL_NAME``) cannot
+be evaluated, and two models of a revision that share both (``DUPLICATE_MODEL_NAME``)
+cannot be told apart. The engine has no copy of these checks; a decision step on such a
+model refers instead.
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Optional
 
 #: DMN 1.3, 1.4 and 1.5 model namespaces: the versions the engine reads.
 DMN_NAMESPACES = frozenset(
@@ -133,6 +140,59 @@ def model_namespace(xml: str) -> str:
         return ""
 
 
+def model_identity(xml: str) -> Optional[tuple[str, str]]:
+    """A model's ``(namespace, name)``, read from its ``definitions`` element, or
+    ``None`` when it cannot be read. Either may be ``""`` when the attribute is absent.
+
+    The engine finds the model to evaluate by these, never by the key a workflow or
+    rule set stores the model under, so a caller that has a key sends these instead."""
+    try:
+        root = _parse(xml)
+    except Exception:  # noqa: BLE001 - an unreadable model is reported by check_model
+        return None
+    return root.get("namespace", ""), root.get("name", "")
+
+
+class ModelNotIdentified(ValueError):
+    """The model under a key cannot be told to the engine. ``code`` is the guard's
+    finding code (``NO_MODEL_NAME`` or ``DUPLICATE_MODEL_NAME``)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def engine_identity(models: Mapping[str, str], key: str) -> tuple[str, str]:
+    """The ``(namespace, name)`` to send the engine for the model stored under ``key``.
+
+    The engine finds a model by the namespace and name on its ``definitions`` element,
+    which the key need not equal. A key that names no model, or a model that cannot be
+    read, gives ``("", key)``, so the engine refuses it by that key. Raises
+    ``ModelNotIdentified`` for a model with no definitions name, and for one whose
+    namespace and name another key's model shares."""
+    xml = models.get(key) if key else None
+    identity = model_identity(xml) if isinstance(xml, str) else None
+    if identity is None:
+        return "", key
+    if not identity[1].strip():
+        raise ModelNotIdentified(
+            "NO_MODEL_NAME", f"the model {key!r} has no definitions name"
+        )
+    # Every other key with the same identity, so the message names them all.
+    others = sorted(
+        other
+        for other, text in models.items()
+        if other != key and isinstance(text, str) and model_identity(text) == identity
+    )
+    if others:
+        raise ModelNotIdentified(
+            "DUPLICATE_MODEL_NAME",
+            f"the model {key!r} has the same namespace and definitions name as "
+            f"{', '.join(repr(o) for o in others)}",
+        )
+    return identity
+
+
 def check_model(
     name: str, xml: str, revision_namespaces: frozenset[str]
 ) -> list[Finding]:
@@ -159,6 +219,16 @@ def check_model(
         return [Finding(name, "NOT_DMN", f"root element is {root.tag}")]
 
     findings: list[Finding] = []
+    if not root.get("name", "").strip():
+        # The engine finds a model by this name, so one without it cannot be evaluated.
+        findings.append(
+            Finding(
+                name,
+                "NO_MODEL_NAME",
+                "the definitions element has no name, and the engine finds a model "
+                "by that name",
+            )
+        )
     skipped = {
         id(inner)
         for element in root.iter()
@@ -228,7 +298,34 @@ def check_models(models: Mapping[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     for name, xml in models.items():
         findings.extend(check_model(name, xml, namespaces))
+    # The engine is addressed by a model's namespace and definitions name, not by its
+    # key, so two keys whose models share both would address one model.
+    for name, other in duplicate_identities(models).items():
+        findings.append(
+            Finding(
+                name,
+                "DUPLICATE_MODEL_NAME",
+                f"the model has the same namespace and definitions name as {other!r}",
+            )
+        )
     return findings
+
+
+def duplicate_identities(models: Mapping[str, str]) -> dict[str, str]:
+    """Each key whose model shares its ``(namespace, name)`` with an earlier key's
+    model, mapped to that earlier key. Unreadable and nameless models are left out:
+    ``check_model`` reports those."""
+    first: dict[tuple[str, str], str] = {}
+    duplicates: dict[str, str] = {}
+    for key, xml in models.items():
+        identity = model_identity(xml) if isinstance(xml, str) else None
+        if identity is None or not identity[1].strip():
+            continue
+        if identity in first:
+            duplicates[key] = first[identity]
+        else:
+            first[identity] = key
+    return duplicates
 
 
 def decision_names(xml: str) -> list[str]:

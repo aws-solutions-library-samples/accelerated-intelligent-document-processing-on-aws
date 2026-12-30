@@ -175,8 +175,13 @@ def first_party_pythonpath() -> str:
 def cpu_count() -> int:
     """CPUs this process may actually use, which on a CI runner is not ``os.cpu_count()``.
 
-    ``sched_getaffinity`` is what xdist's own ``auto`` reads, so deriving the budget from
-    anything else would hand out shares of a machine larger than the one the trees run on.
+    ``sched_getaffinity`` counts the CPUs the process may be scheduled on. On a hosted
+    runner that is the machine. In a CPU-limited pod it is still every CPU of the
+    node, because a CPU limit is a quota rather than an affinity mask, so there it
+    over-counts and the shares are of a machine larger than the pod. It is the best
+    figure available without a configured cap. It is also not what xdist's ``auto``
+    reads when psutil is installed: that counts physical cores, which is why the CI
+    jobs that run ``-n auto`` set ``PYTEST_XDIST_AUTO_NUM_WORKERS``.
     """
     try:
         return max(1, len(os.sched_getaffinity(0)))
@@ -202,7 +207,7 @@ def worker_share(jobs: int, cpus: int | None = None) -> int:
 #: of the default C tracer.
 #:
 #: Measured on 2026-11-12 on 4 CPUs, the size of a GitHub runner, running what the
-#: ``unit_tests`` CI job runs: ``test-cicd`` for idp_common took 485 s under the C
+#: ``unit_tests`` CI job ran then: ``test-cicd`` for idp_common took 485 s under the C
 #: tracer and 249 s under ``sysmon``, and ``coverage-all-cicd`` over the other ten
 #: trees took 2,417 s and 589 s. The ``scripts`` tree alone, the longest, took 389 s,
 #: against 434 s with no coverage at all. The ratchet passed on both runs over the same

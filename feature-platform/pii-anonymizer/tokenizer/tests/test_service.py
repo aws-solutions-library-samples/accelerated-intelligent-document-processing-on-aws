@@ -13,7 +13,6 @@ from typing import Any, Dict, Optional
 
 import boto3
 import pytest
-from conftest import FakeComprehend, make_page
 from moto import mock_aws
 from pii_tokenize.service import (
     Buckets,
@@ -28,6 +27,8 @@ from pii_tokenize.service import (
 from pii_tokenize.settings import SettingsError, parse_settings
 from pii_tokenize.vault import TOKEN_RE
 from PIL import Image
+
+from conftest import FakeComprehend, make_page
 
 pytestmark = pytest.mark.unit
 
@@ -251,6 +252,25 @@ def test_a_tokenizer_failure_leaves_no_page_artifact_in_the_output_bucket(
     assert _page_versions(s3) == []
     # The original image of page 1 is the extension's, in its restricted bucket.
     assert s3.get_object(Bucket=RESTRICTED, Key=f"originals/{DOC}/pages/1/image.jpg")
+
+
+def test_cleanup_leaves_a_document_stored_beneath_this_one(aws):
+    """Uploads at `foo` and `foo/pages/x.pdf` both write under `foo/pages/`; the
+    cleanup of `foo` removes only its own `pages/<page id>/<file>` artifacts."""
+    from pii_tokenize.service import remove_page_artifacts
+
+    s3, _, _ = aws
+    _seed_document(s3, {"1": ["Dear Alex Jones,"]})
+    nested = [
+        f"{DOC}/pages/x.pdf/pages/1/result.json",
+        f"{DOC}/pages/x.pdf/runs/r1/manifest.json",
+    ]
+    for key in nested:
+        s3.put_object(Bucket=OUTPUT, Key=key, Body=b"{}")
+
+    remove_page_artifacts(s3, BUCKETS, None, input_key=DOC)
+
+    assert sorted(_page_versions(s3)) == sorted(nested)
 
 
 def test_a_failure_before_any_rewrite_removes_the_untokenized_artifacts(aws):

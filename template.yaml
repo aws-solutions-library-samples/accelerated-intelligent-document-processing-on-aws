@@ -381,10 +381,13 @@ Parameters:
     Description: >-
       (Optional) KMS key ARN that encrypts the existing ReportingBucketName. Required when
       ReportingBucketName is provided AND that bucket is encrypted with a customer-owned KMS
-      key different from this stack's CustomerManagedEncryptionKey. The MeteringHour migration
-      Lambda needs kms:Decrypt/GenerateDataKey on this key to read historical metering parquet
-      files during upgrade. Leave blank if using the auto-created reporting bucket or if the
-      existing bucket uses SSE-S3 / a key this stack's role already accesses.
+      key different from this stack's CustomerManagedEncryptionKey. The functions that write the
+      bucket's Parquet files and the ones that query it through Athena (the analytics agent, the
+      Test Results resolver) are granted kms:Decrypt/GenerateDataKey on this key, and the
+      reporting crawler kms:Decrypt, each only through Amazon S3. The key's policy must also
+      allow this account's IAM principals to use it. Leave blank if using the
+      auto-created reporting bucket or if the existing bucket uses SSE-S3 / a key this stack's
+      role already accesses.
 
   DocumentSectionsCrawlerFrequency:
     Type: String
@@ -1355,13 +1358,10 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
     Description: >-
-      Terraform deployments only (ignored by CloudFormation). Set to 'true' to
-      create the extension Terraform runner: an ECS Fargate task that the web
-      UI's Admins can start to install, update or uninstall an extension's
-      published Terraform module in this account, with its state in a bucket
-      this deployment creates. With 'false' (default) the web UI shows the
-      Terraform configuration and commands for your own pipeline instead.
-      Needs EnableFeaturePlatform=true.
+      Retired in 0.7.1: no extension Terraform runner is created; the web UI
+      shows the Terraform commands to run. Terraform only. Where it was 'true'
+      the runner's state bucket stays, for idp-feature-cli deploy --terraform
+      --terraform-state runner; leave it as it was. Kept for one release.
 
   EnableWorkflows:
     Type: String
@@ -3375,6 +3375,23 @@ Resources:
             # No s3:DeleteObject: nothing this function runs deletes an object. A
             # reprocess is the reprocess resolver's work, under its own role, and
             # the MCP content bucket expires its objects by lifecycle rule.
+            #
+            # An existing ReportingBucketName encrypted with a key of its own: the
+            # Analytics agent's Athena queries read the Parquet data and the query
+            # results with this function's credentials (kms:Decrypt) and write the
+            # results under the bucket's default encryption (kms:GenerateDataKey).
+            # S3 makes both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:GetTable
@@ -4559,8 +4576,8 @@ Resources:
           - UseCanadaKnowledgeBaseModel
           - "ca.amazon.nova-lite-v1:0"
           - !Ref KnowledgeBaseModelId
-        ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
-        ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
+        # TestResultsResolverFunction queries the reporting bucket through Athena.
+        ReportingBucketKmsKeyArn: !Ref ReportingBucketKmsKeyArn
                 
         # Every function in this stack is an image ImageBootstrap has copied here.
         ImageRepositoryUri: !If
@@ -4664,7 +4681,7 @@ Resources:
         CalculateCapacityResolverFunctionArn: !GetAtt CalculateCapacityResolverFunction.Arn
         VersionCheckResolverFunctionArn: !GetAtt VersionCheckResolverFunction.Arn
 
-        # Feature-platform UI-field resolver ARNs. The 6 UI-facing feature
+        # Feature-platform UI-field resolver ARNs. The UI-facing feature
         # fields route through this HTTP API dispatcher; their resolver Lambdas
         # live in the FeaturePlatformStack nested stack, so the ARNs flow
         # FeaturePlatformStack Outputs -> here -> dispatcher FIELD_FUNCTION_MAP.
@@ -4728,7 +4745,7 @@ Resources:
   # bucket declared in config_library/extensions-marketplace.yaml.
 
   # Ordering note: APIRESOLVERSTACK now consumes FeaturePlatformStack's resolver
-  # function ARNs (the 6 UI fields) via !GetAtt FeaturePlatformStack.Outputs.*,
+  # function ARNs (the UI-facing feature fields) via !GetAtt FeaturePlatformStack.Outputs.*,
   # which makes APIRESOLVERSTACK implicitly depend on FeaturePlatformStack. The old
   # explicit "FeaturePlatformStack DependsOn APIRESOLVERSTACK" was for attaching
   # GraphQL resolvers to the main schema; with the GraphQL API gone it is removed (and
@@ -4794,6 +4811,19 @@ Resources:
           - ShouldCreateReportingBucket
           - !Ref ReportingBucket
           - !Ref ReportingBucketName
+        # The key that encrypts the reporting bucket's objects, published as the
+        # host value ReportingBucketKmsKeyArn: this stack's key for the bucket it
+        # creates (ReportingBucket's KMSMasterKeyID), the given key for an
+        # existing bucket, and blank (not published) for an existing bucket given
+        # without one, whose key this stack does not know.
+        ReportingBucketKmsKeyArn: !If
+          - ShouldCreateReportingBucket
+          - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          - !Ref ReportingBucketKmsKeyArn
+        # Published as the host value TrackingIndexBackfillStateMachineArn, the
+        # value the stack's own functions read as
+        # TRACKING_INDEX_BACKFILL_STATE_MACHINE_ARN.
+        TrackingIndexBackfillStateMachineArn: !Ref BackfillStateMachine
 
         # Region of the artifacts bucket (= this stack's region), used to build
         # the bare OSS feature template URL in getFeatureLaunchUrl.
@@ -4864,7 +4894,7 @@ Resources:
           - !Ref EgressSecurityGroupId
           - !Ref AWS::NoValue
         # A Terraform host's extension pages read extension modules only from
-        # where this release published them, and may start the runner.
+        # where this release published them.
         ArtifactBucketName: "<ARTIFACT_BUCKET_TOKEN>"
         LoggingBucketName: !Ref LoggingBucket
         # The version-free prefix: the catalog publishes extensions under
@@ -6901,7 +6931,7 @@ Resources:
           projection.enabled: "true"
           projection.date.type: "date"
           projection.date.format: "yyyy-MM-dd"
-          projection.date.range: "2024-01-01,2030-12-31"
+          projection.date.range: "2024-01-01,NOW+1YEARS"
           projection.date.interval: "1"
           projection.date.interval.unit: "DAYS"
           storage.location.template: !Sub
@@ -7005,7 +7035,7 @@ Resources:
           projection.enabled: "true"
           projection.date.type: "date"
           projection.date.format: "yyyy-MM-dd"
-          projection.date.range: "2024-01-01,2030-12-31"
+          projection.date.range: "2024-01-01,NOW+1YEARS"
           projection.date.interval: "1"
           projection.date.interval.unit: "DAYS"
           storage.location.template: !Sub
@@ -7099,7 +7129,7 @@ Resources:
           projection.enabled: "true"
           projection.date.type: "date"
           projection.date.format: "yyyy-MM-dd"
-          projection.date.range: "2024-01-01,2030-12-31"
+          projection.date.range: "2024-01-01,NOW+1YEARS"
           projection.date.interval: "1"
           projection.date.interval.unit: "DAYS"
           storage.location.template: !Sub
@@ -7177,7 +7207,7 @@ Resources:
           projection.enabled: "true"
           projection.date.type: "date"
           projection.date.format: "yyyy-MM-dd"
-          projection.date.range: "2024-01-01,2030-12-31"
+          projection.date.range: "2024-01-01,NOW+1YEARS"
           projection.date.interval: "1"
           projection.date.interval.unit: "DAYS"
           storage.location.template: !Sub
@@ -7586,7 +7616,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -7665,7 +7695,7 @@ Resources:
               # the console) so the boundary travels with the column rather
               # than only with the docs. Warning: It does NOT reach the analytics
               # agent: that prompt carries its own hand-written table
-              # descriptions and never reads Glue metadata, so the same
+              # descriptions and never reads the catalog's comments, so the same
               # warning is repeated in schema_provider.py on purpose. Glue
               # caps a column Comment at 255 characters; the stack fails to
               # deploy above it (test_glue_column_comment_length.py).
@@ -7956,6 +7986,41 @@ Resources:
                   - HasReportingBucketKmsKey
                   - !Ref ReportingBucketKmsKeyArn
                   - !Ref AWS::NoValue
+        # The bucket is versioned, so the moved original is deleted with every
+        # version and delete marker (delete_every_version: ListObjectVersions with
+        # the key as prefix, then DeleteObjects by VersionId); a delete without a
+        # version id leaves the moved rows recoverable as a noncurrent version.
+        # Only the old layout, metering/date=X/<file>.parquet: the Deny keeps the
+        # hour-partitioned copies out of reach, since an IAM * also matches "/".
+        # The listing with prefix metering/ finds the versions an earlier run
+        # left behind (_sweep_leftovers).
+        # scripts/tests/test_reporting_row_version_grants.py checks both.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucketVersions
+              Resource: !Sub
+                - "arn:${AWS::Partition}:s3:::${Bucket}"
+                - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+              Condition:
+                StringLike:
+                  "s3:prefix":
+                    - "metering/"
+                    - "metering/date=*"
+            - Effect: Allow
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/metering/date=*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+            - Effect: Deny
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/metering/date=*/hour=*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -8027,7 +8092,11 @@ Resources:
       # to rescue hour=00 files, they will need a purpose-built script
       # that lists the ``hour=00`` prefix and re-infers hour from each
       # file's own timestamp column (not shipped today).
-      MigrationVersion: "1.1-hour-partition-inference-fix"
+      #
+      # 1.2: the moved original is deleted with every version, and the
+      # versions an earlier run left under old names are deleted too
+      # (_sweep_leftovers), so an already-migrated stack runs it once.
+      MigrationVersion: "1.2-delete-every-version"
 
   ##########################################################################
   # Data Mart Rollup Lambda - hourly + daily aggregations for the IDP Monitor
@@ -9129,6 +9198,18 @@ Resources:
                   - kms:Decrypt
                   - kms:DescribeKey
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              # An existing ReportingBucketName encrypted with a key of its own:
+              # the crawler reads the Parquet objects it catalogs and writes
+              # nothing there, so kms:Decrypt only, through S3 in this Region.
+              - !If
+                - HasReportingBucketKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ReportingBucketKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+                - !Ref AWS::NoValue
 
   EvaluationBaselineBucket:
     Type: AWS::S3::Bucket
@@ -11852,6 +11933,46 @@ Resources:
               Condition:
                 StringLike:
                   s3:prefix: config_revisions/*
+        # A document processed again after an upgrade moves its rows from the name
+        # an earlier release gave them to the current one, and the earlier object
+        # is deleted with every version (delete_every_version), so the moved rows do
+        # not stay behind as a noncurrent version that a later deletion of the
+        # document cannot reach. Only the folders whose writes carry an earlier name
+        # (each legacy_key in save_reporting_data.py; the grant test reads them).
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:ListBucketVersions
+              Resource: !Sub
+                - "arn:${AWS::Partition}:s3:::${Bucket}"
+                - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+              Condition:
+                StringLike:
+                  "s3:prefix":
+                    - "document_reviews/*"
+                    - "document_sections/*"
+                    - "metering/*"
+                    - "rule_validation_details/*"
+                    - "rule_validation_summary/*"
+            - Effect: Allow
+              Action:
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/document_reviews/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/document_sections/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/metering/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/rule_validation_details/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
+                - !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/rule_validation_summary/*"
+                  - Bucket: !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref ReportingBucketName]
         - Statement:
             - Effect: Allow
               Action:
@@ -11872,6 +11993,21 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # An existing ReportingBucketName encrypted with a key of its own:
+            # the writer reads earlier Parquet objects (GetObject, kms:Decrypt)
+            # and writes new ones under the bucket's default encryption
+            # (PutObject, kms:GenerateDataKey). Only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - glue:CreateTable
@@ -14650,6 +14786,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -15071,6 +15223,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             # OpenAI GPT-5.x models are served via the bedrock-mantle endpoint.
             - Effect: Allow
@@ -15297,17 +15465,15 @@ Resources:
           - "*"
         MaxAge: 600
 
-  # Allow the authenticated Cognito Identity Pool role to invoke the Function
-  # URL (FunctionUrlAuthType=AWS_IAM requires both the resource permission here
-  # and the lambda:InvokeFunctionUrl grant on the caller's role).
+  # Resource permission for the Function URL. Its principal is the account,
+  # which delegates to the account's IAM, so the caller's identity policy decides
+  # (CognitoAuthorizedRole's ChatStreamInvoke, below, which grants both invoke
+  # actions). A role-ARN principal is not accepted here.
   ChatStreamProcessorUrlPermission:
     Type: AWS::Lambda::Permission
     Properties:
       FunctionName: !Ref ChatStreamProcessorFunction
       Action: lambda:InvokeFunctionUrl
-      # Principal is the account: for AuthType=AWS_IAM the actual gate is the
-      # caller's IAM identity policy (CognitoAuthorizedRole's ChatStreamInvoke
-      # grant above). A role-ARN principal is not accepted here.
       Principal: !Ref AWS::AccountId
       FunctionUrlAuthType: AWS_IAM
 
@@ -16090,6 +16256,22 @@ Resources:
                     - ShouldCreateReportingBucket
                     - !Ref ReportingBucket
                     - !Ref ReportingBucketName
+            # An existing ReportingBucketName encrypted with a key of its own.
+            # Athena reads the Parquet data and the query results with this
+            # function's credentials (kms:Decrypt) and writes the results under
+            # the bucket's default encryption (kms:GenerateDataKey); S3 makes
+            # both calls to KMS, so only through S3 in this Region.
+            - !If
+              - HasReportingBucketKmsKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                  - kms:GenerateDataKey
+                Resource: !Ref ReportingBucketKmsKeyArn
+                Condition:
+                  StringEquals:
+                    "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
+              - !Ref AWS::NoValue
         - Statement:
             - Effect: Allow
               Action:
@@ -17221,12 +17403,15 @@ Resources:
         # streaming Function URL (AuthType=AWS_IAM) under the httpapi transport.
         # This is the identity-side grant the SigV4-signed browser request needs.
         #
-        # NB: a Function URL invocation requires lambda:InvokeFunction - NOT
-        # lambda:InvokeFunctionUrl. The latter gates the FunctionUrlConfig, not
-        # the invoke; granting only InvokeFunctionUrl yields a 403
-        # AccessDeniedException at invoke time (verified against the live
-        # us-west-2 Function URL: InvokeFunctionUrl alone -> 403,
-        # InvokeFunction -> 200). InvokeFunctionUrl is kept for completeness.
+        # Both actions are required. The Lambda Developer Guide ("Control access
+        # to Lambda function URLs", AWS_IAM auth type) states that a function URL
+        # caller needs lambda:InvokeFunctionUrl and lambda:InvokeFunction.
+        # InvokeFunction is required: a live us-west-2 chat function URL returned
+        # 403 for InvokeFunctionUrl alone and 200 for InvokeFunction alone.
+        # InvokeFunctionUrl is required because the guide requires it, and the
+        # note at the top of that page says new function URLs require both
+        # starting in October 2025. Neither may be dropped.
+        # scripts/tests/test_function_url_invoke_grants.py holds the pair.
         - PolicyName: ChatStreamInvoke
           PolicyDocument:
             Version: 2012-10-17
@@ -18722,42 +18907,28 @@ Resources:
             #     attacker-controlled https:// origin is blocked. Realtime
             #     subscriptions (wss) and localhost:* (dev) retained. The
             #     `amplify://` and `blob:` schemes are not used.
-            #   - script-src: the blanket `https:` source is GONE (AppSec review
-            #     of v0.6.x - UI.T01: it permitted script from ANY https origin,
-            #     which defeats the directive). The only cross-origin source left
-            #     is the one host the app actually loads script from:
-            #     cdn.jsdelivr.net. `@monaco-editor/react` does NOT bundle
-            #     Monaco - its loader fetches
-            #     https://cdn.jsdelivr.net/npm/monaco-editor@<version>/min/vs at
-            #     runtime and nothing in src/ui calls `loader.config()` to point
-            #     it at a self-hosted copy, so dropping `https:` outright blanks
-            #     every Monaco editor in the UI (Configuration, Pricing, Model
-            #     limits, schema preview, page-text editor, document viewer).
-            #     Self-hosting Monaco out of the Web UI bucket would let this
-            #     last source go too; until then it is pinned to ONE origin -
-            #     and to that origin's `/npm/` prefix, which excludes
-            #     jsDelivr's `/gh/` and `/wp/` proxies (arbitrary GitHub repos
-            #     and WordPress plugins). A CSP path only prefix-matches when it
-            #     ends in `/`, and the version is chosen by
-            #     @monaco-editor/loader rather than by us, so pinning the
-            #     version too would turn a dependency bump into a blank editor.
+            #   - script-src 'self' only. The Monaco editor that
+            #     `@monaco-editor/react` loads is served from this origin: the
+            #     UI build copies the installed monaco-editor package's min/vs
+            #     directory to monaco/<version>/vs/ beside index.html
+            #     (src/ui/scripts/vite-plugin-monaco-assets.mjs) and
+            #     src/ui/src/monaco-loader-config.ts points the loader there,
+            #     so no third-party script source is needed (and an `https:`
+            #     source, which would admit script from any origin, stays out).
             #   - default-src 'self' covers every fetch directive not listed
             #     here (manifest-src, child-src, prefetch).
             #   - worker-src 'self' blob:: Monaco's AMD entry
-            #     (min/vs/editor/editor.main.js, loaded from the jsDelivr path
-            #     above) sets MonacoEnvironment.getWorker, which wraps each
-            #     language worker's jsDelivr URL in a same-origin `blob:` URL
-            #     (URL.createObjectURL of a one-line `importScripts(<url>)`) and
-            #     starts the Worker from that. Without worker-src the directive
-            #     falls back to script-src, which has no blob:, so the JSON/YAML
-            #     views lost their workers and ran that code on the main thread.
-            #     A blob: worker inherits this policy, so its importScripts of
-            #     the jsDelivr URL is still held to script-src. 'self' keeps the
-            #     pdf.js worker, a bundled same-origin asset, which script-src
-            #     'self' allowed before this directive existed.
-            #   - style-src: 'self' plus the one cross-origin stylesheet the app
-            #     loads, Monaco's editor.main.css, which the AMD loader fetched
-            #     from cdn.jsdelivr.net/npm/ above adds as a <link>.
+            #     (monaco/<version>/vs/editor/editor.main.js) sets
+            #     MonacoEnvironment.getWorker, which wraps each language worker's
+            #     URL in a `blob:` URL (URL.createObjectURL of a one-line
+            #     `importScripts(<url>)`) and starts the Worker from that. Without
+            #     worker-src the directive falls back to script-src, which has no
+            #     blob:, so the JSON/YAML views lost their workers and ran that
+            #     code on the main thread. A blob: worker inherits this policy,
+            #     so its importScripts is still held to script-src 'self'. 'self'
+            #     keeps the pdf.js worker, a bundled same-origin asset.
+            #   - style-src: 'self' (Monaco's stylesheet is served from
+            #     monaco/<version>/vs/ like the rest of the editor).
             #   - font-src 'self' data:: Cloudscape's and Monaco's fonts are
             #     data: URLs inside their CSS; nothing loads a font file from
             #     another origin.
@@ -18770,7 +18941,7 @@ Resources:
             #     The built index.html has no inline script (Vite emits one
             #     external module entry), and nothing the app runs needs string
             #     evaluation: Monaco's loader and editor arrive as <script src>
-            #     from the jsDelivr path above, and its worker loader probes for
+            #     from monaco/<version>/vs/ on this origin, and its worker loader probes for
             #     eval and falls back to importScripts; pdf.js would fall back to
             #     its interpreter too, and every getDocument call passes
             #     isEvalSupported: false so it does not probe; the class schema
@@ -18822,7 +18993,7 @@ Resources:
             #     any subdomain depth, which is why the app worked throughout.
             #     Removed rather than corrected, so the policy says what it does.
             #     Do not re-add a host with a wildcard anywhere but the front.
-            ContentSecurityPolicy: "script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
+            ContentSecurityPolicy: "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;"
 
           StrictTransportSecurity:
             Override: true

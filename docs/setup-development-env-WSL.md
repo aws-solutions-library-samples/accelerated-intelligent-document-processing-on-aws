@@ -1,5 +1,6 @@
 ---
 title: "Development Environment Setup Guide on Windows using WSL"
+description: "Development environment setup for Windows Subsystem for Linux"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,5 +1,6 @@
 ---
 title: "Workflow API"
+description: "The Workflow API contract: every operation, its request and response, who may call it, and how it is reached"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -505,10 +506,20 @@ nothing.
 
 ```json
 {"input": {"models": {"claim-assessment": "<definitions …>"},
+           "modelName": "claim-assessment",
            "decisions": ["Payable amount"],
            "context": {"Billed amount": "640.00", "Deductible remaining": "100.00",
                        "Reimbursement rate": "90", "Limit remaining": "15000.00"}}}
 ```
+
+`modelName` is the key in `models` of the model to evaluate. It may be left out when
+`models` holds one model, and is required when it holds more, so that a model another
+one imports is never evaluated in its place. The engine is sent the namespace and name
+on that model's `<definitions>` element rather than the key, as a decision step's is. A
+`modelName` that is not a key of `models` answers `BadRequest`, and a model with no
+definitions name, or two models with the same namespace and definitions name, answer
+`errorType: "ModelRefused"` with `NO_MODEL_NAME` or `DUPLICATE_MODEL_NAME` named in the
+message (for example `DMN model 'cover': NO_MODEL_NAME: …`).
 
 Every decimal string in the context (`"640.00"`, at any depth) becomes a FEEL number,
 whatever the input's type, so text that looks like a number (a ZIP code) arrives as a
@@ -653,7 +664,7 @@ Where a problem involves more than one place, the pointer names one of them:
 | `requires.missing_term` | A term the workflow template requires is absent |
 | `requires.term_type` | A term the workflow template requires has another type |
 | `requires.missing_decision` | A decision the workflow template requires is in no model |
-| `dmn.<finding>` | A DMN guard finding, at `/models/<name>` in a definition or `/dmn/<name>` in a rule set: `dmn.EMPTY_MODEL`, `dmn.MODEL_TOO_LARGE`, `dmn.DTD_REFUSED`, `dmn.NOT_XML`, `dmn.NOT_DMN`, `dmn.NON_FEEL_LANGUAGE`, `dmn.NON_FEEL_FUNCTION`, `dmn.UNREADABLE_FEEL`, `dmn.EXTERNAL_FUNCTION`, `dmn.FOREIGN_IMPORT` |
+| `dmn.<finding>` | A DMN guard finding, at `/models/<name>` in a definition or `/dmn/<name>` in a rule set: `dmn.EMPTY_MODEL`, `dmn.MODEL_TOO_LARGE`, `dmn.DTD_REFUSED`, `dmn.NOT_XML`, `dmn.NOT_DMN`, `dmn.NO_MODEL_NAME`, `dmn.DUPLICATE_MODEL_NAME`, `dmn.NON_FEEL_LANGUAGE`, `dmn.NON_FEEL_FUNCTION`, `dmn.UNREADABLE_FEEL`, `dmn.EXTERNAL_FUNCTION`, `dmn.FOREIGN_IMPORT` |
 
 The `requires.*` codes come from checking a rule set against a workflow's
 `requires`. `validateDraft` does not perform that check, because it validates one

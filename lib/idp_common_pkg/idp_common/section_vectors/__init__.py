@@ -58,6 +58,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
+from idp_common import deployment_env
+
 if TYPE_CHECKING:
     from idp_common.config.models import SectionVectorsConfig
     from idp_common.models import Document
@@ -180,7 +182,9 @@ def _client(region: Optional[str] = None, client: Any = None) -> Any:
         return client
     import boto3
 
-    return boto3.client("s3vectors", region_name=region or os.environ.get("AWS_REGION"))
+    return boto3.client(
+        "s3vectors", region_name=region or deployment_env.getenv("AWS_REGION")
+    )
 
 
 def _require_index(arn: Optional[str]) -> str:
@@ -238,7 +242,7 @@ class SectionEmbedder:
     """Embeds section page images with the pinned model, and meters the calls."""
 
     def __init__(self, region: Optional[str] = None, bedrock_client: Any = None):
-        self.region = region or os.environ.get("AWS_REGION")
+        self.region = region or deployment_env.getenv("AWS_REGION")
         self.model_id = model_id(self.region)
         self._bedrock = bedrock_client
         self._lock = threading.Lock()

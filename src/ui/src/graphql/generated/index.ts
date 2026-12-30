@@ -983,6 +983,7 @@ export const getChatMessages = /* GraphQL */ `
       isProcessing
       sessionId
       messageType
+      resultFormat
       toolMetadata {
         toolName
         toolUseId
@@ -1114,6 +1115,8 @@ export const getDocument = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
+          extractedCount
         }
       }
       Pages {
@@ -1216,6 +1219,8 @@ export const getDocumentVersion = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
+          extractedCount
         }
       }
       Pages {
@@ -2369,6 +2374,8 @@ export const listDocumentsByDateRange = /* GraphQL */ `
             code
             message
             rootCause
+            lowerBound
+            extractedCount
           }
         }
         Pages {
@@ -3036,6 +3043,8 @@ export const onUpdateDocument = /* GraphQL */ `
           code
           message
           rootCause
+          lowerBound
+          extractedCount
         }
       }
       Pages {
@@ -3753,8 +3762,8 @@ export const selectActiveTenant = /* GraphQL */ `
 ` as GeneratedMutation<SelectActiveTenantMutationVariables, SelectActiveTenantMutation>;
 
 export const sendAgentChatMessage = /* GraphQL */ `
-  mutation SendAgentChatMessage($prompt: String!, $sessionId: String, $method: String, $enableCodeIntelligence: Boolean, $enableExternalMcpAgents: Boolean, $toolMetadata: ToolMetadataInput) {
-    sendAgentChatMessage(prompt: $prompt, sessionId: $sessionId, method: $method, enableCodeIntelligence: $enableCodeIntelligence, enableExternalMcpAgents: $enableExternalMcpAgents, toolMetadata: $toolMetadata) {
+  mutation SendAgentChatMessage($prompt: String!, $sessionId: String, $method: String, $enableCodeIntelligence: Boolean, $enableExternalMcpAgents: Boolean, $toolMetadata: ToolMetadataInput, $locale: String) {
+    sendAgentChatMessage(prompt: $prompt, sessionId: $sessionId, method: $method, enableCodeIntelligence: $enableCodeIntelligence, enableExternalMcpAgents: $enableExternalMcpAgents, toolMetadata: $toolMetadata, locale: $locale) {
       role
       content
       timestamp
@@ -3793,6 +3802,7 @@ export const sendChatDocumentMessage = /* GraphQL */ `
     $content: String
     $role: String
     $isProcessing: Boolean
+    $locale: String
   ) {
     sendChatDocumentMessage(
       sessionId: $sessionId
@@ -3805,6 +3815,7 @@ export const sendChatDocumentMessage = /* GraphQL */ `
       content: $content
       role: $role
       isProcessing: $isProcessing
+      locale: $locale
     ) {
       sessionId
       role
@@ -3953,8 +3964,8 @@ export const startTestRun = /* GraphQL */ `
 ` as GeneratedMutation<StartTestRunMutationVariables, StartTestRunMutation>;
 
 export const submitAgentQuery = /* GraphQL */ `
-  query SubmitAgentQuery($query: String!, $agentIds: [String!]!) {
-    submitAgentQuery(query: $query, agentIds: $agentIds) {
+  query SubmitAgentQuery($query: String!, $agentIds: [String!]!, $locale: String) {
+    submitAgentQuery(query: $query, agentIds: $agentIds, locale: $locale) {
       jobId
       status
       query

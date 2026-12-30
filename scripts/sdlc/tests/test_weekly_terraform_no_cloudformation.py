@@ -28,6 +28,10 @@ import pytest
 import terraform_no_cloudformation_test as nocfn
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -345,8 +349,8 @@ def test_the_driver_runs_on_this_builds_module_with_the_deny_on_the_tfdeployrole
     assert _arg(cmd, "--deploy-role-arn") == "arn:role"
     # The destroy runs as the same role, without the deny.
     assert _arg(cmd, "--terraform-assume-role-arn") == "arn:role"
-    # The host goes into the persistent test VPC, so the runner's task leaves
-    # through its NAT gateway rather than the default VPC's internet gateway.
+    # The host goes into the persistent test VPC, as it did while the retired
+    # runner's task needed the VPC's NAT gateway.
     assert _arg(cmd, "--parameters") == (
         "PermissionsBoundaryArn=arn:aws:iam::1:policy/idp-1111-235959-B,"
         "DeployInVPC=true,VpcId=vpc-1,PrivateSubnetIds=subnet-a,subnet-b,"
@@ -355,7 +359,7 @@ def test_the_driver_runs_on_this_builds_module_with_the_deny_on_the_tfdeployrole
     )
     assert _arg(cmd, "--expected-account") == "123456789012"
     assert _arg(cmd, "--admin-email") == cbd.SUPPRESS_INVITE_ADMIN_EMAIL
-    # The run's TFDeployRole carries the grants a runner host needs.
+    # The run's TFDeployRole still carries the runner host's grants.
     assert seen["iam"] == (
         "idp-1111-235959",
         {"terraform_deployer_arn": "arn:cb", "extension_runner": True},
@@ -421,11 +425,11 @@ def test_the_ci_role_can_look_up_cloudtrail_events():
     """The driver's cloudtrail phase runs as the build. Read the grant from the
     template rather than trusting the comment beside it."""
 
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
-    doc = yaml.load(PIPELINE_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    doc = yaml.load(PIPELINE_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
     # A policy behind an intrinsic (``!If``) loads as None and is skipped.
     statements = [
         s
@@ -448,6 +452,9 @@ def test_the_ci_role_can_look_up_cloudtrail_events():
 
 
 # -- the TFDeployRole of a runner host ---------------------------------------------
+# The runner was removed in 0.7.1, so a host deployed with
+# EnableExtensionTerraformRunner=true no longer creates ECS resources; the grants
+# below are still added to the run's TFDeployRole and are held to the same bounds.
 
 SERVICE_ROLE_TEMPLATE = (
     REPO_ROOT
@@ -537,40 +544,39 @@ def test_ecs_calls_that_take_a_resource_are_limited_to_the_runs_own_names():
     assert {"ecs:DeleteCluster", "ecs:TagResource"} <= scoped
 
 
-def test_every_ecs_resource_of_the_runner_host_is_granted():
-    """A new ECS resource type in the runner's template fails here rather than in
-    the weekly run, an hour into a deploy."""
+def test_the_runner_host_declares_no_ecs_resource():
+    """The runner (an ECS cluster and Fargate task definition) was removed in
+    0.7.1. A host deployed with EnableExtensionTerraformRunner=true keeps only the
+    runner's state location, so the extension template declares no ECS resource,
+    and a new one fails here rather than in the weekly run, where the TFDeployRole
+    would need a grant for it."""
 
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
-    doc = yaml.load(RUNNER_HOST_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
-    ecs = {
-        logical: body
+    doc = yaml.load(RUNNER_HOST_TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - safe-loader subclass
+    ecs = sorted(
+        logical
         for logical, body in doc["Resources"].items()
         if str(body.get("Type", "")).startswith("AWS::ECS::")
-    }
-    assert ecs, "the runner host declares no ECS resource"
-    assert all(
-        body.get("Condition") == "IsExtensionTerraformRunner" for body in ecs.values()
     )
-    needed = {
-        "AWS::ECS::Cluster": {
-            "ecs:CreateCluster",
-            "ecs:DescribeClusters",
-            "ecs:DeleteCluster",
-        },
-        "AWS::ECS::TaskDefinition": {
-            "ecs:RegisterTaskDefinition",
-            "ecs:DescribeTaskDefinition",
-            "ecs:DeregisterTaskDefinition",
-        },
+    assert ecs == []
+    # The state location stays behind the same condition.
+    kept = {
+        logical: body.get("Condition")
+        for logical, body in doc["Resources"].items()
+        if logical
+        in (
+            "ExtensionTerraformStateBucket",
+            "ExtensionTerraformStateBucketNameParameter",
+            "ExtensionTerraformPermissionsBoundaryArnParameter",
+        )
     }
-    types = {body["Type"] for body in ecs.values()}
-    assert types <= set(needed), f"no grant is defined for {types - set(needed)}"
-    granted = {
-        a for s in cbd.TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS for a in s["Action"]
+    assert kept == {
+        "ExtensionTerraformStateBucket": "IsExtensionTerraformRunner",
+        "ExtensionTerraformStateBucketNameParameter": "IsExtensionTerraformRunner",
+        "ExtensionTerraformPermissionsBoundaryArnParameter": (
+            "IsExtensionTerraformRunner"
+        ),
     }
-    for kind in types:
-        assert needed[kind] <= granted, kind

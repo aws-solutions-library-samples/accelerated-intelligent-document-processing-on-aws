@@ -111,21 +111,14 @@ against a GovCloud account. The script is built to run there unchanged.
 
 Never report a green commercial `govcloud` run as "GovCloud works".
 
-## In CI: the GovCloud jobs (manual, and failing at the image build on their runner)
+## In CI: the GovCloud jobs (one manual button)
 
-⚠️ **`govcloud_deploy` cannot build its container images on its current runner,
-so do not start it expecting a result.** The publish it runs builds the images
-with the docker-in-docker service, which has to run privileged, and the
-`gov:amd64` runner is not privileged. `dockerd` never starts, and the job fails
-at the toolchain check in `scripts/setup_build_tools.sh` before anything is
-published or deployed; the comment on `.docker_in_docker_service` in
-`.gitlab-ci.yml` gives the detail. Until the job has a privileged GovCloud runner
-or no longer needs docker-in-docker, the working route for a real GovCloud run is
-the `--govcloud` transform deploy test run by hand, from a host with Docker and
-GovCloud credentials:
-`make transform-deploy-test-govcloud REGION=us-gov-west-1` (whole run, or the
-`PHASE=` split below). The rest of this section describes the jobs as they are
-wired.
+⚠️ **The CI route has not yet completed a GovCloud run.** If it cannot run (for
+example, the person pressing the button is not on the GovCloud runner access
+list) or does not complete, the route for a real GovCloud run is the `--govcloud`
+transform deploy test run by hand, from a host with Docker and GovCloud
+credentials: `make transform-deploy-test-govcloud REGION=us-gov-west-1` (whole
+run, or the `PHASE=` split below).
 
 `--govcloud` in a real GovCloud account starts with the manual
 `govcloud_validation` job on GitLab. Its child pipeline runs
@@ -153,8 +146,19 @@ Teardown deletes only the stack the state file names, and refuses a name that is
 not this runner's own `idp-MMDD-HHMMSS-<variant>` shape.
 
 The jobs exist only when the `GOVCLOUD_CI_ROLE_ARN` project variable is set, and
-the person clicking must be on the GovCloud runner access list. The trigger is
-in `.gitlab-ci.yml` and the child jobs are in `.gitlab/govcloud.yml`.
+the person clicking must be on the GovCloud runner access list. The trigger,
+`govcloud_validation`, and the setup comment are in `.gitlab-ci.yml`, and the child
+jobs are in `.gitlab/govcloud.yml`. The trigger exists on `develop`, `main` and
+merge-request-to-`develop` pipelines.
+
+Because only those people can start the test, the advisory `govcloud_test_request`
+job asks them in Slack, with a link to the pipeline: for the release candidate
+(`VERSION` stamped final on `develop`), for the release (the `main` push
+`make release` makes), and on request (`REQUEST_GOVCLOUD_TEST=true` on Run pipeline,
+or the `govcloud-test` label on a merge request). The request also names the
+hand-run test above, for when the child pipeline cannot run. The payload and the
+Slack workflow setup are in `scripts/sdlc/docs/CI_TEST_COVERAGE.md` ("GovCloud test
+request").
 
 `--headless`, and `--govcloud` in a commercial account, stay on-demand (same
 reasoning as `stacktest-*`: a ~1h deploy per run, and these transforms rarely

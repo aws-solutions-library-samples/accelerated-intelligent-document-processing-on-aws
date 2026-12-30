@@ -20,6 +20,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from idp_sdk._core.call_scope import isolated_calls
+
 # The state backup directory is shared with the deploy's move of a local state
 # into S3 (terraform_deploy.migrate_local_state), so it lives there.
 from idp_sdk._core.terraform_deploy import private_directory as _private_directory
@@ -33,11 +35,11 @@ from idp_sdk.models.terraform import (
 
 logger = logging.getLogger(__name__)
 
-#: The tag every resource the extension Terraform runner creates carries
-#: (value: the host's name); the runner's role writes only what carries it.
+#: The tag every resource the extension Terraform runner (removed in 0.7.1)
+#: created carries (value: the host's name); runner-state deploys keep it on them.
 RUNNER_TAG = "idp:extension-runner"
 #: ``terraform_state`` of deploy_extension / destroy_extension that keeps the
-#: extension's state where the host's extension Terraform runner keeps it.
+#: extension's state where the host's extension Terraform runner kept it.
 RUNNER_STATE = "runner"
 
 # The saved plan the adopt-user-pool and apply phases check; removed afterwards,
@@ -174,12 +176,12 @@ class TerraformOperation:
                 names the module takes. One for the same key as
                 ``optional_parameters`` wins, as in ``idp-cli deploy``.
             terraform_state: ``local`` (default), ``s3://<bucket>/<key>``, or
-                ``runner``: where the host's extension Terraform runner keeps the
-                extension's state (:meth:`host_extension_runner_state`), so the
-                runner and this method can each update or uninstall what the
-                other installed. With ``runner`` every resource is tagged as the
-                runner tags it, the module applied is recorded beside the state
-                for the runner, a directory holding a state of its own has that
+                ``runner``: where the host's extension Terraform runner (removed
+                in 0.7.1) kept the extension's state
+                (:meth:`host_extension_runner_state`), so this method updates or
+                uninstalls what the runner installed. With ``runner`` every
+                resource is tagged as the runner tagged it, the module applied is
+                recorded beside the state, a directory holding a state of its own has that
                 state moved there (``terraform init -migrate-state``), and the
                 deploy is refused when both hold a state, or when the extension
                 is registered with the host but neither holds one (it was
@@ -329,14 +331,14 @@ class TerraformOperation:
         return deployment.destroy()
 
     def host_extension_runner_state(self, host: str) -> Any:
-        """The host's extension Terraform runner state location, as a
+        """The state location the host's extension Terraform runner kept, as a
         ``RunnerState`` (``bucket``, ``kms_key_id``), read from Parameter Store
         (``/idp/<host>/ExtensionTerraformStateBucketName``, the host's
         ``CustomerManagedEncryptionKeyArn`` and
         ``/idp/<host>/ExtensionTerraformPermissionsBoundaryArn``). Raises
-        ``IDPConfigurationError`` when the host publishes no runner bucket (its
-        runner is off, or it is not a Terraform host), and when it publishes no
-        boundary beside it: the runner puts one on every role, so a deploy that
+        ``IDPConfigurationError`` when the host publishes no runner bucket (it
+        never had the runner, or it is not a Terraform host), and when it publishes
+        no boundary beside it: the runner put one on every role, so a deploy that
         shares its state without it would remove it from them."""
         import boto3
 
@@ -363,18 +365,18 @@ class TerraformOperation:
         if not bucket:
             raise IDPConfigurationError(
                 f"host {host!r} publishes no /idp/{host}/"
-                f"{eth.RUNNER_STATE_BUCKET_PARAMETER}: it has no extension Terraform "
-                "runner (EnableExtensionTerraformRunner=true on a Terraform host), "
-                "so there is no runner state to use. Pass --terraform-state local "
-                "or s3://<bucket>/<key> instead"
+                f"{eth.RUNNER_STATE_BUCKET_PARAMETER}: it never had the extension "
+                "Terraform runner (EnableExtensionTerraformRunner=true on a Terraform "
+                "host), so there is no runner state to use. Pass --terraform-state "
+                "local or s3://<bucket>/<key> instead"
             )
         boundary = value(eth.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER)
         if not boundary:
             name = f"/idp/{host}/{eth.RUNNER_PERMISSIONS_BOUNDARY_PARAMETER}"
             raise IDPConfigurationError(
                 f"host {host!r} publishes its runner's state bucket but no {name}, "
-                "the permissions boundary its runner puts on every role an "
-                "extension creates, so a deploy sharing the runner's state could "
+                "the permissions boundary its runner put on every role an "
+                "extension created, so a deploy sharing the runner's state could "
                 "remove it from those roles; nothing was changed. Update the host "
                 "to a release that publishes it"
             )
@@ -405,7 +407,7 @@ class TerraformOperation:
             self, host, stack_name, Path(terraform_dir).resolve(), terraform_bin
         )
 
-    # -- extensions as a Terraform host serves them (web UI and runner) --------
+    # -- extensions as a Terraform host serves them (web UI) -------------------
 
     @staticmethod
     def host_extension_names(host: str, feature_id: str) -> Dict[str, str]:
@@ -497,9 +499,9 @@ class TerraformOperation:
         ``module`` from a pipeline of the customer's own (the same files
         :meth:`deploy_extension` writes, with the published zip as the module
         source and its sha256 checked by ``terraform init``). With
-        ``runner_state_bucket`` (the host's runner is on) the backend, the tag and
+        ``runner_state_bucket`` (the host had the runner) the backend, the tag and
         the ``idp-feature-cli`` command use the runner's state location, so an
-        extension installed any of the three ways can be managed by the others.
+        extension the runner installed can be managed with either.
         ``access_log_bucket`` is the host's logging bucket, for the module's
         bridge bucket (:meth:`deploy_extension`)."""
         from idp_sdk._core import extension_terraform_host as eth
@@ -939,7 +941,7 @@ def ssm_parameter_arn(region: str, name: str) -> str:
 class _RunnerStateMode:
     """``terraform_state="runner"`` of deploy_extension / destroy_extension: the
     extension's state, the module record and the tag where the host's extension
-    Terraform runner keeps and expects them (``terraform_runner/runner.py``)."""
+    Terraform runner (removed in 0.7.1) kept and expected them."""
 
     def __init__(self, op: Any, host: str, stack_name: str, directory: Path, binary):
         import boto3
@@ -965,11 +967,10 @@ class _RunnerStateMode:
         )
 
     def apply_boundary(self, values: Dict[str, str], declared: Any) -> None:
-        """Give the module the permissions boundary the runner puts on every role
-        it creates, so sharing the runner's state never plans its removal. A
+        """Give the module the permissions boundary the runner put on every role
+        it created, so sharing the runner's state never plans its removal. A
         different value given explicitly is refused: it would replace the boundary
-        on roles the runner made, and the runner's next run would put its own
-        back."""
+        on roles the runner made."""
         from idp_sdk._core import extension_terraform_host as eth
 
         name = eth.PERMISSIONS_BOUNDARY_PARAMETER
@@ -980,8 +981,8 @@ class _RunnerStateMode:
         if given and given != boundary:
             raise IDPConfigurationError(
                 f"--permissions-boundary-arn {given} differs from {boundary}, the "
-                f"boundary host {self.host}'s extension Terraform runner puts on "
-                "every role an extension creates; with --terraform-state runner "
+                f"boundary host {self.host}'s extension Terraform runner put on "
+                "every role an extension created; with --terraform-state runner "
                 "the extension takes the runner's. Leave the option out, or pass "
                 "that ARN"
             )
@@ -1116,9 +1117,9 @@ class _RunnerStateMode:
     def record_module(
         self, data: bytes, manifest: Dict[str, Any], values: Dict[str, str]
     ) -> None:
-        """Record the module applied beside the state, as the runner records it,
-        so the runner's next update guards what it protects and its uninstall
-        destroys with it."""
+        """Record the module applied beside the state, as the runner recorded it,
+        so the next update guards what it protects and the uninstall destroys
+        with it."""
         self.s3.put_object(
             Bucket=self.location.bucket,
             Key=self.module_key,
@@ -1169,8 +1170,8 @@ class _RunnerStateMode:
             if data is None:
                 raise IDPConfigurationError(
                     f"{self._where} holds the state, but no module is recorded "
-                    f"beside it and {directory} holds none; uninstall it with the "
-                    "host's runner, or from the directory it was installed from"
+                    f"beside it and {directory} holds none; uninstall it from the "
+                    "directory it was installed from"
                 )
             meta = getattr(self, "recorded_metadata", {})
             values = {"MainStackName": self.host}
@@ -1292,6 +1293,7 @@ def _read_module_manifest(path: Path) -> Dict[str, Any]:
     return json.loads(path.read_text())
 
 
+@isolated_calls
 class GenaiIdpTerraformMigration:
     """Move a ``genai-idp-terraform`` deployment onto the built-in module in place.
 

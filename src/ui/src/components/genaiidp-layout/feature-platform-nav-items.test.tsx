@@ -31,6 +31,7 @@ import { describe, expect, it } from 'vitest';
 import SideNavigation from '@cloudscape-design/components/side-navigation';
 
 import { buildFeaturesNavSection } from './feature-platform-nav-items';
+import { localizeCatalogFeature } from '../feature-page/catalog-translations';
 import type { CatalogFeature, InstalledFeature } from '../../types/feature-platform';
 
 const catalogFeature = (overrides: Partial<CatalogFeature> = {}): CatalogFeature =>
@@ -211,5 +212,39 @@ describe('Extensions nav badges', () => {
   it('always offers Browse catalog, even with nothing installed or catalogued', () => {
     renderNav([], []);
     expect(screen.getByText('Browse catalog')).toBeInTheDocument();
+  });
+});
+
+describe('Extensions nav names in the UI language', () => {
+  // useCatalogFeatures localizes the catalog entries; the nav must then show the
+  // translated name even for an installed extension, whose registered name is English.
+  const french = localizeCatalogFeature(
+    catalogFeature({
+      featureId: 'idp-data-generator',
+      displayName: 'Test Set Generator',
+      source: 'oss',
+      translations: [{ locale: 'fr-CA', displayName: 'Générateur de jeux de tests', description: null }],
+    }),
+    'fr-CA',
+  );
+
+  it('lists a not-yet-installed extension under its translated name', () => {
+    renderNav([], [french]);
+    expect(screen.getByText('Générateur de jeux de tests')).toBeInTheDocument();
+    expect(screen.queryByText('Test Set Generator')).not.toBeInTheDocument();
+  });
+
+  it('lists an installed extension under its translated name, not the English it registered', () => {
+    renderNav([installedFeature({ featureId: 'idp-data-generator', displayName: 'Test Set Generator' })], [french]);
+    expect(screen.getByText('Générateur de jeux de tests')).toBeInTheDocument();
+    expect(screen.queryByText('Test Set Generator')).not.toBeInTheDocument();
+  });
+
+  it('keeps the registered name when the catalog has no translation', () => {
+    renderNav(
+      [installedFeature({ featureId: 'idp-data-generator', displayName: 'Registered Name' })],
+      [localizeCatalogFeature(catalogFeature({ featureId: 'idp-data-generator', displayName: 'Catalog Name' }), 'fr-CA')],
+    );
+    expect(screen.getByText('Registered Name')).toBeInTheDocument();
   });
 });

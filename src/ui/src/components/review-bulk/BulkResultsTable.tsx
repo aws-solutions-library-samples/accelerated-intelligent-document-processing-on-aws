@@ -17,11 +17,12 @@ import {
   TextFilter,
 } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import { exportToExcel } from '../common/download-func';
 import { documentDetailHref } from '../../routes/constants';
+import { compareByShownText } from '../../i18n/collate';
 import { BULK_OUTCOMES, detailLabel, outcomeView } from './bulk-outcomes';
 
 export interface BulkResultRow {
@@ -133,8 +134,9 @@ const ALL_VALUE = '';
 const BulkResultsTable = ({ results, loading = false, exportName, header, footer }: BulkResultsTableProps): React.JSX.Element => {
   const intl = useIntl();
   const all: SelectProps.Option = { label: intl.formatMessage(messages.allOutcomes), value: ALL_VALUE };
-  const [outcome, setOutcome] = useState<SelectProps.Option>(all);
-  const filtered = useMemo(() => (outcome.value ? results.filter((r) => r.outcome === outcome.value) : results), [results, outcome]);
+  // The chosen outcome's value: the option shown is built from the current list, so its label follows a language switch.
+  const [outcome, setOutcome] = useState<string>(ALL_VALUE);
+  const filtered = useMemo(() => (outcome ? results.filter((r) => r.outcome === outcome) : results), [results, outcome]);
   const present = useMemo(() => new Set(results.map((r) => r.outcome)), [results]);
   const options = [
     all,
@@ -142,7 +144,7 @@ const BulkResultsTable = ({ results, loading = false, exportName, header, footer
       .filter((o) => present.has(o))
       .map((o) => ({ label: outcomeView(o, intl).label, value: o })),
   ];
-  const { items, filterProps, paginationProps, collectionProps, filteredItemsCount } = useCollection(filtered, {
+  const { items, filterProps, paginationProps, collectionProps, filteredItemsCount } = useLocaleCollection(filtered, {
     filtering: {
       filteringFunction: (item, text) => item.objectKey.toLowerCase().includes(text.toLowerCase()),
       empty: (
@@ -205,8 +207,8 @@ const BulkResultsTable = ({ results, loading = false, exportName, header, footer
             countText={intl.formatMessage(messages.matches, { count: filteredItemsCount ?? 0 })}
           />
           <Select
-            selectedOption={outcome.value === ALL_VALUE ? all : outcome}
-            onChange={({ detail }) => setOutcome(detail.selectedOption)}
+            selectedOption={options.find((option) => option.value === outcome) ?? all}
+            onChange={({ detail }) => setOutcome(detail.selectedOption.value ?? ALL_VALUE)}
             options={options}
             ariaLabel={intl.formatMessage(messages.outcomeFilter)}
           />
@@ -229,6 +231,11 @@ const BulkResultsTable = ({ results, loading = false, exportName, header, footer
             return <StatusIndicator type={view.type}>{view.label}</StatusIndicator>;
           },
           sortingField: 'outcome',
+          sortingComparator: compareByShownText(
+            (r: BulkResultRow) => outcomeView(r.outcome, intl).label,
+            intl.locale,
+            (r) => r.outcome,
+          ),
         },
         { id: 'detail', header: intl.formatMessage(messages.detailColumn), cell: (r) => detailLabel(r.detail, intl) || '-' },
       ]}

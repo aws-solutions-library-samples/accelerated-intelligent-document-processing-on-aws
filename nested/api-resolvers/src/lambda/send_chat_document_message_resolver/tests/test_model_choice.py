@@ -9,6 +9,7 @@ which the dispatcher maps to a 400, before the processor is invoked.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from typing import Any
@@ -33,7 +34,7 @@ def index():
     sys.modules.pop("index", None)
 
 
-def _event(model_id: str, groups=("Author",)) -> dict:
+def _event(model_id: str, groups=("Author",), locale=None) -> dict:
     claims = {
         "sub": "caller-sub",
         "email": "caller@example.com",
@@ -46,6 +47,7 @@ def _event(model_id: str, groups=("Author",)) -> dict:
             "s3Uri": "invoices/a.pdf",
             "modelId": model_id,
             "method": "chat",
+            **({} if locale is None else {"locale": locale}),
         },
         "identity": {
             "sub": "caller-sub",
@@ -63,6 +65,7 @@ def _run(
     configured_model="",
     groups=("Author",),
     row=None,
+    locale=None,
 ):
     owners = MagicMock()
     owners.get_item.return_value = {}
@@ -103,7 +106,7 @@ def _run(
     ):
         result: Any
         try:
-            event = _event(model_id, groups)
+            event = _event(model_id, groups, locale)
             if groups is None:
                 # An invocation a transport verified no caller for.
                 event["identity"] = None
@@ -251,3 +254,15 @@ def test_an_identity_less_invocation_is_served_the_run_documents_model(index):
     )
     assert result["status"] == "QUEUED"
     lam.invoke.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [("fr-CA", "fr-CA"), ("ko", "ko"), ("en", ""), ("fr-ca", ""), (None, ""), (3, "")],
+)
+def test_only_a_translated_ui_language_is_passed_to_the_processor(
+    index, locale, expected
+):
+    _, lam, _, _ = _run(index, "", locale=locale)
+    payload = json.loads(lam.invoke.call_args.kwargs["Payload"])
+    assert payload["locale"] == expected

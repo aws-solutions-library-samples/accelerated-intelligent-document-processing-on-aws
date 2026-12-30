@@ -474,7 +474,7 @@ outcomes = service.reprocess(["a.pdf", "b.pdf"], start="extraction", skip=["eval
 ```
 
 `reprocess(object_keys, *, start="beginning", skip=(), version=None,
-revision=None, allowed_versions=None, origin=None)` returns one
+revision=None, allowed_versions=None, origin=None, revision_guard=None)` returns one
 `ReprocessOutcome` per document. For a send-back (`origin.kind` is `sent_back`) the
 `start` argument is not read: the run starts at `SEND_BACK_START`, and a document
 that `eligibility.check` refuses there with `OUTPUT_MISSING` is checked again, and
@@ -500,7 +500,14 @@ order:
    each document's own profile; when that profile no longer exists, only that
    document is refused (`PROFILE_NOT_FOUND`) and the others continue. One that
    names a profile with no stored configuration refuses every document it
-   would assign that profile, with the same code, before anything is written. Steps 1 to 3
+   would assign that profile, with the same code, before anything is written. With
+   `revision_guard` and a named `revision`, the guard is then called once with
+   `(profile, revision)` for each profile the named revision would run on (a
+   document's own, the named one, or the active profile for a document with none),
+   and raises `PermissionError` to refuse the request. A revision a prefix or
+   attribute mapping assigned is the mapping's and is not passed. The resolver passes
+   a guard for a caller who is not an Admin
+   (`ConfigurationManager.revision_run_refusal`). Steps 1 to 3
    finish for the whole request before anything is queued, so a call that raises
    has changed nothing.
 4. **Queue**, per document: build the plan; check that the file is in the input

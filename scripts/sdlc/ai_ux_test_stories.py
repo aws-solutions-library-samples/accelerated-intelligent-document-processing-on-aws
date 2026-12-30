@@ -4946,9 +4946,6 @@ def digest_main(args: argparse.Namespace, runtime: Runtime) -> int:
             run=judged.record,
             history=history,
             titles={story.id: story.title for story in catalogue.stories},
-            permissions={
-                story.id: story.rbac for story in catalogue.stories if story.rbac
-            },
             cap_usd=cap,
         )
         text = story_digest.compose_digest_md(
@@ -4958,6 +4955,9 @@ def digest_main(args: argparse.Namespace, runtime: Runtime) -> int:
             uncovered=nudges,
             cap_usd=cap,
             history=history,
+            permissions={
+                story.id: story.rbac for story in catalogue.stories if story.rbac
+            },
         )
         if not available:
             text = text.rstrip("\n") + "\n\n_History unavailable: nothing compared._\n"

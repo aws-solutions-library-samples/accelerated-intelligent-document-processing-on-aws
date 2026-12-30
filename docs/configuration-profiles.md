@@ -1,5 +1,6 @@
 ---
 title: "Configuration Profiles"
+description: "Managing multiple named configurations and their revision history"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -106,7 +107,7 @@ Configuration profiles fall into two categories, indicated by a **Type** badge i
 **Managed profiles** have special protections:
 
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution
-- **Save disabled** — the "Save changes" button is disabled and an info banner explains the config is stack-managed
+- **Read-only in the editor** — the "Save changes" button is disabled, a banner explains the config is stack-managed and offers **Save as Profile**, and the settings are shown read-only: the Processing Settings tab's fields, lists and **Restore default**, the Routing Rules tab, the Document Schema and Policy Schema editors, and the JSON and YAML views. In the schema editors you can still select, expand, preview and export classes, but not add, edit, remove, reorder or wipe them or their attributes. The same holds for `default`. To change one, make an editable copy with **Save as Profile** (or **Create profile** on the Configuration Profiles page)
 - **Delete disabled** — managed profiles cannot be deleted in the UI or via the API
 - **Stays managed when other features write to it** — class discovery, BDA blueprint
   sync and optimization, a discovery Replace and an update through the API or
@@ -235,6 +236,14 @@ profile is chosen you can instead pin an earlier one:
 
 The revision picker appears only when the profile actually has history — a
 dropdown whose only entry is "Current" is noise rather than a choice.
+
+Uploading or reprocessing under a revision other than the current one is allowed to
+the users who could restore that revision: an Author for a profile they can edit, and
+only an Admin for `default` or a stack-managed profile, and the Upload Documents
+and Reprocess Document pickers offer anyone else only the current configuration of
+those profiles. Test Executions and draft
+labels can pin any revision of a profile you can use, because their results stay in
+Test Studio. See [Running a chosen revision](rbac.md#running-a-chosen-revision).
 
 A pinned revision is read the way the profile itself is read. Every setting the
 revision holds is used as saved, an empty one included: a revision that stored an
@@ -585,6 +594,17 @@ The table includes a **type filter** (All / Managed / Custom) and a **preference
 - **Compare**: Select 2+ profiles to view a side-by-side diff (exportable as CSV/JSON)
 - **Delete**: Remove selected profiles (cannot delete the active profile, `default`, or managed profiles); a confirmation dialog lists the affected profiles before deletion
 
+Deleting a profile, here or with `idp-cli config-delete`, also deletes the Bedrock Data
+Automation or Textract Insights project the profile links, when this deployment created
+it for that profile and no other profile links it. A project that is only linked is left
+in place. After an owned project is deleted, its blueprints are deleted too, each only
+when its name starts with this stack's name (this stack created it) and no other project
+a profile links or this deployment created uses it. Anything that cannot be read is left
+in place, and the delete's message says what happened to the project and its blueprints.
+The project is deleted only after the profile is, so a profile that cannot be deleted,
+such as the active one, keeps a working project. Both refuse a profile that a prefix
+mapping or attribute mapping names, before anything is deleted.
+
 > The Configuration Profiles table uses standard checkboxes for row selection. Managed/Custom/Active badges show a short description of what each means on hover.
 
 ### Who can create a profile
@@ -641,13 +661,13 @@ When you open a profile's page:
 
 1. The full configuration is loaded and displayed in the form editor
 2. Fields that differ from the current `default` are visually highlighted
-3. You can edit any setting — classification, extraction, models, prompts, document classes, etc.
+3. You can edit any setting — classification, extraction, models, prompts, document classes, etc. — unless the profile is `default` or stack-managed, whose settings are shown read-only (see [Managed vs Custom Profiles](#managed-vs-custom-profiles))
 4. Click **Save changes** to persist the full updated configuration
 
 #### Unsaved Changes Indicator
 
 - Individual fields with unsaved edits display an **orange dot** (●) next to the field label
-- An **info banner** appears at the top: *"You have unsaved changes. Click Save changes to persist, or Discard changes to revert."* — this appears for **all** profiles, including the stack-managed `default` (where the banner instead points you to **Save as Profile**, since Save changes is disabled)
+- An **info banner** appears at the top: *"You have unsaved changes. Click Save changes to persist, or Discard changes to revert."* — on `default` and the stack-managed profiles, whose settings are shown read-only, the banner instead points you to **Save as Profile**, since Save changes is disabled
 - The **Discard changes** button reloads the last-saved configuration from the server
 - A successful save (or Save as Profile / Reset to Default) also shows a brief **success toast** in the top-right notification area, visible even when scrolled deep in a long form
 
@@ -662,7 +682,7 @@ The editor protects against accidental data loss:
 | Operation | What It Does |
 |-----------|-------------|
 | **Save changes** | Saves the current form as the full configuration for this profile, recorded as a new revision |
-| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits — including edits made to a read-only managed profile. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
+| **Save current edits as new profile** | (Actions menu) Saves the configuration **as it currently stands in the editor**, including unsaved edits, to a new profile; the open profile is left unchanged, and the new profile's page opens. Use this to keep in-progress edits. To copy a profile's last *saved* state instead, use **Create profile** on the Configuration Profiles page. |
 | **Save as Default** | Copies this profile's configuration to become the new `default`, then resets the profile to match |
 | **Reset to Default** | Copies the current `default` configuration into this profile, replacing all customizations |
 | **Restore field** | (Per-field) Resets an individual field to its value in the `default` profile |

@@ -2104,6 +2104,69 @@ class TestAnUploadNamesAConfigurationThatExists:
 
 
 @pytest.mark.unit
+class TestTheRevisionAnUploadRuns:
+    """A caller who is not an Admin runs another revision only of a profile they
+    may write; of `default` only its published revision."""
+
+    @pytest.fixture
+    def published(self, artifacts):
+        _put_profile("default", (3, 5))
+        boto3.resource("dynamodb", region_name="us-east-1").Table(
+            CONFIG_TABLE
+        ).update_item(
+            Key={"Configuration": "Config#default"},
+            UpdateExpression="SET PublishedRevision = :r",
+            ExpressionAttributeValues={":r": 5},
+        )
+        return artifacts
+
+    def test_an_author_is_refused_another_revision_of_default(
+        self, published, monkeypatch
+    ):
+        index, _ = published
+        minted = _spy_mint(index, monkeypatch)
+        with pytest.raises(PermissionError, match="Only an Admin"):
+            index.handler(
+                _event(
+                    "uploadDocument",
+                    {"fileName": "x.pdf", "version": "default", "revision": 3},
+                    groups=("Author",),
+                )
+            )
+        assert minted == []
+
+    @pytest.mark.parametrize(
+        ("groups", "version", "revision"),
+        [
+            (("Author",), "default", 5),
+            (("Author",), "default", None),
+            (("Admin",), "default", 3),
+            (("Author",), "chosen", 3),
+        ],
+    )
+    def test_what_is_still_accepted(self, published, groups, version, revision):
+        index, _ = published
+        arguments = {"fileName": "x.pdf", "version": version}
+        if revision is not None:
+            arguments["revision"] = revision
+        out = index.handler(_event("uploadDocument", arguments, groups=groups))
+        assert out["objectKey"] == "x.pdf"
+
+    def test_a_sample_copy_by_an_author_is_refused_and_copies_nothing(self, published):
+        index, _ = published
+        s3 = boto3.client("s3", region_name="us-east-1")
+        with pytest.raises(PermissionError, match="Only an Admin"):
+            index.handler(
+                _event(
+                    "uploadSampleDocument",
+                    {"sampleId": "w2", "version": "default", "revision": 3},
+                    groups=("Author",),
+                )
+            )
+        assert "Contents" not in s3.list_objects_v2(Bucket=INPUT_BUCKET)
+
+
+@pytest.mark.unit
 class TestAnUploadOverATrackedDocument:
     """An upload to a tracked document's key replaces it, so it is held to what
     reprocessing the document requires."""

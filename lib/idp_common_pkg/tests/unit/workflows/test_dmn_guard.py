@@ -6,9 +6,11 @@
 import pytest
 
 from idp_common.workflows.dmn_guard import (
+    ModelNotIdentified,
     check_model,
     check_models,
     decision_names,
+    engine_identity,
     feel_code,
 )
 
@@ -164,3 +166,48 @@ def test_feel_code_blanks_strings_and_comments():
     code, problem = feel_code('a "s" // c\nb /* d */ c')
     assert problem == ""
     assert code.split() == ["a", "b", "c"]
+
+
+def test_a_model_with_no_definitions_name_is_refused_naming_its_key():
+    for root in (
+        '<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" '
+        'namespace="urn:test:m"/>',
+        '<definitions xmlns="https://www.omg.org/spec/DMN/20230324/MODEL/" id="m" '
+        'name="  " namespace="urn:test:m"/>',
+    ):
+        findings = check_models({"cover": root})
+        assert [(f.model, f.code) for f in findings] == [("cover", "NO_MODEL_NAME")]
+        assert "'cover'" in findings[0].message
+
+
+def test_two_models_with_one_namespace_and_name_are_refused_naming_both_keys():
+    xml = model("payable.dmn")
+    findings = check_models({"payable_v1": xml, "payable_v2": xml})
+    assert [(f.model, f.code) for f in findings] == [
+        ("payable_v2", "DUPLICATE_MODEL_NAME")
+    ]
+    assert "'payable_v1'" in findings[0].message
+    # The same name in another namespace is a different model.
+    other = xml.replace(
+        'namespace="urn:idp:workflows:test:payable"', 'namespace="urn:test:other"', 1
+    )
+    assert check_models({"payable_v1": xml, "payable_v2": other}) == []
+
+
+def test_engine_identity_reads_the_keyed_models_definitions_element():
+    xml = model("payable.dmn")
+    assert engine_identity({"cover": xml}, "cover") == (
+        "urn:idp:workflows:test:payable",
+        "payable",
+    )
+    # A key with no model, or a model that cannot be read, goes to the engine by its
+    # key, which refuses it there.
+    assert engine_identity({"cover": xml}, "absent") == ("", "absent")
+    assert engine_identity({"cover": "not xml"}, "cover") == ("", "cover")
+    with pytest.raises(ModelNotIdentified) as nameless:
+        engine_identity({"cover": xml.replace(' name="payable"', "", 1)}, "cover")
+    assert nameless.value.code == "NO_MODEL_NAME"
+    with pytest.raises(ModelNotIdentified) as duplicate:
+        engine_identity({"a": xml, "b": xml}, "a")
+    assert duplicate.value.code == "DUPLICATE_MODEL_NAME"
+    assert str(duplicate.value).endswith("as 'b'")

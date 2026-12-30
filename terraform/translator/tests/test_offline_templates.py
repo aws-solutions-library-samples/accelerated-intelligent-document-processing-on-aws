@@ -563,6 +563,35 @@ def test_a_permission_granted_to_a_role_survives_the_role_being_replaced(
     assert not problems, problems[:20]
 
 
+def test_every_function_url_caller_keeps_both_invoke_actions(standard_module):
+    """The Lambda guide requires lambda:InvokeFunctionUrl and lambda:InvokeFunction
+    for an AWS_IAM function URL caller. scripts/tests/test_function_url_invoke_grants.py
+    holds that in the templates; this holds it in the generated module, for every
+    statement naming the function behind an aws_lambda_function_url."""
+    checked = 0
+    problems = []
+    for module in _modules(standard_module):
+        text = _module_text(module)
+        targets = re.findall(
+            r'^resource "aws_lambda_function_url" "\w+" \{\n'
+            r"\s*function_name\s+= aws_lambda_function\.(\w+)\.function_name",
+            text,
+            re.M,
+        )
+        for target in targets:
+            for m in re.finditer(
+                r'"Action"\s+= (\[[^\]]*\]|"[^"]*")\n\s*"Resource"\s+= '
+                rf"aws_lambda_function\.{target}\.arn\n",
+                text,
+            ):
+                checked += 1
+                actions = set(re.findall(r'"(lambda:[A-Za-z*]+)"', m.group(1)))
+                if actions != {"lambda:InvokeFunction", "lambda:InvokeFunctionUrl"}:
+                    problems.append(f"{module.name}: {target}: {sorted(actions)}")
+    assert checked, "no function URL caller found in the generated module"
+    assert not problems, problems
+
+
 # ------------------------------------------------- partition independence
 @pytest.mark.parametrize("variant", [None, "headless", "govcloud"])
 def test_the_module_does_not_depend_on_the_region_sam_is_given(
@@ -956,6 +985,53 @@ def test_nothing_but_the_switchable_label_needs_cloudformation(variant, variant_
     ), block[:200]
     manifest = json.loads((root / "idp-terraform.json").read_text())
     assert manifest["usesAwscc"] is False
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_the_label_resource_changes_when_its_settings_do(variant, variant_trees):
+    """CloudFormation performs no update when only a stack's parameter values or
+    outputs change, and the aws provider reports that as success, so the label
+    stack's one resource must change whenever they do. Otherwise the label keeps
+    its first apply's values, and ``idp-cli deploy --terraform`` reads them back as
+    the deployment's settings and re-applies them (measured live: an update that
+    changed ConfigurationPreset left the label on the old preset, and the next
+    deploy without --parameters planned to restore it)."""
+    label = (variant_trees(variant) / "label.tf").read_text()
+    start = label.index("TerraformDeploymentLabel = {")
+    resource = label[start : label.index("Outputs = local.cfn_label_outputs", start)]
+    metadata = resource[resource.index("Metadata = {") :]
+    hashed = re.findall(r"^\s*\w+\s*=\s*md5\(jsonencode\((.*)\)\)\s*$", metadata, re.M)
+    assert len(hashed) == 1, metadata
+    assert "local.cfn_label_parameter_values" in hashed[0], hashed
+    assert "local.cfn_label_outputs" in hashed[0], hashed
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_the_module_owns_the_whole_oss_data_access_policy(variant, variant_trees):
+    """The OpenSearch Serverless data access policy names the index custom
+    resource's role and sets its description, and nothing in it is ignored but the
+    generated name. The custom resource used to add its own session and write a
+    description at run time, which the provider then planned to clear and the
+    service refused ("No changes detected in policy or policy description"),
+    failing every apply after the first update (measured live on the GovCloud
+    module's second update, #3096)."""
+    found = []
+    for module in _modules(variant_trees(variant)):
+        text = _module_text(module)
+        marker = 'resource "aws_opensearchserverless_access_policy" '
+        start = text.find(marker)
+        while start >= 0:
+            block = text[start : text.index("\n}\n", start)]
+            if re.search(r'^\s*type\s+=\s+"data"$', block, re.M):
+                found.append(block)
+            start = text.find(marker, start + 1)
+    if not found:
+        pytest.skip(f"{variant or 'standard'} has no OSS data access policy")
+    for block in found:
+        assert re.search(r'^\s*description\s+=\s+"[^"]+"$', block, re.M), block
+        assert "aws_iam_role.open_search_lambda_execution_role" in block, block
+        ignored = re.search(r"ignore_changes = \[([^\]]*)\]", block)
+        assert ignored is None or ignored.group(1).split(", ") == ["name"], block
 
 
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])

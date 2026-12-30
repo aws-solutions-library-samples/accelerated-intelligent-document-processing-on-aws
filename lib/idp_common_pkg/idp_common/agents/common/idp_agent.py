@@ -18,10 +18,11 @@ The monitoring system automatically logs agent conversations to DynamoDB for:
 """
 
 import logging
-import os
 from typing import Any, Optional
 
 from strands import Agent
+
+from idp_common import deployment_env
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +162,8 @@ class IDPAgent(Agent):
         if enable_monitoring is None:
             # Default to environment variable, or True if job_id/user_id provided
             enable_monitoring = (
-                os.environ.get("ENABLE_AGENT_MONITORING", "true").lower() == "true"
+                deployment_env.getenv("ENABLE_AGENT_MONITORING", "true").lower()
+                == "true"
             )
             if job_id and user_id:
                 enable_monitoring = True

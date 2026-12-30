@@ -105,9 +105,9 @@ def _get_image_files_from_path(image_path: str) -> List[str]:
     Returns:
         List of image file paths/URIs sorted by filename
     """
-    from idp_common import s3
+    from idp_common import deployment_env, s3
 
-    config_bucket = os.environ.get("CONFIGURATION_BUCKET")
+    config_bucket = deployment_env.getenv("CONFIGURATION_BUCKET")
 
     # Handle S3 URIs
     if image_path.startswith("s3://"):

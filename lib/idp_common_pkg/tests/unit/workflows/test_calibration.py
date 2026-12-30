@@ -1420,6 +1420,41 @@ def test_a_rule_set_run_evaluates_each_case_in_the_request(world):
     assert [c["name"] for c in listed["items"]] == ["covered", "no amount", "wrong"]
 
 
+def test_a_rule_set_case_reads_the_decisions_its_outputs_name(world):
+    """``outputs`` names the decisions a case reads its verdict and amount from;
+    without it they are ``Outcome`` and ``Payable amount``."""
+    from idp_common.decision_tables.kie import KieEngine
+
+    api = world["api"]
+    api.engine = KieEngine(invoke=OutcomeEngine())
+    api.call(AUTHOR, "putRuleSetDraft", {"ruleSet": rule_set()})
+    cases = [
+        {
+            "name": "default outputs",
+            "facts": {"Billed amount": "586.00"},
+            "expected": {"verdict": "approve", "amount": "486.00"},
+        },
+        {
+            # The amount read from the Outcome decision instead.
+            "name": "named outputs",
+            "facts": {"Billed amount": "586.00"},
+            "outputs": {"amount": "Outcome"},
+            "expected": {"verdict": "approve"},
+        },
+    ]
+
+    run = api.call(
+        DESIGNER,
+        "startCalibrationRun",
+        {"ruleSetId": "hpm", "revision": 1, "cases": cases},
+    )
+
+    by_name = {c["name"]: c for c in run["cases"]}
+    assert by_name["default outputs"]["actual"]["amount"] == "486.00"
+    assert by_name["named outputs"]["actual"]["amount"] == "approve"
+    assert run["status"] == "passed"
+
+
 def test_resent_cases_keep_an_expected_a_person_edited(world):
     from idp_common.decision_tables.kie import KieEngine
 

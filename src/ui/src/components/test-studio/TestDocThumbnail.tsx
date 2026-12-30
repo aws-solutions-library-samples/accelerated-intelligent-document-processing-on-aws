@@ -18,14 +18,27 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
+import { defineMessages, useIntl } from 'react-intl';
 import { ConsoleLogger } from 'aws-amplify/utils';
 import { generateClient } from '../../api/client-shim';
 import { getFilePresignedUrl } from '../../graphql/generated';
+import { colorBackgroundCellShaded, colorBorderDividerDefault, colorTextBodySecondary } from '@cloudscape-design/design-tokens';
 
 const client = generateClient();
 const logger = new ConsoleLogger('TestDocThumbnail');
 
+const messages = defineMessages<{ firstPageAlt: { readonly name: string } }>({
+  firstPageAlt: {
+    id: 'testStudio.docThumbnail.firstPageAlt',
+    defaultMessage: 'First page of {name}',
+    description:
+      "Alternative text of the first-page thumbnail in the Preview column of a test set's Documents table. {name} is the document's file name.",
+  },
+});
+
 const THUMB_WIDTH = 96;
+/** The canvas rendering context the thumbnails draw into. */
+const CANVAS_CONTEXT_TYPE = '2d';
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
 const TIFF_EXTENSIONS = ['tif', 'tiff'];
 
@@ -43,10 +56,10 @@ const placeholderStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  backgroundColor: '#f2f3f3',
-  border: '1px solid #d5dbdb',
+  backgroundColor: colorBackgroundCellShaded,
+  border: `1px solid ${colorBorderDividerDefault}`,
   borderRadius: '4px',
-  color: '#5f6b7a',
+  color: colorTextBodySecondary,
   fontSize: '11px',
 };
 
@@ -71,7 +84,7 @@ const renderThumbnail = async (bucket: string, inputKey: string): Promise<string
         const canvas = document.createElement('canvas');
         canvas.width = THUMB_WIDTH;
         canvas.height = Math.max(1, Math.round(img.height * scale));
-        canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.getContext(CANVAS_CONTEXT_TYPE)?.drawImage(img, 0, 0, canvas.width, canvas.height);
         resolve(canvas.toDataURL('image/jpeg', 0.7));
       };
       img.onerror = () => reject(new Error('Image load failed'));
@@ -96,7 +109,7 @@ const renderThumbnail = async (bucket: string, inputKey: string): Promise<string
     const canvas = document.createElement('canvas');
     canvas.width = scaledViewport.width;
     canvas.height = scaledViewport.height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext(CANVAS_CONTEXT_TYPE);
     if (!ctx) throw new Error('No canvas context');
     await page.render({ canvasContext: ctx, viewport: scaledViewport }).promise;
     page.cleanup();
@@ -107,6 +120,7 @@ const renderThumbnail = async (bucket: string, inputKey: string): Promise<string
 };
 
 const TestDocThumbnail = ({ bucket, inputKey }: TestDocThumbnailProps): React.JSX.Element => {
+  const intl = useIntl();
   const [thumbnail, setThumbnail] = useState<string | null>(thumbnailCache.get(inputKey) ?? null);
   const [failed, setFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -146,8 +160,14 @@ const TestDocThumbnail = ({ bucket, inputKey }: TestDocThumbnailProps): React.JS
     return (
       <img
         src={thumbnail}
-        alt={`First page of ${inputKey.split('/').pop()}`}
-        style={{ width: `${THUMB_WIDTH}px`, height: 'auto', borderRadius: '4px', border: '1px solid #d5dbdb', display: 'block' }}
+        alt={intl.formatMessage(messages.firstPageAlt, { name: inputKey.split('/').pop() ?? '' })}
+        style={{
+          width: `${THUMB_WIDTH}px`,
+          height: 'auto',
+          borderRadius: '4px',
+          border: `1px solid ${colorBorderDividerDefault}`,
+          display: 'block',
+        }}
       />
     );
   }

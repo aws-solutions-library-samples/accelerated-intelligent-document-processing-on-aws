@@ -1,5 +1,6 @@
 ---
 title: "Multi-Tenant Isolation"
+description: "Tenant declarations, strict isolation mode, and hardening a shared deployment in your own AWS environment"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

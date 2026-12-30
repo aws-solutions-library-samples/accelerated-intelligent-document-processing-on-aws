@@ -312,6 +312,52 @@ def test_resource_ref_is_the_resource_id(vendored):
 
 
 # --------------------------------------------------------------------- account
+def test_a_retained_role_keeps_its_policies(vendored):
+    """CloudFormation keeps a retained role's managed and inline policies as part
+    of the role; here each is its own resource, so each is retained with it. A
+    delete that kept only ApiGatewayCloudWatchRole destroyed its
+    AmazonAPIGatewayPushToCloudWatchLogs attachment, leaving the Region's API
+    Gateway account setting naming a role that cannot write logs."""
+    t = _template(
+        {
+            "Role": {
+                "Type": "AWS::IAM::Role",
+                "DeletionPolicy": "Retain",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+                    "ManagedPolicyArns": [
+                        {
+                            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/"
+                            "service-role/AmazonAPIGatewayPushToCloudWatchLogs"
+                        }
+                    ],
+                    "Policies": [
+                        {
+                            "PolicyName": "inline",
+                            "PolicyDocument": {"Version": "2012-10-17"},
+                        }
+                    ],
+                },
+            },
+            "Unretained": {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+                    "ManagedPolicyArns": [
+                        "arn:aws:iam::aws:policy/X"
+                    ],  # arn-partition-ok: test fixture
+                },
+            },
+        }
+    )
+    tr, _ = _translate(t, vendored)
+    retained = tr.retained_addresses()
+    assert "aws_iam_role.role" in retained
+    assert "aws_iam_role_policy_attachment.role" in retained
+    assert any(a.startswith("aws_iam_role_policy.") for a in retained), retained
+    assert not any("unretained" in a for a in retained), retained
+
+
 def test_account_is_retained_and_adopted_by_account_id(vendored):
     t = _template(
         {

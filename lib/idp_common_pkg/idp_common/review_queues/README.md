@@ -906,7 +906,8 @@ item, within their `allowedConfigVersions` (`_assert_holds_review_item` in
   not.
 - **A Test Studio run's items are left out for a caller without Test Studio.**
   Routing and Send to review never place a run's document, and the operations that
-  name a document refuse one; the listings (`list_queue_items`, the items of
+  name a document refuse one, and a key no document is tracked under, in the
+  resolver (`document_scope.refuse_withheld_document`); the listings (`list_queue_items`, the items of
   `get_my_queues`, `list_my_work`) and `claim_next` leave out, item by item, an item
   whose document key's first folder names a test run, for a caller holding none of
   Admin, Author and Annotator (`ReviewQueueService._test_run_item_filter`, over
@@ -1431,7 +1432,7 @@ send reason is shown to reviewers as the item's `sentToReview`.
 tracker event for a `HOLDING` item whose phase 1 succeeded, deletes one whose
 phase 1 failed; resends, retries or fails a stuck finalize; withdraws a document's
 item whose tracking row is gone. It sends the Test Studio assignment reminders (`SweepPK=TS`),
-refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth`, `ReviewLeaseExpiries` and related
+refreshes the queue registry (`QREG`) and emits `ReviewQueueDepth` (one datum per queue, with a `Queue` dimension), `ReviewLeaseExpiries` and related
 metrics. For every queue not yet marked ready for `QueueProfileIndex` it also gives
 older items their `QueueProfilePK`, `BACKFILL_MAX_PAGES` pages of `BACKFILL_PAGE`
 items per run, resuming from `QPINDEX`/`BACKFILL` (`profileIndexBackfilled` in the

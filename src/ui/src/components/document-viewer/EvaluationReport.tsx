@@ -49,12 +49,18 @@ import type {
   SplitAnalysis,
   SplitRow,
 } from './evaluationReportModel';
-import { extractClassificationIndex, formatPageRanges, evaluationResultsUriFrom } from '../common/classification-comparison-utils';
+import {
+  extractClassificationIndex,
+  formatPageRanges,
+  evaluationResultsUriFrom,
+  isMissingClass,
+} from '../common/classification-comparison-utils';
 import {
   attributeRows,
   describeValue,
   evaluationMethodsUsed,
   excludedSectionRows,
+  exclusionReasonLabel,
   formatDuration,
   formatScore,
   metricRows,
@@ -66,6 +72,7 @@ import {
   summarizeEvaluation,
 } from './evaluationReportModel';
 import { useFormatters } from '../../i18n/format';
+import { compareByShownText } from '../../i18n/collate';
 
 const client = generateClient();
 const logger = new ConsoleLogger('EvaluationReport');
@@ -186,6 +193,7 @@ const messages = defineMessages<{
     readonly b: MessageTag;
   };
   misclassifiedHint: NoMessageValues;
+  misclassifiedMissingClass: NoMessageValues;
   excludedHeader: { readonly count: number };
   excludedDescription: NoMessageValues;
   excludedExplanation: { readonly key: string; readonly code: MessageTag };
@@ -518,7 +526,7 @@ const messages = defineMessages<{
     id: 'documents.evaluationReport.documentNotScored.bodyWithReason',
     defaultMessage: 'No section had an extractable schema ({reason}), so accuracy figures would be meaningless and are omitted.',
     description:
-      'Text of the notice in Reports › Evaluation Report on the document page when no section of the document could be scored. {reason} is the reason the evaluation recorded, as it writes it.',
+      'Text of the notice in Reports › Evaluation Report on the document page when no section of the document could be scored. {reason} is the reason the evaluation recorded: its own label for a known reason (such as no extractable schema), else the reason as recorded.',
   },
   extractionTile: {
     id: 'documents.evaluationReport.tile.extraction',
@@ -585,6 +593,12 @@ const messages = defineMessages<{
       '{count, plural, one {Page} other {Pages}} <b>{pages}</b> classified as <b>{predicted}</b>, but ground truth says <b>{expected}</b>.',
     description:
       'Line of the warning in Reports › Evaluation Report on the document page about pages classified otherwise than the ground truth classifies them. {count} is how many pages the line lists; {pages} lists their numbers, as ranges such as 2-3; {predicted} is the class they were given; {expected} is the class the ground truth gives them. <b> makes a part bold.',
+  },
+  misclassifiedMissingClass: {
+    id: 'documents.evaluationReport.misclassified.missingClass',
+    defaultMessage: 'Missing',
+    description:
+      'Stands for a class in the warning about misclassified pages in Reports › Evaluation Report on the document page ("classified as <b>Missing</b>, but ground truth says <b>Invoice</b>"), when the evaluation recorded no class for those pages: no predicted class, or no class in the ground truth.',
   },
   misclassifiedHint: {
     id: 'documents.evaluationReport.misclassified.hint',
@@ -1178,6 +1192,26 @@ const SplitAnalysisSection = ({ split }: { split: SplitAnalysis }): React.JSX.El
 };
 
 /**
+ * The attribute table's top-level rows in the order `sorting` asks for: by score (a row with no
+ * score below zero), or by field name collated for `locale` (`intl.locale`), not the browser's
+ * language. The rows as given when nothing is sorted.
+ */
+export const sortAttributeRows = (
+  rows: ComparisonRow[],
+  sorting: TableProps.SortingState<ComparisonRow> | null,
+  locale: string,
+): ComparisonRow[] => {
+  if (!sorting?.sortingColumn.sortingField) return rows;
+  const field = sorting.sortingColumn.sortingField as 'name' | 'score';
+  const dir = sorting.isDescending ? -1 : 1;
+  const byName = compareByShownText((row: ComparisonRow) => row.name, locale);
+  return [...rows].sort((a, b) => {
+    if (field === 'score') return ((a.score ?? -1) - (b.score ?? -1)) * dir;
+    return byName(a, b) * dir;
+  });
+};
+
+/**
  * The attribute table, with the markdown's extra columns (confidence against its
  * threshold, weight) and its nested comparisons as expandable rows: an aggregate
  * attribute — a nested object or a matched list — opens into the field-by-field
@@ -1191,15 +1225,7 @@ const AttributeTable = ({ rows }: { rows: ComparisonRow[] }): React.JSX.Element 
   // Sorting is applied here rather than through useCollection: the rows carry
   // their children, and only the top level should reorder.
   const [sorting, setSorting] = useState<TableProps.SortingState<ComparisonRow> | null>(null);
-  const sortedRows = useMemo(() => {
-    if (!sorting?.sortingColumn.sortingField) return rows;
-    const field = sorting.sortingColumn.sortingField as 'name' | 'score';
-    const dir = sorting.isDescending ? -1 : 1;
-    return [...rows].sort((a, b) => {
-      if (field === 'score') return ((a.score ?? -1) - (b.score ?? -1)) * dir;
-      return a.name.localeCompare(b.name) * dir;
-    });
-  }, [rows, sorting]);
+  const sortedRows = useMemo(() => sortAttributeRows(rows, sorting, intl.locale), [rows, sorting, intl.locale]);
   return (
     <Table
       resizableColumns
@@ -1311,7 +1337,11 @@ const AttributeTable = ({ rows }: { rows: ComparisonRow[] }): React.JSX.Element 
   );
 };
 
-/** The comparison methods' names as the evaluation writes them: data, never translated. */
+/**
+ * The comparison methods' names as the evaluation writes them: data, never translated. The field tables'
+ * Method column and the list of methods used show the recorded name, so the help names it the same way.
+ * English by design: counted by the string-debt gate.
+ */
 const comparisonMethods = {
   exact: 'Exact',
   numericExact: 'NumericExact',
@@ -1556,7 +1586,10 @@ const EvaluationReport = ({ reportUri, documentId }: EvaluationReportProps): Rea
         {summary.excluded && (
           <Alert type="info" header={intl.formatMessage(messages.documentNotScored)}>
             {summary.exclusionReason ? (
-              <FormattedMessage {...messages.documentNotScoredBodyWithReason} values={{ reason: summary.exclusionReason }} />
+              <FormattedMessage
+                {...messages.documentNotScoredBodyWithReason}
+                values={{ reason: exclusionReasonLabel(summary.exclusionReason, intl) }}
+              />
             ) : (
               <FormattedMessage {...messages.documentNotScoredBody} />
             )}
@@ -1628,8 +1661,8 @@ const EvaluationReport = ({ reportUri, documentId }: EvaluationReportProps): Rea
                     values={{
                       count: group.pages.length,
                       pages: formatPageRanges(group.pages),
-                      predicted: group.predicted,
-                      expected: group.expected,
+                      predicted: isMissingClass(group.predicted) ? intl.formatMessage(messages.misclassifiedMissingClass) : group.predicted,
+                      expected: isMissingClass(group.expected) ? intl.formatMessage(messages.misclassifiedMissingClass) : group.expected,
                       b: bold,
                     }}
                   />

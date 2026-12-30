@@ -22,18 +22,20 @@ import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 
 import { getFieldConfidenceInfo } from '../common/confidence-alerts-utils';
 import { valueSourceLabel } from '../common/labels';
 import FieldGeometryAffordance from '../common/FieldGeometryAffordance';
-import { hasAnyDrawableGeometry, summariseGeometryCoverage } from '../common/geometry-coverage';
+import { hasAnyDrawableGeometry, summariseGeometryCoverage, type GeometryCoverage } from '../common/geometry-coverage';
 import { useFormatters } from '../../i18n/format';
 import { listEditing, missingFields, nullFillKind, type StructureEditing } from '../common/structure-edits';
+import { DOCUMENT_DATA_ROOT_KEY } from '../edit-screen/field-focus';
 
 /** Stands in at every level below the root, which does not render the count. */
-const EMPTY_COVERAGE = { located: 0, total: 0 };
+const EMPTY_COVERAGE: GeometryCoverage = { located: 0, total: 0, unlocatedWithValue: 0 };
 /** Where a list's structure controls are found again, to move focus after a remove. */
 const STRUCTURE_LIST_SELECTOR = '[data-structure-list]';
 const STRUCTURE_REMOVE_SELECTOR = '[data-structure-remove]';
 const STRUCTURE_ADD_SELECTOR = '[data-structure-add]';
 const STRUCTURE_ROOT_KEY = '(root)';
 import type { BoxProps } from '@cloudscape-design/components';
+import { colorBackgroundCellShaded, colorBackgroundStatusInfo, colorBackgroundStatusWarning, colorBorderDividerDefault, colorBorderStatusInfo, colorBorderStatusWarning, colorTextBodyDefault, colorTextEmpty } from '@cloudscape-design/design-tokens';
 
 // Extended Box props to allow native HTML attributes that Cloudscape passes through at runtime
 type ExtendedBoxProps = BoxProps & React.HTMLAttributes<HTMLDivElement>;
@@ -62,6 +64,8 @@ const messages = defineMessages<{
   groupScoreWithReason: { readonly score: string; readonly reason: string };
   coverage: { readonly located: number; readonly total: number };
   coverageInSection: { readonly located: number; readonly total: number };
+  coverageUnlocatedValues: { readonly count: number };
+  coverageUnlocatedValuesInSection: { readonly count: number };
   itemCount: { readonly label: string; readonly count: number };
   listScore: { readonly score: string };
   listScoreWithReason: { readonly score: string; readonly reason: string };
@@ -194,6 +198,18 @@ const messages = defineMessages<{
     description:
       "Under the heading of the open section's fields in the Visual Editor tab of the edit page's section editor, while the Show fields menu leaves some fields out: how many of the whole section's fields have a bounding box on the page image. {located} and {total} are numbers of fields.",
   },
+  coverageUnlocatedValues: {
+    id: 'documents.formField.coverageUnlocatedValues',
+    defaultMessage: 'Fields with a value but no bounding box: {count}',
+    description:
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none and the section has a bounding box somewhere: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
+  },
+  coverageUnlocatedValuesInSection: {
+    id: 'documents.formField.coverageUnlocatedValuesInSection',
+    defaultMessage: 'Fields in this section with a value but no bounding box: {count}',
+    description:
+      "Under the line counting the open section's fields that have a bounding box, in the Visual Editor tab of the edit page's section editor, when some fields have none, the section has a bounding box somewhere, and the Show fields menu leaves some fields out: how many of the whole section's fields without a bounding box still hold an extracted value, as opposed to being empty. {count} is a number of fields.",
+  },
   itemCount: {
     id: 'documents.formField.itemCount',
     defaultMessage: '{label} ({count, plural, one {# item} other {# items}})',
@@ -276,7 +292,7 @@ const messages = defineMessages<{
 // root and undefined segments are ignored, and numeric segments become
 // "[index]" subscripts on the preceding field name.
 const buildComparisonKey = (path: (string | number)[]): string => {
-  const segments = path.filter((p) => p !== undefined && p !== 'Document Data');
+  const segments = path.filter((p) => p !== undefined && p !== DOCUMENT_DATA_ROOT_KEY);
   let key = '';
   for (const seg of segments) {
     if (typeof seg === 'number') {
@@ -539,7 +555,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
     // Get confidence information from explainability data (for all fields)
     // Filter out structural keys from the path for explainability lookup
     // We need to remove top-level keys like 'inference_result', 'explainability_info', 'Document Data', etc.
-    const structuralKeys = ['inference_result', 'inferenceResult', 'explainability_info', 'Document Data'];
+    const structuralKeys = ['inference_result', 'inferenceResult', 'explainability_info', DOCUMENT_DATA_ROOT_KEY];
     let filteredPath = path.filter((pathSegment: string) => !structuralKeys.includes(pathSegment) && typeof pathSegment !== 'undefined');
 
     // Remove the field name itself from the path if it's the last element
@@ -572,10 +588,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
       : true;
 
     // If filter is active and no matches in subtree, hide this field (except root)
-    if (shouldFilterEval && !hasMismatchInSubtree && fieldKey !== 'Document Data') {
+    if (shouldFilterEval && !hasMismatchInSubtree && fieldKey !== DOCUMENT_DATA_ROOT_KEY) {
       return null;
     }
-    if (shouldFilterConfidence && !hasConfidenceAlertInSubtree && fieldKey !== 'Document Data') {
+    if (shouldFilterConfidence && !hasConfidenceAlertInSubtree && fieldKey !== DOCUMENT_DATA_ROOT_KEY) {
       return null;
     }
 
@@ -815,11 +831,11 @@ const FormFieldRenderer = memo<Record<string, any>>(
     // Check if this specific field has been edited (for visual highlighting)
     // Note: path already INCLUDES the current field key (from recursive calls like path={[...path, key]})
     // So we should NOT add fieldKey again - just filter the path to exclude array indices and structural keys
-    const trackingPath = path.filter((p: unknown) => typeof p !== 'number' && p !== undefined && p !== 'Document Data');
+    const trackingPath = path.filter((p: unknown) => typeof p !== 'number' && p !== undefined && p !== DOCUMENT_DATA_ROOT_KEY);
     const fieldPathStr = trackingPath.join('.');
     // Same path with indices kept, so one edited table row does not speak for the
     // whole column. See the editedFieldPaths prop.
-    const exactPathStr = path.filter((p: unknown) => p !== undefined && p !== 'Document Data').join('.');
+    const exactPathStr = path.filter((p: unknown) => p !== undefined && p !== DOCUMENT_DATA_ROOT_KEY).join('.');
     const isPredictionChanged = editedFieldPaths
       ? (editedFieldPaths as { has: (key: string) => boolean }).has(exactPathStr)
       : predictionChanges.has(fieldPathStr);
@@ -862,10 +878,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {...({ 'data-field-path': buildComparisonKey(path) || undefined } as Record<string, string | undefined>)}
             style={{
               cursor: geometry ? 'pointer' : 'default',
-              backgroundColor: hasMismatch && !hasLocalEdit ? 'rgba(255, 153, 0, 0.05)' : 'transparent',
+              backgroundColor: hasMismatch && !hasLocalEdit ? colorBackgroundStatusWarning : 'transparent',
               padding: '4px',
               borderRadius: '4px',
-              borderLeft: hasMismatch && !hasLocalEdit ? '3px solid #ff9900' : '3px solid transparent',
+              borderLeft: hasMismatch && !hasLocalEdit ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
             }}
           >
             <FormField
@@ -976,9 +992,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       alignItems: 'center',
                       gap: '4px',
                       pointerEvents: isReadOnly ? 'none' : 'auto',
-                      borderLeft: isPredictionChanged ? '3px solid #0073bb' : '3px solid transparent',
+                      borderLeft: isPredictionChanged ? `3px solid ${colorBorderStatusInfo}` : '3px solid transparent',
                       paddingLeft: '4px',
-                      backgroundColor: isPredictionChanged ? 'rgba(0, 115, 187, 0.08)' : 'transparent',
+                      backgroundColor: isPredictionChanged ? colorBackgroundStatusInfo : 'transparent',
                       borderRadius: '2px',
                     }}
                   >
@@ -986,13 +1002,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       {isReadOnly ? (
                         <div
                           style={{
-                            backgroundColor: '#e9ebed',
-                            border: '1px solid #d5dbdb',
+                            backgroundColor: colorBackgroundCellShaded,
+                            border: `1px solid ${colorBorderDividerDefault}`,
                             borderRadius: '4px',
                             minHeight: '32px',
                             display: 'flex',
                             alignItems: 'center',
-                            color: '#16191f',
+                            color: colorTextBodyDefault,
                             padding: '4px 8px',
                             fontSize: '14px',
                           }}
@@ -1036,9 +1052,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         alignItems: 'center',
                         gap: '4px',
                         pointerEvents: isReadOnly ? 'none' : 'auto',
-                        borderLeft: isBaselineChanged ? '3px solid #ff9900' : '3px solid transparent',
+                        borderLeft: isBaselineChanged ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
                         paddingLeft: '4px',
-                        backgroundColor: isBaselineChanged ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+                        backgroundColor: isBaselineChanged ? colorBackgroundStatusWarning : 'transparent',
                         borderRadius: '2px',
                       }}
                     >
@@ -1046,13 +1062,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         {isReadOnly ? (
                           <div
                             style={{
-                              backgroundColor: '#e9ebed',
-                              border: '1px solid #d5dbdb',
+                              backgroundColor: colorBackgroundCellShaded,
+                              border: `1px solid ${colorBorderDividerDefault}`,
                               borderRadius: '4px',
                               minHeight: '32px',
                               display: 'flex',
                               alignItems: 'center',
-                              color: '#16191f',
+                              color: colorTextBodyDefault,
                               padding: '4px 8px',
                               fontSize: '14px',
                             }}
@@ -1100,10 +1116,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {...({ 'data-field-path': buildComparisonKey(path) || undefined } as Record<string, string | undefined>)}
             style={{
               cursor: geometry ? 'pointer' : 'default',
-              backgroundColor: hasMismatch && !hasLocalEdit ? 'rgba(255, 153, 0, 0.05)' : 'transparent',
+              backgroundColor: hasMismatch && !hasLocalEdit ? colorBackgroundStatusWarning : 'transparent',
               padding: '4px',
               borderRadius: '4px',
-              borderLeft: hasMismatch && !hasLocalEdit ? '3px solid #ff9900' : '3px solid transparent',
+              borderLeft: hasMismatch && !hasLocalEdit ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
             }}
           >
             <FormField
@@ -1214,9 +1230,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       alignItems: 'center',
                       gap: '4px',
                       pointerEvents: isReadOnly ? 'none' : 'auto',
-                      borderLeft: isPredictionChanged ? '3px solid #0073bb' : '3px solid transparent',
+                      borderLeft: isPredictionChanged ? `3px solid ${colorBorderStatusInfo}` : '3px solid transparent',
                       paddingLeft: '4px',
-                      backgroundColor: isPredictionChanged ? 'rgba(0, 115, 187, 0.08)' : 'transparent',
+                      backgroundColor: isPredictionChanged ? colorBackgroundStatusInfo : 'transparent',
                       borderRadius: '2px',
                     }}
                   >
@@ -1224,13 +1240,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       {isReadOnly ? (
                         <div
                           style={{
-                            backgroundColor: '#e9ebed',
-                            border: '1px solid #d5dbdb',
+                            backgroundColor: colorBackgroundCellShaded,
+                            border: `1px solid ${colorBorderDividerDefault}`,
                             borderRadius: '4px',
                             minHeight: '32px',
                             display: 'flex',
                             alignItems: 'center',
-                            color: '#16191f',
+                            color: colorTextBodyDefault,
                             padding: '4px 8px',
                             fontSize: '14px',
                           }}
@@ -1282,9 +1298,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         alignItems: 'center',
                         gap: '4px',
                         pointerEvents: isReadOnly ? 'none' : 'auto',
-                        borderLeft: isBaselineChanged ? '3px solid #ff9900' : '3px solid transparent',
+                        borderLeft: isBaselineChanged ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
                         paddingLeft: '4px',
-                        backgroundColor: isBaselineChanged ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+                        backgroundColor: isBaselineChanged ? colorBackgroundStatusWarning : 'transparent',
                         borderRadius: '2px',
                       }}
                     >
@@ -1292,13 +1308,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         {isReadOnly ? (
                           <div
                             style={{
-                              backgroundColor: '#e9ebed',
-                              border: '1px solid #d5dbdb',
+                              backgroundColor: colorBackgroundCellShaded,
+                              border: `1px solid ${colorBorderDividerDefault}`,
                               borderRadius: '4px',
                               minHeight: '32px',
                               display: 'flex',
                               alignItems: 'center',
-                              color: '#16191f',
+                              color: colorTextBodyDefault,
                               padding: '4px 8px',
                               fontSize: '14px',
                             }}
@@ -1348,10 +1364,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {...({ 'data-field-path': buildComparisonKey(path) || undefined } as Record<string, string | undefined>)}
             style={{
               cursor: geometry ? 'pointer' : 'default',
-              backgroundColor: hasMismatch && !hasLocalEdit ? 'rgba(255, 153, 0, 0.05)' : 'transparent',
+              backgroundColor: hasMismatch && !hasLocalEdit ? colorBackgroundStatusWarning : 'transparent',
               padding: '4px',
               borderRadius: '4px',
-              borderLeft: hasMismatch && !hasLocalEdit ? '3px solid #ff9900' : '3px solid transparent',
+              borderLeft: hasMismatch && !hasLocalEdit ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
             }}
           >
             <FormField
@@ -1462,9 +1478,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       alignItems: 'center',
                       gap: '4px',
                       pointerEvents: isReadOnly ? 'none' : 'auto',
-                      borderLeft: isPredictionChanged ? '3px solid #0073bb' : '3px solid transparent',
+                      borderLeft: isPredictionChanged ? `3px solid ${colorBorderStatusInfo}` : '3px solid transparent',
                       paddingLeft: '4px',
-                      backgroundColor: isPredictionChanged ? 'rgba(0, 115, 187, 0.08)' : 'transparent',
+                      backgroundColor: isPredictionChanged ? colorBackgroundStatusInfo : 'transparent',
                       borderRadius: '2px',
                     }}
                   >
@@ -1472,13 +1488,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       {isReadOnly ? (
                         <div
                           style={{
-                            backgroundColor: '#e9ebed',
-                            border: '1px solid #d5dbdb',
+                            backgroundColor: colorBackgroundCellShaded,
+                            border: `1px solid ${colorBorderDividerDefault}`,
                             borderRadius: '4px',
                             minHeight: '32px',
                             display: 'flex',
                             alignItems: 'center',
-                            color: '#16191f',
+                            color: colorTextBodyDefault,
                             padding: '4px 8px',
                             fontSize: '14px',
                           }}
@@ -1524,9 +1540,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         alignItems: 'center',
                         gap: '4px',
                         pointerEvents: isReadOnly ? 'none' : 'auto',
-                        borderLeft: isBaselineChanged ? '3px solid #ff9900' : '3px solid transparent',
+                        borderLeft: isBaselineChanged ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
                         paddingLeft: '4px',
-                        backgroundColor: isBaselineChanged ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+                        backgroundColor: isBaselineChanged ? colorBackgroundStatusWarning : 'transparent',
                         borderRadius: '2px',
                       }}
                     >
@@ -1534,13 +1550,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         {isReadOnly ? (
                           <div
                             style={{
-                              backgroundColor: '#e9ebed',
-                              border: '1px solid #d5dbdb',
+                              backgroundColor: colorBackgroundCellShaded,
+                              border: `1px solid ${colorBorderDividerDefault}`,
                               borderRadius: '4px',
                               minHeight: '32px',
                               display: 'flex',
                               alignItems: 'center',
-                              color: '#16191f',
+                              color: colorTextBodyDefault,
                               padding: '4px 8px',
                               fontSize: '14px',
                             }}
@@ -1585,14 +1601,14 @@ const FormFieldRenderer = memo<Record<string, any>>(
             <FormField label={label}>
               <div
                 style={{
-                  backgroundColor: '#e9ebed',
-                  border: '1px solid #d5dbdb',
+                  backgroundColor: colorBackgroundCellShaded,
+                  border: `1px solid ${colorBorderDividerDefault}`,
                   borderRadius: '4px',
                   minHeight: '32px',
                   display: 'flex',
                   alignItems: 'center',
                   fontStyle: 'italic',
-                  color: '#545b64',
+                  color: colorTextEmpty,
                   padding: '4px 8px',
                   fontSize: '14px',
                 }}
@@ -1640,7 +1656,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
           <ExtBox
             padding="xs"
             style={{
-              backgroundColor: groupEvalResult && !groupEvalResult.matched ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+              backgroundColor: groupEvalResult && !groupEvalResult.matched ? colorBackgroundStatusWarning : 'transparent',
               borderRadius: '4px',
             }}
           >
@@ -1712,6 +1728,25 @@ const FormFieldRenderer = memo<Record<string, any>>(
                     <FormattedMessage {...messages.coverageInSection} values={{ located: coverage.located, total: coverage.total }} />
                   ) : (
                     <FormattedMessage {...messages.coverage} values={{ located: coverage.located, total: coverage.total }} />
+                  )}
+                  {/* Whether any field without a box holds a value. Most fields
+                      without one are empty, which is the common case and needs no
+                      looking into; a value with no box is the one a reader asks
+                      about, and on a long section it is a handful of rows among
+                      hundreds. A count rather than a cause, for the reason below.
+                      Not for a section with no assessment data at all, where nothing
+                      was ever looked for, nor for one with no box anywhere, where
+                      every row gives the section-wide cause: in both, every value
+                      would be counted for one reason the whole section shares. */}
+                  {Boolean(explainabilityInfo) && geometryAvailable && coverage.located < coverage.total && (
+                    <div>
+                      {/* Scoped to the section under a filter, like the line above:
+                          the counted field may be one the filter hides. */}
+                      <FormattedMessage
+                        {...(filterMode !== 'none' ? messages.coverageUnlocatedValuesInSection : messages.coverageUnlocatedValues)}
+                        values={{ count: coverage.unlocatedWithValue }}
+                      />
+                    </div>
                   )}
                   {/* No clause naming the causes. There are four of them, only one
                       applies to any given row, and which one requires that row's own
@@ -1864,10 +1899,10 @@ const FormFieldRenderer = memo<Record<string, any>>(
             {...({ 'data-field-path': buildComparisonKey(path) || undefined } as Record<string, string | undefined>)}
             style={{
               cursor: geometry ? 'pointer' : 'default',
-              backgroundColor: hasMismatch && !hasLocalEdit ? 'rgba(255, 153, 0, 0.05)' : 'transparent',
+              backgroundColor: hasMismatch && !hasLocalEdit ? colorBackgroundStatusWarning : 'transparent',
               padding: '4px',
               borderRadius: '4px',
-              borderLeft: hasMismatch && !hasLocalEdit ? '3px solid #ff9900' : '3px solid transparent',
+              borderLeft: hasMismatch && !hasLocalEdit ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
             }}
           >
             <FormField
@@ -1978,9 +2013,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       alignItems: 'center',
                       gap: '4px',
                       pointerEvents: isReadOnly ? 'none' : 'auto',
-                      borderLeft: isPredictionChanged ? '3px solid #0073bb' : '3px solid transparent',
+                      borderLeft: isPredictionChanged ? `3px solid ${colorBorderStatusInfo}` : '3px solid transparent',
                       paddingLeft: '4px',
-                      backgroundColor: isPredictionChanged ? 'rgba(0, 115, 187, 0.08)' : 'transparent',
+                      backgroundColor: isPredictionChanged ? colorBackgroundStatusInfo : 'transparent',
                       borderRadius: '2px',
                     }}
                   >
@@ -1988,14 +2023,14 @@ const FormFieldRenderer = memo<Record<string, any>>(
                       {isReadOnly ? (
                         <div
                           style={{
-                            backgroundColor: '#e9ebed',
-                            border: '1px solid #d5dbdb',
+                            backgroundColor: colorBackgroundCellShaded,
+                            border: `1px solid ${colorBorderDividerDefault}`,
                             borderRadius: '4px',
                             minHeight: '32px',
                             display: 'flex',
                             alignItems: 'center',
                             fontStyle: 'italic',
-                            color: '#545b64',
+                            color: colorTextEmpty,
                             padding: '4px 8px',
                             fontSize: '14px',
                           }}
@@ -2063,9 +2098,9 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         alignItems: 'center',
                         gap: '4px',
                         pointerEvents: isReadOnly ? 'none' : 'auto',
-                        borderLeft: isBaselineChanged ? '3px solid #ff9900' : '3px solid transparent',
+                        borderLeft: isBaselineChanged ? `3px solid ${colorBorderStatusWarning}` : '3px solid transparent',
                         paddingLeft: '4px',
-                        backgroundColor: isBaselineChanged ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+                        backgroundColor: isBaselineChanged ? colorBackgroundStatusWarning : 'transparent',
                         borderRadius: '2px',
                       }}
                     >
@@ -2073,14 +2108,14 @@ const FormFieldRenderer = memo<Record<string, any>>(
                         {isReadOnly ? (
                           <div
                             style={{
-                              backgroundColor: '#e9ebed',
-                              border: '1px solid #d5dbdb',
+                              backgroundColor: colorBackgroundCellShaded,
+                              border: `1px solid ${colorBorderDividerDefault}`,
                               borderRadius: '4px',
                               minHeight: '32px',
                               display: 'flex',
                               alignItems: 'center',
                               fontStyle: baselineValue === null ? 'italic' : 'normal',
-                              color: baselineValue === null ? '#545b64' : '#16191f',
+                              color: baselineValue === null ? colorTextEmpty : colorTextBodyDefault,
                               padding: '4px 8px',
                               fontSize: '14px',
                             }}
@@ -2178,7 +2213,7 @@ const FormFieldRenderer = memo<Record<string, any>>(
           <ExtBox
             padding="xs"
             style={{
-              backgroundColor: arrayEvalResult && !arrayEvalResult.matched ? 'rgba(255, 153, 0, 0.08)' : 'transparent',
+              backgroundColor: arrayEvalResult && !arrayEvalResult.matched ? colorBackgroundStatusWarning : 'transparent',
               borderRadius: '4px',
             }}
           >
@@ -2437,13 +2472,13 @@ const FormFieldRenderer = memo<Record<string, any>>(
               {isReadOnly ? (
                 <div
                   style={{
-                    backgroundColor: '#e9ebed',
-                    border: '1px solid #d5dbdb',
+                    backgroundColor: colorBackgroundCellShaded,
+                    border: `1px solid ${colorBorderDividerDefault}`,
                     borderRadius: '4px',
                     minHeight: '32px',
                     display: 'flex',
                     alignItems: 'center',
-                    color: '#16191f',
+                    color: colorTextBodyDefault,
                     padding: '4px 8px',
                     fontSize: '14px',
                   }}

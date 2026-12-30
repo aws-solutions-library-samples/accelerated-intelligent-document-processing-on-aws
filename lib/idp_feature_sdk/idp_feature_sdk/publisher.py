@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -53,6 +54,9 @@ from .s3_owner import (
     confirm_bucket_owner,
     default_bucket_owner,
 )
+
+#: The notice's name beside ``ui-bundle.js`` (the host's web UI bundle uses the same).
+UI_NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
 
 #: The account in the placeholder image repository ``sam package`` is given. It
 #: is never contacted, so it names no real account.
@@ -229,6 +233,47 @@ class FeaturePublisher:
             self.console.print(result.stderr)
             raise RuntimeError(f"{step_name} failed with exit code {result.returncode}")
 
+    def _publish_third_party_sources(
+        self, s3: Any, bucket: str, prefix_and_version: str, images: Any, request: dict
+    ) -> None:
+        """The extension's third-party sources, before its image layout is uploaded.
+
+        ``idp-cli publish``'s step (``IDPClient().publish.third_party_sources``):
+        every image of this extension's layout is checked against the platform
+        checkout's ``third-party-sources.json``, and the sources its images hold go
+        to ``<base>/<version>/sources/``; on unless ``--no-third-party-sources``.
+        """
+        if images is None:
+            return
+        if request.get("third_party_sources") is False:
+            self.console.log(
+                "[yellow]![/yellow] Third-party sources not checked or published "
+                "(--no-third-party-sources)"
+            )
+            return
+        try:
+            result = _publish_operations().third_party_sources(
+                s3,
+                bucket,
+                prefix_and_version,
+                project_dir=str(images.checkout),
+                layout_dir=str(images.layout_dir),
+                cache_dir=str(self.project_dir / ".aws-sam" / "sources"),
+                version=prefix_and_version.rsplit("/", 1)[-1],
+                log=lambda line: self.console.log(escape(line), highlight=False),
+                work_dir=str(images.work_dir)
+                if getattr(images, "work_dir", None)
+                else None,
+            )
+        except Exception as exc:  # noqa: BLE001 - idp_sdk's IDPStackError
+            raise RuntimeError(str(exc)) from None
+        if result is not None:
+            self.console.log(
+                f"[green]✓[/green] Third-party sources: {escape(str(result.packages))} "
+                f"packages, {escape(str(result.files_uploaded))} files uploaded, "
+                f"manifest {escape(result.manifest_key)}"
+            )
+
     def publish(
         self,
         *,
@@ -240,6 +285,7 @@ class FeaturePublisher:
         simulator_product_code: Optional[str] = None,
         image_request: Any = None,
         terraform: bool = False,
+        third_party_notice: Optional[str] = None,
     ) -> PublishResult:
         """Validate → build → upload → update latest.json.
 
@@ -254,7 +300,16 @@ class FeaturePublisher:
         image build's flags as the CLI passes them,
         ``{"mirror_flags": {...}, "remote_arm64_builder": ...}``, or ``None`` for
         their environment defaults.
+
+        Each of the extension's images gets
+        ``/usr/share/doc/idp/THIRD-PARTY-LICENSES.txt``, and the
+        ``THIRD-PARTY-LICENSES.txt`` its UI build writes beside ``ui-bundle.js`` is
+        uploaded beside it, at ``<extension base>/<version>/``, with
+        ``third-party-inventory.json``, the inventory of both; with the main
+        publish's implementation (``idp_sdk._core.third_party``). ``third_party_notice`` is ``"on"`` or
+        ``"off"``; ``None`` reads ``IDP_THIRD_PARTY_NOTICE``, which defaults to on.
         """
+        notice_on = _publish_operations().third_party_notice_enabled(third_party_notice)
         manifest = self.validate()
         # VERSION-FREE extension base; the template lives at the base and the
         # versioned artifacts under a <version>/ subkey. This matches the
@@ -283,11 +338,29 @@ class FeaturePublisher:
         # template the publish could not complete costs nothing and uploads
         # nothing, and the mirror settings reach the UI's npm too.
         images = self._prepare_images(manifest, image_request)
+        # The image flags again for the third-party sources step, which runs at upload.
+        self._image_request = dict(image_request or {})
         self._precheck_template(manifest, images, extension_base, feature_bucket)
         checkout = (
             self._precheck_terraform(manifest, image_request) if terraform else None
         )
-        bundle_info = self.build(manifest)
+        # The UI build records the bundle's module graph here when its bundler
+        # configuration includes the accelerator's module-graph plugin
+        # (src/ui/scripts/vite-plugin-module-graph.mjs); the notice is made from it.
+        module_graph = (
+            self.project_dir / ".aws-sam" / "third-party" / "ui-module-graph.json"
+        )
+        module_graph.parent.mkdir(parents=True, exist_ok=True)
+        module_graph.unlink(missing_ok=True)
+        previous = os.environ.get("IDP_UI_MODULE_GRAPH")
+        os.environ["IDP_UI_MODULE_GRAPH"] = str(module_graph)
+        try:
+            bundle_info = self.build(manifest)
+        finally:
+            if previous is None:
+                os.environ.pop("IDP_UI_MODULE_GRAPH", None)
+            else:
+                os.environ["IDP_UI_MODULE_GRAPH"] = previous
 
         s3 = self._s3_client(region)
         # This account's default artifacts bucket is used only if this account
@@ -345,6 +418,22 @@ class FeaturePublisher:
                 f"({len(report.built)} built, {len(report.cached)} from cache), "
                 f"layout {report.store_bytes / 1e6:.1f} MB"
             )
+            if notice_on:
+                # Each image's own notice inside it, before the template is baked
+                # with the digests (every digest changes).
+                changed = _publish_operations().add_extension_image_notices(
+                    images,
+                    version=manifest.version,
+                    product=self._notice_product(manifest),
+                    project_dir=str(self.project_dir),
+                    first_party_licence=manifest.license,
+                    first_party_licence_file=self._licence_file(manifest),
+                    first_party_licence_file_declared=bool(manifest.licenseFile),
+                    first_party_address=self._notice_address(manifest),
+                )
+                self.console.log(
+                    f"[green]✓[/green] Third-party notice added to {len(changed)} images"
+                )
 
         # 0b. SAM build + package the feature template so the Lambda functions'
         #    local `CodeUri:` paths are rewritten to `s3://...` URIs and the
@@ -363,6 +452,22 @@ class FeaturePublisher:
             region=region,
         )
 
+        # 0c. The third-party notice, before anything else is uploaded, so a strict
+        #     publish whose notice has a blocker uploads nothing more (the code zips
+        #     sam package uploaded are already there).
+        notice = (
+            self._third_party_notice(
+                manifest,
+                images,
+                bundle_info,
+                module_graph if module_graph.is_file() else None,
+                public=make_public,
+            )
+            if notice_on
+            else None
+        )
+        self._check_ui_sources(manifest, images, notice, self._image_request)
+
         # 1. Upload per-version artifacts (template version-free at the base;
         #    ui-bundle/config-preset/manifest under <base>/<version>/), with the
         #    image layout before the template that names it.
@@ -378,6 +483,24 @@ class FeaturePublisher:
             images=images,
             terraform_checkout=checkout,
         )
+        if notice is not None:
+            uploaded = _publish_operations().upload_third_party_notice(
+                notice,
+                s3_client=s3,
+                bucket=feature_bucket,
+                version_prefix=version_prefix,
+                out_dir=str(self.project_dir / ".aws-sam" / "third-party"),
+                text_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
+            )
+            self.console.log(
+                f"[green]✓[/green] Third-party notice: {len(notice.entries)} components, "
+                f"{len(notice.blockers)} blockers; "
+                + (
+                    escape(", ".join(uploaded)) + " uploaded"
+                    if uploaded
+                    else "unchanged"
+                )
+            )
         published_module = None
         if checkout is not None:
             from idp_sdk import IDPClient
@@ -464,6 +587,122 @@ class FeaturePublisher:
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
+    def _licence_file(self, manifest: FeatureManifest) -> Optional[str]:
+        """The extension's declared licence file (``licenseFile``, or ``LICENSE``
+        beside feature.yaml when ``license`` is set), or None."""
+        path = manifest.licence_file(self.project_dir)
+        return str(path) if path is not None else None
+
+    @staticmethod
+    def _notice_address(manifest: FeatureManifest) -> str:
+        """Where the notices say the extension is published: its Marketplace listing,
+        else its documentation, else nowhere (never the accelerator's repository,
+        which is not where an extension's own code comes from)."""
+        return manifest.marketplace.listingUrl or manifest.docsUrl or ""
+
+    @staticmethod
+    def _notice_product(manifest: FeatureManifest) -> str:
+        """The name the notices give the extension, as its UI build's file does
+        (``extensionHeader`` in ``src/ui/scripts/third-party-notices.mjs``)."""
+        return f"{manifest.displayName} extension"
+
+    def _check_ui_sources(
+        self, manifest: FeatureManifest, images: Any, notice: Any, request: dict
+    ) -> None:
+        """Refuse an extension UI that bundles a component whose source a release
+        must publish (a copyleft or dual licence): an extension's UI has no group of
+        the platform checkout's ``third-party-sources.json``, so no such source is
+        published for it. Read from the notice's UI entries, or, with the notice
+        turned off, from the UI project's lockfile; for an extension with no images,
+        against the checkout ``--platform-checkout`` (or the search) names. Before
+        anything else is uploaded (the code zips ``sam package`` uploaded are
+        already there). Only ``--no-third-party-sources`` turns it off."""
+        if request.get("third_party_sources") is False:
+            return
+        if images is not None:
+            checkout = Path(images.checkout)
+        else:
+            from . import terraform as tf_module
+
+            try:
+                checkout = tf_module.find_checkout(
+                    self.project_dir, request.get("platform_checkout")
+                )
+            except tf_module.ExtensionTerraformError:
+                return  # no checkout, so no spec and no sources tooling to check with
+        components = (
+            [e.component for e in notice.entries if e.component.web_ui]
+            if notice is not None
+            else None
+        )
+        problems = _publish_operations().check_ui_sources(
+            str(checkout),
+            components,
+            f"the {manifest.featureId} extension's UI",
+            ui_project=str(self._ui_project(manifest)),
+        )
+        if problems:
+            raise RuntimeError(
+                f"Third-party sources: {len(problems)} problem(s):\n  "
+                + "\n  ".join(problems)
+            )
+
+    def _ui_project(self, manifest: FeatureManifest) -> Path:
+        """The UI's npm project: the nearest directory above the bundle holding a
+        ``package.json``, inside the extension project."""
+        bundle_path = (self.project_dir / manifest.ui.bundlePath).resolve()
+        return next(
+            (
+                parent
+                for parent in bundle_path.parents
+                if (parent / "package.json").is_file()
+                and parent.is_relative_to(self.project_dir.resolve())
+            ),
+            self.project_dir,
+        )
+
+    def _third_party_notice(
+        self,
+        manifest: FeatureManifest,
+        images: Any,
+        bundle_info: BundleInfo,
+        module_graph: Optional[Path] = None,
+        public: bool = False,
+    ) -> Any:
+        """The extension's notice, from its images and its UI project's lockfile.
+
+        Through ``IDPClient().publish.extension_third_party_notice``, which reads the
+        images as the main publish reads its own. The UI's npm packages come from
+        the module graph the UI build recorded (``module_graph``); without one they
+        come from the UI project's ``package-lock.json`` (the nearest directory above
+        the bundle holding a ``package.json``) and the missing graph is a blocker.
+        Blockers are printed, and refused under ``IDP_THIRD_PARTY_NOTICE_STRICT=1``.
+        """
+        ui_project = self._ui_project(manifest)
+        try:
+            notice = _publish_operations().extension_third_party_notice(
+                images=images,
+                ui_project=str(ui_project),
+                ui_bundle=(
+                    f"{manifest.featureId}'s ui-bundle.js as built (SHA-256 "
+                    f"{bundle_info.sha256})"
+                ),
+                version=manifest.version,
+                product=self._notice_product(manifest),
+                log=lambda line: self.console.log(escape(line)),
+                ui_graph=str(module_graph) if module_graph else None,
+                project_dir=str(self.project_dir),
+                first_party_licence=manifest.license,
+                first_party_licence_file=self._licence_file(manifest),
+                first_party_licence_file_declared=bool(manifest.licenseFile),
+                first_party_address=self._notice_address(manifest),
+                ui_notice_file=str(bundle_info.path.parent / UI_NOTICE_FILE),
+                public=public,
+            )
+        except Exception as exc:  # noqa: BLE001 - IDPValidationError
+            raise RuntimeError(str(exc)) from None
+        return notice
+
     @property
     def _terraform_work(self) -> Path:
         # Under .aws-sam, which every checkout ignores at any depth.
@@ -515,8 +754,11 @@ class FeaturePublisher:
         anything is built, so a template the publish could not complete (an image
         ``IDP_SKIP_DOCKERFILE_IMAGES`` leaves out, a bootstrap that would copy none
         of the images, a project outside a checkout) is refused before any upload.
-        The mirror settings are exported either way, so the UI build's ``npm`` uses
-        them as ``idp-cli publish``'s does.
+        The mirror settings are exported to this process's environment either way,
+        so the UI build's ``npm``, which this publisher starts itself, uses the same
+        mirrors as the image build. (``idp-cli publish`` instead hands each tool it
+        starts a copy of the environment carrying them, so a long-lived process that
+        publishes is left as it was.)
         """
         request = dict(image_request or {})
         try:
@@ -814,6 +1056,12 @@ class FeaturePublisher:
                 publish_operations.refuse_unresolved_tokens(baked_text, where)
             except Exception as exc:  # noqa: BLE001 - a digest or token refusal
                 raise RuntimeError(str(exc)) from None
+            # The images are checked against third-party-sources.json, and the
+            # sources they hold published, before the layout is uploaded.
+            self._publish_third_party_sources(
+                s3, bucket, f"{extension_base}/{manifest.version}", images,
+                getattr(self, "_image_request", {}),
+            )  # fmt: skip
             if images is not None:
                 # The layout before the template that names it, so a reader never
                 # sees a template whose images are not there.

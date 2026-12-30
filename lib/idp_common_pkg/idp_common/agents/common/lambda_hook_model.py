@@ -33,6 +33,8 @@ from typing import Any, Dict, Optional
 from botocore.exceptions import ClientError
 from strands.models import BedrockModel
 
+from idp_common import deployment_env
+
 logger = logging.getLogger(__name__)
 
 #: The ``model`` value that sends a call to a hook (``BedrockClient``'s).
@@ -91,7 +93,7 @@ class LambdaHookConverseClient:
         self.lambda_arn = validate_lambda_hook_arn(lambda_arn)
         self.context = context
         self.max_retries = max_retries
-        self.meta = _Meta(region_name or os.environ.get("AWS_REGION"))
+        self.meta = _Meta(region_name or deployment_env.getenv("AWS_REGION"))
         self._bedrock = bedrock_client or BedrockClient(
             region=region_name,
             lambda_hook_staging_bucket=lambda_hook_staging_bucket

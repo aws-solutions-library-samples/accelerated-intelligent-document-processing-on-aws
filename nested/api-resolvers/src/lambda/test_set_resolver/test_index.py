@@ -418,6 +418,71 @@ def test_an_admin_updates_the_queue_settings(queues):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("lease", [1, 0, 480])
+def test_an_author_cannot_set_the_time_limit_through_update_test_set(queues, lease):
+    """The time limit is a queue setting, which updateTestSetQueue keeps for Admins."""
+    index, _, tracking = queues
+    before = _metadata(tracking)
+    with pytest.raises(
+        PermissionError, match="only an Admin can set claimLeaseMinutes"
+    ):
+        index.handler(
+            _event(
+                "updateTestSet",
+                {
+                    "input": {
+                        "id": TEST_SET_ID,
+                        "description": "changed",
+                        "claimLeaseMinutes": lease,
+                    }
+                },
+                groups=("Author",),
+            ),
+            None,
+        )
+    assert _metadata(tracking) == before
+
+
+@pytest.mark.unit
+def test_an_author_still_updates_a_test_sets_description(queues):
+    index, _, tracking = queues
+    result = index.handler(
+        _event(
+            "updateTestSet",
+            {"input": {"id": TEST_SET_ID, "description": "changed"}},
+            groups=("Author",),
+        ),
+        None,
+    )
+    assert result["description"] == "changed"
+    assert _metadata(tracking)["description"] == "changed"
+
+
+@pytest.mark.unit
+def test_an_admin_sets_the_time_limit_through_update_test_set(queues):
+    index, _, tracking = queues
+    result = index.handler(
+        _event(
+            "updateTestSet",
+            {"input": {"id": TEST_SET_ID, "claimLeaseMinutes": 90}},
+        ),
+        None,
+    )
+    assert result["claimLeaseMinutes"] == 90
+    assert _metadata(tracking)["TimeLimitMinutes"] == 90
+
+
+@pytest.mark.unit
+def test_every_admin_only_input_names_a_field_an_author_may_call(resolver):
+    """An entry for an Admin-only operation would be dead: the floor refuses it."""
+    index, _ = resolver
+    assert index.ADMIN_ONLY_INPUTS
+    for field, names in index.ADMIN_ONLY_INPUTS.items():
+        assert field not in index.ADMIN_ONLY_FIELDS
+        assert names
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("data", "message"),
     [

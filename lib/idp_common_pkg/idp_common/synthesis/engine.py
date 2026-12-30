@@ -32,6 +32,8 @@ its typed ``Generator`` facade (``seed_data.Generator.generate_batch``).
 
 from __future__ import annotations
 
+import glob
+import inspect
 import logging
 import os
 import re
@@ -420,6 +422,84 @@ def _render_without_remote_fetches() -> None:
     logger.info("SEED %s renderer loads local resources only", SEED_RENDERER)
 
 
+#: The directory of the fonts augraphy's Scribbles draws text with. The generator
+#: image bakes Indie Flower into ``/home/appuser/fonts`` and names it here; unset,
+#: it is ``fonts/`` under the working directory, the one Scribbles itself checks.
+FONT_DIR_VARIABLE = "IDP_SYNTHESIS_FONT_DIR"
+
+
+def baked_font_dir() -> Optional[str]:
+    """The absolute directory of the baked Scribbles fonts, or None without a ``.ttf``."""
+    directory = os.environ.get(FONT_DIR_VARIABLE) or os.path.join(os.getcwd(), "fonts")
+    directory = os.path.abspath(directory)
+    return directory if glob.glob(os.path.join(directory, "*.ttf")) else None
+
+
+def _scribbles_without_downloads() -> None:
+    """Make augraphy's Scribbles draw text only with the baked font, never a download.
+
+    SEED's augmentation tool builds each augraphy augmentation from the model's
+    JSON (``seed_data.augment._build_augmentation`` over ``AUGMENTATION_REGISTRY``),
+    so the model chooses Scribbles' ``scribbles_text_font``. Scribbles fetches any
+    value that is not a local file or directory with ``requests.get``, and with
+    ``"random"`` (its default) it downloads a font archive from Font Squirrel
+    whenever ``fonts/*.ttf`` under the working directory is empty. SEED has no
+    switch for either, so the registry's Scribbles is replaced with a subclass that
+    sets ``scribbles_text_font`` to the baked font's directory whatever the model
+    passed. The directory, not the ``.ttf`` file: given a file, Scribbles first
+    deletes ``fonts/`` under the working directory, which is where the image bakes
+    the font. Without a baked font, text scribbles are turned into line scribbles,
+    which need no font. The subclass keeps Scribbles' signature, so SEED's
+    parameter coercion reads the same defaults.
+
+    SEED's registry is read each time the tool builds an augmentation, so the
+    replacement must happen before ``generate_batch``. If SEED (or augraphy) has
+    changed shape, this logs a warning and changes nothing.
+    """
+    try:
+        from seed_data import augment as seed_augment
+    except ImportError as e:
+        # No augment extra: no augraphy, so nothing can draw scribbles.
+        logger.info("Scribbles font guard not needed: %s", e)
+        return
+    registry = getattr(seed_augment, "AUGMENTATION_REGISTRY", None)
+    if not isinstance(registry, dict) or "Scribbles" not in registry:
+        logger.warning("Scribbles font guard not applied: seed_data.augment changed")
+        return
+    base = registry["Scribbles"]
+    if getattr(base, "_baked_font_only", False):
+        return
+    font_dir = baked_font_dir()
+
+    class _BakedFontScribbles(base):  # type: ignore[misc, valid-type]
+        _baked_font_only = True
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            if args:
+                raise TypeError("Scribbles is built with keyword arguments only")
+            kwargs.pop("scribbles_text_font", None)
+            if font_dir:
+                kwargs["scribbles_text_font"] = font_dir
+            else:
+                kwargs["scribbles_type"] = "lines"
+            super().__init__(**kwargs)
+
+    try:
+        setattr(
+            _BakedFontScribbles.__init__,
+            "__signature__",
+            inspect.signature(base.__init__),
+        )
+    except (TypeError, ValueError):  # pragma: no cover - a C-level __init__
+        pass
+    _BakedFontScribbles.__name__ = base.__name__
+    registry["Scribbles"] = _BakedFontScribbles
+    logger.info(
+        "Scribbles draws text with %s only",
+        font_dir or "no font (line scribbles instead)",
+    )
+
+
 def _raise_seed_node_timeout() -> None:
     """Raise SEED's per-node timeout default (600s) for long high-quality runs.
 
@@ -442,8 +522,6 @@ def _raise_seed_node_timeout() -> None:
     """
     timeout_s = _seed_node_timeout_s()
     try:
-        import inspect
-
         from seed_data.stages.pipeline import build_pipeline_graph
 
         params = inspect.signature(build_pipeline_graph).parameters
@@ -500,6 +578,7 @@ def synthesize(
 
     _raise_seed_node_timeout()
     _render_without_remote_fetches()
+    _scribbles_without_downloads()
 
     generator = Generator(
         models=ModelConfig(**model_kwargs),

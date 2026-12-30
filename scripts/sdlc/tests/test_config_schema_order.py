@@ -59,11 +59,16 @@ def _repo_root() -> pathlib.Path:
     return pathlib.Path(__file__).resolve().parents[3]
 
 
-class _CfnSafeLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form intrinsics.
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _CfnSafeLoader(_YamlLoaderBase):
+    """A safe loader that tolerates CloudFormation short-form intrinsics.
 
     The schema block itself is plain data, but the surrounding template is full of
-    ``!Ref`` / ``!Sub`` / ``!GetAtt``, which SafeLoader rejects outright.
+    ``!Ref`` / ``!Sub`` / ``!GetAtt``, which a plain safe loader rejects outright.
     """
 
 

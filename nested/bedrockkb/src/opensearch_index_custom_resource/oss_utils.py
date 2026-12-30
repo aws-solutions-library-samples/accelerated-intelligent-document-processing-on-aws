@@ -14,14 +14,13 @@
 # OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 # SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import json
 import os
 import re
-from datetime import datetime
-from time import sleep
+from time import monotonic, sleep
 
 from aws_lambda_powertools import Logger
-from opensearchpy import NotFoundError
+from opensearchpy import AuthorizationException, NotFoundError
+from opensearchpy import ConnectionError as OpenSearchConnectionError
 
 logger = Logger(
     service="amazon_bedrock_knowledge_base_infra_setup_lambda",
@@ -107,39 +106,6 @@ MODEL_ID_TO_INDEX_REQUEST_MAP = {
     },
 }
 
-def get_access_policy(oss_client, policy_name):
-    policy_response = oss_client.get_access_policy(name=policy_name, type="data")
-    policy_details = policy_response["accessPolicyDetail"]
-    policy_version = policy_details["policyVersion"]
-    return {
-        "Policy": policy_details["policy"],
-        "Version": policy_version,
-        "PolicyName": policy_name,
-    }
-
-
-def update_access_policy(oss_client, updated_policy, policy_version, policy_name):
-    logger.info(updated_policy)
-    response = oss_client.update_access_policy(
-        name=policy_name,
-        policyVersion=policy_version,
-        policy=json.dumps(updated_policy),
-        description="Policy updated at {}".format(datetime.now()),
-        type="data",
-    )
-    logger.info(response)
-    logger.info("Updated data access policy, sleeping for 2 minutes for permissions to propagate")
-    sleep(120)
-
-
-def get_updated_access_policy_with_caller_arn(policy, caller_arn):
-    policy_copy = list(policy)
-    existing_principals = policy_copy[0]["Principal"]
-    if caller_arn not in existing_principals:
-        policy_copy[0]["Principal"] = [*existing_principals, caller_arn]
-    return policy_copy
-
-
 def create_index(oss_http_client, index_name, request_body):
     return oss_http_client.indices.create(index_name, body=request_body)
 
@@ -147,6 +113,37 @@ def create_index(oss_http_client, index_name, request_body):
 def index_exists(oss_http_client, index_name):
     """Whether an index of this name is already in the collection."""
     return bool(oss_http_client.indices.exists(index=index_name))
+
+
+#: How long a data access policy the stack has just made or changed may take to admit
+#: this function's role. The handler used to wait 120 seconds after editing the policy
+#: itself; this waits only as long as the service needs.
+ACCESS_WAIT_SECONDS = 300
+ACCESS_POLL_SECONDS = 10
+
+
+def wait_for_index_access(oss_http_client, index_name):
+    """Whether the index exists, once the collection lets this role ask.
+
+    The template grants this function's role in the data access policy, and
+    CloudFormation or Terraform makes or changes that policy just before this
+    resource runs, so the first requests can be refused (403) until the change
+    takes effect, and a collection endpoint made moments earlier may not answer
+    yet. Both are retried; any other error, or either one lasting beyond
+    ``ACCESS_WAIT_SECONDS``, is raised.
+    """
+    deadline = monotonic() + ACCESS_WAIT_SECONDS
+    while True:
+        try:
+            return index_exists(oss_http_client, index_name)
+        except (AuthorizationException, OpenSearchConnectionError) as e:
+            if monotonic() >= deadline:
+                raise
+            logger.info(
+                "Collection refused or did not answer the request ({}); waiting for "
+                "the data access policy and the endpoint to take effect".format(e)
+            )
+            sleep(ACCESS_POLL_SECONDS)
 
 
 def create_index_with_retries(oss_http_client, index_name, request_body):

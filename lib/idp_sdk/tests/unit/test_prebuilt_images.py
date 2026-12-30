@@ -11,6 +11,7 @@ an otherwise accepted layout.
 
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import hashlib
 import io
@@ -382,6 +383,142 @@ def test_the_main_template_depends_on_the_prebuilt_image_list(checkout):
     deps = publisher.get_component_dependencies()["main"]
     assert "/elsewhere/oci/images.json" in deps
     assert publish_mod.IMAGE_LAYOUT_DIR + "/images.json" not in deps
+
+
+# --------------------------------------------------------------------------- #
+# The third-party notice and sources steps run on the prebuilt layout
+# --------------------------------------------------------------------------- #
+
+
+def _layout_elsewhere(checkout: Path, *, scan_inputs: bool) -> Path:
+    """An accepted layout moved out of the checkout's own build directory.
+
+    Out of ``.aws-sam/images/oci`` on purpose, so a step that reads the fixed build
+    directory instead of the publish's layout finds nothing there.
+    """
+    built = _layout(checkout)
+    layout = checkout.parent / "elsewhere" / "oci"
+    layout.parent.mkdir(parents=True)
+    built.rename(layout)
+    if scan_inputs:
+        for relative in prebuilt_images.SCAN_INPUTS:
+            (prebuilt_images.work_dir_for(layout) / relative).mkdir(parents=True)
+    return layout
+
+
+def _prebuilt_publisher(checkout, monkeypatch, layout):
+    monkeypatch.setenv("IDP_SKIP_DOCKERFILE_IMAGES", "1")
+    monkeypatch.setattr(images, "build_images", _no_build)
+    monkeypatch.setattr(images, "specs_from_inventory", lambda _root: list(SPECS))
+    publisher = make_publisher()
+    monkeypatch.setattr(publisher, "_published_image_specs", lambda specs: specs)
+    monkeypatch.setattr(publisher, "_bundled_feature_dirs", lambda: [])
+    publisher.prebuilt_images = layout
+    publisher.use_prebuilt_images()
+    return publisher
+
+
+def test_the_scan_reads_the_build_cache_beside_the_prebuilt_layout(
+    checkout, monkeypatch
+):
+    layout = _layout_elsewhere(checkout, scan_inputs=True)
+    publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
+    assert publisher.image_work_dir == str(layout.parent / "work")
+    assert "build cache is not beside" not in _output(publisher)
+
+
+def test_a_missing_build_cache_beside_the_layout_is_reported(checkout, monkeypatch):
+    layout = _layout_elsewhere(checkout, scan_inputs=False)
+    publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
+    output = _output(publisher)
+    assert "build cache is not beside the prebuilt layout" in output
+    assert "maven-repository" in output and "archives" in output
+
+
+def test_the_notice_step_scans_and_marks_the_prebuilt_layout(checkout, monkeypatch):
+    layout = _layout_elsewhere(checkout, scan_inputs=True)
+    publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
+    seen = {}
+
+    @dataclasses.dataclass
+    class Found:
+        manifest_sha256: str = ""
+
+    def fake_scan(layout_dir, work_dir, **_kwargs):
+        seen["scan"] = (Path(layout_dir), Path(work_dir))
+        return Found()
+
+    def fake_mark(layout_dir, _found, **_kwargs):
+        seen["mark"] = Path(layout_dir)
+        return {}
+
+    third_party = publish_mod.third_party
+    monkeypatch.setattr(third_party, "scan_built_images", fake_scan)
+    monkeypatch.setattr(third_party, "refuse_forbidden_in_images", lambda _f: None)
+    monkeypatch.setattr(third_party, "add_notices_to_images", fake_mark)
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+
+    publisher.add_third_party_notices_to_images()
+
+    assert seen["scan"] == (layout, layout.parent / "work")
+    assert seen["mark"] == layout
+
+
+def test_the_forbidden_content_check_runs_on_the_prebuilt_layout(
+    checkout, monkeypatch
+):
+    layout = _layout_elsewhere(checkout, scan_inputs=True)
+    publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
+    third_party = publish_mod.third_party
+    monkeypatch.setattr(
+        third_party,
+        "scan_built_images",
+        lambda layout_dir, *_a, **_k: types.SimpleNamespace(layout=Path(layout_dir)),
+    )
+
+    def refuse(found):
+        raise third_party.publishing.NoticeError(f"refused {found.layout}")
+
+    monkeypatch.setattr(third_party, "refuse_forbidden_in_images", refuse)
+    with pytest.raises(Exception, match=f"refused {layout}"):
+        publisher.add_third_party_notices_to_images()
+
+
+def test_the_parallel_scan_reads_the_prebuilt_layout(checkout, monkeypatch):
+    layout = _layout_elsewhere(checkout, scan_inputs=True)
+    publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
+    publisher.third_party_images_found = None
+    monkeypatch.delenv("IDP_THIRD_PARTY_NOTICE", raising=False)
+    monkeypatch.setattr(
+        publish_mod.third_party,
+        "scan_built_images",
+        lambda layout_dir, work_dir, **_k: (Path(layout_dir), Path(work_dir)),
+    )
+    future, executor = publisher.start_third_party_scan()
+    try:
+        assert future.result() == (layout, layout.parent / "work")
+    finally:
+        executor.shutdown(wait=True)
+
+
+def test_the_sources_step_checks_the_prebuilt_layout(checkout, monkeypatch):
+    layout = _layout_elsewhere(checkout, scan_inputs=True)
+    publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
+    publisher.s3_client, publisher.bucket = object(), "b"
+    publisher.prefix_and_version, publisher.version = "idp/1.0", "1.0"
+    monkeypatch.setattr(publisher, "check_web_ui_lockfile_sources", lambda: None)
+    monkeypatch.setattr(publisher, "extension_source_targets", lambda: [])
+    seen = {}
+
+    def fake_publish_all(_s3, _bucket, _prefix, _root, layouts, _cache, _v, **kw):
+        seen["layouts"], seen["work_dir"] = list(layouts), Path(kw["work_dir"])
+        return types.SimpleNamespace(release=None, extensions=[])
+
+    monkeypatch.setattr(
+        publish_mod.third_party_sources.release, "publish_all_sources", fake_publish_all
+    )
+    publisher.publish_third_party_sources()
+    assert seen == {"layouts": [layout], "work_dir": layout.parent / "work"}
 
 
 def _recording_tools(monkeypatch, which=lambda c: f"/usr/bin/{c}"):

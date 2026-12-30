@@ -138,6 +138,7 @@ def image_build_options(command):
         kwargs["image_request"] = {
             "mirror_flags": flags,
             "remote_arm64_builder": kwargs.pop("remote_arm64_builder"),
+            "third_party_sources": kwargs.pop("third_party_sources"),
             "platform_checkout": (
                 str(platform_checkout) if platform_checkout is not None else None
             ),
@@ -161,6 +162,15 @@ def image_build_options(command):
                 "(docs/dependency-mirroring.md)."
             ),
         )(wrapper)
+    wrapper = click.option(
+        "--third-party-sources/--no-third-party-sources",
+        "third_party_sources",
+        default=True,
+        help="Check the extension's images against the platform checkout's "
+        "third-party-sources.json and publish the source of their third-party "
+        "components under <base>/<version>/sources/ (default: on; "
+        "--no-third-party-sources is for developer publishes). Matches `idp-cli publish`.",
+    )(wrapper)
     wrapper = click.option(
         "--extension-root",
         "extension_root",
@@ -303,6 +313,16 @@ def build(project_dir: Path) -> None:
     "is built or uploaded. See 'Terraform hosts' in "
     "docs/feature-platform-developer-guide.md.",
 )
+@click.option(
+    "--third-party-notice",
+    "third_party_notice",
+    type=click.Choice(["on", "off"]),
+    default=None,
+    help="Generate the extension's third-party notice (THIRD-PARTY-LICENSES.txt and "
+    "third-party-inventory.json) from its images and UI and upload it to "
+    "<extension base>/<version>/. Default: IDP_THIRD_PARTY_NOTICE, then on; the "
+    "same setting as idp-cli publish.",
+)
 @image_build_options
 def publish(
     project_dir: Path,
@@ -313,6 +333,7 @@ def publish(
     register_with_simulator: Optional[str],
     simulator_product_code: Optional[str],
     publish_terraform: bool,
+    third_party_notice: Optional[str],
     image_request: dict,
 ) -> None:
     """Validate → build → upload → update latest.json. Prints a Launch Stack URL on success.
@@ -336,6 +357,7 @@ def publish(
             simulator_product_code=simulator_product_code,
             image_request=image_request,
             terraform=publish_terraform,
+            third_party_notice=third_party_notice,
         )
     except (ManifestError, RuntimeError, ValueError) as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -763,6 +785,9 @@ def deploy_pack_cmd(
                     region=region,
                     console=console,
                     make_public=make_public,
+                    third_party_sources=(image_request or {}).get(
+                        "third_party_sources"
+                    ),
                 )
             except (RuntimeError, ValueError) as exc:
                 console.print(f"[red]✗ Host accelerator publish failed: {exc}[/red]")
@@ -1976,7 +2001,8 @@ def init_cmd(
 
     Copies the template into <PROJECT_DIR> and substitutes the placeholder
     featureId / displayName / version literals throughout (feature.yaml,
-    template.yaml, package.json, entry.tsx, App.tsx, handler.py, README.md).
+    template.yaml, package.json, App.tsx, handler.py, README.md). The UI's
+    entry.tsx reads them from feature.yaml at build time.
     Skips node_modules/, dist/, __pycache__/. Refuses to overwrite an
     existing directory.
     """
@@ -2397,8 +2423,11 @@ def seller_service_export_trust_bundle_cmd(
 @click.option(
     "--private",
     is_flag=True,
-    help="Do NOT set public-read. The pointer is read by extensions in arbitrary "
-    "buyer accounts, so it normally must be public — like the template beside it.",
+    help="Make the pointer private: add no bucket-policy statement for it, and "
+    "remove the one an earlier public run added. A wider grant on the extension's "
+    "prefix (publish --public) still covers it. The pointer is read by extensions "
+    "in arbitrary buyer accounts, so it normally must be public, like the template "
+    "beside it.",
 )
 def seller_service_publish_endpoint_cmd(
     region: str,

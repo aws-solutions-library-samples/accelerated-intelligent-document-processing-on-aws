@@ -412,3 +412,62 @@ def test_every_source_package_is_in_the_built_wheel(pyproject: Path) -> None:
         "If the omission is intended, add '<dist>/<dotted.package>' to "
         "WHEEL_OMISSIONS_ALLOWED in this file with a reason."
     )
+
+
+#: Directory names that hold test code and fixtures. A wheel member with one of
+#: these as a directory component is test code installed into every function image
+#: that installs the distribution. Module file names are not matched: the SDK ships
+#: real modules called ``load_test.py`` and ``test_studio_processor.py``.
+TEST_CODE_DIR_NAMES = frozenset({"tests", "test", "manual_tests"})
+
+
+def _test_code_entries(entries: tuple[str, ...]) -> list[str]:
+    return sorted(
+        name
+        for name in entries
+        if TEST_CODE_DIR_NAMES & set(name.split("/")[:-1])
+        or name.rsplit("/", 1)[-1] == "conftest.py"
+    )
+
+
+@pytest.mark.parametrize("pyproject", _pyprojects(), ids=lambda p: p.parent.name)
+def test_no_built_wheel_carries_test_code(pyproject: Path) -> None:
+    """The built wheel holds no ``tests/``, ``test/`` or ``manual_tests/`` package.
+
+    Function images install the first-party wheels (``idp_sdk/_core/images``), so
+    whatever a wheel carries is in every image that names the distribution.
+    ``idp_common_pkg``'s ``packages.find`` once had no ``include``, so it took every
+    top-level package beside ``idp_common``: ``tests``, a regular package with an
+    ``__init__.py``, and ``manual_tests``, a PEP 420 directory that pyproject's
+    ``namespaces = true`` default counts. The shared install layer of every image
+    that installs ``idp_common`` held both.
+    """
+    entries = _wheel_entries(pyproject)
+    assert entries, f"{pyproject} built an empty wheel"
+    found = _test_code_entries(entries)
+    assert not found, (
+        f"{pyproject.relative_to(REPO_ROOT)}: the built wheel carries test code, "
+        f"which every image installing it would ship ({len(found)} files, first: "
+        f"{found[:5]}). Restrict `[tool.setuptools.packages.find]` with an "
+        "`include` naming only the library's own packages."
+    )
+
+
+def test_the_test_code_check_reads_directories_not_module_names() -> None:
+    """Pin both directions of the matcher on synthetic member names."""
+    assert _test_code_entries(
+        (
+            "tests/__init__.py",
+            "manual_tests/agents/run.py",
+            "pkg/sub/test/helpers.py",
+            "pkg/conftest.py",
+        )
+    ) == [
+        "manual_tests/agents/run.py",
+        "pkg/conftest.py",
+        "pkg/sub/test/helpers.py",
+        "tests/__init__.py",
+    ]
+    assert not _test_code_entries(
+        ("pkg/load_test.py", "pkg/test_studio_processor.py", "pkg/testing/x.py")
+    )

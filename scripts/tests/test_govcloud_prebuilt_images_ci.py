@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from idp_sdk._core.prebuilt_images import SCAN_INPUTS, work_dir_for
 
 ROOT = Path(__file__).resolve().parents[2]
 GITLAB = ROOT / ".gitlab-ci.yml"
@@ -81,7 +82,14 @@ def test_the_build_writes_the_layout_it_hands_on(ci):
         "python3 -m idp_sdk._core.prebuilt_images_cli build" in line
         for line in _script(build)
     )
-    assert build["artifacts"]["paths"] == [f"{LAYOUT}/"]
+    # The layout, and the build cache the deploy's third-party scan reads beside it,
+    # at the work directory prebuilt_images.work_dir_for names.
+    work = Path(LAYOUT).parent / "work"
+    assert build["artifacts"]["paths"] == [
+        f"{LAYOUT}/",
+        *(f"{(work / relative).as_posix()}/" for relative in SCAN_INPUTS),
+    ]
+    assert work_dir_for(Path(LAYOUT)) == work
 
 
 def test_the_full_image_build_has_its_own_resource_and_time_budget(ci):
@@ -164,6 +172,13 @@ def test_govcloud_validation_has_one_optional_manual_trigger():
         },
         {
             "if": '$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE != "schedule"',
+            "when": "manual",
+            "allow_failure": True,
+        },
+        # The released commit: `make release` pushes main, and GitLab runs no
+        # tag pipeline (see govcloud_test_request).
+        {
+            "if": '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE != "schedule"',
             "when": "manual",
             "allow_failure": True,
         },

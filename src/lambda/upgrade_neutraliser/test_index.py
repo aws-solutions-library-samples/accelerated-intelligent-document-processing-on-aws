@@ -16,9 +16,9 @@ import index
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.stub import Stubber
+
 from conftest import OLD_EVENTS, PATTERN_ID, ROOT, ROOT_ID
 from conftest import summary as summary_of
-
 from idp_common.cfn import custom_resource as cr
 from idp_common.cfn import testing, upgrade_shim
 

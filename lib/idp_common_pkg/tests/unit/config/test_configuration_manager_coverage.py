@@ -1363,6 +1363,118 @@ class TestBdaProjectOwnedBy:
 
 
 @pytest.mark.unit
+@mock_aws
+class TestProfilesForBdaProject:
+    """Every profile a sync naming a project would write through it."""
+
+    def _seed(self, monkeypatch):
+        table = _make_table()
+        manager = _manager(monkeypatch)
+        for profile in ("a", "b", "c"):
+            manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version=profile)
+        return manager, table
+
+    def test_a_profile_that_links_it_and_one_it_was_created_for(self, monkeypatch):
+        manager, table = self._seed(monkeypatch)
+        manager.set_bda_project_arn("a", ARN)
+        table.put_item(Item={"Configuration": "BdaProject#b", "ProjectArn": ARN})
+        table.put_item(
+            Item={"Configuration": "TextractInsightsProject#c", "ProjectArn": ARN}
+        )
+        manager.set_bda_project_arn("c", OTHER_ARN)
+
+        assert manager.profiles_for_bda_project(ARN) == ["a", "b", "c"]
+        assert manager.profiles_for_bda_project(OTHER_ARN) == ["c"]
+
+    def test_a_project_no_profile_uses(self, monkeypatch):
+        manager, _ = self._seed(monkeypatch)
+        assert manager.profiles_for_bda_project(ARN) == []
+
+    def test_a_deleted_profile_the_project_was_created_for_is_not_named(
+        self, monkeypatch
+    ):
+        """Its project row outlives it, and would otherwise refuse every Author."""
+        manager, table = self._seed(monkeypatch)
+        table.put_item(Item={"Configuration": "BdaProject#gone", "ProjectArn": ARN})
+        assert manager.profiles_for_bda_project(ARN) == []
+
+    def test_an_empty_arn_reads_nothing(self):
+        mock_table = Mock()
+        manager = _mock_table_manager(mock_table)
+        assert manager.profiles_for_bda_project("") == []
+        mock_table.scan.assert_not_called()
+
+    def test_every_page_is_read_and_a_failed_read_raises(self):
+        mock_table = Mock()
+        mock_table.scan.side_effect = [
+            {
+                "Items": [{"Configuration": f"{CONFIG_TYPE_CONFIG}#a"}],
+                "LastEvaluatedKey": {"Configuration": "k1"},
+            },
+            {"Items": [{"Configuration": "BdaProject#default"}]},
+        ]
+        manager = _mock_table_manager(mock_table)
+        assert manager.profiles_for_bda_project(ARN) == ["a", "default"]
+        assert mock_table.scan.call_args_list[1].kwargs["ConsistentRead"] is True
+
+        mock_table.scan.side_effect = _client_error(
+            "ProvisionedThroughputExceededException", "Scan"
+        )
+        with pytest.raises(ClientError):
+            manager.profiles_for_bda_project(ARN)
+
+
+@pytest.mark.unit
+class TestRevisionRunRefusal:
+    """Which revision a caller who is not an Admin may choose to run."""
+
+    @staticmethod
+    def _manager(monkeypatch, published, refusal):
+        manager = _mock_table_manager(Mock())
+        monkeypatch.setattr(manager, "resolve_published_revision", lambda p: published)
+        monkeypatch.setattr(manager, "profile_write_refusal", lambda p: refusal)
+        return manager
+
+    def test_no_revision_and_the_published_revision_are_open(self, monkeypatch):
+        manager = self._manager(monkeypatch, 5, "Admin only")
+        assert manager.revision_run_refusal("default", None) is None
+        assert manager.revision_run_refusal("default", 5) is None
+        assert manager.revision_run_refusal("default", "5") is None
+
+    @pytest.mark.parametrize("revision", [4, 6, -1])
+    def test_another_revision_of_an_admin_only_profile_is_refused(
+        self, monkeypatch, revision
+    ):
+        manager = self._manager(monkeypatch, 5, "Admin only")
+        refusal = manager.revision_run_refusal("default", revision)
+        assert refusal is not None
+        assert "Only an Admin" in refusal
+        assert "'default'" in refusal
+
+    def test_another_revision_of_a_writable_profile_is_open(self, monkeypatch):
+        manager = self._manager(monkeypatch, 5, None)
+        assert manager.revision_run_refusal("lending", 2) is None
+
+    def test_a_profile_with_no_published_revision(self, monkeypatch):
+        assert (
+            self._manager(monkeypatch, None, "Admin only").revision_run_refusal(
+                "default", 1
+            )
+            is not None
+        )
+        assert (
+            self._manager(monkeypatch, None, None).revision_run_refusal("lending", 1)
+            is None
+        )
+
+    def test_a_revision_that_is_not_a_number(self, monkeypatch):
+        manager = self._manager(monkeypatch, 5, None)
+        assert manager.revision_run_refusal("lending", "x") == (
+            "revision must be a whole number"
+        )
+
+
+@pytest.mark.unit
 class TestLabelChangeRefusal:
     @pytest.mark.parametrize(
         "stored, requested",

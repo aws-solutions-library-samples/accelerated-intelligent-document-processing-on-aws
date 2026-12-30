@@ -401,6 +401,24 @@ ROW_KEY_EXTENSION = "x-aws-idp-row-key"
 #: object both reach without a new parameter on every scheduler.
 _ROW_KEYS_ATTR = "__idp_row_keys__"
 
+#: Set on a shard transport model that carries the multi-instance detection probe
+#: (#772). Same carrier as the row keys, for the same reason: both runtimes and the
+#: Step Functions shard and merge steps receive the model the service built.
+#: :func:`extract_one_shard` removes the probe from a shard's fields only when the
+#: model carries it, so a class that declares a property of the same name (for
+#: which ``augment_schema_with_probe`` adds no probe) keeps its own field.
+_INSTANCE_PROBE_ATTR = "__idp_instance_probe__"
+
+#: The response key under which a probed shard reports its own count: an ``int``,
+#: or ``None`` when the shard was asked and gave no usable answer. Absent when the
+#: shard was not probed, including a shard persisted before the probe reached the
+#: sharded path, so "not probed" is never read as a count.
+SHARD_INSTANCE_PROBE_KEY = "_shard_instance_probe"
+
+#: The merged metering marker the service reads (and removes) after a sharded
+#: merge: ``{"value", "per_shard", "shards_probed", "num_shards"}``.
+MERGED_INSTANCE_PROBE_KEY = "_merged_instance_probe"
+
 #: A normalised value held by more rows than this does not, on its own, make two
 #: rows candidates for the unkeyed duplicate check (#3034). Such a value (a
 #: currency, a status) says little about identity, and comparing every row that
@@ -502,6 +520,77 @@ def attach_row_keys(
 def _row_keys_of(data_format: type[BaseModel]) -> dict[str, tuple[str, ...]]:
     keys = getattr(data_format, _ROW_KEYS_ATTR, None)
     return keys if isinstance(keys, dict) else {}
+
+
+def attach_instance_probe(data_format: type[BaseModel]) -> None:
+    """Mark ``data_format`` as carrying the multi-instance detection probe (#772)."""
+    setattr(data_format, _INSTANCE_PROBE_ATTR, True)
+
+
+def carries_instance_probe(data_format: Any) -> bool:
+    """Whether ``data_format`` was marked by :func:`attach_instance_probe`."""
+    return getattr(data_format, _INSTANCE_PROBE_ATTR, False) is True
+
+
+def _take_shard_probe(
+    data_format: Any, extracted_fields: Any, response: dict[str, Any]
+) -> tuple[bool, int | None]:
+    """Remove the probe from a freshly extracted shard; return ``(probed, value)``.
+
+    The probe comes out of the shard's fields, and out of the shard agent's inline
+    per-field assessment, before either is persisted, assessed or merged, so no
+    later step sees it as a declared field. ``probed`` is False when the model
+    does not carry the probe.
+    """
+    if not carries_instance_probe(data_format):
+        return False, None
+    from idp_common.extraction.instance_probe import (
+        INSTANCE_PROBE_FIELD,
+        pop_probe_value,
+    )
+
+    value = pop_probe_value(extracted_fields)
+    inline = (response.get("metering") or {}).get("_integrated_field_assessment")
+    if isinstance(inline, dict):
+        inline.pop(INSTANCE_PROBE_FIELD, None)
+    return True, value
+
+
+def _persisted_probe(response: dict[str, Any]) -> dict[str, Any]:
+    """``{"instance_probe": value}`` for a probed shard's persisted record, else {}."""
+    if SHARD_INSTANCE_PROBE_KEY in response:
+        return {"instance_probe": response[SHARD_INSTANCE_PROBE_KEY]}
+    return {}
+
+
+def _merged_instance_probe(
+    results: list[tuple[Any, dict[str, Any]]],
+) -> dict[str, Any] | None:
+    """The section's lower-bound document count from its shards' probes (#772).
+
+    Each probed shard answered how many documents of the class its own pages hold.
+    The section holds at least the largest of those answers, so the maximum is a
+    lower bound: summing would count a document that spans a shard boundary twice.
+    None when no shard was probed.
+    """
+    per_shard: list[int | None] = []
+    probed = 0
+    for _data, response in results:
+        if isinstance(response, dict) and SHARD_INSTANCE_PROBE_KEY in response:
+            probed += 1
+            value = response.get(SHARD_INSTANCE_PROBE_KEY)
+            per_shard.append(value if isinstance(value, int) else None)
+        else:
+            per_shard.append(None)
+    if not probed:
+        return None
+    answered = [v for v in per_shard if v is not None]
+    return {
+        "value": max(answered) if answered else None,
+        "per_shard": per_shard,
+        "shards_probed": probed,
+        "num_shards": len(results),
+    }
 
 
 def _row_key_value(row: Any, fields: tuple[str, ...]) -> tuple[str, ...] | None:
@@ -800,6 +889,9 @@ def _merge_shard_results(
     - ``merged_metering["_shard_process_trace"]`` records how many shards ran and
       their page ranges, which is what the processing report's flow reads
       (#2801). The scheduler adds the runtime and its parallelism.
+    - ``merged_metering["_merged_instance_probe"]`` holds the multi-instance
+      detection count when any shard was probed (#772): the largest shard answer,
+      a lower bound for the section (:func:`_merged_instance_probe`).
 
     List membership is decided by ``data_format`` field types (not the runtime
     value) so an optional ``list | None`` returned as ``None`` by one shard and
@@ -905,6 +997,11 @@ def _merge_shard_results(
             "num_shards": len(results),
             "page_ranges": page_ranges,
         }
+    # #772: the shards' own document counts, reduced to a lower bound for the
+    # section. Not in any shard's metering, which is persisted and summed.
+    instance_probe = _merged_instance_probe(results)
+    if instance_probe is not None:
+        merged_metering[MERGED_INSTANCE_PROBE_KEY] = instance_probe
 
     return merged_dict, merged_metering, conflicts
 
@@ -1171,8 +1268,10 @@ class S3ShardPersistence:
     """Idempotent per-shard result persistence in S3.
 
     Stores ``{"extracted_fields": {...}, "metering": {...}, "page_start": int,
-    "page_end": int, "timestamp": str}`` at :func:`shard_result_key`. ``load``
-    returns that dict (or ``None`` if absent / unreadable).
+    "page_end": int, "timestamp": str}`` at :func:`shard_result_key`, plus
+    ``instance_probe`` (an int or null) for a shard that carried the
+    multi-instance detection probe (#772). ``load`` returns that dict (or ``None``
+    if absent / unreadable).
     """
 
     def __init__(self, bucket: str, execution_arn: str, s3_client: Any | None = None):
@@ -1430,6 +1529,8 @@ async def extract_one_shard(
                 hit_response: dict[str, Any] = {
                     "metering": _resumed_metering(cached.get("metering", {}))
                 }
+                if "instance_probe" in cached:
+                    hit_response[SHARD_INSTANCE_PROBE_KEY] = cached["instance_probe"]
                 if cached.get("assessment") is not None:
                     hit_response["_shard_assessment"] = {
                         "assessment": cached.get("assessment"),
@@ -1495,6 +1596,8 @@ async def extract_one_shard(
         response = {
             "metering": _resumed_metering(cached_extraction.get("metering", {}))
         }
+        if "instance_probe" in cached_extraction:
+            response[SHARD_INSTANCE_PROBE_KEY] = cached_extraction["instance_probe"]
     else:
         if shard_runner is None:
             raise ValueError(
@@ -1533,6 +1636,12 @@ async def extract_one_shard(
             )
             raise
         extracted_fields = data.model_dump(mode="json")
+        # #772: the multi-instance detection probe, removed before anything
+        # persists, assesses or merges the shard. A record persisted without
+        # ``instance_probe`` reads as "not probed" on a later resume.
+        probed, probe_value = _take_shard_probe(data_format, extracted_fields, response)
+        if probed:
+            response[SHARD_INSTANCE_PROBE_KEY] = probe_value
         # Earlier failed attempts of this shard, folded in once, here, where the
         # agent actually ran: a resumed or skipped shard reuses persisted metering
         # that already holds them.
@@ -1554,6 +1663,7 @@ async def extract_one_shard(
                     "extracted_fields": extracted_fields,
                     "metering": response.get("metering", {}),
                     "assessment_pending": True,
+                    **_persisted_probe(response),
                 },
             )
 
@@ -1625,6 +1735,7 @@ async def extract_one_shard(
         persisted: dict[str, Any] = {
             "extracted_fields": extracted_fields,
             "metering": response.get("metering", {}),
+            **_persisted_probe(response),
         }
         if shard_assessment is not None:
             persisted["assessment"] = shard_assessment["assessment"]
@@ -1677,6 +1788,8 @@ def merge_shard_dicts(
             "metering": d.get("metering", {}),
             "_shard_page_range": [d.get("page_start", 0), d.get("page_end", 0)],
         }
+        if "instance_probe" in d:
+            response[SHARD_INSTANCE_PROBE_KEY] = d["instance_probe"]
         if d.get("assessment") is not None:
             response["_shard_assessment"] = {
                 "assessment": d.get("assessment"),

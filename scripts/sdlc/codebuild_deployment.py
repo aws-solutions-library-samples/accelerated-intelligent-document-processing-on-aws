@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from collections import namedtuple
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
@@ -72,6 +73,10 @@ from idp_common.stepfunctions_history import (  # noqa: E402
     failing_state_is_resolvable,
     to_chronological,
 )
+
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 # Cap test/monitor commands so a hung inference run cannot consume the
 # CodeBuild job timeout and prevent stack cleanup from running (leaks ~116
@@ -513,8 +518,9 @@ STARTUP_SWEEPS = (
         fails_run=True,
         why=(
             "Fatal. The ceiling is five VPCs per region and this sweep is the "
-            "only thing that removes the `*-apigw-vpc` stacks a failed manual "
-            "VPC test leaves behind, so an inert sweep walks the account into a "
+            "only thing that removes the historical `<run stack>-apigw-vpc` "
+            "stacks left by the older harness that stood up a VPC per run, so "
+            "an inert sweep walks the account into a "
             "bound that fails every VPC-requiring deploy — and VPC teardown has "
             "its own orphaned-ENI mode, so what it leaves gets harder to remove "
             "the longer it sits. The limit is stated in this reaper's own stuck- "
@@ -695,23 +701,19 @@ def _first_failure_reason(existing, candidate):
 #: Stacks the Step 0 stack and bucket sweeps leave standing, the only two sweeps
 #: that read this set. The stack sweep spares each one and its `-iam` pre-stack
 #: (`_is_exempt_stack_or_pre_stack`); the bucket sweep spares every bucket named
-#: for it (`_named_for_exempt_stack`). Without the set, the stack sweep would take
-#: that stack and its pre-stack, and the bucket sweep its buckets, once each
-#: passed that sweep's age gate. The stack sweep lists such a stack in either
-#: status an update in place completes or rolls back to (`UPDATE_COMPLETE`,
-#: `UPDATE_ROLLBACK_COMPLETE`), though not while an update is in progress or
-#: after one stops in `UPDATE_ROLLBACK_FAILED`, and past its gate keeps one it
-#: lists only for a retention marker, which a run writes for its own stack alone.
-#: Past its gate, the bucket sweep keeps a bucket only while a stack of its run
-#: survives, read through a run prefix that `idp-ux-nightly` does not carry.
-#: That name is reserved for a review stack that outlives every run, updated in
-#: place rather than created per run. Each sweep asks the set ahead of its age
-#: gate and of the run-prefix protection it applies, so a name it spares is
-#: counted as not examined, never reported as an item whose age could not be
-#: established (#1445). The BDA, IAM-role, IAM-policy and KMS-key sweeps do not
-#: read the set: each reaps only names carrying a run prefix, and
-#: test_startup_sweep_outcomes.py computes that no name opening with a member's
-#: name carries one.
+#: for it (`_named_for_exempt_stack`). Every Step 0 sweep that selects by name
+#: reaps only names carrying a run prefix (`_IDP_RUN_PREFIX_RE`), and no name
+#: opening with a member's carries one, which test_startup_sweep_outcomes.py
+#: computes for every member, so the run-prefix requirement already passes these
+#: stacks and their buckets over. The two sweeps still ask the set first, as a
+#: second line behind that requirement: they are the two that once selected by
+#: a bare `idp-` prefix, and without the set a change to the run-prefix pattern
+#: alone would reach a stack that outlives every run, updated in place rather
+#: than created per run. Each sweep asks the set ahead of its age gate and of the
+#: run-prefix protection it applies, so a name it spares is counted as not
+#: examined, never reported as an item whose age could not be established
+#: (#1445). The BDA, IAM-role, IAM-policy and KMS-key sweeps do not read the set:
+#: each has always reaped only names carrying a run prefix.
 #: Registered in scripts/tests/gate_exemptions.json.
 SWEEP_EXEMPT_STACK_NAMES = frozenset({"idp-ux-nightly", "idp-loadprobe"})
 
@@ -745,12 +747,12 @@ def _is_exempt_stack_or_pre_stack(name: str) -> bool:
     `_named_for_exempt_stack` takes every `<stack>-…`, and kept to those two on
     purpose. That sweep reaches it only for top-level stacks, having passed over
     every nested stack first, so the long-lived stack's nested stacks never
-    depend on it. Any other top-level stack named `<stack>-…` is a stack of its
-    own, which, were it spared, would hold its IAM roles until somebody removed
-    it by hand, so it is reaped like the rest once it passes the age gate: a
-    throwaway somebody named after the long-lived stack, and equally a feature
-    extension installed into it under the default stack name
-    `<stack>-feature-<id>`.
+    depend on it. These two are the names counted as long-lived. Any other
+    top-level stack named `<stack>-…` is a stack of its own, such as a throwaway
+    somebody named after the long-lived stack, or a feature extension installed
+    into it under the default stack name `<stack>-feature-<id>`. It carries no
+    run prefix, so the stack sweep keeps it too, and counts it as not named for
+    a test run rather than as the long-lived stack's.
     """
     return any(name in (stack, f"{stack}-iam") for stack in SWEEP_EXEMPT_STACK_NAMES)
 
@@ -1201,11 +1203,16 @@ def build_publish_command(bucket_basename, prefix, region, iac=None):
     them, and from this x86_64 runner the publish would otherwise build the decider
     in an AWS CodeBuild arm64 build in the CI account on every pipeline (about 8
     minutes and 2.7 GB). The project's release does build them
-    (scripts/aws-release.sh); only CI leaves them out."""
+    (scripts/aws-release.sh); only CI leaves them out.
+
+    The third-party sources step is left out too (`--no-third-party-sources`):
+    this is a developer publish, no CI suite reads `sources/`, and fetching them
+    would make every deploy depend on their upstreams being reachable. The release
+    publishes them."""
     cmd = (
         "IDP_SKIP_DOCKERFILE_IMAGES=1 "
         f"idp-cli publish --source-dir . --bucket-basename {bucket_basename} "
-        f"--prefix {prefix} --region {region}"
+        f"--prefix {prefix} --region {region} --no-third-party-sources"
     )
     if (iac or IAC_CLOUDFORMATION) == IAC_TERRAFORM:
         cmd += " --terraform"
@@ -1712,8 +1719,9 @@ def create_iam_resources(
     changed.
 
     extension_runner (with terraform_deployer_arn): the Terraform deploy role also
-    gets TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, for a host deployed with
-    EnableExtensionTerraformRunner=true.
+    gets TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, the ECS grants a host deployed
+    with EnableExtensionTerraformRunner=true needed while it created the extension
+    Terraform runner (removed in 0.7.1; see that constant).
 
     Returns (role_arn, boundary_arn), or (None, None) on failure.
     """
@@ -3367,15 +3375,60 @@ def test_step12_api_rbac(stack_name):
     )
     result = run_command(cmd, check=False, timeout=1800)
     if result.returncode != 0:
-        # Surface the report location; the full report is in the build log.
+        # The failing cells themselves, so the summary row (and the Slack post
+        # read from it) says what failed; the full report is in the build log.
         return {
             "success": False,
-            "error": (
-                "API RBAC test failed (static scan or dynamic authorization "
-                f"matrix) — see {report_dir} output in build log"
+            "error": rbac_failure_detail(
+                f"{result.stdout or ''}\n{result.stderr or ''}"
             ),
         }
     return {"success": True}
+
+
+#: A failing cell in `make api-test`'s RESULT block: "✗ op[role]: detail" for a
+#: failure, "🛑 op[role]: detail" for a check that could not be run.
+_RBAC_CELL = re.compile(r"^(?:✗|🛑)\s+(\S+?\[[^\]]*\]):")
+_RBAC_TOTALS = re.compile(r"^(\d+) checks: .*\((\d+) hard fail\)$")
+
+
+def rbac_failure_detail(output):
+    """One line naming what made `make api-test` fail.
+
+    The dynamic matrix prints its failing cells after "=== RESULT ===" and ends
+    with a totals line; this names the first two cells and counts the rest. Only
+    the ``op[role]`` names are quoted: this text reaches the summary, the failure
+    email and Slack. With no RESULT block (the static scan or the harness itself
+    failed) it says so and points at the build log rather than quoting raw
+    output, which could carry an identifier from the stack under test.
+    """
+    cells, totals, in_result = [], None, False
+    for line in (output or "").splitlines():
+        text = line.strip()
+        if text == "=== RESULT ===":
+            cells, totals, in_result = [], None, True
+            continue
+        if not in_result:
+            continue
+        cell = _RBAC_CELL.match(text)
+        if cell:
+            cells.append(cell.group(1))
+            continue
+        found = _RBAC_TOTALS.match(text)
+        if found:
+            totals = found.groups()
+            in_result = False
+    if cells:
+        named = ", ".join(cells[:2])
+        if len(cells) > 2:
+            named += f" +{len(cells) - 2} more"
+        if totals:
+            named += f" ({totals[1]} hard fail of {totals[0]} checks)"
+        return f"API RBAC matrix: {named}"
+    return (
+        "API RBAC static scan or harness failed before the matrix reported "
+        "(see the build log)"
+    )
 
 
 def test_step11_test_compare(stack_name):
@@ -6119,10 +6172,10 @@ def _caller_principal_arn(sts=None) -> str:
     return arn
 
 
-class _CfnLongFormLoader(yaml.SafeLoader):
+class _CfnLongFormLoader(_YamlLoaderBase):
     """Reads a CloudFormation template with short-form intrinsics rewritten to
     long form (`!Sub x` → `{"Fn::Sub": x}`), so it can be re-emitted as JSON.
-    A SafeLoader whose one addition returns plain data."""
+    A safe loader whose one addition returns plain data."""
 
 
 def _cfn_long_form(loader, suffix, node):
@@ -6156,18 +6209,22 @@ TERRAFORM_MIGRATION_ROLE_ADDITIONS = (
 )
 
 
-#: What a Terraform host with EnableExtensionTerraformRunner=true needs beyond
-#: the service role, which grants nothing in ECS: the runner's resources exist only
-#: on a Terraform host, so no stack deployed through the service role creates them
-#: (scripts/sdlc/tests/test_service_role_can_deploy_nested_stacks.py reads them as
-#: never created). The weekly no-CloudFormation run deploys such a host
-#: (run_terraform_no_cloudformation). The cluster and task-definition lifecycle the
-#: aws provider's aws_ecs_cluster and aws_ecs_task_definition call: CreateCluster,
+#: What a Terraform host with EnableExtensionTerraformRunner=true needed beyond
+#: the service role, which grants nothing in ECS, while that host created the
+#: extension Terraform runner. The runner was removed in 0.7.1: such a host now
+#: keeps only the runner's state location (its bucket, boundary policy and host
+#: values), which the service role's own grants cover, and creates no ECS
+#: resource (test_weekly_terraform_no_cloudformation.py::
+#: test_the_runner_host_declares_no_ecs_resource), so nothing a deploy makes uses
+#: these grants. The weekly no-CloudFormation run deploys such a host
+#: (run_terraform_no_cloudformation) and still adds them. The cluster and
+#: task-definition lifecycle the aws provider's aws_ecs_cluster and
+#: aws_ecs_task_definition call: CreateCluster,
 #: RegisterTaskDefinition, DescribeTaskDefinition and DeregisterTaskDefinition on
 #: "*", because they take no resource ARN, and every other call on the clusters and
 #: task definitions whose names start with the managed prefix, which the runner's
 #: cluster (``<stack>-FeaturePlatformStack-ExtensionTerraformRunnerCluster-<hash>``)
-#: and task family (``<stack>-extension-terraform-runner``) do; and iam:PassRole to
+#: and task family (``<stack>-extension-terraform-runner``) did; and iam:PassRole to
 #: ecs-tasks only, which registering a task
 #: definition with a task and an execution role requires, on the same role-name
 #: prefix the service role's own PassRole grant already covers (``role/idp*``).
@@ -6245,7 +6302,7 @@ def terraform_deploy_role_template(
     """
     import copy
 
-    doc = yaml.load(service_role_template_text, Loader=_CfnLongFormLoader)  # nosec B506 - SafeLoader subclass
+    doc = yaml.load(service_role_template_text, Loader=_CfnLongFormLoader)  # nosec B506 - safe-loader subclass
     service = doc["Resources"]["CloudFormationServiceRole"]
     role = copy.deepcopy(service)
     props = role["Properties"]
@@ -10717,10 +10774,9 @@ def _report_age_unestablishable(names, consequence):
         )
 
 
-# Only reap *-apigw-vpc stacks older than this. A manual/local PRIVATE-VPC
-# test can legitimately be running concurrently with a CI job; a young stack
-# may be that in-flight test, so the age gate prevents this reaper from
-# deleting a VPC that is still in use. Historical leaks are always far older.
+# Only reap <run stack>-apigw-vpc stacks older than this, so a run still
+# tearing its VPC stack down is never raced. Historical leaks are always far
+# older.
 APIGW_VPC_STALE_AGE_SECONDS = 2 * 3600
 
 
@@ -10728,13 +10784,15 @@ def cleanup_stale_apigw_test_vpcs():
     """Reap OLD leftover apigw test VPC stacks (defense in depth).
 
     Routine CI no longer creates test VPCs (the every-run apigw test is the
-    no-VPC GLOBAL variant), so this exists to clean up historical `*-apigw-vpc`
-    stragglers and any left by a manual PRIVATE-VPC test whose teardown failed.
+    no-VPC GLOBAL variant), so this exists to clean up historical
+    `<run stack>-apigw-vpc` stragglers, named for a run (`_IDP_RUN_PREFIX_RE`), whose
+    teardown failed. A VPC stack with any other name, a manual test's included,
+    is not one this harness created and is left for whoever deployed it.
     Left unchecked these hold VPCs until the account hits its quota.
 
-    Age-gated (APIGW_VPC_STALE_AGE_SECONDS): a manual VPC test could be running
-    concurrently, so only stacks older than the threshold are deleted — never a
-    possibly-in-flight one. The gate fails CLOSED and its skip is reported in
+    Age-gated (APIGW_VPC_STALE_AGE_SECONDS): only stacks older than the
+    threshold are deleted, so a run still tearing its VPC stack down is never
+    raced. The gate fails CLOSED and its skip is reported in
     its own counter: a stack whose `CreationTime` the listing did not carry has
     an age that cannot be established, which is not the same claim as being old
     enough to delete (#1445).
@@ -10776,7 +10834,10 @@ def cleanup_stale_apigw_test_vpcs():
         ):
             for s in page.get("StackSummaries", []):
                 name = s.get("StackName", "")
-                if not (name.startswith("idp-") and name.endswith("-apigw-vpc")):
+                # A run's test VPC stack is `<run stack>-apigw-vpc`, so it carries
+                # the run prefix; any other `idp-…-apigw-vpc` is not this
+                # harness's to delete.
+                if not name.endswith("-apigw-vpc") or _run_prefix_of(name) is None:
                     continue
                 age = _listing_age_seconds(s.get("CreationTime"), now)
                 if age is None:
@@ -10791,7 +10852,7 @@ def cleanup_stale_apigw_test_vpcs():
                     skipped_young += 1
                     print(
                         f"[{name}] skipping — only {age / 60:.0f}m old "
-                        f"(may be an in-flight manual VPC test)"
+                        f"(its run may still be tearing it down)"
                     )
     except Exception as e:  # noqa: BLE001
         return _sweep_finding(
@@ -11408,8 +11469,11 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
     deploy. This startup reaper converges the account back to clean regardless
     of whether any individual run finished its own cleanup.
 
-    Targets top-level idp- stacks (main deploy stacks, their `-iam` stacks, and
-    the -apigw/-waf/-apigwpriv/-jobsapi probe stacks + their -iam stacks). A
+    Targets top-level stacks whose name carries a run prefix (idp-MMDD-HHMMSS,
+    `_IDP_RUN_PREFIX_RE`, the name generate_stack_name() gives): main deploy
+    stacks, their `-iam` stacks, and the -apigw/-waf/-apigwpriv/-jobsapi probe
+    stacks + their -iam stacks. A stack whose name merely opens with `idp-` is
+    not one this harness deployed and is never a candidate. A
     `-iam` stack is deleted only once its main stack no longer exists, asked with
     describe_stacks: the main stack deletes through the CFServiceRole the `-iam`
     stack holds, and deleting both in one pass stranded the main stack
@@ -11426,10 +11490,12 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
     run is never deleted. Never raises. Skips *-apigw-vpc (owned
     by cleanup_stale_apigw_test_vpcs), the persistent pipeline stack, and each
     SWEEP_EXEMPT_STACK_NAMES stack and its `-iam` pre-stack, whose names carry
-    no run prefix for anything below to protect, so the age gate alone would
-    take them. Only those two names (`_is_exempt_stack_or_pre_stack`): any
-    other top-level stack named for that stack is reaped like the rest. This
-    sweep and the bucket sweep are the only Step 0 sweeps that read that set.
+    no run prefix, so the run-prefix requirement already passes them over; the
+    set is asked first as a second line behind it. Only those two names
+    (`_is_exempt_stack_or_pre_stack`) are counted as long-lived; any other
+    top-level stack named for that stack carries no run prefix either and is
+    counted as not named for a test run. This sweep and the bucket sweep are
+    the only Step 0 sweeps that read that set.
 
     ONE enumeration of targets, `list_stacks`. Returns the Step 0 sweep outcome
     described at STARTUP_SWEEPS: an empty list only if the listing answered and
@@ -11479,6 +11545,7 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
         stale, skipped_young = [], 0
         skipped_retained = 0
         skipped_long_lived = 0
+        skipped_not_run = 0
         age_unestablishable = []
         #: {run_prefix: why} for a run whose marker read did not answer. Its own
         #: counter rather than folded into `skipped_retained`, because "retained
@@ -11531,9 +11598,12 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
         }
         kept_terraform_runs = set(terraform_runs or ())
         if terraform_runs is None:
+            # A label with no run prefix is never selected below, so only a
+            # run's label has a run to keep.
             for label in labels:
-                label_match = _IDP_RUN_PREFIX_RE.match(label)
-                kept_terraform_runs.add(label_match.group(1) if label_match else label)
+                label_run = _run_prefix_of(label)
+                if label_run is not None:
+                    kept_terraform_runs.add(label_run)
         skipped_terraform = 0
         directory_sweeps = []
         for s in summaries:
@@ -11549,8 +11619,12 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
             if _is_exempt_stack_or_pre_stack(name):
                 skipped_long_lived += 1
                 continue
-            match = _IDP_RUN_PREFIX_RE.match(name)
-            run_prefix = match.group(1) if match else name
+            run_prefix = _run_prefix_of(name)
+            if run_prefix is None:
+                # Not a name this harness gives a stack (generate_stack_name), so
+                # it is somebody else's, however it opens: never a candidate.
+                skipped_not_run += 1
+                continue
             if run_prefix in kept_terraform_runs:
                 skipped_terraform += 1
                 continue
@@ -11609,6 +11683,11 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
         if skipped_long_lived:
             print(
                 f"  ({skipped_long_lived} named for a long-lived stack, not examined)"
+            )
+        if skipped_not_run:
+            print(
+                f"  ({skipped_not_run} idp- stack(s) not named for a test run, "
+                "not examined)"
             )
         for run_prefix, why in sorted(markers_unreadable.items()):
             print(
@@ -11785,12 +11864,38 @@ def cleanup_stale_idp_stacks(terraform_runs=None, abandoned: list | None = None)
 # concurrent pipeline's in-flight buckets are never touched.
 IDP_BUCKET_STALE_AGE_SECONDS = 6 * 3600  # 6h
 
-# idp- run-prefix: "idp-MMDD-HHMMSS". A bucket name is
-# "idp-MMDD-HHMMSS[-suffix]-<role>bucket-<rand>"; we group by this prefix so a
-# bucket is protected iff its RUN still has any CloudFormation stack. A name
-# with no such prefix gets none of that protection, which is why a long-lived
-# stack is named in SWEEP_EXEMPT_STACK_NAMES instead.
-_IDP_RUN_PREFIX_RE = re.compile(r"^(idp-\d{4}-\d{6})")
+# idp- run-prefix: "idp-MMDD-HHMMSS", the name generate_stack_name() gives every
+# stack this harness deploys (a probe or transform test appends "-<suffix>"). A
+# bucket name is "idp-MMDD-HHMMSS[-suffix]-<role>bucket-<rand>"; we group by
+# this prefix so a bucket is protected iff its RUN still has any CloudFormation
+# stack. It is also what makes a name the harness's to reap at all: every Step 0
+# sweep that selects by name reaps only a name carrying this prefix, so a name
+# that merely opens with "idp-" (the publish artifacts bucket, a custom-config
+# staging bucket, another team's stack) is never a candidate. The digits may not
+# run on, so a longer number after "idp-" is not read as a run.
+_IDP_RUN_PREFIX_RE = re.compile(r"^(idp-\d{4}-\d{6})(?!\d)")
+
+#: Name prefixes of the S3 buckets idp-cli and idp-feature-cli create and keep
+#: across runs: the default publish artifacts bucket
+#: (`idp-accelerator-artifacts-<account>-<region>`, DEFAULT_ARTIFACTS_BUCKET_PREFIX
+#: in idp_sdk/_core/s3_security.py and idp_feature_sdk/s3_owner.py) and the
+#: bucket `idp-cli deploy --custom-config` stages a configuration in
+#: (`idp-cli-config-<account>-<region>-<suffix>`, idp_sdk/_core/stack.py). Neither
+#: carries a run prefix, so the bucket sweep would not select one anyway; it asks
+#: this first as well, because deleting the artifacts bucket fails every
+#: concurrent publish in the account.
+CLI_BUCKET_NAME_PREFIXES = ("idp-accelerator-artifacts-", "idp-cli-config-")
+
+
+def _is_cli_bucket(name: str) -> bool:
+    """Whether `name` is a bucket idp-cli or idp-feature-cli keeps across runs."""
+    return name.startswith(CLI_BUCKET_NAME_PREFIXES)
+
+
+def _run_prefix_of(name: str):
+    """The `idp-MMDD-HHMMSS` run prefix `name` opens with, or None."""
+    match = _IDP_RUN_PREFIX_RE.match(name)
+    return match.group(1) if match else None
 
 
 def _live_idp_run_prefixes():
@@ -11878,14 +11983,18 @@ def cleanup_stale_idp_buckets():
     `idp-cli delete` leaves the bucket behind even after the stack is gone.
     Thousands accumulated this way. This converges them back regardless.
 
-    Safety: a bucket named for a SWEEP_EXEMPT_STACK_NAMES stack is never
-    emptied or deleted. That stack's name carries no run prefix, so the
-    live-stack protection below cannot reach its buckets even while it is up,
-    and unlike the IAM-role, IAM-policy and BDA sweeps this one reaps an old
-    `idp-` bucket whether or not its name carries a run prefix. That is why it
-    and the stack sweep are the only Step 0 sweeps that read the set.
-    Any other bucket is deleted only if BOTH
-      * its run-prefix (idp-MMDD-HHMMSS) has NO surviving CloudFormation stack
+    Safety: only a bucket whose name carries a run prefix (idp-MMDD-HHMMSS,
+    `_IDP_RUN_PREFIX_RE`) is a candidate, as in the IAM-role, IAM-policy, KMS
+    and BDA sweeps. It used to take any old `idp-` bucket no live run owned,
+    and so deleted the CI account's publish artifacts bucket
+    (`idp-accelerator-artifacts-<account>-<region>`) under a concurrent
+    publish. A bucket idp-cli or idp-feature-cli keeps across runs
+    (CLI_BUCKET_NAME_PREFIXES) is set aside first, and a bucket named for a
+    SWEEP_EXEMPT_STACK_NAMES stack next; neither name carries a run prefix, so
+    both checks are a second line behind the first, kept so that a change to
+    the run-prefix pattern cannot reach those buckets on its own.
+    A run bucket is deleted only if BOTH
+      * its run-prefix has NO surviving CloudFormation stack
         (so no in-flight/partly-deployed run owns it), AND
       * its age is KNOWN and exceeds IDP_BUCKET_STALE_AGE_SECONDS (a backstop
         for a brand-new bucket whose stack hasn't registered yet).
@@ -11946,16 +12055,25 @@ def cleanup_stale_idp_buckets():
     try:
         stale, skipped_protected, skipped_young = [], 0, 0
         skipped_long_lived = 0
+        not_run_buckets = 0
         age_unestablishable = []
         for b in listed:
             name = b.get("Name", "")
             if not name.startswith("idp-"):
                 continue
+            if _is_cli_bucket(name):
+                not_run_buckets += 1
+                continue
             if _named_for_exempt_stack(name):
                 skipped_long_lived += 1
                 continue
-            m = _IDP_RUN_PREFIX_RE.match(name)
-            if m and m.group(1) in protected:
+            run = _run_prefix_of(name)
+            if run is None:
+                # Not a name this harness gives a bucket, so nothing ties it to a
+                # run whose end could be established: never a candidate.
+                not_run_buckets += 1
+                continue
+            if run in protected:
                 skipped_protected += 1
                 continue
             age = _listing_age_seconds(b.get("CreationDate"), now)
@@ -11978,6 +12096,11 @@ def cleanup_stale_idp_buckets():
         if skipped_long_lived:
             print(
                 f"  ({skipped_long_lived} named for a long-lived stack, not examined)"
+            )
+        if not_run_buckets:
+            print(
+                f"  ({not_run_buckets} idp- bucket(s) not named for a test run, "
+                "not examined)"
             )
         _report_age_unestablishable(
             age_unestablishable,
@@ -12465,6 +12588,44 @@ WEB_UI_PROXY_NOT_FOUND_BODY = "Not Found"
 WEB_UI_PROXY_PROBE_ACCEPTS = ("*/*", "image/webp,*/*;q=0.8", "text/css", "")
 
 
+def _csp_directives(csp):
+    """Directive name (lowercased) -> list of sources, keeping the FIRST occurrence.
+
+    Browsers read directive names case-insensitively, end a name or a source at
+    ASCII whitespace only (so a non-breaking space joins the name to its first
+    source), and enforce only the first occurrence of a repeated directive, so the
+    probe judges the same list.
+    """
+    directives = {}
+    for chunk in csp.split(";"):
+        words = [w for w in re.split(r"[\t\n\f\r ]+", chunk) if w]
+        if words:
+            directives.setdefault(words[0].lower(), words[1:])
+    return directives
+
+
+def _url_origin(url):
+    """``scheme://host[:port]`` of ``url``, lowercased."""
+    parts = urllib.parse.urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}".lower()
+
+
+def _csp_foreign_sources(sources, own_origin):
+    """The sources in a CSP source list that admit content from another origin.
+
+    A single-quoted source ('self', 'none', 'unsafe-inline', a nonce or a hash)
+    names no host. The Web UI's own origin written out as a host source is the
+    same thing as 'self'. Every other source (a host, a wildcard, or a scheme
+    such as https: or data:) admits content from somewhere else.
+    """
+    return [
+        s
+        for s in sources
+        if not (len(s) > 1 and s.startswith("'") and s.endswith("'"))
+        and s.lower().rstrip("/") != own_origin
+    ]
+
+
 def validate_apigw_global_hosting(stack_name):
     """Assert the deployed stack serves the Web UI on a GLOBAL (REGIONAL) REST API.
 
@@ -12474,7 +12635,9 @@ def validate_apigw_global_hosting(stack_name):
     structurally and by actually fetching the UI:
       * the REST API "{stack}-api" has endpoint type REGIONAL,
       * the stack's ApplicationWebURL output is the execute-api /api URL, and
-      * an HTTP GET of that URL returns 200 with HTML (the S3-proxy served UI).
+      * an HTTP GET of that URL returns 200 with HTML (the S3-proxy served UI),
+        carrying a Content-Security-Policy whose script-src and style-src name
+        no origin but the Web UI's own.
     """
     apig = boto3.client("apigateway")
     cf = boto3.client("cloudformation")
@@ -12562,8 +12725,8 @@ def validate_apigw_global_hosting(stack_name):
     if csp.startswith("'"):
         # The other half of the same mis-parse: API Gateway left the *outer*
         # quotes on, so the first directive reads `'script-src` and browsers
-        # discard it. script-src then falls back to `default-src 'self'`, which
-        # blocks the Monaco loader on jsDelivr, while the header still
+        # discard it. script-src then falls back to `default-src 'self'`, so the
+        # policy in force is no longer the one written, while the header still
         # looks present.
         # Only the LEADING quote is checked: a policy legitimately ends with one
         # whenever its last source is a keyword (`frame-ancestors 'none'`).
@@ -12574,14 +12737,8 @@ def validate_apigw_global_hosting(stack_name):
                 f"static-value quotes, so its first directive is invalid: {csp!r}"
             ),
         }
-    script_src = next(
-        (
-            chunk.strip().split()[1:]
-            for chunk in csp.split(";")
-            if chunk.strip().split()[:1] == ["script-src"]
-        ),
-        None,
-    )
+    directives = _csp_directives(csp)
+    script_src = directives.get("script-src")
     if script_src is None:
         return {
             "success": False,
@@ -12605,6 +12762,41 @@ def validate_apigw_global_hosting(stack_name):
                 f"{csp!r}"
             ),
         }
+    # The Web UI loads its scripts and styles from its own origin only (the
+    # editor bundle is self-hosted), so script-src and style-src name no other
+    # origin. A style-src that is absent falls back to default-src, which is
+    # then the list a browser applies to styles. The -elem and -attr variants
+    # override the base directive where present, so each one sent is judged too.
+    own_origin = _url_origin(web_url)
+    overrides = [
+        f"{base}-{kind}"
+        for base in ("script-src", "style-src")
+        for kind in ("elem", "attr")
+        if f"{base}-{kind}" in directives
+    ]
+    for name in ("script-src", "style-src", *overrides):
+        sources = directives.get(name)
+        if sources is None and name == "style-src":
+            name, sources = "default-src", directives.get("default-src")
+        if sources is None:
+            return {
+                "success": False,
+                "error": (
+                    "Content-Security-Policy declares neither style-src nor "
+                    f"default-src, so styles may load from any origin: {csp!r}"
+                ),
+            }
+        foreign = _csp_foreign_sources(sources, own_origin)
+        if foreign:
+            return {
+                "success": False,
+                "error": (
+                    f"Content-Security-Policy {name} names {foreign}, which is not "
+                    f"the Web UI's own origin {own_origin!r}; the Web UI loads its "
+                    "scripts and styles from its own origin only (a stack still "
+                    f"on 0.7.0 lists a third-party host here): {csp!r}"
+                ),
+            }
 
     # 5. An asset that does not exist answers with the fixed error body, not
     # S3's error document. The offline test (test_web_ui_proxy_error_bodies.py)
@@ -14849,9 +15041,8 @@ def update_ux_nightly_stack(template_url: str, stack_name: str | None = None) ->
     would otherwise never gain a permission granted after the stack was first
     deployed.
 
-    The deploy passes no --custom-config, which would upload a local file to an
-    idp-cli-config-* bucket the bucket sweep reaps, and no --admin-email, which the
-    update path does not need; parameters keep their previous values. Success is
+    The deploy passes no --custom-config and no --admin-email, which the update
+    path does not need; parameters keep their previous values. Success is
     read back off the stack, by status and by LastUpdatedTime, rather than off the
     exit code, since an exit of 0 alone can mean nothing was applied.
     """
@@ -16463,12 +16654,14 @@ TERRAFORM_UPGRADE_ANALYSIS_DESCRIPTION = (
 # TFDeployRole with a session policy denying `cloudformation:*`), an empty re-plan
 # under the same deny, no label stack, a processed document, the sample
 # extension installed, re-planned, updated and uninstalled with `idp-feature-cli
-# deploy --terraform` and installed and uninstalled by the extension Terraform
-# runner through the web UI's API, and no CloudFormation or Cloud Control call in
-# CloudTrail by those sessions, the runner's roles or the deployment's roles; then
-# it tears the deployment down. The TFDeployRole comes from the same `-iam`
-# pre-stack a Terraform nightly uses, with the ECS grants a runner host needs
-# (TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS); the driver's own reads, upload and
+# deploy --terraform`, the retired runner's two API operations refused, the
+# extension installed and uninstalled again with `--terraform-state runner` in the
+# state location the host kept for it, and no CloudFormation or Cloud Control call
+# in CloudTrail by those sessions or the deployment's roles; then it tears the
+# deployment down. The TFDeployRole comes from the same `-iam` pre-stack a
+# Terraform nightly uses, with the ECS grants a runner host needed before the
+# runner was removed (TERRAFORM_EXTENSION_RUNNER_ROLE_ADDITIONS, still added); the
+# driver's own reads, upload and
 # CloudTrail lookup run as the build, and its destroy's providers assume the
 # TFDeployRole without the deny.
 # ---------------------------------------------------------------------------
@@ -16479,7 +16672,7 @@ TERRAFORM_NO_CLOUDFORMATION_VARIABLE = "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION"
 TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
 #: The CodeBuild project timeout the run needs. The driver budgets about two
 #: hours end to end (its own docstring: the apply, one document, the extension's
-#: install, re-plan, update and uninstall, the runner's install and uninstall, up
+#: install, re-plan, update and uninstall, its runner-state install and uninstall, up
 #: to half an hour of CloudTrail delivery, the destroy), and publish and the `-iam`
 #: pre-stack come in front of it. A shorter build is refused before publish
 #: (terraform_no_cloudformation_timeout_shortfall).
@@ -16488,9 +16681,9 @@ TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
 TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = (
     180 + TERRAFORM_ENI_RELEASE_SECONDS // 60
 )
-#: What the driver's failure teardown needs: the extension's (a runner uninstall
-#: run, measured at under two minutes and bounded at RUNNER_TIMEOUT_SECONDS, or
-#: the CLI's destroy), one deployment's destroy (25 and 51 minutes in two local
+#: What the driver's failure teardown needs: the extension's (the CLI's destroy,
+#: of the local-state install, the runner-state one or both), one deployment's
+#: destroy (25 and 51 minutes in two local
 #: runs of the same module size, before the destroy waited for the network
 #: interfaces, which adds TERRAFORM_ENI_RELEASE_SECONDS) and the sweep, and the
 #: `-iam` cleanup after it.
@@ -16655,19 +16848,18 @@ def run_terraform_no_cloudformation(
     iam_created = False
     try:
         print("🚫 Terraform no-CloudFormation run: this build's module")
-        # The host goes into the persistent test VPC, so the extension Terraform
-        # runner's Fargate task runs in its private subnets and reaches ECR and the
-        # other AWS APIs through the VPC's NAT gateway. Outside a VPC the runner
-        # uses the account's default VPC with a public IP, and the CI account's
-        # VPC Block Public Access (block-ingress) drops the replies to traffic
-        # through an internet gateway, so the task cannot pull its image; NAT
-        # traffic is what that mode allows. Refused before anything is created
-        # when the test VPC is not configured, rather than deployed where the
-        # runner phases cannot pass.
+        # The host goes into the persistent test VPC. That was chosen for the
+        # extension Terraform runner's Fargate task, which needed the VPC's NAT
+        # gateway: the CI account's VPC Block Public Access (block-ingress) drops
+        # the replies to traffic through the default VPC's internet gateway. The
+        # runner was removed in 0.7.1, and the run still deploys into the VPC, so
+        # it keeps testing the configuration it has been measured with. Refused
+        # before anything is created when the test VPC is not configured.
         vpc_params = _test_vpc_params()
         if vpc_params is None:
             return False, summary + f"❌ {TERRAFORM_NO_CLOUDFORMATION_NO_VPC_TEXT}"
-        # The driver deploys the host with the extension Terraform runner on.
+        # The driver deploys the host with EnableExtensionTerraformRunner=true,
+        # which keeps the runner's state location for the runner-state phases.
         role_arn, boundary_arn = create_iam_resources(
             stack_name,
             terraform_deployer_arn=_caller_principal_arn(),
@@ -16739,10 +16931,12 @@ TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION = (
     "checks an empty re-plan under the same deny, that no label stack exists, that "
     "a document is processed, installs, re-plans, updates and uninstalls the sample "
     "extension with `idp-feature-cli deploy --terraform` under the same deny, "
-    "installs and uninstalls it with the extension Terraform runner (an ECS "
-    "Fargate task started through the web UI's API), checks that CloudTrail "
-    "recorded no CloudFormation or Cloud Control call by any of those sessions, "
-    "the runner's roles or the deployment's roles, and destroys the deployment."
+    "checks that the retired extension Terraform runner's API operations "
+    "(startExtensionTerraformRun, getExtensionTerraformRun) are refused, "
+    "installs and uninstalls the extension again with `--terraform-state runner` "
+    "in the runner's state bucket the host kept, checks that CloudTrail recorded "
+    "no CloudFormation or Cloud Control call by any of those sessions or the "
+    "deployment's roles, and destroys the deployment."
 )
 
 

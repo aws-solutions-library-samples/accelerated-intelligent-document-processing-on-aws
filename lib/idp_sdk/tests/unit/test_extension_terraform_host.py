@@ -463,6 +463,26 @@ def test_no_command_or_backend_holds_a_placeholder(action, runner):
     assert ("--destroy" in out["cliCommand"]) == (action == "uninstall")
 
 
+@pytest.mark.parametrize("action", ["install", "update", "uninstall"])
+def test_the_runner_state_note_offers_no_run_and_names_what_access_it_needs(action):
+    """The runner was removed in 0.7.1. The note for a host that kept its state
+    says so, sends the reader to the command line rather than a Run button, and
+    names the key and lock-file access the state needs."""
+    out = host.generate_configuration(
+        _module(), action=action, host="xc-host", runner=RUNNER
+    )
+    note = out["backendNote"]
+    assert "Run in this account" not in note
+    assert "removed in 0.7.1" in note
+    assert ".tflock" in note
+    assert "kms:Decrypt and kms:GenerateDataKey" in note
+    assert "s3://runner-bucket/extensions/xc-host-feature-sample-feature/" in note
+    assert "--terraform-state runner" in out["cliCommand"]
+    without = host.generate_configuration(_module(), action=action, host="xc-host")
+    assert "runner" not in without["backendNote"]
+    assert "--terraform-state" not in without["cliCommand"]
+
+
 def _generated_runner_backend(tmp_path: Path) -> Tuple[Path, str]:
     """The directory an admin pastes the generated runner configuration into,
     holding its backend.tf (with the host's comment header), and the stack."""
@@ -773,3 +793,51 @@ def test_a_module_that_reads_no_logging_bucket_is_given_none():
     )
     assert "host-logs" not in files["terraform.tfvars"]
     assert "cfn_bridge_access_log_bucket" not in files["main.tf"]
+
+
+def test_the_web_ui_recognises_the_unavailable_reason_it_translates():
+    """The web UI shows this reason in the UI's language by matching the sentence
+    (``TERRAFORM_NO_MODULE_REASON`` in ``FeatureStateMessages.tsx``, #3061). A reword
+    here that the UI's pattern no longer matches would show English to a French user
+    with every other gate green, so the pattern is read from the UI source and run
+    against the sentence this module writes."""
+    ui = (
+        Path(__file__).resolve().parents[4]
+        / "src/ui/src/components/feature-page/FeatureStateMessages.tsx"
+    ).read_text(encoding="utf-8")
+    found = re.search(r"const TERRAFORM_NO_MODULE_REASON =\s*/(.+)/;\n", ui)
+    assert found, "TERRAFORM_NO_MODULE_REASON not found in FeatureStateMessages.tsx"
+    pattern = re.compile(found.group(1))
+    reason = host.terraform_unavailable_reason(_entry(hostValueSources=[]))
+    match = pattern.match(reason or "")
+    assert match, f"the UI's pattern does not match the server's sentence: {reason!r}"
+    assert match.group(1) == _entry()["featureId"]
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_the_web_ui_recognises_the_missing_pointer_reason_it_translates(public):
+    """The web UI shows this reason, too, in the UI's language by matching the sentence
+    (``TERRAFORM_NO_POINTER_REASON`` in ``FeatureStateMessages.tsx``, #3061): the
+    Terraform dialog's error when a release lists ``ssm`` but its module pointer is not
+    in S3, in the host's own bucket and in a seller's, which the host cannot list. A
+    reword here that the UI's pattern no longer matches would show English to a French
+    user with every other gate green, so the pattern is read from the UI source and run
+    against the sentences this module writes."""
+    ui = (
+        Path(__file__).resolve().parents[4]
+        / "src/ui/src/components/feature-page/FeatureStateMessages.tsx"
+    ).read_text(encoding="utf-8")
+    found = re.search(r"const TERRAFORM_NO_POINTER_REASON =\s*/(.+)/;\n", ui)
+    assert found, "TERRAFORM_NO_POINTER_REASON not found in FeatureStateMessages.tsx"
+    pattern = re.compile(found.group(1).replace(r"\/", "/"))
+    location = _location()
+    if public:
+        location = dataclasses.replace(location, public=True)
+    with pytest.raises(host.TerraformUnavailable) as err:
+        host.load_verified_module(location, _reader_without_pointer("NoSuchKey"))
+    match = pattern.match(str(err.value))
+    assert match, f"the UI's pattern does not match the server's sentence: {err.value}"
+    assert match.group(1) == _entry()["featureId"]
+    assert match.group(2) == f"s3://{location.bucket}/{location.pointer_key}"
+    # The third group picks the UI message for a bucket the host cannot list.
+    assert bool(match.group(3)) is public

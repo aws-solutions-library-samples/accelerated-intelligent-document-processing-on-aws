@@ -91,7 +91,7 @@ EXPECTED = ["Dependency Audit (SCA)", "Static Checks (lint, types, scans)"]
 # dependency audit is in MUST_STAY_ADVISORY: dep-audit.yml is path-filtered.)
 # `developer-tests.yml` used to be ONE job, so requiring the context that ran
 # `make lint-cicd` happened to require the unit suites, the package suites and the
-# UI tests along with it. It is now four independent jobs and each is its own
+# UI tests along with it. It is now several independent jobs and each is its own
 # context, so requiring only the lint one would leave every test suite advisory —
 # a strictly weaker gate than before the split, reached by a change that looks like
 # a speedup. Naming them here is what makes that regression fail. The Terraform
@@ -100,6 +100,7 @@ MUST_BE_REQUIRED = {
     "Static Checks (lint, types, scans)": "make lint-cicd",
     "Scripts Coverage (gate suites)": "make coverage-all-cicd",
     "Unit Tests (idp_common)": "make test-cicd",
+    "Coverage (package and Lambda trees)": "make check-coverage-debt-cicd",
     "Package and Lambda Test Suites": "make test-packages-cicd",
     "UI Unit Tests": "npx vitest run",
     "SRT Security Review": "make srt-scan",

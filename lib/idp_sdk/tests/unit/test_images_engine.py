@@ -102,6 +102,8 @@ def source(tmp_path):
     (a / "test_index.py").write_text("raise SystemExit('tests are not shipped')\n")
     (a / "tests").mkdir()
     (a / "tests" / "helper.py").write_text("HELPER = 1\n")
+    (a / "manual_tests").mkdir()
+    (a / "manual_tests" / "run.py").write_text("RUN = 1\n")
     b = root / "functions" / "b"
     b.mkdir()
     (b / "index.py").write_text("def handler(event, context):\n    return 1\n")
@@ -213,6 +215,7 @@ def test_the_code_layer_leaves_out_tests_and_requirements(tools, source, tmp_pat
     assert "var/task/test_index.py" not in files
     assert "var/task/requirements.txt" not in files
     assert "var/task/tests/helper.py" not in files
+    assert "var/task/manual_tests/run.py" not in files
 
 
 # --------------------------------------------------------------------------- #
@@ -1288,3 +1291,76 @@ def test_an_added_context_that_is_a_whole_root_is_refused(
             platform_dir=source,
             extension_dir=repo,
         )
+
+
+# --------------------------------------------------------------------------- #
+# The notice layer (third-party-sources.json)
+# --------------------------------------------------------------------------- #
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def _with_sources_spec(source: Path) -> None:
+    """The repository's spec and licence copies, in the stand-in checkout."""
+    shutil.copy(REPO_ROOT / "third-party-sources.json", source)
+    shutil.copytree(REPO_ROOT / "images" / "notices", source / "images" / "notices")
+
+
+def _contexts(call) -> dict:
+    argv = call["argv"]
+    return dict(
+        argv[i + 1].partition("=")[::2]
+        for i, a in enumerate(argv)
+        if a == "--build-context"
+    )
+
+
+def test_every_lambda_image_gets_the_notice_layer_of_its_base(tools, source, tmp_path):
+    _with_sources_spec(source)
+    report = _build(source, tmp_path, "one")
+    records = {r["key"]: r for r in report.records}
+    # base, notices, idp_common, deps, code
+    assert len(records["fn-a"]["layers"]) == 5
+    trees = {}
+    for call in tools("docker", ["buildx", "build"]):
+        argv = call["argv"]
+        key = argv[argv.index("--file") + 1].split("/")[-2]
+        tree = Path(_contexts(call)["notices"])
+        trees[key] = tree
+        files = sorted(
+            p.relative_to(tree).as_posix() for p in tree.rglob("*") if p.is_file()
+        )
+        if key == "dmn":
+            assert files == ["usr/share/doc/idp/SOURCES.txt"]
+        else:
+            assert files == [
+                "usr/share/doc/idp/SOURCES.txt",
+                "usr/share/doc/idp/gdbm/COPYING",
+                "usr/share/doc/idp/libxcrypt/AUTHORS",
+                "usr/share/doc/idp/libxcrypt/COPYING.LIB",
+                "usr/share/doc/idp/libxcrypt/LICENSING",
+            ]
+    # One tree per group, shared by every image of that base.
+    assert trees["fn-a"] == trees["fn-b"] == trees["chat"] != trees["dmn"]
+
+
+def test_a_changed_notice_rebuilds_the_images_of_its_group(tools, source, tmp_path):
+    _with_sources_spec(source)
+    first = _build(source, tmp_path, "one")
+    spec = json.loads((source / "third-party-sources.json").read_text())
+    spec["groups"]["lambda-java"]["title"] = "another title"
+    (source / "third-party-sources.json").write_text(json.dumps(spec))
+    second = _build(source, tmp_path, "one")
+    before = {r["key"]: r["digest"] for r in first.records}
+    after = {r["key"]: r["digest"] for r in second.records}
+    assert before["fn-a"] == after["fn-a"]
+    assert before["dmn"] != after["dmn"]
+
+
+def test_a_licence_copy_that_differs_from_its_pin_fails_the_build(
+    tools, source, tmp_path
+):
+    _with_sources_spec(source)
+    (source / "images" / "notices" / "gdbm" / "COPYING").write_text("edited\n")
+    with pytest.raises(BuildError, match="does not have the SHA-256"):
+        _build(source, tmp_path, "one", specs=[SPECS[0]])

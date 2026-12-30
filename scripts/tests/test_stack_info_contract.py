@@ -163,7 +163,8 @@ def test_every_name_the_sdk_reads_is_in_the_contract():
 
 API_TEMPLATE = "nested/api-resolvers/template.yaml"
 _API_NAME = re.compile(r"^/idp/\$\{StackName\}/(?P<name>[A-Za-z0-9]+)$")
-#: The client values of revision 3 (published by the API resolver stack).
+#: The client values of revision 3 and later (published by the API resolver
+#: stack): revision 3's, and revision 7's DataRetentionInDays.
 REVISION_3 = sorted(
     set(host_values.CLIENT_VALUE_NAMES) - set(stack_info.CONTRACT_RESOURCES.values())
 )
@@ -206,6 +207,22 @@ def test_revision_3_is_published_by_the_api_resolver_stack_with_the_platform():
     assert passed["PublishClientValues"] == {
         "!If": ["IsFeaturePlatformEnabled", "true", "false"]
     }
+
+
+def test_a_later_revisions_stack_parameter_is_read_from_its_own_revision():
+    """``stack_parameter`` asks a host for a name only from the revision that
+    publishes it, so an older host answers through CloudFormation."""
+    assert stack_info.DATA_RETENTION_REVISION == int(
+        host_values.DATA_RETENTION_REVISION
+    )
+    assert stack_info.CONTRACT_STACK_PARAMETER_REVISIONS == {
+        "DataRetentionInDays": stack_info.DATA_RETENTION_REVISION
+    }
+    assert int(host_values.CONTRACT_REVISION) >= stack_info.DATA_RETENTION_REVISION
+    assert set(stack_info.CONTRACT_STACK_PARAMETER_REVISIONS) <= set(
+        stack_info.CONTRACT_STACK_PARAMETERS
+    )
+    assert "DataRetentionInDays" in published_by_api_stack()
 
 
 def _root_expression(name: str) -> tuple:

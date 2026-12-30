@@ -3051,7 +3051,7 @@ class ClassificationService:
         #
         # Deliberately NOT gated on the text modality, unlike the image load
         # below. The page-content regex shortcut
-        # (``x-aws-idp-page-content-regex``) runs against this text and can
+        # (``x-aws-idp-document-page-content-regex``) runs against this text and can
         # decide the page's class with no inference at all, so an images-only
         # configuration still needs it read. It is also the cheap half: one S3
         # GET against an image's GET plus a Pillow resize. The modality decides

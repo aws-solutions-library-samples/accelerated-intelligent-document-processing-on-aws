@@ -14,7 +14,7 @@ import string
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import boto3
 
@@ -141,6 +141,12 @@ class StackDeployer:
         #: the cleanup, and ``cleanup_retained_resources`` runs it again, when the
         #: roles are already gone.
         self._deleted_retained_roles: set = set()
+        #: Retained API Gateway logging roles already settled by this deployer
+        #: (``_settle_api_gateway_logging_role``), so the second cleanup run does
+        #: not settle or report one again.
+        self._settled_logging_roles: set = set()
+        #: What a cleanup has to tell the user (``result["warnings"]``).
+        self._delete_notes: List[str] = []
 
     def deploy_stack(
         self,
@@ -1052,6 +1058,7 @@ class StackDeployer:
         stack_name: str,
         empty_buckets: bool = False,
         wait: bool = True,
+        defer_eni_release: bool = False,
     ) -> Dict:
         """
         Delete CloudFormation stack
@@ -1060,6 +1067,10 @@ class StackDeployer:
             stack_name: Name of stack to delete
             empty_buckets: Whether to empty S3 buckets before deletion
             wait: Whether to wait for deletion to complete
+            defer_eni_release: Leave the wait for the network interfaces Lambda
+                releases after the delete to the caller, who runs
+                :meth:`release_lambda_enis` with the result once its own quick
+                cleanups are done. Without it the wait runs last in this call.
 
         Returns:
             Dictionary with deletion result including stack_id
@@ -1074,9 +1085,17 @@ class StackDeployer:
         try:
             response = self.cfn.describe_stacks(StackName=stack_name)
             stack_id = response["Stacks"][0]["StackId"]
+            # True or False from the stack's DeployInVPC; None when unknown, which
+            # is treated like True so that an unreadable stack is still swept.
+            in_vpc: Optional[bool] = any(
+                p.get("ParameterKey") == "DeployInVPC"
+                and p.get("ParameterValue") == "true"
+                for p in response["Stacks"][0].get("Parameters") or []
+            )
         except Exception as e:
             logger.warning(f"Could not get stack ID: {e}")
             stack_id = stack_name  # Fallback to name
+            in_vpc = None
 
         # Get stack resources to find buckets
         bucket_info = self._get_stack_buckets(stack_name)
@@ -1120,6 +1139,36 @@ class StackDeployer:
         for finding in ti_findings:
             logger.warning(finding)
 
+        # The Bedrock Data Automation projects the syncs created are recorded the
+        # same way, and are deleted by the same rules: only what the stack's
+        # table records, never by name prefix alone (#3058).
+        from idp_sdk._core import bda_cleanup
+
+        bda_projects, bda_findings = bda_cleanup.read_owned_projects(
+            self.cfn,
+            lambda: boto3.client("dynamodb", region_name=self.region),
+            stack_name,
+        )
+        for finding in bda_findings:
+            logger.warning(finding)
+
+        # The stack's functions, read now because the stack's resource list is
+        # the record of which network interfaces are its own: Lambda releases a
+        # VPC function's interface after the delete, with a role the delete has
+        # already removed, and the interface is then left behind (#3071). A
+        # stack outside a VPC has none, and a delete not waited for does not use
+        # them, so nothing is read for either.
+        functions: List[str] = []
+        function_findings: List[str] = []
+        if wait and in_vpc is not False:
+            from idp_sdk._core import lambda_enis
+
+            functions, function_findings = lambda_enis.stack_functions(
+                self.cfn, stack_id
+            )
+            for finding in function_findings:
+                logger.warning(finding)
+
         # Delete stack
         try:
             self.cfn.delete_stack(StackName=stack_name)
@@ -1143,7 +1192,13 @@ class StackDeployer:
                 # CloudFormation answers for it only by ID, and the cleanup reads
                 # the deleted stack's resource list to establish what it owned.
                 self._cleanup_additional_resources(stack_id)
+                notes = self.take_delete_notes()
+                if notes:
+                    result.setdefault("warnings", []).extend(notes)
 
+                self._delete_owned_bda_projects(
+                    stack_name, bda_projects, result.get("status")
+                )
                 if ti_projects and result.get("status") == "DELETE_COMPLETE":
                     try:
                         # The client the blueprint sync uses: adaptive retries for
@@ -1174,19 +1229,122 @@ class StackDeployer:
                         f"{stack_name} and their blueprints are left in place: "
                         + ", ".join(p.name for p in ti_projects)
                     )
-            elif ti_projects:
-                logger.warning(
-                    f"Not waiting for the delete, so the {len(ti_projects)} Amazon "
-                    f"Textract Insights project(s) of {stack_name} and their "
-                    "blueprints are left in place: "
-                    + ", ".join(p.name for p in ti_projects)
-                )
+                # Last: it can wait up to lambda_enis.DEFAULT_WAIT_SECONDS, and the
+                # cleanups above take seconds.
+                result["eni_release"] = {
+                    "functions": functions,
+                    "complete": result.get("status") == "DELETE_COMPLETE",
+                    "status": result.get("status"),
+                    "findings": function_findings,
+                }
+                if not defer_eni_release:
+                    self.release_lambda_enis(stack_name, result)
+            else:
+                if in_vpc is not False:
+                    logger.warning(
+                        "Not waiting for the delete, so the network interfaces "
+                        f"Lambda releases after it for {stack_name}'s functions "
+                        "may be left behind in the VPC; see 'Network interfaces "
+                        "after a delete' in docs/deployment-private-network.md"
+                    )
+                if bda_projects:
+                    logger.warning(
+                        f"Not waiting for the delete, so the {len(bda_projects)} "
+                        f"Bedrock Data Automation project(s) of {stack_name} and "
+                        "their blueprints are left in place: "
+                        + ", ".join(p.name for p in bda_projects)
+                    )
+                if ti_projects:
+                    logger.warning(
+                        f"Not waiting for the delete, so the {len(ti_projects)} "
+                        f"Amazon Textract Insights project(s) of {stack_name} and "
+                        "their blueprints are left in place: "
+                        + ", ".join(p.name for p in ti_projects)
+                    )
 
             return result
 
         except Exception as e:
             logger.error(f"Error deleting stack: {e}")
             raise
+
+    def release_lambda_enis(self, stack_name: str, result: Dict) -> None:
+        """Delete the network interfaces Lambda left behind for the functions
+        :meth:`delete_stack` recorded in ``result["eni_release"]``.
+
+        After a complete delete it waits for those still attached to come free
+        (lambda_enis.DEFAULT_WAIT_SECONDS at most, and only while one of them is
+        still there); after a failed one it makes one pass, because functions the
+        stack still holds keep theirs. Findings go to ``result["warnings"]``.
+        Runs once per result. Never raises: the stack delete is done either way.
+        """
+        record = result.pop("eni_release", None) or {}
+        functions = record.get("functions") or []
+        # What the function list may lack (a nested stack or event history that
+        # could not be read) belongs with the sweep's own findings.
+        warnings = list(record.get("findings") or [])
+        if warnings:
+            result.setdefault("warnings", []).extend(warnings)
+        if not functions:
+            return
+        from idp_sdk._core import lambda_enis
+
+        try:
+            ec2 = boto3.client("ec2", region_name=self.region)
+        except Exception as e:  # noqa: BLE001 - the stack is deleted
+            finding = f"Lambda network interfaces not checked: {e}"
+            logger.warning(finding)
+            result.setdefault("warnings", []).append(finding)
+            return
+        complete = bool(record.get("complete"))
+        findings = lambda_enis.release_stack_enis(
+            ec2,
+            stack_name,
+            functions,
+            wait_seconds=lambda_enis.DEFAULT_WAIT_SECONDS if complete else 0,
+            held_by_stack=None if complete else str(record.get("status") or "failed"),
+        )
+        if findings:
+            result.setdefault("warnings", []).extend(findings)
+
+    def _delete_owned_bda_projects(
+        self, stack_name: str, projects: List[Any], status: Optional[str]
+    ) -> None:
+        """Delete the BDA projects ``projects`` names, and their blueprints, once
+        the stack is ``DELETE_COMPLETE``; otherwise name them. Never raises."""
+        if not projects:
+            return
+        names = ", ".join(p.name for p in projects)
+        if status != "DELETE_COMPLETE":
+            # A failed delete may already have removed the table that records
+            # them, so name them now or the record is lost.
+            logger.warning(
+                f"The delete ended {status}, so the {len(projects)} Bedrock Data "
+                f"Automation project(s) of {stack_name} and their blueprints are "
+                f"left in place: {names}"
+            )
+            return
+        from idp_sdk._core import bda_cleanup
+
+        try:
+            from botocore.config import Config
+
+            # Adaptive retries stated here rather than inherited from the
+            # environment: a throttle while the account's projects are read
+            # means no blueprint is deleted at all.
+            bda = boto3.client(
+                "bedrock-data-automation",
+                region_name=self.region,
+                config=Config(retries={"mode": "adaptive", "max_attempts": 10}),
+            )
+        except Exception as e:  # noqa: BLE001 - the stack is deleted
+            logger.warning(
+                f"Bedrock Data Automation cleanup skipped ({e}), so the "
+                f"{len(projects)} project(s) of {stack_name} and their blueprints "
+                f"are left in place: {names}"
+            )
+            return
+        bda_cleanup.delete_owned_projects(bda, stack_name, projects)
 
     def _get_stack_buckets(self, stack_name: str) -> List[Dict]:
         """
@@ -1402,6 +1560,14 @@ class StackDeployer:
                                 retained_resources["log_groups"].append(resource_info)
                         # For other resources, use CF status
                         elif status not in ["DELETE_COMPLETE", "DELETE_IN_PROGRESS"]:
+                            # A retained role someone has deleted since is not
+                            # left over, whatever CloudFormation recorded.
+                            if (
+                                resource_type == "AWS::IAM::Role"
+                                and physical_id
+                                and not self._role_exists(physical_id)
+                            ):
+                                continue
                             resource_info = {
                                 "logical_id": resource.get("LogicalResourceId"),
                                 "physical_id": physical_id,
@@ -1459,6 +1625,17 @@ class StackDeployer:
             logger.warning(f"Error getting nested stacks for {stack_name}: {e}")
 
         return nested_stacks
+
+    def _role_exists(self, role_name: str) -> bool:
+        """Whether IAM role ``role_name`` exists. Only IAM's ``NoSuchEntity``
+        is an answer of no: a role that cannot be read is reported as left over,
+        which is the safe side."""
+        try:
+            boto3.client("iam", region_name=self.region).get_role(RoleName=role_name)
+        except Exception as e:  # noqa: BLE001 - classified below
+            code = ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code")
+            return code != "NoSuchEntity"
+        return True
 
     def _log_group_exists(self, log_group_name: str) -> bool:
         """
@@ -1607,8 +1784,10 @@ class StackDeployer:
         The teardown prefixes are intentionally broad, so a stack named ``IDP``
         matches ``IDP-DEV``'s groups. This asks CloudFormation which other stacks
         currently exist and drops any candidate whose name is claimed by one of
-        them, keyed on the longest matching stack name so the more specific owner
-        always wins.
+        them, keyed on the longest matching spelling of a stack's name so the more
+        specific owner always wins; for an extension installed beside this stack
+        the spellings include the ``<stack>-<FeatureId>`` its functions are named
+        after.
 
         Fails **safe**: if the stacks cannot be listed, every candidate is
         dropped. Skipping cleanup leaves orphaned log groups, which costs money;
@@ -1646,23 +1825,37 @@ class StackDeployer:
             )
             return []
 
+        # The names each stack's log groups are spelled after: its own name, and for
+        # an extension installed beside this stack (`<stack>-feature-<FeatureId>`)
+        # also `<stack>-<FeatureId>`, which an extension names a function after
+        # (the Test Set Generator's `<MainStackName>-<FeatureId>-runtime-manager`).
+        extension_prefix = f"{stack_name}-feature-"
+        spellings = {stack_name: stack_name}
+        for name in others:
+            spellings[name] = name
+            if name.startswith(extension_prefix):
+                feature_id = name[len(extension_prefix) :]
+                if feature_id:
+                    spellings.setdefault(f"{stack_name}-{feature_id}", name)
+
         def owner_is_another_stack(log_group_name: str) -> bool:
             # Longest match wins: for group "/aws/lambda/IDP-DEV-Fn-abc" with
             # stacks {IDP, IDP-DEV}, "IDP-DEV" is the owner, not us.
-            best = ""
-            for candidate_owner in others | {stack_name}:
+            best, owner = "", stack_name
+            for spelling, candidate_owner in spellings.items():
                 for prefix in (
-                    f"/aws/lambda/{candidate_owner}-",
-                    f"/{candidate_owner}-",
-                    f"/aws/codebuild/{candidate_owner}-",
-                    f"/aws-glue/crawlers-role/{candidate_owner}-",
-                    f"{candidate_owner}-",
+                    f"/aws/lambda/{spelling}-",
+                    f"/{spelling}-",
+                    # A group a stack names `/<StackName>/...`, as an extension
+                    # stack names its own (`/<Main>-feature-<id>/lambda/<Fn>`).
+                    f"/{spelling}/",
+                    f"/aws/codebuild/{spelling}-",
+                    f"/aws-glue/crawlers-role/{spelling}-",
+                    f"{spelling}-",
                 ):
-                    if log_group_name.startswith(prefix) and len(candidate_owner) > len(
-                        best
-                    ):
-                        best = candidate_owner
-            return bool(best) and best != stack_name
+                    if log_group_name.startswith(prefix) and len(spelling) > len(best):
+                        best, owner = spelling, candidate_owner
+            return bool(best) and owner != stack_name
 
         kept, skipped = [], []
         for log_group_name in candidates:
@@ -1916,7 +2109,11 @@ class StackDeployer:
             logger.info(
                 "No retained resources found - CloudFormation deleted everything!"
             )
-            return {"total_deleted": 0, "errors": [], "kms_keys_retained": kms_keys}
+            return self._with_key_users(
+                {"total_deleted": 0, "errors": [], "kms_keys_retained": kms_keys},
+                stack_name,
+                retained,
+            )
 
         logger.info(
             f"Found {total} retained resources: "
@@ -1988,7 +2185,7 @@ class StackDeployer:
                 logger.warning(
                     "Skipping S3 bucket deletion to prevent orphaned CloudFront distributions"
                 )
-                return results
+                return self._with_key_users(results, stack_name, retained)
 
         # Phase 4: S3 Buckets (LoggingBucket last)
         if retained["s3_buckets"]:
@@ -2019,7 +2216,99 @@ class StackDeployer:
                         }
                     )
 
+        return self._with_key_users(results, stack_name, retained)
+
+    def _with_key_users(
+        self, results: Dict, stack_name: str, retained: Dict[str, List[Dict]]
+    ) -> Dict:
+        """Add ``kms_key_users`` to a cleanup's ``results``: for each retained
+        key, the tables and buckets that are still encrypted with it after the
+        cleanup, and what could not be checked (``retained_key_users``).
+
+        The caller prints the command that schedules a key's deletion only for a
+        key nothing still uses, because scheduling it makes each of them
+        unreadable: the nested ``FeaturePlatformStack``'s retained
+        ``InstalledFeaturesTable`` was left encrypted with a key scheduled that
+        way, and AWS reports such a table as inaccessible."""
+        keys = results.get("kms_keys_retained") or []
+        if keys:
+            results["kms_key_users"] = self.retained_key_users(
+                keys, stack_name, retained
+            )
         return results
+
+    def retained_key_users(
+        self,
+        key_ids: List[str],
+        stack_name: str,
+        retained: Optional[Dict[str, List[Dict]]] = None,
+    ) -> Dict[str, Dict[str, List[str]]]:
+        """What still uses each of ``key_ids`` (:func:`retained_key_users.key_users`),
+        with the deployment's retained tables and buckets in ``retained`` as
+        candidates besides those named ``<stack_name>-...``."""
+        from idp_sdk._core.retained_key_users import key_users
+
+        retained = retained or {}
+        return key_users(
+            self.region,
+            key_ids,
+            stack_name,
+            tables=[r.get("physical_id") for r in retained.get("dynamodb_tables", [])],
+            buckets=[r.get("physical_id") for r in retained.get("s3_buckets", [])],
+        )
+
+    def retained_kms_keys(self, stack_identifier: str) -> Optional[Dict]:
+        """The retained KMS keys of a deleted stack and what still uses each.
+
+        For a delete that did not run the ``--force-delete-all`` cleanup, which
+        reports the same in ``kms_key_users``. Reads the stack's and its nested
+        stacks' resource lists, which CloudFormation keeps for a deleted stack
+        addressed by its stack id. Returns ``None`` when there is no key to
+        report or the lists could not be read, and never raises."""
+        try:
+            stack_name = stack_identifier
+            if stack_identifier.startswith("arn:"):
+                stack_name = stack_identifier.split("/")[1]
+            keys: List[str] = []
+            retained: Dict[str, List[Dict]] = {"dynamodb_tables": [], "s3_buckets": []}
+            kinds = {
+                "AWS::DynamoDB::Table": "dynamodb_tables",
+                "AWS::S3::Bucket": "s3_buckets",
+            }
+            paginator = self.cfn.get_paginator("list_stack_resources")
+            # Walked here rather than with _get_nested_stacks, which returns what
+            # it read so far when a nested list fails: a nested stack left unread
+            # could hold a table still using the key, so any failure is None.
+            stacks = [stack_identifier]
+            while stacks:
+                stack = stacks.pop()
+                for page in paginator.paginate(StackName=stack):
+                    for r in page.get("StackResourceSummaries", []):
+                        kind = r.get("ResourceType")
+                        if kind == "AWS::CloudFormation::Stack":
+                            if r.get("PhysicalResourceId"):
+                                stacks.append(r["PhysicalResourceId"])
+                            continue
+                        if r.get("ResourceStatus") in (
+                            "DELETE_COMPLETE",
+                            "DELETE_IN_PROGRESS",
+                        ) or not r.get("PhysicalResourceId"):
+                            continue
+                        if kind == "AWS::KMS::Key":
+                            keys.append(r["PhysicalResourceId"])
+                        elif kind in kinds:
+                            retained[kinds[kind]].append(
+                                {"physical_id": r["PhysicalResourceId"]}
+                            )
+            if not keys:
+                return None
+            return {
+                "kms_keys_retained": keys,
+                "kms_key_users": self.retained_key_users(keys, stack_name, retained),
+            }
+        except Exception as e:  # noqa: BLE001 - the caller prints the generic steps
+            logger.warning(f"Retained KMS keys of {stack_identifier} not read: {e}")
+            return None
 
     def _delete_dynamodb_table(self, table_name: str) -> None:
         """
@@ -2252,6 +2541,53 @@ class StackDeployer:
                     deleted.append(role)
         return deleted
 
+    def _settle_api_gateway_logging_role(self, stack_identifier: str) -> None:
+        """Keep, delete or repair with this deployment's retained
+        ``ApiGatewayCloudWatchRole`` (``apigw_logging_role.settle_stack``).
+
+        The role is this deployment's when the deleted stack, or its API resolver
+        stack, recorded it by logical id as ``DELETE_SKIPPED``; never by its
+        name. A role deleted here, or already gone, joins
+        ``_deleted_retained_roles``, so the retained-resource report leaves it
+        out, and what the user must know joins ``_delete_notes``
+        (:meth:`take_delete_notes`).
+        """
+        from idp_sdk._core import apigw_logging_role
+
+        # setdefault: a deployer built without __init__ has neither attribute.
+        settled_roles = self.__dict__.setdefault("_settled_logging_roles", set())
+        notes = self.__dict__.setdefault("_delete_notes", [])
+        try:
+            settlements = apigw_logging_role.settle_stack(
+                self.cfn,
+                boto3.client("apigateway", region_name=self.region),
+                boto3.client("iam", region_name=self.region),
+                stack_identifier,
+                str(self.region or boto3.session.Session().region_name),
+                already=settled_roles,
+            )
+        except Exception as e:
+            logger.warning(f"Could not list the stacks of {stack_identifier}: {e}")
+            return
+        for settled in settlements:
+            settled_roles.add(settled.role_name)
+            if settled.action in (
+                apigw_logging_role.DELETED,
+                apigw_logging_role.ABSENT,
+            ):
+                self.__dict__.setdefault("_deleted_retained_roles", set()).add(
+                    settled.role_name
+                )
+            if settled.note:
+                logger.warning(settled.note)
+                notes.append(settled.note)
+
+    def take_delete_notes(self) -> List[str]:
+        """What the cleanups so far have to tell the user, once: the notes are
+        handed over and forgotten, so a later cleanup run of the same delete
+        (``--force-delete-all``) returns only its own."""
+        return list(self.__dict__.pop("_delete_notes", None) or [])
+
     def _delete_own_response_headers_policy(self, stack_identifier: str) -> None:
         """Delete the response headers policy this stack created, and no other.
 
@@ -2347,17 +2683,29 @@ class StackDeployer:
             # Clean up additional log groups that might not be caught by standard cleanup
             logs_client = boto3.client("logs", region_name=self.region)
             try:
-                response = logs_client.describe_log_groups()
-                for log_group in response.get("logGroups", []):
-                    log_group_name = log_group.get("logGroupName", "")
-                    # Only match exact patterns for this stack
-                    if log_group_name.startswith(
-                        f"/{stack_name}-"
-                    ) or log_group_name.startswith(
-                        f"/aws-glue/crawlers-role/{stack_name}-"
-                    ):
-                        logs_client.delete_log_group(logGroupName=log_group_name)
-                        logger.info(f"Deleted additional log group: {log_group_name}")
+                candidates: List[str] = []
+                for prefix in (
+                    f"/{stack_name}-",
+                    f"/aws-glue/crawlers-role/{stack_name}-",
+                ):
+                    request: Dict[str, Any] = {"logGroupNamePrefix": prefix}
+                    while True:
+                        page = logs_client.describe_log_groups(**request)
+                        for log_group in page.get("logGroups", []):
+                            log_group_name = log_group.get("logGroupName", "")
+                            if log_group_name.startswith(prefix):
+                                candidates.append(log_group_name)
+                        if not page.get("nextToken"):
+                            break
+                        request["nextToken"] = page["nextToken"]
+                # `/<stack>-` also matches every group of a live stack whose name
+                # extends this one, an extension's `/<stack>-feature-<id>/...`
+                # among them, so those are left to their own stack.
+                for log_group_name in self._excluding_other_live_stacks(
+                    candidates, stack_name
+                ):
+                    logs_client.delete_log_group(logGroupName=log_group_name)
+                    logger.info(f"Deleted additional log group: {log_group_name}")
             except Exception as e:
                 logger.warning(f"Failed to clean up additional log groups: {e}")
 
@@ -2490,61 +2838,20 @@ class StackDeployer:
             except Exception as e:
                 logger.warning(f"Failed to cleanup IAM custom policies: {e}")
 
-            # Clean up BDA projects and blueprints associated with this stack
+            # The retained API Gateway logging role: kept while the Region's
+            # account setting names it, deleted once nothing does. Last, so its
+            # reads of the deleted stacks cannot come before another step's.
             try:
-                bda_client = boto3.client(
-                    "bedrock-data-automation", region_name=self.region
-                )
-
-                # Delete BDA projects first (blueprints are referenced by projects)
-                try:
-                    for p in bda_client.list_data_automation_projects().get(
-                        "projects", []
-                    ):
-                        if p.get("projectName", "").startswith(f"{stack_name}-"):
-                            try:
-                                bda_client.delete_data_automation_project(
-                                    projectArn=p["projectArn"]
-                                )
-                                logger.info(f"Deleted BDA project: {p['projectName']}")
-                            except Exception as proj_error:
-                                logger.warning(
-                                    f"Failed to delete BDA project {p['projectName']}: {proj_error}"
-                                )
-                except Exception as e:
-                    logger.warning(f"Failed to cleanup BDA projects: {e}")
-
-                # Delete blueprints (versions first, then base)
-                paginator = bda_client.get_paginator("list_blueprints")
-                deleted_count = 0
-                for page in paginator.paginate(blueprintStageFilter="LIVE"):
-                    for blueprint in page.get("blueprints", []):
-                        bp_name = blueprint.get("blueprintName", "")
-                        bp_arn = blueprint.get("blueprintArn", "")
-                        # Skip AWS-managed blueprints
-                        if "aws:blueprint" in bp_arn:
-                            continue
-                        if bp_name.startswith(f"{stack_name}-"):
-                            try:
-                                try:
-                                    bda_client.delete_blueprint(
-                                        blueprintArn=bp_arn, blueprintVersion="1"
-                                    )
-                                except Exception:
-                                    pass
-                                bda_client.delete_blueprint(blueprintArn=bp_arn)
-                                deleted_count += 1
-                                logger.info(f"Deleted BDA blueprint: {bp_name}")
-                            except Exception as bp_error:
-                                logger.warning(
-                                    f"Failed to delete BDA blueprint {bp_name}: {bp_error}"
-                                )
-                if deleted_count > 0:
-                    logger.info(
-                        f"Deleted {deleted_count} BDA blueprints for stack {stack_name}"
-                    )
+                self._settle_api_gateway_logging_role(stack_identifier)
             except Exception as e:
-                logger.warning(f"Failed to cleanup BDA blueprints: {e}")
+                logger.warning(f"Failed to settle the API Gateway logging role: {e}")
+
+            # The stack's Bedrock Data Automation projects and blueprints are
+            # not cleaned up here: this runs after the configuration table that
+            # records them is gone, and a match on the `<stack>-` name prefix
+            # alone also matched every stack whose name extends this one
+            # (#3058). delete_stack reads the records before the delete instead
+            # (bda_cleanup).
 
         except Exception as e:
             logger.warning(f"Additional resource cleanup failed: {e}")

@@ -250,8 +250,8 @@ describe('schemaDivergenceFor', () => {
   });
 
   it('reports the probe in BOTH modes, because Advanced probes its single-agent call', () => {
-    // Simple adds it in _build_wire_schema; Advanced adds it to the transport model
-    // of the unsharded agent call in _agentic_probe_model (#772). Hiding it in
+    // Simple adds it in _build_wire_schema; Advanced adds it to the transport models
+    // of the agent calls in _agentic_probe_model and _agentic_shard_model (#772). Hiding it in
     // Advanced mode told the user no probe was sent when one was.
     expect(
       schemaDivergenceFor({ extraction: { mode: 'simple', multi_instance_detection: { enabled: true } } }, {}, 'extraction').probe,
@@ -719,10 +719,12 @@ describe('PromptPreview token accounting', () => {
     expect(await promptBody(/^Raw System Template$/)).toBe('You are a document extraction expert.');
   });
 
-  it('names the detection probe in Advanced mode, with its shard limit, and not when detection is off', async () => {
-    // Advanced adds the probe to the unsharded agent call (_agentic_probe_model,
-    // #772) but never to a sharded section, so the alert must say both.
-    const SHARD_LIMIT = /In Advanced mode it is not added when a section is split into page-range shards\./;
+  it('names the detection probe in Advanced mode, with its shard lower bound, and not when detection is off', async () => {
+    // Advanced adds the probe to the single-agent call (_agentic_probe_model) and to
+    // every shard of a sharded section (_agentic_shard_model, #772), where the count
+    // is a lower bound, so the alert must say both.
+    const SHARD_LIMIT =
+      /When Advanced mode splits a section into page-range shards, each shard is asked about its own pages and the section reports the largest answer as a minimum\./;
     const first = render(<PromptPreview formValues={configWith({ mode: 'advanced', multi_instance_detection: { enabled: true } })} />);
     await showExtractionStep();
     expect(screen.getByText(/IDPDocumentInstanceCount/)).toBeTruthy();

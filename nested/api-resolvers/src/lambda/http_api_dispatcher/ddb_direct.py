@@ -34,13 +34,14 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from idp_common import document_scope, page_tokens, testrun_documents
+from idp_common.api_adapter import ResourceAccessDenied
 from idp_common.api_arguments import (
     PAGE_CURSOR_REFUSAL,
     encode_page_token,
     validate_start_key,
 )
 from idp_common.cognito_groups import groups_from_claim
-from idp_common.config_scope import scope_allows
+from idp_common.config_scope import caller_sub_from_claims, scope_allows
 
 logger = logging.getLogger(__name__)
 
@@ -315,8 +316,14 @@ def _get_document(event: Dict[str, Any]) -> Any:
 
     A document a Test Studio run submitted (``idp_common.testrun_documents``) is
     refused, with the same message, to a caller who holds no group that has Test
-    Studio. The answer carries ``IsTestRunDocument`` for every caller it is served
-    to.
+    Studio, and so is a key no document is tracked under, so that neither kind of
+    caller can tell a missing key from a withheld one. The answer carries
+    ``IsTestRunDocument`` for every caller it is served to.
+
+    Every refusal here decides about the key the caller named, so each is
+    ``ResourceAccessDenied`` (``authzControl: "resource"``), the class
+    ``document_scope.assert_document_in_scope`` raises for the scope rule too: the
+    label is the same whichever rule refused.
     """
     object_key = event["arguments"]["ObjectKey"]
     resp = _tracking_table().get_item(Key={"PK": f"doc#{object_key}", "SK": "none"})
@@ -327,18 +334,26 @@ def _get_document(event: Dict[str, Any]) -> Any:
         document_scope.assert_document_in_scope(
             object_key, scope, config_version_of=lambda _key: version
         )
-    # Decided for an absent row too, from the key alone: answering null for a
-    # missing key under a run's folder and refusing a present one would say which
-    # test-run documents exist.
+    may_read_test_runs = _may_read_test_runs(event)
+    if item is None and not may_read_test_runs:
+        # A caller who is withheld test-run documents is refused a key no document
+        # is tracked under too, with the same message: answering null for a missing
+        # key and refusing one under a run's folder would say which runs exist
+        # (document_scope.assert_not_hidden_test_run_document).
+        logger.warning(
+            "Denied getDocument: no tracked document has that key, and the caller "
+            "has no Test Studio role."
+        )
+        raise ResourceAccessDenied(document_scope.REFUSAL)
     is_test_run = testrun_documents.is_test_run_document(
         object_key, item, testrun_documents.RunRecordLookup(_tracking_table)
     )
-    if is_test_run and not _may_read_test_runs(event):
+    if is_test_run and not may_read_test_runs:
         logger.warning(
             "Denied getDocument: the document was submitted by a Test Studio run, "
             "and the caller has no Test Studio role."
         )
-        raise PermissionError(document_scope.REFUSAL)
+        raise ResourceAccessDenied(document_scope.REFUSAL)
     if item is None:
         return None
     # Computed rather than stored, so the web UI can tell a test-run document from
@@ -447,21 +462,60 @@ def _discovery_job_in_scope(scope, item: Dict[str, Any]) -> bool:
     return scope_allows(list(scope), item.get(_DISCOVERY_JOB_PROFILE_ATTRIBUTE))
 
 
-def _list_discovery_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
-    """The discovery job rows, limited to the caller's configuration scope.
+#: The rows one discovery-table scan reads, and the jobs one list returns.
+_DISCOVERY_LIST_PAGE = 50
+#: The most scans one listDiscoveryJobs call makes looking for the caller's jobs.
+_DISCOVERY_LIST_MAX_SCANS = 20
 
-    Admins and unscoped callers see every row, as before: discovery is a shared
-    workspace for Admins and Authors. A caller with ``allowedConfigVersions`` sees
-    only the rows whose profile is in that scope.
+#: The groups that see and delete every discovery job, whoever started it.
+_DISCOVERY_ALL_JOBS_GROUPS = ("Admin",)
+
+
+def _discovery_job_is_callers(event: Dict[str, Any], item: Dict[str, Any]) -> bool:
+    """Whether the caller may see or delete this job row by who started it.
+
+    An Admin may, for every row. Anyone else only for a row whose ``createdBy`` is
+    their own verified Cognito ``sub``; a row that records no starter is outside
+    that set (fail closed). The ``sub`` comes from the verified claims only.
+    """
+    if any(group in _DISCOVERY_ALL_JOBS_GROUPS for group in _caller_groups(event)):
+        return True
+    claims = (event.get("identity") or {}).get("claims") or {}
+    caller_sub = caller_sub_from_claims(claims)
+    return bool(caller_sub) and item.get("createdBy") == caller_sub
+
+
+def _list_discovery_jobs(event: Dict[str, Any]) -> Dict[str, Any]:
+    """The discovery job rows the caller started, within their configuration scope.
+
+    An Admin sees every row. Anyone else (an Author) sees only the jobs they
+    started, since a job row names the documents it read and, once it has run, the
+    classes it derived from them. A caller with ``allowedConfigVersions`` sees only
+    the rows whose profile is in that scope, too.
     """
     scope = _caller_scope(event)
-    resp = _discovery_table().scan(Limit=50)
-    items = resp.get("Items", [])
-    if scope is not None:
-        items = [item for item in items if _discovery_job_in_scope(scope, item)]
+    table = _discovery_table()
+    items: list = []
+    start_key = None
+    # The filters run after the scan, so one scanned page can hold none of the
+    # caller's jobs. The scan carries on until a page's worth is found or the table
+    # is exhausted, within a bound, so the panel (which reads one page) shows the
+    # caller's jobs rather than an empty list while they exist.
+    for _ in range(_DISCOVERY_LIST_MAX_SCANS):
+        kwargs: Dict[str, Any] = {"Limit": _DISCOVERY_LIST_PAGE}
+        if start_key:
+            kwargs["ExclusiveStartKey"] = start_key
+        resp = table.scan(**kwargs)
+        page = resp.get("Items", [])
+        if scope is not None:
+            page = [item for item in page if _discovery_job_in_scope(scope, item)]
+        items.extend(item for item in page if _discovery_job_is_callers(event, item))
+        start_key = resp.get("LastEvaluatedKey")
+        if not start_key or len(items) >= _DISCOVERY_LIST_PAGE:
+            break
     return {
         "DiscoveryJobs": _to_native(items),
-        "nextToken": encode_page_token(resp.get("LastEvaluatedKey")),
+        "nextToken": encode_page_token(start_key),
     }
 
 
@@ -550,7 +604,8 @@ def _delete_discovery_job(event: Dict[str, Any]) -> bool:
 
     For a caller with a scope, a row outside the scope, a row recording no profile,
     and a missing row are all refused with the same message, so the answer does not
-    say whether another profile's job exists. A job that is still running is
+    say whether another profile's job exists. A caller who is not an Admin is also
+    refused, with that message, a job they did not start. A job that is still running is
     refused for every caller (``DISCOVERY_JOB_RUNNING_REFUSAL``): its processing
     would carry on and save its result into the profile regardless.
     """
@@ -564,7 +619,15 @@ def _delete_discovery_job(event: Dict[str, Any]) -> bool:
                 "Denied deleteDiscoveryJob: the job's configuration profile is "
                 "outside the caller's allowedConfigVersions."
             )
-            raise PermissionError(document_scope.REFUSAL)
+            raise ResourceAccessDenied(document_scope.REFUSAL)
+    if not _discovery_job_is_callers(event, item or {}):
+        # The refusal an out-of-scope job gets, for a job another user started and
+        # for one that does not exist alike, so it does not say whether one exists.
+        # Both branches decide about the job the caller named, so both raise
+        # ResourceAccessDenied: the dispatcher labels them alike (authzControl
+        # "resource"), and the label says nothing about which branch answered.
+        logger.warning("Denied deleteDiscoveryJob: the caller did not start the job.")
+        raise ResourceAccessDenied(document_scope.REFUSAL)
     if item is None:
         return True
     # A running job keeps working after its row is deleted, and would still save

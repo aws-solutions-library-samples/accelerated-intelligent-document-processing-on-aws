@@ -23,16 +23,20 @@ def load():
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
-    # No tracking row and no run record: the Test Studio run rule finds nothing to
+    # Every key a tracked production document, and no run record: the rule that
+    # withholds documents from a caller without Test Studio finds nothing to
     # withhold unless a case says otherwise.
-    module._tracking_table = lambda: _NoTrackedDocuments()
+    module._tracking_table = lambda: _EveryKeyTracked()
     return module
 
 
-class _NoTrackedDocuments:
-    """A tracking table holding nothing."""
+class _EveryKeyTracked:
+    """A tracking table holding a production document under every key, and no run
+    record."""
 
-    def get_item(self, **_kwargs):
+    def get_item(self, Key, **_kwargs):
+        if Key["PK"].startswith("doc#"):
+            return {"Item": {"PK": Key["PK"]}}
         return {}
 
 

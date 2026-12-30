@@ -1,5 +1,6 @@
 ---
 title: "Development Environment Setup Guide on MacOS"
+description: "Development environment setup for macOS"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

@@ -1,3 +1,5 @@
+import copy
+import functools
 import importlib.util
 import json
 import os
@@ -9920,7 +9922,17 @@ class TestMembershipEditing:
 
 
 def _tracking_table_definition():
-    """The parent template's TrackingTable keys and indexes, as create_table takes them."""
+    """The parent template's TrackingTable keys and indexes, as create_table takes them.
+
+    A copy of one parse per process: parsing ``template.yaml`` was most of the
+    cost of each test that builds the table, and create_table must not share
+    nested lists between tests.
+    """
+    return copy.deepcopy(_parsed_tracking_table_definition())
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_tracking_table_definition():
     template = load_cfn_yaml(
         pathlib.Path(__file__).resolve().parents[4] / "template.yaml"
     )

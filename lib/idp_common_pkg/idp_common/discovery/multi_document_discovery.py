@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import boto3
 
+from idp_common import deployment_env
 from idp_common.bedrock.client import BedrockClient
 from idp_common.discovery.clustering_service import ClusteringService, ClusterResult
 from idp_common.discovery.discovery_agent import DiscoveredClass, DiscoveryAgent
@@ -163,7 +164,9 @@ class MultiDocumentDiscovery:
             config: Discovery configuration dict (from IDPConfig.discovery.multi_document)
             bedrock_client: Optional pre-configured BedrockClient
         """
-        self.region = region or os.environ.get("AWS_REGION", "us-east-1")
+        # A caller's deployment scope (the SDK binds one per call) before the
+        # environment, so a stack-mode run reaches the stack's Region.
+        self.region = region or deployment_env.getenv("AWS_REGION") or "us-east-1"
         self.config = config or {}
         self.bedrock_client = bedrock_client or BedrockClient(region=self.region)
 

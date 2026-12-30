@@ -8,6 +8,7 @@ import {
   X_AWS_IDP_EXAMPLES,
   X_AWS_IDP_DOCUMENT_NAME_REGEX,
   X_AWS_IDP_PAGE_CONTENT_REGEX,
+  LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX,
   X_AWS_IDP_EXTRACTION_MODEL,
   X_AWS_IDP_EXTRACTION_ESCALATION_MODEL,
   X_AWS_IDP_EXTRACTION_SYSTEM_PROMPT,
@@ -97,6 +98,22 @@ interface UseSchemaDesignerReturn {
 }
 
 /**
+ * A loaded class's page-content pattern under the current key, reading the
+ * legacy misspelling when the current key is absent, so a save renames it
+ * instead of dropping a pattern rule validation reads.
+ */
+const pageContentRegexOf = (schema: JsonSchemaProperty): Record<string, unknown> => {
+  const pattern = schema[X_AWS_IDP_PAGE_CONTENT_REGEX] || schema[LEGACY_X_AWS_IDP_PAGE_CONTENT_REGEX];
+  return pattern ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: pattern } : {};
+};
+
+/**
+ * Appended to a list attribute's name to name the class made from its inline items (a stored configuration value,
+ * which the screen shows unchanged). Shown, so its name is not ALL-CAPS and the string-debt gate counts it.
+ */
+const extractedItemSuffix = 'Item';
+
+/**
  * Extract a human-readable name from a JSON Schema $id field.
  * If $id is a URL (e.g., "https://schema.example.com/BankCheck"), returns the last path segment ("BankCheck").
  * If $id is already a simple name, returns it as-is.
@@ -184,7 +201,7 @@ const extractInlineObjectsToClasses = (
         !propSchema.items.$ref
       ) {
         // Extract array item object to a shared class
-        const className = propName.endsWith('s') ? propName.slice(0, -1) : `${propName}Item`;
+        const className = propName.endsWith('s') ? propName.slice(0, -1) : propName + extractedItemSuffix;
         const classId = `class-${timestamp}-extracted-${className}`;
 
         // Recursively extract nested objects
@@ -281,7 +298,7 @@ const convertJsonSchemaToClasses = (jsonSchema: JsonSchemaProperty | JsonSchemaP
         ...(schema[X_AWS_IDP_POLICY_GROUP] ? { [X_AWS_IDP_POLICY_GROUP]: schema[X_AWS_IDP_POLICY_GROUP] } : {}),
         // Preserve the record of which upload supplied and superseded which rule
         ...(schema[X_AWS_IDP_POLICY_UPLOADS] ? { [X_AWS_IDP_POLICY_UPLOADS]: schema[X_AWS_IDP_POLICY_UPLOADS] } : {}),
-        ...(schema[X_AWS_IDP_PAGE_CONTENT_REGEX] ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: schema[X_AWS_IDP_PAGE_CONTENT_REGEX] } : {}),
+        ...pageContentRegexOf(schema),
         // Preserve extraction model override if it exists in the schema
         ...(schema[X_AWS_IDP_EXTRACTION_MODEL] ? { [X_AWS_IDP_EXTRACTION_MODEL]: schema[X_AWS_IDP_EXTRACTION_MODEL] } : {}),
         // Preserve escalation model override if it exists in the schema
@@ -376,7 +393,7 @@ const convertJsonSchemaToClasses = (jsonSchema: JsonSchemaProperty | JsonSchemaP
     ...(jsonSchema[X_AWS_IDP_DOCUMENT_NAME_REGEX] ? { [X_AWS_IDP_DOCUMENT_NAME_REGEX]: jsonSchema[X_AWS_IDP_DOCUMENT_NAME_REGEX] } : {}),
     ...(jsonSchema[X_AWS_IDP_POLICY_GROUP] ? { [X_AWS_IDP_POLICY_GROUP]: jsonSchema[X_AWS_IDP_POLICY_GROUP] } : {}),
     ...(jsonSchema[X_AWS_IDP_POLICY_UPLOADS] ? { [X_AWS_IDP_POLICY_UPLOADS]: jsonSchema[X_AWS_IDP_POLICY_UPLOADS] } : {}),
-    ...(jsonSchema[X_AWS_IDP_PAGE_CONTENT_REGEX] ? { [X_AWS_IDP_PAGE_CONTENT_REGEX]: jsonSchema[X_AWS_IDP_PAGE_CONTENT_REGEX] } : {}),
+    ...pageContentRegexOf(jsonSchema),
     // Preserve extraction model override if it exists in the schema
     ...(jsonSchema[X_AWS_IDP_EXTRACTION_MODEL] ? { [X_AWS_IDP_EXTRACTION_MODEL]: jsonSchema[X_AWS_IDP_EXTRACTION_MODEL] } : {}),
     // Preserve escalation model override if it exists in the schema

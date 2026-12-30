@@ -18,7 +18,8 @@ from _harness import event as _event
 from _harness import load as _load
 from _harness import stub_service as _stub_service
 
-from idp_common.api_adapter import ResourceNotFound
+from idp_common import document_scope
+from idp_common.api_adapter import ResourceAccessDenied, ResourceNotFound
 from idp_common.review_queues import (
     ReviewAccessDenied,
     ReviewConflict,
@@ -259,6 +260,80 @@ class TestTestStudioRunDocuments:
                 _event("getReviewItem", {"objectKey": "a.pdf"}, groups=groups), None
             )
         module._SERVICE.get_item_detail.assert_called_once()
+        assert tracking.reads == []
+
+    @pytest.mark.parametrize("field", ["getReviewItem", "claimReviewItem"])
+    def test_a_run_document_refusal_is_attributed_to_the_document(self, module, field):
+        key, rows = _RUN_DOCUMENTS["test-set-id"]
+        module._tracking_table = lambda: _Tracking(rows)
+        args = {"objectKey": key, "cycleId": "0" * 21}
+        with (
+            patch.object(module, "_caller_context", return_value=_reviewer()),
+            pytest.raises(ResourceAccessDenied, match="^Unauthorized: you are not"),
+        ):
+            module.handler(_event(field, args, groups=("Reviewer",)), None)
+
+    @pytest.mark.parametrize(
+        "key",
+        ["run-7/missing.pdf", "inbox/missing.pdf"],
+        ids=["under-a-run-folder", "elsewhere"],
+    )
+    @pytest.mark.parametrize("field", ["getReviewItem", "claimReviewItem"])
+    def test_a_key_naming_no_document_is_refused_as_a_withheld_one(
+        self, module, field, key
+    ):
+        """A Reviewer gets the same answer for a key that names no document whether
+        or not it sits under a test run's folder, so the answer does not say which
+        runs exist; the service is not reached."""
+        module._tracking_table = lambda: _Tracking(
+            {"testrun#run-7": {"PK": "testrun#run-7"}}
+        )
+        module._SERVICE.get_item_detail.side_effect = ReviewItemNotFound(
+            "NOT_FOUND", "no item"
+        )
+        module._SERVICE.claim.side_effect = ReviewItemNotFound("NOT_FOUND", "no item")
+        args = {"objectKey": key, "cycleId": "0" * 21}
+        with (
+            patch.object(module, "_caller_context", return_value=_reviewer()),
+            pytest.raises(ResourceAccessDenied) as refused,
+        ):
+            module.handler(_event(field, args, groups=("Reviewer",)), None)
+        assert str(refused.value) == document_scope.REFUSAL
+        assert module._SERVICE.mock_calls == []
+
+    def test_a_workflow_case_item_is_not_read_as_a_document(self, module):
+        """A case item's key names a case step, which has no tracking row; it is
+        the service's to decide, not refused as a key that names no document."""
+        tracking = _Tracking({})
+        module._tracking_table = lambda: tracking
+        module._SERVICE.get_item_detail.return_value = _model({"objectKey": "x"})
+        key = "CASE#c-" + "0" * 32 + "#review"
+        with patch.object(module, "_caller_context", return_value=_reviewer()):
+            module.handler(
+                _event("getReviewItem", {"objectKey": key}, groups=("Reviewer",)), None
+            )
+        module._SERVICE.get_item_detail.assert_called_once()
+        assert tracking.reads == []
+
+    @pytest.mark.parametrize("groups", [("Annotator",), ("Reviewer", "Annotator")])
+    def test_a_test_studio_role_is_answered_for_a_key_naming_no_document(
+        self, module, groups
+    ):
+        tracking = _Tracking({})
+        module._tracking_table = lambda: tracking
+        module._SERVICE.get_item_detail.side_effect = ReviewItemNotFound(
+            "NOT_FOUND", "no item"
+        )
+        with (
+            patch.object(module, "_caller_context", return_value=_reviewer(groups)),
+            pytest.raises(ResourceNotFound),
+        ):
+            module.handler(
+                _event(
+                    "getReviewItem", {"objectKey": "inbox/missing.pdf"}, groups=groups
+                ),
+                None,
+            )
         assert tracking.reads == []
 
     def test_a_production_document_reaches_the_service(self, module):

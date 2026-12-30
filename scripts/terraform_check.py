@@ -621,8 +621,10 @@ PLAN_HOST_VALUE_SAMPLES: dict[str, str] = {
     "LoggingBucketName": "idp-plan-logging",
     "OutputBucketName": "idp-plan-output",
     "ReportingBucketArn": "arn:aws:s3:::idp-plan-reporting",  # arn-partition-ok: plan fixture value, never deployed
+    "ReportingBucketKmsKeyArn": f"arn:aws:kms:us-east-1:{_ACCOUNT}:key/66666666-7777-8888-9999-000000000000",  # arn-partition-ok: plan fixture value, never deployed
     "ReportingBucketName": "idp-plan-reporting",
     "TestSetBucketName": "idp-plan-test-sets",
+    "TrackingIndexBackfillStateMachineArn": f"arn:aws:states:us-east-1:{_ACCOUNT}:stateMachine:idp-plan-GSIBackfill",  # arn-partition-ok: plan fixture value, never deployed
     "TrackingTableArn": f"arn:aws:dynamodb:us-east-1:{_ACCOUNT}:table/idp-plan-tracking",  # arn-partition-ok: plan fixture value, never deployed
     "TrackingTableName": "idp-plan-tracking",
     "UserPoolClientId": "1example23456789example0123",

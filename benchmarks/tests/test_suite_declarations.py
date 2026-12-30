@@ -69,8 +69,8 @@ def _cell_ids(matrix):
         # Model-premium cells (#850) are a fourth registry, for the same reason:
         # they pin a specific extraction model, so a suite saying
         # `cells: "core_cells"` must not pick them up (it would multiply the
-        # standard release grid and, on documents above ~11 pages, add cells
-        # that are EXPECTED to fail).
+        # standard release grid and, on the longest documents (scale_3200, 66
+        # pages), add cells that are EXPECTED to fail).
         | {c["id"] for c in matrix.get("model_premium_cells") or []}
     )
 

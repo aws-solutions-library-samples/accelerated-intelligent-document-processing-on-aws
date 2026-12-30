@@ -1,5 +1,6 @@
 ---
 title: "Error Analyzer (Troubleshooting Tool) - PREVIEW"
+description: "AI-powered error diagnosis"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -207,6 +208,11 @@ as the REST API operations returning the same data:
 - `analyze_system_performance` is available to every user of the agent. It
   returns this stack's aggregate trace counts, error and throttle rates and the
   names of its services, and no document's content, record or log lines.
+- Stack traces are shown to Admins only, as in the execution flow viewer. For
+  every other user, the tools that return logs, execution history, records or
+  traces remove each stack frame (source file, line number and function) before
+  the agent reads their result, and keep each failure's error type and message, so
+  the analysis still names the error and where in the workflow it happened.
 
 A refused tool returns an `Unauthorized` error to the agent, which reports it.
 See [Agent tools answer as the caller](rbac.md#agent-tools-answer-as-the-caller).
@@ -292,6 +298,18 @@ Example:
 [ERROR] 2025-01-03T14:23:45.123Z ThrottlingException: Rate exceeded
 </details>
 ```
+
+#### In French (Canada) or Korean
+
+The analysis is written in the language the web UI is in
+(see [Interface language](web-ui.md#interface-language)), section headings included, so a
+French analysis opens with a heading such as **Cause racine** rather than **Root Cause**. The
+evidence is quoted as the tools returned it: log group and stream names, log lines, error
+messages and document IDs stay as they are. The dialog sends the UI's language with the job
+(`locale` on `submitAgentQuery`), and only an exact match for one of the UI's translated
+languages changes the language; any other value is treated as English, and in English the
+agent's prompt is the configured one, unchanged. The searches the agent runs are the same in
+every language: the language instruction keeps every tool argument as it would be in English.
 
 #### Reporting an Issue from the Modal
 
@@ -486,9 +504,14 @@ It covers:
   agent is told not to propose code changes, because a user cannot change
   Lambda code, and to describe the error well enough to report it instead
 
-If you replace the prompt, keep the three-section output format: the UI parses
-it to render the result, and the Evidence panel depends on the `<details>`
-block.
+If you replace the prompt, keep the three-section output format: the UI renders
+the result as Markdown, and the Evidence panel depends on the `<details>`
+block. The UI does not read the section headings' text, so a heading written in
+the user's language (see
+[In French (Canada) or Korean](#in-french-canada-or-korean)) renders the same way.
+For a French (Canada) or Korean user, a language instruction is appended after
+the configured prompt; it gives way to a prompt that asks for a particular
+language.
 
 Name tools by the names the agent registers, which are the function names in
 `idp_common/agents/error_analyzer/tools/`. The model is given only those tools,

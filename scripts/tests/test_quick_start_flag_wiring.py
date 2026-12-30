@@ -23,7 +23,7 @@ from pathlib import Path
 import gate_premises
 import idp_common_carriers
 import pytest
-from repo_files import tracked_paths
+from repo_files import files_by_directory, tracked_paths
 
 pytestmark = pytest.mark.unit
 
@@ -39,7 +39,7 @@ KNOWN_HANDLERS = {
 }
 PARENT = gate_premises.load_template("template.yaml")
 API_STACK = gate_premises.load_template("nested/api-resolvers/template.yaml")
-_TRACKED_PY = tracked_paths(REPO_ROOT, "*.py")
+_PY_BY_DIRECTORY = files_by_directory(tracked_paths(REPO_ROOT, "*.py"))
 
 
 def _ref(node: object) -> str | None:
@@ -54,9 +54,8 @@ def _ref(node: object) -> str | None:
 def _source(directory: Path) -> str:
     return "\n".join(
         path.read_text(encoding="utf-8", errors="ignore")
-        for path in _TRACKED_PY
-        if directory in path.parents
-        and "tests" not in path.relative_to(directory).parts
+        for path in _PY_BY_DIRECTORY.get(directory, [])
+        if "tests" not in path.relative_to(directory).parts
         and not path.name.startswith(("test_", "conftest"))
     )
 

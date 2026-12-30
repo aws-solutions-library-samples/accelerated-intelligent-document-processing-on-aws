@@ -249,7 +249,9 @@ class TestRuntimeConfig:
 
 
 class TestBundle:
-    def test_only_hashed_assets_are_immutable_whatever_the_manifest_says(self):
+    def test_only_the_two_immutable_classes_are_immutable_whatever_the_manifest_says(
+        self,
+    ):
         assert (
             mod.cache_control("assets/main-d8_rodXZ.js", "immutable")
             == mod.CACHE_IMMUTABLE
@@ -260,6 +262,37 @@ class TestBundle:
         )
         for path in ("index.html", "manifest.json", "favicon.ico", "assets/logo.svg"):
             assert mod.cache_control(path, "immutable") == mod.CACHE_NO_CACHE
+
+    def test_the_versioned_editor_files_are_immutable_and_nothing_else_under_monaco(
+        self,
+    ):
+        for path in (
+            "monaco/0.55.1/vs/loader.js",
+            "monaco/0.55.1/vs/editor/editor.main.css",
+            "monaco/0.55.1/ThirdPartyNotices.txt",
+        ):
+            assert mod.cache_control(path, "immutable") == mod.CACHE_IMMUTABLE, path
+            assert mod.cache_control(path, "no-cache") == mod.CACHE_NO_CACHE, path
+        for path in ("monaco/vs/loader.js", "monaco/latest/vs/loader.js"):
+            assert mod.cache_control(path, "immutable") == mod.CACHE_NO_CACHE, path
+
+    def test_the_editor_files_are_uploaded_before_index_html_and_not_invalidated(
+        self,
+    ):
+        files = dict(generation("a"))
+        files["monaco/0.55.1/vs/loader.js"] = b"loader"
+        files["monaco/0.55.1/LICENSE"] = b"MIT"
+        entries = {
+            path: {"cacheClass": "immutable"}
+            for path in ("monaco/0.55.1/vs/loader.js", "monaco/0.55.1/LICENSE")
+        }
+        bundle = mod.Bundle(make_bundle(files, **entries))
+        waves = bundle.upload_order()
+        assert "monaco/0.55.1/vs/loader.js" in waves[0]
+        assert "monaco/0.55.1/LICENSE" in waves[0]
+        paths = mod.invalidation_paths(bundle)
+        assert "/monaco/0.55.1/vs/loader.js" not in paths
+        assert "/index.html" in paths
 
     @pytest.mark.parametrize(
         "path, message",

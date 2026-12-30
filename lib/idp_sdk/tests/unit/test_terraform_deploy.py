@@ -3437,6 +3437,80 @@ class TestDeleteOperation:
         ] in calls.cmds
         assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
 
+    def test_the_api_gateway_logging_role_keeps_its_policy_and_is_settled(
+        self, monkeypatch, tmp_path
+    ):
+        """A module from before 0.7.1 retains the API Gateway CloudWatch role and
+        the account setting but not the role's policy attachment, so destroy
+        detached AmazonAPIGatewayPushToCloudWatchLogs from the role the Region's
+        setting still named, and logging stopped for every REST API in the
+        Region. The attachment is now kept with the role, and the role in use is
+        kept and reported as such."""
+        import boto3
+        from moto import mock_aws
+
+        api = "module.apiresolverstack."
+        role_addr = f"{api}aws_iam_role.api_gateway_cloud_watch_role"
+        attach_addr = (
+            f"{api}aws_iam_role_policy_attachment.api_gateway_cloud_watch_role"
+        )
+        account_addr = f"{api}aws_api_gateway_account.api_gateway_account"
+        manifest = dict(MANIFEST, retainedAddresses=[role_addr, account_addr])
+        self._initialised(tmp_path)
+        mod = tmp_path / ".terraform" / "modules" / "idp"
+        (mod / tf.MANIFEST_NAME).write_text(json.dumps(manifest))
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        name = "tfidp-ApiGatewayCloudWatchRole-1a2b3c4d-1794604656"
+        with mock_aws():
+            iam = boto3.client("iam", region_name=REGION)
+            arn = iam.create_role(RoleName=name, AssumeRolePolicyDocument="{}")["Role"][
+                "Arn"
+            ]
+            boto3.client("apigateway", region_name=REGION).update_account(
+                patchOperations=[
+                    {"op": "replace", "path": "/cloudwatchRoleArn", "value": arn}
+                ]
+            )
+            attach = f'{attach_addr}["AmazonAPIGatewayPushToCloudWatchLogs"]'
+            state = {
+                "values": {
+                    "root_module": {
+                        "resources": [
+                            {
+                                "address": f"module.idp.{role_addr}[0]",
+                                "type": "aws_iam_role",
+                                "values": {"name": name, "arn": arn},
+                            },
+                            {
+                                "address": f"module.idp.{attach}",
+                                "type": "aws_iam_role_policy_attachment",
+                                "values": {"role": name, "policy_arn": "p"},
+                            },
+                            {
+                                "address": f"module.idp.{account_addr}[0]",
+                                "type": "aws_api_gateway_account",
+                                "values": {"id": "a", "cloudwatch_role_arn": arn},
+                            },
+                        ]
+                    }
+                }
+            }
+            listed = [r["address"] for r in state["values"]["root_module"]["resources"]]
+            calls = _Calls(
+                {"show -json": json.dumps(state), "state list": "\n".join(listed)}
+            )
+            monkeypatch.setattr(tf.subprocess, "run", calls)
+            result = IDPClient(
+                stack_name="tfidp", region=REGION
+            ).stack.delete_terraform(terraform_dir=str(tmp_path))
+            assert [r["RoleName"] for r in iam.list_roles()["Roles"]] == [name]
+        removed = next(c for c in calls.cmds if c[:2] == ["state", "rm"])
+        assert f"module.idp.{attach}" in removed
+        assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
+        assert len(result.warnings) == 1 and name in result.warnings[0]
+        kept = [r.get("display_name") or "" for r in result.retained_resources["other"]]
+        assert any("API Gateway CloudWatch Logs role" in k for k in kept)
+
     def test_what_the_earlier_module_retained_is_kept_until_an_upgrade_applies(
         self, monkeypatch, tmp_path
     ):

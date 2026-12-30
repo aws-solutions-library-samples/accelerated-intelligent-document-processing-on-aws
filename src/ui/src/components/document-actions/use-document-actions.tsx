@@ -14,6 +14,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Checkbox, SpaceBetween, StatusIndicator } from '@cloudscape-design/components';
 import { ConsoleLogger } from 'aws-amplify/utils';
+import { evaluationStatusLabel } from '../common/evaluation-status-label';
 import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
@@ -521,7 +522,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       setSuccessMessage(intl.formatMessage(messages.pageTextSaved, { pageId: unfinishedText.pageId, name }));
       void refresh();
     } catch (error) {
-      setErrorMessage(intl.formatMessage(messages.pageTextReprocessFailed, { name, error: getErrorMessage(error) }));
+      setErrorMessage(intl.formatMessage(messages.pageTextReprocessFailed, { name, error: getErrorMessage(error, intl) }));
     } finally {
       setRetryingText(false);
     }
@@ -554,11 +555,11 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         void refresh();
       } catch (error) {
         logger.error('Failed to claim review:', error);
-        setErrorMessage(intl.formatMessage(messages.reviewClaimFailed, { error: getErrorMessage(error) }));
+        setErrorMessage(intl.formatMessage(messages.reviewClaimFailed, { error: getErrorMessage(error, intl) }));
       }
     });
 
-  const useAsBaseline = () =>
+  const markAsBaseline = () =>
     run('baseline', async () => {
       setBaselineRequestInFlight(true);
       try {
@@ -568,7 +569,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         await refresh();
       } catch (error) {
         logger.error('Error initiating copy to evaluation baseline:', error);
-        setErrorMessage(intl.formatMessage(messages.baselineUseFailed, { name, error: getErrorMessage(error) }));
+        setErrorMessage(intl.formatMessage(messages.baselineUseFailed, { name, error: getErrorMessage(error, intl) }));
       } finally {
         setBaselineRequestInFlight(false);
       }
@@ -605,7 +606,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         void refresh();
       } catch (error) {
         logger.error('Failed to skip all sections review:', error);
-        setErrorMessage(intl.formatMessage(messages.skipAllFailed, { error: getErrorMessage(error) }));
+        setErrorMessage(intl.formatMessage(messages.skipAllFailed, { error: getErrorMessage(error, intl) }));
       }
     });
 
@@ -614,7 +615,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
     if (id === 'regroup') board.open();
     else if (id === 'reextract' || id === 'reset-class') setChangeDialog(id);
     else if (id === 'page-text' && firstPageWithText) setPageTextAt(String(firstPageWithText.Id));
-    else if (id === 'baseline') void useAsBaseline();
+    else if (id === 'baseline') void markAsBaseline();
     else if (id === 'skip-all') {
       setSkipResubmit(true);
       setAskSkipReason(true);
@@ -728,7 +729,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
   ];
   const controls = bar.filter((c): c is ActionBarControl => !!c);
 
-  // The baseline copy's states are messages; any other evaluation status shows as stored.
+  // The baseline copy's states have their own messages; any other evaluation status shows its label.
   const evaluationStatusCell =
     baselineRequestInFlight || item.evaluationStatus === 'BASELINE_COPYING' ? (
       <StatusIndicator type="in-progress">
@@ -743,7 +744,9 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
         <FormattedMessage {...messages.baselineFailed} />
       </StatusIndicator>
     ) : (
-      item.evaluationStatus || <FormattedMessage {...messages.baselineNotApplicable} />
+      (item.evaluationStatus && evaluationStatusLabel(item.evaluationStatus, intl)) || (
+        <FormattedMessage {...messages.baselineNotApplicable} />
+      )
     );
 
   const dialogs = (

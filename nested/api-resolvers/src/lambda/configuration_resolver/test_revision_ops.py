@@ -460,3 +460,57 @@ class TestRevisionNotRecordedRefusal:
         assert result["success"] is False
         assert result["error"]["type"] == "RevisionNotRecorded"
         assert result["error"]["message"] == message
+
+
+@pytest.mark.unit
+class TestWhoSavedARevision:
+    """A revision records the address of the user whose save cut it. Only an Admin,
+    who may read the user directory, is shown another user's address."""
+
+    @pytest.fixture
+    def history(self, manager):
+        manager.list_revisions.return_value = [
+            {"revision": 4, "createdBy": "Admin.User@example.com"},
+            {"revision": 3, "createdBy": "author@example.com"},
+            {"revision": 2, "createdBy": "viewer@example.com"},
+            {"revision": 1, "createdBy": "system"},
+            {"revision": 0, "createdBy": "feature:idp-monitor"},
+        ]
+        return manager
+
+    def _authors(self, groups, email):
+        result = index.handler(
+            _event(
+                "listConfigProfileRevisions",
+                {"profileName": "lending"},
+                groups=groups,
+                email=email,
+            ),
+            None,
+        )
+        assert result["success"] is True
+        return [r["createdBy"] for r in result["revisions"]]
+
+    def test_an_admin_is_shown_every_address(self, history):
+        assert self._authors(("Admin",), "admin.user@example.com") == [
+            "Admin.User@example.com",
+            "author@example.com",
+            "viewer@example.com",
+            "system",
+            "feature:idp-monitor",
+        ]
+
+    @pytest.mark.parametrize("group", ["Viewer", "Author"])
+    def test_anyone_else_is_shown_only_their_own_address(self, history, group):
+        assert self._authors((group,), "viewer@example.com") == [
+            None,
+            None,
+            "viewer@example.com",
+            "system",
+            "feature:idp-monitor",
+        ]
+
+    def test_the_own_address_is_matched_without_case(self, history):
+        assert self._authors(("Author",), "admin.user@EXAMPLE.com")[0] == (
+            "Admin.User@example.com"
+        )

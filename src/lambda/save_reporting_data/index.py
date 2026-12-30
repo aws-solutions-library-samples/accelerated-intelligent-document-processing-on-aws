@@ -13,6 +13,7 @@ from typing import Dict, Any, List, Optional
 from idp_common.config import get_config
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.models import Document
+from idp_common.metrics import put_metric
 from idp_common.reporting import SaveReportingData
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -57,6 +58,48 @@ def _document_config(
         )
         return get_config(
             table_name=config_table_name, as_model=True, version=config_version
+        )
+
+
+# The metric counting data sets a writer declined or failed to save, one
+# datapoint per data set, in the stack's own namespace (METRIC_NAMESPACE).
+NOT_SAVED_METRIC = "ReportingDataNotSaved"
+
+
+def _not_saved(results: List[Any]) -> List[Dict[str, Any]]:
+    """The writer results that report a data set as not saved."""
+    failed = []
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        status = result.get("statusCode")
+        if isinstance(status, int) and 200 <= status < 300:
+            continue
+        failed.append(result)
+    return failed
+
+
+def _report_not_saved(document_id: str, failed: List[Dict[str, Any]]) -> None:
+    """Log and count each data set a writer declined or failed to save.
+
+    The handler still answers 200 for the call. Its callers send several data
+    sets at once, and the workflow tracker records an execution's metering as
+    reported only on a 200, so a non-200 for one writer would leave metering
+    that was written unrecorded and let a redelivery count it twice. The
+    failure is surfaced here instead: an ERROR line per data set, and a
+    ``ReportingDataNotSaved`` datapoint per data set.
+    """
+    for result in failed:
+        data_type = str(result.get("data_type") or "unknown")
+        logger.error(
+            f"Reporting data set {data_type!r} was not saved for document "
+            f"{document_id!r}: status {result.get('statusCode')}, "
+            f"{result.get('body')}"
+        )
+        put_metric(
+            NOT_SAVED_METRIC,
+            1,
+            dimensions=[{"Name": "DataSet", "Value": data_type}],
         )
 
 
@@ -172,6 +215,20 @@ def handler(event, context):
             return {
                 "statusCode": 200,
                 "body": "No data was processed - check data_to_save parameter",
+            }
+
+        failed = _not_saved(results)
+        if failed:
+            _report_not_saved(document.id or document.input_key or "unknown", failed)
+            not_saved = [str(r.get("data_type") or "unknown") for r in failed]
+            # Still 200: see _report_not_saved for why a writer's failure is
+            # not passed on as the call's status.
+            return {
+                "statusCode": 200,
+                "body": (
+                    "Saved data to reporting bucket, except: " + ", ".join(not_saved)
+                ),
+                "notSaved": not_saved,
             }
 
         # Return success if all operations completed

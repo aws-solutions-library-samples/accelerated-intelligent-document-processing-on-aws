@@ -41,14 +41,25 @@ fails if any other file does.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Tuple,
+    TypeVar,
+)
 
-from idp_common import document_scope, testrun_documents
+from idp_common import deployment_env, document_scope, stack_traces, testrun_documents
 from idp_common.config_scope import normalize_scope
 from idp_common.dynamodb.service import ITEM_TYPE_TEST_DOCUMENT, ITEM_TYPE_TEST_RUN
 
@@ -159,11 +170,11 @@ def _current_config_scope(record: _RecordedCaller) -> Optional[List[str]]:
 def _dynamodb():
     import boto3
 
-    return boto3.resource("dynamodb")
+    return boto3.resource("dynamodb", region_name=deployment_env.bound_region())
 
 
 def _tracking_table():
-    name = os.environ.get("TRACKING_TABLE_NAME", "")
+    name = deployment_env.getenv("TRACKING_TABLE_NAME", "")
     if not name:
         raise RuntimeError("TRACKING_TABLE_NAME is not configured")
     return _dynamodb().Table(name)  # type: ignore[attr-defined]
@@ -184,8 +195,10 @@ def authorize_document(object_key: str, item: Any = document_scope.ABSENT) -> No
 
     The two checks ``getDocument`` applies: the document's profile must be in the
     caller's scope, and a Test Studio run's document is refused to a caller with
-    no Test Studio group. ``item`` is the document's tracking row when the tool has
-    already read it (``None`` for no row), so it is not read twice.
+    no Test Studio group. A key no document is tracked under is refused to both
+    kinds of caller too, so a tool answers it as ``getDocument`` does. ``item`` is
+    the document's tracking row when the tool has already read it (``None`` for no
+    row), so it is not read twice.
     """
     record = _recorded()
     if record.operator:
@@ -234,6 +247,61 @@ def authorize_stack_wide_read(operation: str) -> None:
             f"available to the {', '.join(STACK_WIDE_READ_GROUPS)} groups only."
         )
     document_scope.refuse_if_scoped(_current_config_scope(record), operation=operation)
+
+
+def caller_sees_stack_traces() -> bool:
+    """Whether the recorded caller is shown the stack traces of the processing
+    functions: an Admin, or the operator of this process. ``False`` when no caller
+    was recorded."""
+    record = _CALLER.get()
+    if record is None:
+        return False
+    if record.operator:
+        return True
+    return stack_traces.may_see_stack_traces(
+        document_scope.caller_groups(record.claims)
+    )
+
+
+_Tool = TypeVar("_Tool", bound=Callable[..., Any])
+
+
+def withholds_stack_traces(function: _Tool) -> _Tool:
+    """Apply ``getStepFunctionExecution``'s stack-trace rule to a tool's result.
+
+    For a caller who is not an Admin, every stack frame and traceback member is
+    removed from the result (:func:`idp_common.stack_traces.withhold_stack_traces`),
+    so a tool that returns log lines, execution history or trace data shows that
+    caller what the flow viewer shows them: the error type and message of every
+    failure, without the source files, line numbers and libraries of the frames.
+    Put it below ``@tool``, so the tool's signature and description are the
+    function's own.
+    """
+
+    @functools.wraps(function)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        result = function(*args, **kwargs)
+        if caller_sees_stack_traces():
+            return result
+        return stack_traces.withhold_stack_traces(result)
+
+    return wrapper  # type: ignore[return-value]
+
+
+def profile_writer() -> Dict[str, Any]:
+    """The recorded caller's authority to write a profile, as a generation job's
+    ``writer`` (:func:`idp_common.config.profile_writer.writer_decision`).
+
+    An Admin and the operator of this process are Admins; anyone else carries their
+    resolved scope. Refuses, as every ``authorize_*`` function does, when no caller
+    was recorded or the scope cannot be resolved.
+    """
+    from idp_common.config.profile_writer import writer_decision
+
+    record = _recorded()
+    if record.operator or document_scope.is_unscoped_caller(record.claims):
+        return writer_decision(admin=True, scope=None)
+    return writer_decision(admin=False, scope=_current_config_scope(record))
 
 
 def authorize_profile(config_version: Optional[str]) -> None:
@@ -323,7 +391,7 @@ class StudioRunsUnavailable(PermissionError):
 def _sfn():
     import boto3
 
-    return boto3.client("stepfunctions")
+    return boto3.client("stepfunctions", region_name=deployment_env.bound_region())
 
 
 def _assert_index_backfill_settled() -> None:

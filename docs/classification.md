@@ -1,5 +1,6 @@
 ---
 title: "Customizing Classification"
+description: "Customizing document classification"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

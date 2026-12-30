@@ -23,6 +23,8 @@ import yaml
 from urllib3.exceptions import SSLError as Urllib3SSLError
 from urllib3.util.ssl_match_hostname import CertificateError
 
+from idp_common import deployment_env
+
 logger = logging.getLogger(__name__)
 
 #: botocore's transport failures for a request that got no complete response: the
@@ -473,15 +475,26 @@ def _load_model_limits() -> list[dict]:
 # cold start to pick up UI edits. A 60s TTL bounds staleness after an admin
 # saves in the UI while collapsing thousands of hot-path calls to ~1 read/min
 # per warm container (same TTL the configuration_resolver uses for user scopes).
-_LIMITS_CACHE: dict = {"data": None, "ts": 0.0}
+# Keyed by the table and Region the limits were read from: a process serving
+# several stacks (the SDK, a notebook, the MCP server) must not answer one stack's
+# lookup with another stack's limits for the rest of the TTL.
+_LIMITS_CACHE: dict = {"data": None, "ts": 0.0, "key": None}
 _LIMITS_CACHE_TTL_SECONDS = 60
 
 
 def _clear_model_limits_cache() -> None:
     """Reset both limit caches (for tests and tooling)."""
-    _LIMITS_CACHE["data"] = None
-    _LIMITS_CACHE["ts"] = 0.0
+    global _LIMITS_CACHE
+    _LIMITS_CACHE = {"data": None, "ts": 0.0, "key": None}
     _load_model_limits.cache_clear()
+
+
+def _limits_cache_key() -> tuple:
+    """The table and Region the effective limits are read from right now."""
+    return (
+        deployment_env.getenv("CONFIGURATION_TABLE_NAME") or "",
+        deployment_env.getenv("AWS_REGION") or "",
+    )
 
 
 def _load_model_limits_from_dynamodb() -> Optional[list[dict]]:
@@ -494,7 +507,7 @@ def _load_model_limits_from_dynamodb() -> Optional[list[dict]]:
     error. ConfigurationManager is imported lazily because config/merge_utils
     already imports this module (a top-level import would create a cycle).
     """
-    if not os.environ.get("CONFIGURATION_TABLE_NAME"):
+    if not deployment_env.getenv("CONFIGURATION_TABLE_NAME"):
         return None
     try:
         from idp_common.config.configuration_manager import (  # noqa: PLC0415
@@ -522,19 +535,25 @@ def _get_effective_model_limits() -> list[dict]:
     Configuration Table is reachable, else the config_library/ YAML on disk.
     Results are cached for _LIMITS_CACHE_TTL_SECONDS.
     """
+    global _LIMITS_CACHE
     now = time.time()
+    key = _limits_cache_key()
+    # One read of the dict and one rebinding of it, never a field at a time: two
+    # threads filling the cache for different stacks must not leave one stack's
+    # key beside the other stack's limits.
+    cache = _LIMITS_CACHE
     if (
-        _LIMITS_CACHE["data"] is not None
-        and (now - _LIMITS_CACHE["ts"]) < _LIMITS_CACHE_TTL_SECONDS
+        cache["data"] is not None
+        and cache.get("key") == key
+        and (now - cache["ts"]) < _LIMITS_CACHE_TTL_SECONDS
     ):
-        return _LIMITS_CACHE["data"]
+        return cache["data"]
 
     limits = _load_model_limits_from_dynamodb()
     if limits is None:
         limits = _load_model_limits()
 
-    _LIMITS_CACHE["data"] = limits
-    _LIMITS_CACHE["ts"] = now
+    _LIMITS_CACHE = {"data": limits, "ts": now, "key": key}
     return limits
 
 
@@ -758,18 +777,147 @@ _STANDARD_VISUAL_TOKEN_CAP = 1568
 _HIGH_RES_MODEL_PATTERN = re.compile(
     r"claude-(opus-4-[78]|opus-5|sonnet-5|haiku-5-5)", re.I
 )
-# Non-Claude families tokenize images differently (Nova budgets by payload size,
-# not patches), so they keep the deliberately generous legacy figure: this
-# estimate only drives a warning and a failure message, and over-stating is the
-# safe direction there.
+# Every other family has its own documented rule, and pricing one family's images
+# by another's rule is not a safe over-statement: the uncapped (w*h)/750 figure put
+# a Nova 2 Lite request of 7,750 real input tokens at 116,678, which is what the
+# "request too large" explanation then quoted (#3108). The rules below are each
+# provider's, checked against the usage Bedrock reported for the same images on
+# 2026-12-25 (us-west-2; real figures in the comments).
+#
+# Amazon Nova 2: a flat 230 tokens per image, whatever its resolution - "usage is
+# billed at a flat rate of 230 tokens per image", and the reported inputTokens
+# reflect it (https://docs.aws.amazon.com/nova/latest/nova2-userguide/
+# using-multimodal-models.html#image-token-estimation). Measured on
+# us.amazon.nova-2-lite-v1:0: 232 for a 900x450 image, a 1920x1080 image and a
+# 2550x3300 page alike.
+_NOVA_2_IMAGE_TOKENS = 232
+_NOVA_2_MODEL_PATTERN = re.compile(r"nova-2", re.I)
+# Amazon Nova 1 (Lite, Pro, Premier): the image is rescaled to the closest of a
+# fixed set of aspect ratios, and the guide gives approximate counts from ~800
+# (900x450) to ~2,600 (1.3Kx1.3K) (https://docs.aws.amazon.com/nova/latest/
+# userguide/modalities-image.html#modalities-image-tokens). The count is not a
+# function of pixel area (a 2550x3300 page costs 1,611 and an 896x1344 image of
+# the same aspect 1,842), so the estimate is the largest figure: 2,610, which is
+# what 1300x1300 and 2000x2000 cost on us.amazon.nova-lite-v1:0 and
+# us.amazon.nova-pro-v1:0; no other shape measured cost more (600x600 1,314,
+# 1000x3000 1,074, 1920x1080 2,114). It is an upper bound, so it is not used as
+# metering (see image_token_estimate_is_exact). Nova Premier is a Nova 1 model and
+# is assumed, not measured, to tokenize images the same way. Nova Micro is
+# text-only.
+_NOVA_1_MAX_IMAGE_TOKENS = 2610
+_NOVA_1_MODEL_PATTERN = re.compile(r"nova-(lite|pro|premier)-v1", re.I)
+# OpenAI GPT-5.x and GPT-6 Astra: 32x32-pixel patches times 1.2, after a
+# per-model resize for the detail level (https://developers.openai.com/api/docs/
+# guides/images-vision). This solution sends no `detail`, so `auto` applies:
+# for gpt-6-astra, gpt-5.6 and gpt-5.5 it is `original`, for the gpt-5.4 family
+# `high`. `original` keeps up to 65,535 px a side with no patch budget on
+# gpt-6-astra and gpt-5.6, and allows 6,000 px and 10,000 patches on gpt-5.5;
+# `high` allows 2,048 px and 2,500 patches. Measured on us.openai.gpt-6-astra
+# (inputTokens plus cacheWriteInputTokens, because Bedrock reports the implicitly
+# cached part of the prompt there): 9,984 for a 2550x3300 page, 2,496 for
+# 1275x1650, 1,574 for 1000x1294 and 522 for 900x450, each the formula exactly.
+_OPENAI_PATCH_PX = 32
+_OPENAI_PATCH_MULTIPLIER = 1.2
+# (pattern, max side, patch budget or None) for `detail: auto`; first match wins,
+# and an unlisted GPT model takes the last row, the largest of the rules.
+_OPENAI_AUTO_DETAIL_RULES: tuple[tuple[re.Pattern[str], int, Optional[int]], ...] = (
+    (re.compile(r"gpt-5\.4", re.I), 2048, 2500),
+    (re.compile(r"gpt-5\.5", re.I), 6000, 10000),
+    (re.compile(r"gpt-", re.I), 65535, None),
+)
+# The OpenAI models whose image rule is known: the provider documents each one's
+# `auto` detail level, and gpt-6-astra's was checked against reported usage. Any
+# other OpenAI id (``openai.o5``, a future ``openai.gpt-7``) still gets the last
+# rule's figure above, but nothing says that is what it reports, so its estimate is
+# not exact (see image_token_estimate_is_exact).
+_OPENAI_DOCUMENTED_MODEL_PATTERN = re.compile(r"gpt-(5\.[456]|6-astra)", re.I)
+# Any other model (xAI Grok, which documents no image token rule, or a model this
+# file does not know) keeps the legacy (w*h)/750 figure. It is the conservative
+# choice for a page-sized image: no documented rule above charges more per pixel
+# (OpenAI's uncapped patches come closest, at (w*h)/853).
 _LEGACY_IMAGE_PIXELS_PER_TOKEN = 750
 
 
 def visual_token_cap_for_model(model_id: Optional[str]) -> int:
-    """Maximum visual tokens one image can cost on ``model_id``."""
+    """Maximum visual tokens one image can cost on the Claude ``model_id``."""
     if model_id and _HIGH_RES_MODEL_PATTERN.search(model_id):
         return _HIGH_RES_VISUAL_TOKEN_CAP
     return _STANDARD_VISUAL_TOKEN_CAP
+
+
+# Amazon Nova Micro takes text only, so a request to it carries no image and its
+# images cost nothing to plan for (the same request with an image is refused).
+_TEXT_ONLY_MODEL_PATTERN = re.compile(r"nova-micro", re.I)
+
+
+def model_accepts_images(model_id: Optional[str]) -> bool:
+    """False for a model that takes text only (Amazon Nova Micro)."""
+    return not _TEXT_ONLY_MODEL_PATTERN.search(model_id or "")
+
+
+def image_token_rule(model_id: Optional[str]) -> str:
+    """The family rule ``estimate_image_tokens`` prices ``model_id``'s images by.
+
+    One of ``"anthropic"``, ``"nova-2"``, ``"nova-1"``, ``"openai"`` or
+    ``"unknown"`` (the legacy (w*h)/750 figure).
+    """
+    m = (model_id or "").lower()
+    if "claude" in m:
+        return "anthropic"
+    if _NOVA_2_MODEL_PATTERN.search(m):
+        return "nova-2"
+    if _NOVA_1_MODEL_PATTERN.search(m):
+        return "nova-1"
+    if "openai." in m or m.startswith("gpt-"):
+        return "openai"
+    return "unknown"
+
+
+def image_token_estimate_is_exact(model_id: Optional[str]) -> bool:
+    """Whether ``estimate_image_tokens`` tracks what the model reports, rather
+    than bounding it from above.
+
+    True for Claude, Nova 2, and the OpenAI models with a documented rule. The
+    Claude and Nova 2 estimates matched the reported usage within 5% (Claude's
+    tier cap over-states a downscaled image by up to that), and the OpenAI rule
+    matched it exactly on GPT-6 Astra; the GPT-5.4, GPT-5.5 and GPT-5.6 rules are
+    the provider's documented ones, applied but not checked against reported
+    usage. False for Nova 1 (its largest measured figure), for an OpenAI model no
+    documented rule names (it is priced by the largest rule, which is a guess
+    about that model, not its rule), and for an unknown model. A caller writing
+    an estimate into metering includes images only when True.
+    """
+    rule = image_token_rule(model_id)
+    if rule == "openai":
+        return bool(_OPENAI_DOCUMENTED_MODEL_PATTERN.search(model_id or ""))
+    return rule in ("anthropic", "nova-2")
+
+
+def _openai_image_tokens(width: int, height: int, model_id: str) -> int:
+    # An OpenAI model no row names (``openai.o5``, say) takes the last row's
+    # figures: the largest of the rules, so the conservative direction.
+    max_side, budget = next(
+        (
+            (side, b)
+            for pattern, side, b in _OPENAI_AUTO_DETAIL_RULES
+            if pattern.search(model_id)
+        ),
+        _OPENAI_AUTO_DETAIL_RULES[-1][1:],
+    )
+    w, h = float(width), float(height)
+    if max(w, h) > max_side:
+        scale = max_side / max(w, h)
+        w, h = math.floor(w * scale), math.floor(h * scale)
+    p = _OPENAI_PATCH_PX
+    if budget is not None and math.ceil(w / p) * math.ceil(h / p) > budget:
+        shrink = math.sqrt(p * p * budget / (w * h))
+        fit = min(
+            math.floor(w * shrink / p) / (w * shrink / p),
+            math.floor(h * shrink / p) / (h * shrink / p),
+        )
+        w, h = math.floor(w * shrink * fit), math.floor(h * shrink * fit)
+    patches = math.ceil(w / p) * math.ceil(h / p)
+    return math.ceil(patches * _OPENAI_PATCH_MULTIPLIER)
 
 
 def estimate_image_tokens(
@@ -777,13 +925,21 @@ def estimate_image_tokens(
 ) -> int:
     """Estimate the input tokens one ``width`` x ``height`` image costs.
 
-    For Claude, patch math capped at the model's resolution tier (see the
-    constants above). For other families, the legacy (w*h)/750 figure — no
-    published patch equivalent, and over-stating is harmless here.
+    Priced by the model family's documented rule (see the constants above):
+    Claude's 28px patches capped at its resolution tier, Nova 2's flat per-image
+    figure, Nova 1's largest documented figure, OpenAI's 32px patches after its
+    `auto` resize, and the legacy (w*h)/750 for any other model.
     """
     if width <= 0 or height <= 0:
         return 1
-    if not model_id or "claude" not in model_id.lower():
+    rule = image_token_rule(model_id)
+    if rule == "nova-2":
+        return _NOVA_2_IMAGE_TOKENS
+    if rule == "nova-1":
+        return _NOVA_1_MAX_IMAGE_TOKENS
+    if rule == "openai":
+        return max(1, _openai_image_tokens(width, height, str(model_id)))
+    if rule == "unknown":
         return max(1, int(width * height / _LEGACY_IMAGE_PIXELS_PER_TOKEN))
     patches = math.ceil(width / _VISUAL_TOKEN_PATCH_PX) * math.ceil(
         height / _VISUAL_TOKEN_PATCH_PX

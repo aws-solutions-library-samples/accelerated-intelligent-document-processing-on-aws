@@ -15,9 +15,10 @@ import { MemoryRouter } from 'react-router';
 import { HookOnlyProfileContext } from '../../../contexts/hook-only-profile';
 
 vi.mock('../../../hooks/use-synthetic-data-generator', () => ({ default: () => ({ available: false }) }));
-vi.mock('../../json-schema-builder/SchemaBuilder', () => ({
-  default: () => <div data-testid="class-editor">{String(useContext(HookOnlyProfileContext))}</div>,
-}));
+vi.mock('../../json-schema-builder/SchemaBuilder', () => {
+  const SchemaBuilderMock = () => <div data-testid="class-editor">{String(useContext(HookOnlyProfileContext))}</div>;
+  return { default: SchemaBuilderMock };
+});
 
 import ConfigBuilder from '../ConfigBuilder';
 

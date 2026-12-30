@@ -10,9 +10,13 @@ Design
 ------
 - **On Create and Update:** list all keys under ``metering/`` that lack
   ``/hour=``; if the count is zero (fresh install with no data yet, or
-  an already-migrated stack), return SUCCESS with nothing to do.
-  Otherwise migrate in-Lambda with a ThreadPoolExecutor for parallel
-  ``CopyObject`` calls. Fresh installs no-op immediately (empty bucket).
+  an already-migrated stack), there is nothing to move. Otherwise migrate
+  in-Lambda with a ThreadPoolExecutor for parallel ``CopyObject`` calls,
+  deleting each moved original with every version, up to
+  ``MAX_INLINE_FILES`` (25,000) files. Either way the handler then sweeps
+  the versions an earlier release's migration left under old names
+  (``_sweep_if_time``), within the time the invocation has left; what it
+  could not finish is logged, and the stack update still succeeds.
 - **On Delete:** no-op in every stack status — the S3 files are managed by
   their bucket's own retention policy. The custom-resource contract
   (``idp_common.cfn.custom_resource``) answers every request; with no destroy
@@ -22,8 +26,11 @@ Why inline (vs. Step Functions):
 - Common case is small (dev stacks: 0 files; test stacks: 10K-100K).
 - With ~50 concurrent ``CopyObject`` calls and ~40 files/sec effective
   throughput (S3 rate limits + copy latency), the handler is bounded by
-  ``MAX_INLINE_FILES = 30_000`` — enough for typical stacks with a
-  ~12-15 min copy budget before the 900s Lambda timeout.
+  ``MAX_INLINE_FILES = 25_000`` — enough for typical stacks with a
+  ~12-15 min copy budget before the 900s Lambda timeout. Each file also
+  lists its versions before they are deleted, one request more than a
+  versionless delete, so the ceiling sits below the 30,000 the estimate
+  allowed for that.
 - For larger stacks, this handler fails loudly with a clear error that
   points at ``scripts/migrate_metering_hour_partition.py`` for manual
   execution. Failing during ``update-stack`` (before the Glue table
@@ -51,6 +58,10 @@ from typing import Iterator, Optional
 import boto3
 
 from idp_common.cfn import custom_resource
+from idp_common.reporting.document_objects import (
+    delete_every_version,
+    keys_deleted_with_versions_left,
+)
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # pyarrow comes from idp_common's `reporting` extra, which this function's
@@ -76,9 +87,25 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 COPY_BUDGET_SEC = 780
 # Fail-fast estimate: at ~40 files/sec with 50 concurrent workers
 # (CopyObject latency ~150ms + s3 rate limits), one Lambda invocation
-# can handle roughly 30K files comfortably. Larger workloads fall
+# can handle roughly 30K files with a versionless delete. Deleting every
+# version adds a ListObjectVersions per file (about one request in six),
+# so the ceiling keeps the same margin at 25K. Larger workloads fall
 # through to the "run the manual script" fail path.
-MAX_INLINE_FILES = 30_000
+MAX_INLINE_FILES = 25_000
+# The version sweep (_sweep_leftovers) starts only with this much of the
+# invocation left.
+SWEEP_MIN_REMAINING_SEC = 240
+# Once started, the sweep stops between pages and batches with this much of
+# the invocation left, for answering CloudFormation.
+SWEEP_ANSWER_RESERVE_SEC = 60
+# Keys deleted per batch of the sweep. The sweep also stops between the
+# version listings inside a batch, so this bounds only the final deletes.
+SWEEP_BATCH = 100
+# A repeat update with an unchanged MigrationVersion does not re-run this
+# custom resource, so the script is the way to finish what the sweep left.
+_RUN_THE_SCRIPT = "run scripts/migrate_metering_hour_partition.py to delete the rest"
+# The sweep's clock; tests replace it.
+_clock = time.time
 # S3 CopyObject concurrency inside one Lambda.
 COPY_CONCURRENCY = 50
 
@@ -90,10 +117,14 @@ DATE_PART_PATTERN = re.compile(r"^metering/date=(\d{4}-\d{2}-\d{2})/([^/]+\.parq
 
 # Cap boto3 retries and per-call timeouts so a hung S3 API doesn't
 # stretch a single worker past the outer deadline. Round-8 review fix.
+# Adaptive mode keeps that cap and adds client-side rate limiting, which the
+# per-key ListObjectVersions of delete_every_version needs at this
+# concurrency; the pool holds a connection for every worker.
 _boto_config = boto3.session.Config(
-    retries={"max_attempts": 3, "mode": "standard"},
+    retries={"max_attempts": 3, "mode": "adaptive"},
     connect_timeout=5,
     read_timeout=15,
+    max_pool_connections=COPY_CONCURRENCY,
 )
 s3_client = boto3.client("s3", config=_boto_config)
 
@@ -157,12 +188,13 @@ def _migrate(event, context, bucket: str):
     logger.info(f"Found {total} old-layout metering parquet files under s3://{bucket}/")
 
     if total == 0:
+        swept, sweep_problem = _sweep_if_time(context, bucket)
         return _result(
             event,
             context,
             "SUCCESS",
-            data={"Migrated": 0, "Reason": "No old-layout files"},
-            reason="No files to migrate",
+            data={"Migrated": 0, "Reason": "No old-layout files", "Swept": swept},
+            reason="No files to migrate" + _sweep_note(swept, sweep_problem),
         )
 
     if total > MAX_INLINE_FILES:
@@ -304,13 +336,126 @@ def _migrate(event, context, bucket: str):
     reason = f"Migrated {moved} metering parquet files into hour-partitioned layout"
     if skipped_stray:
         reason += f" ({skipped_stray} stray non-metering parquet key(s) skipped)"
+    swept, sweep_problem = _sweep_if_time(context, bucket)
     return _result(
         event,
         context,
         "SUCCESS",
-        data={"Migrated": moved, "SkippedStray": skipped_stray},
-        reason=reason,
+        data={"Migrated": moved, "SkippedStray": skipped_stray, "Swept": swept},
+        reason=reason + _sweep_note(swept, sweep_problem),
     )
+
+
+def _sweep_if_time(context, bucket: str) -> tuple[int, str]:
+    """Run the version sweep within the time the invocation has left.
+
+    The last ``SWEEP_ANSWER_RESERVE_SEC`` of the invocation are for answering
+    CloudFormation: a sweep that overran them would leave the custom resource
+    unanswered and fail the stack update. So the sweep does not start with less
+    than ``SWEEP_MIN_REMAINING_SEC`` left, and once started it stops between
+    pages and batches when it reaches that reserve. Without a Lambda context
+    (a direct call) it is not bounded.
+    """
+    remaining_ms = None
+    if context is not None and hasattr(context, "get_remaining_time_in_millis"):
+        remaining_ms = context.get_remaining_time_in_millis()
+    if not isinstance(remaining_ms, int):
+        return _sweep_leftovers(bucket, stop_at=None)
+    if remaining_ms < SWEEP_MIN_REMAINING_SEC * 1000:
+        logger.warning(
+            f"{remaining_ms // 1000}s left; not sweeping the versions of moved "
+            f"files; {_RUN_THE_SCRIPT} (--bucket {bucket})"
+        )
+        return 0, f"too little time was left; {_RUN_THE_SCRIPT}"
+    stop_at = _clock() + remaining_ms / 1000 - SWEEP_ANSWER_RESERVE_SEC
+    return _sweep_leftovers(bucket, stop_at=stop_at)
+
+
+def _sweep_leftovers(bucket: str, stop_at: Optional[float]) -> tuple[int, str]:
+    """Delete the versions an earlier release's migration left under old names.
+
+    Before this release the migration deleted each moved original without a
+    version id, so on the versioned reporting bucket the original's rows stay
+    recoverable under its old ``metering/date=X/<file>.parquet`` name, behind a
+    delete marker, until the lifecycle rule expires them. Every old-layout key
+    whose latest entry is a delete marker is such a leftover (or a file deleted
+    by other means, whose rows were meant to go too), so each is deleted with
+    every version and delete marker. ``Delimiter="/hour="`` keeps the
+    hour-partitioned copies out of the listing.
+
+    The listing stops halfway to ``stop_at``, so a listing that runs long
+    still leaves time to delete what it found; a listing cut short is
+    reported as a sweep that ran out of time. Keys are then deleted
+    ``SWEEP_BATCH`` at a time until ``_clock()`` passes ``stop_at``, which is
+    also checked before each key's versions are listed inside a batch, so a
+    slow batch stops part way and leaves the rest.
+
+    Returns the number of keys deleted and a problem to report, if any. A
+    problem does not fail the stack update: the leftovers expire with the
+    bucket's retention, the script deletes them on demand, and the migration
+    itself has completed.
+    """
+
+    def out_of_time() -> bool:
+        return stop_at is not None and _clock() >= stop_at
+
+    list_until = None if stop_at is None else (_clock() + stop_at) / 2
+    listing_cut = False
+
+    def listing_out_of_time() -> bool:
+        nonlocal listing_cut
+        listing_cut = list_until is not None and _clock() >= list_until
+        return listing_cut
+
+    try:
+        keys = [
+            key
+            for key in keys_deleted_with_versions_left(
+                s3_client,
+                bucket,
+                "metering/",
+                delimiter="/hour=",
+                stop=listing_out_of_time,
+            )
+            if DATE_PART_PATTERN.match(key)
+        ]
+    except Exception as e:
+        logger.error(f"Could not list the versions of moved metering files: {e}")
+        return 0, f"could not list the versions of moved files ({e})"
+    swept = 0
+    for start in range(0, len(keys), SWEEP_BATCH):
+        if out_of_time():
+            break
+        batch = keys[start : start + SWEEP_BATCH]
+        try:
+            deleted = delete_every_version(
+                s3_client, bucket, batch, workers=COPY_CONCURRENCY, stop=out_of_time
+            )
+        except Exception as e:
+            logger.error(f"Could not delete the versions of moved metering files: {e}")
+            return swept, f"could not delete the versions of moved files ({e})"
+        swept += len(deleted)
+        if len(deleted) < len(batch):
+            break
+    if swept:
+        logger.info(f"Deleted every version of {swept} moved metering files")
+    # Report a cut-short sweep only when something may remain: a listing
+    # that stopped early, or keys it found and did not reach.
+    if listing_cut or swept < len(keys):
+        logger.warning(
+            f"Stopped the version sweep after {swept} files to leave time to "
+            f"answer CloudFormation; {_RUN_THE_SCRIPT} (--bucket {bucket})"
+        )
+        return swept, f"the sweep ran out of time; {_RUN_THE_SCRIPT}"
+    return swept, ""
+
+
+def _sweep_note(swept: int, problem: str) -> str:
+    if problem:
+        return f"; earlier versions of moved files not deleted: {problem}"
+    if swept:
+        return f"; deleted every version of {swept} earlier moved files"
+    return ""
 
 
 def _iter_old_layout_keys(bucket: str) -> Iterator[str]:
@@ -374,7 +519,7 @@ def _migrate_one(bucket: str, key: str) -> str:
       both exist for this one file. Same double-count risk as the
       "leave originals" design, but scoped to one file rather than the
       whole dataset. A re-run picks up the delete idempotently
-      (``delete_object`` on a missing key is a no-op).
+      (deleting the versions of a key that has none is a no-op).
     - **Files parked at hour=00 by a prior run** — the lister excludes
       any key already under ``/hour=NN/``, so those files are NOT
       re-attempted here. If a hypothetical v1.0-like bad run parked
@@ -455,7 +600,7 @@ def _migrate_one(bucket: str, key: str) -> str:
                 f"Target already exists with matching size ({target_size} bytes): "
                 f"{target}. Cleaning up leftover source."
             )
-            s3_client.delete_object(Bucket=bucket, Key=key)
+            _delete_source(bucket, key)
             return "moved"
         logger.warning(
             f"Target exists but size mismatch (source={source_size}, "
@@ -493,8 +638,22 @@ def _migrate_one(bucket: str, key: str) -> str:
             except s3_client.exceptions.ClientError:
                 pass
         raise
-    s3_client.delete_object(Bucket=bucket, Key=key)
+    _delete_source(bucket, key)
     return "moved"
+
+
+def _delete_source(bucket: str, key: str) -> None:
+    """Delete the old-layout ``key`` with every version and delete marker.
+
+    The reporting bucket is versioned, so a delete without a version id only
+    writes a delete marker and the moved rows stay recoverable as a noncurrent
+    version of the old key, which a later deletion of the document's rows does
+    not reach because it deletes the new key. Deleting by version id leaves the
+    copy under ``hour=HH/`` as the only one. ``delete_every_version`` raises if
+    S3 refuses a version, so the file is counted as failed and the migration
+    answers FAILED rather than reporting a clean move.
+    """
+    delete_every_version(s3_client, bucket, [key], workers=1)
 
 
 def _open_parquet_range_read(bucket: str, key: str):

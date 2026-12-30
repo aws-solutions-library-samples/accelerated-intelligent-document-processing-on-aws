@@ -46,6 +46,7 @@ of "what does git track" — see the PR that added this module.
 
 from __future__ import annotations
 
+import copy
 import functools
 import os
 import re
@@ -53,6 +54,7 @@ import subprocess
 import sys
 from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -139,8 +141,12 @@ def is_tracked(rel_path: str, root: Path | None = None) -> bool:
 # --------------------------------------------------------------------------- #
 
 
-class CfnLoader(yaml.SafeLoader):
-    """SafeLoader that tolerates CloudFormation short-form tags (``!Ref``, ``!Sub``).
+# libyaml's parser when PyYAML was built with it: the same result, several times faster.
+_CfnBase: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class CfnLoader(_CfnBase):
+    """A safe loader that tolerates CloudFormation short-form tags (``!Ref``, ``!Sub``).
 
     The same loader four gates each define privately. ``!Ref Foo`` becomes
     ``{"Fn::Ref": "Foo"}`` so a comparison against the long form works either way.
@@ -158,10 +164,20 @@ def _tag_to_python(loader, tag_suffix, node):
 CfnLoader.add_multi_constructor("!", _tag_to_python)
 
 
+@functools.lru_cache(maxsize=None)
+def _parse_template(text: str) -> dict:
+    return yaml.load(text, Loader=CfnLoader) or {}
+
+
 def load_template(rel_path: str, root: Path | None = None) -> dict:
-    """Parse a CloudFormation template, tolerating short-form tags."""
+    """Parse a CloudFormation template, tolerating short-form tags.
+
+    The file is read on each call and the parse is kept per content, not per path, so a
+    file that a test rewrites is never answered from its old content. Each caller gets a
+    copy of its own, so changing one cannot make a later gate check the wrong template.
+    """
     path = (root or REPO_ROOT) / rel_path
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=CfnLoader) or {}
+    return copy.deepcopy(_parse_template(path.read_text(encoding="utf-8")))
 
 
 def source_template_for(template_url: object) -> str | None:

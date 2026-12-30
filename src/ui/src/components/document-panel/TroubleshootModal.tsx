@@ -20,8 +20,10 @@ import AgentResultDisplay from '../document-agents-layout/AgentResultDisplay';
 import AgentMessagesDisplay from '../document-agents-layout/AgentMessagesDisplay';
 import './TroubleshootModal.css';
 import useDeploymentContext from '../../hooks/use-deployment-context';
-import { buildBugReportUrl, buildFullDetailsText, type DocumentContext } from '../../utils/github-feedback';
+import { buildBugReportUrl, buildFullDetailsText, feedbackNotes, type DocumentContext } from '../../utils/github-feedback';
 import { extractFindingsText } from './troubleshootFindings';
+import { describeServerText, UiError } from '../../hooks/utils/graphql-error';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 interface DocumentItem {
   objectKey: string;
@@ -31,10 +33,16 @@ interface DocumentItem {
 
 /**
  * The job's error: the server's or a thrown error's own text, kept as it arrives, or one of the
- * dialog's messages, worded at render so it follows a language switch. The minimized chip keeps
- * the job running while the language menu stays usable.
+ * dialog's messages or an error the UI raised (UiError), worded at render so it follows a language
+ * switch. The minimized chip keeps the job running while the language menu stays usable.
  */
-export type TroubleshootError = string | { message: TypedMessageDescriptor<NoMessageValues> };
+export type TroubleshootError =
+  | string
+  | UiError
+  | { message: TypedMessageDescriptor<NoMessageValues> }
+  // Any other thrown value (an Error, an Amplify { errors: [...] } rejection), kept whole and worded at render.
+  | Error
+  | { errors?: { message?: string }[]; message?: string };
 
 interface ExistingJob {
   jobId: string;
@@ -78,6 +86,8 @@ const logger = new ConsoleLogger('TroubleshootModal');
 
 const messages = defineMessages<{
   submitFailed: NoMessageValues;
+  agentUnavailable: { readonly agents: string };
+  noJob: NoMessageValues;
   jobFailed: NoMessageValues;
   restoreAriaLabel: NoMessageValues;
   running: NoMessageValues;
@@ -92,11 +102,24 @@ const messages = defineMessages<{
   analyzing: { readonly objectKey: string | undefined; readonly strong: MessageTag };
   analyzingFailure: NoMessageValues;
   status: { readonly status: string };
+  queryShown: { readonly document: string };
 }>({
   submitFailed: {
     id: 'documents.troubleshoot.submitFailed',
     defaultMessage: 'Failed to submit troubleshoot query',
     description: 'Error in the Troubleshoot dialog when the troubleshooting request could not be sent and gave no reason.',
+  },
+  agentUnavailable: {
+    id: 'documents.troubleshoot.agentUnavailable',
+    defaultMessage: 'Error-Analyzer-Agent agent is not available. Available agents: {agents}',
+    description:
+      'Error in the Troubleshoot dialog when the deployment has no Error Analyzer agent, which does the troubleshooting. Error-Analyzer-Agent is the id of that agent; keep it as it is. {agents} is the comma-separated list of the ids of the agents the deployment has, shown as they are.',
+  },
+  noJob: {
+    id: 'documents.troubleshoot.noJob',
+    defaultMessage: 'Failed to create troubleshoot job',
+    description:
+      'Error in the Troubleshoot dialog when the server accepted the request but started no troubleshooting job and gave no reason.',
   },
   jobFailed: {
     id: 'documents.troubleshoot.jobFailed',
@@ -166,16 +189,75 @@ const messages = defineMessages<{
   status: {
     id: 'documents.troubleshoot.status',
     defaultMessage: 'Status: {status}',
-    description: 'Status of the troubleshooting job. {status} is the job status code (PENDING, PROCESSING, COMPLETED), shown as is.',
+    description:
+      'Status of the troubleshooting job. {status} is the job status, as its own label (PENDING, PROCESSING, COMPLETED, FAILED) or as stored for a status without a label.',
+  },
+  queryShown: {
+    id: 'documents.troubleshoot.queryShown',
+    defaultMessage: 'Troubleshoot {document} for failures or performance issues.',
+    description:
+      'Heading of the Troubleshoot results, after "Results for:". It is the request sent to the analysis agent, which is always in English, shown here in the UI language. {document} is the document key, shown as is.',
   },
 });
+
+/**
+ * The job status as its label. English is the stored value, so the English screen is unchanged. The
+ * agents page words the same statuses as sentences (agents.jobStatus.*), which would change the English
+ * here, so these are their own labels. A status this map does not know is shown as stored.
+ */
+const jobStatusMessages = defineMessages<Record<string, NoMessageValues>>({
+  PENDING: {
+    id: 'documents.troubleshoot.jobStatus.pending',
+    defaultMessage: 'PENDING',
+    description:
+      'Status of the troubleshooting job as stored, after "Status:" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. PENDING: the job exists and has not started yet.',
+  },
+  PROCESSING: {
+    id: 'documents.troubleshoot.jobStatus.processing',
+    defaultMessage: 'PROCESSING',
+    description:
+      'Status of the troubleshooting job as stored, after "Status:" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. PROCESSING: the agent is analyzing the document.',
+  },
+  COMPLETED: {
+    id: 'documents.troubleshoot.jobStatus.completed',
+    defaultMessage: 'COMPLETED',
+    description:
+      'Status of the troubleshooting job as stored, after "Status:" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. COMPLETED: the agent finished its analysis.',
+  },
+  FAILED: {
+    id: 'documents.troubleshoot.jobStatus.failed',
+    defaultMessage: 'FAILED',
+    description:
+      'Status of the troubleshooting job as stored, after "Status:" in the Troubleshoot dialog. English shows the stored value; a translation spells it out as a short readable label. FAILED: the job failed.',
+  },
+});
+
+const jobStatusLabel = (status: string, intl: IntlShape): string =>
+  Object.hasOwn(jobStatusMessages, status) ? intl.formatMessage(jobStatusMessages[status]) : status;
 
 /** Renders a `<strong>...</strong>` element value: the document key. */
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
 
 /** The job's error in the UI language. */
-const errorText = (error: TroubleshootError | null, intl: IntlShape): string | null =>
-  error === null || typeof error === 'string' ? error : intl.formatMessage(error.message);
+const isDescriptorError = (error: TroubleshootError): error is { message: TypedMessageDescriptor<NoMessageValues> } => {
+  const message = (error as { message?: unknown }).message;
+  return !(error instanceof Error) && typeof message === 'object' && message !== null;
+};
+
+const errorText = (error: TroubleshootError | null, intl: IntlShape): string | null => {
+  if (error === null) return null;
+  // The job's own error is the server's text: its codes are worded.
+  if (typeof error === 'string') return describeServerText(error, intl);
+  if (error instanceof UiError) return error.wordedWith(intl);
+  return isDescriptorError(error) ? intl.formatMessage(error.message) : getErrorMessage(error, intl);
+};
+
+/** The same error in English, for the GitHub issue, whose form is English for the maintainers. Server text is as sent. */
+const errorTextInEnglish = (error: TroubleshootError | null): string | null => {
+  if (error === null || typeof error === 'string') return error;
+  if (error instanceof UiError) return error.message;
+  return isDescriptorError(error) ? String(error.message.defaultMessage) : getErrorMessage(error);
+};
 
 const TroubleshootModal = ({
   visible,
@@ -200,7 +282,8 @@ const TroubleshootModal = ({
   const intl = useIntl();
   const deploymentContext = useDeploymentContext();
 
-  // English on purpose: the request the agent reads, which its results also print as "Results for: …".
+  // English on purpose (README "Text the UI sends to an agent"): the request the error-analyzer agent reads. The results panel echoes
+  // the same sentence after "Results for:" in the UI language (`queryShown`); it stays counted by the string-debt gate.
   const query = `Troubleshoot ${documentItem?.objectKey} for failures or performance issues.`;
 
   // A terminal (COMPLETED/FAILED) job with either findings or an error is worth
@@ -216,14 +299,14 @@ const TroubleshootModal = ({
     objectStatus: documentItem?.objectStatus,
     configVersion: documentItem?.configVersion as string | undefined,
     executionArn: documentItem?.executionArn as string | undefined,
-    jobError: shownError ?? undefined,
+    jobError: errorTextInEnglish(error) ?? undefined,
     findings: findings || undefined,
   };
 
-  const reportIssueUrl = buildBugReportUrl(deploymentContext, docContext);
+  const reportIssueUrl = buildBugReportUrl(deploymentContext, docContext, undefined, feedbackNotes(intl));
 
   const handleCopyFullDetails = async (): Promise<void> => {
-    const text = buildFullDetailsText(deploymentContext, docContext);
+    const text = buildFullDetailsText(deploymentContext, docContext, feedbackNotes(intl));
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -282,7 +365,7 @@ const TroubleshootModal = ({
       const errorAnalyzer = agents.find((agent) => agent.agent_id === 'Error-Analyzer-Agent');
 
       if (!errorAnalyzer) {
-        throw new Error(`Error-Analyzer-Agent agent is not available. Available agents: ${agents.map((a) => a.agent_id).join(', ')}`);
+        throw new UiError(messages.agentUnavailable, { agents: agents.map((a) => a.agent_id).join(', ') });
       }
 
       logger.debug('Submitting troubleshoot query for document:', documentItem?.objectKey);
@@ -294,6 +377,9 @@ const TroubleshootModal = ({
         variables: {
           query,
           agentIds: ['Error-Analyzer-Agent'],
+          // The UI's language: the analysis is written in it. The processor uses
+          // it only when it is one of the translated UI languages.
+          locale: intl.locale,
         },
       });
 
@@ -303,7 +389,7 @@ const TroubleshootModal = ({
       logger.debug('Job created:', job);
 
       if (!job) {
-        throw new Error('Failed to create troubleshoot job');
+        throw new UiError(messages.noJob);
       }
 
       setJobId(job.jobId);
@@ -312,7 +398,7 @@ const TroubleshootModal = ({
       subscribeToJobCompletion(job.jobId);
     } catch (err) {
       logger.error('Error submitting troubleshoot query:', err);
-      setError((err as Error).message || { message: messages.submitFailed });
+      setError(getErrorMessage(err) ? (err as TroubleshootError) : { message: messages.submitFailed });
       setJobStatus('FAILED');
     } finally {
       setIsSubmitting(false);
@@ -502,11 +588,17 @@ const TroubleshootModal = ({
 
         {jobStatus && jobStatus !== 'FAILED' && (
           <Alert type={jobStatus === 'COMPLETED' ? 'success' : 'info'}>
-            <FormattedMessage {...messages.status} values={{ status: jobStatus }} />
+            <FormattedMessage {...messages.status} values={{ status: jobStatusLabel(jobStatus, intl) }} />
           </Alert>
         )}
 
-        {jobResult && <AgentResultDisplay result={jobResult} query={query} />}
+        {jobResult && (
+          <AgentResultDisplay
+            result={jobResult}
+            query={query}
+            displayQuery={intl.formatMessage(messages.queryShown, { document: String(documentItem?.objectKey) })}
+          />
+        )}
 
         {(agentMessages || jobStatus === 'PROCESSING') && (
           <AgentMessagesDisplay agentMessages={agentMessages as string} isProcessing={jobStatus === 'PROCESSING'} />

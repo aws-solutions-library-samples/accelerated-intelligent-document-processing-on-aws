@@ -13,6 +13,7 @@ Covers the invariants the feature rests on:
 
 import copy
 import datetime
+import functools
 import gzip
 import json
 import logging
@@ -995,11 +996,31 @@ def _profile_id(path):
 
 
 def _library_profile(path):
-    """A config_library profile, merged with system defaults as a deployment does."""
+    """A config_library profile, merged with system defaults as a deployment does.
+
+    A copy of one merge per profile and process: the merge reads the system
+    defaults from disk, which was most of what each test below cost.
+    """
+    return copy.deepcopy(_merged_library_profile(path))
+
+
+@functools.lru_cache(maxsize=None)
+def _merged_library_profile(path):
     raw = yaml.safe_load(path.read_text())
     raw.pop("description", None)
     raw.pop("pricing", None)
     return merge_config_with_defaults(raw, pattern="pattern-2")
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_pricing():
+    return yaml.safe_load((_REPO_ROOT / "config_library" / "pricing.yaml").read_text())[
+        "pricing"
+    ]
+
+
+def _shipped_pricing():
+    return copy.deepcopy(_parsed_pricing())
 
 
 def _head_item(manager, profile):
@@ -1032,9 +1053,7 @@ class TestLibraryProfileStoredHash:
         _make_table()
         manager = _manager(monkeypatch)
         config = _library_profile(path)
-        config["pricing"] = yaml.safe_load(
-            (_REPO_ROOT / "config_library" / "pricing.yaml").read_text()
-        )["pricing"]
+        config["pricing"] = _shipped_pricing()
         manager.save_configuration(CONFIG_TYPE_CONFIG, config, version="p")
 
         recorded = manager.revisions.get_entry("p", 1)["storedHash"]

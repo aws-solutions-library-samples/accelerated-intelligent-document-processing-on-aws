@@ -7,6 +7,7 @@
 // upload resolver checks the same things again; this only lets the form offer the
 // group's current rules and refuse early.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { defineMessages, type NoMessageValues } from 'react-intl';
 import { generateClient } from '../api/client-shim';
 import { getConfigVersion } from '../graphql/generated';
 import {
@@ -18,8 +19,19 @@ import {
   type GroupLookup,
   type PolicyGroupMode,
 } from '../components/discovery/policyGroup';
+import { saidOfError, type Said } from '../components/discovery/localizedText';
+import { UiError } from './utils/graphql-error';
 
 const client = generateClient();
+
+const messages = defineMessages<{ profileUnreadable: NoMessageValues }>({
+  profileUnreadable: {
+    id: 'discovery.policyGroupChange.profileUnreadable',
+    defaultMessage: 'the profile could not be read',
+    description:
+      'Reason shown in the error of the Policy Discovery form when the policy classes of the chosen configuration profile cannot be read and the server gave no reason of its own. It ends a sentence, so it starts in lower case.',
+  },
+});
 
 interface Options {
   /** Policy Discovery only. */
@@ -33,7 +45,8 @@ interface Options {
 export interface PolicyGroupChange {
   lookup: GroupLookup;
   loading: boolean;
-  loadError: string | null;
+  /** What to say about a profile that could not be read: the server's own text as received, or a `Said` the screen formats. */
+  loadError: Said | string | null;
   mode: PolicyGroupMode;
   setMode: (mode: PolicyGroupMode) => void;
   supersededRules: string[];
@@ -51,7 +64,7 @@ const readPolicyClasses = (custom: unknown): unknown => {
 const usePolicyGroupChange = ({ enabled, version, policyGroup }: Options): PolicyGroupChange => {
   const [policyClasses, setPolicyClasses] = useState<unknown>(undefined);
   const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Said | string | null>(null);
   const [mode, setMode] = useState<PolicyGroupMode>('append');
   const [supersededRules, setSupersededRules] = useState<string[]>([]);
   const [reloads, setReloads] = useState(0);
@@ -72,12 +85,15 @@ const usePolicyGroupChange = ({ enabled, version, policyGroup }: Options): Polic
         const res = await client.graphql({ query: getConfigVersion, variables: { versionName: version as string } });
         const cfg = (res as { data?: { getConfigVersion?: { success?: boolean; Custom?: unknown; error?: { message?: string } } } })?.data
           ?.getConfigVersion;
-        if (!cfg?.success) throw new Error(cfg?.error?.message || 'the profile could not be read');
+        if (!cfg?.success) {
+          if (cfg?.error?.message) throw new Error(cfg.error.message);
+          throw new UiError(messages.profileUnreadable);
+        }
         if (!cancelled) setPolicyClasses(readPolicyClasses(cfg.Custom));
       } catch (e) {
         if (!cancelled) {
           setPolicyClasses(undefined);
-          setLoadError(e instanceof Error ? e.message : String(e));
+          setLoadError(saidOfError(e));
         }
       } finally {
         if (!cancelled) setLoading(false);

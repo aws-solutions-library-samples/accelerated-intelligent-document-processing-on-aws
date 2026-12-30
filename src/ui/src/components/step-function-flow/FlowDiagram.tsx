@@ -11,6 +11,7 @@ import { isStepDisabled, type StepConfig } from './is-step-disabled';
 import SkippedStatus from './SkippedStatus';
 import { SKIPPED_STATUS } from './skipped-steps';
 import { withWordBreaks } from './word-breaks';
+import { colorChartsStatusCritical } from '@cloudscape-design/design-tokens';
 
 interface Step {
   name: string;
@@ -40,6 +41,9 @@ interface FlowDiagramProps {
   // active AT PROCESSING TIME, not the stack's current live config.
   mergedConfig?: StepConfig | null;
 }
+
+/** Group key of the Map iterations that name no parent step. A lookup key, never shown: no step is looked up by it. */
+const NO_PARENT_KEY = 'Unknown';
 
 const messages = defineMessages<{
   noSteps: NoMessageValues;
@@ -129,7 +133,7 @@ const FlowDiagram = ({
     if (step.status === 'FAILED') {
       return {
         width,
-        backgroundColor: '#dc3545', // Red color for failed steps
+        backgroundColor: colorChartsStatusCritical, // the error status colour for failed steps
       };
     }
 
@@ -138,7 +142,7 @@ const FlowDiagram = ({
 
   // Group Map iterations by their parent Map state
   const mapIterationsByParent = mapIterations.reduce<Record<string, Step[]>>((acc, iteration) => {
-    const parentName = iteration.parentMapName || 'Unknown';
+    const parentName = iteration.parentMapName || NO_PARENT_KEY;
     if (!acc[parentName]) {
       acc[parentName] = [];
     }

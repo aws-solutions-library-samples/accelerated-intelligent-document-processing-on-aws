@@ -147,15 +147,13 @@ def test_the_shipped_models_are_the_ones_this_table_translates():
 
 @pytest.fixture
 def discovery_env(monkeypatch):
-    """Contain `CONFIGURATION_TABLE_NAME`, which the stack workers export.
+    """Start with no `CONFIGURATION_TABLE_NAME` in the environment.
 
-    Set through monkeypatch first so its teardown restores the prior state
-    (including absence); the production code writes it with a bare
-    `os.environ[...] = ...`, which nothing else would undo, and a leaked value
-    lets a later test read an earlier test's table.
+    The stack workers bind the table per call and never write it, so a test
+    that finds it in `os.environ` afterwards has found a regression rather than a
+    value another test left behind.
     """
-    monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "set-by-fixture")
-    monkeypatch.delenv("CONFIGURATION_TABLE_NAME")
+    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
 
 
 #: The Region the local workers resolve when a test builds `IDPClient()` with
@@ -263,6 +261,9 @@ class FakeClassesDiscovery:
     """
 
     constructions: list[dict] = []
+    #: The configuration table bound for the call at each construction: the
+    #: real class builds its `ConfigurationManager` there, which reads it.
+    bound_tables: list = []
     calls: list[tuple[str, dict]] = []
     result: dict = {"schema": VALID_SCHEMA}
     sections: list[dict] = []
@@ -270,7 +271,12 @@ class FakeClassesDiscovery:
     fail_with: Exception | None = None
 
     def __init__(self, **kwargs):
+        from idp_common import deployment_env
+
         type(self).constructions.append(kwargs)
+        type(self).bound_tables.append(
+            deployment_env.getenv("CONFIGURATION_TABLE_NAME")
+        )
         if type(self).raise_on_version and kwargs.get("version") is not None:
             raise RuntimeError("no such configuration version")
         self.version = kwargs.get("version")
@@ -297,6 +303,7 @@ class FakeClassesDiscovery:
 def fake_classes_discovery():
     """Install `FakeClassesDiscovery` with per-test state reset."""
     FakeClassesDiscovery.constructions = []
+    FakeClassesDiscovery.bound_tables = []
     FakeClassesDiscovery.calls = []
     FakeClassesDiscovery.result = {"schema": VALID_SCHEMA}
     FakeClassesDiscovery.sections = []
@@ -441,12 +448,14 @@ class TestRunWithStack:
     def test_the_config_table_is_resolved_and_exported_before_the_discovery_runs(
         self, aws_credentials, discovery_env, fake_classes_discovery, tmp_path
     ):
-        """`ClassesDiscovery` reads `CONFIGURATION_TABLE_NAME` from the environment.
+        """`ClassesDiscovery` reads `CONFIGURATION_TABLE_NAME` through
+        `idp_common.deployment_env`.
 
-        It takes no table argument, so exporting the physical name resolved from
-        CloudFormation is the only way the stack's own configuration is reached.
-        Without it the discovery reads whatever table the ambient environment
-        names — in a Lambda-shaped environment, a different stack's.
+        It takes no table argument, so binding the physical name resolved from
+        CloudFormation for the call is the only way the stack's own configuration
+        is reached. Without it the discovery reads whatever table the ambient
+        environment names — in a Lambda-shaped environment, a different stack's.
+        The binding is not written to `os.environ`.
         """
         table = _create_stack(aws_credentials)
         document = tmp_path / "invoice.pdf"
@@ -457,7 +466,8 @@ class TestRunWithStack:
         )
 
         assert result.status == "SUCCESS"
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == table
+        assert fake_classes_discovery.bound_tables == [table]
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
         assert fake_classes_discovery.constructions[0] == {
             "input_bucket": "local",
             "input_prefix": "invoice.pdf",
@@ -1254,7 +1264,8 @@ class TestAutoDetectWithStack:
             (3, 5, "W2"),
         ]
         assert result.document_path == str(document)
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == table
+        assert fake_classes_discovery.bound_tables == [table]
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
         assert (
             fake_classes_discovery.calls[0][1]["model_id"] == "us.amazon.nova-pro-v1:0"
         )
@@ -1744,8 +1755,24 @@ def _pipeline_result(
 
 
 def _multi_doc(result):
+    """A `MultiDocumentDiscovery` double; `pipeline.bound` records, per run, the
+    configuration table and Region bound for the call when the pipeline ran (it
+    saves through the configuration layer, which reads them)."""
+    from idp_common import deployment_env
+
     pipeline = MagicMock()
-    pipeline.return_value.run_local_pipeline.return_value = result
+    pipeline.bound = []
+
+    def run(*args, **kwargs):
+        pipeline.bound.append(
+            (
+                deployment_env.getenv("CONFIGURATION_TABLE_NAME"),
+                deployment_env.getenv("AWS_REGION"),
+            )
+        )
+        return result
+
+    pipeline.return_value.run_local_pipeline.side_effect = run
     return pipeline
 
 
@@ -1961,8 +1988,12 @@ class TestRunMultiDoc:
 
         assert result.status == "SUCCESS", result.error
         assert pipeline.call_args.kwargs["region"] == stack_region
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == table
-        assert os.environ["AWS_REGION"] == stack_region
+        assert pipeline.bound == [(table, stack_region)]
+        assert "CONFIGURATION_TABLE_NAME" not in os.environ
+        # The shell's own Region is left as it was.
+        assert os.environ["AWS_REGION"] == (
+            stack_region if given == "aws_region_only" else "us-west-2"
+        )
 
     def test_with_no_region_resolvable_the_pipeline_is_not_built(
         self, tmp_path, monkeypatch
@@ -1983,12 +2014,12 @@ class TestRunMultiDoc:
         pipeline.assert_not_called()
 
     @mock_aws
-    def test_saving_to_a_stack_exports_the_config_table_and_pins_the_profile(
+    def test_saving_to_a_stack_binds_the_config_table_and_pins_the_profile(
         self, aws_credentials, discovery_env, tmp_path
     ):
         """`save_to_config=True` is the only path that touches the stack.
 
-        The table has to be exported before the pipeline runs, because the
+        The table has to be bound before the pipeline runs, because the
         pipeline writes schemas through the configuration layer, and the profile
         name has to be handed to it as `config_version` — without which the
         schemas are generated and then written nowhere.
@@ -2006,7 +2037,7 @@ class TestRunMultiDoc:
                 document_dir=str(tmp_path), save_to_config=True, config_version="v3"
             )
 
-        assert os.environ["CONFIGURATION_TABLE_NAME"] == table
+        assert pipeline.bound == [(table, aws_credentials)]
         assert (
             pipeline.return_value.run_local_pipeline.call_args.kwargs["config_version"]
             == "v3"

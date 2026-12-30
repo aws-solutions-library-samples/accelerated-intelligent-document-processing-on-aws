@@ -213,9 +213,15 @@ govcloud_build_images:
     - bash scripts/setup_build_tools.sh required
     - python3 -m idp_sdk._core.prebuilt_images_cli build --max-workers 12
     - du -sh .aws-sam/images/oci
+  # The layout, and the two parts of the build's work cache the deploy's
+  # third-party notice and sources steps read to identify jar and Terraform
+  # components (SCAN_INPUTS in idp_sdk/_core/prebuilt_images.py). A path the build
+  # did not create is skipped with a warning.
   artifacts:
     paths:
       - .aws-sam/images/oci/
+      - .aws-sam/images/work/cache/maven-repository/
+      - .aws-sam/images/work/cache/terraform/archives/
     expire_in: 1 day
 
 govcloud_deploy:
@@ -334,13 +340,37 @@ govcloud_notification:
           statuses["teardown"] = "skipped"
       passed = all(statuses.get(phase) == "success" for phase in phases)
       outcome = "PASS" if passed else "FAIL"
+      # One line: the phases that did not succeed, by name, with a warning when
+      # the teardown failed or was skipped, because then a stack may be left
+      # standing. A skipped teardown found no state file and deleted nothing,
+      # but the deploy writes that file before creating anything, so a missing
+      # one can also mean the deploy's artifact did not reach the teardown.
+      teardown = statuses.get("teardown", "unavailable")
+      not_ok = [
+          f"{phase} {statuses.get(phase, 'unavailable')}"
+          for phase in phases
+          if statuses.get(phase) != "success"
+      ]
+      if passed:
+          summary = "Deploy, test and teardown passed."
+      elif teardown == "success":
+          summary = f"❌ {', '.join(not_ok)}."
+      elif teardown == "skipped":
+          summary = (
+              f"❌ {', '.join(not_ok)}. ⚠️ Teardown deleted nothing (no state file), "
+              "so an idp-*-govcloud stack and its IAM pre-stack may be left: check "
+              "CloudFormation in us-gov-west-1."
+          )
+      else:
+          summary = (
+              f"❌ {', '.join(not_ok)}. ⚠️ Teardown {teardown}: a stack may be left "
+              "standing."
+          )
       payload = {
           "status": f"GovCloud integration tests ({outcome})",
           "commit": os.environ["CI_COMMIT_SHA"][:8],
           "job_url": os.environ["CI_PIPELINE_URL"],
-          "summary": "\n".join(
-              f"{phase.capitalize()}: {statuses.get(phase, 'unavailable')}" for phase in phases
-          ),
+          "summary": summary,
       }
       webhook = os.environ.get("SLACK_WEBHOOK_URL")
       if webhook:

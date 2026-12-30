@@ -39,10 +39,20 @@ class NotFoundError(Exception):
     pass
 
 
+class AuthorizationException(Exception):
+    """opensearch-py's 403: the data access policy does not admit the caller."""
+
+
+class ConnectionError(Exception):  # noqa: A001 - the name opensearch-py uses
+    """opensearch-py's transport failure: the endpoint did not answer."""
+
+
 _powertools = types.ModuleType("aws_lambda_powertools")
 _powertools.Logger = _Logger  # type: ignore[attr-defined]
 _opensearch = types.ModuleType("opensearchpy")
 _opensearch.NotFoundError = NotFoundError  # type: ignore[attr-defined]
+_opensearch.AuthorizationException = AuthorizationException  # type: ignore[attr-defined]
+_opensearch.ConnectionError = ConnectionError  # type: ignore[attr-defined]
 _opensearch.OpenSearch = object  # type: ignore[attr-defined]
 _opensearch.RequestsHttpConnection = object  # type: ignore[attr-defined]
 _aws4auth = types.ModuleType("requests_aws4auth")
@@ -81,7 +91,9 @@ def _assert_first_party_provenance(packages):
             for package in packages:
                 assert_resolves_in(package, __file__)
         finally:
-            _sys.path.pop(0)
+            # By value: assert_resolves_in puts this checkout's roots first on
+            # sys.path, so position 0 is no longer the entry added above.
+            _sys.path.remove(str(gate.parent))
         return
 
 

@@ -207,6 +207,27 @@ describe('useSchemaDesigner unknown-extension preservation', () => {
     expect(cls!['x-aws-idp-policy-uploads']).toEqual(UPLOADS);
   });
 
+  it('a policy class carrying the legacy page-content key exports it under the current key', () => {
+    // Rule validation reads x-aws-idp-page-content-regex when the current key is
+    // absent (#2974); dropping it on save would leave the class unmatched.
+    const policyClass = {
+      $id: 'Medicare',
+      'x-aws-idp-policy-type': 'Medicare',
+      'x-aws-idp-page-content-regex': '(?i)medicare number',
+      type: 'object',
+      rule_properties: { rule_a: { type: 'string', description: 'Is A true?' } },
+    };
+    for (const initial of [[policyClass], policyClass]) {
+      const { result } = renderHook(() => useSchemaDesigner(initial, true));
+      act(() => {
+        result.current.updateClass(result.current.classes[0].id, { description: 'edited' });
+      });
+      const cls = result.current.exportSchema()!.find((c) => c.$id === 'Medicare');
+      expect(cls!['x-aws-idp-document-page-content-regex']).toBe('(?i)medicare number');
+      expect(cls!['x-aws-idp-page-content-regex']).toBeUndefined();
+    }
+  });
+
   it('a policy class loaded as a single schema object keeps its x-aws-idp-policy-group', () => {
     // The legacy single-object branch of the import has its own preserve list.
     const { result } = renderHook(() =>

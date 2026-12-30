@@ -1,5 +1,6 @@
 ---
 title: "Measure, Tune, Re-measure"
+description: "Scoring a configuration on your own documents, changing one setting, and telling a real difference from run-to-run variation"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.

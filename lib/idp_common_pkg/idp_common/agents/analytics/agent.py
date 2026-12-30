@@ -6,14 +6,14 @@ Analytics Agent implementation using Strands framework.
 """
 
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Any, Dict
 
 import boto3
 import strands
 
-from idp_common import section_vectors
+from idp_common import deployment_env, section_vectors
+from idp_common.ui_language import tool_agent_language_instruction
 
 from ..common.config import (
     DEFAULT_AGENT_MODEL_ID,
@@ -29,6 +29,7 @@ from .tools import (
     get_table_info,
     run_athena_query,
 )
+from .tools.code_interpreter_tools import StopSandboxSessionAfterInvocation
 from .tools.section_search_tool import search_document_sections
 from .utils import register_code_interpreter_tools
 
@@ -60,7 +61,11 @@ def create_analytics_agent(
     Args:
         config: Configuration dictionary containing Athena settings and other parameters
         session: Boto3 session for AWS operations
-        **kwargs: Additional arguments (job_id, user_id, etc. handled by IDPAgent wrapper)
+        **kwargs: Additional arguments (job_id, user_id, etc. handled by IDPAgent wrapper).
+            ``ui_locale``, optional, is the language the user's web UI is in; when it
+            is one of the translated UI languages the prompt gains
+            :func:`idp_common.ui_language.tool_agent_language_instruction`, and
+            otherwise (the default, English) the prompt is unchanged.
 
     Returns:
         strands.Agent: Configured Strands agent instance
@@ -365,7 +370,7 @@ def create_analytics_agent(
 
     # Initialize code interpreter tools
     # Get region from session or environment variable
-    region = session.region_name or os.environ.get("AWS_REGION", "us-west-2")
+    region = session.region_name or deployment_env.getenv("AWS_REGION", "us-west-2")
     logger.info(f"Initializing CodeInterpreterTools with region: {region}")
     code_interpreter_tools = CodeInterpreterTools(session, region=region)
 
@@ -424,6 +429,8 @@ def create_analytics_agent(
     if section_vectors.index_arn():
         tools.append(search_document_sections)
         system_prompt += SECTION_SEARCH_PROMPT
+    # Last, so it is read after every instruction it qualifies. Empty for English.
+    system_prompt += tool_agent_language_instruction(kwargs.get("ui_locale"))
 
     # Get model ID using configuration system (reads user-changed values from DynamoDB)
     try:
@@ -445,7 +452,8 @@ def create_analytics_agent(
         tools=tools,
         system_prompt=system_prompt,
         model=bedrock_model,
-        hooks=with_cost_hook(kwargs.get("hooks"), "analytics-agent", model_id),
+        hooks=with_cost_hook(kwargs.get("hooks"), "analytics-agent", model_id)
+        + [StopSandboxSessionAfterInvocation(code_interpreter_tools)],
     )
 
     logger.info("Analytics agent created successfully")

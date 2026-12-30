@@ -12,6 +12,11 @@ import useSettingsContext from '../../contexts/settings';
 import { getFileContents, getFilePresignedUrl } from '../../graphql/generated';
 import { fileAccessMessages, isAuthorizationError } from '../../hooks/utils/graphql-error';
 import { useDocumentVersion } from '../../contexts/document-version';
+import {
+  colorBackgroundButtonPrimaryDefault,
+  colorTextBodySecondary,
+  colorTextButtonPrimaryDefault,
+} from '@cloudscape-design/design-tokens';
 
 interface FileViewerProps {
   objectKey: string;
@@ -435,8 +440,8 @@ const FileViewer = ({ objectKey, bucket }: FileViewerProps): React.JSX.Element =
                     style={{
                       display: 'inline-block',
                       padding: '12px 24px',
-                      backgroundColor: '#0073bb',
-                      color: 'white',
+                      backgroundColor: colorBackgroundButtonPrimaryDefault,
+                      color: colorTextButtonPrimaryDefault,
                       textDecoration: 'none',
                       borderRadius: '4px',
                       fontWeight: 'bold',
@@ -473,8 +478,8 @@ const FileViewer = ({ objectKey, bucket }: FileViewerProps): React.JSX.Element =
                 style={{
                   display: 'inline-block',
                   padding: '12px 24px',
-                  backgroundColor: '#0073bb',
-                  color: 'white',
+                  backgroundColor: colorBackgroundButtonPrimaryDefault,
+                  color: colorTextButtonPrimaryDefault,
                   textDecoration: 'none',
                   borderRadius: '4px',
                   fontWeight: 'bold',
@@ -484,7 +489,7 @@ const FileViewer = ({ objectKey, bucket }: FileViewerProps): React.JSX.Element =
                 📥 <FormattedMessage {...messages.officeDownload} values={{ app: fileTypeName }} />
               </a>
             </p>
-            <p style={{ fontSize: '14px', color: '#666' }}>
+            <p style={{ fontSize: '14px', color: colorTextBodySecondary }}>
               <FormattedMessage {...messages.officeOpensIn} values={{ app: fileTypeName }} />
             </p>
           </Box>

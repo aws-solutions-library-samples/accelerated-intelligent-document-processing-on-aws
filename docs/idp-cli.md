@@ -1,5 +1,6 @@
 ---
 title: "IDP CLI - Command Line Interface for Batch Document Processing"
+description: "Command line interface for batch processing and evaluation workflows"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -34,6 +35,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
 - [Commands Reference](#commands-reference)
   - [deploy](#deploy)
   - [publish](#publish)
+  - [backfill-compliance](#backfill-compliance)
   - [delete](#delete)
   - [bootstrap](#bootstrap)
   - [fit-check](#fit-check)
@@ -70,6 +72,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [review-queues](#review-queues)
   - [test-result](#test-result)
   - [abort-test-run](#abort-test-run)
+  - [clean-test-run-reporting](#clean-test-run-reporting)
   - [test-compare](#test-compare)
   - [mcp credentials](#mcp-credentials)
   - [chat](#chat)
@@ -177,9 +180,16 @@ The CLI supports an optional `--profile` parameter to specify which AWS credenti
 idp-cli --profile my-profile <command> [options]
 ```
 
-- Can be placed anywhere in the command
+- Can be placed anywhere in the command, before a `--` if the command has one
+- Accepts both `--profile NAME` and `--profile=NAME`
+- May be repeated with the same name; two different names on one command line
+  are refused, as is a `--profile` with no name, because the profile chooses
+  the AWS account and running under another one without saying so is worse
+  than not running
 - Only affects that specific command execution
-- Automatically applies to all AWS SDK calls
+- Applies to every AWS SDK call, and to the AWS CLI, SAM and Terraform
+  processes a command starts (it sets both `AWS_PROFILE` and
+  `AWS_DEFAULT_PROFILE` for the run)
 - If not specified, uses default AWS credentials
 
 **Examples:**
@@ -192,6 +202,9 @@ idp-cli deploy --profile production --stack-name my-stack ...
 
 # Profile at the end
 idp-cli deploy --stack-name my-stack --profile production ...
+
+# The same, with an equals sign
+idp-cli deploy --stack-name my-stack --profile=production ...
 ```
 
 #### Region and its precedence
@@ -214,6 +227,7 @@ The resolution order is:
    environments and other AWS SDKs do. This step applies to the commands that
    work out the Region before calling AWS and pass it on: the configuration
    commands that read a stack, `test-result`, `test-compare`, `abort-test-run`,
+   `clean-test-run-reporting`,
    `discover-multidoc`, `deploy` (including the upload of a local
    `--custom-config` and the `--terraform --from-code` build), `publish`, and
    `reprocess` (and its deprecated alias `rerun-inference`). Other commands rely on boto3
@@ -258,6 +272,25 @@ downloaded from an EU stack.
 
 Three commands take no `--region` because they make no AWS calls at all:
 `config-create`, `config-validate` and `validate-manifest`.
+
+#### Printed commands name the same deployment
+
+Every `idp-cli` command the CLI composes for you to run next (a "Next steps" line,
+the command that resumes a watch, the remedy it prints beside an error) names the same
+`--stack-name` and, when the command was given them, the same `--region` and
+`--profile`. A stack name alone does not say which deployment it is: pasted
+without them, the command reads the stack of that name in the default Region and
+account. A command that works out its Region before calling AWS, such as
+`deploy`, names the Region it found. An error message that comes from the SDK and
+is printed as it is (such as a refused blueprint sync's pointer to
+`idp-cli config-list`) can still name a command without them; add the same
+`--stack-name`, `--region` and `--profile` when you run it.
+
+```bash
+idp-cli config-activate --stack-name my-stack --config-profile v3 --region eu-west-1
+# ✗ Failed to activate configuration profile 'v3': ... does not exist
+# Use 'idp-cli config-list --stack-name my-stack --region eu-west-1' to see available versions
+```
 
 ### How idp-cli finds a deployment
 
@@ -304,7 +337,12 @@ publishes), and, on a deployment that publishes `ContractRevision` `3` or later,
 resolver functions), `reprocess` and the review queue commands, `chat` (its
 tables and the reporting database), and the tenancy commands (the tables, buckets,
 user pool and web API, and the stack parameters `TenantIsolationMode`,
-`TenantGrantSource` and `AllowedSignUpEmailDomain`). A Terraform deployment's
+`TenantGrantSource` and `AllowedSignUpEmailDomain`). `chat` also reads the stack
+parameter `DataRetentionInDays`, the period it keeps the conversation memory it
+writes, from a deployment that publishes `ContractRevision` `7` or later; from an
+earlier one it reads the stack's parameters with `cloudformation:DescribeStacks`,
+and where neither answers it keeps the memory for the template's default of 365
+days and logs a warning saying why. A Terraform deployment's
 contract also says Terraform deployed it, so the stack-status check above is
 skipped there: a label stack's status says nothing about the deployment.
 
@@ -425,6 +463,7 @@ idp-cli deploy [OPTIONS]
 
 **Optional Parameters:**
 - `--from-code`: Deploy from local code by building and publishing artifacts (path to project root). With `--terraform`, it also publishes the Terraform module from that checkout and deploys it
+- `--third-party-sources` / `--no-third-party-sources`: With `--from-code`, check the images and publish their third-party sources (default) or skip that step, as `idp-cli publish` does ([Third-party sources](./deployment.md#third-party-sources)). `--no-third-party-sources` suits a development deploy, which then does not depend on the sources' upstreams being reachable
 - `--template-url`: URL to CloudFormation template in S3 (optional, auto-selected based on region)
 - `--template-file`: Local path to a pre-built CloudFormation template (from a previous `publish`)
 - `--custom-config`: Path to local config file or S3 URI
@@ -672,6 +711,7 @@ idp-cli publish [OPTIONS]
 - `--lambda-python-base-image <ref>`, `--lambda-java-base-image <ref>`, `--maven-image <ref>`, `--lambda-adapter-image <ref>`, `--buildkit-image <ref>`: Replace a container image pinned in `images/base-images.lock.json`. Give `<ref>@sha256:<digest>`; a base, Maven or adapter image without a digest is pinned by asking the registry when the build starts, and a BuildKit image without one is used as given. Each defaults from an environment variable (`IDP_LAMBDA_PYTHON_BASE_IMAGE`, `IDP_LAMBDA_JAVA_BASE_IMAGE`, `IDP_MAVEN_IMAGE`, `IDP_LAMBDA_ADAPTER_IMAGE`, `BUILDKIT_IMAGE`)
 - `--registry-mirror <prefix>=<replacement>` (repeatable): Rewrite every container image reference that starts with the prefix, keeping its digest, for a mirror that serves the public registries under one host. Default: `IDP_REGISTRY_MIRRORS`, comma-separated. Because the digest is kept, an image built through a mirror is byte-identical to one built without it
 - `--remote-arm64-builder auto|always|never`: Where an image whose build steps run arm64 code (the Strands Decider image, and the Test Set Generator's container) is built. `auto`, the default, builds it locally on an arm64 host, locally under QEMU when the image is declared safe there, and otherwise in an AWS CodeBuild arm64 build in the publishing account, whose log the publish prints as it runs; `always` builds it in CodeBuild even on an arm64 host; `never` makes the publish stop with an error where CodeBuild would be needed. Default: `IDP_REMOTE_ARM64_BUILDER`, then `auto`. `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves those images out instead. What the CodeBuild build creates in your account, the permissions it needs and its network access are in [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+- `--third-party-sources` / `--no-third-party-sources`: Check the images against `third-party-sources.json` and publish the source of their third-party components that no distribution package manager installed and that are a language runtime or under a copyleft or dual licence (derived from the images' and the web UI's third-party inventory) under `<prefix>/<version>/sources/`, and a bundled extension's own under `<prefix>/extensions/<id>/<version>/sources/`, with `SOURCES-MANIFEST.json` listing each file. Default: on; `--no-third-party-sources` is for a developer publish. The step downloads each source from the address the spec pins and checks its SHA-256, and fails the publish, naming the image, when an image or the web UI holds such a component that no source of the spec covers, or an image lacks its licence files. See [Deployment](./deployment.md#third-party-sources)
 - `--max-workers`: Maximum concurrent build workers (default: auto-detect)
 - `--clean-build`: Force full rebuild by deleting all checksum files
 - `--no-validate`: Skip CloudFormation template validation
@@ -740,6 +780,26 @@ On success, `publish` prints:
 
 ---
 
+### `backfill-compliance`
+
+Add the third-party sources to a release that was published without them. Beside each target's `sources/` it also writes the third-party notice, `THIRD-PARTY-LICENSES.txt` and `third-party-inventory.json`, generated from the same images; the plan lists both keys under each target, and the `Notice:` line says what was, or would be, written. It describes exactly what the release holds: the template, the image list it names and every blob are read anonymously from the release bucket and checked by digest, and the images are checked against this checkout's `third-party-sources.json`, with the base images of the release's `v<version>` tag, as a publish checks them, except for the notice files the release's images predate. See [Third-party sources](./deployment.md#third-party-sources).
+
+```bash
+# Plan only (the default): reads the public release, writes nothing
+idp-cli backfill-compliance --version 0.7.0 --region us-west-2
+
+# Upload, with credentials that may write to the release bucket
+idp-cli backfill-compliance --version 0.7.0 --region us-west-2 --upload
+```
+
+- `--version` (required), `--region` (required): The release and its Region
+- `--bucket`, `--prefix`: The release bucket and key prefix. Default: read from the release's template URLs in `CHANGELOG.md`
+- `--source-dir`: A checkout holding the release tag and `CHANGELOG.md` (default: `.`)
+- `--dry-run` / `--upload`: Plan only (default), or upload
+- `--seed-layout <dir>` (repeatable): A local OCI layout whose blobs are used when they hash to the release's digests, to avoid downloading them again
+
+The upload writes only keys that do not exist yet, under `sources/` of the release and of each open-source extension in its catalog (`<artifactPrefix>/<latestVersion>/sources/`, the extension's own version), with the `public-read` ACL. It stops before writing anything when a notice it generates has anything a strict `--public` publish refuses: a blocker, an item it could not read, or what no release may ship (an AGPL component, a JavaScript package manager) (the same check; the dry run's `Notice:` line and its failures name them). For the web UI the notice lists every production package of the release tag's `package-lock.json`, with each licence file read from the package tarball the lockfile pins, checked against its integrity hash and cached under the backfill's cache directory, and from the UI's licence registry for a package that ships none. It also stops when a key already holds other bytes, a notice file already exists, an image holds a component the spec does not list, or a source cannot be fetched, and it never writes the images, templates or catalog. The caller needs `s3:GetObject`, `s3:PutObject` and `s3:PutObjectAcl` on the release bucket.
+
 ### `delete`
 
 Delete an IDP CloudFormation stack.
@@ -781,6 +841,22 @@ again within those ten minutes; any other refusal is reported at once. If a craw
 cannot be stopped, or is not `READY` in time, the CLI logs a warning and still attempts
 the delete.
 
+**Lambda network interfaces:** in a stack with `DeployInVPC=true`, Lambda releases
+a network interface after the last function using it is deleted, with the role of the
+function that created it. When that function went first, in an earlier update or in
+the delete, its role is gone and the interface was left behind in the subnet. When
+`delete` waits for the delete (`--wait`, which `--force-delete-all` implies), it reads
+first the names of every function the stack and its nested stacks hold or, according
+to their events, held, and once the stack is `DELETE_COMPLETE` it deletes each
+interface whose description names one of them exactly once it is `available`, waiting
+up to 25 minutes while one is still attached; after a failed delete it makes one pass
+without waiting. It runs last, after the `--force-delete-all` cleanup, and not at all
+for a stack with `DeployInVPC=false`. This needs `cloudformation:DescribeStackEvents`,
+`ec2:DescribeNetworkInterfaces` and `ec2:DeleteNetworkInterface`, and what it cannot
+do is printed as a warning. Without `--wait` it warns that interfaces may be left
+behind. See
+[Network interfaces after a delete](deployment-private-network.md#network-interfaces-after-a-delete).
+
 **Textract Insights projects and blueprints:** a configuration profile in Blueprint
 mode with `blueprint_service: textract-insights` gets an Amazon Textract Insights
 project from the blueprint sync, named `<stack>-<version>`, and one blueprint per
@@ -796,6 +872,26 @@ and `textract:GetProject`, `textract:DeleteProject`, `textract:ListProjects`,
 in place and named in a warning, because they can be deleted safely only once the
 stack is gone. What it cannot do is logged as a warning; the stack
 delete itself is not affected.
+
+**Bedrock Data Automation projects and blueprints:** a configuration profile in
+Blueprint mode with Bedrock Data Automation (the default `blueprint_service`) gets a
+BDA project from the blueprint sync, named `<stack>-<version>`, and one blueprint per
+document class, named `<stack>-<class>-<hash>`, none of which is a CloudFormation
+resource. They are deleted the same way as Textract Insights ones: with `--wait`,
+once the stack is `DELETE_COMPLETE`, every project the stack's configuration table
+records as created by the stack (`BdaProject#<version>`), and then each blueprint
+those projects associated, its versions first. A blueprint is deleted only if its
+name starts with `<stack>-`, it is not an AWS-managed blueprint, and no other project
+in the account still associates it, in either stage. Nothing is matched by name
+alone, because `<stack>-` is also the start of the name of every stack whose name
+extends yours (`IDP` and `IDP-DEV`), so a blueprint the sync created that no
+recorded project associates any more is left in place. This needs `dynamodb:Scan` on the configuration table
+(read before the delete) and `bedrock:GetDataAutomationProject`,
+`bedrock:DeleteDataAutomationProject`, `bedrock:ListDataAutomationProjects`,
+`bedrock:GetBlueprint` and `bedrock:DeleteBlueprint`. Without `--wait`, or when the
+stack delete fails, they are left in place and named in a warning. The BDA project
+that Pipeline mode's `bda` OCR backend uses is a CloudFormation custom resource and
+is deleted with the stack.
 
 **Knowledge base ingestion:** Amazon Bedrock refuses to delete a knowledge base data
 source while an ingestion job runs on it, and the stack's schedule starts one every 30
@@ -822,7 +918,7 @@ The `--force-delete-all` flag performs a comprehensive cleanup AFTER CloudFormat
 
 1. **CloudFormation Deletion Phase**: Standard stack deletion
 2. **Additional Resource Cleanup Phase** (happens with `--wait` on all deletions and always with `--force-delete-all`): Removes stack-specific resources not tracked by CloudFormation:
-   - CloudWatch Log Groups (Lambda functions, Glue crawlers)
+   - CloudWatch Log Groups (Lambda functions, Glue crawlers). The groups of an extension still installed beside the stack (`/<StackName>-feature-<FeatureId>/...`, and `<StackName>-<FeatureId>-...` such as the Test Set Generator's `runtime-manager`) belong to the extension and are left alone, as are those of any other live stack whose name begins with this one's
    - AppSync APIs and their log groups (only ever present in stacks created before AppSync was removed; current stacks create none)
    - This stack's own CloudFront distributions, identified from the stack's resource list rather than by their comment, which carries only the stack name and so is shared by a same-named stack in another Region. A distribution has to be disabled, and finish deploying (15-20 minutes), before it can be deleted, so each pass moves it one step: an enabled one is disabled, a disabled and deployed one is deleted, and one still deploying is left with a message to re-run. Other stacks' distributions, including disabled orphans, are `remove-deleted-stack-resources`'s job
    - This stack's own CloudFront Response Headers Policy, identified from the stack's resource list rather than by name. No other stack's policy is touched: CloudFront is global, so the account's policy list includes those of IDP stacks in every Region, and sweeping orphans out of it is `remove-deleted-stack-resources`'s job. A policy is usually already gone, because CloudFormation deletes it with the stack; one left by a failed stack deletion cannot be deleted until its distribution has finished deleting (15-20 minutes after it is disabled), and the CLI logs that and says to re-run rather than reporting a failure
@@ -855,7 +951,7 @@ and the deletion completes. See
 - This stack's own CloudFront response headers policy, once its distribution is gone
 - CloudWatch Logs resource policies (stack-specific)
 - AppSync log groups (pre-migration stacks only)
-- Additional log groups containing stack name
+- Additional log groups containing stack name, except those of an extension still installed beside the stack and of any other live stack whose name begins with this one's
 - Gracefully handles missing/already-deleted resources
 
 **Resources Deleted Only by --force-delete-all:**
@@ -1047,8 +1143,43 @@ key, says it is yours and that the retained data stays encrypted with it, and pr
 no deletion steps.
 
 The stack's customer-managed KMS key (`CustomerManagedEncryptionKey`) encrypts the
-data buckets, so it is retained too (`DeletionPolicy: Retain`): a deleted key would
-leave every object in the retained buckets unreadable once its deletion window ended.
+deployment's data, so it is retained too (`DeletionPolicy: Retain`): a deleted key
+would leave everything retained that it encrypts unreadable once its deletion window
+ended. That is more than the buckets. The retained resources encrypted with it are:
+
+| Resource | Template | Deletion policy | Removed by `--force-delete-all` |
+|---|---|---|---|
+| `ConfigurationBucket`, `TestSetBucket`, `WebUIBucket` | `template.yaml` | `Retain` | yes |
+| The other data buckets: `InputBucket`, `OutputBucket`, `WorkingBucket`, `DiscoveryBucket`, `ReportingBucket`, `EvaluationBaselineBucket`, `MCPContentBucket`, `FinetuningDataBucket` (see [S3 Bucket Behavior](#delete)) | `template.yaml` | `RetainExceptOnCreate` | yes |
+| `InstalledFeaturesTable` (DynamoDB) | the `FeaturePlatformStack` nested stack (`feature-platform/main-stack-extensions/template.yaml`) | `Retain` | yes |
+| `ExtensionTerraformStateBucket`, on a Terraform deployment with `EnableExtensionTerraformRunner=true` (the state of the extensions the runner, removed in 0.7.1, installed) | the `FeaturePlatformStack` nested stack | `Retain` | no: `--force-delete-all` is refused with `--terraform`, and `delete --terraform` keeps retained resources |
+| `WorkflowsTable`, `CasesTable`, `PoliciesTable` (DynamoDB), when the workflows stack is enabled | the `WORKFLOWSSTACK` nested stack (`nested/workflows/template.yaml`) | `RetainExceptOnCreate` | yes |
+| An installed PII anonymizer's `RestrictedBucket` | the extension's own stack, which encrypts it with the host's key | `Retain`, when the extension's stack is deleted | no; it belongs to the extension's stack |
+
+`LoggingBucket` is retained too and encrypted with an S3 managed key, so the KMS key
+does not affect it. A DynamoDB table whose key is scheduled for deletion becomes
+`INACCESSIBLE_ENCRYPTION_CREDENTIALS`, and AWS emails the account about it.
+
+When the stack is gone, `delete` reads what is still encrypted with the key from the
+resources themselves: every DynamoDB table and S3 bucket the stack and its nested
+stacks retained, and every table and bucket whose name begins with the stack's name,
+which takes in an extension stack's. It prints the `aws kms schedule-key-deletion`
+command only for a key nothing it found uses. For any other key it names each table
+and bucket still encrypted with it, and anything it could not read, and prints no
+command. This runs with `--wait` and `--force-delete-all` and after a Terraform
+delete. Without `--wait`, `delete` says nothing about the key; follow the steps
+below. With `--wait`, a key whose stack's resource list could not be read is
+printed with these steps instead. The check calls `dynamodb:ListTables`,
+`dynamodb:DescribeTable`, `s3:ListAllMyBuckets`, `s3:GetEncryptionConfiguration` and
+`kms:DescribeKey`; what a missing permission keeps it from reading is listed under
+"Not checked", and the command is then not printed. The
+`remove-deleted-stack-resources` sweep does not remove an `ExtensionTerraformStateBucket`,
+because CloudFormation shortens a nested stack's bucket names unpredictably. Keep it
+while any extension the runner installed is still deployed: it holds their Terraform
+state, which `idp-feature-cli deploy --terraform --terraform-state runner` reads to
+update or uninstall them. Delete it yourself only after those extensions are
+uninstalled.
+
 Its alias, `alias/<stack-name>-customer-encryption-key`, is deleted with the stack, so
 a new stack with the same name creates its own key and alias. The key's description
 names the stack it belonged to.
@@ -1059,14 +1190,17 @@ does not delete it, with or without `--force-delete-all`, because scheduling a k
 deletion makes everything it encrypted unreadable, including data copied out of the
 buckets with its encryption intact. Once you no longer need any of the retained data:
 
-1. Find the key id. After a `--force-delete-all` or Terraform delete the CLI prints it.
-   Otherwise it is the `KMSMasterKeyID` of a retained bucket's default encryption
+1. Find the key id. After `--wait`, `--force-delete-all` or a Terraform delete the
+   CLI prints it. Otherwise it is the `KMSMasterKeyID` of a retained bucket's default encryption
    (`aws s3api get-bucket-encryption --bucket <retained-bucket-name>`), or the physical
    id of `CustomerManagedEncryptionKey` in
    `aws cloudformation list-stack-resources --stack-name <stack-id>`, which works for a
    deleted stack when given its stack id.
-2. Delete the retained buckets, or make sure nothing you still need is encrypted with
-   the key.
+2. Delete every retained resource in the table above that still exists: every
+   retained bucket, and the tables of the nested stacks, such as
+   `<stack-name>-FeaturePlatformStack-<id>-InstalledFeaturesTable-<id>`. Or make sure
+   nothing you still need is encrypted with the key. A table's key is the
+   `SSEDescription.KMSMasterKeyArn` of `aws dynamodb describe-table --table-name <name>`.
 3. Schedule the key's deletion. The waiting period is 7 to 30 days, and
    `aws kms cancel-key-deletion` undoes it until then:
 
@@ -1136,6 +1270,30 @@ To remove a deleted stack's pair:
 A role deployed with a [permissions boundary](./aws-services-and-roles.md#enterprise-deployment-considerations) (`PermissionsBoundaryArn`) names that
 policy, and IAM refuses to delete a policy a role still names, so delete the roles
 before the boundary policy if you are removing both.
+
+#### The API Gateway logging role
+
+A deployment with `ManageApiGatewayAccountSettings=true` (the default) at
+`LogLevel` `INFO` or `DEBUG` creates `ApiGatewayCloudWatchRole` and points the
+Region's API Gateway account setting at it. Every REST API in the Region uses the
+role that setting names for its logs, so both are retained when the deployment is
+deleted, and `delete --terraform` keeps the role's policy attachment with it.
+
+When `delete` sees the delete finish (as for the Knowledge Base roles above), and
+after every `delete --terraform`, it reads the setting with `apigateway:GetAccount`.
+While the setting names this deployment's role, the role is kept and the command
+prints a warning saying so. Once the setting names another role, or none, the role
+is deleted. If the setting names a role that no longer exists, it is pointed at this
+deployment's role (`apigateway:UpdateAccount`, which needs `iam:PassRole` on it),
+and the role is kept. The role is found by its logical id and its `DELETE_SKIPPED`
+status in the deleted stack or its `APIRESOLVERSTACK`, or from the Terraform state,
+never by name. A role someone has already deleted is not listed as retained, and if
+the setting still names it the command warns that API Gateway logging in the Region
+is not working. The warnings are printed once, whether this command started the
+delete, found one already in progress and watched it, or ran the second cleanup of
+`--force-delete-all`.
+[Monitoring](./monitoring.md#manageapigatewayaccountsettings--one-deployment-per-region-owns-the-api-gateway-logging-role)
+has the table of cases and how to hand the setting to another role.
 
 #### Deleting a Terraform deployment
 
@@ -1385,8 +1543,9 @@ idp-cli bootstrap --prompt "Bank statements with account holder and transactions
 **Note:** The created profile is **not** activated automatically (unlike the web UI
 Quick Start). Activate it from **Configuration › View/Edit Configuration** in the UI
 when you're ready to process documents with it. Synthetic generation is optional and
-requires the Test Set Generator extension (deployed stack) or
-`pip install -e "lib/idp_common_pkg[synthesis]"` (local); without it, the config is still
+requires the Test Set Generator extension (deployed stack) or, locally, the separate
+`seed-data` package (`pip install seed-data`), which
+`pip install -e "lib/idp_common_pkg[synthesis]"` does not install; without it, the config is still
 created and you can upload your own documents to build a test set. See the
 [Quick Start guide](./quick-start.md) for the full workflow.
 
@@ -1489,6 +1648,20 @@ is read from its record in the stack's tracking table, which needs
 copied yet is shown as queued, so the monitor keeps waiting while the run is in
 progress; press Ctrl+C to stop watching, and the run continues. See
 [batch.get_status()](./idp-sdk.md#batchget_status).
+
+`--monitor` shows document progress only. A test run is scored after its
+documents finish, so a `--test-set` run ends, with or without `--monitor`, by
+printing the [`test-result`](#test-result) command that reads its scores, which
+takes the run's id as `--test-run-id`:
+
+```bash
+idp-cli test-result --stack-name my-stack --test-run-id fcc-example-test-20261225-042357 --wait
+```
+
+Every follow-up command the command prints (that one, and the `idp-cli status`
+commands shown when a watch stops) names the same stack and, when the command
+was given them, the same `--region` and `--profile` (see
+[Printed commands name the same deployment](#printed-commands-name-the-same-deployment)).
 
 **Examples:**
 
@@ -3162,11 +3335,12 @@ idp-cli remove-deleted-stack-resources [OPTIONS]
 
 This command safely identifies and removes ONLY resources belonging to IDP stacks that have been deleted:
 
-1. **Multi-region Stack Discovery** - Scans CloudFormation in multiple regions. ⚠️ The CLI's own default is `us-east-1,us-west-2,eu-central-1` only — narrower than the SDK's `IDP_REGIONS` list, which `discover_idp_stacks` falls back to when called directly — so a stack deployed anywhere else, **`ca-central-1` included**, is not scanned unless you name it in `--check-stack-regions`
-2. **IDP Stack Identification** - Identifies IDP stacks by their Description ("AWS GenAI IDP Accelerator") or naming patterns (IDP-*, PATTERN1/2/3)
-3. **Active Stack Protection** - Tracks both ACTIVE and DELETED stacks; resources from active stacks are NEVER touched
+1. **Multi-region Stack Discovery** - Scans CloudFormation in every Region enabled for the account (read with `ec2:DescribeRegions`), or only in the Regions `--check-stack-regions` names. If the enabled Regions cannot be read, it scans the SDK's `IDP_REGIONS` list, removes no global resource, and reports that under **Stack Discovery** as an error (exit 1). Scanning every Region takes longer than scanning a few, and one enabled Region whose stacks cannot be listed (for example one a service control policy denies) refuses every global resource and makes the command exit 1. Limiting the scan with `--check-stack-regions` avoids both, but it is a trade, not a fix: a live stack in a Region left out whose name differs from a deleted one only in letter case then does not protect its global resources
+2. **IDP Stack Identification** - A stack is an IDP stack only when its template Description begins with "AWS GenAI IDP Accelerator", which the root stack and its processing, API, knowledge base, discovery and workflows nested stacks carry (the Feature Platform's nested stack and extension stacks do not, and are not treated as IDP stacks), and which CloudFormation keeps for a deleted stack. The stack's name plays no part, so a stack of another solution is never treated as an IDP stack whatever it is called, and a deleted IDP stack is found whatever it was called
+3. **Active Stack Protection** - Tracks both ACTIVE and DELETED stacks; resources from active stacks are NEVER touched. A live stack of any solution, not only an IDP one, protects the resources named after it, so a deleted IDP stack whose name another solution's live stack now holds has nothing removed by name
 4. **Safe Cleanup** - Only targets resources belonging to stacks in DELETE_COMPLETE state
-5. **Global Resource Check** - CloudFront distributions, response headers policies and IAM policies are global, and the S3 bucket listing is account-wide; all of them carry only the stack's name. So before deleting one the command asks every Region enabled for the account whether a stack of that name still exists there. This protects a stack deleted in a scanned Region and recreated under the same name in one `--check-stack-regions` does not name. If any Region cannot be read, the resource is left in place and reported under **Errors** with the reason, and the command exits 1. A resource left because its stack still exists in another Region is a deliberate skip: it is recorded in the SDK result's `skipped` list and listed under **Skipped** in the CLI summary
+5. **Global Resource Check** - CloudFront distributions, response headers policies and IAM policies are global, and the S3 bucket listing is account-wide; all of them carry only the stack's name, and they are matched to stacks without regard to case (bucket names are lower case). So one is deleted only when every enabled Region's stacks were listed in full, which finds a live stack whose name differs from the deleted one only in letter case. With `--check-stack-regions` the Regions it leaves out are not listed; the command then says under **Stack Discovery**, as a warning, which enabled Regions were not checked, and a live stack there whose name differs only in case does not protect its global resources. In either case, before deleting one the command also asks every Region enabled for the account whether a stack of exactly that name still exists there. This protects a stack deleted in a scanned Region and recreated under the same name in one `--check-stack-regions` does not name. If any Region cannot be read, the resource is left in place and reported under **Errors** with the reason, and the command exits 1. A resource left because its stack still exists in another Region is a deliberate skip: it is recorded in the SDK result's `skipped` list and listed under **Skipped** in the CLI summary
+6. **Incomplete or Missing Stack Listing** - If a Region's stack listing fails part-way (for example because CloudFormation throttled it), the stacks on the pages that were never read are unknown, and one of them may be a live stack holding the name of a deleted one. So nothing whose ownership depends on that Region is deleted, disabled or edited. A regional resource (a log group, DynamoDB table, logs resource policy entry, or an AppSync API left from before AppSync was removed) is refused when its own Region or a Region the deleted stack was recorded in could not be listed in full, or when its Region is not one of the `--check-stack-regions` at all. A network interface, which is attributed by the deleted stack's id rather than its name, is refused when its own Region could not be listed in full. A global resource (a CloudFront distribution or response headers policy, an IAM policy or an S3 bucket) is refused when any checked Region could not be listed in full, because the per-Region check in item 5 asks for the stack by its exact name, while resources are matched to stacks without regard to case. Each refused resource is listed under **Errors**, and so is the Region itself, under **Stack Discovery**, and the command exits 1. It exits 1 even when it found no deleted IDP stack, because a deleted stack may be on a page that was never read, so a partial scan cannot show there is nothing to clean. Re-run once the listing succeeds
 
 **Safety Features:**
 - Resources from ACTIVE stacks are protected and skipped
@@ -3177,12 +3351,17 @@ This command safely identifies and removes ONLY resources belonging to IDP stack
 
 **Resources Cleaned:**
 - CloudFront distributions and response header policies
-- CloudWatch log groups  
+- CloudWatch log groups in `--region`, in the shapes a deployment's log groups are named: `/<StackName>/lambda/<LogicalId>`, `/<StackName>/apigateway/...`, `/<StackName>/ecs/...` and `/<StackName>/codebuild/...` (left by releases 0.6.15 to 0.6.18), Lambda's `/aws/lambda/<function name>` for a function the templates name `<StackName>-<name>` or CloudFormation generated, CloudFormation's generated `<StackName>-<LogicalId>-<suffix>`, the Step Functions, WAF and Glue crawler groups, the `/aws/codebuild/<StackName>-webui-build` and pattern stack `-docker-build` groups CodeBuild created for releases before 0.6.15, and each of those for a nested stack. A log group is attributed to the longest name of a stack CloudFormation lists in that Region, live or deleted and of any solution, and only when the rest of its name is one that stack's own log groups have, so a live stack's group is never attributed to a deleted stack whose name is a prefix of the live one's. The Feature Platform's nested stack is not an IDP stack, so its groups are its root stack's and are deleted only when the root is deleted. A group an extension stack names after the main stack (`<MainStackName>-<FeatureId>-runtime-manager`, `<MainStackName>-feature-<FeatureId>-ingest`) belongs to the extension and is left alone, as are a standalone extension stack's own groups. A group whose stack CloudFormation no longer lists (about 90 days after its deletion) cannot be attributed and is left (a nested pattern stack's Lambda group or a Glue crawler group of that kind is listed under **Skipped**), as is API Gateway's `API-Gateway-Execution-Logs_<api id>/<stage>`, which names no stack, and a CodeBuild group of a project with a generated name. If `--region` is not one of the `--check-stack-regions`, or its stacks could not be listed, no log group is examined. A Region left out of `--check-stack-regions` is reported under **Errors** with exit 1 when the run found deleted IDP stacks to clean up, and otherwise the run stops at "No deleted IDP stacks found in the Regions checked" with exit 0; a Region whose listing failed makes the command exit 1 either way (item 6). Add the Region to `--check-stack-regions`, or re-run once its stacks can be listed
 - AppSync APIs (leftovers from stacks created before AppSync was removed; current stacks create none)
 - IAM policies
-- CloudWatch Logs resource policy entries
+- CloudWatch Logs resource policy entries: the entries of the `AWSLogDeliveryWrite20150319` policy in `--region` whose log group is attributed to a deleted IDP stack by the same rule as the log groups above. An entry with a wildcard, or for another Region or account, is kept; a statement left with no entry is removed, and a policy left with none is deleted
 - S3 buckets (automatically emptied before deletion)
-- DynamoDB tables (PITR disabled before deletion)
+- DynamoDB tables (PITR disabled before deletion), including the tables the nested
+  stacks retain: the Feature Platform stack's `InstalledFeaturesTable` and the
+  workflows stack's `WorkflowsTable`, `CasesTable` and `PoliciesTable`, each attributed
+  to its root stack. A table named for a Terraform deployment or a nested template
+  deployed as a stack of its own is left, because its name names no host stack
+- Lambda network interfaces a stack deployed with `DeployInVPC=true` left in its VPC. Only an `available` interface is deleted, only when its description names exactly a function the deleted stack or one of its nested stacks held (read from CloudFormation by the stack's id, including functions an earlier update replaced), and only when that function no longer exists. An interface is never detached or selected by a name prefix. One still attached is listed under **Skipped** when the deleted stack that held its function was among those read, which needs the Region to have an `available` interface whose function no longer exists; a Region with none is not read further. Unlike the other resource types, this one is also read for a deleted deployment of a name a live stack holds again, because it matches by the deleted stack's id rather than by name; the live stack's interfaces are attached, or named for a function that exists, and are left. A stack read or a function check that AWS throttled is reported under **Errors**, so that the command exits 1 and can be re-run. The deleted stacks of a Region are read newest first and only until every orphaned interface there is attributed, so one interface no deleted IDP stack names, such as another solution's, makes it read every deleted IDP stack of the Region, resources and events, with adaptive retries; in December 2026 a dry run over an account holding about 1,300 deleted IDP stacks took about five minutes. What cannot be resolved, such as a stack whose functions could not be read or an orphaned interface no deleted IDP stack names, is listed under **Warnings**, which do not make the command exit 1. See [Network interfaces after a delete](deployment-private-network.md#network-interfaces-after-a-delete)
 
 > **Note:** This command targets resources that remain in AWS after IDP stacks have already been deleted. These are typically resources with RetainOnDelete policies or non-empty S3 buckets that CloudFormation couldn't delete. All resources are identified by their naming pattern and verified against the deleted stack registry before deletion.
 
@@ -3191,9 +3370,9 @@ This command safely identifies and removes ONLY resources belonging to IDP stack
 - `--profile`: AWS profile to use
 - `--dry-run`: Preview changes without making them **(RECOMMENDED first step)**
 - `--yes`, `-y`: Auto-approve all deletions (skip confirmations)
-- `--check-stack-regions`: Comma-separated regions to check for stacks (default: `us-east-1,us-west-2,eu-central-1`). Pass `ca-central-1` explicitly to sweep a Canada deployment
+- `--check-stack-regions`: Comma-separated regions to check for stacks (default: every Region enabled for the account). Limiting it leaves the other Regions unchecked, which the summary reports under **Stack Discovery**
 
-**Permissions:** besides delete permissions for the resources it cleans, the global resource check needs `ec2:DescribeRegions` and `cloudformation:DescribeStacks` in every enabled Region. A `DescribeStacks` grant scoped to one Region counts as missing for the others. Without them, every CloudFront distribution, response headers policy, IAM policy and S3 bucket is left in place and reported as an error, and the command exits 1.
+**Permissions:** discovery needs `ec2:DescribeRegions` and `cloudformation:ListStacks` in every Region it checks; a Region it cannot list is handled as described in item 6. Besides delete permissions for the resources it cleans, the global resource check needs `ec2:DescribeRegions` and `cloudformation:DescribeStacks` in every enabled Region. A `DescribeStacks` grant scoped to one Region counts as missing for the others. Without them, every CloudFront distribution, response headers policy, IAM policy and S3 bucket is left in place and reported as an error, and the command exits 1. The network interface cleanup needs `ec2:DescribeNetworkInterfaces`, `ec2:DeleteNetworkInterface`, `lambda:GetFunction`, `cloudformation:ListStackResources` and `cloudformation:DescribeStackEvents` in each scanned Region. Without `ec2:DescribeNetworkInterfaces` or `ec2:DeleteNetworkInterface` the Region's interfaces are reported under **Errors** and the command exits 1; without one of the other three the interfaces it cannot attribute are listed under **Warnings** and left.
 
 **Examples:**
 
@@ -3210,8 +3389,8 @@ idp-cli remove-deleted-stack-resources --profile my-profile
 # Auto-approve all deletions (USE WITH CAUTION)
 idp-cli remove-deleted-stack-resources --yes
 
-# Check additional regions for stacks
-idp-cli remove-deleted-stack-resources --check-stack-regions us-east-1,us-west-2,eu-central-1,eu-west-1
+# Check only some regions for stacks (the others are reported as not checked)
+idp-cli remove-deleted-stack-resources --check-stack-regions us-east-1,us-west-2
 ```
 
 **CloudFront Two-Phase Cleanup:**
@@ -3663,27 +3842,31 @@ idp-cli config-delete --stack-name my-stack --config-profile old-profile --force
 **Restrictions:**
 - Cannot delete the 'default' configuration profile
 - Cannot delete the currently active profile (activate another profile first)
+- Cannot delete a profile that a configuration prefix mapping or attribute mapping
+  names, enabled or disabled: delete or repoint the mapping first. The refusal and its
+  message are the Web UI's, and a profile whose mappings cannot be read is refused too
 - Includes confirmation prompt unless `--force` is used
+- Unlike the Web UI, it can delete a stack-managed profile, after a warning
 
 **What Happens:**
-1. Loads and parses your YAML or JSON config file
-2. Validates against system defaults (unless `--no-validate`)
-3. If the profile exists: Updates it with the uploaded configuration (saved as a complete snapshot)
-4. If the profile doesn't exist: Creates a new profile with the uploaded configuration
-5. Uploads to the stack's ConfigurationTable in DynamoDB
-6. Configuration is immediately available for document processing
+1. Deletes the profile and its revision history
+2. If the profile links a Bedrock Data Automation or Textract Insights project that this
+   deployment created for it, and no other profile links that project, deletes the
+   project, and then each of its blueprints whose name starts with the stack name and that
+   no other project uses. A project that is only linked is left in place
+3. Prints what happened to the project and its blueprints, worded as the Web UI reports
+   it; anything that could not be read or deleted is left in place and printed as a warning
 
-**Configuration Profiles:**
-- **Existing profile**: Saves the uploaded configuration as the full profile snapshot
-- **New profile**: Creates a new independent profile with the uploaded configuration
-- **Profile descriptions**: Can be added to new profiles for better organization
-
-`--config-revision <n>` pins an exact revision of `--config-profile` on `process`
-and `run-inference`; omit it to process under the profile's current configuration.
-
-For full details on configuration profiles and their revisions, see [configuration-profiles.md](configuration-profiles.md).
-
-This uses the same mechanism as the Web UI configuration management system.
+The project and blueprint handling is the Web UI's (`idp_common.blueprints.profile_delete`),
+run with your AWS credentials, which therefore need what the Web UI's resolver role has
+for it: `bedrock:GetDataAutomationProject`, `bedrock:DeleteDataAutomationProject`,
+`bedrock:ListBlueprints` and `bedrock:DeleteBlueprint` for a Bedrock Data Automation
+project, or `textract:GetProject`, `textract:DeleteProject`, `textract:ListBlueprints`
+and `textract:DeleteBlueprint` for a Textract Insights project. Without them the profile
+is still deleted, and the project or its blueprints are left in place with a warning.
+The Web UI's refusal of a stack-managed profile is the one refusal not applied here: such
+a profile is deleted after a warning. For full details on configuration profiles, see
+[configuration-profiles.md](configuration-profiles.md).
 
 ---
 
@@ -3928,6 +4111,46 @@ idp-cli abort-test-run \
 **Limitations:**
 - Cannot abort test runs with status **EVALUATING**, **COMPLETE**, **PARTIAL_COMPLETE**, or **FAILED**
 - The abort operation waits up to 25 seconds for documents to reach terminal state
+
+---
+
+### `clean-test-run-reporting`
+
+Remove the reporting rows of Test Studio runs that were deleted before deleting a run removed them. Deleting a run now deletes its rows from the reporting database; a run deleted by an earlier release left them in place.
+
+The command lists the stack's reporting bucket and selects each object whose documents all belong to a folder named like a test run (`<test set>-YYYYMMDD-HHMMSS`) that has no run record. The document comes from the object's file name, or, for a name an earlier release gave it or the `~h` digest form a very long id takes, from the object's rows. Without `--apply` it only reports what it found.
+
+**Usage:**
+```bash
+idp-cli clean-test-run-reporting [OPTIONS]
+```
+
+**Options:**
+- `--stack-name` (required): CloudFormation stack name
+- `--since`: Only look at reporting partitions on or after this date (`YYYY-MM-DD`)
+- `--until`: Only look at reporting partitions on or before this date (`YYYY-MM-DD`)
+- `--apply`: Delete the objects found; without it nothing is deleted. Without `--force` it first lists the folders it treats as deleted runs and the number of objects, then asks
+- `--force` / `-y`: Skip the confirmation prompt with `--apply`
+- `--region`: AWS region (optional)
+
+**Examples:**
+```bash
+# Report what would be removed
+idp-cli clean-test-run-reporting --stack-name my-stack
+
+# Remove them
+idp-cli clean-test-run-reporting --stack-name my-stack --apply
+```
+
+**Behavior:**
+- Runs with your own AWS credentials, which need `s3:ListBucket`, `s3:ListBucketVersions`, `s3:GetObject`, `s3:DeleteObject` and `s3:DeleteObjectVersion` on the reporting bucket and `dynamodb:GetItem` on the tracking table
+- The reporting bucket is versioned, so each object is deleted with every version and delete marker it has, and its rows cannot be restored from a noncurrent version. Without `s3:ListBucketVersions` or `s3:DeleteObjectVersion` the command fails rather than leaving the rows recoverable
+- Rows of a run that still exists, and of any document outside a run's folder, are never selected
+- A folder is recognised as a run's by its name shape alone, so an upload folder of your own named like `<name>-YYYYMMDD-HHMMSS` is treated as a deleted run; the report lists every folder it treats as one, so check it before using `--apply`
+- Every object is deleted only after its owner metadata, or for an object written by an earlier release its rows, confirm the document it belongs to
+- Besides the S3 and DynamoDB permissions, it finds the bucket and table in the stack's Parameter Store contract (`ssm:GetParameters` under `/idp/<stack>/`), or, for a host that publishes none, in the stack itself (`cloudformation:DescribeStacks`)
+- An object whose name matches a deleted run but whose rows cannot be read is left in place and counted as unverified
+- Listing the whole bucket takes about a minute per hundred thousand objects, an object stored under an earlier release's name is read to confirm whose rows it holds when one of the runs its name could carry is gone, and every object named in the `~h` digest form (a document id too long to spell out) is read whatever its run, so a bucket with many such objects takes several minutes or more; `--since` and `--until` narrow both
 
 ---
 
@@ -4298,6 +4521,13 @@ idp-cli config-sync-blueprints --stack-name my-stack --direction bda-to-idp --mo
 idp-cli config-sync-blueprints --stack-name my-stack --config-profile v2
 ```
 
+**A profile that does not exist is refused.** A sync of a name that is not a profile —
+a typo in `--config-profile`, or a whitespace-only value — exits 1 naming the profile,
+says the sync did not run, and changes nothing, and so does running with no profile at all (you named none and none is
+active). Before 0.7.1 such a sync created a blueprint project for the mistyped name, and
+`bda-to-idp` in `replace` mode wrote a profile record under it. A profile that exists
+and declares no classes is synced as it is.
+
 **What a failing sync reports.** A sync that cannot read the BDA project fails with an
 error instead of proceeding. That matters most in `replace` mode, where the side being
 read is the source of truth: an unreadable project is not an empty one, and treating it
@@ -4331,21 +4561,47 @@ and the outstanding work is a cleanup rather than a re-sync. Remove them with
 
 #### `--direction cleanup-orphaned`
 
-Not a sync. It deletes every BDA blueprint carrying the stack's name prefix that the
-named configuration profile's classes do not account for. That is an **account-wide**
-scan rather than a project-scoped one, which is exactly why it is the only thing that
-can reach a blueprint a replace-mode sync disassociated but could not delete — such a
-blueprint is invisible to every read that goes through the project.
+Not a sync. It deletes the blueprints this stack owns that the named configuration
+profile's classes do not account for. A blueprint is this stack's when the profile's
+project is one the stack created (its configuration table records it) and that project
+associates the blueprint, or when a replace-mode sync recorded it: such a sync removes a
+blueprint from the project before deleting it, so one whose delete failed is invisible
+to every read that goes through the project, and the sync records it in the stack's
+configuration table for this command to find.
 
 ```bash
 idp-cli config-sync-blueprints --stack-name my-stack \
     --direction cleanup-orphaned --config-profile v2
 ```
 
-⚠️ **The profile decides what survives, and the scope is the whole account.** Blueprints
-belonging to a *different* profile of the same stack are orphans as far as this command
-is concerned, so naming the wrong profile — or letting it fall back to the active one
-when you meant another — deletes live blueprints. There is no dry run.
+⚠️ **The profile decides what survives.** Every blueprint deleted is also named
+`<stack>-`, is not AWS-managed, and is associated by no other project in the account in
+either stage (another profile's, another deployment's, or anyone else's). When the
+configuration table, the account's blueprints or the other projects cannot be read,
+nothing is deleted and the command fails. Within those limits, naming the wrong profile,
+or letting it fall back to the active one when you meant another, can still delete
+blueprints you wanted. There is no dry run.
+
+When the profile is linked to a project this stack did not create, the command examines
+none of that project's blueprints, deletes nothing and fails saying so; the sync records
+nothing for such a project either, so its orphans are yours to delete.
+
+Run with your own credentials, it needs `dynamodb:Scan` and `dynamodb:UpdateItem` on the
+stack's configuration table, `bedrock:ListBlueprints`, `bedrock:ListDataAutomationProjects`,
+`bedrock:GetDataAutomationProject`, `bedrock:UpdateDataAutomationProject` and
+`bedrock:DeleteBlueprint` for Bedrock Data Automation, and `textract:ListBlueprints`,
+`textract:ListProjects`, `textract:GetProject`, `textract:UpdateProject` and
+`textract:DeleteBlueprint` for Textract Insights. Without the listing permissions it
+fails and deletes nothing.
+
+A matching name alone is not enough, because `<stack>-` also starts the name of every
+blueprint of a stack whose name extends this one (`IDP1` and `IDP1-TF`). So a blueprint
+named for this stack that no project of this stack associates and no sync recorded, such
+as one left over from a release before 0.7.1, is left in place; delete it yourself once
+you have confirmed it is yours.
+
+Until 0.7.1 this command found no BDA blueprint at all: the listing it reads sent a
+parameter the service rejects, and reported none.
 
 It prompts for confirmation and will not proceed on an empty answer; `--force` skips the
 prompt, which is what a script wants. `--mode` is not read. The command reports how many
@@ -4356,14 +4612,14 @@ are still orphaned afterwards.
 typo in `--config-profile`, or a whitespace-only value — is refused with exit 1 and
 nothing is deleted, and so is having no profile at all (you named none and none is
 active). Either way the set of classes to keep would come out empty, which is
-indistinguishable from "keep nothing", so every prefixed blueprint in the account would
-be deleted — and the typo is the worse of the two, because those include the live
+indistinguishable from "keep nothing", so every blueprint the stack owns would be
+deleted — and the typo is the worse of the two, because those include the live
 blueprints of the profile you meant. Name the profile explicitly on a stack with no
 active configuration.
 
 A profile that exists and declares **no classes** is not refused: keeping nothing is a
-real instruction, and every prefixed blueprint is deleted. That is the one case where
-the account-wide sweep is the whole point.
+real instruction, and every blueprint the stack owns that no other project uses is
+deleted.
 
 The same operation is available as `config.sync_bda(direction="cleanup_orphaned")` in
 the SDK and as the `syncBdaIdp` API operation with direction `cleanup_orphaned`. The Web

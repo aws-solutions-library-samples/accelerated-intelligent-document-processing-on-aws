@@ -4,7 +4,7 @@
 import React, { useState } from 'react';
 import { Alert, Box, ButtonDropdown, Container, Header, SpaceBetween, Table } from '@cloudscape-design/components';
 import type { ButtonDropdownProps } from '@cloudscape-design/components';
-import { useCollection } from '@cloudscape-design/collection-hooks';
+import useLocaleCollection from '../../hooks/use-locale-collection';
 import { defineMessages, FormattedMessage, useIntl, type IntlShape, type NoMessageValues, type TypedMessageDescriptor } from 'react-intl';
 import { PageClassMismatch } from '../common/ClassMismatchIndicator';
 import ClassNameText from '../common/ClassNameText';
@@ -291,7 +291,7 @@ const PagesPanel = ({
   // the direction, so every column that declares a sort works. Starts unsorted,
   // so the default view keeps its existing order. `sortedItems` feeds the table
   // ONLY — `tableItems` still feeds the text viewer, which pages in document order.
-  const { items: sortedItems, collectionProps } = useCollection(tableItems, { sorting: {} });
+  const { items: sortedItems, collectionProps } = useLocaleCollection(tableItems, { sorting: {} });
   const columnOptions = PAGE_COLUMNS.map((id) => ({ id, label: intl.formatMessage(columnMessages[id]) }));
   const { preferences, setPreferences, visibleColumns } = useColumnPreferences('document-pages-columns', columnOptions);
 

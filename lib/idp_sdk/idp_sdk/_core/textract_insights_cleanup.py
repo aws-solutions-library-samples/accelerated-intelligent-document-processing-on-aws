@@ -100,12 +100,27 @@ def read_owned_projects(
     ``(projects, findings)``; a row whose name does not carry the stack's prefix
     is left out and reported. Never raises.
     """
+    return read_recorded_projects(
+        cfn, dynamodb_client, stack_name, PROJECT_ROW_PREFIX, "Textract Insights"
+    )
+
+
+def read_recorded_projects(
+    cfn: Any,
+    dynamodb_client: Callable[[], Any],
+    stack_name: str,
+    row_prefix: str,
+    label: str,
+) -> Tuple[List[OwnedProject], List[str]]:
+    """The projects ``stack_name``'s configuration table records under
+    ``row_prefix`` (``TextractInsightsProject#`` or ``BdaProject#``), for the
+    service ``label`` names in findings. See :func:`read_owned_projects`."""
     findings: List[str] = []
     try:
         table = _configuration_table_name(cfn, stack_name)
     except Exception as exc:  # noqa: BLE001 - reported; the delete goes ahead
         findings.append(
-            f"Textract Insights projects of {stack_name} not read (stack "
+            f"{label} projects of {stack_name} not read (stack "
             f"resources not listed): {exc}"
         )
         return [], findings
@@ -118,7 +133,7 @@ def read_owned_projects(
             TableName=table,
             FilterExpression="begins_with(#k, :p)",
             ExpressionAttributeNames={"#k": "Configuration"},
-            ExpressionAttributeValues={":p": {"S": PROJECT_ROW_PREFIX}},
+            ExpressionAttributeValues={":p": {"S": row_prefix}},
             ProjectionExpression="#k, ProjectArn, ProjectName",
             ConsistentRead=True,
         )
@@ -127,18 +142,18 @@ def read_owned_projects(
                 row = (item.get("Configuration") or {}).get("S", "")
                 arn = (item.get("ProjectArn") or {}).get("S", "")
                 name = (item.get("ProjectName") or {}).get("S", "")
-                if not row.startswith(PROJECT_ROW_PREFIX) or not arn:
+                if not row.startswith(row_prefix) or not arn:
                     continue
                 if not name.startswith(f"{stack_name}-"):
                     findings.append(
-                        f"Textract Insights project {arn} recorded in {row} is not "
+                        f"{label} project {arn} recorded in {row} is not "
                         f"named for {stack_name}, so it is left as it is"
                     )
                     continue
                 owned.append(OwnedProject(arn=arn, name=name, row=row))
     except Exception as exc:  # noqa: BLE001 - reported; the delete goes ahead
         findings.append(
-            f"Textract Insights projects of {stack_name} not read from {table}: {exc}"
+            f"{label} projects of {stack_name} not read from {table}: {exc}"
         )
         return [], findings
     return owned, findings

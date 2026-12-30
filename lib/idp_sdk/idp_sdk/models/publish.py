@@ -89,6 +89,78 @@ class ImageLayoutResult(BaseModel):
     )
 
 
+class ThirdPartySourcesResult(BaseModel):
+    """What a publish put under ``<prefix>/<version>/sources/`` of the artifacts bucket."""
+
+    manifest_key: str = Field(
+        description="Key of SOURCES-MANIFEST.json, which lists every source file"
+    )
+    packages: int = Field(
+        default=0, description="Third-party components whose source the release carries"
+    )
+    files_uploaded: int = Field(
+        default=0,
+        description="Source files this publish uploaded (the others were present)",
+    )
+    bytes_total: int = Field(default=0, description="Bytes of the source files")
+    bytes_uploaded: int = Field(default=0, description="Bytes this publish uploaded")
+    manifest_written: bool = Field(
+        default=False,
+        description="Whether SOURCES-MANIFEST.json was written (it was not there yet)",
+    )
+
+
+class BackfillTarget(BaseModel):
+    """One ``sources/`` of a backfill: the release's, or one extension's."""
+
+    label: str = Field(description="release, or extension <id> <version>")
+    prefix: str = Field(description="The <...>/sources/ prefix the files go under")
+    packages: List[str] = Field(
+        default_factory=list,
+        description="The components the target's images hold, as <name> <version>",
+    )
+    new_keys: List[str] = Field(
+        default_factory=list, description="Keys the upload writes"
+    )
+    present_keys: List[str] = Field(
+        default_factory=list, description="Keys already holding the same bytes"
+    )
+    conflicting_keys: List[str] = Field(
+        default_factory=list,
+        description="Keys holding other bytes, which the backfill refuses to replace",
+    )
+    bytes_total: int = Field(default=0, description="Bytes of the source files")
+    uploaded: int = Field(default=0, description="Files the upload wrote")
+    notice_keys: List[str] = Field(
+        default_factory=list,
+        description="The third-party notice files written beside sources/",
+    )
+    notice_conflicts: List[str] = Field(
+        default_factory=list,
+        description="Notice files that already exist, which the backfill refuses",
+    )
+
+
+class BackfillResult(BaseModel):
+    """What ``publish.backfill_compliance`` planned, and wrote unless a dry run."""
+
+    version: str
+    bucket: str
+    dry_run: bool
+    targets: List[BackfillTarget] = Field(default_factory=list)
+    failures: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Images holding a component the spec does not list, conflicting keys, "
+            "existing notice files, and each problem a strict publish refuses a notice for"
+        ),
+    )
+    notice: Optional[str] = Field(
+        default=None, description="What happened to the third-party notice, in words"
+    )
+    summary: str = ""
+
+
 class PublishResult(BaseModel):
     """Result of a publish (build + upload) operation."""
 
@@ -155,6 +227,13 @@ class PublishResult(BaseModel):
     image_layout: Optional[ImageLayoutResult] = Field(
         default=None,
         description="What the publish uploaded of the image layout (None with no images)",
+    )
+    third_party_sources: Optional[ThirdPartySourcesResult] = Field(
+        default=None,
+        description=(
+            "What the publish uploaded of the third-party sources (None with "
+            "--third-party-sources off)"
+        ),
     )
     extensions_left_out: List[str] = Field(
         default_factory=list,

@@ -1639,6 +1639,22 @@ class TestTheRevisionOfALaterStart:
 
         assert (outcome.status, outcome.reason) == (REFUSED, "REVISION_CHANGES_MODE")
 
+    def test_the_revision_guard_sees_the_revision_a_later_start_runs(self, harness):
+        harness.manager = _Manager(published={"tenant-a": 5})
+        harness.documents.add(_document(revision=3))
+        guarded = []
+
+        harness.service.reprocess(
+            [KEY],
+            start="extraction",
+            revision=4,
+            revision_guard=lambda profile, revision: guarded.append(
+                (profile, revision)
+            ),
+        )
+
+        assert guarded == [("tenant-a", 4)]
+
     def test_another_profile_starts_at_the_beginning_only(self, harness):
         harness.manager = _Manager()
         harness.documents.add(_document(profile="tenant-a"))
@@ -1697,6 +1713,86 @@ class TestTheRevisionOfALaterStart:
 
 
 # ----- the stored policy result ----------------------------------------------
+
+
+class TestTheRevisionGuard:
+    """``revision_guard`` is asked about every profile the named revision runs on."""
+
+    @staticmethod
+    def _refuse(profile, revision):
+        raise PermissionError(f"not r{revision} of {profile}")
+
+    def test_a_refused_revision_refuses_the_request_and_queues_nothing(self, harness):
+        harness.manager = _Manager(published={"tenant-a": 5})
+        harness.documents.add(_document("a.pdf", profile="tenant-a"))
+        harness.documents.add(_document("b.pdf", profile="tenant-b"))
+
+        with pytest.raises(PermissionError, match="not r2 of tenant-a"):
+            harness.service.reprocess(
+                ["a.pdf", "b.pdf"], revision=2, revision_guard=self._refuse
+            )
+
+        assert harness.queue.sent == []
+        assert harness.documents.created == []
+
+    def test_each_profile_the_revision_runs_on_is_asked_once(self, harness):
+        harness.manager = _Manager()
+        harness.documents.add(_document("a.pdf", profile="tenant-a"))
+        harness.documents.add(_document("b.pdf", profile="tenant-a"))
+        harness.documents.add(_document("c.pdf", profile=None, revision=None))
+        guarded = []
+
+        harness.service.reprocess(
+            ["a.pdf", "b.pdf", "c.pdf"],
+            revision=2,
+            revision_guard=lambda profile, revision: guarded.append(
+                (profile, revision)
+            ),
+        )
+
+        # A document with no profile runs the active one.
+        assert sorted(guarded) == [("default", 2), ("tenant-a", 2)]
+
+    def test_a_named_profile_is_the_one_asked_about(self, harness):
+        harness.manager = _Manager()
+        harness.documents.add(_document(profile="tenant-a"))
+        guarded = []
+
+        harness.service.reprocess(
+            [KEY],
+            version="other",
+            revision=2,
+            revision_guard=lambda profile, revision: guarded.append(
+                (profile, revision)
+            ),
+        )
+
+        assert guarded == [("other", 2)]
+
+    def test_no_named_revision_asks_nothing(self, harness):
+        harness.manager = _Manager(published={"tenant-a": 5})
+        harness.documents.add(_document(revision=3))
+
+        (outcome,) = harness.service.reprocess([KEY], revision_guard=self._refuse)
+
+        assert outcome.status == QUEUED
+
+    def test_a_mappings_revision_is_not_the_callers(self, harness, monkeypatch):
+        from idp_common.config.prefix_mappings import SOURCE_PREFIX_MAPPING
+
+        harness.manager = _Manager()
+        harness.documents.add(_document(profile="tenant-a"))
+        monkeypatch.setattr(
+            harness.service,
+            "_version_for_document",
+            lambda *a, **k: ("mapped", 2, SOURCE_PREFIX_MAPPING, "acme/"),
+        )
+
+        (outcome,) = harness.service.reprocess(
+            [KEY], version="other", revision=2, revision_guard=self._refuse
+        )
+
+        assert outcome.status == QUEUED
 
 
 class TestThePolicyResult:

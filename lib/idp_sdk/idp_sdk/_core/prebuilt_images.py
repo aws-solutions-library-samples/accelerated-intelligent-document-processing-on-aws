@@ -16,6 +16,14 @@ can publish from a layout a different host built from the same checkout:
    publish skip its Docker, buildx and builder checks and its image build, and use
    the layout instead, after :func:`verify_layout` has accepted it. Nothing falls
    back to a build: a layout that does not match is a failed publish.
+3. The rest of the publish runs on that layout as on its own: the third-party
+   notice step scans it, refuses what no image may hold and adds each image's
+   notice layer in place, and the sources step checks it and publishes its
+   sources. The scan reads the build host's Maven repository and Terraform
+   archives from the work directory beside the layout (:data:`SCAN_INPUTS`), so
+   those travel with it. Because the notice layers rewrite ``images.json``, a
+   layout serves one publish: a second publish from it is refused by the
+   provenance check, and needs a fresh copy of the built layout.
 
 What :func:`verify_layout` checks, every one of which fails the publish naming the
 images concerned:
@@ -320,6 +328,37 @@ def verify_layout(
             "and nothing is rebuilt in its place:\n  " + "\n  ".join(listed)
         )
     return list(records)
+
+
+#: What the third-party scan reads from the image engine's work cache, relative to
+#: the work directory: the Maven repository the jar builds resolved into, to name
+#: the classes shaded into a jar, and the verified Terraform release archives, to
+#: name the binaries unpacked from them. A host publishing a prebuilt layout needs
+#: the build host's copies of both beside the layout (see :func:`work_dir_for`).
+SCAN_INPUTS = (
+    Path("cache") / "maven-repository",
+    Path("cache") / "terraform" / "archives",
+)
+
+
+def work_dir_for(layout: Path) -> Path:
+    """The image engine work directory the build left beside ``layout``.
+
+    ``build`` writes the layout to ``.aws-sam/images/oci`` with its work directory
+    at ``.aws-sam/images/work``, so it is the layout's sibling ``work``. The
+    publish's third-party notice and sources steps read the scan's inputs
+    (:data:`SCAN_INPUTS`) from there.
+    """
+    return Path(layout).parent / "work"
+
+
+def missing_scan_inputs(work_dir: Path) -> list[str]:
+    """The :data:`SCAN_INPUTS` that are not directories under ``work_dir``."""
+    return [
+        str(relative)
+        for relative in SCAN_INPUTS
+        if not (Path(work_dir) / relative).is_dir()
+    ]
 
 
 def layout_bytes(layout: Path) -> int:

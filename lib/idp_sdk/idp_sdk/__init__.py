@@ -55,6 +55,8 @@ from .models import (
     # Discovery models
     AutoDetectResult,
     AutoDetectSection,
+    BackfillResult,
+    BackfillTarget,
     BaselineInfo,
     BaselineResult,
     # Batch models
@@ -172,12 +174,13 @@ from .models import (
     TerraformMigrationStepResult,
     TestComparisonResult,
     TestRunResult,
+    ThirdPartySourcesResult,
     UseAsBaselineResult,
     classify_document_state,
 )
 from .operations.batch import TEST_SET_PROGRESS_EVENTS
 
-__version__ = "0.7.1.dev1"
+__version__ = "0.7.1"
 
 from idp_common.review_queues.statuses import ReviewResult, ReviewStatus  # noqa: E402
 
@@ -215,6 +218,9 @@ __all__ = [
     # Publish models
     "ImagePushResult",
     "PublishResult",
+    "BackfillResult",
+    "BackfillTarget",
+    "ThirdPartySourcesResult",
     "TemplateTransformResult",
     # Stack models
     "StackDeploymentResult",

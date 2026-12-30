@@ -1,5 +1,6 @@
 ---
 title: "Terraform Deployment (Experimental)"
+description: "Experimental: deploy the generated Terraform module with Terraform or OpenTofu, or with `idp-cli deploy --terraform`"
 ---
 
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -1114,8 +1115,10 @@ The label stack has:
 - The tags `ManagedBy=Terraform`, `ReadOnly=true`, and a `Purpose` tag saying to update
   it only with `terraform apply`.
 - One resource, an `AWS::CloudFormation::WaitConditionHandle`, which creates nothing
-  and costs nothing. Its metadata records the version and that the deployment is
-  managed by Terraform.
+  and costs nothing. Its metadata records the version, that the deployment is
+  managed by Terraform, and a hash of the parameters and outputs, so every apply that
+  changes a setting or an output also updates the stack (CloudFormation performs no
+  update when only parameter values or outputs change).
 - The deployment's settings as parameters, under their CloudFormation names
   (`AdminEmail`, `LogLevel`, and so on), with the values Terraform applied, so the
   console's Parameters tab shows them as it would for a CloudFormation stack. Each
@@ -1172,11 +1175,15 @@ Two optional things use CloudFormation's API:
   [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform).
   The deployment's web UI makes no CloudFormation call for an extension either: the
   module publishes `/idp/<stack name>/HostDeploymentTool = terraform`, and the
-  extension pages show the Terraform configuration and commands for your own
-  pipeline instead of a CloudFormation console link, and, with
-  `EnableExtensionTerraformRunner=true`, can apply the module in the account with an
-  ECS Fargate task; see
+  extension pages show the Terraform configuration, the `terraform` commands and the
+  equivalent `idp-feature-cli deploy --terraform` command, which you run yourself,
+  instead of a CloudFormation console link; see
   [Extensions on a Terraform host](./feature-platform.md#extensions-on-a-terraform-host).
+  The extension Terraform runner, an ECS Fargate task that applied the module from the
+  web UI on a deployment with `EnableExtensionTerraformRunner=true`, was removed in
+  0.7.1. Such a deployment keeps the runner's state bucket, and the extensions the
+  runner installed are managed with `idp-feature-cli deploy --terraform
+  --terraform-state runner`.
   Either way an extension that reads exports only is refused, which includes every
   extension of 0.6.18 or earlier. `EnableFeaturePlatform` set to `false` removes the
   platform.
@@ -1206,8 +1213,8 @@ So the module can be deployed where a service control policy denies every
 `cloudformation:` action, with the label off (`--terraform-no-label`, or
 `enable_cfn_stack_label = false`). The feature platform (`EnableFeaturePlatform`,
 which is `false` by default) can be on there too, with each extension installed by
-`idp-feature-cli deploy --terraform` or by the extension Terraform runner
-(`EnableExtensionTerraformRunner=true`):
+`idp-feature-cli deploy --terraform` or by the Terraform configuration the web UI
+generates:
 
 ```hcl
 module "idp" {
@@ -1254,12 +1261,11 @@ was empty, a document was processed, and CloudTrail recorded no CloudFormation o
 Cloud Control call by the deploying role or by any of the deployment's roles. That
 deny covered the deploying role only; a service control policy also covers the
 deployment's own roles, which the CloudTrail check stands in for. With the feature
-platform and the extension Terraform runner on (measured on a 0.7.0 development
-build, December 2026), the sample extension was installed, re-planned (empty),
-updated and uninstalled with `idp-feature-cli deploy --terraform` under the same
-deny, then installed and uninstalled by the runner from the web UI's API, and
-CloudTrail recorded no CloudFormation or Cloud Control call by any of those sessions,
-by the runner's task role, or by the roles the runner's install created.
+platform on (measured on a 0.7.0 development build, December 2026), the sample
+extension was installed, re-planned (empty), updated and uninstalled with
+`idp-feature-cli deploy --terraform` under the same deny, and CloudTrail recorded no
+CloudFormation or Cloud Control call by any of those sessions or by the roles the
+installs created.
 
 ### How this is verified
 
@@ -1274,31 +1280,36 @@ MODULE_URL=<module zip URL>` deploys the module with `idp-cli deploy --terraform
 without that policy and is refused CloudFormation and Cloud Control calls with it.
 It then checks that a plan straight after the apply is empty, that no label stack
 exists, and that a document is processed to completion. The deployment has the feature
-platform and the extension Terraform runner on (`EnableFeaturePlatform=true`,
-`EnableExtensionTerraformRunner=true`), and under the same deny the test installs the
-sample extension with `idp-feature-cli deploy --terraform`, re-plans it (the plan must
-be empty), updates it by deploying it again with a changed `LogLevel`, and uninstalls
-it; then it installs and uninstalls it with the runner, started through the web UI's
-API, and waits for each run to succeed. Last, it fails if CloudTrail recorded any
+platform on and keeps the extension Terraform runner's state location
+(`EnableFeaturePlatform=true`, `EnableExtensionTerraformRunner=true`), and under the
+same deny the test installs the sample extension with `idp-feature-cli deploy
+--terraform` and a local state, re-plans it (the plan must be empty), updates it by
+deploying it again with a changed `LogLevel`, and uninstalls it. It then checks that
+the two runner operations of the web UI's API, `startExtensionTerraformRun` and
+`getExtensionTerraformRun`, are refused with the message that the runner was removed
+in 0.7.1, and that the deployment's state holds none of the runner's resources and
+still holds its state bucket; then it installs and uninstalls the extension with
+`idp-feature-cli deploy --terraform --terraform-state runner`, checking the state
+object in that bucket after each. Last, it fails if CloudTrail recorded any
 CloudFormation or Cloud Control call by any of those sessions or by one of the
-deployment's roles, whether the call was refused or not. The runner's task and
-execution roles, and the roles an extension install creates, are named after the
-deployment, so they fall under that rule, and the test checks their names and that
-CloudTrail returned events of the task role and of a role the run created. Only the
+deployment's roles, whether the call was refused or not. The roles an extension
+install creates are named after the deployment, so they fall under that rule, and
+the test checks the names of the roles the local-state install created. Only the
 probe's own calls are expected, and the check waits until CloudTrail has delivered
 those for both services.
 
 Given the headless module's URL (`idp-terraform-headless-<version>.zip`), the same
 test deploys that module under the same deny, re-plans it, checks that no label
 stack exists, processes the document and reads CloudTrail, then tears it down. It leaves out the
-extension and runner phases, because the headless module has no web UI, Cognito or
+extension phases, because the headless module has no web UI, Cognito or
 feature platform to install an extension through, and the run of `idp-cli` by stack
 name, because the Parameter Store host contract it resolves the deployment through is
 published by the feature platform's stack. Release validation runs it against
 each release's headless module.
 
 What the standard module's run covers is the deploy, the re-plan, the processing of one
-document and the sample extension's lifecycle by both routes, with the functions
+document and the sample extension's lifecycle with a local state and with the
+runner's state, with the functions
 those paths run. It does not exercise every function the deployment has: the agents,
 evaluation and reporting, the other features and the extension's own page are not
 driven, so a call one of them makes only when used is not seen. The update changes a
@@ -1404,9 +1415,9 @@ aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/<stack_name>-"
     --query "logGroups[].logGroupName" --output text
 ```
 
-The Terraform delete does not remove the Amazon Textract Insights projects and
-blueprints that the blueprint sync created for a Blueprint-mode profile using
-`blueprint_service: textract-insights`; on a CloudFormation deployment,
+The Terraform delete does not remove the Amazon Textract Insights or Bedrock Data
+Automation projects and blueprints that the blueprint sync created for a
+Blueprint-mode profile; on a CloudFormation deployment,
 `idp-cli delete --wait` does (see [`delete`](./idp-cli.md#delete)), and a stack
 delete made any other way does not. They are named `<stack_name>-<version>` (projects)
 and `<stack_name>-<class>-<hash>` (blueprints). Delete a project before the blueprints
@@ -1541,6 +1552,13 @@ once at least 25 minutes have passed since the destroy and the function its
 description names no longer exists (`aws lambda get-function --function-name <name>`
 answers `ResourceNotFoundException`). An interface Lambda is still releasing has the
 same type and status for a short time, which is why the wait matters.
+
+A deployment migrated in place from `genai-idp-terraform` with a private network that
+keeps the old deployment's subnets and security group, as the migration guide's
+procedure does, uses interfaces that upstream's functions created. They carry
+upstream's function names, so the stack-name filter above does not find them; see
+[Network interfaces the new deployment shares with the old
+one](./terraform-migration.md#network-interfaces-the-new-deployment-shares-with-the-old-one).
 
 ## Upgrading
 
@@ -2293,7 +2311,8 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `F3` | bedrock-agentcore:* covers the AgentCore Gateway and gateway target lifecycle (list, get, create, update, delete); the CloudWatch Logs actions are the deletes that remove the log group and delivery resources older gateways created, and are not wildcards | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `F38` | PassRole is required to delegate the execution role to the Bedrock AgentCore Gateway service, and is scoped to the single AgentCoreGatewayExecutionRole ARN | `AgentCoreGatewayManagerFunction` |
 | cfn_nag `W11` | CloudWatch Logs log-delivery actions (CreateLogDelivery, GetLogDelivery, UpdateLogDelivery, DeleteLogDelivery, ListLogDeliveries, PutResourcePolicy, DescribeResourcePolicies, DescribeLogGroups) accept no resource ARN; Step Functions needs them to deliver execution logs to the stack's log group | `WORKFLOWSSTACK/WorkflowStateMachineRole` |
-| cfn_nag `W11` | CloudWatch does not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction`, `PATTERNSTACK/MLflowLoggerFunction` |
+| cfn_nag `W11` | CloudWatch does not support resource-level permissions | `PATTERNSTACK/MLflowLoggerFunction` |
+| cfn_nag `W11` | CloudWatch, bedrock:ListDataAutomationProjects and textract:ListProjects do not support resource-level permissions | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions | `PATTERNSTACK/BDACompletionFunction`, `PATTERNSTACK/BDAProcessResultsFunction`, `PATTERNSTACK/ClassificationFunction`, `PATTERNSTACK/InvokeBDAFunction`, `PATTERNSTACK/ProcessResultsFunction`, `PATTERNSTACK/RuleValidationFunction`, `PATTERNSTACK/RuleValidationOrchestrationFunction`, `PATTERNSTACK/RuleValidationPolicyClassificationFunction`, `PATTERNSTACK/SummarizationFunction`, `PATTERNSTACK/TestExecutionAggregationFunction` |
 | cfn_nag `W11` | Cloudwatch does not support resource-level permissions, and Bedrock should support any enabled Bedrock model_id or inference profile | `PATTERNSTACK/AssessmentFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/ShardRuntimeFunction` |
 | cfn_nag `W11` | Every statement is scoped to the InputBucket, the CMK, or the GuardDuty-managed rule name prefix; no wildcard resources | `MalwareScanRole` |
@@ -2412,7 +2431,7 @@ CloudFormation deployment of the same version, but these things differ:
   installs beside the Terraform deployment either as a CloudFormation stack of its
   own (`idp-feature-cli deploy`) or as a Terraform module with its own root
   configuration and state (`idp-feature-cli deploy --terraform`, the configuration
-  the web UI generates, or the web UI's extension Terraform runner; see
+  the web UI generates; see
   [Terraform hosts](./feature-platform-developer-guide.md#terraform-hosts---terraform)).
   A CloudFormation deployment's web UI opens the CloudFormation console instead.
   The cost of both is reported: the rollup finds extension functions under
@@ -2483,7 +2502,14 @@ CloudFormation deployment of the same version, but these things differ:
   document end to end and destroyed, in `us-west-2` with Terraform, by `make
   stacktest-terraform-no-cloudformation`, which release validation runs against each
   release's headless module. The GovCloud module is validated offline on every pull
-  request but has not been applied.
+  request, and has been applied in a commercial Region (`us-west-2`, with Terraform,
+  the document knowledge base on OpenSearch Serverless as the module sets it): it
+  created no CloudFront resource and no Lambda function URL, served the web UI through
+  API Gateway, was updated to the commercial `lending-package-sample` preset (the
+  module's own preset names GovCloud model IDs, which a commercial Region rejects),
+  processed a sample document end to end, re-planned with no changes, and was
+  destroyed. It has not been applied in a GovCloud Region, so GovCloud service and
+  model availability are untested.
 - `terraform validate` and `plan` print deprecation warnings for `hash_key` and
   `range_key` on the DynamoDB tables. They are warnings from version 6 of the `aws`
   provider and do not affect the deployment.

@@ -4,7 +4,7 @@
 // src/components/upload-document/UploadDocumentPanel.jsx
 import { ConsoleLogger } from 'aws-amplify/utils';
 import React, { useState, useEffect } from 'react';
-import { defineMessages, FormattedMessage, useIntl, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 import {
   Button,
   Container,
@@ -20,6 +20,7 @@ import {
   Checkbox,
   Box,
   Textarea,
+  Link,
 } from '@cloudscape-design/components';
 import type { SelectProps } from '@cloudscape-design/components';
 import yaml from 'js-yaml';
@@ -29,6 +30,8 @@ import { uploadDocument } from '../../graphql/generated';
 
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import ConfigRevisionSelector from '../common/ConfigRevisionSelector';
+import useUserRole from '../../hooks/use-user-role';
+import { mayWriteProfile } from '../discovery/writableProfiles';
 import useSampleDocuments, { type SampleDocument } from '../../hooks/use-sample-documents';
 import useConfigurationLibrary from '../../hooks/use-configuration-library';
 import useConfigPrefixMappings, { type ConfigAssignmentPreview } from '../../hooks/use-config-prefix-mappings';
@@ -39,6 +42,9 @@ const logger = new ConsoleLogger('UploadDocumentPanel');
 import useSettingsContext from '../../contexts/settings';
 import { SUPPORTED_UPLOAD_EXTENSIONS } from '../common/constants';
 import { ATTRIBUTES_EXAMPLE, attributesArgument } from './attributes-argument';
+import { documentDetailHref } from '../../routes/constants';
+import useFileTokenFormatters from '../common/useFileTokenFormatters';
+import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
 
 const client = generateClient();
 
@@ -98,7 +104,13 @@ const messages = defineMessages<{
   resultsTitle: NoMessageValues;
   resultsSuccess: NoMessageValues;
   resultsFailed: { readonly error: string };
-  resultsObjectKey: { readonly key: string };
+  resultsLine: { readonly file: string; readonly result: string };
+  importedProfileDescription: NoMessageValues;
+  invalidConfigFormat: { readonly configId: string };
+  configImportFailed: { readonly configId: string };
+  putMethodUnsupported: NoMessageValues;
+  httpError: { readonly status: number };
+  resultsObjectKey: { readonly key: string; readonly link: MessageTag };
   attributesLabel: NoMessageValues;
   attributesDescription: { readonly example: string };
   attributesInvalid: { readonly example: string };
@@ -319,10 +331,47 @@ const messages = defineMessages<{
     description:
       'Result of one file in the upload results, after the file name and a colon: the upload failed. {error} is the error message.',
   },
+  resultsLine: {
+    id: 'documents.upload.results.line',
+    defaultMessage: '{file}: {result}',
+    description:
+      "One line of the upload results: {file} is the file name and {result} is how its upload went (documents.upload.results.success or documents.upload.results.failed). Put the language's spacing before the colon.",
+  },
+  importedProfileDescription: {
+    id: 'documents.upload.autoImport.profileDescription',
+    defaultMessage: 'Imported from configuration library for sample document',
+    description:
+      'Description saved with the new configuration profile that is created when a sample document is uploaded with its library configuration. Shown in the configuration profile list.',
+  },
+  invalidConfigFormat: {
+    id: 'documents.upload.autoImport.invalidFormat',
+    defaultMessage: "Invalid configuration format for ''{configId}''",
+    description:
+      'Error when the library configuration of a sample document is not a valid configuration file. {configId} is the name of the configuration; it is shown between single quotes.',
+  },
+  configImportFailed: {
+    id: 'documents.upload.autoImport.failed',
+    defaultMessage: "Failed to import configuration ''{configId}''",
+    description:
+      'Error when saving the library configuration of a sample document as a new profile failed without a reason from the server. {configId} is the name of the configuration; it is shown between single quotes.',
+  },
+  putMethodUnsupported: {
+    id: 'documents.upload.putMethodUnsupported',
+    defaultMessage: 'Server returned PUT method which is not supported. Please update your backend code.',
+    description:
+      'Error shown on the upload page when the server asks for an upload method (PUT) that this page does not support. The user is expected to report it to whoever manages the deployment. PUT is an HTTP method name.',
+  },
+  httpError: {
+    id: 'documents.upload.httpError',
+    defaultMessage: 'HTTP error! status: {status}',
+    description:
+      'Error shown on the upload page when storing the file failed. {status} is the HTTP status code of the response, a number such as 403.',
+  },
   resultsObjectKey: {
     id: 'documents.upload.results.objectKey',
-    defaultMessage: 'Object Key: {key}',
-    description: 'Line under a successful upload result. {key} is the S3 object key the file was stored under.',
+    defaultMessage: 'Object Key: <link>{key}</link>',
+    description:
+      "Line under a successful upload result. {key} is the S3 object key the file was stored under; <link> makes it a link to the document's page.",
   },
   attributesLabel: {
     id: 'documents.upload.attributes.label',
@@ -361,8 +410,10 @@ export const submitMessages = defineMessages<{ sample: NoMessageValues; upload: 
 
 const UploadDocumentPanel = (): React.JSX.Element => {
   const intl = useIntl();
+  const fileTokenFormatters = useFileTokenFormatters();
   const { settings } = useSettingsContext();
   const { versions, getVersionOptions, saveAsNewVersion } = useConfigurationVersions();
+  const { isAdmin } = useUserRole();
   const { listSamples, uploadSample } = useSampleDocuments();
   const { getFile } = useConfigurationLibrary();
   const { previewAssignment } = useConfigPrefixMappings();
@@ -374,7 +425,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const [error, setError] = useState<string | null>(null);
   const [prefix, setPrefix] = useState('');
   const [attributesText, setAttributesText] = useState('');
-  const [selectedVersion, setSelectedVersion] = useState<SelectProps.Option | null>(null);
+  // The chosen profile's name: the option shown is built from the current list on each render, so its
+  // label (« {name} (Active) ») follows a language switch.
+  const [selectedVersionName, setSelectedVersionName] = useState<string | null>(null);
   // null = the profile's current configuration.
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   // What a config prefix mapping would do to an upload at this prefix. null when
@@ -387,24 +440,29 @@ const UploadDocumentPanel = (): React.JSX.Element => {
   const [selectedSample, setSelectedSample] = useState<SelectProps.Option | null>(null);
   const [autoImportConfig, setAutoImportConfig] = useState(true);
 
+  const versionOptions = getVersionOptions();
+  const selectedVersion: SelectProps.Option | null = selectedVersionName
+    ? (versionOptions.find((option) => option.value === selectedVersionName) ?? { value: selectedVersionName, label: selectedVersionName })
+    : null;
+
   // Set default to active version (or first scoped version) when versions are loaded
   useEffect(() => {
-    if (versions.length > 0 && !selectedVersion) {
-      const versionOptions = getVersionOptions();
+    if (versions.length > 0 && !selectedVersionName) {
+      const options = getVersionOptions();
       const activeVersion = versions.find((v) => v.isActive);
       if (activeVersion) {
-        const activeVersionOption = versionOptions.find((option) => option.value === activeVersion.versionName);
-        if (activeVersionOption) {
-          setSelectedVersion(activeVersionOption);
+        const activeVersionOption = options.find((option) => option.value === activeVersion.versionName);
+        if (activeVersionOption?.value) {
+          setSelectedVersionName(activeVersionOption.value);
           return;
         }
       }
       // Fallback: select first available (scoped) version
-      if (versionOptions.length > 0) {
-        setSelectedVersion(versionOptions[0]);
+      if (options.length > 0 && options[0].value) {
+        setSelectedVersionName(options[0].value);
       }
     }
-  }, [versions, selectedVersion, getVersionOptions]);
+  }, [versions, selectedVersionName, getVersionOptions]);
 
   /**
    * The key the preview asks about — built exactly the way `upload_resolver`
@@ -540,7 +598,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       const sample = samples.find((s) => s.id === option.value);
       if (sample?.configId && versions.some((v) => v.versionName === sample.configId)) {
         const opt = getVersionOptions().find((o) => o.value === sample.configId);
-        if (opt) setSelectedVersion(opt);
+        if (opt?.value) setSelectedVersionName(opt.value);
       }
     }
   };
@@ -562,15 +620,15 @@ const UploadDocumentPanel = (): React.JSX.Element => {
     }
     const parsed = isJson ? JSON.parse(file.content) : yaml.load(file.content);
     if (!parsed || typeof parsed !== 'object') {
-      throw new Error(`Invalid configuration format for '${configId}'`);
+      throw new Error(intl.formatMessage(messages.invalidConfigFormat, { configId }));
     }
     const result = await saveAsNewVersion(
       parsed as Record<string, unknown>,
       configId,
-      `Imported from configuration library for sample document`,
+      intl.formatMessage(messages.importedProfileDescription),
     );
     if (!result.success) {
-      throw new Error(result.error || `Failed to import configuration '${configId}'`);
+      throw new Error(result.error || intl.formatMessage(messages.configImportFailed, { configId }));
     }
     return configId;
   };
@@ -591,6 +649,10 @@ const UploadDocumentPanel = (): React.JSX.Element => {
     setError(null);
 
     const newUploadStatus: UploadStatusItem[] = [];
+    // The files that reached the bucket. They leave the selection afterwards, so a
+    // second click on Upload does not upload them again; a file that failed stays
+    // selected, to be tried again.
+    const uploadedFiles: File[] = [];
 
     try {
       // Use array reduce to process files sequentially
@@ -619,7 +681,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           const usePost = usePostMethod?.toLowerCase() === 'true';
 
           if (!usePost) {
-            throw new Error('Server returned PUT method which is not supported. Please update your backend code.');
+            throw new Error(intl.formatMessage(messages.putMethodUnsupported));
           }
 
           logger.debug('Received presigned POST data for:', objectKey);
@@ -651,13 +713,14 @@ const UploadDocumentPanel = (): React.JSX.Element => {
 
           if (!uploadResponse.ok) {
             console.error(`Upload failed with status: ${uploadResponse.status}`);
-            // Try to get more error details
+            // Try to get more error details. Written to the console only, never shown, so it stays English.
             const errorText = await uploadResponse.text().catch(() => 'Could not read error response');
             console.error(`Error details: ${errorText}`);
-            throw new Error(`HTTP error! status: ${uploadResponse.status}`);
+            throw new Error(intl.formatMessage(messages.httpError, { status: uploadResponse.status }));
           }
 
           logger.info(`Successfully uploaded ${file.name}`);
+          uploadedFiles.push(file);
           newUploadStatus.push({
             file: file.name,
             status: 'success',
@@ -668,7 +731,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           newUploadStatus.push({
             file: file.name,
             status: 'error',
-            error: err instanceof Error ? err.message : String(err),
+            error: extractGraphQLErrorMessage(err, intl),
           });
         }
 
@@ -677,8 +740,9 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       }, Promise.resolve() as Promise<void>);
     } catch (err) {
       console.error('Error in overall upload process:', err);
-      setError(intl.formatMessage(messages.uploadFailed, { error: err instanceof Error ? err.message : String(err) }));
+      setError(intl.formatMessage(messages.uploadFailed, { error: extractGraphQLErrorMessage(err, intl) }));
     } finally {
+      if (uploadedFiles.length > 0) setSelectedFiles((files) => files.filter((f) => !uploadedFiles.includes(f)));
       setIsUploading(false);
     }
   };
@@ -704,9 +768,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
         try {
           versionToUse = await importConfigVersion(activeSample.configId);
         } catch (importErr) {
-          setError(
-            intl.formatMessage(messages.importFailed, { error: importErr instanceof Error ? importErr.message : String(importErr) }),
-          );
+          setError(intl.formatMessage(messages.importFailed, { error: extractGraphQLErrorMessage(importErr, intl) }));
           setIsUploading(false);
           return;
         }
@@ -716,11 +778,13 @@ const UploadDocumentPanel = (): React.JSX.Element => {
 
       if (result.success) {
         setUploadStatus(result.objectKeys.map((key) => ({ file: key, status: 'success' as const, objectKey: key })));
+        // As with local files: once uploaded, the sample is no longer selected.
+        setSelectedSample(null);
       } else {
         setUploadStatus([{ file: activeSample.name, status: 'error', error: result.error }]);
       }
     } catch (err) {
-      setError(intl.formatMessage(messages.uploadFailed, { error: err instanceof Error ? err.message : String(err) }));
+      setError(intl.formatMessage(messages.uploadFailed, { error: extractGraphQLErrorMessage(err, intl) }));
     } finally {
       setIsUploading(false);
     }
@@ -842,8 +906,8 @@ const UploadDocumentPanel = (): React.JSX.Element => {
         <FormField label={intl.formatMessage(messages.profileLabel)} description={intl.formatMessage(messages.profileDescription)}>
           <Select
             selectedOption={selectedVersion}
-            onChange={({ detail }) => setSelectedVersion(detail.selectedOption)}
-            options={getVersionOptions()}
+            onChange={({ detail }) => setSelectedVersionName(detail.selectedOption.value ?? null)}
+            options={versionOptions}
             placeholder={intl.formatMessage(versions.length === 0 ? messages.profileLoading : messages.profilePlaceholder)}
             disabled={isUploading || versions.length === 0 || (isSampleMode && showAutoImport && autoImportConfig)}
             loadingText={intl.formatMessage(messages.profileLoading)}
@@ -855,6 +919,12 @@ const UploadDocumentPanel = (): React.JSX.Element => {
           value={selectedRevision}
           onChange={setSelectedRevision}
           disabled={isUploading}
+          currentOnly={
+            !mayWriteProfile(
+              versions.find((v) => v.versionName === selectedVersion?.value),
+              isAdmin,
+            )
+          }
         />
 
         {prefixMappingNotice}
@@ -865,6 +935,7 @@ const UploadDocumentPanel = (): React.JSX.Element => {
               onChange={({ detail }) => handleFileChange(detail.value)}
               value={selectedFiles}
               i18nStrings={{
+                ...fileTokenFormatters,
                 uploadButtonText: (multiple: boolean) => intl.formatMessage(multiple ? messages.chooseMultiple : messages.chooseSingle),
                 dropzoneText: (multiple: boolean) => intl.formatMessage(multiple ? messages.dropMultiple : messages.dropSingle),
                 removeFileAriaLabel: (fileIndex: number) => intl.formatMessage(messages.removeFile, { index: fileIndex + 1 }),
@@ -950,16 +1021,27 @@ const UploadDocumentPanel = (): React.JSX.Element => {
                 // eslint-disable-next-line react/no-array-index-key
                 <div key={index}>
                   <StatusIndicator type={item.status === 'success' ? 'success' : 'error'}>
-                    {item.file}:{' '}
-                    {item.status === 'success' ? (
-                      <FormattedMessage {...messages.resultsSuccess} />
-                    ) : (
-                      <FormattedMessage {...messages.resultsFailed} values={{ error: String(item.error) }} />
-                    )}
+                    <FormattedMessage
+                      {...messages.resultsLine}
+                      values={{
+                        file: item.file,
+                        result:
+                          item.status === 'success'
+                            ? intl.formatMessage(messages.resultsSuccess)
+                            : intl.formatMessage(messages.resultsFailed, { error: String(item.error) }),
+                      }}
+                    />
                     {item.status === 'success' && item.objectKey && (
                       <div>
                         <small>
-                          <FormattedMessage {...messages.resultsObjectKey} values={{ key: item.objectKey }} />
+                          <FormattedMessage
+                            {...messages.resultsObjectKey}
+                            values={{
+                              key: item.objectKey,
+                              // The document's page, as the Documents list links it.
+                              link: (chunks) => <Link href={documentDetailHref(item.objectKey as string)}>{chunks}</Link>,
+                            }}
+                          />
                         </small>
                       </div>
                     )}

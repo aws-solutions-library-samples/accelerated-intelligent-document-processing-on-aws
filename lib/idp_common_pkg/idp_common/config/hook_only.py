@@ -880,10 +880,11 @@ def active_profile_hook_only_state(
     :data:`ACTIVE_PROFILE_UNKNOWN` (no active-profile pointer) or
     :data:`DEFAULT_PROFILE_MISSING`; every answer but :data:`HOOK_ONLY_OFF` refuses.
     """
-    import os
     import time
 
-    table = config_table_name or os.environ.get("CONFIGURATION_TABLE_NAME", "")
+    from idp_common import deployment_env
+
+    table = config_table_name or deployment_env.getenv("CONFIGURATION_TABLE_NAME", "")
     if not table:
         return HOOK_ONLY_OFF
     now = time.monotonic()

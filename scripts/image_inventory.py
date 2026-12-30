@@ -94,8 +94,9 @@ REPOSITORY_TYPE = "AWS::ECR::Repository"
 #: ``Metadata.IdpImage`` like a function and is a user of the image it names.
 CONTAINER_URI_PROPERTIES = ("ContainerUri",)
 #: A resource type that pulls an image through one of a list of container
-#: definitions, each naming its image in ``Image``: the ECS task definition, whose
-#: one built container is the Terraform runner's.
+#: definitions, each naming its image in ``Image``: the ECS task definition. No
+#: template builds one now (the extension Terraform runner's was the last, removed
+#: in 0.7.1); the reader stays for a container a template adds later.
 TASK_DEFINITION_TYPE = "AWS::ECS::TaskDefinition"
 _LEGACY_URI = re.compile(r"^\$\{[A-Za-z0-9_]+\.RepositoryUri\}:(?P<tag>.+)$")
 _NESTED_URL = re.compile(r"^\./(?P<dir>.+?)/\.aws-sam/packaged\.ya?ml$")

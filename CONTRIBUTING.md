@@ -587,11 +587,9 @@ nor quarantined, so a new suite cannot be silently skipped.
 One registered root is easy to overlook because the thing it tests is not Python:
 `patterns/unified/tests` holds structural assertions about the Step Functions
 definition in `patterns/unified/statemachine/workflow.asl.json` — retry policies
-and failure routing that no Python test can see. It is registered only in
-`scripts/run_all_tests.py`, so `make test` runs it and `make test-list` lists it,
-but neither CI configuration file names it; whether a CI job reaches it depends
-on which `make` target that job calls, and `make -n test-packages-cicd` will tell
-you. If you edit the state machine definition, run that root.
+and failure routing that no Python test can see. It is registered in
+`scripts/run_all_tests.py`, so `make test` runs it, and both CIs run it through
+`make test-packages-cicd`. If you edit the state machine definition, run that root.
 
 **Run the suites through `make`, and a run measures the checkout you started it
 from.** Every pytest invocation in both Makefiles goes through one wrapper that
@@ -710,14 +708,17 @@ the `cfn-lint` pin drifts between the `Makefile` and either config.
 
 | Workflow | Job | What it runs |
 |---|---|---|
-| `developer-tests.yml` | `developer_tests` | `make lint-cicd`, `scripts/check_first_party_deps.py`, `make api-test-static`, `scripts/sdlc/validate_service_role_permissions.py`, `make typecheck`, `make test-cicd -C lib/idp_common_pkg`, `make test-packages-cicd`, and the UI `npx vitest run` |
+| `developer-tests.yml` | several parallel jobs (see below) | `make lint-cicd`, `scripts/check_first_party_deps.py`, `make api-test-static`, `scripts/sdlc/validate_service_role_permissions.py`, `make typecheck`, `make test-cicd -C lib/idp_common_pkg`, `make coverage-all-cicd` and the coverage ratchet, `make test-packages-cicd`, the UI `npx vitest run`, `make terraform-check`, `make dmn-engine-test` and `make images-smoke` |
 | `security-checks.yml` | `srt_security_review` | `make srt-setup` then `make srt-scan` |
 | `security-checks.yml` | `dep_audit` | `scripts/security/dep_audit.py` |
 | `build-docs.yml` | `build` | Builds the Starlight site — only when the PR touches `docs/**`, `docs-site/**` or `images/**` |
 | `generate-dep-manifest.yml` | `generate-manifests` | `make dep-manifest` — only when the PR touches a dependency manifest input |
 
+`developer-tests.yml` runs one job per group of gates, in parallel; read its `jobs:`
+for the current list rather than a copy here.
+
 **GitLab CI** (`.gitlab-ci.yml`) runs the same set in its `fast_checks` stage —
-`static_checks`, `unit_tests`, `package_tests`, `ui_tests`, `srt_security_review` and `dep_audit` — plus two jobs that need
+`static_checks`, `unit_tests`, `coverage_trees`, `package_tests`, `ui_tests`, `srt_security_review`, `dep_audit` and others (read the stage's jobs in the file for the current list) — plus two jobs that need
 real AWS credentials and therefore cannot run on GitHub: `deployment_validation`
 and `integration_tests`, the latter deploying a stack and driving fourteen
 end-to-end steps through it. **A change merged through a GitHub pull request has

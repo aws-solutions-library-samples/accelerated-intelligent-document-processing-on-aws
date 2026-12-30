@@ -6,10 +6,12 @@ import { Alert, Box, Button, Container, Header, Link, SpaceBetween, Spinner } fr
 
 import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
 
-import type { FeatureDeploymentTool, FeatureEntitlement, FeatureLicenseMode } from '../../types/feature-platform';
+import type { FeatureEntitlement } from '../../types/feature-platform';
 import { sourceDisplayLabel } from './entitlement-source';
 import { formatDateTime, useFormatters } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
+import { deploymentToolIs, licenseModeIs } from '../../types/feature-platform';
+import { describeServerText } from '../../hooks/utils/graphql-error';
 
 type Bold = { readonly b: MessageTag };
 type Named = { readonly b: MessageTag; readonly name: string };
@@ -496,8 +498,9 @@ export const SubscriptionRequired: React.FC<{
    * the simulator's buyer console — a subscription the extension will ignore,
    * because it only honours real AWS Marketplace. The listing link below is the
    * only real path, and a real subscription can only be created there anyway.
+   * A schema `String`: compared against the `FeatureLicenseMode` values.
    */
-  licenseMode?: FeatureLicenseMode | null;
+  licenseMode?: string | null;
   /** Click handler for the in-UI Subscribe button (wired to useSubscribeFeature). */
   onSubscribe?: () => void;
   /** Loading indicator for the Subscribe button. */
@@ -516,7 +519,7 @@ export const SubscriptionRequired: React.FC<{
   subscribeError,
 }) => {
   const intl = useIntl();
-  const offerInUiSubscribe = canSubscribe && !!onSubscribe && licenseMode !== 'marketplace-live';
+  const offerInUiSubscribe = canSubscribe && !!onSubscribe && !licenseModeIs(licenseMode, 'marketplace-live');
   return (
     <Container
       header={
@@ -583,7 +586,31 @@ const terraformMessages = defineMessages<{
   unavailableHeader: NoMessageValues;
   cloudFormationInstall: NoMessageValues;
   cloudFormationInstallHelp: NoMessageValues;
+  unavailableNoModule: { readonly featureId: string };
+  unavailableNoPointer: { readonly featureId: string; readonly location: string };
+  unavailableNoPointerUnlistable: { readonly featureId: string; readonly location: string };
 }>({
+  unavailableNoPointer: {
+    id: 'featurePage.terraform.unavailableNoPointer',
+    defaultMessage:
+      '{featureId} is not yet available for Terraform deployments: its current release publishes no Terraform module (S3 answered that {location} does not exist). It can be installed here once a release of it is published with idp-feature-cli publish --terraform.',
+    description:
+      'Error in the extension Terraform dialog, on a host deployed with Terraform, when the extension release has no Terraform module in its own bucket. {featureId} is the extension ID, such as my-extension; {location} is the s3:// address of the module pointer that is missing; idp-feature-cli publish --terraform is a command, kept as written.',
+  },
+  unavailableNoPointerUnlistable: {
+    id: 'featurePage.terraform.unavailableNoPointerUnlistable',
+    defaultMessage:
+      '{featureId} is not yet available for Terraform deployments: its current release publishes no Terraform module (S3 answered that {location} does not exist or cannot be read, which is what it answers for a missing object in a bucket the reader cannot list). It can be installed here once a release of it is published with idp-feature-cli publish --terraform.',
+    description:
+      "Error in the extension Terraform dialog, on a host deployed with Terraform, when the extension release has no Terraform module in its seller's bucket, which the host reads without being able to list it, so S3 cannot tell a missing object from a refused one. {featureId} is the extension ID; {location} is the s3:// address of the module pointer; idp-feature-cli publish --terraform is a command, kept as written.",
+  },
+  unavailableNoModule: {
+    id: 'featurePage.terraform.unavailableNoModule',
+    defaultMessage:
+      "{featureId} is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module (its catalog entry does not list ssm in hostValueSources). It can be installed on this host once a release of it reads host values from Parameter Store.",
+    description:
+      'Body of the Not yet available for Terraform deployments notice, on a host deployed with Terraform. {featureId} is the extension ID, such as my-extension; ssm and hostValueSources are a value and a field name of the catalog, kept as written.',
+  },
   unavailableHeader: {
     id: 'featurePage.terraform.unavailableHeader',
     defaultMessage: 'Not yet available for Terraform deployments',
@@ -629,6 +656,44 @@ const terraformMessages = defineMessages<{
   },
 });
 
+/**
+ * The server's one reason a Terraform host cannot install a release, as
+ * `terraform_unavailable_reason` in `lib/idp_sdk/idp_sdk/_core/extension_terraform_host.py`
+ * (and its two copies in the `list_catalog_features` and `get_feature_launch_url`
+ * resolvers) writes it. The server sends English text rather than a code, so the
+ * known sentence is recognised here and rendered in the UI's language; any other
+ * text is shown as the server sent it.
+ */
+const TERRAFORM_NO_MODULE_REASON =
+  /^(\S+) is not yet available for Terraform deployments: its current release reads the host's CloudFormation exports, and publishes no Terraform module \(its catalog entry does not list ssm in hostValueSources\)\. It can be installed on this host once a release of it reads host values from Parameter Store\.$/;
+
+/**
+ * The server's other such reason: the release lists `ssm`, but its module pointer is not
+ * in S3, as `load_verified_module` in the same SDK module writes it when the Terraform
+ * dialog reads the configuration. The third group is present when the bucket is a seller's,
+ * which the host reads unsigned and cannot list.
+ */
+const TERRAFORM_NO_POINTER_REASON =
+  /^(\S+) is not yet available for Terraform deployments: its current release publishes no Terraform module \(S3 answered that (s3:\/\/\S+) does not exist( or cannot be read, which is what it answers for a missing object in a bucket the reader cannot list)?\)\. It can be installed here once a release of it is published with idp-feature-cli publish --terraform\.$/;
+
+/**
+ * The reason a Terraform host cannot install the release, in the UI's language when the
+ * server sent one of the known sentences, and as the server sent it otherwise.
+ */
+export const TerraformUnavailableReason: React.FC<{ reason: string }> = ({ reason }) => {
+  const intl = useIntl();
+  const text = reason.trim();
+  const noModule = TERRAFORM_NO_MODULE_REASON.exec(text);
+  if (noModule) return <FormattedMessage {...terraformMessages.unavailableNoModule} values={{ featureId: noModule[1] }} />;
+  const noPointer = TERRAFORM_NO_POINTER_REASON.exec(text);
+  if (noPointer) {
+    const message = noPointer[3] ? terraformMessages.unavailableNoPointerUnlistable : terraformMessages.unavailableNoPointer;
+    return <FormattedMessage {...message} values={{ featureId: noPointer[1], location: noPointer[2] }} />;
+  }
+  // Any other text is the server's: its codes are worded in the UI's language, the rest is shown as sent.
+  return <>{describeServerText(reason, intl)}</>;
+};
+
 /** Installable (not yet installed) — admin sees this.
  *
  * For OSS features there is no subscription concept, so the wording is purely
@@ -649,8 +714,11 @@ export const InstallPrompt: React.FC<{
   loading: boolean;
   onInstall: () => void;
   errorMessage: string | null;
-  /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
-  installTool?: FeatureDeploymentTool | null;
+  /**
+   * How this host installs the extension (the catalog's `installTool`, one of the
+   * `FeatureDeploymentTool` values); absent or unknown means CloudFormation.
+   */
+  installTool?: string | null;
   /** On a Terraform host: why this release cannot be installed there. No install is offered then. */
   terraformUnavailable?: string | null;
 }> = ({
@@ -707,13 +775,13 @@ export const InstallPrompt: React.FC<{
         </Alert>
         {terraformUnavailable ? (
           <Alert type="info" header={<FormattedMessage {...terraformMessages.unavailableHeader} />} data-testid="terraform-unavailable">
-            {terraformUnavailable}
+            <TerraformUnavailableReason reason={terraformUnavailable} />
           </Alert>
-        ) : installTool === 'terraform' ? (
+        ) : deploymentToolIs(installTool, 'terraform') ? (
           <>
             {errorMessage && (
               <Alert type="error" header={<FormattedMessage {...terraformMessages.installError} />}>
-                {errorMessage}
+                <TerraformUnavailableReason reason={errorMessage} />
               </Alert>
             )}
             <Box>
@@ -729,7 +797,7 @@ export const InstallPrompt: React.FC<{
           <>
             {errorMessage && (
               <Alert type="error" header={<FormattedMessage {...messages.launchError} />}>
-                {errorMessage}
+                {describeServerText(errorMessage, intl)}
               </Alert>
             )}
             <Box>
@@ -806,8 +874,11 @@ export const UpdateAvailableBanner: React.FC<{
   isAdmin: boolean;
   onUpdate?: () => void;
   loading?: boolean;
-  /** How this host installs the extension (the catalog's `installTool`); absent means CloudFormation. */
-  installTool?: FeatureDeploymentTool | null;
+  /**
+   * How this host installs the extension (the catalog's `installTool`, one of the
+   * `FeatureDeploymentTool` values); absent or unknown means CloudFormation.
+   */
+  installTool?: string | null;
   /** On a Terraform host: why the release cannot be installed there; shown in place of the action. */
   terraformUnavailable?: string | null;
 }> = ({ installedVersion, latestVersion, isAdmin, onUpdate, loading, installTool, terraformUnavailable }) => (
@@ -817,7 +888,7 @@ export const UpdateAvailableBanner: React.FC<{
     action={
       isAdmin && onUpdate ? (
         <Button ariaHaspopup="dialog" loading={loading} onClick={onUpdate}>
-          <FormattedMessage {...(installTool === 'terraform' ? terraformMessages.update : messages.updateButton)} />
+          <FormattedMessage {...(deploymentToolIs(installTool, 'terraform') ? terraformMessages.update : messages.updateButton)} />
         </Button>
       ) : undefined
     }
@@ -834,7 +905,9 @@ export const UpdateAvailableBanner: React.FC<{
         <Box variant="strong">
           <FormattedMessage {...terraformMessages.unavailableHeader} />
         </Box>
-        <Box>{terraformUnavailable}</Box>
+        <Box>
+          <TerraformUnavailableReason reason={terraformUnavailable} />
+        </Box>
       </Box>
     )}
   </Alert>
@@ -976,7 +1049,7 @@ export const ActiveSubscriptionBanner: React.FC<{
 }> = ({ entitlement, mismatchNote, canCancel, onCancel, cancelling, cancelError }) => {
   const { locale } = useFormatters();
   const intl = useIntl();
-  const expires = formatDate(entitlement.expiresAt, locale);
+  const expires = formatDate(entitlement.expiresAt ?? null, locale);
   // The authority, named the way the customer knows it. The raw
   // `marketplace-live` identifier belongs in the *unverified* banner, where
   // naming the exact mode is the whole point; a confirmed subscription should say

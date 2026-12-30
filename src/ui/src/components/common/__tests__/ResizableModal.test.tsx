@@ -10,6 +10,7 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 
 import ResizableModal, { MIN_RESIZABLE_MODAL_WIDTH } from '../ResizableModal';
 
@@ -31,9 +32,11 @@ const stubDialogWidth = (width: number): void => {
 
 const renderModal = (): void => {
   render(
-    <ResizableModal visible header="Compare" onDismiss={() => undefined}>
-      <div>diff</div>
-    </ResizableModal>,
+    <IntlProvider locale="en" defaultLocale="en">
+      <ResizableModal visible header="Compare" onDismiss={() => undefined}>
+        <div>diff</div>
+      </ResizableModal>
+    </IntlProvider>,
   );
 };
 

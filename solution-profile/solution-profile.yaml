@@ -12,8 +12,8 @@
 schema_version: 1
 id: genai-idp-accelerator
 name: GenAI Intelligent Document Processing Accelerator
-version: 0.7.1-dev1
-reviewed_for_version: 0.7.0
+version: 0.7.1
+reviewed_for_version: 0.7.1
 source:
   repository: https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws
 summary: >-

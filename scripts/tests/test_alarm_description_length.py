@@ -31,6 +31,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: CloudWatch's documented maximum for the property.
@@ -47,7 +51,7 @@ _OTHER_SUB_PLACEHOLDER = "x" * 40
 _SUB_RE = re.compile(r"\$\{([^}]+)\}")
 
 
-class _CfnLoader(yaml.SafeLoader):
+class _CfnLoader(_YamlLoaderBase):
     """CloudFormation short-form tags are not valid YAML tags; keep the scalar."""
 
 

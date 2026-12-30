@@ -12,8 +12,15 @@ import boto3
 from pydantic import ValidationError
 
 from idp_common.api_adapter import caller_error_text
+from idp_common.blueprints.profile_delete import (
+    ProfileDeleteRefused,
+    delete_profile,
+)
 from idp_common.cognito_groups import groups_from_claim
-from idp_common.config.admin_settings import admin_only_setting_changes
+from idp_common.config.admin_settings import (
+    admin_only_setting_changes,
+    mark_admin_only_schema,
+)
 from idp_common.config.attribute_mappings import AttributeMappingStore
 from idp_common.config.attribute_mappings import find_matches as find_attribute_matches
 from idp_common.config.attribute_mappings import (
@@ -34,6 +41,7 @@ from idp_common.config.constants import (
     RESERVED_VERSION_NAMES,
 )
 from idp_common.config.flags import blueprint_mode_value, flag_is_true
+from idp_common.config.hook_function_names import check_hook_function_names
 from idp_common.config.hook_reachability import InertGatingHookError
 from idp_common.config.migrations import migrate_config
 from idp_common.config.models import IDPConfig, ModelConfigLimitsConfig, PricingConfig
@@ -113,7 +121,7 @@ _rule_translator = None
 _REVIEW_STORE = create_review_store()
 
 
-def _admin_settings_write_guard(is_admin):
+def _admin_settings_write_guard(is_admin, check_function_names=True):
     """A ``WriteGuard`` that lets only an Admin change a profile's Admin-only settings.
 
     Routing and the human-review gate decide which documents people review, and
@@ -125,29 +133,47 @@ def _admin_settings_write_guard(is_admin):
     write, so it holds for every way a save can change them: an edit, a restored
     revision, a reset to default, a Save as. A profile with nothing stored
     compares against the built-in defaults.
+
+    With ``check_function_names``, for every caller, Admin or not, it then refuses
+    a save that sets or changes a LambdaHook or decision-model function to one the
+    pipeline cannot invoke (``idp_common.config.hook_function_names``), rather than
+    letting the profile fail on its first document. A save that creates a profile
+    is held to more than that by the configuration manager itself, for every
+    caller: every function the new profile names is checked, including one copied
+    unchanged from another profile. A revision restore and a Reset
+    to default pass it off, as they skip the manager's other cross-field refusals:
+    both compare against a configuration other than the one being edited, so the
+    rule would re-check a stored value, and they are the ways out of a bad profile.
+    The function call still refuses such a name.
     """
 
     def guard(before, after, profile):
-        if is_admin:
-            return
-        changed = admin_only_setting_changes(before, after)
-        if not changed:
-            return
-        logger.warning(
-            f"Rejecting a change to Admin-only settings of profile '{profile}' "
-            f"({', '.join(changed)}): the caller is not an Admin"
-        )
-        if "routing" in changed:
-            others = [path for path in changed if path != "routing"]
-            raise PermissionError(
-                "ROLE: only Admins can change routing rules"
-                + (f", or these settings: {', '.join(others)}" if others else "")
-            )
-        raise PermissionError(
-            "ROLE: only Admins can change these settings: " + ", ".join(changed)
-        )
+        if not is_admin:
+            _refuse_admin_only_changes(before, after, profile)
+        if check_function_names:
+            check_hook_function_names(before, after)
 
     return guard
+
+
+def _refuse_admin_only_changes(before, after, profile):
+    """Raise ``PermissionError`` when the save changes an Admin-only setting."""
+    changed = admin_only_setting_changes(before, after)
+    if not changed:
+        return
+    logger.warning(
+        f"Rejecting a change to Admin-only settings of profile '{profile}' "
+        f"({', '.join(changed)}): the caller is not an Admin"
+    )
+    if "routing" in changed:
+        others = [path for path in changed if path != "routing"]
+        raise PermissionError(
+            "ROLE: only Admins can change routing rules"
+            + (f", or these settings: {', '.join(others)}" if others else "")
+        )
+    raise PermissionError(
+        "ROLE: only Admins can change these settings: " + ", ".join(changed)
+    )
 
 
 def _assert_may_write_profile(manager, caller, profile, creator_scope=NO_CREATE):
@@ -588,6 +614,7 @@ def handler(event, context):
             # (saveAsVersion) is decided by the profile write rule below, which
             # lets an Author create a profile within their scope.
             is_save_as_version = False
+            is_reset_to_default = False
             if custom_config:
                 config_data = (
                     json.loads(custom_config)
@@ -601,6 +628,11 @@ def handler(event, context):
                 )
                 is_save_as_version = bool(
                     config_data.get("saveAsVersion", False)
+                    if isinstance(config_data, dict)
+                    else False
+                )
+                is_reset_to_default = bool(
+                    config_data.get("resetToDefault", False)
                     if isinstance(config_data, dict)
                     else False
                 )
@@ -671,7 +703,11 @@ def handler(event, context):
                 version,
                 description,
                 created_by=caller["email"],
-                write_guard=_admin_settings_write_guard(caller["is_admin"]),
+                # Reset to default is the escape from a bad profile, so it is not
+                # held to the function-name rule (see _admin_settings_write_guard).
+                write_guard=_admin_settings_write_guard(
+                    caller["is_admin"], check_function_names=not is_reset_to_default
+                ),
                 routing_queue_lookup=_routing_queue_lookup(),
                 warnings=collected,
                 must_exist=existed is True,
@@ -755,7 +791,9 @@ def handler(event, context):
                     },
                 }
             if operation == "listConfigProfileRevisions":
-                return handle_list_profile_revisions(manager, profile)
+                return _with_authors_visible_to(
+                    caller, handle_list_profile_revisions(manager, profile)
+                )
             revision = args.get("revision")
             try:
                 revision = int(revision)
@@ -778,7 +816,11 @@ def handler(event, context):
                     profile,
                     revision,
                     caller["email"],
-                    write_guard=_admin_settings_write_guard(caller["is_admin"]),
+                    # A restore brings back a configuration the profile has already
+                    # run, so it is not held to the function-name rule.
+                    write_guard=_admin_settings_write_guard(
+                        caller["is_admin"], check_function_names=False
+                    ),
                 )
             if operation == "labelConfigProfileRevision":
                 # A label exempts a revision from retention, so labelling follows
@@ -1207,6 +1249,9 @@ def handle_get_configuration(manager, version: str):
             )
         else:
             schema_dict = {}
+        # The editor shows these settings read-only to a caller who is not an
+        # Admin; the marks come from the definition the write guard enforces.
+        schema_dict = mark_admin_only_schema(schema_dict)
 
         # Get Default configuration (Pydantic validated - full stack baseline)
         default_config = manager.get_configuration(CONFIG_TYPE_CONFIG, DEFAULT_VERSION)
@@ -1921,6 +1966,44 @@ def handle_get_config_versions(manager, allowed_versions=None):
 # A revision is an immutable numbered snapshot of one profile's configuration,
 # cut on every save. All five operations below are already scope-checked at the
 # profile in handler(); they must not re-derive access from anything else.
+
+
+def revision_author_visible_to(caller, created_by):
+    """The ``createdBy`` of a revision as ``caller`` is shown it.
+
+    A revision records the email address of the user whose save cut it. The user
+    directory is an Admin's to read (``listUsers``), so only an Admin is shown
+    another user's address here. Anyone else is shown their own address, and an
+    actor that is not a person's address (``system``, ``feature:<id>``) as it is,
+    and gets ``None`` for a revision another user saved.
+    """
+    if not created_by or caller.get("is_admin"):
+        return created_by
+    text = str(created_by)
+    if "@" not in text:
+        return text
+    own = str(caller.get("email") or "").strip().casefold()
+    if own and text.strip().casefold() == own:
+        return text
+    return None
+
+
+def _with_authors_visible_to(caller, result):
+    """``result`` with each revision's ``createdBy`` as ``caller`` is shown it."""
+    revisions = result.get("revisions") if isinstance(result, dict) else None
+    if not revisions:
+        return result
+    shown = []
+    for revision in revisions:
+        if isinstance(revision, dict) and "createdBy" in revision:
+            revision = {
+                **revision,
+                "createdBy": revision_author_visible_to(
+                    caller, revision.get("createdBy")
+                ),
+            }
+        shown.append(revision)
+    return {**result, "revisions": shown}
 
 
 def handle_list_profile_revisions(manager, profile):
@@ -2953,57 +3036,6 @@ def handle_set_active_version(manager, version):
         }
 
 
-def _cleanup_linked_bda_project(manager, version):
-    """Delete the profile's linked BDA project if the profile owns it.
-
-    Returns the sentence the delete response appends: what happened to the
-    linked project, or "" when there is none. A project the profile does not own
-    (see ``ConfigurationManager.bda_project_owned_by``), or whose ownership
-    cannot be read, is left in place. A delete that fails is reported as a
-    warning, never as deleted.
-    """
-    try:
-        bda_arn = manager.get_bda_project_arn(version, raise_errors=True)
-    except Exception as e:  # noqa: BLE001 - the profile delete still proceeds
-        logger.warning(f"Error checking BDA project for version {version}: {e}")
-        return (
-            " Warning: could not read whether a BDA project is linked to this "
-            "profile, so none was deleted."
-        )
-    if not bda_arn:
-        return ""
-    try:
-        owned = manager.bda_project_owned_by(version, bda_arn)
-    except Exception as e:  # noqa: BLE001 - fail closed: keep the project
-        logger.warning(
-            f"Could not confirm that BDA project {bda_arn} belongs to profile "
-            f"'{version}', so it was left in place: {e}"
-        )
-        owned = False
-    if not owned:
-        logger.info(
-            f"Leaving linked BDA project {bda_arn} in place: profile '{version}' "
-            f"did not create it, or another profile links it"
-        )
-        return (
-            f" Linked BDA project left in place, because it was not created for "
-            f"this profile or another profile links it: {bda_arn}"
-        )
-    logger.info(f"Attempting to delete linked BDA project: {bda_arn}")
-    try:
-        from idp_common.blueprints.service import BlueprintService
-
-        bda_service = BlueprintService(dataAutomationProjectArn=bda_arn)
-        deleted = bda_service.delete_project(bda_arn)
-    except Exception as e:  # noqa: BLE001 - reported as a warning below
-        logger.warning(f"Failed to delete BDA project {bda_arn}: {e}")
-        deleted = False
-    if not deleted:
-        return f" Warning: Failed to delete linked BDA project: {bda_arn}"
-    logger.info(f"Successfully deleted BDA project: {bda_arn}")
-    return f" Linked BDA project deleted: {bda_arn}"
-
-
 def handle_delete_config_version(manager, version, delete_bda_project=True):
     """
     Handle the deleteConfigVersion GraphQL mutation.
@@ -3048,74 +3080,31 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
         except Exception as e:
             logger.warning(f"Error checking managed status for version {version}: {e}")
 
-        # Refuse while a config prefix mapping still names this profile. Deleting it
-        # anyway drops every revision body (ConfigRevisionStore.delete_profile does
-        # not spare a pinned one), leaving a mapping that is still listed as
-        # configured and resolves to nothing: every document arriving at that prefix
-        # would then silently process under the default configuration, and a
-        # reprocess would stamp the phantom name onto the tracking row. Refusing is
-        # better than cascading, because a mapping is an operator's routing decision
-        # and deleting it on their behalf is not this operation's job to infer.
+        # The profile, then the Blueprint mode project it owns and that project's
+        # blueprints (idp_common.blueprints.profile_delete, which the SDK's
+        # config.delete and idp-cli config-delete call too). A project that is
+        # merely linked is unlinked with the profile and left in place.
+        #
+        # It refuses first, before anything is read or deleted, while a config
+        # prefix mapping or an attribute mapping names the profile, and when the
+        # mappings cannot be read; the SDK's delete refuses the same way because the
+        # check lives there rather than here.
         try:
-            naming = [
-                entry["prefix"]
-                for entry in _prefix_mapping_store(manager).list()
-                if entry["configProfile"] == version
-            ] + [
-                # Attribute mappings (#1851) are refused on the same grounds. Named
-                # by key only: the value is document data.
-                f"attribute {entry['attributeKey']!r}"
-                for entry in AttributeMappingStore(manager.table).list()
-                if entry["configProfile"] == version
-            ]
-        except Exception as e:  # noqa: BLE001
-            # Fail CLOSED here, unlike the ingest path: this is an irreversible admin
-            # delete, so "cannot tell whether a mapping depends on it" must not read
-            # as "nothing does".
-            logger.error(
-                f"Could not read the configuration prefix or attribute mappings "
-                f"while deleting '{version}': {e}"
+            outcome = delete_profile(
+                manager,
+                version,
+                delete_linked_project=delete_bda_project,
+                prefix_mapping_store=_prefix_mapping_store(manager),
             )
+        except ProfileDeleteRefused as refused:
             return {
                 "success": False,
-                "error": {
-                    "type": "Error",
-                    "message": (
-                        "Could not confirm whether a configuration prefix or "
-                        "attribute mapping depends on this profile, so it was not "
-                        "deleted. Retry."
-                    ),
-                },
+                "error": {"type": refused.error_type, "message": refused.message},
             }
-        if naming:
-            return {
-                "success": False,
-                "error": {
-                    "type": "ValidationError",
-                    "message": (
-                        f"Cannot delete profile '{version}': it is assigned by "
-                        f"{len(naming)} configuration mapping(s) "
-                        f"({', '.join(sorted(naming))}). Delete or repoint them first "
-                        "on the Prefix Mappings page, which lists both kinds."
-                    ),
-                },
-            }
-
-        # A linked BDA project is deleted with the profile only when this
-        # deployment created it for this profile and no other profile links it.
-        # BdaProjectArn alone can name any project in the account and Region
-        # (syncBdaIdp links an explicit ARN), so a project that is merely linked
-        # is unlinked with the profile and left in place.
-        bda_cleanup_message = ""
-        if delete_bda_project:
-            bda_cleanup_message = _cleanup_linked_bda_project(manager, version)
-
-        # Delete the version
-        manager.delete_configuration("Config", version)
 
         return {
             "success": True,
-            "message": f"Configuration version {version} deleted successfully.{bda_cleanup_message}",
+            "message": f"Configuration version {version} deleted successfully.{outcome.message}",
         }
 
     except Exception as e:

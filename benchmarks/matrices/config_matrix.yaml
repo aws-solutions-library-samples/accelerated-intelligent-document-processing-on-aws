@@ -472,7 +472,7 @@ core_cells:
 # a 37% cost rise nobody asked for.
 #
 # They would also have injected EXPECTED SHORTFALLS: `coresynth` includes
-# large_narrow (17 pages, ~203K estimated input), where Sonnet 5 in simple mode
+# large_narrow (17 pages, ~92K input on Sonnet 5), where Sonnet 5 in simple mode
 # returns a partial list on most runs while reporting COMPLETED (5 of 13 complete on
 # v0.6.14, config-guidance.md section 5.1). A release grid whose baseline contains
 # expected shortfalls cannot be read as a regression gate.
@@ -550,6 +550,14 @@ multi_instance_cells:
   # warning at all.
   - {id: detect-off, ocr: textract_tables, extraction_mode: simple, assessment: separate, multi_instance_detection: 'off'}
   - {id: detect-on,  ocr: textract_tables, extraction_mode: simple, assessment: separate, multi_instance_detection: 'on'}
+  # #772: the same detection A/B on the SHARDED Advanced path, where each shard is
+  # asked about its own pages and the section reports the largest answer as a
+  # lower bound. `adv-detect-off` is the control: since #772 no Advanced cell with
+  # detection on is one. Section splitting is off so a multi-statement document
+  # stays one section, which is the shape the detector exists for; run it on
+  # documents long enough to shard (see the `midetectadv` suite).
+  - {id: adv-detect-off, ocr: textract_tables, extraction_mode: advanced, assessment: separate, section_splitting: disabled, multi_instance: 'off', multi_instance_detection: 'off'}
+  - {id: adv-detect-on,  ocr: textract_tables, extraction_mode: advanced, assessment: separate, section_splitting: disabled, multi_instance: 'off', multi_instance_detection: 'on'}
   # The pre-#753 world, reproduced on the SAME build: one section over two
   # statements, no wrapper, no detection. Expect ~half the rows missing and NO
   # warning — this is the arm that shows the loss was silent.
@@ -832,8 +840,10 @@ suites:
   # can reach at all. Simple-mode cells carry the detection probe in the prompt;
   # `force-on` carries it in the toolSpec. The advanced cell WAS the control while
   # the probe was not on the agentic path; since #772 the probe rides on the
-  # unsharded agentic call too, so `core-tt-adv-sep` is now an ARM (these docs are
-  # short enough not to shard) and its delta measures the agentic detection cost.
+  # single-agent call and on every shard of a sharded section, so `core-tt-adv-sep`
+  # is an ARM (these docs are short enough not to shard) and its delta measures the
+  # single-agent detection cost. The sharded path's control is `adv-detect-off`,
+  # in the `midetectadv` suite.
   # Measured via Test Studio on 2026-09-11 (40 paired docs/corpus): -1.5 pts RealKIE
   # (p=0.48), -0.9 OCR benchmark (p=0.15), extraction input +25% on the OCR
   # benchmark. Run the same suite before and after the code change on ONE stack.
@@ -847,6 +857,16 @@ suites:
   midetect:
     cells: [detect-off, detect-on]
     docs:  [tiny_form, small_narrow, longdesc_100]
+    repeats: 3
+  # #772: the detection A/B on SHARDED Advanced sections. `scale_1200` is one
+  # statement (truth: 1 record), `twodocs_2x600` two and `threedocs_3x400` three,
+  # each long enough to shard at the default single_agent_token_limit. Read the
+  # probe from each section's metadata (`instance_probe`,
+  # `instance_probe_lower_bound`, `instance_probe_shards`) against the truth's
+  # `documents`, and accuracy/completeness against adv-detect-off.
+  midetectadv:
+    cells: [adv-detect-off, adv-detect-on]
+    docs:  [scale_1200, twodocs_2x600, threedocs_3x400]
     repeats: 3
   # Follow-up to `midetect`: at repeats 3 AND 5 exactly ONE run deviated on
   # scalar_accuracy, always on `longdesc_100`. scalar_accuracy has a TWO-field
@@ -877,8 +897,9 @@ suites:
   # documents, sized by PAGE COUNT from live measurement — see the sizing note in
   # doc_matrix.yaml above `dense_250`, which is the single most important thing to
   # understand before editing this suite: Simple mode's input is dominated by page
-  # IMAGES at ~11,220 tokens each (300 DPI), ~19x the OCR text, so the Simple-mode
-  # ceiling is ~11 pages for Sonnet 5 and ~61 for Astra.
+  # IMAGES (at 300 DPI 4,784 tokens each on Sonnet 5 and 9,984 on Astra, falling to
+  # 4,032 and 3,705 past 20 pages, against ~600 of OCR text), so the Simple-mode
+  # token ceiling is about 43 pages for Sonnet 5 and about 240 for Astra.
   #
   #   small_narrow  3pp  the control. An ordinary document where Sonnet 5 is already
   #                      at ceiling accuracy. If Astra does not LOSE on
@@ -894,8 +915,9 @@ suites:
   #
   # An earlier version of this suite used an 81-page and a 164-page fixture, sized
   # from PDF text at ~600 tokens/page. Live on IDP1 they estimated 964,223 and
-  # 1,971,931 tokens and were rejected by ASTRA as well as Sonnet 5 — five wasted
-  # runs that measured nothing. Do not size a fixture from its text.
+  # 1,971,931 tokens (by the retired (w*h)/750 image figure) and were rejected by
+  # ASTRA as well as Sonnet 5 — five wasted runs that measured nothing. Do not size a
+  # fixture from its text.
   #
   # Both modes: simple (one request — the shape most deployments run) and advanced
   # (sharded agentic). repeats: 5 because the headline is a COST claim and this
@@ -923,19 +945,20 @@ suites:
     repeats: 5
   # astracap — where a 1.05M window STOPS being enough, which is the finding.
   #
-  # `scale_3200` is 66 pages, which at ~12,000 tokens/page estimates ~790,000 —
-  # above Astra's 735,000 usable input. Measured live: an 81-page doc estimated
-  # 964,223 tokens and Astra rejected it with ExtractionInputTooLarge, exactly as
-  # Sonnet 5 did. So the honest headline is NOT "Astra removes the size limit"; it
-  # is "Astra moves the Simple-mode limit from ~11 pages to ~61, and page IMAGES
-  # are what set it".
+  # `scale_3200` is 66 pages: ~306,000 tokens on Sonnet 5, over its window, and
+  # ~284,000 on Astra by its image rule, inside its window. Measured live: an
+  # 81-page doc (~350,000 tokens on Astra by its rule; logged then as 964,223 by the
+  # retired (w*h)/750 figure) was rejected by Astra with ExtractionInputTooLarge,
+  # exactly as Sonnet 5 did, so Astra's limit there is not the token window (the
+  # request byte limit is the likelier cause; not re-measured). The honest headline
+  # is still NOT "Astra removes the size limit".
   #
   # The simple pair here is expected to fail on BOTH models — that is the result.
   # The advanced pair shows sharding rescuing the same document on both, which is
   # what makes the recommendation "shard a long document" rather than "buy a bigger
   # window". Pair with the `ocr_dpi` axis if you want the other lever: at 150 DPI a
-  # page image costs ~2,805 tokens instead of ~11,220, which quadruples the page
-  # ceiling for every model.
+  # page image costs 2,714 tokens on Sonnet 5 instead of 4,784, and 2,496 on Astra
+  # instead of 9,984, while Nova 2 charges a flat 232 at any size.
   astracap:
     cells:
     - sonnet5-simple-sep
@@ -1024,11 +1047,13 @@ suites:
   # `git checkout ec3eb05ae -- benchmarks/results/v0.6.5-advverify/` (and
   # `benchmarks/results/v0.6.6-advverify-post668/`).
   advverify: {cells: [core-tt-adv-int, core-tt-adv-sep], docs: [longdesc_100], repeats: 4}
-  # `all` includes the >11-page fixtures (scale_1200/1600/3200 and, since #850,
-  # dense_250 at 26 pages), which every SIMPLE-mode cell on a 200K-context model is
-  # EXPECTED to reject (ExtractionInputTooLarge) — page images cost ~12,000 tokens
-  # each (see doc_matrix.yaml above `dense_250`). Read those as the size ceiling,
-  # not as regressions.
+  # `all` includes the long fixtures (scale_1200/1600/3200 and, since #850,
+  # dense_250 at 26 pages). By the per-family image rules (see doc_matrix.yaml
+  # above `dense_250`) scale_3200, at 66 pages, is past a 200K-context model's
+  # window, and scale_1600, at 33 pages, comes near it when its pages carry dense
+  # text, so a SIMPLE-mode cell on such a model is EXPECTED to reject scale_3200
+  # (ExtractionInputTooLarge) and may reject scale_1600. Read those as the size
+  # ceiling, not as regressions.
   full:    {cells: "core_cells+sweeps", docs: "all", repeats: 1}
   scaling: {cells: [core-tt-simple-sep, core-tt-adv-sep], docs: "scaling_series", repeats: 1}
   # Simple-mode arm of `scaling` alone: re-measures the single-response completeness cliff

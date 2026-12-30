@@ -50,6 +50,7 @@ import json
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -184,7 +185,6 @@ def _build_repo_tree(root):
         "patterns/unified/statemachine/workflow.asl.json": '{"StartAt": "A"}\n',
         "feature-platform/main-stack-extensions/template.yaml": "Resources: {}\n",
         "feature-platform/main-stack-extensions/lambdas/index.py": "def h(): pass\n",
-        "feature-platform/main-stack-extensions/appsync/schema.graphql": "type Q\n",
     }
     for rel, content in files.items():
         _write(root, rel, content)
@@ -624,6 +624,7 @@ def test_the_dependency_map_covers_every_component_and_its_sources():
         "nested/multi-doc-discovery/Dockerfile",
         "nested/multi-doc-discovery/requirements.txt",
         "nested/workflows/src/engine_build",
+        "feature-platform/main-stack-extensions/appsync",
     }
     assert {path for paths in deps.values() for path in paths} & retired == set()
     # The handler source is a separate tree from the nested stack directory.
@@ -635,6 +636,29 @@ def test_the_dependency_map_covers_every_component_and_its_sources():
         if "./lib/idp_common_pkg/idp_common" in paths or "./lib/idp_common_pkg" in paths
     }
     assert lib_dependents == _COMPONENTS_THAT_USE_LIB
+
+
+def test_every_dependency_path_exists_in_this_checkout(monkeypatch):
+    """Each source path the dependency map names is present in the real tree.
+
+    A missing dependency is recorded as an empty checksum rather than an error
+    (see `test_source_checksum_of_a_missing_directory_is_the_empty_string`), so
+    a path left in the map after its directory is deleted or renamed never
+    fails a publish: it silently stops contributing to the rebuild decision.
+    The image layout's `images.json` is the one entry the publish itself writes
+    before reading it, so it is the only one this test does not look for.
+    """
+    repo_root = Path(__file__).resolve().parents[4]
+    monkeypatch.chdir(repo_root)
+    deps = _publisher().get_component_dependencies()
+    absent = sorted(
+        f"{component}: {path}"
+        for component, paths in deps.items()
+        for path in paths
+        if not os.path.normpath(path).startswith(publish_mod.IMAGE_LAYOUT_DIR)
+        and not os.path.exists(path)
+    )
+    assert absent == []
 
 
 def test_every_component_needs_a_rebuild_when_no_checksum_file_exists(

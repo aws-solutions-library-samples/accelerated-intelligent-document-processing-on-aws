@@ -39,6 +39,10 @@ from test_malware_gate_step import (
     assert_deploy_command_is_well_formed,
 )
 
+# libyaml's parser when PyYAML was built with it, else the pure-Python one. Only
+# the parser differs: both build values with the same SafeConstructor code.
+_YamlLoaderBase = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -290,6 +294,22 @@ def test_the_transform_deploy_test_leaves_them_out_too():
         Path(__file__).resolve().parents[1] / "transform_deploy_test.py"
     ).read_text()
     assert '"IDP_SKIP_DOCKERFILE_IMAGES=1 "\n            f"idp-cli deploy' in source
+
+
+@pytest.mark.parametrize("iac", ["cloudformation", "terraform"])
+def test_the_ci_publish_leaves_out_the_third_party_sources(cbd, iac):
+    """A developer publish: no CI suite reads sources/, and building it would make
+    every deploy depend on every source upstream."""
+    assert "--no-third-party-sources" in shlex.split(
+        cbd.build_publish_command("b", "p", "us-east-1", iac)
+    )
+
+
+def test_the_transform_deploy_test_leaves_out_the_third_party_sources_too():
+    source = (
+        Path(__file__).resolve().parents[1] / "transform_deploy_test.py"
+    ).read_text()
+    assert "--from-code . --no-third-party-sources " in source
 
 
 def test_publish_adds_terraform_only_in_terraform_mode(cbd):
@@ -1212,7 +1232,7 @@ def test_a_terraform_run_leaves_the_ux_review_stack_alone(cbd):
 
 @pytest.fixture(scope="module")
 def config():
-    class _Loader(yaml.SafeLoader):
+    class _Loader(_YamlLoaderBase):
         pass
 
     _Loader.add_constructor(

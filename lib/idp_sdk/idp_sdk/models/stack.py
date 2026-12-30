@@ -83,8 +83,20 @@ class StackDeletionResult(BaseModel):
         default=None,
         description=(
             "Results of the force-delete cleanup phase: dynamodb_deleted, "
-            "logs_deleted, buckets_deleted, errors, and kms_keys_retained (the "
-            "retained KMS keys, which the cleanup does not delete)"
+            "logs_deleted, buckets_deleted, errors, kms_keys_retained (the "
+            "retained KMS keys, which the cleanup does not delete) and "
+            "kms_key_users (for each of those keys, the tables and buckets still "
+            "encrypted with it, and what could not be checked)"
+        ),
+    )
+    retained_kms_keys: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "For a completed delete without the force-delete cleanup, and for a "
+            "Terraform delete: "
+            "kms_keys_retained and kms_key_users, as in cleanup_result. None for a "
+            "delete that was not waited for, and when the stack kept no key or its "
+            "resource list could not be read"
         ),
     )
     retained_resources: Optional[Dict[str, Any]] = Field(
@@ -94,6 +106,13 @@ class StackDeletionResult(BaseModel):
             "would retain them, categorized as dynamodb_tables, log_groups, "
             "s3_buckets and other; service_log_groups lists the log groups AWS "
             "services created for the destroyed resources, which are left too"
+        ),
+    )
+    warnings: List[str] = Field(
+        default_factory=list,
+        description=(
+            "What the delete could not clean up after the stack was gone, such as "
+            "a Lambda network interface still attached or not deleted"
         ),
     )
 
@@ -121,6 +140,14 @@ class StackMonitorResult(BaseModel):
     error: Optional[str] = Field(
         default=None,
         description="Failure reason string (only populated on failure)",
+    )
+    warnings: List[str] = Field(
+        default_factory=list,
+        description=(
+            "After a DELETE: what the cleanup that follows it has to tell the user, "
+            "such as a retained role it kept (the same notes a waited delete puts "
+            "in StackDeletionResult.warnings)"
+        ),
     )
 
 
@@ -211,7 +238,11 @@ class OrphanedResourceCleanupResult(BaseModel):
 
     results: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Per-resource-type cleanup results (deleted, disabled, updated, skipped, errors lists)",
+        description=(
+            "Per-resource-type cleanup results (deleted, disabled, updated, "
+            "skipped, errors and warnings lists), plus a stack_discovery entry "
+            "naming each Region whose stack listing failed part-way"
+        ),
     )
     has_errors: bool = Field(
         default=False,

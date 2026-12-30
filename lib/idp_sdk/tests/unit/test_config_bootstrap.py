@@ -59,7 +59,7 @@ def test_bootstrap_returns_every_field_of_the_result(monkeypatch):
         "error": None,
     }
     env.assert_called_once_with("IDP")
-    mgr.assert_called_once_with(region="us-west-2")
+    mgr.assert_called_once_with(table_name="T", region="us-west-2")
     request = run.call_args.args[0]
     assert request.prompt == "an invoice" and request.field_hints == ["total"]
     assert run.call_args.kwargs["test_set_bucket"] == "test-sets"
