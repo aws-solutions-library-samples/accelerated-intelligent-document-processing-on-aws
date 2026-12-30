@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Document Version** | 3.11 |
-| **Last Updated** | 2026-12-25 |
+| **Last Updated** | 2026-12-29 |
 | **Applies to release** | v0.7.1 |
 | **Classification** | Internal |
 
@@ -25,8 +25,8 @@
 > the finalize execution (§2.4), the Inbox and the review status object as an
 > outbound interface (§2.6), the MCP server (§4.4), the Terraform deployment
 > route (§5.3), the Workflows preview (`nested/workflows`, `EnableWorkflows=true`;
-> §5.4), extension installs on a Terraform host and the extension Terraform
-> runner (`feature-platform/main-stack-extensions`, §5.5), host values in
+> §5.4), extension installs on a Terraform host and what the removed extension
+> Terraform runner left (`feature-platform/main-stack-extensions`, §5.5), host values in
 > Parameter Store across host updates (`idp_feature_sdk.host_values`,
 > `idp_sdk._core.host_value_drift`; §5.6), the client values `idp-cli` and the SDK
 > read from the same path (`idp_sdk._core.stack_info`; §5, §5.6), section search
@@ -1104,7 +1104,7 @@ principal→TB9 (IAM route); TB9→TB3 (Input and Output reads, Test Set reads f
 submissions, `HITLTable` case items, tracking and configuration reads); TB9→TB4
 (agent steps); TB9→customer queues (actions and triggers). See WF.T01–WF.T07.
 
-### 5.5 Extension Install on a Terraform Host (generated configuration and runner)
+### 5.5 Extension Install on a Terraform Host (generated configuration)
 
 ```mermaid
 sequenceDiagram
@@ -1113,74 +1113,67 @@ sequenceDiagram
     participant XTF as ExtensionTerraformFunction (Admin only)
     participant Cat as Catalog (ConfigurationBucket)
     participant Art as Module zip + .sha256 + terraform/latest.json (artifacts or seller bucket)
-    participant ECS as Runner task (ECS Fargate, runner task role)
     participant SSM as Parameter Store /idp/host/*
-    participant State as Runner state bucket + runs table
+    participant State as Operator's state, or the runner's retained state bucket
     participant AWS as AWS APIs
     participant Reg as host-fp-register-feature
 
-    alt Operator pipeline (idp-feature-cli deploy --terraform, or generated files)
-        Admin->>Disp: getExtensionTerraformConfiguration(featureId, action)
-        Disp->>XTF: Group floor Admin; function checks the group again
-        XTF->>Cat: Catalog entry for the extension
-        XTF->>Art: Pointer, zip and .sha256; checked against each other and the release
-        XTF-->>Admin: main.tf (module source ...zip?checksum=sha256:...), tfvars, backend.tf, commands
-        Note over Admin,AWS: Applied from the operator's own pipeline, with its credentials and its own state
-    else In-account runner (EnableExtensionTerraformRunner=true)
-        Admin->>Disp: startExtensionTerraformRun(featureId, action)
-        Disp->>XTF: Admin only; id and action validated
-        XTF->>State: Conditional lock row (409 while another run holds it)
-        XTF->>Cat: Catalog entry; module read and checked as above
-        XTF->>ECS: ecs:RunTask (task definition, cluster) with RUN_ID, FEATURE_ID, ACTION only
-        ECS->>Cat: Read the catalog entry again
-        ECS->>Art: Read and check the module again
-        ECS->>SSM: aws_ssm_parameter data sources (host values)
-        ECS->>AWS: terraform plan / apply or destroy (runner tag on every resource; refuses a plan replacing data)
-        AWS->>Reg: Extension's custom-resource bridge registers through the host's handler
-        ECS->>State: State object, lock file and applied module zip; run row SUCCEEDED/FAILED; lock released
-    end
+    Admin->>Disp: getExtensionTerraformConfiguration(featureId, action)
+    Disp->>XTF: Group floor Admin; function checks the group again
+    XTF->>Cat: Catalog entry for the extension
+    XTF->>Art: Pointer, zip and .sha256; checked against each other and the release
+    XTF-->>Admin: main.tf (module source ...zip?checksum=sha256:...), tfvars, backend.tf, terraform commands, idp-feature-cli command
+    Note over Admin,AWS: Applied by the operator, with the operator's credentials
+    Admin->>SSM: aws_ssm_parameter data sources (host values)
+    Admin->>AWS: terraform plan / apply or destroy (idp-feature-cli deploy --terraform)
+    AWS->>Reg: Extension's custom-resource bridge registers through the host's handler
+    Admin->>State: State object and lock file (and, with --terraform-state runner, the installed-module.zip record)
 ```
 
 **Security-relevant characteristics**:
-- Both routes take the module the host's catalog names, from the release's
-  `<prefix>/extensions/<id>` in the artifacts bucket or a marketplace entry's
-  seller bucket for the Region, and refuse a zip that does not match both its
-  pointer's sha256 and its `.sha256`, or a pointer behind the release
-  `latest.json` names. The check proves integrity, not publisher authenticity:
-  pointer, checksum and zip share a bucket.
-- On the operator route `terraform init` checks the checksum in the module source;
-  `idp-feature-cli deploy --terraform` downloads and checks the zip itself. State is
-  local, in the operator's S3 backend, or, with `--terraform-state runner` (v0.7.1),
-  in the runner's state bucket the host publishes as
-  `ExtensionTerraformStateBucketName`, where the install also tags the resources,
-  puts the runner's permissions boundary (`ExtensionTerraformPermissionsBoundaryArn`)
-  on their roles and records the module as the runner does, so either route can
-  update or uninstall what the other installed; it refuses when both places hold a
-  state. The state holds the extension's resource attributes. On a host that
-  publishes `LoggingBucketName` (revision 4) an extension module sends its
-  custom-resource bridge bucket's access logs there.
-- On the runner route the task role is the principal that creates the extension's
-  roles and functions (FEAT.T07): writes need the runner tag or a
-  `<host>-feature-*` name, CloudFormation-tagged resources are denied, every role
-  it creates carries the extension role boundary, and it may assume no role. Its S3
-  bucket and HTTP API patterns are wider than this host, and since v0.7.1 it holds
-  `logs:PutResourcePolicy` on `*`, which API Gateway requires to turn on an
-  extension API's access logging and which can change the account's CloudWatch Logs
-  resource policies, and code it installs runs
-  with the boundary's data access. State is one object per extension in a
-  retained, versioned bucket on the host's key, TLS-only, with access logging.
-  The run's log (Admin-only) names the extension's resources and the host values it
-  read. With `DeployInVPC=true` the task runs in the host's subnets (the egress
-  subnets when set); otherwise in the default VPC with a public IP. Terraform's
-  providers come from the image, so a run reaches no registry.
-- The runner manages only extensions it installed and refuses the Strands Decider
-  and the Test Set Generator. An extension that declares Workflow API service roles
-  is published without a Terraform module and cannot be installed by either route.
+- The configuration and `idp-feature-cli deploy --terraform` take the module the
+  host's catalog names, from the release's `<prefix>/extensions/<id>` in the
+  artifacts bucket or a marketplace entry's seller bucket for the Region, and
+  refuse a zip that does not match both its pointer's sha256 and its `.sha256`, or
+  a pointer behind the release `latest.json` names. The check proves integrity,
+  not publisher authenticity: pointer, checksum and zip share a bucket.
+- `terraform init` checks the checksum in the module source;
+  `idp-feature-cli deploy --terraform` downloads and checks the zip itself. Every
+  install, update and uninstall is applied by the operator with the operator's own
+  credentials; no role in the deployment applies an extension module. The state
+  holds the extension's resource attributes. On a host that publishes
+  `LoggingBucketName` (revision 4) an extension module sends its custom-resource
+  bridge bucket's access logs there.
+- On a host that never had the extension Terraform runner, the configuration's
+  backend is a commented example and state is local unless the operator fills in
+  an S3 backend of their own.
+- The extension Terraform runner, an ECS Fargate task an Admin could start from
+  the web UI on a Terraform host with `EnableExtensionTerraformRunner=true`, was
+  removed in 0.7.1, with its cluster, task definition, task and execution roles,
+  managed policies, log group and image; the product no longer bundles a Terraform
+  binary. `startExtensionTerraformRun` and `getExtensionTerraformRun` stay
+  Admin-only and always fail, saying so. On a host that had the runner, what it
+  left is kept: its retained, versioned state bucket on the host's key, TLS-only,
+  with access logging, holding each extension's state at
+  `extensions/<host>-feature-<id>/terraform.tfstate` with the
+  `installed-module.zip` record beside it; `ExtensionRoleBoundaryPolicy`, the
+  boundary of every role a run created when the host has no
+  `PermissionsBoundaryArn`; the two Parameter Store values
+  `ExtensionTerraformStateBucketName` and
+  `ExtensionTerraformPermissionsBoundaryArn`; and the runs table, which nothing
+  reads or writes. There the configuration's backend names that bucket and key,
+  every resource is tagged `idp:extension-runner=<host>` as a provider default tag,
+  roles keep the runner's permissions boundary, and the command carries
+  `--terraform-state runner`, which also keeps the `installed-module.zip` record
+  that its next update and its uninstall read (FEAT.T07). A command needs S3 read
+  and write on the extension's own objects in that bucket and, with a customer
+  managed key, `kms:Decrypt` and `kms:GenerateDataKey` on it.
+- An extension that declares Workflow API service roles is published without a
+  Terraform module and cannot be installed on a Terraform host.
 
-**Trust boundary crossings**: TB1→TB3 (Admin request); TB3→TB7 (the runner task
-role is a deploying principal that lives inside the deployment, started by a web
-UI request); publisher or seller bucket→TB7 (the module applied); TB7→TB6 (code the
-run installs). See FEAT.T07.
+**Trust boundary crossings**: TB1→TB3 (Admin request for the configuration);
+publisher or seller bucket→TB7 (the module the operator applies); TB7→TB6 (code
+the install deploys). See FEAT.T07.
 
 ### 5.6 Host Values in Parameter Store and Host Updates
 
@@ -1407,8 +1400,8 @@ sequenceDiagram
 | **Jobs API submission** | TB1 | TB3 | High | Separate Cognito pool, OAuth scopes, PRIVATE endpoint + VPCe resource policy (JOB.T01) |
 | **Feature UI bundle** | TB6 | TB1 | High (runs as the user) | Admin-gated install, prefix-scoped S3 write; **no SRI/signature, same-origin, unsandboxed** (FEAT.T01) |
 | **Extension install (CloudFormation)** | TB7 | TB3, TB6 | High (extension roles reach host data) | Installer's credentials or `--role-arn` service role; host values read through the contract; images copied by the extension's own bootstrap against a pinned manifest; registration by fixed install-function name; stale unregister ignored (FEAT.T03, FEAT.T06) |
-| **Extension install (Terraform, operator)** | TB7 | TB3, TB6 | High (state holds resource attributes) | Operator's credentials; module from the catalog, `?checksum=sha256` and the CLI's own check; state local or in the operator's backend (FEAT.T03) |
-| **Extension Terraform runner** (`EnableExtensionTerraformRunner=true`) | TB1 → TB7 | TB3, TB6 | Restricted (creates IAM roles and functions) | Admin-only start, one run per extension; catalog-bound module checked by function and task; runner tag or name scope on writes, CloudFormation-tagged resources denied, extension role boundary on every created role, no `sts:AssumeRole*`; bucket and HTTP API patterns wider than the host; installed code has the boundary's data access (FEAT.T07) |
+| **Extension install (Terraform, operator)** | TB7 | TB3, TB6 | High (state holds resource attributes) | Operator's credentials; module from the catalog, `?checksum=sha256` and the CLI's own check; state local, in the operator's backend, or in the runner's retained state bucket on a host that had it (FEAT.T03, FEAT.T07) |
+| **Extension Terraform runner state** (a Terraform host that had `EnableExtensionTerraformRunner=true`; the runner itself was removed in 0.7.1) | TB7 | TB3, TB6 | High (state holds resource attributes; roles it created keep the fallback boundary's data access) | Retained, versioned state bucket on the host's key, TLS-only, with access logging; applied by the operator with the operator's credentials through the generated configuration or `--terraform-state runner`, which keep the runner tag and permissions boundary; `startExtensionTerraformRun` and `getExtensionTerraformRun` Admin-only and always refused (FEAT.T07) |
 | **Host values** (`/idp/<host>/*`) | TB3 | TB6 | Medium (decides which host resources an extension is granted) | Written only by the host's deployment; plain Strings; append-only names; drift check, refusal and re-apply in `idp-cli`; Admin acknowledgement before the UI's Update link; integrity rests on who can write the parameters (FEAT.T08) |
 | **Client values** (`/idp/<host>/*`, v0.7.1) | TB3 | Operator (`idp-cli`, SDK) | Medium (decides which state machine, queue, tables and functions a command acts on) | Written only by the host's deployment; used only when every value a command needs is published, otherwise the stack is read through CloudFormation; integrity rests on who can write the parameters (FEAT.T08) |
 | **Section search** (`SectionVectorSearch=ENABLED`, v0.7.1) | TB3 | TB4 (embedding), TB5 (index) | Medium-High (embeddings of page images, document keys) | Stack's own S3 Vectors index on the stack key, each grant naming that index; agent tool filtered to the caller's profile scope and the Test Studio rule, every hit re-checked against its tracking row; vectors deleted with the document and swept after expiry |

@@ -25,10 +25,32 @@
  * `formatUsDollars`, which prints `US$` in every locale with the locale's own
  * digits and separators (`US$0.0123` in English, `0,0123 US$` in French). The
  * locale is a required parameter so that no caller formats in `en` by accident.
+ * The words a cell shows instead of an amount (N/A, Not priced) are messages, in
+ * the UI's language through the caller's `intl`.
  */
 
+import { defineMessages, type IntlShape, type NoMessageValues } from 'react-intl';
 import { formatUsDollars } from '../../i18n/format';
 import type { Locale } from '../../i18n/locales';
+
+const messages = defineMessages<{ notAvailable: NoMessageValues; notPriced: NoMessageValues }>({
+  notAvailable: {
+    id: 'testStudio.formatCost.notAvailable',
+    defaultMessage: 'N/A',
+    description:
+      "Shown in the Unit Cost or Estimated Cost column of a Test Studio run's cost breakdown instead of an amount: the amount is not a number, or a priced service has no cost for this run. Not applicable; keep it as short.",
+  },
+  notPriced: {
+    id: 'testStudio.formatCost.notPriced',
+    defaultMessage: 'Not priced',
+    description:
+      "Shown in both the Unit Cost and the Estimated Cost columns of a Test Studio run's cost breakdown for a service the pricing configuration does not cover, so its cost is unknown. Short.",
+  },
+});
+
+/** N/A in the caller's language; the English one when no `intl` is given. */
+const notAvailable = (intl?: IntlShape): string =>
+  intl ? intl.formatMessage(messages.notAvailable) : String(messages.notAvailable.defaultMessage);
 
 /** Decimal places in the money column, and the floor below which it would read as US$0.0000. */
 const MONEY_PLACES = 4;
@@ -46,8 +68,8 @@ const placesForSmallValue = (abs: number, digits: number): number => Math.min(10
  * A dollar amount for the Estimated Cost column: fixed places so the column
  * aligns, extended only when the value would otherwise round away to nothing.
  */
-export const formatCostUsd = (value: number, locale: Locale): string => {
-  if (!Number.isFinite(value)) return 'N/A';
+export const formatCostUsd = (value: number, locale: Locale, intl: IntlShape): string => {
+  if (!Number.isFinite(value)) return notAvailable(intl);
   if (value === 0) return formatUsDollars(0, locale, { fractionDigits: MONEY_PLACES });
 
   const abs = Math.abs(value);
@@ -66,9 +88,13 @@ export const formatCostUsd = (value: number, locale: Locale): string => {
  * A per-unit price: as many places as the value needs and no more, so $2.40 does
  * not arrive as `$2.39999999999999996` and $0.00000024 does not arrive as
  * `$2.4e-7`.
+ *
+ * `intl` words a value that is not a number. Without it that stays the English N/A:
+ * the document panel's metering table calls this without one, and only ever with a
+ * finite price (`priceMetering` turns any other price into "unpriced").
  */
-export const formatUnitCostUsd = (value: number, locale: Locale): string => {
-  if (!Number.isFinite(value)) return 'N/A';
+export const formatUnitCostUsd = (value: number, locale: Locale, intl?: IntlShape): string => {
+  if (!Number.isFinite(value)) return notAvailable(intl);
   if (value === 0) return formatUsDollars(0, locale, { fractionDigits: 0 });
 
   const abs = Math.abs(value);
@@ -98,12 +124,20 @@ export const formatUnitCostUsd = (value: number, locale: Locale): string => {
  * eliminate. This lives here rather than inline in the table's JSX so that
  * ordering is directly testable.
  */
-export const costCellLabels = (unitCost: number | null, cost: number, locale: Locale): { unitCost: string; estimatedCost: string } => {
-  if (unitCost === null) return { unitCost: 'Not priced', estimatedCost: 'Not priced' };
+export const costCellLabels = (
+  unitCost: number | null,
+  cost: number,
+  locale: Locale,
+  intl: IntlShape,
+): { unitCost: string; estimatedCost: string } => {
+  if (unitCost === null) {
+    const notPriced = intl.formatMessage(messages.notPriced);
+    return { unitCost: notPriced, estimatedCost: notPriced };
+  }
   if (unitCost === 0 && cost === 0) return { unitCost: '—', estimatedCost: '—' };
   return {
-    unitCost: formatUnitCostUsd(unitCost, locale),
-    estimatedCost: cost > 0 ? formatCostUsd(cost, locale) : 'N/A',
+    unitCost: formatUnitCostUsd(unitCost, locale, intl),
+    estimatedCost: cost > 0 ? formatCostUsd(cost, locale, intl) : notAvailable(intl),
   };
 };
 

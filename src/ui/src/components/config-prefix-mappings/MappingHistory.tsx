@@ -19,10 +19,12 @@ import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { Alert, Box, Button, ExpandableSection, SpaceBetween, Table } from '@cloudscape-design/components';
 import {
   fetchMappingHistory,
+  historyMessages,
   type ConfigPrefixMapping,
   type ConfigPrefixMappingHistoryEntry,
 } from '../../hooks/use-config-prefix-mappings';
 import { useFormatters } from '../../i18n/format';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 const messages = defineMessages<{
   header: NoMessageValues;
@@ -55,7 +57,6 @@ const messages = defineMessages<{
   empty: NoMessageValues;
   loading: NoMessageValues;
   loadOlder: NoMessageValues;
-  loadFailed: NoMessageValues;
   historyLink: NoMessageValues;
   historyLinkAria: { prefix: string };
 }>({
@@ -211,11 +212,6 @@ const messages = defineMessages<{
     defaultMessage: 'Load older changes',
     description: 'Button under the change history that fetches the next page of older changes.',
   },
-  loadFailed: {
-    id: 'configPrefixMappings.history.loadFailed',
-    defaultMessage: 'Failed to load the mapping history',
-    description: 'Error shown when the change history could not be read and the server gave no message.',
-  },
   historyLink: {
     id: 'configPrefixMappings.history.link',
     defaultMessage: 'History',
@@ -289,7 +285,7 @@ const MappingHistory = ({ prefixFilter, onClearFilter, expanded, onExpandedChang
         setNextBefore(page.nextBefore);
       } catch (err) {
         if (id !== requestId.current) return;
-        setError(err instanceof Error && err.message ? err.message : intl.formatMessage(messages.loadFailed));
+        setError(err instanceof Error && err.message ? getErrorMessage(err, intl) : intl.formatMessage(historyMessages.loadFailed));
         if (before === null) setEntries([]);
       } finally {
         if (id === requestId.current) setLoading(false);

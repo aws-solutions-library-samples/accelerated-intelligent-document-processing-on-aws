@@ -162,8 +162,7 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
 
   // Install and Update open one dialog per host type. A Terraform host has no
   // stack to create (its launchUrl is empty and must not be opened): its dialog
-  // shows the Terraform configuration, the command and, with the runner, a run in
-  // this account. A CloudFormation host's dialog offers the console and, when the
+  // shows the Terraform configuration and the commands to apply it. A CloudFormation host's dialog offers the console and, when the
   // host sends one, the command; the buttons say they open a dialog, so it always
   // opens one. Update is the same launch URL: the resolver keeps the stack name, so
   // the console performs an Update Stack.
@@ -196,9 +195,6 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   // CloudFormation console, which this page does not offer.
   const handleUninstall = useCallback(() => setTerraformAction('uninstall'), []);
   const closeTerraformModal = useCallback(() => setTerraformAction(null), []);
-  const handleTerraformRunSucceeded = useCallback(() => {
-    void refreshInstalled();
-  }, [refreshInstalled]);
 
   // Tracks whether we're waiting for the admin to return from the
   // Marketplace / simulator tab. When true, the next `window.focus` event
@@ -252,16 +248,14 @@ const FeaturePage: React.FC<FeaturePageProps> = ({ featureIdOverride, groups, ma
   }, [unsubscribe, featureId, refreshEntitlement, refreshInstalled]);
 
   // The Terraform dialog is rendered beside whichever state the page is in, so
-  // it stays open while the installed list refreshes after a run (the page shows
-  // its loading state meanwhile) and after an uninstall moves the page to the
-  // not-installed state.
+  // it stays open while the installed list refreshes (the page shows its loading
+  // state meanwhile) and when the page moves to another state.
   const terraformModal = terraformAction ? (
     <ExtensionTerraformModal
       featureId={featureId}
       featureDisplayName={extensionDisplayName(installed, catalogEntry, featureId)}
       action={terraformAction}
       onDismiss={closeTerraformModal}
-      onSucceeded={handleTerraformRunSucceeded}
     />
   ) : null;
   const cloudFormationModal = cloudFormationLaunch ? (

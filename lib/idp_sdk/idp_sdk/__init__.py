@@ -55,6 +55,8 @@ from .models import (
     # Discovery models
     AutoDetectResult,
     AutoDetectSection,
+    BackfillResult,
+    BackfillTarget,
     BaselineInfo,
     BaselineResult,
     # Batch models
@@ -172,6 +174,7 @@ from .models import (
     TerraformMigrationStepResult,
     TestComparisonResult,
     TestRunResult,
+    ThirdPartySourcesResult,
     UseAsBaselineResult,
     classify_document_state,
 )
@@ -215,6 +218,9 @@ __all__ = [
     # Publish models
     "ImagePushResult",
     "PublishResult",
+    "BackfillResult",
+    "BackfillTarget",
+    "ThirdPartySourcesResult",
     "TemplateTransformResult",
     # Stack models
     "StackDeploymentResult",

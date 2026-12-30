@@ -10,7 +10,7 @@
 // The editor changes the profile's `routing` section through `onChange`, and nothing
 // else. For anyone but an Admin it shows the table, opens each routing rule read-only and
 // offers no action.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -31,10 +31,20 @@ import {
   type InputProps,
   type TableProps,
 } from '@cloudscape-design/components';
-import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type DragEndEvent,
+  type ScreenReaderInstructions,
+} from '@dnd-kit/core';
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
 
 import { useEditedProfileHookOnly } from '../../contexts/hook-only-profile';
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
@@ -103,6 +113,7 @@ const messages = defineMessages<{
   unknownDefaultQueue: { readonly queue: string };
   reorderColumn: NoMessageValues;
   reorderAria: { readonly id: string };
+  roleDescription: NoMessageValues;
   positionColumn: NoMessageValues;
   idColumn: NoMessageValues;
   builtIn: NoMessageValues;
@@ -264,6 +275,12 @@ const messages = defineMessages<{
     id: 'routing.layout.reorderColumn',
     defaultMessage: 'Reorder',
     description: 'Accessible header of the column of drag handles that reorder routing rules.',
+  },
+  roleDescription: {
+    id: 'routing.layout.roleDescription',
+    defaultMessage: 'sortable routing rule',
+    description:
+      "What a screen reader calls the drag handle of a routing rule on the Routing Rules tab (its role description), said with the handle's label. Lowercase, like a role name.",
   },
   reorderAria: {
     id: 'routing.layout.reorderAria',
@@ -615,9 +632,87 @@ const warningMessages = defineMessages<{
   },
 });
 
+/**
+ * What a screen reader says while a routing rule is dragged by keyboard (dnd-kit's `accessibility`
+ * option). `{id}` is the routing rule's id, shown as it is; `{position}` is its place in the evaluation
+ * order, counted from 1, out of `{total}` rules.
+ */
+const dragMessages = defineMessages<{
+  instructions: NoMessageValues;
+  start: { readonly id: string; readonly position: number; readonly total: number };
+  over: { readonly id: string; readonly position: number; readonly total: number };
+  overSelf: { readonly id: string; readonly position: number; readonly total: number };
+  overNothing: { readonly id: string };
+  endMoved: { readonly id: string; readonly position: number; readonly total: number };
+  endUnmoved: { readonly id: string; readonly position: number; readonly total: number };
+  endNothing: { readonly id: string; readonly position: number; readonly total: number };
+  cancel: { readonly id: string; readonly position: number; readonly total: number };
+}>({
+  instructions: {
+    id: 'routing.layout.dragInstructions',
+    defaultMessage:
+      "To pick up a routing rule, press the space bar or Enter. While you hold it, press the up and down arrow keys to move it, then press the space bar or Enter to drop it, or Escape to cancel. Each rule's menu also has Move up and Move down.",
+    description:
+      "Hidden instructions a screen reader reads on a routing rule's drag handle on the Routing Rules tab, where the rules are reordered. Move up and Move down are the names of two items of the rule's menu.",
+  },
+  start: {
+    id: 'routing.layout.dragStart',
+    defaultMessage: 'Picked up routing rule {id}, at position {position} of {total}.',
+    description:
+      "Announced by a screen reader when a routing rule is picked up on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are.",
+  },
+  over: {
+    id: 'routing.layout.dragOver',
+    defaultMessage: 'Routing rule {id} is over position {position} of {total}. Dropping it here moves it to that position.',
+    description:
+      "Announced by a screen reader while a dragged routing rule is over a place in the list on the Routing Rules tab. {id} is the dragged rule's id, shown as it is; {position} is the place it is over, counted from 1; {total} is how many rules there are.",
+  },
+  overSelf: {
+    id: 'routing.layout.dragOverSelf',
+    defaultMessage: 'Routing rule {id} is over its own place, position {position} of {total}. Dropping it here moves nothing.',
+    description:
+      "Announced by a screen reader while a dragged routing rule is back over its own place in the list on the Routing Rules tab. {id} is the dragged rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are.",
+  },
+  overNothing: {
+    id: 'routing.layout.dragOverNothing',
+    defaultMessage: 'Routing rule {id} is not over a place where it can be dropped.',
+    description:
+      "Announced by a screen reader while a dragged routing rule is not over the list on the Routing Rules tab. {id} is the dragged rule's id, shown as it is.",
+  },
+  endMoved: {
+    id: 'routing.layout.dragEndMoved',
+    defaultMessage: 'Dropped routing rule {id}. It is now at position {position} of {total}.',
+    description:
+      "Announced by a screen reader when a routing rule is dropped in a new place on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its new place in the evaluation order, counted from 1; {total} is how many rules there are.",
+  },
+  endUnmoved: {
+    id: 'routing.layout.dragEndUnmoved',
+    defaultMessage: 'Dropped routing rule {id} where it was, at position {position} of {total}. Nothing moved.',
+    description:
+      "Announced by a screen reader when a routing rule is dropped on its own place on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are.",
+  },
+  endNothing: {
+    id: 'routing.layout.dragEndNothing',
+    defaultMessage: 'Dropped routing rule {id} outside the list. It stays at position {position} of {total}.',
+    description:
+      "Announced by a screen reader when a routing rule is dropped where it cannot land on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are.",
+  },
+  cancel: {
+    id: 'routing.layout.dragCancel',
+    defaultMessage: 'Moving routing rule {id} was cancelled. It stays at position {position} of {total}.',
+    description:
+      "Announced by a screen reader when dragging a routing rule is cancelled with Escape on the Routing Rules tab. {id} is the rule's id, shown as it is; {position} is its place in the evaluation order, counted from 1; {total} is how many rules there are.",
+  },
+});
+
 /** The handle a routing rule is dragged by; also the element the keyboard sensor listens on. */
 const DragHandle = ({ sortableId, label }: { sortableId: string; label: string }): React.JSX.Element => {
-  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: sortableId });
+  const intl = useIntl();
+  // dnd-kit's own role description is the English 'sortable'.
+  const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+    id: sortableId,
+    attributes: { roleDescription: intl.formatMessage(messages.roleDescription) },
+  });
   return (
     <span
       ref={setNodeRef}
@@ -629,6 +724,39 @@ const DragHandle = ({ sortableId, label }: { sortableId: string; label: string }
       <Icon name="drag-indicator" />
     </span>
   );
+};
+
+/**
+ * The routing rules table's screen-reader text for dnd-kit (`DndContext`'s `accessibility`): the
+ * instructions and the announcements, worded with `intl`. A drag names its rule by the rule's id,
+ * as the handle's label does, and a place by its position in `rows`, counted from 1.
+ */
+export const routingRulesDragAccessibility = (
+  intl: Pick<IntlShape, 'formatMessage'>,
+  rows: readonly { readonly key: string; readonly rule: Pick<RoutingRule, 'id'> }[],
+): { announcements: Announcements; screenReaderInstructions: ScreenReaderInstructions } => {
+  const total = rows.length;
+  const rowOf = (key: string | number) => {
+    const index = rows.findIndex((row) => row.key === key);
+    return { id: index >= 0 ? rows[index].rule.id : String(key), position: index + 1, total };
+  };
+  return {
+    screenReaderInstructions: { draggable: intl.formatMessage(dragMessages.instructions) },
+    announcements: {
+      onDragStart: ({ active }) => intl.formatMessage(dragMessages.start, rowOf(active.id)),
+      onDragOver: ({ active, over }) => {
+        if (!over) return intl.formatMessage(dragMessages.overNothing, { id: rowOf(active.id).id });
+        if (active.id === over.id) return intl.formatMessage(dragMessages.overSelf, rowOf(active.id));
+        return intl.formatMessage(dragMessages.over, { id: rowOf(active.id).id, position: rowOf(over.id).position, total });
+      },
+      onDragEnd: ({ active, over }) => {
+        if (!over) return intl.formatMessage(dragMessages.endNothing, rowOf(active.id));
+        if (active.id === over.id) return intl.formatMessage(dragMessages.endUnmoved, rowOf(active.id));
+        return intl.formatMessage(dragMessages.endMoved, { id: rowOf(active.id).id, position: rowOf(over.id).position, total });
+      },
+      onDragCancel: ({ active }) => intl.formatMessage(dragMessages.cancel, rowOf(active.id)),
+    },
+  };
 };
 
 /** The table's default outcome, edited in place: a draft is kept while it is typed, and stored as actions. */
@@ -843,6 +971,18 @@ const RoutingTableEditor = ({
     if (to < 0 || to >= rules.length || from === to) return;
     setRules(arrayMove(rules, from, to));
   };
+  // `rows` is a new array each render; the screen-reader text reads only each row's key and rule id,
+  // so it is keyed on those (as SchemaCanvas keys its own on the attribute names).
+  const rowsKey = JSON.stringify(rows.map((row) => [row.key, row.rule.id]));
+  const dragAccessibility = useMemo(
+    () =>
+      routingRulesDragAccessibility(
+        intl,
+        (JSON.parse(rowsKey) as [string, string][]).map(([key, id]) => ({ key, rule: { id } })),
+      ),
+    [intl, rowsKey],
+  );
+
   const onDragEnd = ({ active, over }: DragEndEvent): void => {
     if (!over || active.id === over.id) return;
     const from = rows.findIndex((row) => row.key === active.id);
@@ -1348,7 +1488,7 @@ const RoutingTableEditor = ({
             </Alert>
           )}
 
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={dragAccessibility}>
             <SortableContext items={rows.map((row) => row.key)} strategy={verticalListSortingStrategy}>
               <Table
                 variant="embedded"

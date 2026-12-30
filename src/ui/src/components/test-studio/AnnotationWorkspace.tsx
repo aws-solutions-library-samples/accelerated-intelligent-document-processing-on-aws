@@ -19,6 +19,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   Alert,
@@ -63,21 +64,22 @@ import {
   unassignTestSetDocuments,
 } from '../review-queues/reviewer-assignment';
 import VersionBadge from '../common/VersionBadge';
+import { usePaginationLabels } from '../common/labels';
 import type { AnnotationQueue, QueueItem } from '../edit-screen/test-set-item-edit-adapter';
 import { renderAlertCount, renderLabelSource } from './TestSetDetail';
 import {
-  REVIEWED_HIDDEN_HINT,
+  annotationEditMessages,
   annotationQueueLink,
   currentDraft,
-  draftBadgeHover,
+  draftBadgeHoverText,
   estimateDecimals as decimalsFor,
   formatPct,
   queueEmptyText,
   staleLinkVersion as staleVersionFor,
-  versionBadgeText,
+  versionBadgeLabel,
 } from './annotation-edit-flags';
 import { createLatestResponseGuard } from './latestResponseOnly';
-import { useFormatters } from '../../i18n/format';
+import { formatPercent, useFormatters } from '../../i18n/format';
 
 export type { QueueItem } from '../edit-screen/test-set-item-edit-adapter';
 
@@ -89,11 +91,697 @@ type DocStatusFilter = 'all' | 'assigned' | 'unassigned';
 
 const DEFAULT_STATUS_FILTER: DocStatusFilter = 'unassigned';
 
-const STATUS_FILTER_OPTIONS: (SelectProps.Option & { value: DocStatusFilter })[] = [
-  { value: 'all', label: 'All documents' },
-  { value: 'assigned', label: 'Assigned' },
-  { value: 'unassigned', label: 'Not assigned' },
+type Count = { readonly count: number };
+type Name = { readonly name: string };
+
+const messages = defineMessages<{
+  statusAll: NoMessageValues;
+  statusAssigned: NoMessageValues;
+  statusUnassigned: NoMessageValues;
+  queueMissing: NoMessageValues;
+  queueDenied: NoMessageValues;
+  actionLoadQueue: NoMessageValues;
+  actionListAnnotators: NoMessageValues;
+  actionAssign: NoMessageValues;
+  actionUnassign: NoMessageValues;
+  actionClaim: NoMessageValues;
+  actionLoadSettings: NoMessageValues;
+  actionRemove: NoMessageValues;
+  assignedDocuments: { readonly count: number; readonly email: string };
+  unassignedDocuments: Count;
+  claimedOne: Name;
+  claimedMany: Count;
+  claimFailed: { readonly count: number; readonly keys: string };
+  removed: Name;
+  settingsSaved: NoMessageValues;
+  showReviewed: NoMessageValues;
+  loadingReviewed: NoMessageValues;
+  editTitle: NoMessageValues;
+  notAvailableHeader: NoMessageValues;
+  notAvailableBody: NoMessageValues;
+  pageDescription: NoMessageValues;
+  settings: NoMessageValues;
+  copyLink: NoMessageValues;
+  linkCopied: NoMessageValues;
+  copyFailed: NoMessageValues;
+  title: Name;
+  bucketMissing: NoMessageValues;
+  retry: NoMessageValues;
+  staleHeader: { readonly version: number };
+  staleBody: { readonly version: number };
+  staleBodyWithCopy: { readonly version: number };
+  progressDescription: NoMessageValues;
+  keyMetrics: NoMessageValues;
+  metricStatus: NoMessageValues;
+  statusNote: { readonly completed: number; readonly total: number };
+  metricPending: NoMessageValues;
+  pendingNote: NoMessageValues;
+  metricAssigned: NoMessageValues;
+  assignedNote: NoMessageValues;
+  metricAnnotators: NoMessageValues;
+  annotatorsNote: NoMessageValues;
+  metricAccuracy: NoMessageValues;
+  accuracyAfterReview: { readonly accuracy: string };
+  accuracyRefine: NoMessageValues;
+  metricEvidence: NoMessageValues;
+  evidencePrior: NoMessageValues;
+  evidenceMeasured: NoMessageValues;
+  evidencePartiallyMeasured: NoMessageValues;
+  evidenceUnreliable: NoMessageValues;
+  evidenceOther: { readonly confidence: string };
+  orderingCovers: { readonly inspected: number; readonly total: number };
+  labelingHeader: NoMessageValues;
+  labelingProgress: { readonly labeled: number; readonly total: number };
+  labelingEmpty: NoMessageValues;
+  preparingHeader: NoMessageValues;
+  preparingBody: { readonly ready: number; readonly total: number };
+  loadingQueue: NoMessageValues;
+  tableLoading: NoMessageValues;
+  completeHeader: NoMessageValues;
+  completeBody: NoMessageValues;
+  selectionGroup: NoMessageValues;
+  selectAll: NoMessageValues;
+  selectItem: Name;
+  tableDescriptionAdmin: NoMessageValues;
+  tableDescriptionClaim: NoMessageValues;
+  tableDescription: NoMessageValues;
+  claimDisabled: NoMessageValues;
+  claimCount: Count;
+  claim: NoMessageValues;
+  unassignDisabled: NoMessageValues;
+  unassignCount: Count;
+  unassign: NoMessageValues;
+  assignDisabled: NoMessageValues;
+  assignToCount: Count;
+  assignTo: NoMessageValues;
+  documents: NoMessageValues;
+  findDocument: NoMessageValues;
+  matches: Count;
+  filterByStatus: NoMessageValues;
+  colDocument: NoMessageValues;
+  colLabels: NoMessageValues;
+  colConfidence: NoMessageValues;
+  colAnnotator: NoMessageValues;
+  colActions: NoMessageValues;
+  rowActions: Name;
+  view: NoMessageValues;
+  edit: NoMessageValues;
+  assignedToYou: NoMessageValues;
+  assignedTo: { readonly email: string };
+  documentComplete: NoMessageValues;
+  claiming: NoMessageValues;
+  reassign: NoMessageValues;
+  assign: NoMessageValues;
+  delete: NoMessageValues;
+  emptyNoDocuments: NoMessageValues;
+  emptyFiltered: NoMessageValues;
+  deleteHeader: NoMessageValues;
+  cancel: NoMessageValues;
+  deleteBody: Name;
+}>({
+  statusAll: {
+    id: 'testStudio.annotationWorkspace.statusAll',
+    defaultMessage: 'All documents',
+    description: "Option of the status filter of a test set's queue table: list every document, reviewed ones included.",
+  },
+  statusAssigned: {
+    id: 'testStudio.annotationWorkspace.statusAssigned',
+    defaultMessage: 'Assigned',
+    description: "Option of the status filter of a test set's queue table: list the documents assigned to an Annotator.",
+  },
+  statusUnassigned: {
+    id: 'testStudio.annotationWorkspace.statusUnassigned',
+    defaultMessage: 'Not assigned',
+    description: "Option of the status filter of a test set's queue table: list the open documents nobody holds yet.",
+  },
+  queueMissing: {
+    id: 'testStudio.annotationWorkspace.queueMissing',
+    defaultMessage: 'The annotation queue could not be loaded.',
+    description: "Error on a test set's queue page when the server returned no queue.",
+  },
+  queueDenied: {
+    id: 'testStudio.annotationWorkspace.queueDenied',
+    defaultMessage: 'You do not have access to this test set. Ask an Admin to give your account access.',
+    description: "Error on a test set's queue page when the user's account may not read the test set. Admin is a role name.",
+  },
+  actionLoadQueue: {
+    id: 'testStudio.annotationWorkspace.actionLoadQueue',
+    defaultMessage: 'load the annotation queue',
+    description:
+      "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when the queue could not be loaded.",
+  },
+  actionListAnnotators: {
+    id: 'testStudio.annotationWorkspace.actionListAnnotators',
+    defaultMessage: 'list the Annotators',
+    description:
+      "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when the Annotators to assign to could not be listed. Annotator is a role name.",
+  },
+  actionAssign: {
+    id: 'testStudio.annotationWorkspace.actionAssign',
+    defaultMessage: 'assign the documents',
+    description:
+      "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when assigning documents failed.",
+  },
+  actionUnassign: {
+    id: 'testStudio.annotationWorkspace.actionUnassign',
+    defaultMessage: 'unassign the documents',
+    description:
+      "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when unassigning documents failed.",
+  },
+  actionClaim: {
+    id: 'testStudio.annotationWorkspace.actionClaim',
+    defaultMessage: 'claim the document',
+    description:
+      "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when claiming one document failed.",
+  },
+  actionLoadSettings: {
+    id: 'testStudio.annotationWorkspace.actionLoadSettings',
+    defaultMessage: 'load the queue settings',
+    description:
+      "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when the queue settings could not be loaded.",
+  },
+  actionRemove: {
+    id: 'testStudio.annotationWorkspace.actionRemove',
+    defaultMessage: 'remove the document',
+    description:
+      "Infinitive verb phrase inserted into an error sentence such as 'Failed to {action}: …' on a test set's queue page, when removing a document from the test set failed.",
+  },
+  assignedDocuments: {
+    id: 'testStudio.annotationWorkspace.assignedDocuments',
+    defaultMessage: 'Assigned {count, plural, one {# document} other {# documents}} to {email}.',
+    description:
+      "Success notice on a test set's queue page after an Admin assigned documents. {count} is the number of documents assigned; {email} is the Annotator's email address.",
+  },
+  unassignedDocuments: {
+    id: 'testStudio.annotationWorkspace.unassignedDocuments',
+    defaultMessage: 'Unassigned {count, plural, one {# document} other {# documents}}.',
+    description:
+      "Success notice on a test set's queue page after an Admin unassigned documents. {count} is the number of documents unassigned.",
+  },
+  claimedOne: {
+    id: 'testStudio.annotationWorkspace.claimedOne',
+    defaultMessage: 'Claimed {name}. Work it in Home › Tasks.',
+    description:
+      "Success notice on a test set's queue page after an Annotator claimed one document from its row. {name} is the document's name. 'Home › Tasks' is the path to the Tasks page in the navigation.",
+  },
+  claimedMany: {
+    id: 'testStudio.annotationWorkspace.claimedMany',
+    defaultMessage: 'Claimed {count, plural, one {# document} other {# documents}}. Work them in Home › Tasks.',
+    description:
+      "Success notice on a test set's queue page after an Annotator claimed the selected documents. {count} is the number claimed. 'Home › Tasks' is the path to the Tasks page in the navigation.",
+  },
+  claimFailed: {
+    id: 'testStudio.annotationWorkspace.claimFailed',
+    defaultMessage:
+      '{count, plural, one {# document was not claimed, usually because another Annotator took it first: {keys}} other {# documents were not claimed, usually because another Annotator took them first: {keys}}}',
+    description:
+      "Error on a test set's queue page when some of the selected documents could not be claimed. {count} is the number not claimed; {keys} is their names, separated by commas. Annotator is a role name.",
+  },
+  removed: {
+    id: 'testStudio.annotationWorkspace.removed',
+    defaultMessage: 'Removed {name} from the test set.',
+    description: "Success notice on a test set's queue page after an Admin deleted a document from the set. {name} is the document's name.",
+  },
+  settingsSaved: {
+    id: 'testStudio.annotationWorkspace.settingsSaved',
+    defaultMessage: 'Saved the queue settings.',
+    description: "Success notice on a test set's queue page after the queue settings dialog was saved.",
+  },
+  showReviewed: {
+    id: 'testStudio.annotationWorkspace.showReviewed',
+    defaultMessage: 'Show reviewed documents',
+    description: "Button on a test set's queue page that also lists the documents already reviewed.",
+  },
+  loadingReviewed: {
+    id: 'testStudio.annotationWorkspace.loadingReviewed',
+    defaultMessage: 'Loading reviewed documents…',
+    description: "Progress text beside a spinner on a test set's queue page while the reviewed documents are being loaded.",
+  },
+  editTitle: {
+    id: 'testStudio.annotationWorkspace.editTitle',
+    defaultMessage: 'Edit',
+    description: "Page title of a test set's queue page shown to a user whose role may not open it.",
+  },
+  notAvailableHeader: {
+    id: 'testStudio.annotationWorkspace.notAvailableHeader',
+    defaultMessage: 'Not available for your account',
+    description: "Header of the error on a test set's queue page for a user whose role may not open it.",
+  },
+  notAvailableBody: {
+    id: 'testStudio.annotationWorkspace.notAvailableBody',
+    defaultMessage: 'Editing ground truth requires an Annotator, Author or Admin role.',
+    description:
+      "Body of the error on a test set's queue page for a user whose role may not open it. Annotator, Author and Admin are role names.",
+  },
+  pageDescription: {
+    id: 'testStudio.annotationWorkspace.pageDescription',
+    defaultMessage: 'Review the documents with the most confidence alerts first — each one corrected removes the most likely errors.',
+    description: "Description under the title of a test set's queue page.",
+  },
+  settings: {
+    id: 'testStudio.annotationWorkspace.settings',
+    defaultMessage: 'Settings',
+    description: "Button on a test set's queue page that opens the queue settings dialog (Admin only).",
+  },
+  copyLink: {
+    id: 'testStudio.annotationWorkspace.copyLink',
+    defaultMessage: 'Copy queue link',
+    description: "Button on a test set's queue page that copies a link to the queue.",
+  },
+  linkCopied: {
+    id: 'testStudio.annotationWorkspace.linkCopied',
+    defaultMessage: 'Queue link copied',
+    description: "Confirmation shown briefly after the queue link was copied, on a test set's queue page.",
+  },
+  copyFailed: {
+    id: 'testStudio.annotationWorkspace.copyFailed',
+    defaultMessage: 'Could not copy the queue link',
+    description: "Error shown briefly when the queue link could not be copied, on a test set's queue page.",
+  },
+  title: {
+    id: 'testStudio.annotationWorkspace.title',
+    defaultMessage: 'Test set: {name}',
+    description: "Title of a test set's queue page. {name} is the test set's name (or its id until the name has loaded).",
+  },
+  bucketMissing: {
+    id: 'testStudio.annotationWorkspace.bucketMissing',
+    defaultMessage: 'TestSetBucket is not configured in settings.',
+    description:
+      "Error on a test set's queue page when the deployment's settings have no test set bucket. TestSetBucket is a setting name: keep it as is.",
+  },
+  retry: {
+    id: 'testStudio.annotationWorkspace.retry',
+    defaultMessage: 'Retry',
+    description: "Button of the error on a test set's queue page that loads the queue again.",
+  },
+  staleHeader: {
+    id: 'testStudio.annotationWorkspace.staleHeader',
+    defaultMessage: 'This link refers to version {version, number, ::group-off}, which is closed',
+    description:
+      "Header of the warning on a test set's queue page opened from a link to a version that has since been published. {version} is the version number the link names.",
+  },
+  staleBody: {
+    id: 'testStudio.annotationWorkspace.staleBody',
+    defaultMessage:
+      'That version has been published. You are now annotating toward version {version, number, ::group-off}; the link in your address bar is out of date.',
+    description:
+      "Body of the warning on a test set's queue page opened from a link to a published version, for a user who cannot copy the queue link. {version} is the number of the version now open.",
+  },
+  staleBodyWithCopy: {
+    id: 'testStudio.annotationWorkspace.staleBodyWithCopy',
+    defaultMessage:
+      'That version has been published. You are now annotating toward version {version, number, ::group-off}; the link in your address bar is out of date. Use Copy queue link for the current one.',
+    description:
+      "Body of the warning on a test set's queue page opened from a link to a published version. {version} is the number of the version now open. 'Copy queue link' names the page's button of that name.",
+  },
+  progressDescription: {
+    id: 'testStudio.annotationWorkspace.progressDescription',
+    defaultMessage: 'Shared across everyone annotating this test set',
+    description: "Description of the Queue Progress panel on a test set's queue page.",
+  },
+  keyMetrics: {
+    id: 'testStudio.annotationWorkspace.keyMetrics',
+    defaultMessage: 'Key Metrics',
+    description: "Heading of the panel of figures on a test set's queue page.",
+  },
+  metricStatus: {
+    id: 'testStudio.annotationWorkspace.metricStatus',
+    defaultMessage: 'Status',
+    description: "Label of the Key Metrics figure on a test set's queue page that shows the percentage of documents completed. Short.",
+  },
+  statusNote: {
+    id: 'testStudio.annotationWorkspace.statusNote',
+    defaultMessage: '{completed, plural, one {#} other {#}} of {total, plural, one {# document} other {# documents}} completed',
+    description:
+      "Note under the Status figure on a test set's queue page. {completed} is the number of documents completed, a plural so that a translation can agree its words with it (the English is the same in both branches); {total} the set's documents.",
+  },
+  metricPending: {
+    id: 'testStudio.annotationWorkspace.metricPending',
+    defaultMessage: 'Pending',
+    description: "Label of the Key Metrics figure on a test set's queue page that counts the open documents nobody holds. Short.",
+  },
+  pendingNote: {
+    id: 'testStudio.annotationWorkspace.pendingNote',
+    defaultMessage: 'not assigned yet',
+    description: "Note under the Pending figure on a test set's queue page (the figure is a number of documents).",
+  },
+  metricAssigned: {
+    id: 'testStudio.annotationWorkspace.metricAssigned',
+    defaultMessage: 'Assigned',
+    description:
+      "Label of the Key Metrics figure on a test set's queue page that counts the open documents assigned to an Annotator. Short.",
+  },
+  assignedNote: {
+    id: 'testStudio.annotationWorkspace.assignedNote',
+    defaultMessage: 'assigned to an Annotator',
+    description:
+      "Note under the Assigned figure on a test set's queue page (the figure is a number of documents). Annotator is a role name.",
+  },
+  metricAnnotators: {
+    id: 'testStudio.annotationWorkspace.metricAnnotators',
+    defaultMessage: 'Annotators',
+    description:
+      "Label of the Key Metrics figure on a test set's queue page that counts the Annotators holding documents. Annotator is a role name. Short.",
+  },
+  annotatorsNote: {
+    id: 'testStudio.annotationWorkspace.annotatorsNote',
+    defaultMessage: 'Annotators with assigned documents',
+    description: "Note under the Annotators figure on a test set's queue page. Annotator is a role name.",
+  },
+  metricAccuracy: {
+    id: 'testStudio.annotationWorkspace.metricAccuracy',
+    defaultMessage: 'Estimated label accuracy',
+    description:
+      "Label of the Key Metrics figure on a test set's queue page that shows the set's estimated label accuracy as a percentage.",
+  },
+  accuracyAfterReview: {
+    id: 'testStudio.annotationWorkspace.accuracyAfterReview',
+    defaultMessage: '{accuracy} after the recommended review',
+    description:
+      "Note under the Estimated label accuracy figure on a test set's queue page. {accuracy} is the accuracy expected after the recommended review, as a formatted percentage.",
+  },
+  accuracyRefine: {
+    id: 'testStudio.annotationWorkspace.accuracyRefine',
+    defaultMessage: 'reviewing more will refine this',
+    description:
+      "Note under the Estimated label accuracy figure on a test set's queue page when the recommended review would not raise it.",
+  },
+  metricEvidence: {
+    id: 'testStudio.annotationWorkspace.metricEvidence',
+    defaultMessage: 'Evidence',
+    description:
+      "Label of the Key Metrics figure on a test set's queue page that counts the measurements the accuracy estimate rests on. Short.",
+  },
+  evidencePrior: {
+    id: 'testStudio.annotationWorkspace.evidencePrior',
+    defaultMessage: 'measurements — estimate still based on other sets',
+    description:
+      "Note under the Evidence figure (a number of measurements) on a test set's queue page while the estimate comes from other test sets.",
+  },
+  evidenceMeasured: {
+    id: 'testStudio.annotationWorkspace.evidenceMeasured',
+    defaultMessage: 'measurements — measured on this set',
+    description:
+      "Note under the Evidence figure (a number of measurements) on a test set's queue page when the estimate is measured on this set.",
+  },
+  evidencePartiallyMeasured: {
+    id: 'testStudio.annotationWorkspace.evidencePartiallyMeasured',
+    defaultMessage: 'measurements — partially measured on this set',
+    description:
+      "Note under the Evidence figure (a number of measurements) on a test set's queue page when the estimate is partly measured on this set.",
+  },
+  evidenceUnreliable: {
+    id: 'testStudio.annotationWorkspace.evidenceUnreliable',
+    defaultMessage: 'measurements — unreliable on this set',
+    description:
+      "Note under the Evidence figure (a number of measurements) on a test set's queue page when confidence is not reliable on this set.",
+  },
+  evidenceOther: {
+    id: 'testStudio.annotationWorkspace.evidenceOther',
+    defaultMessage: 'measurements — {confidence} on this set',
+    description:
+      "Note under the Evidence figure (a number of measurements) on a test set's queue page for an estimate confidence this version does not know. {confidence} is the server's value, shown as it is.",
+  },
+  orderingCovers: {
+    id: 'testStudio.annotationWorkspace.orderingCovers',
+    defaultMessage:
+      'Ordering covers {inspected, plural, one {the # document} other {the # documents}} examined so far, not all {total, number}.',
+    description:
+      "Note under Key Metrics on a test set's queue page when the worst-first order rests on part of the set. {inspected} is the number of documents examined; {total} the set's documents.",
+  },
+  labelingHeader: {
+    id: 'testStudio.annotationWorkspace.labelingHeader',
+    defaultMessage: 'Draft labeling in progress',
+    description: "Header of the notice on a test set's queue page while draft labels are being generated.",
+  },
+  labelingProgress: {
+    id: 'testStudio.annotationWorkspace.labelingProgress',
+    defaultMessage:
+      '{labeled, number} of {total, plural, one {# document} other {# documents}} labeled. Documents appear in the queue as they finish — this page refreshes itself, no need to reload.',
+    description:
+      "Body of the notice on a test set's queue page while draft labels are being generated. {labeled} is the number of documents labeled so far; {total} the number to label.",
+  },
+  labelingEmpty: {
+    id: 'testStudio.annotationWorkspace.labelingEmpty',
+    defaultMessage: 'Nothing to annotate yet. The first documents usually take a couple of minutes.',
+    description: "Note in the draft labeling notice on a test set's queue page while no document is ready yet.",
+  },
+  preparingHeader: {
+    id: 'testStudio.annotationWorkspace.preparingHeader',
+    defaultMessage: 'Preparing this queue',
+    description: "Header of the notice on a test set's queue page while the document summaries are being built.",
+  },
+  preparingBody: {
+    id: 'testStudio.annotationWorkspace.preparingBody',
+    defaultMessage:
+      "Reading the labels of this test set's documents ({ready, plural, one {#} other {#}} of {total, number} ready). This happens once, in the background; this page refreshes itself.",
+    description:
+      "Body of the notice on a test set's queue page while the document summaries are being built. {ready} is the number of documents ready, a plural so that a translation can agree its words with it (the English is the same in both branches); {total} the set's documents.",
+  },
+  loadingQueue: {
+    id: 'testStudio.annotationWorkspace.loadingQueue',
+    defaultMessage: 'Loading the queue…',
+    description: "Progress text beside a spinner on a test set's queue page before the queue has loaded.",
+  },
+  tableLoading: {
+    id: 'testStudio.annotationWorkspace.tableLoading',
+    defaultMessage: 'Loading the queue',
+    description: "Loading text of the queue table on a test set's queue page while it reloads.",
+  },
+  completeHeader: {
+    id: 'testStudio.annotationWorkspace.completeHeader',
+    defaultMessage: 'Queue complete',
+    description: "Header of the notice on a test set's queue page when no document is left to review.",
+  },
+  completeBody: {
+    id: 'testStudio.annotationWorkspace.completeBody',
+    defaultMessage: 'Every document in this test set has been reviewed. Open a reviewed document to check or change its labels.',
+    description: "Body of the notice on a test set's queue page when no document is left to review.",
+  },
+  selectionGroup: {
+    id: 'testStudio.annotationWorkspace.selectionGroup',
+    defaultMessage: 'Document selection',
+    description: "Screen-reader label of the selection column of a test set's queue table.",
+  },
+  selectAll: {
+    id: 'testStudio.annotationWorkspace.selectAll',
+    defaultMessage: 'Select all documents on this page',
+    description: "Screen-reader label of the select-all checkbox of a test set's queue table.",
+  },
+  selectItem: {
+    id: 'testStudio.annotationWorkspace.selectItem',
+    defaultMessage: 'Select {name}',
+    description: "Screen-reader label of a row's checkbox in a test set's queue table. {name} is the document's name.",
+  },
+  tableDescriptionAdmin: {
+    id: 'testStudio.annotationWorkspace.tableDescriptionAdmin',
+    defaultMessage:
+      'Worst-first: the documents with the most confidence alerts come first. Select documents to assign them to an Annotator.',
+    description: "Description of a test set's queue table, for an Admin. Annotator is a role name.",
+  },
+  tableDescriptionClaim: {
+    id: 'testStudio.annotationWorkspace.tableDescriptionClaim',
+    defaultMessage:
+      'Worst-first: the documents with the most confidence alerts come first. Select documents nobody holds and Claim them to work them in Home › Tasks.',
+    description:
+      "Description of a test set's queue table, for an Annotator who claims documents. 'Claim' names the table's button of that name; 'Home › Tasks' is the path to the Tasks page in the navigation.",
+  },
+  tableDescription: {
+    id: 'testStudio.annotationWorkspace.tableDescription',
+    defaultMessage: 'Worst-first: the documents with the most confidence alerts come first.',
+    description: "Description of a test set's queue table, for a user who neither assigns nor claims documents.",
+  },
+  claimDisabled: {
+    id: 'testStudio.annotationWorkspace.claimDisabled',
+    defaultMessage: 'Select documents nobody holds yet',
+    description: "Why the Claim button of a test set's queue table is disabled: no claimable document is selected.",
+  },
+  claimCount: {
+    id: 'testStudio.annotationWorkspace.claimCount',
+    defaultMessage: 'Claim ({count, number})',
+    description:
+      "Button of a test set's queue table that claims the selected documents. {count} is the number of claimable documents selected. Short.",
+  },
+  claim: {
+    id: 'testStudio.annotationWorkspace.claim',
+    defaultMessage: 'Claim',
+    description: "Button of a test set's queue table, and a row action, that assigns documents to the current Annotator. Short.",
+  },
+  unassignDisabled: {
+    id: 'testStudio.annotationWorkspace.unassignDisabled',
+    defaultMessage: 'Select assigned documents',
+    description: "Why the Unassign button of a test set's queue table is disabled: no assigned document is selected.",
+  },
+  unassignCount: {
+    id: 'testStudio.annotationWorkspace.unassignCount',
+    defaultMessage: 'Unassign ({count, number})',
+    description:
+      "Button of a test set's queue table that unassigns the selected documents. {count} is the number of assigned documents selected. Short.",
+  },
+  unassign: {
+    id: 'testStudio.annotationWorkspace.unassign',
+    defaultMessage: 'Unassign',
+    description: "Button of a test set's queue table that unassigns the selected documents, while none is selected. Short.",
+  },
+  assignDisabled: {
+    id: 'testStudio.annotationWorkspace.assignDisabled',
+    defaultMessage: 'Select documents that still need review',
+    description: "Why the Assign to… button of a test set's queue table is disabled: no document is selected.",
+  },
+  assignToCount: {
+    id: 'testStudio.annotationWorkspace.assignToCount',
+    defaultMessage: 'Assign to… ({count, number})',
+    description:
+      "Button of a test set's queue table that opens the dialog assigning the selected documents. {count} is the number selected. Short.",
+  },
+  assignTo: {
+    id: 'testStudio.annotationWorkspace.assignTo',
+    defaultMessage: 'Assign to…',
+    description:
+      "Button of a test set's queue table that opens the dialog assigning the selected documents, while none is selected. Short.",
+  },
+  documents: {
+    id: 'testStudio.annotationWorkspace.documents',
+    defaultMessage: 'Documents',
+    description: "Heading of a test set's queue table.",
+  },
+  findDocument: {
+    id: 'testStudio.annotationWorkspace.findDocument',
+    defaultMessage: 'Find a document',
+    description: "Placeholder and screen-reader label of the search box of a test set's queue table.",
+  },
+  matches: {
+    id: 'testStudio.annotationWorkspace.matches',
+    defaultMessage: '{count, plural, one {# match} other {# matches}}',
+    description: "Count beside the search box of a test set's queue table. {count} is the number of documents the search matches. Short.",
+  },
+  filterByStatus: {
+    id: 'testStudio.annotationWorkspace.filterByStatus',
+    defaultMessage: 'Filter by status',
+    description: "Screen-reader label of the status filter of a test set's queue table.",
+  },
+  colDocument: {
+    id: 'testStudio.annotationWorkspace.colDocument',
+    defaultMessage: 'Document',
+    description: "Column header of a test set's queue table: the document's name. Short.",
+  },
+  colLabels: {
+    id: 'testStudio.annotationWorkspace.colLabels',
+    defaultMessage: 'Labels',
+    description: "Column header of a test set's queue table: where the document's labels come from. Short.",
+  },
+  colConfidence: {
+    id: 'testStudio.annotationWorkspace.colConfidence',
+    defaultMessage: 'Confidence',
+    description: "Column header of a test set's queue table: the document's confidence alerts. Short.",
+  },
+  colAnnotator: {
+    id: 'testStudio.annotationWorkspace.colAnnotator',
+    defaultMessage: 'Annotator',
+    description: "Column header of a test set's queue table: who the document is assigned to. Annotator is a role name. Short.",
+  },
+  colActions: {
+    id: 'testStudio.annotationWorkspace.colActions',
+    defaultMessage: 'Actions',
+    description: "Header of the actions column of a test set's queue table, read by screen readers only.",
+  },
+  rowActions: {
+    id: 'testStudio.annotationWorkspace.rowActions',
+    defaultMessage: 'Actions for {name}',
+    description: "Screen-reader label of a row's actions menu in a test set's queue table. {name} is the document's name.",
+  },
+  view: {
+    id: 'testStudio.annotationWorkspace.view',
+    defaultMessage: 'View',
+    description: "Row action in a test set's queue table that opens the document to look at it. Short.",
+  },
+  edit: {
+    id: 'testStudio.annotationWorkspace.edit',
+    defaultMessage: 'Edit',
+    description: "Row action in a test set's queue table that opens the document's edit page. Short.",
+  },
+  assignedToYou: {
+    id: 'testStudio.annotationWorkspace.assignedToYou',
+    defaultMessage: 'This document is assigned to you',
+    description: "Why a row's Claim action is disabled in a test set's queue table: the document is already the user's.",
+  },
+  assignedTo: {
+    id: 'testStudio.annotationWorkspace.assignedTo',
+    defaultMessage: 'Assigned to {email}',
+    description:
+      "Why a row's Claim action is disabled in a test set's queue table: someone holds the document. {email} is that Annotator's email address.",
+  },
+  documentComplete: {
+    id: 'testStudio.annotationWorkspace.documentComplete',
+    defaultMessage: 'This document is complete',
+    description: "Why a row's Claim action is disabled in a test set's queue table: the document's review is complete.",
+  },
+  claiming: {
+    id: 'testStudio.annotationWorkspace.claiming',
+    defaultMessage: 'Claiming…',
+    description: "Why a row's Claim action is disabled in a test set's queue table: another claim is in progress.",
+  },
+  reassign: {
+    id: 'testStudio.annotationWorkspace.reassign',
+    defaultMessage: 'Reassign',
+    description: "Row action in a test set's queue table that assigns an assigned document to another Annotator. Short.",
+  },
+  assign: {
+    id: 'testStudio.annotationWorkspace.assign',
+    defaultMessage: 'Assign',
+    description: "Row action in a test set's queue table that assigns the document to an Annotator. Short.",
+  },
+  delete: {
+    id: 'testStudio.annotationWorkspace.delete',
+    defaultMessage: 'Delete',
+    description:
+      "Row action in a test set's queue table, and the confirm button of its dialog, that removes the document from the set. Short.",
+  },
+  emptyNoDocuments: {
+    id: 'testStudio.annotationWorkspace.emptyNoDocuments',
+    defaultMessage: 'This test set has no documents yet.',
+    description: "Empty state of a test set's queue table when the set has no document.",
+  },
+  emptyFiltered: {
+    id: 'testStudio.annotationWorkspace.emptyFiltered',
+    defaultMessage: 'No documents match this filter. Choose All documents to see the rest of the set.',
+    description:
+      "Empty state of a test set's queue table when the status filter hides every document. 'All documents' names the filter's option of that name.",
+  },
+  deleteHeader: {
+    id: 'testStudio.annotationWorkspace.deleteHeader',
+    defaultMessage: 'Delete document',
+    description: "Header of the dialog on a test set's queue page that confirms removing a document from the set.",
+  },
+  cancel: {
+    id: 'testStudio.annotationWorkspace.cancel',
+    defaultMessage: 'Cancel',
+    description: "Button that closes the delete dialog of a test set's queue page without deleting.",
+  },
+  deleteBody: {
+    id: 'testStudio.annotationWorkspace.deleteBody',
+    defaultMessage: 'Remove {name} and its labels from this test set? Published versions are not changed.',
+    description: "Body of the dialog on a test set's queue page that confirms removing a document. {name} is the document's name.",
+  },
+});
+
+/** The status filter's options, labelled at render. */
+const STATUS_FILTER_OPTIONS: { value: DocStatusFilter; label: MessageDescriptor }[] = [
+  { value: 'all', label: messages.statusAll },
+  { value: 'assigned', label: messages.statusAssigned },
+  { value: 'unassigned', label: messages.statusUnassigned },
 ];
+
+/** What a foreground queue load reports, worded at render so it follows the UI's language. */
+type QueueLoadError = { kind: 'missing' } | { kind: 'denied' } | { kind: 'failed'; cause: unknown };
+
+/** The queue progress panel's count: completed documents. A key of `QueueProgress`, not text. */
+const PROGRESS_COUNT: React.ComponentProps<typeof QueueProgress>['countLabel'] = 'completed';
+
+/** Query strings of the links this page builds: technical, not text. */
+const FIELD_QUERY = '?field=';
+const VIEW_SOURCE_QUERY = '?view=source&from=';
+const FROM_QUERY = '?from=';
 
 /** The document's task is complete: reviewed, or skipped under the earlier behaviour. */
 const isDone = (d: QueueItem): boolean => d.reviewed || !!d.skipped;
@@ -117,8 +805,6 @@ const QUEUE_PAGE_SIZE = 100;
 const LABEL_JOB_POLL_MS = 5000;
 /** Rows per page in the queue table. */
 const QUEUE_ROWS_PER_PAGE = 20;
-
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** What the review is buying: the set's estimated label accuracy, from estimateReviewEffort. */
 interface ReviewImpact {
@@ -147,7 +833,9 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
   const { settings } = useSettingsContext();
   const { setErrorMessage, setSuccessMessage } = useAppContext();
   const { canAnnotate, isAdmin, isAnnotatorOnly, canWorkTestSetQueues, loading: roleLoading } = useUserRole();
+  const intl = useIntl();
   const { formatNumber, locale } = useFormatters();
+  const paginationLabels = usePaginationLabels();
   // An item opened from here keeps this page in its breadcrumbs: under Review Management for an Admin, Queues otherwise.
   const itemOrigin = isAdmin ? 'review' : 'queues';
   const reviewWork = useOptionalReviewWork();
@@ -174,7 +862,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
     if (queueName) onName?.(queueName);
   }, [queueName, onName]);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<QueueLoadError | null>(null);
   const [queueFilter, setQueueFilter] = useState('');
   const [queuePage, setQueuePage] = useState(1);
   // Worst-first until someone sorts by Annotator; then by assignee, either way.
@@ -253,7 +941,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         if (!isCurrentLoad()) return;
         const data = r.data?.getAnnotationQueue ?? null;
         if (!data) {
-          if (!background) setError('The annotation queue could not be loaded.');
+          if (!background) setError({ kind: 'missing' });
           return;
         }
         setQueue(data);
@@ -264,11 +952,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         // rows are actually being shown, for the same reason its success must not
         // replace them.
         if (!background && isCurrentLoad()) {
-          setError(
-            isAuthorizationError(err)
-              ? 'You do not have access to this test set. Ask an Admin to give your account access.'
-              : describeApiError(err, 'load the annotation queue'),
-          );
+          setError(isAuthorizationError(err) ? { kind: 'denied' } : { kind: 'failed', cause: err });
         }
       } finally {
         // Cleared when the LAST foreground load finishes, not when this one does.
@@ -315,7 +999,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
 
   useEffect(() => {
     if (legacyDoc) {
-      const field = legacyField ? `?field=${encodeURIComponent(legacyField)}` : '';
+      const field = legacyField ? `${FIELD_QUERY}${encodeURIComponent(legacyField)}` : '';
       navigate(`${testSetItemPath(testSetId, legacyDoc)}${field}`, { replace: true });
     }
   }, [legacyDoc, legacyField, testSetId, navigate]);
@@ -381,7 +1065,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
       const eligible = new Set((sets.find((t) => t.id === testSetId)?.eligibleAnnotators ?? []).map((e) => e.toLowerCase()));
       setCandidates(annotatorEmails.filter((e) => eligible.has(e.toLowerCase())));
     } catch (err) {
-      setErrorMessage(describeApiError(err, 'list the Annotators'));
+      setErrorMessage(describeApiError(err, messages.actionListAnnotators, intl));
     } finally {
       setCandidatesLoading(false);
     }
@@ -395,12 +1079,12 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         assignable.map((d) => d.objectKey),
         email,
       );
-      setSuccessMessage(`Assigned ${plural(done.length, 'document')} to ${email}.`);
+      setSuccessMessage(intl.formatMessage(messages.assignedDocuments, { count: done.length, email }));
       setAssignOpen(false);
       setSelectedRows([]);
       await loadQueue();
     } catch (err) {
-      setErrorMessage(describeApiError(err, 'assign the documents'));
+      setErrorMessage(describeApiError(err, messages.actionAssign, intl));
     } finally {
       setBulkBusy(null);
     }
@@ -413,11 +1097,11 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         testSetId,
         unassignable.map((d) => d.objectKey),
       );
-      setSuccessMessage(`Unassigned ${plural(done.length, 'document')}.`);
+      setSuccessMessage(intl.formatMessage(messages.unassignedDocuments, { count: done.length }));
       setSelectedRows([]);
       await loadQueue();
     } catch (err) {
-      setErrorMessage(describeApiError(err, 'unassign the documents'));
+      setErrorMessage(describeApiError(err, messages.actionUnassign, intl));
     } finally {
       setBulkBusy(null);
     }
@@ -429,9 +1113,9 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
     reviewWork?.beginMutation();
     try {
       await claimTestSetDocument(testSetId, item.objectKey);
-      setSuccessMessage(`Claimed ${item.objectKey}. Work it in Home › Tasks.`);
+      setSuccessMessage(intl.formatMessage(messages.claimedOne, { name: item.objectKey }));
     } catch (err) {
-      setErrorMessage(describeApiError(err, 'claim the document'));
+      setErrorMessage(describeApiError(err, messages.actionClaim, intl));
     } finally {
       setClaimingKey(null);
     }
@@ -464,14 +1148,10 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
       }
       const claimed = keys.length - failed.length;
       if (claimed > 0) {
-        setSuccessMessage(`Claimed ${claimed} document${claimed === 1 ? '' : 's'}. Work them in Home › Tasks.`);
+        setSuccessMessage(intl.formatMessage(messages.claimedMany, { count: claimed }));
       }
       if (failed.length > 0) {
-        setErrorMessage(
-          `${failed.length} document${failed.length === 1 ? ' was' : 's were'} not claimed, usually because another Annotator took ${
-            failed.length === 1 ? 'it' : 'them'
-          } first: ${failed.join(', ')}`,
-        );
+        setErrorMessage(intl.formatMessage(messages.claimFailed, { count: failed.length, keys: failed.join(', ') }));
       }
       setSelectedRows([]);
     } finally {
@@ -497,7 +1177,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         releaseReasons: ref?.releaseReasons,
       });
     } catch (err) {
-      setErrorMessage(describeApiError(err, 'load the queue settings'));
+      setErrorMessage(describeApiError(err, messages.actionLoadSettings, intl));
     }
   };
 
@@ -512,8 +1192,8 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
   const estimateDecimals = decimalsFor(impact?.estimateConfidence);
 
   const onRowAction = (item: QueueItem, action: string) => {
-    if (action === 'view') navigate(`${testSetItemPath(testSetId, item.objectKey)}?view=source&from=${itemOrigin}`);
-    else if (action === 'annotate') navigate(`${testSetItemPath(testSetId, item.objectKey)}?from=${itemOrigin}`);
+    if (action === 'view') navigate(`${testSetItemPath(testSetId, item.objectKey)}${VIEW_SOURCE_QUERY}${itemOrigin}`);
+    else if (action === 'annotate') navigate(`${testSetItemPath(testSetId, item.objectKey)}${FROM_QUERY}${itemOrigin}`);
     else if (action === 'claim') void handleClaim(item);
     else if (action === 'assign') {
       setSelectedRows([item]);
@@ -526,12 +1206,12 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
     setDeleteBusy(true);
     try {
       await client.graphql({ query: removeDocumentsFromTestSet, variables: { testSetId, fileNames: [deleting.objectKey] } });
-      setSuccessMessage(`Removed ${deleting.objectKey} from the test set.`);
+      setSuccessMessage(intl.formatMessage(messages.removed, { name: deleting.objectKey }));
       setSelectedRows((prev) => prev.filter((d) => d.objectKey !== deleting.objectKey));
       setDeleting(null);
       await loadQueue();
     } catch (err) {
-      setErrorMessage(describeApiError(err, 'remove the document'));
+      setErrorMessage(describeApiError(err, messages.actionRemove, intl));
     } finally {
       setDeleteBusy(false);
     }
@@ -571,23 +1251,56 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
    */
   const showReviewedControl = !showReviewed ? (
     <Button iconName="status-positive" onClick={revealReviewed}>
-      Show reviewed documents
+      <FormattedMessage {...messages.showReviewed} />
     </Button>
   ) : isLoading && !queueIncludesReviewed ? (
     <Box fontSize="body-s" color="text-body-secondary">
-      <Spinner /> Loading reviewed documents…
+      <Spinner /> <FormattedMessage {...messages.loadingReviewed} />
     </Box>
   ) : null;
 
   if (!roleLoading && !canAnnotate) {
     return (
-      <ContentLayout header={<Header variant="h1">Edit</Header>}>
-        <Alert type="error" header="Not available for your account">
-          Editing ground truth requires an Annotator, Author or Admin role.
+      <ContentLayout
+        header={
+          <Header variant="h1">
+            <FormattedMessage {...messages.editTitle} />
+          </Header>
+        }
+      >
+        <Alert type="error" header={intl.formatMessage(messages.notAvailableHeader)}>
+          <FormattedMessage {...messages.notAvailableBody} />
         </Alert>
       </ContentLayout>
     );
   }
+
+  const errorText =
+    error === null
+      ? null
+      : error.kind === 'missing'
+        ? intl.formatMessage(messages.queueMissing)
+        : error.kind === 'denied'
+          ? intl.formatMessage(messages.queueDenied)
+          : describeApiError(error.cause, messages.actionLoadQueue, intl);
+
+  // A stored estimate confidence this version does not know is shown as the server sent it.
+  const evidenceNote = (confidence: string): string => {
+    switch (confidence) {
+      case 'prior':
+        return intl.formatMessage(messages.evidencePrior);
+      case 'measured':
+        return intl.formatMessage(messages.evidenceMeasured);
+      case 'partially-measured':
+        return intl.formatMessage(messages.evidencePartiallyMeasured);
+      case 'unreliable':
+        return intl.formatMessage(messages.evidenceUnreliable);
+      default:
+        return intl.formatMessage(messages.evidenceOther, { confidence: confidence.replace('-', ' ') });
+    }
+  };
+
+  const statusOptions: SelectProps.Option[] = STATUS_FILTER_OPTIONS.map((o) => ({ value: o.value, label: intl.formatMessage(o.label) }));
 
   // Queue counts over the documents still to complete: pending (unassigned), assigned.
   const openDocs = (queue?.documents ?? []).filter((d) => !isDone(d));
@@ -610,11 +1323,11 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
             variant="h1"
             description={
               <>
-                Review the documents with the most confidence alerts first — each one corrected removes the most likely errors.
+                <FormattedMessage {...messages.pageDescription} />
                 {draft && (
                   <>
                     {' '}
-                    <VersionBadge text={versionBadgeText(draft)} hover={draftBadgeHover(draft)} />
+                    <VersionBadge text={versionBadgeLabel(intl, draft)} hover={draftBadgeHoverText(intl, draft)} />
                   </>
                 )}
               </>
@@ -623,39 +1336,53 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
               <SpaceBetween direction="horizontal" size="xs" alignItems="center">
                 {isAdmin && (
                   <Button iconName="settings" onClick={() => void openSettings()}>
-                    Settings
+                    <FormattedMessage {...messages.settings} />
                   </Button>
                 )}
                 {!isAnnotatorOnly && (
                   <CopyToClipboard
                     variant="button"
-                    copyButtonText="Copy queue link"
+                    copyButtonText={intl.formatMessage(messages.copyLink)}
                     textToCopy={queueLink}
-                    copySuccessText="Queue link copied"
-                    copyErrorText="Could not copy the queue link"
+                    copySuccessText={intl.formatMessage(messages.linkCopied)}
+                    copyErrorText={intl.formatMessage(messages.copyFailed)}
                   />
                 )}
               </SpaceBetween>
             }
           >
-            {`Test set: ${queue?.name || testSetId}`}
+            {intl.formatMessage(messages.title, { name: queue?.name || testSetId })}
           </Header>
         </SpaceBetween>
       }
     >
       <SpaceBetween size="l">
-        {!testSetBucket && <Alert type="error">TestSetBucket is not configured in settings.</Alert>}
-        {error && (
-          <Alert type="error" action={<Button onClick={() => void loadQueue()}>Retry</Button>}>
-            {error}
+        {!testSetBucket && (
+          <Alert type="error">
+            <FormattedMessage {...messages.bucketMissing} />
+          </Alert>
+        )}
+        {errorText && (
+          <Alert
+            type="error"
+            action={
+              <Button onClick={() => void loadQueue()}>
+                <FormattedMessage {...messages.retry} />
+              </Button>
+            }
+          >
+            {errorText}
           </Alert>
         )}
         {/* Not an error, since the set is still annotatable, but working toward v5 while
-            believing you are adding to v2 is worth interrupting for. */}
-        {staleLinkVersion && (
-          <Alert type="warning" header={`This link refers to version ${staleLinkVersion}, which is closed`}>
-            That version has been published. You are now annotating toward version {draft?.draftVersion}; the link in your address bar is
-            out of date.{!isAnnotatorOnly && ' Use Copy queue link for the current one.'}
+            believing you are adding to v2 is worth interrupting for. A stale version
+            implies an open draft (staleLinkVersion compares against it). */}
+        {staleLinkVersion && draft && (
+          <Alert type="warning" header={intl.formatMessage(messages.staleHeader, { version: staleLinkVersion })}>
+            <FormattedMessage
+              {...(isAnnotatorOnly ? messages.staleBody : messages.staleBodyWithCopy)}
+              values={{ version: draft.draftVersion }}
+            />
           </Alert>
         )}
 
@@ -663,42 +1390,52 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
           <QueueProgress
             count={completedDocs}
             total={queue.totalDocs}
-            countLabel="completed"
-            description="Shared across everyone annotating this test set"
+            countLabel={PROGRESS_COUNT}
+            description={intl.formatMessage(messages.progressDescription)}
           />
         )}
 
         {queue && (
-          <Container header={<Header variant="h2">Key Metrics</Header>}>
+          <Container
+            header={
+              <Header variant="h2">
+                <FormattedMessage {...messages.keyMetrics} />
+              </Header>
+            }
+          >
             <SpaceBetween size="l">
               {/* One grid for every metric, so a second row stays in the first row's columns. */}
               <ColumnLayout columns={4} variant="text-grid">
-                {metric('Status', `${progressPct}%`, `${completedDocs} of ${queue.totalDocs} documents completed`)}
-                {metric('Pending', pendingCount, 'not assigned yet')}
-                {metric('Assigned', assignedCount, 'assigned to an Annotator')}
-                {metric('Annotators', annotatorCount, 'Annotators with assigned documents')}
+                {metric(
+                  intl.formatMessage(messages.metricStatus),
+                  formatPercent(progressPct / 100, locale, { fractionDigits: 0 }),
+                  intl.formatMessage(messages.statusNote, { completed: completedDocs, total: queue.totalDocs }),
+                )}
+                {metric(intl.formatMessage(messages.metricPending), pendingCount, intl.formatMessage(messages.pendingNote))}
+                {metric(intl.formatMessage(messages.metricAssigned), assignedCount, intl.formatMessage(messages.assignedNote))}
+                {metric(intl.formatMessage(messages.metricAnnotators), annotatorCount, intl.formatMessage(messages.annotatorsNote))}
                 {impact &&
                   metric(
-                    'Estimated label accuracy',
+                    intl.formatMessage(messages.metricAccuracy),
                     formatPct(1 - impact.baselineError, locale, estimateDecimals),
                     impact.residualError < impact.baselineError
-                      ? `${formatPct(1 - impact.residualError, locale, estimateDecimals)} after the recommended review`
-                      : 'reviewing more will refine this',
+                      ? intl.formatMessage(messages.accuracyAfterReview, {
+                          accuracy: formatPct(1 - impact.residualError, locale, estimateDecimals),
+                        })
+                      : intl.formatMessage(messages.accuracyRefine),
                   )}
                 {impact &&
                   metric(
-                    'Evidence',
+                    intl.formatMessage(messages.metricEvidence),
                     formatNumber(impact.totalObservations),
                     /* `prior` means the number comes from other sets; reviewing changes that. */
-                    impact.estimateConfidence === 'prior'
-                      ? 'measurements — estimate still based on other sets'
-                      : `measurements — ${impact.estimateConfidence.replace('-', ' ')} on this set`,
+                    evidenceNote(impact.estimateConfidence),
                   )}
               </ColumnLayout>
               {/* Worst-first ordering only ranks the documents inspected so far. */}
               {queue.inspectedDocs != null && queue.inspectedDocs < queue.totalDocs && (
                 <Box fontSize="body-s" color="text-body-secondary">
-                  Ordering covers the {queue.inspectedDocs} documents examined so far, not all {queue.totalDocs}.
+                  <FormattedMessage {...messages.orderingCovers} values={{ inspected: queue.inspectedDocs, total: queue.totalDocs }} />
                 </Box>
               )}
             </SpaceBetween>
@@ -708,15 +1445,17 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         {isAdmin && queue && <QueueAnnotatorsTable rows={annotatorRows} loading={eligibleAnnotators == null} />}
 
         {labelJobRunning && (
-          <Alert type="info" header="Draft labeling in progress">
+          <Alert type="info" header={intl.formatMessage(messages.labelingHeader)}>
             <SpaceBetween size="xs">
               <Box>
-                {queue?.labelJobLabeled ?? 0} of {queue?.labelJobTotal ?? 0} document(s) labeled. Documents appear in the queue as they
-                finish — this page refreshes itself, no need to reload.
+                <FormattedMessage
+                  {...messages.labelingProgress}
+                  values={{ labeled: queue?.labelJobLabeled ?? 0, total: queue?.labelJobTotal ?? 0 }}
+                />
               </Box>
               {queue?.documents.length === 0 && (
                 <Box fontSize="body-s" color="text-body-secondary">
-                  Nothing to annotate yet. The first documents usually take a couple of minutes.
+                  <FormattedMessage {...messages.labelingEmpty} />
                 </Box>
               )}
             </SpaceBetween>
@@ -724,20 +1463,20 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         )}
 
         {summariesBuilding && (
-          <Alert type="info" header="Preparing this queue">
-            {`Reading the labels of this test set's documents (${queue?.documents.length ?? 0} of ${queue?.totalDocs ?? 0} ready). This happens once, in the background; this page refreshes itself.`}
+          <Alert type="info" header={intl.formatMessage(messages.preparingHeader)}>
+            <FormattedMessage {...messages.preparingBody} values={{ ready: queue?.documents.length ?? 0, total: queue?.totalDocs ?? 0 }} />
           </Alert>
         )}
 
         {isLoading && !queue && (
           <Box textAlign="center" padding="xl">
-            <Spinner /> Loading the queue…
+            <Spinner /> <FormattedMessage {...messages.loadingQueue} />
           </Box>
         )}
 
         {queue && queue.documents.length === 0 && !error && !labelJobRunning && !summariesBuilding && (
-          <Alert type="success" header="Queue complete" action={showReviewedControl}>
-            Every document in this test set has been reviewed. Open a reviewed document to check or change its labels.
+          <Alert type="success" header={intl.formatMessage(messages.completeHeader)} action={showReviewedControl}>
+            <FormattedMessage {...messages.completeBody} />
           </Alert>
         )}
 
@@ -753,85 +1492,87 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
               setQueuePage(1);
             }}
             loading={isLoading}
-            loadingText="Loading the queue"
+            loadingText={intl.formatMessage(messages.tableLoading)}
             selectionType={isAdmin || claimsWork ? 'multi' : undefined}
             // An Annotator selects documents to claim, so only claimable rows can be picked.
             isItemDisabled={isAdmin ? undefined : (item) => !isClaimable(item)}
             selectedItems={selectedRows}
             onSelectionChange={({ detail }) => setSelectedRows(detail.selectedItems)}
             ariaLabels={{
-              selectionGroupLabel: 'Document selection',
-              allItemsSelectionLabel: () => 'Select all documents on this page',
-              itemSelectionLabel: (_, item) => `Select ${item.objectKey}`,
+              selectionGroupLabel: intl.formatMessage(messages.selectionGroup),
+              allItemsSelectionLabel: () => intl.formatMessage(messages.selectAll),
+              itemSelectionLabel: (_, item) => intl.formatMessage(messages.selectItem, { name: item.objectKey }),
             }}
             header={
               <Header
-                counter={`(${filteredQueue.length})`}
-                description={
-                  isAdmin
-                    ? 'Worst-first: the documents with the most confidence alerts come first. Select documents to assign them to an Annotator.'
-                    : claimsWork
-                      ? 'Worst-first: the documents with the most confidence alerts come first. Select documents nobody holds and Claim them to work them in Home › Tasks.'
-                      : 'Worst-first: the documents with the most confidence alerts come first.'
-                }
+                counter={`(${formatNumber(filteredQueue.length)})`}
+                description={intl.formatMessage(
+                  isAdmin ? messages.tableDescriptionAdmin : claimsWork ? messages.tableDescriptionClaim : messages.tableDescription,
+                )}
                 actions={
                   claimsWork ? (
                     <Button
                       variant="primary"
                       disabled={claimable.length === 0 || bulkBusy !== null || claimingKey !== null}
-                      disabledReason={claimable.length === 0 ? 'Select documents nobody holds yet' : undefined}
+                      disabledReason={claimable.length === 0 ? intl.formatMessage(messages.claimDisabled) : undefined}
                       loading={bulkBusy === 'claim'}
                       onClick={() => void handleBulkClaim()}
                     >
-                      {claimable.length > 0 ? `Claim (${claimable.length})` : 'Claim'}
+                      {claimable.length > 0
+                        ? intl.formatMessage(messages.claimCount, { count: claimable.length })
+                        : intl.formatMessage(messages.claim)}
                     </Button>
                   ) : (
                     isAdmin && (
                       <SpaceBetween direction="horizontal" size="xs">
                         <Button
                           disabled={unassignable.length === 0 || bulkBusy !== null}
-                          disabledReason={unassignable.length === 0 ? 'Select assigned documents' : undefined}
+                          disabledReason={unassignable.length === 0 ? intl.formatMessage(messages.unassignDisabled) : undefined}
                           loading={bulkBusy === 'unassign'}
                           onClick={() => void handleUnassign()}
                         >
-                          {unassignable.length > 0 ? `Unassign (${unassignable.length})` : 'Unassign'}
+                          {unassignable.length > 0
+                            ? intl.formatMessage(messages.unassignCount, { count: unassignable.length })
+                            : intl.formatMessage(messages.unassign)}
                         </Button>
                         <Button
                           variant="primary"
                           disabled={assignable.length === 0 || bulkBusy !== null}
-                          disabledReason={assignable.length === 0 ? 'Select documents that still need review' : undefined}
+                          disabledReason={assignable.length === 0 ? intl.formatMessage(messages.assignDisabled) : undefined}
                           onClick={() => void openAssign()}
                         >
-                          {assignable.length > 0 ? `Assign to… (${assignable.length})` : 'Assign to…'}
+                          {assignable.length > 0
+                            ? intl.formatMessage(messages.assignToCount, { count: assignable.length })
+                            : intl.formatMessage(messages.assignTo)}
                         </Button>
                       </SpaceBetween>
                     )
                   )
                 }
               >
-                Documents
+                <FormattedMessage {...messages.documents} />
               </Header>
             }
             filter={
               <SpaceBetween direction="horizontal" size="xs" alignItems="center">
                 <TextFilter
                   filteringText={queueFilter}
-                  filteringPlaceholder="Find a document"
-                  filteringAriaLabel="Find a document"
+                  filteringPlaceholder={intl.formatMessage(messages.findDocument)}
+                  filteringAriaLabel={intl.formatMessage(messages.findDocument)}
                   onChange={({ detail }) => {
                     setQueueFilter(detail.filteringText);
                     setQueuePage(1);
                   }}
-                  countText={queueFilter ? `${filteredQueue.length} match${filteredQueue.length === 1 ? '' : 'es'}` : ''}
+                  countText={queueFilter ? intl.formatMessage(messages.matches, { count: filteredQueue.length }) : ''}
                 />
                 <Select
-                  selectedOption={STATUS_FILTER_OPTIONS.find((o) => o.value === statusFilter) ?? STATUS_FILTER_OPTIONS[0]}
+                  selectedOption={statusOptions.find((o) => o.value === statusFilter) ?? statusOptions[0]}
                   onChange={({ detail }) => {
                     setStatusFilter(detail.selectedOption.value as DocStatusFilter);
                     setQueuePage(1);
                   }}
-                  options={STATUS_FILTER_OPTIONS}
-                  ariaLabel="Filter by status"
+                  options={statusOptions}
+                  ariaLabel={intl.formatMessage(messages.filterByStatus)}
                 />
                 {showReviewedControl}
               </SpaceBetween>
@@ -839,58 +1580,62 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
             columnDefinitions={[
               {
                 id: 'document',
-                header: 'Document',
+                header: intl.formatMessage(messages.colDocument),
                 isRowHeader: true,
                 cell: (item) => <Link href={testSetAnnotateHref(testSetId, item.objectKey, itemOrigin)}>{item.objectKey}</Link>,
               },
-              { id: 'labels', header: 'Labels', cell: (item) => renderLabelSource(item.labelSource) ?? '—' },
+              { id: 'labels', header: intl.formatMessage(messages.colLabels), cell: (item) => renderLabelSource(item.labelSource) ?? '—' },
               {
                 id: 'confidence',
-                header: 'Confidence',
+                header: intl.formatMessage(messages.colConfidence),
                 cell: (item) =>
                   renderAlertCount(item.alertCount, item.fieldCount, item.minConfidence, item.confidenceThreshold, locale) ?? '—',
               },
               {
                 id: 'annotator',
-                header: 'Annotator',
+                header: intl.formatMessage(messages.colAnnotator),
                 sortingField: ANNOTATOR_SORTING_COLUMN.sortingField,
                 cell: (item) => item.assignedTo ?? '—',
               },
               {
                 id: 'actions',
-                header: <span className="idp-visually-hidden">Actions</span>,
+                header: (
+                  <span className="idp-visually-hidden">
+                    <FormattedMessage {...messages.colActions} />
+                  </span>
+                ),
                 width: 60,
                 cell: (item) => (
                   <ButtonDropdown
                     variant="inline-icon"
-                    ariaLabel={`Actions for ${item.objectKey}`}
+                    ariaLabel={intl.formatMessage(messages.rowActions, { name: item.objectKey })}
                     expandToViewport
                     loading={claimingKey === item.objectKey}
                     items={[
-                      { id: 'view', text: 'View' },
-                      { id: 'annotate', text: 'Edit' },
+                      { id: 'view', text: intl.formatMessage(messages.view) },
+                      { id: 'annotate', text: intl.formatMessage(messages.edit) },
                       ...(claimsWork
                         ? [
                             {
                               id: 'claim',
-                              text: 'Claim',
+                              text: intl.formatMessage(messages.claim),
                               disabled: !isClaimable(item) || claimingKey !== null || bulkBusy !== null,
                               disabledReason: item.claimedByMe
-                                ? 'This document is assigned to you'
+                                ? intl.formatMessage(messages.assignedToYou)
                                 : item.assignedTo
-                                  ? `Assigned to ${item.assignedTo}`
+                                  ? intl.formatMessage(messages.assignedTo, { email: item.assignedTo })
                                   : isDone(item)
-                                    ? 'This document is complete'
+                                    ? intl.formatMessage(messages.documentComplete)
                                     : claimingKey !== null
-                                      ? 'Claiming…'
+                                      ? intl.formatMessage(messages.claiming)
                                       : undefined,
                             },
                           ]
                         : []),
                       ...(isAdmin
                         ? [
-                            { id: 'assign', text: item.assignedTo ? 'Reassign' : 'Assign' },
-                            { id: 'delete', text: 'Delete' },
+                            { id: 'assign', text: intl.formatMessage(item.assignedTo ? messages.reassign : messages.assign) },
+                            { id: 'delete', text: intl.formatMessage(messages.delete) },
                           ]
                         : []),
                     ]}
@@ -904,16 +1649,16 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
                 <SpaceBetween size="xs">
                   <Box>
                     {queueFilter
-                      ? queueEmptyText(queueFilter)
+                      ? queueEmptyText(intl, queueFilter)
                       : !queue?.totalDocs
-                        ? 'This test set has no documents yet.'
-                        : 'No documents match this filter. Choose All documents to see the rest of the set.'}
+                        ? intl.formatMessage(messages.emptyNoDocuments)
+                        : intl.formatMessage(messages.emptyFiltered)}
                   </Box>
                   {/* A search can come up empty because the status filter hides reviewed
                       documents; say so, since the reveal is in the filter bar above. */}
                   {queueFilter && !showReviewed && (
                     <Box fontSize="body-s" color="text-body-secondary">
-                      {REVIEWED_HIDDEN_HINT}
+                      <FormattedMessage {...annotationEditMessages.reviewedHiddenHint} />
                     </Box>
                   )}
                 </SpaceBetween>
@@ -925,6 +1670,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
                   currentPageIndex={queuePage}
                   pagesCount={queuePageCount}
                   onChange={({ detail }) => setQueuePage(detail.currentPageIndex)}
+                  ariaLabels={paginationLabels}
                 />
               )
             }
@@ -934,21 +1680,21 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
       <Modal
         visible={!!deleting}
         onDismiss={() => setDeleting(null)}
-        header="Delete document"
+        header={intl.formatMessage(messages.deleteHeader)}
         footer={
           <Box float="right">
             <SpaceBetween direction="horizontal" size="xs">
               <Button variant="link" onClick={() => setDeleting(null)}>
-                Cancel
+                <FormattedMessage {...messages.cancel} />
               </Button>
               <Button variant="primary" loading={deleteBusy} onClick={() => void confirmDelete()}>
-                Delete
+                <FormattedMessage {...messages.delete} />
               </Button>
             </SpaceBetween>
           </Box>
         }
       >
-        {deleting ? `Remove ${deleting.objectKey} and its labels from this test set? Published versions are not changed.` : null}
+        {deleting ? <FormattedMessage {...messages.deleteBody} values={{ name: deleting.objectKey }} /> : null}
       </Modal>
       <QueueDefinitionModal
         visible={!!settingsTarget}
@@ -959,7 +1705,7 @@ const AnnotationQueuePage = ({ onName }: AnnotationQueuePageProps): React.JSX.El
         annotatorsLoading={false}
         onDismiss={() => setSettingsTarget(null)}
         onSaved={(_, saved) => {
-          setSuccessMessage('Saved the queue settings.');
+          setSuccessMessage(intl.formatMessage(messages.settingsSaved));
           setSettingsTarget(null);
           if (saved) setEligibleAnnotators([...(saved.eligibleAnnotators ?? [])]);
           void loadQueue();

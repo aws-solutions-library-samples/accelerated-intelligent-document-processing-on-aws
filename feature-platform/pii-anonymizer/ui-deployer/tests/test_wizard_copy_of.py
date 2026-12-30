@@ -8,7 +8,8 @@ and class patterns included. The host saves a Save as Profile whose copied setti
 no longer pass its save checks with a warning only when ``customConfig`` names the
 source in ``copyOf``, as the host's own copy flow does; without it the save is
 refused. ``hostGraphql.ts`` reaches the host through a window global and imports
-nothing, so it runs here under plain ``node``, which strips the TypeScript types.
+nothing but ``./i18n.generated.ts``; both hold only TypeScript that plain ``node``
+strips, so it runs here under plain ``node``.
 """
 
 from __future__ import annotations

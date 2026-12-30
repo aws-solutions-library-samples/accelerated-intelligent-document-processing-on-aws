@@ -220,7 +220,17 @@ class _Runner:
         if step == self.fail:
             return 2
         if step == "run build:checked":
-            _build_dir(Path(cwd))
+            build = _build_dir(Path(cwd))
+            # what src/ui/scripts/third-party-notices.mjs writes
+            (build / "THIRD-PARTY-LICENSES.txt").write_text(
+                "The GenAI IDP Accelerator web UI includes the following "
+                "third-party software/licensing:\n"
+            )
+            graph = env.get("IDP_UI_MODULE_GRAPH")
+            if graph:  # what src/ui/scripts/vite-plugin-module-graph.mjs writes
+                Path(graph).write_text(
+                    json.dumps({"schemaVersion": 1, "modules": {}, "assets": []})
+                )
         return 0
 
 
