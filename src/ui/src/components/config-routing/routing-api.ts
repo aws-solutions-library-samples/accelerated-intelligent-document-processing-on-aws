@@ -11,7 +11,8 @@ import {
   validateRoutingCondition as validateRoutingConditionQuery,
 } from '../../graphql/generated';
 import type { RoutingConditionCheck, RoutingTestResult } from '../../graphql/generated/operation-types';
-import { readRouting, type RoutingCondition, type RoutingConfig } from './routing-types';
+import { outcomeOf, type OutcomeDraft } from './routing-actions';
+import { ACTION_OVERRIDE, ACTION_RUN_FROM, readRouting, type RoutingCondition, type RoutingConfig } from './routing-types';
 
 const client = generateClient();
 
@@ -30,15 +31,33 @@ export const testRoutingTable = async (objectKey: string, routing?: RoutingConfi
   return r.data.testRoutingTable;
 };
 
-/** The inputs a test read, as name and value pairs. The server sends them as JSON text. */
-export const testInputs = (result: Pick<RoutingTestResult, 'inputs'>): [string, unknown][] => {
-  if (!result.inputs) return [];
+/** A JSON object field of a test's answer, which arrives as JSON text or as the object; null when it is neither. */
+const jsonObject = (value: unknown): Record<string, unknown> | null => {
+  if (!value) return null;
   try {
-    const parsed: unknown = typeof result.inputs === 'string' ? JSON.parse(result.inputs) : result.inputs;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.entries(parsed) : [];
+    const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
   } catch {
-    return [];
+    return null;
   }
+};
+
+/** The inputs a test read, as name and value pairs. The server sends them as JSON text. */
+export const testInputs = (result: Pick<RoutingTestResult, 'inputs'>): [string, unknown][] =>
+  Object.entries(jsonObject(result.inputs) ?? {});
+
+/**
+ * The outcome a test answered with when it runs the document again (`run_from`) or
+ * overrides settings (`override`), as the outcome editor holds one. Null for a queue or no
+ * review, which the decision already says.
+ */
+export const testOutcome = (result: Pick<RoutingTestResult, 'outcomeKind' | 'startAt' | 'profile' | 'overrides'>): OutcomeDraft | null => {
+  const overrides = jsonObject(result.overrides) ?? undefined;
+  if (result.outcomeKind === 'run_from') {
+    return outcomeOf([{ type: ACTION_RUN_FROM, start_at: result.startAt ?? '', profile: result.profile ?? '', overrides }]);
+  }
+  if (result.outcomeKind === 'override') return outcomeOf([{ type: ACTION_OVERRIDE, overrides }]);
+  return null;
 };
 
 /** The routing section as DMN XML. */

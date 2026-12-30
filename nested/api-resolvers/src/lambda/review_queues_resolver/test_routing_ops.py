@@ -10,6 +10,8 @@ and that the review table is left exactly as it was.
 """
 
 import json
+import re
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import boto3
@@ -21,6 +23,7 @@ import idp_common.s3 as s3_module
 from idp_common.api_adapter import ResourceNotFound
 from idp_common.config.models import IDPConfig
 from idp_common.config.routing_models import (
+    RoutingAction,
     RoutingCondition,
     RoutingConfig,
     RoutingRule,
@@ -39,6 +42,8 @@ REGION = "us-east-1"
 TABLE = "hitl"
 KEY = "claims/invoice.pdf"
 RESULT_URI = f"s3://out/{KEY}/sections/1/result.json"
+SCHEMA = Path(__file__).resolve().parents[2] / "api" / "schema.graphql"
+MODEL = "us.anthropic.claude-sonnet-4-6"
 INVOICE = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "Invoice",
@@ -65,6 +70,29 @@ def _routing(queue="high-value", reason=""):
         rules=[_rule("big", queue, "Invoices over 10,000", reason)] + builtin_rules()
     )
     return RoutingConfig(tables=[table])
+
+
+def _rerun(profile="careful", overrides=None):
+    """A table whose first rule runs the document again from extraction."""
+    rule = _rule("big", "high-value", "Invoices over 10,000")
+    rule.actions = [
+        RoutingAction(
+            type="run_from",
+            start_at="extraction",
+            profile=profile,
+            overrides=overrides or {},
+        )
+    ]
+    return RoutingConfig(tables=[RoutingTable(rules=[rule] + builtin_rules())])
+
+
+def _schema_fields(type_name):
+    """The field names the schema declares for an object type."""
+    body = re.search(
+        rf"^type {type_name}\b[^{{]*\{{(.*?)^\}}", SCHEMA.read_text(), re.M | re.S
+    )
+    assert body, f"no type {type_name} in {SCHEMA}"
+    return set(re.findall(r"^\s*(\w+)\s*:", body.group(1), re.M))
 
 
 def _config(routing=None):
@@ -209,6 +237,65 @@ class TestTheSavedTable:
         assert result["matchedRuleId"] is None
         assert result["placedQueue"] is None
         assert (result["reason"], result["reasonSource"]) == (None, None)
+
+
+class TestARunAgainOutcome:
+    """A run_from outcome names the step, the profile and the overrides. The
+    Routing Rules tab reads them through the schema, so the schema declares them."""
+
+    def test_the_answer_names_the_step_the_profile_and_the_overrides(self, module):
+        module.config = _config(_rerun(overrides={"extraction.model": MODEL}))
+
+        result = _test(module)
+
+        assert {
+            name: result[name]
+            for name in (
+                "decision",
+                "matchedRuleId",
+                "outcomeKind",
+                "startAt",
+                "profile",
+                "overrides",
+                "outcomeQueue",
+                "placedQueue",
+                "reason",
+            )
+        } == {
+            "decision": "rerun",
+            "matchedRuleId": "big",
+            "outcomeKind": "run_from",
+            "startAt": "extraction",
+            "profile": "careful",
+            "overrides": {"extraction.model": MODEL},
+            # A run again holds the document in no queue.
+            "outcomeQueue": None,
+            "placedQueue": None,
+            "reason": None,
+        }
+
+    def test_a_run_again_under_the_documents_own_profile_names_none(self, module):
+        module.config = _config(
+            _rerun(profile="", overrides={"extraction.model": MODEL})
+        )
+
+        result = _test(module)
+
+        assert (result["startAt"], result["profile"]) == ("extraction", "")
+        assert result["overrides"] == {"extraction.model": MODEL}
+
+    def test_a_run_again_with_no_overrides_carries_none(self, module):
+        module.config = _config(_rerun())
+
+        assert _test(module)["overrides"] is None
+
+    @pytest.mark.parametrize("routing", ["queue", "run_from"])
+    def test_the_schema_declares_every_field_of_the_answer(self, module, routing):
+        """A field the schema lacks is one the UI's query and types cannot read."""
+        if routing == "run_from":
+            module.config = _config(_rerun(overrides={"extraction.model": MODEL}))
+
+        assert set(_test(module)) == _schema_fields("RoutingTestResult")
 
 
 class TestATableThatIsNotSaved:
