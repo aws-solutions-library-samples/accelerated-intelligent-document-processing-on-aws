@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -287,8 +288,6 @@ def scan_built_images(
     archives. The layer scans are cached beside them. Both publishers call this, so
     the main release and an extension read their images the same way.
     """
-    import os
-
     cache = Path(work_dir) / "cache"
     return scan_images(
         Path(layout_dir),

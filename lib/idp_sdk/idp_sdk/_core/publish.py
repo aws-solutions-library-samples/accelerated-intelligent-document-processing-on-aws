@@ -1233,7 +1233,7 @@ STDERR:
         """Start reading the image layout for the third-party notice, in parallel.
 
         Returns ``(future, executor)``; the future's result is what
-        ``third_party.scan_images`` read (``None`` with no layout). The layer scans
+        ``third_party.scan_built_images`` read (``None`` with no layout). The layer scans
         are cached by layer digest under the image engine's cache, so a re-run
         reads only the layers it has not read before.
         """

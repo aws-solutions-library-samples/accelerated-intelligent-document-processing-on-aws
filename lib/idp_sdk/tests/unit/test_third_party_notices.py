@@ -99,6 +99,7 @@ def rpm_header(
     license: str = "MIT",
     vendor: str = "Amazon Linux",
     signed: bool = True,
+    algorithm: int = 8,
 ) -> bytes:
     """A real rpm v4 header blob (the database form, without the lead magic)."""
     entries: list[tuple[int, int, bytes, int]] = []
@@ -130,9 +131,18 @@ def rpm_header(
         1116,
         [directories.index("/" + path.rsplit("/", 1)[0] + "/") for path, _, _ in files],
     )
-    strings(1035, [hashlib.sha256(data).hexdigest() for _, data, _ in files])
+    hasher = {1: "md5", 2: "sha1", 8: "sha256", 9: "sha384", 10: "sha512"}.get(
+        algorithm, "sha256"
+    )
+    strings(
+        1035,
+        [
+            hashlib.new(hasher, data, usedforsecurity=False).hexdigest()
+            for _, data, _ in files
+        ],
+    )
     ints(1037, [flags for _, _, flags in files])
-    ints(5011, [8])
+    ints(5011, [algorithm])
     if signed:
         packet = _signature_packet(bytes.fromhex("e951904ad832c631"))
         entries.append((268, 7, packet, len(packet)))
@@ -550,6 +560,17 @@ def test_signed_unmodified_os_packages_are_referred_to_their_distribution(
     distribution = entry(text, "Amazon Linux 2023 packages")
     assert "The image good holds 2 Amazon Linux 2023 packages" in distribution
     assert "dnf download --source <package>" in distribution
+    # The sentence names every exception the check makes, and how many it compared.
+    flat_text = flat(distribution)
+    assert "each of the 4 files the package manager recorded a digest" in flat_text
+    assert (
+        "configuration files, ghost files and files whose verify flags omit the digest"
+        in flat_text
+    )
+    assert (
+        "files under /var/task, /var/lang, /var/runtime, /opt, /usr/local, /tmp"
+        in flat_text
+    )
 
 
 def test_a_changed_or_unsigned_package_is_listed_in_full_with_the_reason(
@@ -632,6 +653,7 @@ def test_debian_packages_are_checked_against_their_md5sums_and_sources(tmp_path)
     )
     debian = entry(built.text(), "Debian GNU/Linux 12 (bookworm) packages")
     assert "apt-get source <package>" in debian and "Debian archive keyring" in debian
+    assert "which a slim Debian image tells dpkg not to unpack" in flat(debian)
     libhello = next(e for e in built.entries if e.component.name == "libhello")
     assert sorted(libhello.component.listed_images) == ["debian-patched"]
     assert any(
@@ -1338,9 +1360,6 @@ def test_the_extension_operations_build_and_upload_a_notice(tmp_path, monkeypatc
             ui_bundle="demo ui-bundle.js",
             version="1.0.0",
             product="Demo",
-            s3_client=s3,
-            bucket="notice-bucket",
-            version_prefix="extensions/demo/1.0.0",
             log=lambda _l: None,
             ui_graph=str(graph),
             first_party_licence="the extension's own licence",
@@ -1381,9 +1400,6 @@ def test_the_extension_operations_build_and_upload_a_notice(tmp_path, monkeypatc
             ui_bundle="demo ui-bundle.js",
             version="1.0.0",
             product="Demo",
-            s3_client=s3,
-            bucket="notice-bucket",
-            version_prefix="extensions/demo/1.0.0",
             log=lambda _l: None,
             ui_graph=str(graph),
             ui_notice_file=str(tmp_path / "missing" / "THIRD-PARTY-LICENSES.txt"),
@@ -1405,9 +1421,6 @@ def test_the_extension_operations_build_and_upload_a_notice(tmp_path, monkeypatc
             ui_bundle="demo ui-bundle.js",
             version="1.0.0",
             product="Demo",
-            s3_client=s3,
-            bucket="notice-bucket",
-            version_prefix="extensions/demo/1.0.0",
             log=lambda _l: None,
         )
         assert [
@@ -1421,9 +1434,6 @@ def test_the_extension_operations_build_and_upload_a_notice(tmp_path, monkeypatc
                 ui_bundle="demo ui-bundle.js",
                 version="1.0.0",
                 product="Demo",
-                s3_client=s3,
-                bucket="notice-bucket",
-                version_prefix="extensions/demo/1.0.0",
                 log=lambda _l: None,
             )
 
@@ -1826,6 +1836,10 @@ def test_code_that_only_carries_a_licence_like_name_is_not_licence_text():
 def _debian_image(tmp_path, name, *, sources=None, drop=()):
     files = {
         "var/lib/dpkg/status": b"Package: hello\nStatus: install ok installed\nVersion: 2.10-3\n",
+        "var/lib/dpkg/info/hello.md5sums": (
+            hashlib.md5(b"hi", usedforsecurity=False).hexdigest() + "  usr/bin/hello\n"
+        ).encode(),
+        "usr/bin/hello": b"hi",
         "usr/bin/dpkg": b"dpkg",
         "usr/bin/apt-get": b"apt",
         "usr/share/doc/hello/copyright": b"License: GPL-2+\n",
@@ -2387,3 +2401,64 @@ def test_a_layout_that_already_carries_the_notices_reads_the_same(tmp_path):
     assert [c.key for c in again.inventory.components] == [
         c.key for c in first.inventory.components
     ]
+
+
+def _rpm_image(tmp_path, name, *, algorithm, files_layer=None):
+    database = rpm_database(
+        [
+            rpm_header(
+                "tool", files=[("usr/bin/tool", b"tool\n", 0)], algorithm=algorithm
+            ),
+            rpm_header(
+                "rpm",
+                files=[("usr/bin/rpm", b"rpm\n", 0), ("usr/bin/microdnf", b"dnf\n", 0)],
+                algorithm=algorithm,
+            ),
+        ],
+        tmp_path / f"{name}.sqlite",
+    )
+    out = Layout(tmp_path / name)
+    blobs = [
+        out.blob(
+            layer_blob(
+                {
+                    "var/lib/rpm/rpmdb.sqlite": database,
+                    "usr/bin/tool": b"tool\n",
+                    "usr/bin/rpm": b"rpm\n",
+                    "usr/bin/microdnf": b"dnf\n",
+                    "etc/os-release": b'PRETTY_NAME="Amazon Linux 2023"\n',
+                }
+            )
+        )
+    ]
+    if files_layer:
+        blobs.append(out.blob(layer_blob(files_layer)))
+    out.image(name, *blobs)
+    return _inventory(out.write(), tmp_path).checks[name]
+
+
+@pytest.mark.parametrize("algorithm", [2, 9, 10])
+def test_rpm_digests_in_every_algorithm_rpm_records_are_compared(tmp_path, algorithm):
+    check = _rpm_image(tmp_path, "ok", algorithm=algorithm)
+    assert check.referable and check.files_checked == 3, check.reasons
+    changed = _rpm_image(
+        tmp_path,
+        "changed",
+        algorithm=algorithm,
+        files_layer={"usr/bin/tool": b"patched\n"},
+    )
+    assert not changed.referable
+    assert any(
+        "files differ from their rpm package: tool: /usr/bin/tool" in r
+        for r in changed.reasons
+    )
+
+
+def test_an_rpm_digest_algorithm_that_cannot_be_compared_fails_the_check(tmp_path):
+    check = _rpm_image(tmp_path, "odd", algorithm=99)
+    assert not check.referable
+    assert any(
+        "records file digests as 99, which this check cannot compare" in r
+        for r in check.reasons
+    )
+    assert any("no file of its packages could be compared" in r for r in check.reasons)

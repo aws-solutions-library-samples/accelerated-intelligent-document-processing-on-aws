@@ -513,7 +513,7 @@ Operating system packages are checked image by image: every package must carry a
 vendor signature in its header (rpm; its presence and key ID are read, the signature
 is not verified cryptographically) or come from an apt configuration that accepts
 only the Debian archive, no file may differ from its package or have been removed by a later layer, the licence and
-copyright files must be present, and the package manager must be in the image. The
+copyright files must be present, and the package manager must be in the image. As the package managers' own verification does, the check leaves out configuration files (and, for rpm, ghost files and files whose verify flags omit the digest); it does not compare files under `/var/task`, `/var/lang`, `/var/runtime`, `/opt`, `/usr/local` and `/tmp`, which hold the image's own code and language runtimes, nor, for Debian, files under the documentation, manual, info, locale, groff, lintian and linda directories of `/usr/share` that a slim Debian image tells dpkg not to unpack. Every digest algorithm rpm records is compared; an image whose database uses one the check cannot compare, or none of whose files could be compared, fails. Each image's entry says how many files were compared. The
 packages of an image that passes are referred to their distribution (Amazon Linux or
 Debian) and its source packages in one entry; an image that fails has its packages
 listed one by one, with the reason in `third-party-inventory.json`. The entries of

@@ -43,7 +43,7 @@ every package. The conditions are checked for every image each time: each packag
 carries a vendor signature (Amazon Linux) or comes from an apt configuration that
 accepts only the Debian archive (Debian), no file differs from its package or has been removed, each
 package's licence and copyright files are in the image, and the package manager is
-in the image. An image that fails has its packages listed one by one.
+in the image. As the package managers' own verification does, the check leaves out configuration files (and, for rpm, ghost files and files whose verify flags omit the digest); it does not compare files under `/var/task`, `/var/lang`, `/var/runtime`, `/opt`, `/usr/local` and `/tmp`, which hold the image's own code and language runtimes, nor, for Debian, files under the documentation, manual, info, locale, groff, lintian and linda directories of `/usr/share` that a slim Debian image tells dpkg not to unpack. Every digest algorithm rpm records is compared; an image whose database uses one the check cannot compare, or none of whose files could be compared, fails. Each image's entry says how many files were compared. An image that fails has its packages listed one by one.
 
 Four components are ones whose complete source a release publishes with its
 images, in `<prefix>/<version>/sources/`: Amazon Corretto, the Java runtime of the

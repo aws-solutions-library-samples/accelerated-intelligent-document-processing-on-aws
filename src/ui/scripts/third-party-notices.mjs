@@ -332,7 +332,6 @@ export const bundledPackages = (moduleIds) => {
  */
 export const PART_NOTES = {};
 
-/* An entry for an npm package directory. */
 /*
  * The licence files of a package published without one, taken from its public
  * repository at that version: notices/upstream/index.json, which the publisher's
@@ -358,6 +357,7 @@ export const upstreamEntry = (name, version, noticesDir = NOTICES_DIR) => {
   return { files, note };
 };
 
+/* An entry for an npm package directory. */
 export const packageEntry = ({ name, version, dir, pkg, parts }, noticesDir = NOTICES_DIR) => {
   let files = licenseFiles(dir);
   const notes = PART_NOTES[name] ? [PART_NOTES[name]([...(parts || [])].sort())] : [];

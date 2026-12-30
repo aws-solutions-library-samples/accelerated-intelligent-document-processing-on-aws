@@ -946,9 +946,6 @@ class PublishOperation:
         ui_bundle: str,
         version: str,
         product: str,
-        s3_client: Any,
-        bucket: str,
-        version_prefix: str,
         log: Any = None,
         ui_graph: Optional[str] = None,
         project_dir: Optional[str] = None,
@@ -970,13 +967,12 @@ class PublishOperation:
         without one they come from ``ui_project``'s ``package-lock.json`` and the
         missing graph is a blocker. ``ui_notice_file`` is the
         ``THIRD-PARTY-LICENSES.txt`` the UI build writes beside the bundle; when it
-        is given and the file does not exist, that is a blocker too. ``project_dir``'s own Python packages are
-        first-party, and ``first_party_licence`` is what the notice says their
-        licence is (default: MIT-0).
-        ``version_prefix`` (``<extension base>/<version>``) is where the extension's
-        release's files go. Every blocker is passed to ``log``; with
-        ``IDP_THIRD_PARTY_NOTICE_STRICT=1`` one is refused. Upload the result with
-        :meth:`upload_third_party_notice`.
+        is given and the file does not exist, that is a blocker too.
+        ``project_dir``'s own Python packages are first-party,
+        ``first_party_licence`` is what the notice says their licence is (default:
+        MIT-0), and ``first_party_address`` is where the extension is published (none
+        by default). Every blocker is passed to ``log``; in strict mode one is
+        refused. Upload the result with :meth:`upload_third_party_notice`.
 
         Raises:
             IDPValidationError: the notice has a blocker under strict mode, holds a

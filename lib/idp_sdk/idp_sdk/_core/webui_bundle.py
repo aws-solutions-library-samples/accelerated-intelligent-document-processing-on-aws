@@ -269,6 +269,12 @@ def build_environment(base: Mapping[str, str]) -> dict[str, str]:
     }
 
 
+#: The third-party notice the UI build writes next to ``index.html``.
+UI_NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
+#: The module graph's name in a bundle's cache slot.
+MODULE_GRAPH_FILE = "module-graph.json"
+
+
 def default_runner(command: Sequence[str], cwd: str, env: Mapping[str, str]) -> int:
     return subprocess.run(  # nosec B603 - fixed npm argument lists, no shell
         list(command), cwd=cwd, env=dict(env), check=False
@@ -320,12 +326,6 @@ def build_ui(
             "third-party notice is made from it"
         )
     return build_dir
-
-
-#: The third-party notice the UI build writes next to ``index.html``.
-UI_NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
-#: The module graph's name in a bundle's cache slot.
-MODULE_GRAPH_FILE = "module-graph.json"
 
 
 def record_third_party_inventory(ui_dir: Path, graph: Path, slot: Path) -> None:

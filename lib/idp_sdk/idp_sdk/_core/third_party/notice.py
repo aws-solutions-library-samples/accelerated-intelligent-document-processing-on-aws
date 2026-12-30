@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from . import layers, licences
-from .images import Component, DistributionCheck
+from .images import DEBIAN_SLIM_PATHS, Component, DistributionCheck
 
 PRODUCT = "GenAI IDP Accelerator"
 #: The accelerator's own address, for the first entry of the main publish's notices.
@@ -316,11 +316,10 @@ class Notice:
                 "Copyright: as each package's own copyright file states.",
                 "License: as each package states, in the image's package database",
                 f"{images} holds {check.packages} {check.distribution} packages, installed "
-                f"by {manager}. When this file was generated, {signed}, every file whose "
-                "digest the package manager recorded was in the image with that digest (configuration "
-                "files excepted, as the package manager's own verification does), each "
-                "package's licence and copyright files were in the image, and the package "
-                "manager was in the image. They are unmodified distribution packages: their "
+                f"by {manager}. When this file was generated, {signed}, {_compared(check)}, "
+                "each package's licence and copyright files were in the image, and the "
+                f"package manager was in the image. {_exceptions(check)} They are unmodified "
+                "distribution packages: their "
                 f"licence and copyright texts are in the image under {where}, and the source "
                 f"of each is its distribution's source package at the installed version "
                 f"({command}).",
@@ -429,6 +428,33 @@ def _component_json(component: Component, entry: Entry | None) -> dict[str, Any]
         "notes": component.notes,
         "blockers": entry.blockers if entry else [],
     }
+
+
+def _compared(check: DistributionCheck) -> str:
+    """What the distribution check compared."""
+    return (
+        f"each of the {check.files_checked} files the package manager recorded a digest "
+        "for and verifies was in the image with that digest"
+    )
+
+
+def _exceptions(check: DistributionCheck) -> str:
+    """Every exception the distribution check makes, as one sentence."""
+    roots = ", ".join(f"/{root.rstrip('/')}" for root in layers.UNHASHED_ROOTS)
+    left_out = "configuration files" + (
+        ", ghost files and files whose verify flags omit the digest"
+        if "rpm" in check.manager
+        else ""
+    )
+    text = (
+        f"As the package manager's own verification does, the check leaves out "
+        f"{left_out}; it does not compare files under {roots}, which hold the image's "
+        "own code and language runtimes"
+    )
+    if "dpkg" in check.manager:
+        slim = ", ".join(f"/{path.rstrip('/')}" for path in DEBIAN_SLIM_PATHS)
+        text += f", nor files under {slim}, which a slim Debian image tells dpkg not to unpack"
+    return text + "."
 
 
 def _address(component: Component) -> str:

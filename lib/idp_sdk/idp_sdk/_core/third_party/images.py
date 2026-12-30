@@ -25,10 +25,13 @@ about an image because of its base.
 from __future__ import annotations
 
 import concurrent.futures
+import gzip
+import hashlib
 import json
 import os
 import posixpath
 import re
+import tarfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -245,7 +248,7 @@ def _apt_sources_signed(view: ImageView) -> tuple[bool, str]:
 #: ``/etc/dpkg/dpkg.cfg.d/docker``): their packages' files there are recorded but
 #: never installed, so their absence is not a removal. Copyright files are
 #: checked on their own.
-_DEBIAN_SLIM_PATHS = (
+DEBIAN_SLIM_PATHS = (
     "usr/share/doc/",
     "usr/share/man/",
     "usr/share/info/",
@@ -256,6 +259,37 @@ _DEBIAN_SLIM_PATHS = (
 )
 
 
+#: rpm digest algorithms the layer scan does not record, read again when needed.
+REHASHED_ALGORITHMS = frozenset({"sha1", "sha384", "sha512"})
+
+
+def _rehasher(
+    blob_dir: Path, layer_digests: list[str]
+) -> Callable[[set[str], str], dict[str, str]]:
+    """``rehash(paths, algorithm)``: each path's digest in the image's top layer
+    holding it, read from the layer blobs."""
+
+    def rehash(paths: set[str], algorithm: str) -> dict[str, str]:
+        found: dict[str, str] = {}
+        for digest in layer_digests:
+            blob = blob_dir / digest.split(":", 1)[1]
+            with (
+                gzip.open(blob, "rb") as stream,
+                tarfile.open(fileobj=stream, mode="r|") as tar,
+            ):
+                for member in tar:
+                    name = layers.normalise(member.name)
+                    if name in paths and member.isfile():
+                        handle = tar.extractfile(member)
+                        if handle is not None:
+                            found[name] = hashlib.new(
+                                algorithm, handle.read(), usedforsecurity=False
+                            ).hexdigest()
+        return found
+
+    return rehash
+
+
 def distribution_check(
     image: str,
     view: ImageView,
@@ -263,11 +297,16 @@ def distribution_check(
     deb_packages: list[dict[str, str]],
     md5sums: dict[str, dict[str, str]],
     unread_databases: list[str],
+    rehash: Callable[[set[str], str], dict[str, str]] | None = None,
 ) -> DistributionCheck | None:
     """Whether ``image``'s OS packages may be referred to their distribution.
 
     ``None`` when the image holds no OS package. See the module docstring for the
-    conditions; every failed one is a reason in the result.
+    conditions; every failed one is a reason in the result. The layer scan records
+    each file's SHA-256 and MD5; for an rpm database that records SHA-1, SHA-384 or
+    SHA-512, ``rehash(paths, algorithm)`` reads those files' digests from the
+    layers. A digest algorithm that cannot be compared, or an image none of whose
+    files could be compared, fails the check.
     """
     if not rpm_packages and not deb_packages and not unread_databases:
         return None
@@ -288,6 +327,8 @@ def distribution_check(
         ):
             reasons.append("the rpm package manager is not in the image")
         unsigned, foreign, modified, licence_missing = [], [], [], []
+        uncomparable: set[str] = set()
+        pending: list[tuple[str, str, str, str]] = []
         absent: list[str] = []
         for package in rpm_packages:
             name = package.get("name", "?")
@@ -302,8 +343,12 @@ def distribution_check(
                 signers.add(package["signer"])
             if not str(package.get("vendor", "")).startswith(RPM_DISTRIBUTION_VENDORS):
                 foreign.append(f"{name} ({package.get('vendor') or 'no vendor'})")
-            algorithm = package.get("digest_algorithm")
-            column = {"sha256": 0, "md5": 1}.get(algorithm or "")
+            algorithm = str(package.get("digest_algorithm") or "")
+            column = {"sha256": 0, "md5": 1}.get(algorithm)
+            if column is None and (
+                algorithm not in REHASHED_ALGORITHMS or rehash is None
+            ):
+                uncomparable.add(algorithm or "an unrecorded algorithm")
             for path, digest, flags, verify in package.get("files", []):
                 if flags & rpmdb.FILE_LICENSE and not view.exists(path):
                     licence_missing.append(f"{name}: /{path}")
@@ -322,10 +367,37 @@ def distribution_check(
                         absent.append(f"{name}: /{path}")
                     continue
                 if column is None:
+                    if algorithm in REHASHED_ALGORITHMS and rehash is not None:
+                        pending.append((name, path, digest, algorithm))
                     continue
                 checked += 1
                 if current[column] != digest:
                     modified.append(f"{name}: /{path}")
+        for algorithm in sorted({item[3] for item in pending}):
+            wanted = {
+                candidate
+                for _name, path, _digest, alg in pending
+                if alg == algorithm
+                for candidate in (path, merged_usr(path))
+            }
+            assert rehash is not None
+            found = rehash(wanted, algorithm)
+            for name, path, digest, alg in pending:
+                if alg != algorithm:
+                    continue
+                current = found.get(path) or found.get(merged_usr(path))
+                if current is None:
+                    uncomparable.add(f"{algorithm} (a file could not be read again)")
+                    continue
+                checked += 1
+                if current != digest:
+                    modified.append(f"{name}: /{path}")
+        if uncomparable:
+            reasons.append(
+                "the rpm database records file digests as "
+                + ", ".join(sorted(uncomparable))
+                + ", which this check cannot compare"
+            )
         if unsigned:
             reasons.append(
                 f"{len(unsigned)} rpm packages carry no vendor signature: {', '.join(sorted(unsigned)[:10])}"
@@ -369,7 +441,7 @@ def distribution_check(
                 if current is None:
                     present = view.exists(path) or view.exists(merged_usr(path))
                     if not present and not path.startswith(layers.UNHASHED_ROOTS):
-                        if not path.startswith(_DEBIAN_SLIM_PATHS):
+                        if not path.startswith(DEBIAN_SLIM_PATHS):
                             removed.append(f"{name}: /{path}")
                     continue
                 checked += 1
@@ -389,6 +461,11 @@ def distribution_check(
                 f"{len(missing_copyright)} Debian packages have no /usr/share/doc/<package>/copyright: "
                 f"{', '.join(sorted(missing_copyright)[:10])}"
             )
+    if manager and not checked:
+        reasons.append(
+            "no file of its packages could be compared with the digest the package "
+            "manager recorded"
+        )
     return DistributionCheck(
         image=image,
         distribution=distribution,
@@ -696,7 +773,13 @@ def inventory(
         rpm_packages = [rpm_by_name[k] for k in sorted(rpm_by_name)]
         deb_packages = deb_status or []
         check = distribution_check(
-            image, view, rpm_packages, deb_packages, md5sums, unread_db
+            image,
+            view,
+            rpm_packages,
+            deb_packages,
+            md5sums,
+            unread_db,
+            rehash=_rehasher(blob_dir, digests),
         )
         if check is not None:
             checks[image] = check
