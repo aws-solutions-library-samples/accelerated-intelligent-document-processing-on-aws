@@ -110,6 +110,56 @@ class ThirdPartySourcesResult(BaseModel):
     )
 
 
+class BackfillTarget(BaseModel):
+    """One ``sources/`` of a backfill: the release's, or one extension's."""
+
+    label: str = Field(description="release, or extension <id> <version>")
+    prefix: str = Field(description="The <...>/sources/ prefix the files go under")
+    packages: List[str] = Field(
+        default_factory=list,
+        description="The components the target's images hold, as <name> <version>",
+    )
+    new_keys: List[str] = Field(
+        default_factory=list, description="Keys the upload writes"
+    )
+    present_keys: List[str] = Field(
+        default_factory=list, description="Keys already holding the same bytes"
+    )
+    conflicting_keys: List[str] = Field(
+        default_factory=list,
+        description="Keys holding other bytes, which the backfill refuses to replace",
+    )
+    bytes_total: int = Field(default=0, description="Bytes of the source files")
+    uploaded: int = Field(default=0, description="Files the upload wrote")
+    notice_keys: List[str] = Field(
+        default_factory=list,
+        description="The third-party notice files written beside sources/",
+    )
+    notice_conflicts: List[str] = Field(
+        default_factory=list,
+        description="Notice files that already exist, which the backfill refuses",
+    )
+
+
+class BackfillResult(BaseModel):
+    """What ``publish.backfill_compliance`` planned, and wrote unless a dry run."""
+
+    version: str
+    bucket: str
+    dry_run: bool
+    targets: List[BackfillTarget] = Field(default_factory=list)
+    failures: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Images holding a component the spec does not list, and conflicting keys"
+        ),
+    )
+    notice: Optional[str] = Field(
+        default=None, description="What happened to the third-party notice, in words"
+    )
+    summary: str = ""
+
+
 class PublishResult(BaseModel):
     """Result of a publish (build + upload) operation."""
 

@@ -91,6 +91,8 @@ from .fit_check import FitCheckResult
 from .manifest import ManifestDocument, ManifestResult, ManifestValidationResult
 from .mcp import McpCredential, McpCredentialIssued
 from .publish import (
+    BackfillResult,
+    BackfillTarget,
     ImagePushResult,
     PublishResult,
     TemplateTransformResult,
@@ -242,6 +244,8 @@ __all__ = [
     # Publish models
     "ImagePushResult",
     "PublishResult",
+    "BackfillResult",
+    "BackfillTarget",
     "ThirdPartySourcesResult",
     "TemplateTransformResult",
     # Assessment models

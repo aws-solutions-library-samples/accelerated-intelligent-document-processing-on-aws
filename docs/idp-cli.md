@@ -35,6 +35,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
 - [Commands Reference](#commands-reference)
   - [deploy](#deploy)
   - [publish](#publish)
+  - [backfill-compliance](#backfill-compliance)
   - [delete](#delete)
   - [bootstrap](#bootstrap)
   - [fit-check](#fit-check)
@@ -778,6 +779,26 @@ On success, `publish` prints:
 > **Legacy**: The standalone `publish.py` script and `scripts/generate_govcloud_template.py` are deprecated. Use `idp-cli publish` (with or without `--headless`) instead.
 
 ---
+
+### `backfill-compliance`
+
+Add the third-party sources to a release that was published without them. Beside each target's `sources/` it also writes the third-party notice, `THIRD-PARTY-LICENSES.txt` and `third-party-inventory.json`, generated from the same images; the plan lists both keys under each target, and the `Notice:` line says what was, or would be, written. It describes exactly what the release holds: the template, the image list it names and every blob are read anonymously from the release bucket and checked by digest, and the images are checked against this checkout's `third-party-sources.json`, with the base images of the release's `v<version>` tag, as a publish checks them, except for the notice files the release's images predate. See [Third-party sources](./deployment.md#third-party-sources).
+
+```bash
+# Plan only (the default): reads the public release, writes nothing
+idp-cli backfill-compliance --version 0.7.0 --region us-west-2
+
+# Upload, with credentials that may write to the release bucket
+idp-cli backfill-compliance --version 0.7.0 --region us-west-2 --upload
+```
+
+- `--version` (required), `--region` (required): The release and its Region
+- `--bucket`, `--prefix`: The release bucket and key prefix. Default: read from the release's template URLs in `CHANGELOG.md`
+- `--source-dir`: A checkout holding the release tag and `CHANGELOG.md` (default: `.`)
+- `--dry-run` / `--upload`: Plan only (default), or upload
+- `--seed-layout <dir>` (repeatable): A local OCI layout whose blobs are used when they hash to the release's digests, to avoid downloading them again
+
+The upload writes only keys that do not exist yet, under `sources/` of the release and of each open-source extension in its catalog (`<artifactPrefix>/<latestVersion>/sources/`, the extension's own version), with the `public-read` ACL. It stops before writing anything when a key already holds other bytes, a notice file already exists, an image holds a component the spec does not list, or a source cannot be fetched, and it never writes the images, templates or catalog. The caller needs `s3:GetObject`, `s3:PutObject` and `s3:PutObjectAcl` on the release bucket.
 
 ### `delete`
 
