@@ -1,0 +1,160 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""Write the third-party notice into a release that was published without one.
+
+:func:`backfill_notice` is the library entry point for a backfill: a command that
+rebuilds a published release's image layout from its bucket and uploads its
+third-party sources calls it afterwards with what it rebuilt. That command, the SDK
+publisher's compliance backfill, is added with the release's third-party sources;
+until it is, call this from Python with a report whose ``version`` and ``targets``
+(each with ``label``, ``prefix_and_version``, ``layout`` and ``lockfiles``) describe
+the release, dry run first. For each target (the release, and
+each extension published with it) this generates the notice from that layout, the
+UI lockfiles of the release's tag, and writes
+``THIRD-PARTY-LICENSES.txt`` and ``third-party-inventory.json`` under the target's
+``<prefix>/<version>/``.
+
+The writes follow the source bundle's rules: only keys that do not exist yet, each
+with the ``acl`` given (``public-read`` by default, as for a public release whose
+bucket takes object ACLs; ``None`` sets no ACL, for a bucket that grants read by
+policy or a release that is not public); an existing key is refused, never replaced; nothing
+outside the target's prefix, and nothing under ``images/``, is written. A dry run
+writes nothing and describes the plan. A published web UI bundle is not changed,
+so for a backfilled release the notice is beside the images only, and the UI's npm
+packages come from its lockfile (the module graph of that build was not recorded),
+which the notice lists as a blocker.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable
+
+from botocore.exceptions import ClientError
+
+from . import release_notice, scan_images, webui
+from .images import Component
+from .notice import ACCELERATOR_ADDRESS, INVENTORY_FILE, NOTICE_FILE
+from .publishing import notice_keys
+
+
+class BackfillError(RuntimeError):
+    """A notice key already exists, or a target cannot be read."""
+
+
+def _exists(s3: Any, bucket: str, key: str) -> bool:
+    try:
+        s3.head_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in (
+            "404",
+            "NoSuchKey",
+            "NotFound",
+        ):
+            return False
+        raise
+    return True
+
+
+def _ui(lockfiles: Any) -> Any:
+    from . import UiInventory
+
+    components: list[Component] = []
+    texts: dict[str, str] = {}
+    for label, path in lockfiles or []:
+        found, found_texts = webui.lockfile_inventory(
+            Path(path).parent, bundle=str(label)
+        )
+        components.extend(found)
+        texts.update(found_texts)
+        components.append(
+            Component(
+                "npm",
+                f"the bundled npm packages of {label}",
+                "",
+                "",
+                web_ui=True,
+                evidence=(
+                    "backfilled from the release's lockfile: the module graph of the "
+                    "published build was not recorded"
+                ),
+                notes=["not identified"],
+            )
+        )
+    return UiInventory(components, texts) if components else None
+
+
+def backfill_notice(
+    report: Any,
+    *,
+    dry_run: bool,
+    s3: Any,
+    bucket: str,
+    log: Callable[[str], None] = print,
+    repo_root: Path = Path("."),
+    acl: str | None = "public-read",
+) -> str:
+    """Write each target's notice; one sentence saying what was (or would be) written."""
+    planned: list[tuple[str, bytes, str]] = []
+    for target in report.targets:
+        prefix = str(target.prefix_and_version).strip("/")
+        notice = release_notice(
+            version=str(report.version),
+            images_found=scan_images(Path(target.layout), repo_root=repo_root, log=log),
+            ui=_ui(getattr(target, "lockfiles", None)),
+            web_ui_bundle="the published build (not changed by the backfill)",
+            # Only the release's own notice names the accelerator's repository; an
+            # extension's names no address the backfill can know.
+            first_party_address=(
+                ACCELERATOR_ADDRESS if target.label == "release" else ""
+            ),
+        )
+        log(
+            f"{target.label}: {len(notice.entries)} components, {len(notice.blockers)} "
+            f"blockers, {len(notice.texts)} licence texts"
+        )
+        notice_key, inventory_key = notice_keys(prefix)
+        planned.append(
+            (notice_key, notice.text().encode("utf-8"), "text/plain; charset=utf-8")
+        )
+        planned.append(
+            (inventory_key, notice.json().encode("utf-8"), "application/json")
+        )
+    # The same existence check in a dry run as in a real one, so the plan and the
+    # run agree (a dry run with no client cannot look, and says so).
+    existing = (
+        [key for key, _, _ in planned if _exists(s3, bucket, key)]
+        if s3 is not None
+        else []
+    )
+    if dry_run:
+        if existing:
+            return (
+                "Would write nothing: these notice keys already exist and are not "
+                "replaced: " + ", ".join(existing)
+            )
+        return (
+            f"Would write {len(planned)} new objects ({NOTICE_FILE} and {INVENTORY_FILE} "
+            f"for {len(report.targets)} targets) to s3://{bucket}"
+            + (f", each {acl}" if acl else ", with no object ACL")
+            + ("" if s3 is not None else " (existing keys not checked: no client)")
+            + "."
+        )
+    if existing:
+        raise BackfillError(
+            "these notice keys already exist and are not replaced: "
+            + ", ".join(existing)
+        )
+    for key, body, content_type in planned:
+        s3.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=body,
+            ContentType=content_type,
+            **({"ACL": acl} if acl else {}),
+        )
+        log(f"wrote s3://{bucket}/{key}")
+    return (
+        f"Wrote {len(planned)} new {acl + ' ' if acl else ''}objects ({NOTICE_FILE} and "
+        f"{INVENTORY_FILE} for {len(report.targets)} targets) to s3://{bucket}."
+    )

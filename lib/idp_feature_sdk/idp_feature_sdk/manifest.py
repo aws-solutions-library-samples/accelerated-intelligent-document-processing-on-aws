@@ -176,6 +176,9 @@ class FeatureManifest:
     # (docs/workflows-api.md). Published into the catalog entry, where the host's
     # registerFeature reads it as the declared set.
     workflowServiceRoles: List[str] = field(default_factory=list)  # noqa: N815
+    # The licence of the extension's own code, as its third-party notice states it
+    # (``license`` in feature.yaml). None: the accelerator's MIT-0.
+    license: Optional[str] = None
 
     # Original unparsed dict — handy for debugging and for re-serialising into
     # the published manifest.json artifact.
@@ -228,6 +231,7 @@ def load_manifest(project_dir: Path | str) -> FeatureManifest:
         displayName=raw["displayName"],
         version=raw["version"],
         docsUrl=raw.get("docsUrl"),
+        license=raw.get("license"),
         showInNav=raw.get("showInNav", True),
         translations=_parse_translations(raw.get("translations")),
         template=TemplateSpec(
