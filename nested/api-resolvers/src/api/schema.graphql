@@ -152,7 +152,7 @@ type Document implements DynamoDbBase @aws_cognito_user_pools @aws_iam {
   ConfigRevision: Int
   # WHERE that profile came from: "metadata" (the upload said so),
   # "prefix-mapping", "attribute-mapping", "active-profile", "document-pin",
-  # "explicit-request", "internal-producer" or "rejected". There are several sources and the profile
+  # "explicit-request", "routing-rule", "internal-producer" or "rejected". There are several sources and the profile
   # name alone does not say which one applied, which makes a surprising profile
   # unexplainable without correlating logs across two Lambdas.
   ConfigSource: String
@@ -2349,9 +2349,9 @@ type ReviewRoutedBy @aws_cognito_user_pools {
   policyFailureCount: Int
 }
 
-# What a routing table decides for a document (testRoutingTable). decision is hold
-# or continue; outcomeKind is queue or no_review. matchedRuleId is empty when the
-# table's default outcome applied. staleReferences names what the table refers to
+# What a routing table decides for a document (testRoutingTable). decision is hold,
+# continue or rerun; outcomeKind is queue, no_review or run_from. matchedRuleId is
+# empty when the table's default outcome applied. staleReferences names what the table refers to
 # and this document does not have (a class, a section result). reason is what the
 # reviewer would read and reasonSource where it comes from (admin or fallback);
 # both are null when the outcome is no review.

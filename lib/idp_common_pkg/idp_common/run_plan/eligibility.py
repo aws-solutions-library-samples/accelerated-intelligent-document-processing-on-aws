@@ -133,9 +133,12 @@ KINDS_REFUSED_IN_PROGRESS = frozenset(
     }
 )
 
-#: The kinds whose profile and revision are chosen by the caller. Every other
-#: kind keeps the revision the document is pinned to.
-KINDS_THAT_CHOOSE_A_CONFIGURATION = frozenset({RunKind.REPROCESS})
+#: The kinds whose profile and revision are chosen by the caller: a reprocess,
+#: and the run a routing rule asks for. Every other kind keeps the revision the
+#: document is pinned to.
+KINDS_THAT_CHOOSE_A_CONFIGURATION = frozenset(
+    {RunKind.REPROCESS, RunKind.ROUTING_RERUN}
+)
 
 
 @dataclass(frozen=True)
@@ -455,38 +458,47 @@ def _configuration_refusal(
 ) -> Optional[Tuple[str, str]]:
     """Why a later start cannot run under the requested configuration, if so.
 
-    A different profile always starts at the beginning. Another revision of the
-    same profile may start later unless it has an enabled preprocessing hook
-    (which a later start would skip) or changes the processing mode.
+    Another revision of the document's profile, or another profile, may start
+    later unless it has an enabled preprocessing hook (which a later start would
+    skip) or processes in the other mode. Both are read at the revision the run
+    is pinned to: the one named, else the profile's published revision. Another
+    profile whose configuration cannot be read is refused, because neither can
+    be checked; the codes are those of another revision, as the check is the
+    same.
     """
-    if request.version and request.version != profile:
-        current = f"'{profile}'" if profile else "the one the document was run under"
-        return (
-            OTHER_PROFILE_BEGINNING_ONLY,
-            f"Running under the profile '{request.version}' instead of "
-            f"{current} starts at the beginning; a later start step keeps the "
-            f"document's own profile.",
-        )
+    other = bool(request.version) and request.version != profile
+    target = request.version if other else profile
     # No revision named means the profile's published revision, which is what
     # the run is pinned to when it starts.
     revision = request.revision
-    if revision is None and profile:
-        revision = context.published_revision(profile)
-    if revision is None or revision == pinned_revision:
+    if revision is None and target:
+        revision = context.published_revision(target)
+    if not other and (revision is None or revision == pinned_revision):
         return None
-    requested = context.mode_for(profile, revision)
+    requested = context.mode_for(target, revision)
+    named = (
+        f"The profile '{target}'"
+        if other and revision is None
+        else f"Revision r{revision} of '{target}'"
+    )
+    if other and requested.config is None:
+        return (
+            OTHER_PROFILE_BEGINNING_ONLY,
+            f"The profile '{target}' could not be read, so a run starting at "
+            f"{start} under it cannot be checked. Start at the beginning.",
+        )
     if requested.config is not None and context.has_preprocessing_hook(
         requested.config
     ):
         return (
             REVISION_HAS_PREPROCESSING_HOOK,
-            f"Revision r{revision} of '{profile}' has a preprocessing hook, which "
-            f"a run starting at {start} would skip. Start at the beginning.",
+            f"{named} has a preprocessing hook, which a run starting at {start} "
+            f"would skip. Start at the beginning.",
         )
     if requested.mode != mode:
         return (
             REVISION_CHANGES_MODE,
-            f"Revision r{revision} of '{profile}' processes in "
+            f"{named} processes in "
             f"{'Blueprint' if requested.mode == BDA else 'Pipeline'} mode, and the "
             f"document was processed in {'Blueprint' if mode == BDA else 'Pipeline'} "
             f"mode. Start at the beginning.",

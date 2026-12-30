@@ -18,12 +18,14 @@ kept, reviewed and edited in a DMN modeler.
   ``policy_rule_verdict("invoice_controls.total_matches_lines")``,
   ``failed_policy_rule_count("invoice_controls")``.
 - A rule's entry in a column it does not use is ``-``.
-- Three outputs: ``outcome`` (``"queue"`` or ``"no_review"``), ``queue`` (the queue
-  id, or ``""``) and ``reason`` (the reason as written, placeholders unfilled, or
-  ``""``), whose defaults are the table's default outcome. A rule's actions are
-  written as the first two: the queue of its ``review_queue`` action, or
-  ``"no_review"`` when it has none. A file with ``outcome`` and ``queue`` alone is
-  read too, with empty reasons.
+- Three outputs: ``outcome`` (``"queue"``, ``"no_review"`` or ``"run_from"``),
+  ``queue`` (the queue id, or ``""``) and ``reason`` (the reason as written,
+  placeholders unfilled, or ``""``), whose defaults are the table's default
+  outcome. A rule's actions are written as the first two: the queue of its
+  ``review_queue`` action, ``"run_from"`` for a ``run_from`` action, or
+  ``"no_review"`` when it has none. A table with a ``run_from`` action has two more
+  outputs, ``start_at`` and ``profile``, which are ``""`` for any other outcome. A
+  file with ``outcome`` and ``queue`` alone is read too, with empty reasons.
 - For ``any`` and ``all`` the column carries a quantifier, so the engine applies
   the test to each value. For ``count`` the value is the number of values.
 
@@ -44,6 +46,7 @@ import re
 from typing import Any, NoReturn, Optional, Sequence, Union
 
 from idp_common.config.routing_models import (
+    ACTION_RUN_FROM,
     DEFAULT_TABLE_ID,
     ENGINE_BUILTIN,
     STAGE_AFTER_POLICY_RULE_VALIDATION,
@@ -55,6 +58,7 @@ from idp_common.config.routing_models import (
     RoutingTable,
     queue_actions,
     review_queue_of,
+    run_from_of,
 )
 from idp_common.config.routing_validation import (
     AGGREGATES,
@@ -80,11 +84,21 @@ ROUTING_PREFIX = "idp"
 OUTPUT_OUTCOME = "outcome"
 OUTPUT_QUEUE = "queue"
 OUTPUT_REASON = "reason"
+#: The two more outputs of a table that has a ``run_from`` action.
+OUTPUT_START_AT = "start_at"
+OUTPUT_PROFILE = "profile"
 
-#: The values of the ``outcome`` output: the document goes to a review queue, or
-#: it is not reviewed.
+#: The values of the ``outcome`` output: the document goes to a review queue, it
+#: is not reviewed, or it runs again from a step under another profile.
 KIND_QUEUE = "queue"
 KIND_NO_REVIEW = "no_review"
+KIND_RUN_FROM = ACTION_RUN_FROM
+_KINDS = (KIND_QUEUE, KIND_NO_REVIEW, KIND_RUN_FROM)
+
+#: The output lists a routing table's decision table can have.
+_OUTPUTS_BASE = [OUTPUT_OUTCOME, OUTPUT_QUEUE]
+_OUTPUTS_REASON = [OUTPUT_OUTCOME, OUTPUT_QUEUE, OUTPUT_REASON]
+_OUTPUTS_RUN_FROM = [*_OUTPUTS_REASON, OUTPUT_START_AT, OUTPUT_PROFILE]
 
 _ATTR_STAGE = f"{{{ROUTING_NAMESPACE}}}stage"
 _ATTR_ENGINE = f"{{{ROUTING_NAMESPACE}}}engine"
@@ -241,11 +255,40 @@ def _column_label(entry: Any, condition: RoutingCondition) -> str:
     return label
 
 
-def _outcome_entries(actions: Sequence[RoutingAction], reason: str) -> list[str]:
-    """The ``outcome``, ``queue`` and ``reason`` entries of an outcome."""
+def _outcome_entries(
+    actions: Sequence[RoutingAction], reason: str, *, run_from_outputs: bool
+) -> list[str]:
+    """The ``outcome``, ``queue`` and ``reason`` entries of an outcome, then its
+    ``start_at`` and ``profile`` entries when the table has those outputs.
+
+    Raises:
+        DecisionTableError: a ``run_from`` action with overrides, which a file
+            cannot carry yet.
+    """
+    run_from = run_from_of(actions)
+    if run_from is not None and run_from.overrides:
+        raise DecisionTableError(
+            "A run_from action with overrides cannot be written as DMN yet; "
+            "remove the overrides"
+        )
     queue = review_queue_of(actions)
-    kind = KIND_QUEUE if queue else KIND_NO_REVIEW
-    return [format_literal(kind), format_literal(queue), format_literal(reason)]
+    if queue:
+        kind = KIND_QUEUE
+    else:
+        kind = KIND_RUN_FROM if run_from is not None else KIND_NO_REVIEW
+    entries = [format_literal(kind), format_literal(queue), format_literal(reason)]
+    if run_from_outputs:
+        target = run_from if kind == KIND_RUN_FROM else None
+        entries.append(format_literal(target.start_at if target else ""))
+        entries.append(format_literal(target.profile if target else ""))
+    return entries
+
+
+def _has_run_from(table: RoutingTable, rules: Sequence[RoutingRule]) -> bool:
+    """Whether an outcome written has a ``run_from`` action."""
+    return run_from_of(table.default_outcome.actions) is not None or any(
+        run_from_of(rule.actions) is not None for rule in rules
+    )
 
 
 def to_decision_table(
@@ -254,9 +297,15 @@ def to_decision_table(
     """``table`` as a decision table.
 
     Disabled rules are left out, which is what evaluation wants. Export passes
-    ``include_disabled`` and flags them in the file.
+    ``include_disabled`` and flags them in the file. The ``start_at`` and
+    ``profile`` outputs are there when an outcome written has a ``run_from``
+    action.
+
+    Raises:
+        DecisionTableError: a ``run_from`` action with overrides.
     """
     rules = [rule for rule in table.rules if include_disabled or rule.enabled]
+    run_from_outputs = _has_run_from(table, rules)
 
     # A column per distinct (expression, occurrence within a rule), in first use.
     columns: list[tuple[str, int]] = []
@@ -295,39 +344,29 @@ def to_decision_table(
             )
         )
     default = _outcome_entries(
-        table.default_outcome.actions, table.default_outcome.reason
+        table.default_outcome.actions,
+        table.default_outcome.reason,
+        run_from_outputs=run_from_outputs,
     )
+    names = _OUTPUTS_RUN_FROM if run_from_outputs else _OUTPUTS_REASON
+    outputs = [
+        TableOutput(id=f"output_{name}", name=name, type_ref="string", default=value)
+        for name, value in zip(names, default)
+    ]
     return DecisionTable(
         id=table.id,
         name=table.id,
         hit_policy=table.hit_policy,
         inputs=inputs,
-        outputs=[
-            TableOutput(
-                id="output_outcome",
-                name=OUTPUT_OUTCOME,
-                type_ref="string",
-                default=default[0],
-            ),
-            TableOutput(
-                id="output_queue",
-                name=OUTPUT_QUEUE,
-                type_ref="string",
-                default=default[1],
-            ),
-            TableOutput(
-                id="output_reason",
-                name=OUTPUT_REASON,
-                type_ref="string",
-                default=default[2],
-            ),
-        ],
+        outputs=outputs,
         rules=[
             TableRule(
                 id=rule.id,
                 description=rule.label,
                 input_entries=[entries.get(key, "-") for key in columns],
-                output_entries=_outcome_entries(rule.actions, rule.reason),
+                output_entries=_outcome_entries(
+                    rule.actions, rule.reason, run_from_outputs=run_from_outputs
+                ),
             )
             for rule, entries in zip(rules, placed)
         ],
@@ -379,10 +418,11 @@ def from_decision_table(
     Raises:
         DmnImportError: naming the construct, for a hit policy other than FIRST,
             an ``aggregation``, an input expression that is not a catalogue call,
-            outputs other than ``outcome`` and ``queue`` with or without
-            ``reason``, an outcome that is neither ``"queue"`` nor
-            ``"no_review"``, a cell that is not a unary test, or more rules than a
-            table may hold.
+            outputs other than ``outcome`` and ``queue``, alone, with
+            ``reason``, or with ``reason``, ``start_at`` and ``profile``, an
+            outcome other than ``"queue"``, ``"no_review"`` and ``"run_from"``, a
+            ``run_from`` outcome without the last two outputs, a cell that is
+            not a unary test, or more rules than a table may hold.
     """
     table_attributes = table_attributes or {}
     rule_attributes = rule_attributes or {}
@@ -405,17 +445,17 @@ def from_decision_table(
             "rule",
         )
     names = [output.name for output in table.outputs]
-    if names not in (
-        [OUTPUT_OUTCOME, OUTPUT_QUEUE],
-        [OUTPUT_OUTCOME, OUTPUT_QUEUE, OUTPUT_REASON],
-    ):
+    if names not in (_OUTPUTS_BASE, _OUTPUTS_REASON, _OUTPUTS_RUN_FROM):
         _refuse(
             f"The decision table's outputs are {names}; a routing table has the "
             f"outputs '{OUTPUT_OUTCOME}', '{OUTPUT_QUEUE}' and '{OUTPUT_REASON}', "
-            f"in that order, or '{OUTPUT_OUTCOME}' and '{OUTPUT_QUEUE}' alone",
+            f"in that order, then '{OUTPUT_START_AT}' and '{OUTPUT_PROFILE}' when "
+            f"an outcome runs the document again, or '{OUTPUT_OUTCOME}' and "
+            f"'{OUTPUT_QUEUE}' alone",
             "output",
         )
-    has_reason = len(names) == 3
+    has_reason = len(names) >= 3
+    has_run_from = names == _OUTPUTS_RUN_FROM
     columns = []
     for column in table.inputs:
         try:
@@ -430,10 +470,10 @@ def from_decision_table(
     def outcome_of(entries: list[str], rule_id: str) -> tuple[list[RoutingAction], str]:
         """The actions and the reason a row of output entries writes."""
         kind = _string_output(entries[0], OUTPUT_OUTCOME, rule_id)
-        if kind not in (KIND_QUEUE, KIND_NO_REVIEW):
+        if kind not in _KINDS:
             _refuse(
-                f"Rule '{rule_id}': the outcome output must be \"{KIND_QUEUE}\" or "
-                f'"{KIND_NO_REVIEW}"',
+                f"Rule '{rule_id}': the outcome output must be \"{KIND_QUEUE}\", "
+                f'"{KIND_NO_REVIEW}" or "{KIND_RUN_FROM}"',
                 "outputEntry",
             )
         queue = _string_output(entries[1], OUTPUT_QUEUE, rule_id) if entries[1] else ""
@@ -442,6 +482,41 @@ def from_decision_table(
             if has_reason and entries[2]
             else ""
         )
+        start_at, profile = (
+            (
+                _string_output(entries[3], OUTPUT_START_AT, rule_id)
+                if entries[3]
+                else "",
+                _string_output(entries[4], OUTPUT_PROFILE, rule_id)
+                if entries[4]
+                else "",
+            )
+            if has_run_from
+            else ("", "")
+        )
+        if kind == KIND_RUN_FROM:
+            if not has_run_from:
+                _refuse(
+                    f"Rule '{rule_id}': a \"{KIND_RUN_FROM}\" outcome needs the "
+                    f"'{OUTPUT_START_AT}' and '{OUTPUT_PROFILE}' outputs",
+                    "output",
+                )
+            if queue:
+                _refuse(
+                    f"Rule '{rule_id}': a \"{KIND_RUN_FROM}\" outcome names no queue",
+                    "outputEntry",
+                )
+            # Checked when the profile is saved, as a queue id is.
+            action = RoutingAction(
+                type=KIND_RUN_FROM, start_at=start_at, profile=profile
+            )
+            return [action], reason
+        if start_at or profile:
+            _refuse(
+                f"Rule '{rule_id}': the '{OUTPUT_START_AT}' and '{OUTPUT_PROFILE}' "
+                f'outputs are for a "{KIND_RUN_FROM}" outcome only',
+                "outputEntry",
+            )
         if kind != KIND_QUEUE:
             return [], reason
         # A queue outcome that names no queue keeps its action, so that saving

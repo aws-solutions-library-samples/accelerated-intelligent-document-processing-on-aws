@@ -3,6 +3,16 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **A routing rule can run a document again from a step under another configuration profile.** The action `run_from`, with `start_at` (`classification`, `extraction`, `assessment` or `policy_rule_validation`) and `profile`, ends the run at the Review Routing step and runs the document again under that profile. The document keeps its id, its file and its row, keeps the output of the earlier steps, OCR included, and carries its usage into the new run. A document runs again once per chain, never when that would discard someone's edits or a finished review, its history records **Run again by a routing rule**, and Document Details shows the profile as **Chosen by a routing rule**. An abort after the run ended stands, and a run that can't be queued after all fails the document with the reason rather than leaving it queued. A save checks that the profile exists, is in your scope, has the same processing mode and has no preprocessing hook. DMN export and import carry the action. Reprocess from a later step now accepts another profile under the same rules. See [Running a document again under another profile](docs/review-routing.md#running-a-document-again-under-another-profile).
+
+### Fixed
+
+- **The steps after a pipeline hook load the configuration profile and revision the run started with, whatever the hook writes.** When a hook returned a document with another `config_version`, the dispatcher restored it only on the small reference the workflow passes on, and it left a changed `config_revision` as the hook wrote it. The later steps read the document itself, so they could load another profile or revision. The dispatcher now restores both in the document it stores for an inline return, and `Document.decompress` takes both from the reference when it carries them. See [Pipeline hooks](docs/feature-platform.md#pipeline-hooks).
+
 ## [0.7.1]
 
 This release tightens access controls across the solution: who can change configuration settings and create configuration profiles, who can read documents, review data and discovery jobs, what the Analytics agent's code can do, which reporting data each role sees, who can continue a chat, and which origins the web UI's content security policy allows. These changes come from the maintainers' own testing, and upgrading is recommended. It also adds the web UI in Korean, section search, an opt-in correction pass for sharded Advanced extraction, and answers in the web UI's language from the chat and analytics agents, and fixes many Terraform, delete and CLI issues. A stack on 0.7.0 upgrades with one stack update, and [v0.7.0 → v0.7.1 Migration](docs/migration-v070-to-v071.md) lists, for each change, who is affected and what to do; earlier releases upgrade as [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) describes, except that a Terraform deployment on 0.6.15 or 0.6.16 now upgrades directly. Read the ⚠️ entries below if you deploy new stacks with `idp-cli deploy --terraform`, call the discovery API from scripts, query the reporting database's section tables for a class whose name holds a character such as `/` or `:`, or have saved the Pricing page.

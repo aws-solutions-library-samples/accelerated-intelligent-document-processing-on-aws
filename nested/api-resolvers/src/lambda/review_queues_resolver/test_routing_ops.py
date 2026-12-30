@@ -170,6 +170,9 @@ class TestTheSavedTable:
             "matchedRuleId": "big",
             "ruleLabel": "Invoices over 10,000",
             "outcomeKind": "queue",
+            # A queue outcome runs the document again from no step.
+            "startAt": None,
+            "profile": None,
             "outcomeQueue": "high-value",
             "placedQueue": "high-value",
             "fallbackReason": "",

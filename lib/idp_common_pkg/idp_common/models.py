@@ -133,9 +133,10 @@ DOCUMENT_STATUS_VALUES = tuple(
 
 #: Statuses a workflow can end on with SUCCEEDED while the document is not
 #: COMPLETED. The state machine puts them on ``$.document.status`` in Pass
-#: states before ``WorkflowComplete`` and the tracker preserves them.
+#: states before ``WorkflowComplete`` and the tracker preserves them. ``QUEUED``
+#: ends a run a routing rule's ``run_from`` action replaces with another one.
 _SUCCEEDED_WRAPPER_STATUSES = frozenset(
-    {"REDACTED_SUPERSEDED", "HITL_IN_PROGRESS", "REJECTED"}
+    {"REDACTED_SUPERSEDED", "HITL_IN_PROGRESS", "REJECTED", "QUEUED"}
 )
 
 
@@ -146,7 +147,8 @@ def terminal_document_status(
 
     ``SUCCEEDED`` maps to ``COMPLETED`` unless the output document carries one of
     ``REDACTED_SUPERSEDED``, ``HITL_IN_PROGRESS`` (phase 1 of a review-queue
-    document ended at the review point) or ``REJECTED`` (a reviewer rejected it).
+    document ended at the review point), ``REJECTED`` (a reviewer rejected it) or
+    ``QUEUED`` (a routing rule runs it again, in a run of its own).
     ``ABORTED`` maps to ``ABORTED``; anything else is ``FAILED``.
     """
     if workflow_status == "SUCCEEDED":
@@ -190,10 +192,16 @@ def document_wrapper_status(output_data: Any) -> Optional[str]:
 
 
 #: Statuses for which the post-processing Lambda hook is not invoked: the
-#: document either continues elsewhere (redacted copy, review queue) or was
-#: rejected, so there is no usable result to hand over.
+#: document either continues elsewhere (redacted copy, review queue, the run a
+#: routing rule asked for) or was rejected, so there is no usable result to hand
+#: over.
 POST_PROCESSING_SUPPRESSED_STATUSES = frozenset(
-    {Status.REDACTED_SUPERSEDED, Status.HITL_IN_PROGRESS, Status.REJECTED}
+    {
+        Status.REDACTED_SUPERSEDED,
+        Status.HITL_IN_PROGRESS,
+        Status.REJECTED,
+        Status.QUEUED,
+    }
 )
 
 
@@ -2063,6 +2071,15 @@ class Document:
                 for r in (compressed_data.get("review_results") or [])
                 if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
             ]
+            # The profile and revision the run processes under are the wrapper's
+            # too, for the same reason, when the wrapper carries them. A wrapper
+            # without them keeps the body's.
+            if "config_version" in compressed_data:
+                document.config_version = compressed_data["config_version"]
+            if "config_revision" in compressed_data:
+                document.config_revision = coerce_revision(
+                    compressed_data["config_revision"]
+                )
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")
             return document

@@ -222,9 +222,12 @@ Key role scopes include:
   * `cloudwatch:PutMetricData` (restricted by an `IAM` condition to the stack's own metric namespace — publishes the concurrency-counter drift the `ConcurrencyCounterDriftAlarm` watches)
   * `logs:CreateLogStream`, `logs:PutLogEvents`, with `logs:CreateLogGroup` denied on its own log group
 
-* **Workflow Tracker Role**:
+* **Workflow Tracker Role** (the Lambda that records a run of the state machine when it ends):
   * `events:PutEvents` on the account's `default` event bus only, conditioned on `events:source` being `idp.workflow-tracker`: publishes the [IDP Document Status Change](document-status-events.md) event after it writes a document's final status
   * `cloudwatch:PutMetricData` (restricted to the stack's own metric namespace)
+  * `sqs:SendMessage` on the DocumentQueue: the run a routing rule's `run_from` action asks for, queued once the run that asked for it has ended (see [Review Routing](./review-routing.md#outcomes))
+  * `s3:GetObject` on `config_revisions/*` in the Configuration bucket, and `s3:ListBucket` limited to that prefix: the profile a `run_from` outcome names is checked at the revision the run will be pinned to
+  * `lambda:InvokeFunction` on the Job Tracker function, on a stack with the Jobs API: when the run a `run_from` action asks for isn't queued, the tracker finishes the /Jobs API file itself, and hands a job it completed to the Job Tracker for its results zip
   * the Tracking, Concurrency, review-queue and Inbox table, Working, Output and Input bucket, and reporting-function grants its other work needs
 
 * **Step Functions Execution Role** (the document processing state machine, `DocumentProcessingStateMachine` in `patterns/unified/template.yaml`):
@@ -265,9 +268,9 @@ Key role scopes include:
   * `s3:GetObject`, `s3:PutObject`
   * `logs:*`
 
-* **Routing Role** (the Review Routing step, which decides after policy rule validation whether a document is held in a review queue, continues or ends as rejected):
+* **Routing Role** (the Review Routing step, which decides after policy rule validation whether a document is held in a review queue, continues, ends as rejected, or ends so a routing rule's `run_from` action runs it again under another profile):
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:Query` on `HITLTable` and its indexes (only on a stack that has one): the document's review item, the queue definitions, the item of a document it places and its history. No delete
-  * `dynamodb:GetItem`, `dynamodb:UpdateItem` on the Tracking table (the review attributes of the document's row), and `dynamodb:PutItem` on it for the document history entries it records (see **Document history writers** below)
+  * `dynamodb:GetItem`, `dynamodb:UpdateItem` on the Tracking table (the review attributes of the document's row, and the routing record of a `run_from` outcome, `RoutingRerun`, which keeps the values the routing rule read out of the execution), and `dynamodb:PutItem` on it for the document history entries it records (see **Document history writers** below)
   * SAM `DynamoDBReadPolicy` on the Configuration table, `s3:GetObject` on `config_revisions/*` in the Configuration bucket and `s3:ListBucket` limited to that prefix (the configuration at the revision the document is pinned to). No write
   * `s3:GetObject` on the Output bucket (section results and the policy rule validation summary) and `s3:DeleteObject` limited to `*/review/*` in it (the status object of a review the run withdraws). No write to the Output bucket
   * `s3:GetObject`, `s3:PutObject` on `compressed_documents/*` in the Working bucket (the document passed between states)

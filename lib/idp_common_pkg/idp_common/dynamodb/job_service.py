@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from idp_common.dynamodb.client import DynamoDBClient
+from idp_common.job_completion import TERMINAL_FILE_STATUSES
 from idp_common.models import Status
 
 logger = logging.getLogger(__name__)
@@ -97,22 +98,63 @@ class JobDynamoDBService:
         logger.info(f"Updated job files: {job_id}")
 
     def update_file_status(
-        self, job_id: str, filename: str, status: Status
+        self,
+        job_id: str,
+        filename: str,
+        status: Status,
+        *,
+        unless_final: bool = False,
     ) -> Optional[Dict[str, str]]:
         """
         Update a single file's status in the job record.
 
+        Args:
+            unless_final: Leave a file whose status is already final
+                (``job_completion.TERMINAL_FILE_STATUSES``) as it is. For a
+                status that is not final, written by a caller that can race the
+                one finishing the file: a QUEUED from the run a routing rule
+                replaced must not overwrite the FAILED the workflow tracker
+                wrote when the run that follows could not be queued.
+
         Returns:
-            The updated Files map, or None if job not found
+            The updated Files map (the stored one when ``unless_final`` left the
+            file as it was), or None if job not found
         """
         timestamp = datetime.now(timezone.utc).isoformat()
-        response = self.client.table.update_item(
-            Key={"PK": f"job#{job_id}", "SK": "metadata"},
-            UpdateExpression="SET Files.#filename = :status, UpdatedAt = :ts",
-            ExpressionAttributeNames={"#filename": filename},
-            ExpressionAttributeValues={":status": status.value, ":ts": timestamp},
-            ReturnValues="ALL_NEW",
-        )
+        request: Dict[str, Any] = {
+            "Key": {"PK": f"job#{job_id}", "SK": "metadata"},
+            "UpdateExpression": "SET Files.#filename = :status, UpdatedAt = :ts",
+            "ExpressionAttributeNames": {"#filename": filename},
+            "ExpressionAttributeValues": {":status": status.value, ":ts": timestamp},
+            "ReturnValues": "ALL_NEW",
+        }
+        if unless_final:
+            finals = sorted(TERMINAL_FILE_STATUSES)
+            request["ConditionExpression"] = (
+                "attribute_not_exists(Files.#filename) OR NOT Files.#filename IN ("
+                + ", ".join(f":final{i}" for i in range(len(finals)))
+                + ")"
+            )
+            request["ExpressionAttributeValues"].update(
+                {f":final{i}": value for i, value in enumerate(finals)}
+            )
+        try:
+            response = self.client.table.update_item(**request)
+        except Exception as error:
+            code = getattr(error, "response", {}).get("Error", {}).get("Code")
+            if not unless_final or code != "ConditionalCheckFailedException":
+                raise
+            logger.info(
+                "Job %s file %s is final already; not setting %s",
+                job_id,
+                filename,
+                status.value,
+            )
+            stored = self.client.table.get_item(
+                Key={"PK": f"job#{job_id}", "SK": "metadata"},
+                ConsistentRead=True,
+            ).get("Item")
+            return stored.get("Files") if stored else None
         item = response.get("Attributes")
         return item.get("Files") if item else None
 

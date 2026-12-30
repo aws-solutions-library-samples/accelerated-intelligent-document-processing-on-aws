@@ -10,7 +10,7 @@ import hashlib
 import json
 import secrets
 import time
-from typing import Callable, Dict, Any, Optional, Tuple, Union, List
+from typing import Callable, Dict, Any, Optional, Sequence, Tuple, Union, List
 from botocore.exceptions import ClientError
 import logging
 from dataclasses import dataclass
@@ -2960,6 +2960,7 @@ class ConfigurationManager:
         *,
         write_guard: Optional[WriteGuard] = None,
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
+        routing_allowed_profiles: Optional[Sequence[str]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
         must_be_new: bool = False,
@@ -2997,6 +2998,7 @@ class ConfigurationManager:
                     revision_notes,
                     write_guard=write_guard,
                     routing_queue_lookup=routing_queue_lookup,
+                    routing_allowed_profiles=routing_allowed_profiles,
                     warnings=warnings,
                     must_exist=must_exist,
                     must_be_new=must_be_new,
@@ -3021,6 +3023,7 @@ class ConfigurationManager:
         *,
         write_guard: Optional[WriteGuard] = None,
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
+        routing_allowed_profiles: Optional[Sequence[str]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
         must_be_new: bool = False,
@@ -3066,6 +3069,13 @@ class ConfigurationManager:
                 ``routing`` section, the queues its rules name are checked with
                 it. Without one, queue ids are checked for their form only, which
                 is the case on a stack with no review table.
+            routing_allowed_profiles: The saving caller's configuration scope
+                (``allowedConfigVersions``), or ``None`` for a caller with no
+                restriction. When the write changes the ``routing`` section, a
+                ``run_from`` action must name a profile that exists, is in this
+                scope and processes in the same mode (``routing_profile_lookup``).
+                The run that follows has no caller, so this is where access to
+                that profile is checked.
             warnings: A list this operation adds to: what the configuration it
                 saves will not do although the save is accepted
                 (``routing_validation.routing_warnings``). Every save adds them,
@@ -3156,6 +3166,10 @@ class ConfigurationManager:
 
             config_dict = migrate_config(config_dict, unstamped_is_current=True)
 
+        # The profiles a routing rule's run_from action may name, read only when
+        # the write carries a routing section that names one.
+        profile_lookup = self.routing_profile_lookup(routing_allowed_profiles)
+
         # === Reset to default ===
         #
         # Deliberately NOT subject to _reject_inert_gating_hooks. This copies the
@@ -3202,7 +3216,13 @@ class ConfigurationManager:
             self._reject_multi_doc_analysis_hook(config_dict)
             self._reject_invalid_patterns(config_dict, version)
             self._reject_hook_only_violations(config)
-            self._validate_routing(config, config_dict, routing_queue_lookup)
+            self._validate_routing(
+                config,
+                config_dict,
+                routing_queue_lookup,
+                profile=version,
+                profile_lookup=profile_lookup,
+            )
             self._collect_routing_warnings(config, warnings)
             self._collect_model_region_warnings(config, config_dict, warnings)
             if write_guard is not None:
@@ -3261,7 +3281,13 @@ class ConfigurationManager:
                 )
                 self._reject_hook_only_violations(full_config)
                 self._validate_routing_of_copy(
-                    full_config, config_dict, routing_queue_lookup, copy_of, warnings
+                    full_config,
+                    config_dict,
+                    routing_queue_lookup,
+                    copy_of,
+                    warnings,
+                    profile=version,
+                    profile_lookup=profile_lookup,
                 )
                 self._collect_routing_warnings(full_config, warnings)
                 self._collect_model_region_warnings(
@@ -3298,7 +3324,13 @@ class ConfigurationManager:
                 )
                 self._reject_hook_only_violations(config)
                 self._validate_routing_of_copy(
-                    config, config_dict, routing_queue_lookup, copy_of, warnings
+                    config,
+                    config_dict,
+                    routing_queue_lookup,
+                    copy_of,
+                    warnings,
+                    profile=version,
+                    profile_lookup=profile_lookup,
                 )
                 self._collect_routing_warnings(config, warnings)
                 self._collect_model_region_warnings(config, config_dict, warnings)
@@ -3370,7 +3402,13 @@ class ConfigurationManager:
         self._reject_multi_doc_analysis_hook(config_dict)
         self._reject_invalid_patterns(config_dict, version)
         self._reject_hook_only_violations(updated_config)
-        self._validate_routing(updated_config, config_dict, routing_queue_lookup)
+        self._validate_routing(
+            updated_config,
+            config_dict,
+            routing_queue_lookup,
+            profile=version,
+            profile_lookup=profile_lookup,
+        )
         self._collect_routing_warnings(updated_config, warnings)
         self._collect_model_region_warnings(updated_config, config_dict, warnings)
         if write_guard is not None:
@@ -3603,6 +3641,9 @@ class ConfigurationManager:
         config: IDPConfig,
         delta: Optional[Dict[str, Any]],
         queue_lookup: Optional[Callable[[str], Any]],
+        *,
+        profile: Optional[str] = None,
+        profile_lookup: Optional[Callable[[str], Any]] = None,
     ) -> None:
         """Refuse a write whose ``routing`` section could not be evaluated.
 
@@ -3637,7 +3678,12 @@ class ConfigurationManager:
         # On the section as the write carries it: the models drop the keys of the
         # single-outcome shape, so `config` does not show that it was written.
         refuse_single_outcome_shape(delta["routing"])
-        validate_routing(config, queue_lookup=queue_lookup)
+        validate_routing(
+            config,
+            queue_lookup=queue_lookup,
+            profile=profile,
+            profile_lookup=profile_lookup,
+        )
 
     def _copy_source_config(self, copy_of: Any) -> Optional[IDPConfig]:
         """The stored configuration of the profile a Save as copies, or None.
@@ -3659,6 +3705,9 @@ class ConfigurationManager:
         queue_lookup: Optional[Callable[[str], Any]],
         copy_of: Any,
         warnings: Optional[List[str]],
+        *,
+        profile: Optional[str] = None,
+        profile_lookup: Optional[Callable[[str], Any]] = None,
     ) -> None:
         """``_validate_routing`` for a Save as, which may copy another profile.
 
@@ -3680,7 +3729,13 @@ class ConfigurationManager:
         this runs (an Admin and an IAM caller are not scoped).
         """
         try:
-            self._validate_routing(config, delta, queue_lookup)
+            self._validate_routing(
+                config,
+                delta,
+                queue_lookup,
+                profile=profile,
+                profile_lookup=profile_lookup,
+            )
         except ConfigurationValidationError as refusal:
             source = (
                 self._get_full_config_for_version(copy_of)
@@ -3716,6 +3771,44 @@ class ConfigurationManager:
         from .routing_validation import routing_warnings
 
         warnings.extend(routing_warnings(config))
+
+    def routing_profile_lookup(
+        self, allowed_profiles: Optional[Sequence[str]] = None
+    ) -> Callable[[str], Any]:
+        """Looks up the profile a routing rule's ``run_from`` action names.
+
+        The lookup returns ``routing_validation.ProfileInfo`` for a profile that
+        exists and that ``allowed_profiles`` (a caller's
+        ``allowedConfigVersions``; ``None`` for no restriction) permits, and
+        ``None`` otherwise, so a scoped caller learns nothing about a profile
+        outside the scope. It reads the profile head, the configuration a new
+        document is processed with; the routing step checks the revision the
+        run will be pinned to again when it runs. The mode is the one the
+        profile's documents run in (``run_plan.mode.runs_in_blueprint_mode``):
+        Blueprint mode needs a blueprint project linked. Nothing is read until
+        the lookup is called.
+        """
+        from idp_common.config_scope import scope_allows
+        from idp_common.run_plan.eligibility import preprocessing_hook_enabled
+        from idp_common.run_plan.mode import runs_in_blueprint_mode
+
+        from .routing_validation import ProfileInfo
+
+        def lookup(name: str) -> Optional[ProfileInfo]:
+            if not scope_allows(allowed_profiles, name):
+                return None
+            config = self._get_full_config_for_version(name)
+            if config is None:
+                return None
+            project = self.get_bda_project_arn(name)
+            return ProfileInfo(
+                name=name,
+                blueprint_mode=runs_in_blueprint_mode(config, project),
+                has_preprocessing_hook=preprocessing_hook_enabled(config),
+                project_linked=bool(project),
+            )
+
+        return lookup
 
     @staticmethod
     def _collect_model_region_warnings(

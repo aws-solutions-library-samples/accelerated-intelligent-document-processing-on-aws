@@ -73,12 +73,17 @@ The `detail` object always holds every key below; a value that does not apply is
 ```
 
 An event is published only after the tracker's status write succeeds, and after it has saved the document's reporting data, so no write
-means no event. Three cases follow from that. A tracking write that fails publishes
+means no event. Four cases follow from that. A tracking write that fails publishes
 nothing (the tracker's invocation fails and is retried). A document that a
 preprocessing hook replaced with a redacted copy (`REDACTED_SUPERSEDED`) is deleted
 rather than written, and the redacted copy publishes its own event when it
 finishes. A redelivered terminal event for a review that has since moved on writes
-nothing, so it publishes nothing.
+nothing, so it publishes nothing. A run that a routing rule ended to
+[run the document again](./review-routing.md#running-a-document-again-under-another-profile)
+leaves it `QUEUED`, which is not a final status, so that run publishes nothing and
+the run that follows publishes its own event. When that run isn't queued after all,
+the tracker publishes the status the document ended in, `FAILED` or `ABORTED`, with
+`workflow_status` `SUCCEEDED`, because the execution itself succeeded.
 
 Every rule on the account's default bus can match these events, so treat them as
 readable by any principal in the account that can create a rule. The `cause` of a

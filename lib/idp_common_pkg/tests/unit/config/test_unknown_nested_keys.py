@@ -835,7 +835,7 @@ def test_a_free_form_subtree_is_neither_reported_nor_dropped(
     """
     owner = {name: value for name, value in _owner_of(steps).items()}
     owner[field_name] = leaf
-    data = _nest(steps, owner)
+    data = _nest_with_required(steps, owner)
     assert collect_ignored_config_keys(data, IDPConfig, include_top_level=True) == [], (
         f"'{owner_path}.{field_name}' holds free-form content and must not be walked"
     )
@@ -846,6 +846,34 @@ def test_a_free_form_subtree_is_neither_reported_nor_dropped(
         f"'{owner_path}.{field_name}' is excluded from the report on the premise that "
         "it keeps what is written there, and it did not keep it"
     )
+
+
+def _nest_with_required(steps: tuple[tuple[str, str], ...], leaf: dict) -> dict:
+    """``_nest``, with placeholders for the required fields of each model on the way.
+
+    A subtree under a model that has a required field of its own (a routing rule's
+    ``id``, above a routing action's ``overrides``) is otherwise refused by
+    validation before the subtree is reached.
+    """
+    models: list[type[BaseModel]] = []
+    model: type[BaseModel] = IDPConfig
+    for name, _shape in steps:
+        _kind, nested = _target(model.model_fields[name].annotation)
+        assert nested is not None
+        models.append(nested)
+        model = nested
+    value: typing.Any = leaf
+    for index in range(len(steps) - 1, -1, -1):
+        name, shape = steps[index]
+        if shape == "list":
+            wrapped: typing.Any = [value]
+        elif shape == "map":
+            wrapped = {"probe": value}
+        else:
+            wrapped = value
+        owner = _required_placeholders(models[index - 1]) if index > 0 else {}
+        value = {**owner, name: wrapped}
+    return value
 
 
 def _required_placeholders(model: type[BaseModel]) -> dict:

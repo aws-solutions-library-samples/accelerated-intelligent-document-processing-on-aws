@@ -104,7 +104,7 @@ the workflow over a bad update:
 |---|---|
 | `id`, `input_key`, `input_bucket`, `output_bucket`, `workflow_execution_arn`, `test_set_id` and `submission_source` are immutable | The tracking-table row, the input read, the output S3 prefixes and which document list the row appears in are keyed off them. Checked on the inline document, or on the stored body a compressed reference points at as well as on the reference |
 | `sections` in a compressed reference must be a list of section-id strings | The workflow's `ProcessSections` Map iterates it directly |
-| `config_version` (the document's configuration profile) is preserved | It resolves hooks for the rest of the pipeline |
+| `config_version` and `config_revision` (the document's configuration profile and its revision) are preserved | They pick the configuration later steps load, and `config_version` resolves hooks for the rest of the pipeline |
 | A compressed ref's `s3_uri` must be under `compressed_documents/` in the working bucket | `Document.decompress()` discards the URI's bucket and reads the key against the consumer's own working bucket, so an unconstrained URI is a key-injection vector |
 | Inline documents capped at 5 MB | Bounded by Lambda's 6 MB response limit |
 
@@ -193,7 +193,7 @@ input's `runPlan`, so a hook can tell the runs apart:
 
 | Field | Value |
 |---|---|
-| `runKind` | `new_upload`, `reprocess`, `saved_edits`, `review_completed`, `review_rejected`, `review_skipped`, `sent_back`, `restart_failed` or `legacy_review`; `unplanned` when the run has no plan |
+| `runKind` | `new_upload`, `reprocess`, `saved_edits`, `review_completed`, `review_rejected`, `review_skipped`, `sent_back`, `restart_failed`, `legacy_review` or `routing_rerun`; `unplanned` when the run has no plan |
 | `startStep` | The step the run started at (`beginning`, `classification`, `extraction`, `assessment`, `policy_rule_validation`, `summarization`, `evaluation`, or `apply_review_changes`); `beginning` when the run has no plan |
 | `reviewed` | `true` when the document's review was completed and this run does not extract again; `false` otherwise |
 

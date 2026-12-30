@@ -192,6 +192,16 @@ def history_store():
     return _HISTORY_STORE_CACHE["store"]
 
 
+def _history_store_or_none():
+    """``history_store()``, or None when it cannot be built: the history is best
+    effort, so it never fails a run's terminal handling."""
+    try:
+        return history_store()
+    except Exception as e:  # noqa: BLE001 — see the docstring
+        logger.warning(f"The document history is not available: {e}")
+        return None
+
+
 def record_run_finished(
     document: Any,
     object_key: str,
@@ -201,9 +211,12 @@ def record_run_finished(
     stop_date: Optional[int] = None,
     run_id: Optional[str] = None,
     run_kind: Optional[str] = None,
+    outcome: Optional[str] = None,
 ) -> None:
     """Record ``run_finished`` in the document history: one per execution (keyed
-    on its ARN, stamped with its ``stopDate``), whatever its status. Never raises."""
+    on its ARN, stamped with its ``stopDate``), whatever its status. ``run_kind``
+    and ``outcome`` are those of the run record (see ``run_record_labels``).
+    Never raises."""
     if not execution_arn:
         return
     try:
@@ -226,6 +239,8 @@ def record_run_finished(
             details["run_id"] = run_id
         if run_kind:
             details["run_kind"] = run_kind
+        if outcome:
+            details["outcome"] = outcome
         store.record(
             DocumentHistoryEntry.new(
                 object_key,
@@ -239,6 +254,261 @@ def record_run_finished(
         )
     except Exception as e:  # noqa: BLE001 — history never fails tracking
         logger.warning(f"Could not record the finished run in the history: {e}")
+
+
+# The run a routing rule's run_from outcome asks for
+# (idp_common.run_plan.routing_rerun): queued here, once the run that asked for it
+# has ended and this function has written its tracking row. Built on first use.
+_RERUN_SENDER_CACHE: Dict[str, Any] = {}
+
+
+def rerun_sender():
+    """The ``RoutingRerunSender``, built once. Without the document history it still
+    queues runs and records nothing, and it is not kept, so a later event tries the
+    history again."""
+    if "sender" not in _RERUN_SENDER_CACHE:
+        from idp_common.config.configuration_manager import (
+            ConfigurationManager,  # type: ignore[import-untyped]
+        )
+        from idp_common.run_plan.routing_rerun import (
+            RoutingRerunSender,  # type: ignore[import-untyped]
+        )
+
+        sender = RoutingRerunSender(
+            document_service=document_service,
+            sqs_client=boto3.client("sqs", config=_CLIENT_CONFIG),
+            queue_url=os.environ["QUEUE_URL"],
+            s3=s3,
+            input_bucket=INPUT_BUCKET,
+            output_bucket=OUTPUT_BUCKET or "",
+            working_bucket=os.environ.get("WORKING_BUCKET"),
+            config_manager=ConfigurationManager(),
+            history_store=_history_store_or_none(),
+        )
+        if "store" not in _HISTORY_STORE_CACHE:
+            return sender
+        _RERUN_SENDER_CACHE["sender"] = sender
+    return _RERUN_SENDER_CACHE["sender"]
+
+
+#: The processing issue of a document whose run ended for a routing rule's
+#: run_from outcome with a request the tracker cannot read.
+_UNREADABLE_MESSAGE = (
+    "A routing rule asked to run the document again, and the request it left "
+    "cannot be read, so the run was not queued. Reprocess the document."
+)
+
+
+def queue_routing_rerun(
+    updated_doc: Any,
+    object_key: str,
+    request: Any,
+    execution_arn: Optional[str],
+    *,
+    run_id: Optional[str],
+    stop_date: Optional[int],
+) -> Optional[Status]:
+    """Queue the run a routing rule asked for, after this run's own writes.
+
+    Returns the final status the document ended in when that run will not come
+    (FAILED or ABORTED), else None.
+
+    A refusal (the profile changed since the routing step checked it) fails the
+    document with the reason, so it does not stay queued for a run that never
+    comes; it can be reprocessed. An abort that landed first stands: nothing is
+    queued and the document stays ABORTED. Either way a /Jobs API file is
+    finished with the document's status. Any other failure raises, so
+    EventBridge delivers the event again: the request's routing record is still
+    on the row, so the row write is repeated, and the message names its
+    execution after this one, so no second run starts.
+    """
+    from idp_common.run_plan.routing_rerun import (  # type: ignore[import-untyped]
+        RerunAborted,
+        RerunRefused,
+        RerunSuperseded,
+        drop_record,
+        rerun_token,
+    )
+
+    try:
+        rerun_sender().send(
+            object_key,
+            request,
+            execution_arn=execution_arn or "",
+            run_id=run_id,
+            at_ms=stop_date,
+        )
+    except RerunRefused as refusal:
+        logger.error(
+            f"A routing rule could not run {object_key} again from "
+            f"{request.start_at} under '{request.profile}' ({refusal.code}); "
+            "failing the document"
+        )
+        _emit_event_metric("RoutingRerunRefused")
+        final_status = fail_routing_rerun(
+            object_key,
+            code="routing_rerun_refused",
+            message=(
+                f"A routing rule asked to run the document again from "
+                f"{request.start_at} under the profile '{request.profile}', "
+                f"and it cannot: {refusal.message} Reprocess the document."
+            ),
+            reason=refusal.code,
+        )
+        # Only now: until the document is failed, a redelivered event must find
+        # the record, or it is taken for a stale one and the document stays queued.
+        drop_record(document_service, object_key, rerun_token(execution_arn or ""))
+        return final_status
+    except RerunAborted:
+        logger.info(
+            "event=routing_rerun_aborted; the document was aborted, so the run a "
+            "routing rule asked for is not queued"
+        )
+        finish_job_file(object_key, Status.ABORTED)
+        return Status.ABORTED
+    except RerunSuperseded:
+        logger.info(
+            "event=routing_rerun_stale_event; another run started on the row, so "
+            "nothing is queued"
+        )
+    return None
+
+
+def fail_routing_rerun(
+    object_key: str, *, code: str, message: str, reason: str
+) -> Optional[Status]:
+    """Fail a document whose run a routing rule asked for will not be queued.
+
+    The row is read consistently, with its sections, so the processing issue is
+    written with them, and written FAILED unless it reads ABORTED: an abort that
+    landed first stands. A /Jobs API file is finished with the status the
+    document ends in, which is returned (None when there is no row). The caller
+    puts the routing record into the history.
+    """
+    from idp_common.dynamodb.client import (  # type: ignore[import-untyped]
+        CONDITIONAL_CHECK_FAILED,
+    )
+    from idp_common.models import ProcessingIssue  # type: ignore[import-untyped]
+
+    failed = document_service.get_document(object_key, consistent_read=True)
+    if failed is None:
+        logger.error(f"{object_key} has no tracking row to fail")
+        return None
+    final_status = Status.FAILED
+    if failed.status == Status.ABORTED:
+        final_status = Status.ABORTED
+    else:
+        failed.status = Status.FAILED
+        failed.processing_issues = [
+            # Not twice, when an earlier delivery's write landed and then raised.
+            *(i for i in failed.processing_issues or [] if i.code != code),
+            ProcessingIssue(
+                stage="routing",
+                severity="error",
+                code=code,
+                message=message,
+                details={"reason": reason},
+            ),
+        ]
+        try:
+            document_service.update_document(failed, unless_status=Status.ABORTED)
+            if not failed.sections:
+                _write_document_issues(object_key, failed)
+        except Exception as error:
+            if getattr(error, "error_code", None) != CONDITIONAL_CHECK_FAILED:
+                raise
+            final_status = Status.ABORTED
+    finish_job_file(object_key, final_status)
+    return final_status
+
+
+def _write_document_issues(object_key: str, document: Any) -> None:
+    """Write a document's own processing issues when it has no sections yet.
+
+    ``update_document`` writes the document-level issues together with the
+    sections, so a document failed before classification (a run a ``post_ocr``
+    table asked for) would lose its reason. Written unless the row reads
+    ABORTED, as the status was.
+    """
+    from idp_common.models import serialize_issue_list  # type: ignore[import-untyped]
+
+    document_service.client.update_item(
+        key={"PK": f"doc#{object_key}", "SK": "none"},
+        update_expression=("SET #issues = :issues, #count = :count, #has = :has"),
+        expression_attribute_names={
+            "#issues": "ProcessingIssues",
+            "#count": "ProcessingIssueCount",
+            "#has": "HasProcessingIssues",
+            "#status": "ObjectStatus",
+        },
+        expression_attribute_values={
+            ":issues": serialize_issue_list(document.processing_issues),
+            ":count": document.processing_issue_count,
+            ":has": "true",
+            ":aborted": Status.ABORTED.value,
+        },
+        # Spelled as ``update_document(unless_status=...)`` spells it.
+        condition_expression="attribute_not_exists(#status) OR #status <> :aborted",
+        return_values="NONE",
+    )
+
+
+def finish_job_file(object_key: str, status: Status) -> None:
+    """Finish a /Jobs API file whose run a routing rule asked for will not come.
+
+    The job tracker records the old run as QUEUED and waits for the run that
+    follows; when it is not queued, nothing else would finish the file, and the
+    job would never complete. The file gets the document's final status, and
+    when it was the job's last, the job tracker is asked to build the results
+    zip, which only it is sized for. A key outside ``jobs/`` is not a job file.
+    Never raises: the document's own status is written already.
+    """
+    from idp_common.job_completion import (  # type: ignore[import-untyped]
+        finalize_job_file,
+        parse_job_document_id,
+    )
+
+    parsed = parse_job_document_id(object_key)
+    if parsed is None:
+        return
+    job_id, filename = parsed
+    try:
+        from idp_common.job_service import (  # type: ignore[import-untyped]
+            create_job_service,
+        )
+
+        jobs = create_job_service()
+        if jobs is None:
+            logger.error(f"Cannot finish job file {object_key}: no job service")
+            return
+        result = finalize_job_file(
+            job_id=job_id,
+            filename=filename,
+            status=status,
+            job_service=jobs,
+            s3_client=s3,
+            output_bucket=OUTPUT_BUCKET or "",
+            build_results=False,
+        )
+        if result.get("job_complete"):
+            function_name = os.environ.get("JOB_TRACKER_FUNCTION_NAME", "")
+            if not function_name:
+                logger.error(
+                    f"Job {job_id} is complete, and JOB_TRACKER_FUNCTION_NAME is "
+                    "unset, so its results zip is not built"
+                )
+                _emit_event_metric("JobFinalizeFailed")
+                return
+            lambda_client.invoke(
+                FunctionName=function_name,
+                InvocationType="Event",
+                Payload=json.dumps({"idpJobCompletion": {"jobId": job_id}}).encode(
+                    "utf-8"
+                ),
+            )
+    except Exception as error:  # noqa: BLE001 — see the docstring
+        logger.error(f"Could not finish job file {object_key}: {error}")
+        _emit_event_metric("JobFinalizeFailed")
 
 
 def review_tracker():
@@ -531,7 +801,12 @@ def _unsuccessful_run_document(
 
 
 def _write_terminal_status_alone(
-    object_key: str, document: Document, error: Exception
+    object_key: str,
+    document: Document,
+    error: Exception,
+    *,
+    rerun_execution: Optional[str] = None,
+    rerun: bool = False,
 ) -> Document:
     """Write only ``document``'s terminal status, for an item with no room for more.
 
@@ -544,6 +819,10 @@ def _write_terminal_status_alone(
     Whatever else the completion would have written (sections, metering,
     reports) is not stored on the item, and the error log says so.
 
+    With ``rerun`` (a run that ended for a routing rule's run_from outcome) the
+    write holds the conditions the refused one held: not on a row that reads
+    ABORTED, nor on one that names another execution than ``rerun_execution``.
+
     Returns ``document``, the completion as this run knows it, for the rest of
     the tracker. A refusal of this write too propagates.
     """
@@ -552,10 +831,23 @@ def _write_terminal_status_alone(
         f"({error}); writing its terminal status alone. Its sections, usage and "
         "report links from this run are not stored on the item"
     )
+    attributes: Dict[str, Any] = {"CompletionTime": document.completion_time}
+    conditions: Dict[str, Any] = {}
+    if rerun:
+        attributes[":UnlessObjectStatus"] = Status.ABORTED.value
+        condition = (
+            "(attribute_not_exists(#ObjectStatus) "
+            "OR #ObjectStatus <> :UnlessObjectStatus)"
+        )
+        if rerun_execution:
+            condition += (
+                " AND (attribute_not_exists(#WorkflowExecutionArn) "
+                "OR #WorkflowExecutionArn = :WorkflowExecutionArn)"
+            )
+            conditions["workflow_execution_arn"] = rerun_execution
+        conditions["condition_expression"] = condition
     document_service.update_document_status(
-        object_key,
-        document.status,
-        extra_attributes={"CompletionTime": document.completion_time},
+        object_key, document.status, extra_attributes=attributes, **conditions
     )
     return document
 
@@ -610,6 +902,33 @@ def _hand_over_reporting(request: str, data_to_save: Any, object_key: str) -> No
         logger.error(f"{what[0].upper()}{what[1:]} was not saved: {e}")
 
 
+def _announce_final_status(
+    object_key: str,
+    status: Any,
+    *,
+    execution_arn: Optional[str],
+    workflow_status: str,
+    error: Optional[str] = None,
+    cause: Optional[str] = None,
+    remaining_ms: Any = None,
+) -> None:
+    """Publish the document's final status (status_event.py). Never raises."""
+    status_event.publish(
+        events,
+        status_event.build_detail(
+            document_id=object_key,
+            status=getattr(status, "value", str(status)),
+            execution_arn=execution_arn,
+            workflow_status=workflow_status,
+            error=error,
+            cause=cause,
+            stack_name=STACK_NAME,
+        ),
+        remaining_ms=remaining_ms,
+        emit_metric=_emit_event_metric,
+    )
+
+
 def update_document_completion(
     object_key: str,
     workflow_status: str,
@@ -618,6 +937,7 @@ def update_document_completion(
     *,
     execution_arn: Optional[str] = None,
     input_data: Optional[Dict[str, Any]] = None,
+    rerun: bool = False,
     execution_error: Optional[str] = None,
     execution_cause: Optional[str] = None,
     remaining_ms: Any = None,
@@ -635,6 +955,11 @@ def update_document_completion(
             usage is reported once under it, whatever its status.
         input_data: The execution input, read for the start document when the
             execution did not succeed (see ``_unsuccessful_run_document``)
+        rerun: The run ended for a routing rule's run_from outcome. Its usage is
+            reported, and its sections and policy rule validation are not: the
+            run that follows produces the document's result. The row is written
+            only while it is not ABORTED and names no other execution; when it
+            is refused, the row read back is returned instead
         execution_error: The execution's ``error``, carried on the status event
         execution_cause: The execution's ``cause``, carried on the status event
         remaining_ms: The invocation's ``get_remaining_time_in_millis``, which
@@ -779,12 +1104,50 @@ def update_document_completion(
         f"Updating document via document service with {len(document.metering)} metering entries "
         f"and {len(document.sections)} sections"
     )
-    try:
-        updated_doc = document_service.update_document(document)
-    except Exception as e:
-        if not is_item_size_error(e):
-            raise
-        updated_doc = _write_terminal_status_alone(object_key, document, e)
+    if rerun:
+        # The run ends for the run a routing rule asked for, which the row is
+        # queued for next. An abort that landed after the run ended wins, and so
+        # does another run that has started on the row since: the write is
+        # refused, and the row read back says which (the handler acts on it).
+        from idp_common.dynamodb.client import (  # type: ignore[import-untyped]
+            CONDITIONAL_CHECK_FAILED,
+        )
+
+        same_run = {"same_execution": execution_arn} if execution_arn else {}
+        try:
+            try:
+                updated_doc = document_service.update_document(
+                    document, unless_status=Status.ABORTED, **same_run
+                )
+            except Exception as e:
+                if not is_item_size_error(e):
+                    raise
+                updated_doc = _write_terminal_status_alone(
+                    object_key,
+                    document,
+                    e,
+                    rerun=True,
+                    rerun_execution=execution_arn,
+                )
+        except Exception as error:
+            if getattr(error, "error_code", None) != CONDITIONAL_CHECK_FAILED:
+                raise
+            logger.info(
+                "event=routing_rerun_completion_refused; the row was aborted, or "
+                "another run started on it"
+            )
+            stored = document_service.get_document(object_key, consistent_read=True)
+            if stored is None:
+                # Gone between the refused write and the read: retried.
+                raise
+            updated_doc = stored
+    else:
+        try:
+            updated_doc = document_service.update_document(document)
+        except Exception as e:
+            if not is_item_size_error(e):
+                raise
+            updated_doc = _write_terminal_status_alone(object_key, document, e)
 
     if workflow_status == "TIMED_OUT":
         _record_workflow_timeout(object_key)
@@ -800,6 +1163,8 @@ def update_document_completion(
         # rule validation are not a result.
         document = unsuccessful_usage
     unsuccessful = workflow_status != "SUCCEEDED"
+    # A run a routing rule replaced with another one has no result of its own.
+    no_result = unsuccessful or rerun
 
     # Save reporting data to reporting bucket if available
     if REPORTING_BUCKET and SAVE_REPORTING_FUNCTION_NAME:
@@ -825,7 +1190,7 @@ def update_document_completion(
             else:
                 data_to_save.append("metering")
 
-        if not unsuccessful and document.sections:
+        if not no_result and document.sections:
             # Check if any sections have extraction results
             sections_with_results = [
                 s for s in document.sections if s.extraction_result_uri
@@ -838,7 +1203,7 @@ def update_document_completion(
 
         # Check if rule validation results are available
         if (
-            not unsuccessful
+            not no_result
             and hasattr(document, "rule_validation_result")
             and document.rule_validation_result
         ):
@@ -917,23 +1282,20 @@ def update_document_completion(
     # WorkflowStatus too, and the reporting data is saved: announce it (#2437).
     # Last, so nothing before it waits on EventBridge, and after the write, so a
     # consumer that reads the tracking record on this event reads the final one;
-    # never fails the tracker.
-    status_event.publish(
-        events,
-        status_event.build_detail(
-            document_id=object_key,
-            status=getattr(
-                tracked_document.status, "value", str(tracked_document.status)
-            ),
+    # never fails the tracker. A run a routing rule asked to follow leaves the
+    # document QUEUED, which is not a final status: that run announces its own, and
+    # when it is not queued after all the handler announces what the document ended
+    # in.
+    if not rerun:
+        _announce_final_status(
+            object_key,
+            tracked_document.status,
             execution_arn=execution_arn,
             workflow_status=workflow_status,
             error=execution_error,
             cause=execution_cause,
-            stack_name=STACK_NAME,
-        ),
-        remaining_ms=remaining_ms,
-        emit_metric=_emit_event_metric,
-    )
+            remaining_ms=remaining_ms,
+        )
 
     if updated_doc is not None:
         # The row read back holds the cumulative total in ``metering``. Restore
@@ -970,10 +1332,38 @@ def _recorded_run_id(document: Any, event: Dict[str, Any], workflow_status: str)
         return None
 
 
+#: The run record's ``RunOutcome`` of a run a routing rule's run_from outcome
+#: replaced with another one: its outputs from the start step on are cleared.
+RUN_OUTCOME_RERUN_BY_ROUTING = "rerun_by_routing"
+
+
+def run_record_labels(
+    review_ctx: Any, input_data: Any, rerun_requested: bool
+) -> tuple[Optional[str], Optional[str]]:
+    """The ``RunKind`` and ``RunOutcome`` of a run's record.
+
+    ``RunKind`` is a review label when the run is one of a review's two runs
+    (``review_phase1`` ended at a hold, ``review_final`` finished the review),
+    else ``routing_rerun`` for the run a routing rule asked for, else none. The
+    review labels come first: a run a routing rule asked for that ends at a hold
+    is the first run of that review. ``RunOutcome`` is
+    ``RUN_OUTCOME_RERUN_BY_ROUTING`` for a run a routing rule replaced.
+    """
+    kind = None
+    if review_ctx is not None:
+        kind = "review_phase1" if review_ctx.kind == "hold" else "review_final"
+    else:
+        plan = input_data.get("runPlan") if isinstance(input_data, dict) else None
+        if isinstance(plan, dict) and plan.get("kind") == "routing_rerun":
+            kind = "routing_rerun"
+    return kind, RUN_OUTCOME_RERUN_BY_ROUTING if rerun_requested else None
+
+
 def record_document_run(
     document: Document,
     run_timestamp: Optional[str] = None,
     run_kind: Optional[str] = None,
+    run_outcome: Optional[str] = None,
 ) -> Any:
     """
     Record this successful execution as an immutable document version.
@@ -1043,6 +1433,7 @@ def record_document_run(
             file_count=manifest.get("file_count", 0),
             expires_after=expires_after,
             **({"run_kind": run_kind} if run_kind else {}),
+            **({"run_outcome": run_outcome} if run_outcome else {}),
         )
         if run_kind:
             from idp_common.review_queues.models import (
@@ -1545,7 +1936,58 @@ def handler(event, context):
                         },
                     }
 
+        # A routing rule's run_from outcome: this run ended so the document runs
+        # again, and the run that follows is queued below, after this run's
+        # writes. A redelivered event whose request was handled already writes
+        # nothing: the request's routing record is gone from the row, and the
+        # row is queued for, or taken by, the run that follows. A run that ended
+        # QUEUED with no request this code can read is failed below, rather
+        # than left queued for a run nobody queues.
+        from idp_common.run_plan import (
+            routing_rerun,  # type: ignore[import-untyped]
+        )
+
+        rerun = None
+        rerun_lost = False
+        if workflow_status == "SUCCEEDED" and review_ctx is None:
+            rerun = routing_rerun.rerun_of(output_data)
+            # The wire value SetRoutingRerunStatus puts on the output wrapper.
+            rerun_lost = (
+                rerun is None and document_wrapper_status(output_data) == "QUEUED"
+            )
+            if rerun is not None and routing_rerun.already_handed_off(
+                document_service, object_key, execution_arn or ""
+            ):
+                logger.info(
+                    "event=routing_rerun_stale_event; only the concurrency slot "
+                    "is released"
+                )
+                decrement_attempted = True
+                counter_value = decrement_counter(execution_arn)
+                return {
+                    "statusCode": 200,
+                    "body": {
+                        "object_key": object_key,
+                        "workflow_status": workflow_status,
+                        "completion_time": None,
+                        "counter_value": counter_value,
+                    },
+                }
+
+        def announce(final_status: Optional[Status]) -> None:
+            """The final status of a document whose run that follows a routing
+            rule asked for, and which is not queued."""
+            if final_status is not None:
+                _announce_final_status(
+                    object_key,
+                    final_status,
+                    execution_arn=execution_arn,
+                    workflow_status=workflow_status,
+                    remaining_ms=getattr(context, "get_remaining_time_in_millis", None),
+                )
+
         # Update document completion status
+        hand_off = rerun is not None or rerun_lost
         updated_doc = update_document_completion(
             object_key,
             workflow_status,
@@ -1553,10 +1995,54 @@ def handler(event, context):
             review_ctx,
             execution_arn=execution_arn,
             input_data=input_data,
+            rerun=hand_off,
             execution_error=event["detail"].get("error"),
             execution_cause=event["detail"].get("cause"),
             remaining_ms=getattr(context, "get_remaining_time_in_millis", None),
         )
+
+        if hand_off and updated_doc is not None and updated_doc.status != Status.QUEUED:
+            # The completion write was refused. An abort that landed after the
+            # run ended stands: the run that follows is not queued, and the
+            # routing record goes into the history. Another run on the row means
+            # a delivery of this event handled it already.
+            if updated_doc.status == Status.ABORTED:
+                routing_rerun.abandon(
+                    document_service,
+                    _history_store_or_none(),
+                    object_key,
+                    execution_arn or "",
+                    reason=routing_rerun.NOT_RUN_ABORTED,
+                    message=routing_rerun.ABORTED_MESSAGE,
+                    request=rerun,
+                    from_profile=getattr(updated_doc, "config_version", None),
+                    at_ms=event["detail"].get("stopDate"),
+                )
+                finish_job_file(object_key, Status.ABORTED)
+                record_run_finished(
+                    updated_doc,
+                    object_key,
+                    workflow_status,
+                    execution_arn,
+                    stop_date=event["detail"].get("stopDate"),
+                )
+                announce(Status.ABORTED)
+            else:
+                logger.info(
+                    "event=routing_rerun_stale_event; only the concurrency slot "
+                    "is released"
+                )
+            decrement_attempted = True
+            counter_value = decrement_counter(execution_arn)
+            return {
+                "statusCode": 200,
+                "body": {
+                    "object_key": object_key,
+                    "workflow_status": workflow_status,
+                    "completion_time": None,
+                    "counter_value": counter_value,
+                },
+            }
 
         # A REDACTED_SUPERSEDED original was deleted (redact-copy-and-stop): there
         # is no document to record a run/metrics for, and its output artifacts are
@@ -1592,18 +2078,20 @@ def handler(event, context):
             # then what it protects is the REST of the terminal handling
             # (latency metrics, circuit-breaker notify) and the 200 response —
             # not the decrement, which the error path below performs anyway.
-            run_kind = None
+            run_kind, run_outcome = run_record_labels(
+                review_ctx, input_data, rerun is not None
+            )
             record_run = True
             if review_ctx is not None:
-                run_kind = (
-                    "review_phase1" if review_ctx.kind == "hold" else "review_final"
-                )
                 # A rejected document has no final output to pin.
                 record_run = review_ctx.outcome != "rejected"
             try:
                 if record_run:
                     run_ref = record_document_run(
-                        updated_doc, run_timestamp=run_timestamp, run_kind=run_kind
+                        updated_doc,
+                        run_timestamp=run_timestamp,
+                        run_kind=run_kind,
+                        run_outcome=run_outcome,
                     )
             except Exception as run_error:
                 logger.error(
@@ -1612,8 +2100,11 @@ def handler(event, context):
                 # Continue processing even if the run record fails
 
             try:
-                logger.info("Workflow succeeded, publishing latency metrics")
-                put_latency_metrics(updated_doc)
+                # Not for a run a routing rule replaced: the document's latency
+                # is measured when its last run ends.
+                if not hand_off:
+                    logger.info("Workflow succeeded, publishing latency metrics")
+                    put_latency_metrics(updated_doc)
             except Exception as metrics_error:
                 logger.error(
                     f"Failed to publish metrics: {metrics_error}", exc_info=True
@@ -1628,22 +2119,82 @@ def handler(event, context):
                 "skipping latency metrics"
             )
 
+        finished_run_id = None
         if not superseded and updated_doc is not None:
+            finished_run_id = getattr(run_ref, "run_id", None) or _recorded_run_id(
+                updated_doc, event, workflow_status
+            )
+            finished_kind, finished_outcome = run_record_labels(
+                review_ctx, input_data, rerun is not None
+            )
             record_run_finished(
                 updated_doc,
                 object_key,
                 workflow_status,
                 execution_arn,
                 stop_date=event["detail"].get("stopDate"),
-                run_id=getattr(run_ref, "run_id", None)
-                or _recorded_run_id(updated_doc, event, workflow_status),
-                run_kind=(
-                    None
-                    if review_ctx is None
-                    else "review_phase1"
-                    if review_ctx.kind == "hold"
-                    else "review_final"
+                run_id=finished_run_id,
+                run_kind=finished_kind,
+                outcome=finished_outcome,
+            )
+
+        # After every write of this run, so none of them can overwrite the
+        # document the run that follows starts from.
+        if rerun is not None and updated_doc is not None:
+            announce(
+                queue_routing_rerun(
+                    updated_doc,
+                    object_key,
+                    rerun,
+                    execution_arn,
+                    run_id=finished_run_id,
+                    stop_date=event["detail"].get("stopDate"),
+                )
+            )
+        elif rerun_lost:
+            # The run ended QUEUED for a run a routing rule asked for, and its
+            # request cannot be read (a version mismatch between the stacks is
+            # the realistic cause): nothing would ever queue it.
+            logger.error(
+                f"{object_key} ended queued for a run a routing rule asked for, "
+                "and the request in the execution output cannot be read; failing "
+                "the document"
+            )
+            _emit_event_metric("RoutingRerunUnreadable")
+            routing_rerun.abandon(
+                document_service,
+                _history_store_or_none(),
+                object_key,
+                execution_arn or "",
+                reason=routing_rerun.NOT_RUN_UNREADABLE,
+                message=_UNREADABLE_MESSAGE,
+                run_id=finished_run_id,
+                at_ms=event["detail"].get("stopDate"),
+            )
+            announce(
+                fail_routing_rerun(
+                    object_key,
+                    code="routing_rerun_unreadable",
+                    message=_UNREADABLE_MESSAGE,
+                    reason=routing_rerun.NOT_RUN_UNREADABLE,
+                )
+            )
+        elif workflow_status != "SUCCEEDED":
+            # A run that did not succeed may have ended after its routing step
+            # kept a routing record on the row, for a run it never asked for.
+            # Moved into the history here, where every execution ends.
+            routing_rerun.abandon(
+                document_service,
+                _history_store_or_none(),
+                object_key,
+                execution_arn or "",
+                reason=workflow_status.lower(),
+                message=(
+                    f"The run ended {workflow_status} before the run a routing "
+                    "rule asked for could be queued."
                 ),
+                run_id=finished_run_id,
+                at_ms=event["detail"].get("stopDate"),
             )
 
         # Review writes come before the decrement, which runs exactly once

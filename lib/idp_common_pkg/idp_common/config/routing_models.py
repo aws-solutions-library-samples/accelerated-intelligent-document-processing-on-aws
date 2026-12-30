@@ -4,9 +4,10 @@
 """The ``routing`` section of a configuration profile: review routing tables.
 
 A routing table is an ordered list of routing rules. Each rule has conditions over
-routing inputs, a list of actions (send the document to a review queue; an empty
-list means no review) and a reason the reviewer reads. The table is evaluated once
-per run, after policy rule validation, and the first rule that matches wins.
+routing inputs, a list of actions (send the document to a review queue, or run it
+again from a step under another profile; an empty list means no review) and a
+reason the reviewer reads. The table is evaluated once per run, after policy rule
+validation, and the first rule that matches wins.
 
 **These models accept more than a saved profile may hold, on purpose.** A document
 is processed with the revision it is pinned to, and that revision must always
@@ -25,9 +26,23 @@ What a profile may hold is checked when it is saved, by
 
 from __future__ import annotations
 
-from typing import Any, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationInfo,
+    field_validator,
+    model_serializer,
+)
+
+from idp_common.run_plan.steps import (
+    ASSESSMENT,
+    CLASSIFICATION,
+    EXTRACTION,
+    POLICY_RULE_VALIDATION,
+)
 
 #: The one table id, stage, hit policy and engine this release writes.
 DEFAULT_TABLE_ID = "review-routing"
@@ -35,8 +50,19 @@ STAGE_AFTER_POLICY_RULE_VALIDATION = "after_policy_rule_validation"
 HIT_POLICY_FIRST = "FIRST"
 ENGINE_BUILTIN = "builtin"
 
-#: The one action type this release has: send the document to a review queue.
+#: The action types: send the document to a review queue, or end the run and run
+#: the document again from a step, under another configuration profile.
 ACTION_REVIEW_QUEUE = "review_queue"
+ACTION_RUN_FROM = "run_from"
+ACTION_TYPES = (ACTION_REVIEW_QUEUE, ACTION_RUN_FROM)
+
+#: The steps a ``run_from`` action can start the document again at, in pipeline
+#: order (``idp_common.run_plan.steps`` ids).
+RUN_FROM_STARTS = (CLASSIFICATION, EXTRACTION, ASSESSMENT, POLICY_RULE_VALIDATION)
+
+#: The ``run_from`` fields, left out of a dump while they are empty, so an action
+#: that does not use them is stored as it always was.
+_RUN_FROM_FIELDS = ("start_at", "profile", "overrides")
 
 #: The Default review queue's id (``idp_common.review_queues.queue_defs``
 #: declares the same value; this module must not import that package).
@@ -71,12 +97,44 @@ class RoutingAction(BaseModel):
 
     type: str = Field(
         default=ACTION_REVIEW_QUEUE,
-        description="The action type; 'review_queue' is the only one",
+        description="The action type: 'review_queue' or 'run_from'",
     )
     queue: str = Field(
         default="",
         description="The review queue id, for a review_queue action",
     )
+    start_at: str = Field(
+        default="",
+        description="For a run_from action: the step the document runs again "
+        "from (classification, extraction, assessment or policy_rule_validation)",
+    )
+    profile: str = Field(
+        default="",
+        description="For a run_from action: the configuration profile the "
+        "document runs again under",
+    )
+    overrides: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="For a run_from action: settings changed for the run that "
+        "follows, by dotted key. Not supported yet: a save refuses them",
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_unused(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """The action without the fields its type leaves empty.
+
+        A ``review_queue`` action is written as ``{type, queue}``, as it was
+        before ``run_from`` existed, and a ``run_from`` action without an empty
+        ``queue``.
+        """
+        data = handler(self)
+        if isinstance(data, dict):
+            for name in _RUN_FROM_FIELDS:
+                if name in data and not data[name]:
+                    del data[name]
+            if data.get("type") != ACTION_REVIEW_QUEUE and not data.get("queue"):
+                data.pop("queue", None)
+        return data
 
 
 class RoutingCondition(BaseModel):
@@ -149,6 +207,14 @@ def review_queue_of(actions: Sequence[RoutingAction]) -> str:
         if action.type == ACTION_REVIEW_QUEUE:
             return action.queue
     return ""
+
+
+def run_from_of(actions: Sequence[RoutingAction]) -> Optional[RoutingAction]:
+    """The first run_from action, or ``None`` when there is none."""
+    for action in actions or ():
+        if action.type == ACTION_RUN_FROM:
+            return action
+    return None
 
 
 def queue_actions(queue: str) -> List[RoutingAction]:

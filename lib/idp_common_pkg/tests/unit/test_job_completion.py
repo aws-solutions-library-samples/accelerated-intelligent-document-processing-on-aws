@@ -553,3 +553,63 @@ class TestTheZipPrefixIsBoundedToOneJob:
         create_results_zip("abc", s3, "out")
         prefix = s3.list_objects_v2.call_args.kwargs["Prefix"]
         assert prefix.startswith(JOB_KEY_PREFIX)
+
+
+@pytest.mark.unit
+class TestANonFinalStatusDoesNotUndoAFinalOne:
+    """The job tracker's QUEUED for the run a routing rule replaced and the
+    workflow tracker's FAILED when the run that follows is not queued come from
+    the same event, in either order. QUEUED must not overwrite FAILED."""
+
+    @pytest.fixture
+    def jobs(self):
+        import boto3
+        from moto import mock_aws
+
+        from idp_common.dynamodb.job_service import JobDynamoDBService
+
+        with mock_aws():
+            table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+                TableName="jobs",
+                KeySchema=[
+                    {"AttributeName": "PK", "KeyType": "HASH"},
+                    {"AttributeName": "SK", "KeyType": "RANGE"},
+                ],
+                AttributeDefinitions=[
+                    {"AttributeName": "PK", "AttributeType": "S"},
+                    {"AttributeName": "SK", "AttributeType": "S"},
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+            table.put_item(
+                Item={
+                    "PK": "job#j",
+                    "SK": "metadata",
+                    "Files": {"a.pdf": "EXTRACTING", "b.pdf": "COMPLETED"},
+                }
+            )
+            yield JobDynamoDBService(table_name="jobs")
+
+    def test_queued_after_failed_leaves_failed(self, jobs):
+        jobs.update_file_status("j", "a.pdf", Status.FAILED)
+
+        files = jobs.update_file_status("j", "a.pdf", Status.QUEUED, unless_final=True)
+
+        assert files == {"a.pdf": "FAILED", "b.pdf": "COMPLETED"}
+
+    def test_queued_over_a_status_that_is_not_final_is_written(self, jobs):
+        files = jobs.update_file_status("j", "a.pdf", Status.QUEUED, unless_final=True)
+
+        assert files == {"a.pdf": "QUEUED", "b.pdf": "COMPLETED"}
+
+    def test_failed_after_queued_is_written(self, jobs):
+        jobs.update_file_status("j", "a.pdf", Status.QUEUED, unless_final=True)
+
+        files = jobs.update_file_status("j", "a.pdf", Status.FAILED)
+
+        assert files["a.pdf"] == "FAILED"
+
+    def test_a_file_the_job_does_not_list_yet_is_written(self, jobs):
+        files = jobs.update_file_status("j", "c.pdf", Status.QUEUED, unless_final=True)
+
+        assert files["c.pdf"] == "QUEUED"

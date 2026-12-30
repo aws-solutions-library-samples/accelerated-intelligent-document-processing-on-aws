@@ -26,6 +26,7 @@ from botocore.exceptions import ClientError
 from idp_common.config.routing_models import (
     BUILTIN_CONFIDENCE_REASON,
     BUILTIN_EXTRACTION_FAILED_REASON,
+    RoutingAction,
     RoutingCondition,
     RoutingConfig,
     RoutingDefaultOutcome,
@@ -51,6 +52,8 @@ from idp_common.review_queues.routing_step import (
 )
 from idp_common.review_queues.statuses import ReviewStatus
 from idp_common.review_queues.store import ReviewStore, item_to_dynamo
+from idp_common.run_plan.asl import to_execution_input
+from idp_common.run_plan.models import RunKind, RunPlan
 from idp_common.run_plan.restart import layout_of
 from idp_common.utils.transient_errors import TransientError
 
@@ -1181,9 +1184,12 @@ class TestTheReasonTheReviewerReads:
             "queue",
             "cycle_id",
             "rule_id",
+            "start_at",
+            "profile",
         }
         assert "ZETA" not in decision.model_dump_json()
         assert decision.reason == "rule"
+        assert decision.routed_by is None
 
     def test_the_rendered_reason_is_bounded(self, store, s3):
         routed = self._routed(
@@ -2588,3 +2594,464 @@ class TestReviewResults:
 
         # A later run of the document does not read an old review's result.
         assert decision.rule_id != "to-fraud"
+
+
+# ----- run_from: run the document again under another profile ---------------
+
+RERUN_PLAN = {"v": 1, "kind": "routing_rerun", "startAt": "pipeline.extraction"}
+
+
+def _run_from(rule_id="rescan", *conditions, start_at="extraction", profile="careful"):
+    return RoutingRule(
+        id=rule_id,
+        label="Low quality scans",
+        conditions=[RoutingCondition(**c) for c in conditions],
+        actions=[RoutingAction(type="run_from", start_at=start_at, profile=profile)],
+    )
+
+
+def _rerun_config(*rules, default=None):
+    return _config(
+        table=RoutingTable(
+            rules=list(rules) + builtin_rules(),
+            default_outcome=default or RoutingDefaultOutcome(),
+        )
+    )
+
+
+def _decide_rerun(document, store, s3, config, *, plan=PLAN, check=None):
+    asked = []
+
+    def rerun_check(start_at, profile):
+        asked.append((start_at, profile))
+        return check(start_at, profile) if check else ""
+
+    decision = decide(
+        document,
+        config,
+        mode="pipeline",
+        execution_arn=ARN,
+        run_plan=plan,
+        store=store,
+        s3=s3,
+        document_service=MagicMock(),
+        output_bucket=BUCKET,
+        now=NOW,
+        rerun_check=rerun_check,
+    )
+    return decision, asked
+
+
+class TestRunFrom:
+    def test_a_run_from_rule_answers_rerun(self, store, s3, metrics):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 12000}))
+        config = _rerun_config(_run_from("rescan", _HIGH_VALUE))
+
+        decision, asked = _decide_rerun(document, store, s3, config)
+
+        assert (decision.decision, decision.reason, decision.rule_id) == (
+            "rerun",
+            "rule",
+            "rescan",
+        )
+        assert (decision.start_at, decision.profile) == ("extraction", "careful")
+        assert asked == [("extraction", "careful")]
+        # Nothing is placed, and the run's routing decision is returned for the
+        # run left behind to record, in the shape a placement records.
+        assert store.get_item(key) is None
+        routed = decision.routed_by
+        assert (routed.table_id, routed.rule_id, routed.rule_label) == (
+            "review-routing",
+            "rescan",
+            "Low quality scans",
+        )
+        assert (routed.profile, routed.config_revision) == ("lending", 4)
+        assert (routed.start_at, routed.to_profile) == ("extraction", "careful")
+        assert routed.inputs == {'field_value("Invoice:Total","any")': "[12000]"}
+        assert (routed.outcome_queue, routed.placed_queue, routed.reason) == (
+            "",
+            "",
+            "",
+        )
+        assert [d for name, d in metrics if name == "RoutingDecisions"] == [
+            [{"Name": "Decision", "Value": "rerun"}]
+        ]
+
+    def test_the_decision_line_names_the_start_and_the_profile_only(
+        self, store, s3, caplog
+    ):
+        """The values the routing rule read stay out of the log and the dump."""
+        key = "a.pdf"
+        document = _document(
+            key, _section(key, s3, "1", values={"Total": 12000, "Vendor": "ZETA"})
+        )
+
+        with caplog.at_level(logging.INFO):
+            decision, _ = _decide_rerun(
+                document, store, s3, _rerun_config(_run_from("rescan", _HIGH_VALUE))
+            )
+
+        (line,) = [
+            r.getMessage()
+            for r in caplog.records
+            if r.getMessage().startswith("event=routing_decision")
+        ]
+        assert line == (
+            "event=routing_decision decision=rerun reason=rule rule=rescan queue=- "
+            "reason_source=- start_at=extraction profile=careful"
+        )
+        assert "12000" not in decision.model_dump_json()
+        assert decision.routed_by is not None
+
+    def test_a_default_outcome_can_run_the_document_again(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        config = _rerun_config(
+            default=RoutingDefaultOutcome(
+                actions=[
+                    RoutingAction(
+                        type="run_from",
+                        start_at="policy_rule_validation",
+                        profile="strict",
+                    )
+                ]
+            )
+        )
+
+        decision, _ = _decide_rerun(document, store, s3, config)
+
+        assert (decision.decision, decision.reason, decision.rule_id) == (
+            "rerun",
+            "default_outcome",
+            "",
+        )
+        assert (decision.start_at, decision.profile) == (
+            "policy_rule_validation",
+            "strict",
+        )
+
+    def test_a_rerun_withdraws_a_live_review_of_an_earlier_run(self, store, s3):
+        key = "a.pdf"
+        _seed(store, key, state="OPEN")
+        document = _document(key, _section(key, s3, "1"))
+        config = _rerun_config(_run_from())
+
+        decision, _ = _decide_rerun(document, store, s3, config)
+
+        assert decision.decision == "rerun"
+        assert store.get_item(key).state == "WITHDRAWN"
+        assert store.get_item(key).withdrawn_reason == "superseded_rerun"
+
+    def test_on_the_run_that_follows_a_run_from_rule_is_skipped(self, store, s3):
+        """One run again per chain: evaluation goes on to the next routing rule."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", alert=True))
+        config = _rerun_config(_run_from())
+
+        decision, asked = _decide_rerun(document, store, s3, config, plan=RERUN_PLAN)
+
+        assert (decision.decision, decision.rule_id) == (
+            "hold",
+            "builtin-confidence-alerts",
+        )
+        assert asked == []
+
+    def test_on_the_run_that_follows_a_run_from_default_outcome_is_no_review(
+        self, store, s3
+    ):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        config = _rerun_config(
+            default=RoutingDefaultOutcome(
+                actions=[
+                    RoutingAction(type="run_from", start_at="extraction", profile="x")
+                ]
+            )
+        )
+
+        decision, asked = _decide_rerun(document, store, s3, config, plan=RERUN_PLAN)
+
+        assert (decision.decision, decision.reason) == ("continue", "default_outcome")
+        assert asked == []
+
+    def test_the_run_after_a_review_skips_run_from_rules_too(self, store, s3):
+        """A reviewed document is not extracted again under another profile."""
+        key = "a.pdf"
+        _finalizing(store, key, "complete")
+        document = _document(key, _section(key, s3, "1", confirmed=True))
+        config = _rerun_config(_run_from())
+
+        decision, asked = _decide_rerun(document, store, s3, config, plan=FINALIZE_PLAN)
+
+        assert (decision.decision, decision.reason) == ("continue", "default_outcome")
+        assert asked == []
+        assert store.get_item(key).state == "FINALIZING"
+
+    def test_a_review_completed_run_skips_run_from_rules_without_its_item(
+        self, store, s3
+    ):
+        """C19: the run after a completed review continues its chain whether or
+        not it is the item's finalize execution (a restart of one is not)."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        config = _rerun_config(_run_from())
+
+        decision, asked = _decide_rerun(document, store, s3, config, plan=FINALIZE_PLAN)
+
+        assert decision.decision != "rerun"
+        assert asked == []
+
+    def test_a_refused_outcome_is_logged_apart_from_an_evaluation_error(
+        self, store, s3, caplog
+    ):
+        """S2-F3: the table was evaluated; its run_from outcome was refused."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        secret = "ZETA-CORP-771"
+        why = f"The profile 'careful' could not be read. {secret}"
+
+        with caplog.at_level(logging.WARNING, logger=routing_step.__name__):
+            _decide_rerun(
+                document,
+                store,
+                s3,
+                _rerun_config(_run_from()),
+                check=lambda start_at, profile: why,
+            )
+
+        (line,) = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+        ]
+        assert line.startswith("event=routing_rerun_refused table=")
+        assert "rule=rescan start_at=extraction profile=careful" in line
+        assert "evaluat" not in line and secret not in line
+
+    def test_a_profile_the_document_cannot_run_under_holds_it_in_default(
+        self, store, s3
+    ):
+        """The safe side: the reviewer reads why the run did not happen."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+        config = _rerun_config(_run_from())
+        why = "The profile 'careful' could not be read."
+
+        decision, _ = _decide_rerun(
+            document, store, s3, config, check=lambda start_at, profile: why
+        )
+
+        item = store.get_item(key)
+        assert (decision.decision, decision.reason, decision.queue) == (
+            "hold",
+            "rerun_unavailable",
+            "default",
+        )
+        assert item.queue == "default"
+        routed = item.routed_by
+        assert (routed.rule_id, routed.outcome_queue, routed.placed_queue) == (
+            "rescan",
+            "default",
+            "default",
+        )
+        assert routed.fallback_reason == "rerun_unavailable"
+        assert (routed.start_at, routed.to_profile) == ("extraction", "careful")
+        assert routed.reason == (
+            "The routing rule 'Low quality scans' runs the document again, and it "
+            "cannot: The profile 'careful' could not be read. The document is in "
+            "the Default queue."
+        )
+        assert routed.reason_source == "fallback"
+
+    def test_without_a_check_the_outcome_is_not_checked(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        decision = _decide(document, store, s3, _rerun_config(_run_from()))
+
+        assert (decision.decision, decision.profile) == ("rerun", "careful")
+
+    def test_an_outcome_that_names_no_profile_holds_the_document(self, store, s3):
+        """A stored action a save would refuse now, such as one written by hand."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        decision, asked = _decide_rerun(
+            document, store, s3, _rerun_config(_run_from(profile=""))
+        )
+
+        assert (decision.decision, decision.reason) == ("hold", "rerun_unavailable")
+        assert asked == []
+        assert "names no step or no profile" in store.get_item(key).routed_by.reason
+
+    def test_a_check_that_fails_for_a_moment_is_retried(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        def throttled(start_at, profile):
+            raise TransientError("throttled")
+
+        with pytest.raises(TransientError):
+            _decide_rerun(
+                document, store, s3, _rerun_config(_run_from()), check=throttled
+            )
+        assert store.get_item(key) is None
+
+    def test_a_test_studio_document_is_never_run_again(self, store, s3):
+        key = "set/a.pdf"
+        document = _document(
+            key, _section(key, s3, "1"), submission_source="test-studio"
+        )
+
+        decision, asked = _decide_rerun(document, store, s3, _rerun_config(_run_from()))
+
+        assert (decision.decision, decision.reason) == ("continue", "test_studio")
+        assert asked == []
+
+    def test_a_placement_record_carries_no_run_from_fields(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", alert=True))
+
+        _decide(document, store, s3)
+
+        stored = store.get_item(key).routed_by.to_attributes()
+        assert "StartAt" not in stored and "ToProfile" not in stored
+
+    def test_testing_a_table_shows_the_start_and_the_profile(self, store, s3):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        result = routing_step.test_table(
+            document,
+            _rerun_config(_run_from()),
+            mode="pipeline",
+            store=store,
+            s3=s3,
+        )
+
+        assert (result.decision, result.outcome_kind) == ("rerun", "run_from")
+        assert (result.start_at, result.profile) == ("extraction", "careful")
+        assert result.placed_queue is None
+
+
+#: Every kind of run, as the plans the product builds: the start, the sections it
+#: names, and whether the run skips ``run_from`` outcomes.
+_RUNS = {
+    "new_upload": [("beginning", (), False)],
+    "reprocess": [
+        ("beginning", (), False),
+        ("classification", (), False),
+        ("extraction", (), False),
+        # The results of the other sections, or of every section, are kept, with
+        # any edits in them.
+        ("extraction", ("1",), True),
+        ("assessment", (), True),
+        ("policy_rule_validation", (), True),
+        ("summarization", (), True),
+        ("evaluation", (), True),
+    ],
+    "sent_back": [("beginning", (), False), ("classification", (), False)],
+    "routing_rerun": [
+        ("classification", (), True),
+        ("extraction", (), True),
+        ("policy_rule_validation", (), True),
+    ],
+    "saved_edits": [
+        ("beginning", (), True),
+        ("classification", (), True),
+        ("extraction", (), True),
+        ("extraction", ("1",), True),
+        ("policy_rule_validation", (), True),
+    ],
+    "review_completed": [
+        ("apply_review_changes", (), True),
+        ("extraction", ("1",), True),
+        ("extraction", (), True),
+    ],
+    "review_skipped": [("policy_rule_validation", (), True)],
+    "review_rejected": [("rejected", (), True)],
+    "restart_failed": [
+        ("beginning", (), True),
+        ("extraction", (), True),
+        ("assessment", (), True),
+    ],
+    "legacy_review": [("beginning", (), True)],
+}
+
+
+def _run_plan(kind, start, sections=(), *, mode="pipeline", reviewed=False):
+    """The ``runPlan`` block the queue processor writes for a run."""
+    return to_execution_input(
+        RunPlan(kind=kind, start=start, sections=list(sections), reviewed=reviewed),
+        mode=mode,
+        policy_rule_validation_enabled=True,
+    )
+
+
+class TestWhichRunsRunADocumentAgain:
+    """C19: one predicate, which every decider asks. A rule never starts a run that
+    discards a person's edits or a finished review, and starts one per chain."""
+
+    def test_every_kind_of_run_is_decided(self):
+        """A new kind fails here until someone decides what it does."""
+        kinds = {kind.value for kind in RunKind}
+
+        assert {kind.value for kind in routing_step._STARTS_A_CHAIN} == kinds
+        assert set(_RUNS) == kinds
+
+    @pytest.mark.parametrize(
+        ("kind", "start", "sections", "skips"),
+        [(kind, *run) for kind, runs in _RUNS.items() for run in runs],
+    )
+    def test_which_runs_skip_run_from(self, kind, start, sections, skips):
+        plan = _run_plan(kind, start, sections)
+
+        assert routing_step.skips_run_from(plan, finalizing=False) is skips
+        assert routing_step.skips_run_from(plan, finalizing=True) is True
+
+    @pytest.mark.parametrize(
+        "plan", [None, {}, {"kind": "from_a_later_release", "startAt": "beginning"}]
+    )
+    def test_a_run_it_cannot_tell_skips_them(self, plan):
+        assert routing_step.skips_run_from(plan, finalizing=False) is True
+
+    @pytest.mark.parametrize("reviewed", [False, True])
+    @pytest.mark.parametrize("kind", ["saved_edits", "reprocess", "restart_failed"])
+    def test_a_corrected_value_is_not_extracted_again(self, store, s3, kind, reviewed):
+        """The run after Process Changes evaluates the corrected value, and the rule
+        that matches it would have the result it is in deleted."""
+        key = "a.pdf"
+        document = _document(
+            key,
+            _section(key, s3, "1", values={"Total": 12000}),
+            hitl_status="complete" if reviewed else None,
+        )
+        config = _rerun_config(
+            _run_from("rescan", _HIGH_VALUE), _rule("check", "default", _HIGH_VALUE)
+        )
+        plan = _run_plan(kind, "policy_rule_validation", reviewed=reviewed)
+
+        decision, asked = _decide_rerun(document, store, s3, config, plan=plan)
+
+        assert decision.decision == "hold"
+        assert decision.rule_id == "check"
+        assert asked == []
+
+
+class TestWithoutRunFrom:
+    def test_a_table_without_run_from_is_returned_as_it_is(self):
+        table = RoutingTable()
+
+        assert routing_step.without_run_from(table) is table
+
+    def test_run_from_rules_and_default_outcome_are_skipped(self):
+        table = RoutingTable(
+            rules=[_run_from("a"), _rule("b", "default"), _run_from("c")],
+            default_outcome=RoutingDefaultOutcome(actions=_run_from().actions),
+        )
+
+        skipped = routing_step.without_run_from(table)
+
+        assert [rule.id for rule in skipped.rules] == ["b"]
+        assert skipped.default_outcome == RoutingDefaultOutcome()
+        # The configuration's own table is not changed.
+        assert [rule.id for rule in table.rules] == ["a", "b", "c"]

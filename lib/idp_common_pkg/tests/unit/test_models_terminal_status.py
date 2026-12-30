@@ -27,6 +27,9 @@ class TestTerminalDocumentStatus:
             ("SUCCEEDED", "REDACTED_SUPERSEDED", Status.REDACTED_SUPERSEDED),
             ("SUCCEEDED", "HITL_IN_PROGRESS", Status.HITL_IN_PROGRESS),
             ("SUCCEEDED", "REJECTED", Status.REJECTED),
+            # A routing rule's run_from outcome: the document waits for its run.
+            ("SUCCEEDED", "QUEUED", Status.QUEUED),
+            ("FAILED", "QUEUED", Status.FAILED),
             ("SUCCEEDED", "COMPLETED", Status.COMPLETED),
             ("SUCCEEDED", "FAILED", Status.COMPLETED),
             ("SUCCEEDED", "garbage", Status.COMPLETED),
@@ -45,6 +48,7 @@ class TestTerminalDocumentStatus:
             Status.REDACTED_SUPERSEDED,
             Status.HITL_IN_PROGRESS,
             Status.REJECTED,
+            Status.QUEUED,
         }
 
 

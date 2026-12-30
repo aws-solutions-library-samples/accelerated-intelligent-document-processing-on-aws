@@ -4,11 +4,17 @@
 """The routing step: where a document goes after policy rule validation.
 
 A thin handler over ``idp_common.review_queues.routing_step.decide``. It answers
-``hold`` (the document was placed in a review queue), ``continue`` or
-``rejected``, which the state machine's ``CheckRoutingDecision`` reads.
+``hold`` (the document was placed in a review queue), ``continue``, ``rejected``
+or ``rerun`` (a routing rule runs the document again from a step under another
+profile), which the state machine's ``CheckRoutingDecision`` reads.
 
 Event: ``{execution_arn, document, execution_input}``.
-Returns: ``{document, decision, reason, queue, cycle_id, rule_id}``.
+Returns: ``{document, decision, reason, queue, cycle_id, rule_id}``, and for
+``rerun`` also ``rerun: {start_at, profile, run_kind, token, record}``, which the
+state machine puts in the execution output for the workflow tracker
+(``idp_common.run_plan.routing_rerun``). The routing record of a rerun holds the
+values the routing rule read, so it goes onto the document's tracking row, not
+into the answer: nothing in the answer is a value read from the document.
 """
 
 import json
@@ -20,8 +26,14 @@ from idp_common import utils
 from idp_common.config import get_config
 from idp_common.docs_service import create_document_service
 from idp_common.models import Document
-from idp_common.review_queues.routing_step import decide
+from idp_common.review_queues.routing_step import RERUN, decide
 from idp_common.review_queues.store import create_review_store
+from idp_common.run_plan.routing_rerun import (
+    OUTPUT_KEY,
+    request_for,
+    rerun_check,
+    store_record,
+)
 from idp_common.utils.transient_errors import raise_if_transient
 
 logger = logging.getLogger()
@@ -44,6 +56,20 @@ def processing_mode(execution_input):
     # `use_bda` first: the field CheckProcessingMode reads in this release.
     flag = wrapper.get("use_bda", wrapper.get("use_aws_blueprints"))
     return "bda" if flag is True else "pipeline"
+
+
+def _rerun_check(document):
+    """``check(start_at, profile)`` for a run_from outcome, built on first use."""
+    built = {}
+
+    def check(start_at, profile):
+        if "check" not in built:
+            from idp_common.config.configuration_manager import ConfigurationManager
+
+            built["check"] = rerun_check(document, ConfigurationManager())
+        return built["check"](start_at, profile)
+
+    return check
 
 
 def handler(event, context):
@@ -75,15 +101,18 @@ def _handle(event, context):
     execution_input = event.get("execution_input") or {}
     run_plan = execution_input.get("runPlan")
 
+    execution_arn = event.get("execution_arn", "")
+    documents = create_document_service()
     decision = decide(
         document,
         config,
         mode=processing_mode(execution_input),
-        execution_arn=event.get("execution_arn", ""),
+        execution_arn=execution_arn,
         run_plan=run_plan,
         store=_REVIEW_STORE,
-        document_service=create_document_service(),
+        document_service=documents,
         output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
+        rerun_check=_rerun_check(document),
     )
 
     try:
@@ -102,5 +131,20 @@ def _handle(event, context):
         "cycle_id": decision.cycle_id,
         "rule_id": decision.rule_id,
     }
+    if decision.decision == RERUN:
+        request = request_for(decision.start_at, decision.profile, execution_arn)
+        # The routing record holds the values the routing rule read, which can
+        # be extracted values: it is kept on the tracking row, where the
+        # document's access rules apply, and the execution carries only where
+        # it is. A failed write raises, and the state retries.
+        store_record(
+            documents,
+            document.input_key,
+            request.token,
+            decision.routed_by.model_dump(mode="json", exclude_none=True)
+            if decision.routed_by is not None
+            else {},
+        )
+        response[OUTPUT_KEY] = request.model_dump(mode="json")
     logger.info(f"Response: {json.dumps(response, default=str)}")
     return response

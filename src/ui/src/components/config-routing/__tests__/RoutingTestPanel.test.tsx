@@ -137,6 +137,7 @@ describe('the routing test panel', () => {
     ['queue_missing', 'The queue the routing rule names does not exist.'],
     ['queue_disabled', 'The queue the routing rule names is disabled.'],
     ['evaluation_error', 'The table could not be evaluated.'],
+    ['rerun_unavailable', 'The routing rule runs the document again under a profile it cannot run under now.'],
     ['something_new', 'something_new'],
   ])('explains the fallback %s and shows where the document lands', async (reason, text) => {
     graphql.mockResolvedValue(answer({ placedQueue: 'default', fallbackReason: reason }));

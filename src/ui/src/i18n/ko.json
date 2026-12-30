@@ -8891,9 +8891,29 @@
     "message": "{count, plural, other {필드 #개 변경됨}}",
     "sourceHash": "2139cd63c8627659"
   },
+  "documentHistory.detail.notRunAborted": {
+    "message": "시작되지 않음: 문서가 중단되었습니다.",
+    "sourceHash": "1120c36e866ef10c"
+  },
+  "documentHistory.detail.notRunRefused": {
+    "message": "시작되지 않음: {why}",
+    "sourceHash": "2e42d7932e13b301"
+  },
+  "documentHistory.detail.notRunRunEnded": {
+    "message": "시작되지 않음: 실행이 {status} 상태로 종료되었습니다.",
+    "sourceHash": "525f08a0382259a8"
+  },
+  "documentHistory.detail.notRunUnreadable": {
+    "message": "시작되지 않음: 실행이 남긴 요청을 읽을 수 없습니다.",
+    "sourceHash": "6734e39bf9bbb905"
+  },
   "documentHistory.detail.pages": {
     "message": "페이지: {pages}",
     "sourceHash": "2467e992e38c5240"
+  },
+  "documentHistory.detail.profiles": {
+    "message": "프로필: {from} → {to}",
+    "sourceHash": "2e9a6bbd5e2b56e0"
   },
   "documentHistory.detail.runStatus": {
     "message": "상태: {status}",
@@ -8906,6 +8926,10 @@
   "documentHistory.detail.sections": {
     "message": "섹션: {sections}",
     "sourceHash": "a47725ce493e5a5e"
+  },
+  "documentHistory.detail.toProfile": {
+    "message": "프로필: {to}",
+    "sourceHash": "588fe54325a927c9"
   },
   "documentHistory.empty.fieldEdits": {
     "message": "아직 기록이 없습니다. 섹션의 필드 값에 대해 저장된 변경 사항이 여기에 표시됩니다.",
@@ -8950,6 +8974,14 @@
   "documentHistory.event.reprocessed": {
     "message": "다시 처리됨",
     "sourceHash": "b89204eeb0f00663"
+  },
+  "documentHistory.event.rerunByRouting": {
+    "message": "라우팅 규칙에 따라 다시 실행됨",
+    "sourceHash": "ac5037433590c964"
+  },
+  "documentHistory.event.rerunByRoutingNotRun": {
+    "message": "라우팅 규칙에 따라 다시 실행됨: 시작되지 않음",
+    "sourceHash": "32f5153891df471e"
   },
   "documentHistory.event.reuploaded": {
     "message": "다시 업로드됨",
@@ -9298,6 +9330,10 @@
   "documents.configSource.rejected": {
     "message": "수집 시 거부됨",
     "sourceHash": "68ca930f5197e4de"
+  },
+  "documents.configSource.routingRule": {
+    "message": "라우팅 규칙으로 선택됨",
+    "sourceHash": "c0c1fa19615d8d02"
   },
   "documents.deleteModal.body": {
     "message": "{count, plural, =0 {이 문서를} other {문서 #개를}} 삭제하시겠습니까? 이 작업은 실행 취소할 수 없습니다.",
@@ -20614,6 +20650,10 @@
   "routing.fallback.queueMissing": {
     "message": "라우팅 규칙이 지정한 대기열이 존재하지 않습니다.",
     "sourceHash": "13159df2349fdb3c"
+  },
+  "routing.fallback.rerunUnavailable": {
+    "message": "라우팅 규칙이 문서를 지금 실행할 수 없는 프로필로 다시 실행하려고 합니다.",
+    "sourceHash": "bab3b2488fa580a6"
   },
   "routing.guided.between": {
     "message": "범위",

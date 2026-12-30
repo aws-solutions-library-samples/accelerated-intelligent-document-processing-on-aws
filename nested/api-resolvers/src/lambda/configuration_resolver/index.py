@@ -709,6 +709,10 @@ def handler(event, context):
                     caller["is_admin"], check_function_names=not is_reset_to_default
                 ),
                 routing_queue_lookup=_routing_queue_lookup(),
+                # A routing rule's run_from action names a profile the run that
+                # follows uses with no caller, so it is checked against the
+                # scope of the caller who saves the rule.
+                routing_allowed_profiles=allowed_versions,
                 warnings=collected,
                 must_exist=existed is True,
                 must_be_new=existed is False,
