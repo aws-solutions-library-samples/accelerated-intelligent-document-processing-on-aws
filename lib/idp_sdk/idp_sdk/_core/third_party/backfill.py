@@ -55,31 +55,32 @@ def _exists(s3: Any, bucket: str, key: str) -> bool:
     return True
 
 
-def _ui(lockfiles: Any) -> Any:
+def _ui(
+    lockfiles: Any,
+    tarball_cache: Path | None = None,
+    fetch=None,
+    repo_root: Path | None = None,
+) -> Any:
+    """The published UI's packages, from the release tag's lockfiles.
+
+    The module graph of a released build was not recorded, so every production
+    package of its lockfile is listed, which can name a package the bundle left out
+    and never misses one it holds (``webui.lockfile_inventory``). With
+    ``tarball_cache`` each package's licence files are read from the tarball the
+    lockfile pins, checked against its integrity hash.
+    """
     from . import UiInventory
 
     components: list[Component] = []
     texts: dict[str, str] = {}
     for label, path in lockfiles or []:
         found, found_texts = webui.lockfile_inventory(
-            Path(path).parent, bundle=str(label)
-        )
+            Path(path).parent, bundle=str(label), tarball_cache=tarball_cache,
+            fetch=fetch,
+            registry_ui_dir=Path(repo_root) / "src" / "ui" if repo_root else None,
+        )  # fmt: skip
         components.extend(found)
         texts.update(found_texts)
-        components.append(
-            Component(
-                "npm",
-                f"the bundled npm packages of {label}",
-                "",
-                "",
-                web_ui=True,
-                evidence=(
-                    "backfilled from the release's lockfile: the module graph of the "
-                    "published build was not recorded"
-                ),
-                notes=["not identified"],
-            )
-        )
     return UiInventory(components, texts) if components else None
 
 
@@ -95,6 +96,7 @@ def backfill_notice(
     existing_keys: list | None = None,
     blockers: dict | None = None,
     refuse_blockers: bool = False,
+    tarball_cache: Path | None = None,
 ) -> str:
     """Write each target's notice; one sentence saying what was (or would be) written.
 
@@ -114,7 +116,9 @@ def backfill_notice(
         notice = release_notice(
             version=str(report.version),
             images_found=scan_images(Path(target.layout), repo_root=repo_root, log=log),
-            ui=_ui(getattr(target, "lockfiles", None)),
+            ui=_ui(
+                getattr(target, "lockfiles", None), tarball_cache, repo_root=repo_root
+            ),
             web_ui_bundle="the published build (not changed by the backfill)",
             # Only the release's own notice names the accelerator's repository; an
             # extension's names no address the backfill can know.

@@ -224,8 +224,9 @@ def _release_location(
 
 
 def _backfill_notice(
-    report, dry_run: bool, s3, bucket: str, log, repo_root, blockers=None
-) -> str:
+    report, dry_run: bool, s3, bucket: str, log, repo_root, blockers=None,
+    tarball_cache=None,
+) -> str:  # fmt: skip
     """The third-party notice for a backfilled release, from the notice generator.
 
     ``idp_sdk._core.third_party.backfill_notice`` writes the release's notice and
@@ -245,6 +246,7 @@ def _backfill_notice(
             # A release is public, so its notice is held to a strict publish's
             # rule: one with a blocker is not written.
             refuse_blockers=True,
+            tarball_cache=tarball_cache,
         )  # fmt: skip
     except Exception as error:  # noqa: BLE001 - the generator's BackfillError
         raise IDPStackError(
@@ -1291,12 +1293,18 @@ class PublishOperation:
             )  # fmt: skip
 
         blockers: dict = {}
+        # The released UI's npm tarballs, read for their licence files.
+        npm_cache = (
+            Path(cache_dir) if cache_dir else root / ".aws-sam" / "backfill"
+        ) / "npm"
         try:
             report = run(upload=False)
             if not dry_run:
                 # The notice is checked before anything is written: a notice with a
                 # blocker is not published, so neither are the sources beside it.
-                _backfill_notice(report, True, None, bucket, log, root, blockers)
+                _backfill_notice(
+                    report, True, None, bucket, log, root, blockers, npm_cache
+                )
                 if blockers:
                     raise IDPStackError(
                         "Backfill refused before writing anything: the notices have "
@@ -1312,7 +1320,9 @@ class PublishOperation:
             if "has no tag" in message or "lists no" in message:
                 raise IDPConfigurationError(message) from None
             raise IDPStackError(f"Backfill failed: {message}") from None
-        notice = _backfill_notice(report, dry_run, signed, bucket, log, root, blockers)
+        notice = _backfill_notice(
+            report, dry_run, signed, bucket, log, root, blockers, npm_cache
+        )
         failures = list(report.failures) + [
             f"{label}: the notice has a blocker: {name}"
             for label, names in blockers.items()

@@ -118,6 +118,71 @@ def licence_texts(package_dir: Path) -> dict[str, str]:
     return texts
 
 
+class TarballError(Exception):
+    """A package tarball the lockfile names cannot be fetched or does not match."""
+
+
+def tarball_licence_texts(
+    entry: dict[str, Any], cache_dir: Path, fetch=None
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """``(licence texts, package.json)`` of the package tarball a lockfile entry pins.
+
+    The tarball is fetched from the entry's ``resolved`` address (https only) and
+    kept under ``cache_dir`` by its integrity hash; its bytes must match the entry's
+    ``integrity`` (SHA-512) before anything in it is read. It is read as data:
+    the licence files at the package root and ``package.json``, nothing else, and
+    nothing is unpacked or run.
+    """
+    import base64
+    import hashlib
+    import tarfile
+
+    resolved = str(entry.get("resolved") or "")
+    integrity = str(entry.get("integrity") or "")
+    if not resolved.startswith("https://") or not integrity.startswith("sha512-"):
+        return {}, {}
+    expected = base64.b64decode(integrity[len("sha512-") :]).hex()
+    path = Path(cache_dir) / f"{expected}.tgz"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(".part")
+        if fetch is None:
+            from ..sources.collect import http_fetch as fetch
+        try:
+            fetch(resolved, partial)
+        except Exception as error:  # noqa: BLE001 - reported with the address
+            raise TarballError(f"{resolved} cannot be fetched: {error}") from None
+        if hashlib.sha512(partial.read_bytes()).hexdigest() != expected:
+            partial.unlink(missing_ok=True)
+            raise TarballError(f"{resolved} does not match its lockfile integrity")
+        partial.replace(path)
+    texts: dict[str, str] = {}
+    manifest: dict[str, Any] = {}
+    try:
+        with tarfile.open(path, mode="r:gz") as archive:
+            for member in archive.getmembers():
+                parts = member.name.split("/")
+                if not member.isfile() or len(parts) != 2:
+                    continue
+                if member.size > MAX_TEXT_BYTES:
+                    continue
+                handle = archive.extractfile(member)
+                if handle is None:
+                    continue
+                if NPM_LICENCE_FILE.match(parts[1]):
+                    texts[parts[1]] = (
+                        handle.read().decode("utf-8", "replace").replace("\r\n", "\n")
+                    )
+                elif parts[1] == "package.json":
+                    try:
+                        manifest = json.loads(handle.read())
+                    except ValueError:
+                        manifest = {}
+    except (tarfile.TarError, OSError) as error:
+        raise TarballError(f"{resolved} cannot be read: {error}") from None
+    return texts, manifest if isinstance(manifest, dict) else {}
+
+
 def _upstream(ui_dir: Path, components, texts: dict[str, str]) -> None:
     """The licences of packages published without a licence file, from the UI's
     ``notices/upstream/`` registry (which its build reads too)."""
@@ -195,7 +260,11 @@ def inventory(
 
 
 def lockfile_inventory(
-    ui_project: Path, bundle: str = "the UI bundle"
+    ui_project: Path,
+    bundle: str = "the UI bundle",
+    tarball_cache: Path | None = None,
+    fetch=None,
+    registry_ui_dir: Path | None = None,
 ) -> tuple[list[Component], dict[str, str]]:
     """The npm packages an extension's UI bundle may contain, from its lockfile.
 
@@ -205,7 +274,9 @@ def lockfile_inventory(
     this can name a package the bundle left out (one the host provides at run
     time, or one tree-shaken away) and never misses one the bundle holds. The
     licence is the lockfile's ``license`` entry, and the licence files are read
-    from the installed package when it is there. A UI project with no lockfile is
+    from the installed package when it is there, or, with ``tarball_cache``, from
+    the package tarball the lockfile pins (:func:`tarball_licence_texts`), which is
+    how a backfill reads a released UI's packages. A UI project with no lockfile is
     listed as one unidentified component, so the gap is a blocker, not a silence.
     """
     from .layers import text_digest
@@ -250,12 +321,20 @@ def lockfile_inventory(
             web_ui=True,
         )
         installed = ui_project / path
+        found: dict[str, str] = {}
         if installed.is_dir():
-            for text in licence_texts(installed).values():
-                digest = text_digest(text)
-                texts[digest] = text
-                component.texts.add(digest)
+            found = licence_texts(installed)
+        elif tarball_cache is not None:
+            found, manifest = tarball_licence_texts(entry, tarball_cache, fetch)
+            if not component.declared and manifest:
+                component.declared = declared_licence(manifest)
+        for text in found.values():
+            digest = text_digest(text)
+            texts[digest] = text
+            component.texts.add(digest)
         existing = components.setdefault(component.key, component)
         existing.texts.update(component.texts)
-    _upstream(ui_project, components.values(), texts)
+    # A backfill reads a released UI's lockfile from its tag, and the registry of
+    # this checkout's UI, which covers the versions that release pinned.
+    _upstream(registry_ui_dir or ui_project, components.values(), texts)
     return sorted(components.values(), key=lambda c: c.key), texts

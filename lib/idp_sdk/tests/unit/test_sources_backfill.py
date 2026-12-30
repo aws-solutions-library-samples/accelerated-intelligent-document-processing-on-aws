@@ -685,3 +685,95 @@ def test_the_registry_gives_the_copied_libraries_their_licence_texts():
     libxcrypt = entries[("copied-package", "libxcrypt", "4.4.33-7.amzn2023")]
     assert gdbm.licence == "GPL-3.0-or-later" and len(gdbm.files) == 1
     assert libxcrypt.licence == "LGPL-2.1-or-later" and len(libxcrypt.files) == 3
+
+
+def _npm_tarball(files: dict) -> bytes:
+    import gzip as gz
+
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"package/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return gz.compress(raw.getvalue(), mtime=0)
+
+
+def _integrity(data: bytes) -> str:
+    import base64
+
+    return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+
+
+def test_a_released_ui_package_gets_its_licence_from_the_pinned_tarball(tmp_path):
+    from idp_sdk._core.third_party import webui
+
+    tarball = _npm_tarball(
+        {"LICENSE": b"MIT licence text\r\n", "package.json": b'{"license": "MIT"}'}
+    )
+    undeclared = _npm_tarball({"package.json": b'{"license": "ISC"}'})
+    lock = {
+        "packages": {
+            "": {"name": "ui"},
+            "node_modules/a": {
+                "version": "1.0.0",
+                "license": "MIT",
+                "resolved": "https://registry.example/a-1.0.0.tgz",
+                "integrity": _integrity(tarball),
+            },
+            "node_modules/b": {
+                "version": "2.0.0",
+                "resolved": "https://registry.example/b-2.0.0.tgz",
+                "integrity": _integrity(undeclared),
+            },
+        }
+    }
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "package-lock.json").write_text(json.dumps(lock))
+    served = {
+        "https://registry.example/a-1.0.0.tgz": tarball,
+        "https://registry.example/b-2.0.0.tgz": undeclared,
+    }
+    fetch = fake_fetch(served)
+    components, texts = webui.lockfile_inventory(
+        ui, "web UI", tarball_cache=tmp_path / "npm", fetch=fetch
+    )
+    a, b = components
+    assert texts[next(iter(a.texts))] == "MIT licence text\n"
+    assert (b.declared, b.texts) == ("ISC", set())
+    # The cache is keyed by the integrity hash, so a second read fetches nothing.
+    webui.lockfile_inventory(ui, "web UI", tarball_cache=tmp_path / "npm", fetch=fetch)
+    assert len(fetch.calls) == 2
+
+
+def test_a_tarball_that_does_not_match_its_integrity_is_refused(tmp_path):
+    from idp_sdk._core.third_party import webui
+
+    entry = {
+        "resolved": "https://registry.example/a.tgz",
+        "integrity": _integrity(b"the real bytes"),
+    }
+    with pytest.raises(webui.TarballError, match="does not match"):
+        webui.tarball_licence_texts(
+            entry, tmp_path, fake_fetch({entry["resolved"]: b"other bytes"})
+        )
+    assert not list(tmp_path.iterdir())
+    assert webui.tarball_licence_texts({"resolved": "http://x/a.tgz"}, tmp_path) == (
+        {},
+        {},
+    )
+    with pytest.raises(webui.TarballError, match="cannot be fetched"):
+        webui.tarball_licence_texts(entry, tmp_path, fake_fetch({}))
+
+
+def test_a_backfilled_ui_lists_its_packages_without_a_placeholder(tmp_path):
+    from idp_sdk._core.third_party.backfill import _ui
+
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "package-lock.json").write_text(
+        json.dumps({"packages": {"": {}, "node_modules/a": {"version": "1"}}})
+    )
+    inventory = _ui([("web UI", ui / "package-lock.json")], repo_root=REPO)
+    assert [c.name for c in inventory.components] == ["a"]
