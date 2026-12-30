@@ -357,6 +357,7 @@ class IDPPublisher:
         # step uploaded (sources.collect.PublishedSources), if it ran.
         self.sources_mode = None
         self.sources_upload = None
+        self.extension_sources_uploads = []
         # Extensions left out of the catalog because an image of theirs was.
         self.extensions_left_out = []
         # Each bundled extension's template as uploaded, for the Terraform module
@@ -1288,6 +1289,28 @@ STDERR:
         )
         return future, executor
 
+    def web_ui_sources_list(self):
+        """The web UI group's list of sources (``SOURCES.txt``'s rendering), which
+        backs the notice's claim for the bundle's components; '' when this publish
+        does not publish the sources."""
+        if self.sources_mode == "off":
+            return ""
+        try:
+            spec = third_party_sources.load_spec(Path.cwd())
+        except third_party_sources.SourcesError:
+            return ""
+        group = spec.web_ui_group
+        return third_party_sources.render_notice(spec, group) if group else ""
+
+    @staticmethod
+    def _web_ui_inventory(ui_bundle):
+        """The web UI bundle's inventory, or None when the bundle has none to read."""
+        try:
+            return webui_bundle.ui_inventory(ui_bundle)
+        except (webui_bundle.BundleError, OSError, ValueError, AttributeError):
+            # Nothing to read (no module graph); the sources step checked the images.
+            return None
+
     def third_party_notice_keys(self):
         """The release keys of the notice and the inventory, beside ``images/``."""
         return third_party.publishing.notice_keys(self.prefix_and_version)
@@ -1323,10 +1346,12 @@ STDERR:
                 "[yellow]Third-party notice not generated (--third-party-notice off)"
                 "[/yellow]"
             )
+            self.check_web_ui_sources(self._web_ui_inventory(ui_bundle))
             return None, ui_bundle
         try:
             images_found = scan_future.result()
             ui = webui_bundle.ui_inventory(ui_bundle)
+            self.check_web_ui_sources(ui)
             notice = third_party.release_notice(
                 version=self.version,
                 images_found=images_found,
@@ -1334,6 +1359,9 @@ STDERR:
                 web_ui_bundle=ui_bundle.bundle_id,
                 first_party_address=third_party.notice.ACCELERATOR_ADDRESS,
             )
+            web_ui_sources = self.web_ui_sources_list()
+            if web_ui_sources:
+                notice.sources_lists[third_party.notice.WEB_UI_SOURCES] = web_ui_sources
             publishing.refuse_forbidden(notice)
             publishing.refuse_blockers(
                 notice,
@@ -1371,11 +1399,18 @@ STDERR:
         layout is checked against ``third-party-sources.json`` (``sources.detect``):
         a component the spec does not list for the image's base, or a licence file or
         ``SOURCES.txt`` the image lacks, fails the publish before any image is
-        uploaded. Then each listed source the images hold is fetched, checked
-        against its pinned SHA-256 and uploaded once to
-        ``<prefix>/<version>/sources/`` with ``SOURCES-MANIFEST.json``, which the
-        public ACL pass covers like the images. A file already there with other
-        bytes is never replaced.
+        uploaded. Every component of the images' third-party inventory in the class
+        whose source a release publishes (a runtime no package manager installed, or
+        a component outside the distribution's package manager under a copyleft or
+        dual licence) must be covered by a package of the spec too. Then each
+        listed source the images hold, and each of the web UI group's, is fetched,
+        checked against its pinned SHA-256 and uploaded once to
+        ``<prefix>/<version>/sources/`` with ``SOURCES-MANIFEST.json``; what the
+        images of a bundled extension's own group hold goes to that extension's
+        ``<prefix>/extensions/<id>/<version>/sources/`` instead. The public ACL pass
+        covers both like the images. A file already there with other bytes is never
+        replaced. The web UI's components are checked against the spec when its
+        inventory is read (``check_web_ui_sources``).
         """
         if self.sources_mode == "off":
             self.console.print(
@@ -1390,8 +1425,9 @@ STDERR:
         self.console.print(
             "[cyan]Checking and publishing third-party sources...[/cyan]"
         )
+        found = getattr(self, "third_party_images_found", None)
         try:
-            result = third_party_sources.release.publish_release_sources(
+            uploads = third_party_sources.release.publish_all_sources(
                 self.s3_client,
                 self.bucket,
                 self.prefix_and_version,
@@ -1400,15 +1436,69 @@ STDERR:
                 Path(SOURCES_CACHE_DIR),
                 self.version,
                 log=self.log_verbose,
+                extensions=self.extension_source_targets(),
+                web_ui=True,
+                components=found.inventory.components if found else None,
+                work_dir=Path(IMAGE_WORK_DIR),
             )
         except (third_party_sources.SourcesError, ClientError, BotoCoreError) as e:
             raise Exception(f"Third-party sources: {e}") from None
+        result = uploads.release
         self.sources_upload = result
+        self.extension_sources_uploads = list(uploads.extensions)
         if result is not None:
             self.console.print(
                 f"[green]✅ Third-party sources: {result.summary()}[/green]"
             )
+        for upload in uploads.extensions:
+            self.console.print(
+                f"[green]✅ Third-party sources ({upload.manifest_key.rsplit('/', 2)[0]}): "
+                f"{upload.summary()}[/green]"
+            )
         return result
+
+    def extension_source_targets(self):
+        """The bundled extensions whose own ``sources/`` this publish writes: each
+        one's image key scope (its directory name), featureId and
+        ``<prefix>/extensions/<featureId>/<version>``, from its ``feature.yaml``."""
+        targets = []
+        left_out = set(getattr(self, "extensions_left_out", None) or [])
+        for directory in self._bundled_feature_dirs():
+            manifest = Path(directory) / "feature.yaml"
+            if Path(directory).name in left_out or not manifest.is_file():
+                continue
+            data = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+            feature_id, version = data.get("featureId"), data.get("version")
+            if feature_id and version:
+                targets.append(
+                    third_party_sources.release.ExtensionTarget(
+                        Path(directory).name,
+                        str(feature_id),
+                        f"{self.prefix}/extensions/{feature_id}/{version}",
+                    )
+                )
+        return targets
+
+    def check_web_ui_sources(self, ui):
+        """Fail unless every component of the web UI bundle (``ui``, its inventory) in
+        the class whose source a release publishes is covered by the spec's web UI
+        group, and every package of that group is in the bundle."""
+        if (
+            self.sources_mode == "off"
+            or ui is None
+            or not (Path.cwd() / third_party_sources.SPEC_FILE).is_file()
+        ):
+            return
+        try:
+            spec = third_party_sources.load_spec(Path.cwd())
+        except third_party_sources.SourcesError as e:
+            raise Exception(f"Third-party sources: {e}") from None
+        problems = third_party_sources.release.check_web_ui(spec, ui.components)
+        if problems:
+            raise Exception(
+                f"Third-party sources: {len(problems)} problem(s) with the web UI "
+                "bundle's third-party sources:\n  " + "\n  ".join(problems)
+            )
 
     def push_images_to_ecr(self, layout):
         """Push every image of ``layout`` to ``--ecr-repository``; the copy's result."""
@@ -4830,6 +4920,10 @@ STDERR:
         sources_upload = getattr(self, "sources_upload", None)
         if sources_upload is not None:
             checks.append((sources_upload.manifest_key, "third-party sources manifest"))
+        for upload in getattr(self, "extension_sources_uploads", None) or []:
+            checks.append(
+                (upload.manifest_key, "extension third-party sources manifest")
+            )
 
         self.console.print(
             "\n[cyan]Verifying anonymous readability of advertised keys...[/cyan]"

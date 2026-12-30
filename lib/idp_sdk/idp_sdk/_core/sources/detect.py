@@ -6,8 +6,12 @@ must carry, and check each image against the spec.
 A **detector** of the spec matches an entry of an image layer: its path, and its
 content, name the component and version (the Amazon Linux libraries in
 ``/var/lang`` by their ELF package notes, the Corretto JDK by its ``libjvm.so``
-and ``/var/lang/release``). Each licence file a package of the spec names, and the
-image's ``SOURCES.txt``, is recorded with its SHA-256.
+and ``/var/lang/release``, a wheel by its ``.dist-info`` directory, and the FFmpeg
+libraries a wheel bundles by their version string and their file names). A
+detector with ``contentRequired`` records a file whose path it matches and whose
+content it cannot read a version from as a finding at :data:`NO_VERSION`, which no
+package lists, so the check fails naming it. Each licence file a package of the
+spec names, and the image's ``SOURCES.txt``, is recorded with its SHA-256.
 
 Every entry of every layer is read, including files a later layer deletes, because
 their bytes are still in the published blob. The findings of a layer are recorded
@@ -15,7 +19,9 @@ under the cache directory by layer digest and the spec's detectors, so a layer t
 many images share (a base image) is read once.
 
 :func:`check_layout` then compares each image's findings with the spec. An image
-belongs to the group of the base image it is built ``FROM``. Every finding needs a
+belongs to the group of the base image it is built ``FROM``: the group naming its
+lock entry (``baseImage``) or, for a ``dockerfile`` recipe that pins its base
+inline, its digest (``baseDigest``). Every finding needs a
 package of that name and version listed for the group, unless ``notShipped``
 (``images/third-party-sources-allowlist.json``) gives a reason for that group, and a
 ``notShipped`` entry that no image of its groups holds is stale and fails too;
@@ -37,7 +43,9 @@ from pathlib import Path
 from ..images.sources_spec import NOTICE_NAME, NOTICES_ROOT, Spec, render_notice
 
 #: Bumped when what a layer scan records changes, so older records are not reused.
-SCAN_VERSION = 1
+SCAN_VERSION = 2
+#: The version a ``contentRequired`` detector records when the content names none.
+NO_VERSION = "(no version found in the file)"
 LICENCE_FILE = "licence-file"
 NOTICE_PATH = f"{NOTICES_ROOT}/{NOTICE_NAME}"
 
@@ -55,6 +63,48 @@ class Finding:
     kind: str
     #: For a licence file or the notice: the SHA-256 of its bytes.
     sha256: str = ""
+    #: For a component of the third-party inventory in the class whose source a
+    #: release publishes (:func:`class_findings`): its declared licence. ``kind``
+    #: is then the inventory's kind (python, npm, maven, runtime, ...).
+    licence: str = ""
+
+
+#: The key :func:`class_findings` files a web UI bundle's components under.
+WEB_UI = "(web UI)"
+
+
+def class_findings(components, web_ui: bool = False) -> dict:
+    """``{image key: [Finding]}`` of the inventory components (``third_party``'s
+    :class:`Component`) in the class whose source a release publishes; with
+    ``web_ui``, the web UI bundle's under :data:`WEB_UI`."""
+    from ..third_party.licences import source_published_class
+
+    found: dict = {}
+    for component in components:
+        if not source_published_class(component.kind, component.declared):
+            continue
+        where = sorted(component.images)
+        if web_ui and component.web_ui:
+            where.append(WEB_UI)
+        for image in where:
+            found.setdefault(image, []).append(
+                Finding(
+                    component.name,
+                    component.version,
+                    component.evidence.lstrip("/"),
+                    component.kind,
+                    licence=component.declared or "not declared",
+                )
+            )
+    return found
+
+
+def package_of(spec: Spec, finding: Finding, group: str | None):
+    """The package of ``group`` that is the source of ``finding``, or None."""
+    if finding.licence:
+        return spec.covering(finding.kind, finding.name, finding.version, group)
+    package = spec.package(finding.name, finding.version)
+    return package if package is not None and group in package.groups else None
 
 
 def _recorded_paths(spec: Spec) -> set:
@@ -85,7 +135,8 @@ class Scanner:
         if path in self.recorded:
             return True
         return any(
-            d.path.search(path) and (d.content is None or size <= d.max_size)
+            d.path.search(path)
+            and (d.content is None or size <= d.max_size or d.content_required)
             for d in self.spec.detectors
         )
 
@@ -106,6 +157,10 @@ class Scanner:
                 data = read() if data is None else data
                 match = detector.content.search(data)
                 if not match:
+                    if detector.content_required:
+                        found.append(
+                            Finding(detector.name, NO_VERSION, path, detector.ecosystem)
+                        )
                     continue
             groups = {
                 k: (v.decode("utf-8", "replace") if isinstance(v, bytes) else v or "")
@@ -208,15 +263,21 @@ def check_image(spec: Spec, image: ImageFindings, notices: bool = True) -> list:
     for finding in image.findings:
         if finding.kind == LICENCE_FILE:
             continue
-        package = spec.package(finding.name, finding.version)
-        if package is not None and image.group in package.groups:
+        package = package_of(spec, finding, image.group)
+        if package is not None:
             held.add(package.key)
             continue
         if spec.skipped(finding.kind, finding.name, image.group):
             continue
         unlisted.setdefault((finding.name, finding.version), finding)
     for (name, version), finding in sorted(unlisted.items()):
-        if image.group is None:
+        if finding.licence and image.group is not None:
+            hint = (
+                f"its licence ({finding.licence}) puts it in the class whose source a "
+                "release publishes, and no package of third-party-sources.json covers "
+                f"it for {image.group}"
+            )
+        elif image.group is None:
             hint = (
                 f"its base ({image.base or 'not a pinned base image'}) is the base of "
                 "no group of third-party-sources.json (an image built FROM an "
@@ -275,12 +336,10 @@ def held_packages(spec: Spec, images) -> list:
     keys = set()
     for image in images:
         for finding in image.findings:
-            package = spec.package(finding.name, finding.version)
-            if (
-                finding.kind != LICENCE_FILE
-                and package is not None
-                and image.group in package.groups
-            ):
+            if finding.kind == LICENCE_FILE:
+                continue
+            package = package_of(spec, finding, image.group)
+            if package is not None:
                 keys.add(package.key)
     return [p for p in spec.packages if p.key in keys]
 
@@ -327,7 +386,11 @@ RECIPE_BASES = {
 
 
 def layout_images(
-    layout: Path, spec: Spec, bases: dict, cache_dir: Path | None = None
+    layout: Path,
+    spec: Spec,
+    bases: dict,
+    cache_dir: Path | None = None,
+    classes: dict | None = None,
 ) -> list:
     """:class:`ImageFindings` of every image of the layout's ``images.json``.
 
@@ -335,6 +398,8 @@ def layout_images(
     (``images/base-images.lock.json``); an image records the digest it is built
     ``FROM`` as ``baseImage``. An image of a generated recipe whose base digest is
     not in the lock (an overridden base image) belongs to its recipe's base.
+    ``classes`` (:func:`class_findings`) adds each image's inventory components in
+    the class whose source a release publishes.
     """
     try:
         records = json.loads(
@@ -347,6 +412,9 @@ def layout_images(
         base = bases.get(record.get("baseImage")) or RECIPE_BASES.get(
             str(record.get("recipe"))
         )
+        group = spec.group_for_base(base) or spec.group_for_digest(
+            record.get("baseImage")
+        )
         findings = scan_image(
             Path(layout),
             [layer["digest"] for layer in record["layers"]],
@@ -355,7 +423,10 @@ def layout_images(
         )
         images.append(
             ImageFindings(
-                record["key"], spec.group_for_base(base), base, tuple(findings)
+                record["key"],
+                group,
+                base or record.get("baseImage"),
+                tuple(findings) + tuple((classes or {}).get(record["key"], ())),
             )
         )
     return images

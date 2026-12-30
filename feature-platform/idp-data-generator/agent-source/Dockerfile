@@ -59,8 +59,14 @@ WORKDIR /app
 # with seed-data, to a SEED release that no longer imports those tools; the
 # strands-agents pin can move on its own once a built image shows the three
 # tools still import and run.
+#
+# svglib, which xhtml2pdf requires, is pinned because it is LGPL-3.0 and each
+# release publishes the source of the exact version the image holds
+# (third-party-sources.json); unpinned, a new svglib release changes the image
+# under the pinned source and the publish refuses it. Move this pin together
+# with its entry in third-party-sources.json.
 RUN pip install "seed-data[augment]==0.0.7" "xhtml2pdf==0.2.28" \
-        "strands-agents-tools==0.8.12" "strands-agents==1.71.0"
+        "strands-agents-tools==0.8.12" "strands-agents==1.71.0" "svglib==2.6.0"
 
 # Extra runtime deps not in seed-data (AgentCore HTTP server + SigV4 helpers)
 # plus idp_common[synthesis] for the synthesis adapter glue.

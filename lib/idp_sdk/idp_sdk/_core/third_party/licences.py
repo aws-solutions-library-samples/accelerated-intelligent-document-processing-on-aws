@@ -91,6 +91,27 @@ def needs_source(found: list[str]) -> bool:
     return bool(set(found) & SOURCE_FAMILIES)
 
 
+#: The component kinds a distribution's package manager installed: their source is
+#: the distribution's own source package, so a release publishes none for them.
+DISTRIBUTION_KINDS = frozenset({"rpm", "deb"})
+
+
+def source_published_class(kind: str, declared: str) -> bool:
+    """Whether a release publishes the source of a component of ``kind`` declaring
+    ``declared``, whatever licence it elects.
+
+    Two classes, the ones Live Meeting Assistant publishes: a language runtime that
+    no package manager installed (CPython, the Java runtime), whatever its licence;
+    and any other component no distribution package manager installed whose
+    declared licence names a family that asks for source (:data:`SOURCE_FAMILIES`),
+    counted before an election, so a dual licence such as ``MPL-2.0 OR Apache-2.0``
+    is in the class.
+    """
+    if kind in DISTRIBUTION_KINDS:
+        return False
+    return kind == "runtime" or needs_source(families(declared))
+
+
 @dataclass(frozen=True)
 class Election:
     #: Component kinds, separated by ``|``.

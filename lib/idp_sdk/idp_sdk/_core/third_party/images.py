@@ -781,6 +781,15 @@ def inventory(
             for listed in dist_records.get(path, []):
                 if listed in view.licence_files:
                     files[listed] = view.licence_files[listed]
+            # The licence texts the image build adds for a distribution whose wheel
+            # only points to them (pyphen's COPYING.* in /usr/share/doc/idp/pyphen/).
+            files.update(
+                {
+                    p: d
+                    for p, d in view.licence_files.items()
+                    if p.startswith(f"{layers.PROJECT_DOC_DIR}{_canonical(name)}/")
+                }
+            )
             attached.update(files)
             wheel_texts.setdefault(_canonical(name), set()).update(files.values())
             _add_wheel_licence_directories(collector, image, name, path, files)
@@ -1281,7 +1290,27 @@ def library_sections(text: str) -> list[tuple[set[str], str]]:
     return sections
 
 
+#: Libraries that a wheel's licence file lists under the name of the project they
+#: belong to, not under their own: opencv-python's heads FFmpeg's libraries with
+#: "FFmpeg is redistributed ..." and Qt's with "Qt 5 is redistributed ...". Each is
+#: ``(stem pattern, pattern the section's first line starts with)``.
+_LIBRARY_PROJECTS = (
+    (
+        re.compile(
+            r"^(?:avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)$"
+        ),
+        re.compile(r"^FFmpeg\b", re.I),
+    ),
+    (re.compile(r"^qt5[a-z]+$"), re.compile(r"^Qt\s*5\b")),
+)
+
+
 def _section_for(stem: str, sections: list[tuple[set[str], str]]) -> str:
+    for library, heading in _LIBRARY_PROJECTS:
+        if library.match(stem):
+            for _words, section in sections:
+                if heading.match(section.strip()):
+                    return section
     for words, section in sections:
         for word in words:
             if len(word) < 3:

@@ -3,7 +3,8 @@
 """The notice files every image of a base image's group carries.
 
 ``third-party-sources.json`` (``idp_sdk/_core/sources``) groups the images by the
-pinned base image they are built ``FROM``. Every image of a group gets one more
+pinned base image they are built ``FROM``: a lock entry, or the digest a
+``dockerfile`` recipe pins inline. Every image of a group gets one more
 layer, from the named context ``notices`` (``idp-notices`` in a ``dockerfile``
 recipe), holding ``/usr/share/doc/idp/SOURCES.txt`` and the licence files the base
 image's own components lack (gdbm's and libxcrypt's, copied unmodified from their
@@ -80,14 +81,21 @@ class Notices:
                     raise BuildError(str(error)) from None
         return self._spec
 
-    def for_base(self, base_lock: str | None) -> tuple | None:
+    def for_base(
+        self, base_lock: str | None, digest: str | None = None
+    ) -> tuple | None:
         """``(dir, hash)`` of the notice layer of the images ``FROM`` ``base_lock``
-        (a name in ``images/base-images.lock.json``), or None for no layer."""
+        (a name in ``images/base-images.lock.json``) or, for a base pinned inline,
+        ``digest``; None for no layer."""
         with self._lock:
             spec = self._load()
-            if spec is None or base_lock is None:
+            if spec is None:
                 return None
-            group = spec.group_for_base(base_lock)
+            group = (
+                spec.group_for_base(base_lock)
+                if base_lock is not None
+                else spec.group_for_digest(digest)
+            )
             if group is None:
                 return None
             if group not in self._trees:

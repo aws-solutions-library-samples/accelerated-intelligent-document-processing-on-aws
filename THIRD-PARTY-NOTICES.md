@@ -45,14 +45,27 @@ accepts only the Debian archive (Debian), no file differs from its package or ha
 package's licence and copyright files are in the image, and the package manager is
 in the image. As the package managers' own verification does, the check leaves out configuration files (and, for rpm, ghost files and files whose verify flags omit the digest); it does not compare files under `/var/task`, `/var/lang`, `/var/runtime`, `/opt`, `/usr/local` and `/tmp`, which hold the image's own code and language runtimes, nor, for Debian, files under the documentation, manual, info, locale, groff, lintian and linda directories of `/usr/share` that a slim Debian image tells dpkg not to unpack. Every digest algorithm rpm records is compared; an image whose database uses one the check cannot compare, or none of whose files could be compared, fails. Each image's entry says how many files were compared. An image that fails has its packages listed one by one.
 
-Four components are ones whose complete source is meant to be published with a
-release: Amazon Corretto, the Java runtime of the workflow decision engine, and
-readline, gdbm and libxcrypt, the Amazon Linux libraries AWS's Python runtime
-carries in `/var/lang/lib`. The attribution files do not publish that source and do
-not assume it is published. Publishing it, in `<prefix>/<version>/sources/` with a
-`sources/SOURCES-MANIFEST.json`, and describing it in each image's
-`/usr/share/doc/idp/SOURCES.txt`, is the job of the image build and the publish's
-third-party sources step. An entry in the attribution files says that a component's
+A release publishes the complete source of every third-party component that no
+distribution's package manager installed and that is either a language runtime or
+under a licence naming a copyleft family (GPL, LGPL, MPL, EPL and the like,
+counted before any election, so a dual licence such as `MPL-2.0 OR Apache-2.0` is
+included). Today these are: the runtimes, CPython and Amazon Corretto (the Java
+runtime of the workflow decision engine); readline, gdbm and libxcrypt, the Amazon
+Linux libraries AWS's Python runtime carries in `/var/lang/lib`; certifi (pip's
+vendored copy and the package), pathspec and tqdm in the Lambda images;
+javaparser-core, Saxon-HE and ECJ, shaded into the decision engine's jar;
+dompurify and jszip in the web UI; and, in the Test Set Generator extension's
+runtime image, svglib, pyphen, and the FFmpeg and Qt libraries the opencv-python
+wheel bundles, with opencv-python's own source. The set is derived from the built
+images and the web UI's module graph by that rule, and `third-party-sources.json`
+pins each source. The release's sources are in `<prefix>/<version>/sources/`, and
+an extension's own (the Test Set Generator's) in
+`<prefix>/extensions/<extension id>/<extension version>/sources/`, each with a
+`SOURCES-MANIFEST.json`. The attribution files do not publish that source. Publishing
+it, and describing it in each image's `/usr/share/doc/idp/SOURCES.txt`, is the job of
+the image build and the publish's third-party sources step, which fails when an
+image or the web UI holds a component in that class without its source; see
+[Third-party sources](docs/deployment.md#third-party-sources). An entry in the attribution files says that a component's
 source is published only when the image's `SOURCES.txt` names that component, so the
 files never claim a source the image does not describe. An image without a
 `SOURCES.txt` gets no such sentence. Every other operating system package's source

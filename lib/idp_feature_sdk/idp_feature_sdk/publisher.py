@@ -261,6 +261,9 @@ class FeaturePublisher:
                 cache_dir=str(self.project_dir / ".aws-sam" / "sources"),
                 version=prefix_and_version.rsplit("/", 1)[-1],
                 log=lambda line: self.console.log(escape(line), highlight=False),
+                work_dir=str(images.work_dir)
+                if getattr(images, "work_dir", None)
+                else None,
             )
         except Exception as exc:  # noqa: BLE001 - idp_sdk's IDPStackError
             raise RuntimeError(str(exc)) from None
@@ -463,6 +466,7 @@ class FeaturePublisher:
             if notice_on
             else None
         )
+        self._check_ui_sources(manifest, images, notice, self._image_request)
 
         # 1. Upload per-version artifacts (template version-free at the base;
         #    ui-bundle/config-preset/manifest under <base>/<version>/), with the
@@ -601,6 +605,29 @@ class FeaturePublisher:
         """The name the notices give the extension, as its UI build's file does
         (``extensionHeader`` in ``src/ui/scripts/third-party-notices.mjs``)."""
         return f"{manifest.displayName} extension"
+
+    def _check_ui_sources(
+        self, manifest: FeatureManifest, images: Any, notice: Any, request: dict
+    ) -> None:
+        """Refuse an extension UI that bundles a component whose source a release
+        must publish (a copyleft or dual licence): an extension's UI has no group of
+        the platform checkout's ``third-party-sources.json``, so no such source is
+        published for it. Read from the notice's UI entries, before any upload."""
+        if (
+            images is None
+            or notice is None
+            or request.get("third_party_sources") is False
+        ):
+            return
+        components = [e.component for e in notice.entries if e.component.web_ui]
+        problems = _publish_operations().check_ui_sources(
+            str(images.checkout), components, f"the {manifest.featureId} extension's UI"
+        )
+        if problems:
+            raise RuntimeError(
+                f"Third-party sources: {len(problems)} problem(s):\n  "
+                + "\n  ".join(problems)
+            )
 
     def _third_party_notice(
         self,

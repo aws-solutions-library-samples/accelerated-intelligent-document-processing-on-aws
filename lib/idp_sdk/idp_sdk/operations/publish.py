@@ -1221,6 +1221,7 @@ class PublishOperation:
         cache_dir: str,
         version: str,
         log=None,
+        work_dir: Optional[str] = None,
     ) -> Optional[ThirdPartySourcesResult]:
         """Check a layout's images and upload the sources of what they hold.
 
@@ -1229,7 +1230,11 @@ class PublishOperation:
         ``project_dir``'s ``third-party-sources.json`` and
         ``images/base-images.lock.json``, then each source its images hold is
         fetched, checked and uploaded to ``<prefix_and_version>/sources/`` with
-        ``SOURCES-MANIFEST.json``. ``None`` when no image holds a listed component.
+        ``SOURCES-MANIFEST.json``. Every component of the images' third-party
+        inventory in the class whose source a release publishes must be covered by
+        a package of the spec; the layout is scanned for it, with the image engine's
+        ``work_dir`` (``ExtensionImages.work_dir``) when given, so the scan reads
+        what the build used. ``None`` when no image holds a listed component.
 
         Raises:
             IDPStackError: An image holds a component the spec does not list, lacks
@@ -1251,10 +1256,34 @@ class PublishOperation:
                 Path(cache_dir),
                 version,
                 log=log or (lambda _m: None),
+                work_dir=Path(work_dir) if work_dir else None,
             )
         except sources.SourcesError as error:
             raise IDPStackError(f"Third-party sources: {error}") from None
         return _sources_result(upload)
+
+    def check_ui_sources(
+        self, project_dir: str, ui_components: Any, label: str
+    ) -> List[str]:
+        """Problems with a UI bundle's components against ``project_dir``'s
+        ``third-party-sources.json``; [] if none.
+
+        A component in the class whose source a release publishes (a copyleft or
+        dual licence) must be covered by the spec's web UI group. An extension's UI
+        (``label`` other than ``"the web UI"``) has no group, so any such component
+        in it is a problem. See ``idp_sdk/_core/sources/release.check_web_ui``.
+        """
+        from pathlib import Path
+
+        from idp_sdk._core import sources
+
+        if not (Path(project_dir) / sources.SPEC_FILE).is_file():
+            return []  # a checkout without the spec publishes no sources at all
+        try:
+            spec = sources.load_spec(Path(project_dir))
+        except sources.SourcesError as error:
+            return [str(error)]
+        return sources.release.check_web_ui(spec, ui_components, label)
 
     def backfill_compliance(
         self,

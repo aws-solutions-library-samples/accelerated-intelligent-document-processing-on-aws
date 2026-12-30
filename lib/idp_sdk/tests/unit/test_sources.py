@@ -15,6 +15,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import shutil
 import tarfile
 import urllib.error
@@ -117,6 +118,7 @@ def spec_document() -> dict:
                     }
                 ],
                 "where": {"lambda-python": "/var/lang/lib/libgdbm.so.6"},
+                "covers": [{"kind": "copied-package", "name": "gdbm"}],
                 "licenceFiles": [
                     {
                         "path": "usr/share/doc/idp/gdbm/COPYING",
@@ -148,6 +150,7 @@ def spec_document() -> dict:
                     "member": "jdk-21.0.1.1.1/version.txt",
                     "text": "21.0.1.1.1",
                 },
+                "covers": [{"kind": "runtime", "name": "Java runtime"}],
             },
         ],
     }
@@ -306,14 +309,51 @@ def test_the_checked_in_spec_parses_and_its_licence_copies_are_pinned():
     assert cli.offline_problems(REPO) == []
     names = {(p.name, tuple(p.groups)) for p in spec.packages}
     assert names == {
+        ("certifi", ("lambda-python", "idp-data-generator")),
+        ("com.github.javaparser:javaparser-core", ("lambda-java",)),
         ("corretto", ("lambda-java",)),
+        ("cpython", ("lambda-python", "idp-data-generator")),
+        ("dompurify", ("web-ui",)),
+        ("ffmpeg", ("idp-data-generator",)),
         ("gdbm", ("lambda-python",)),
+        ("jszip", ("web-ui",)),
         ("libxcrypt", ("lambda-python",)),
+        ("net.sf.saxon:Saxon-HE", ("lambda-java",)),
+        ("opencv-python", ("idp-data-generator",)),
+        ("org.eclipse.jdt:ecj", ("lambda-java",)),
+        ("pathspec", ("lambda-python",)),
+        ("pyphen", ("idp-data-generator",)),
+        ("qtbase", ("idp-data-generator",)),
         ("readline", ("lambda-python",)),
+        ("svglib", ("idp-data-generator",)),
+        ("tqdm", ("lambda-python",)),
     }
-    for group in spec.groups:
-        assert spec.group_for_base(spec.groups[group]["baseImage"]) == group
-        assert spec.groups[group]["baseImage"] in LOCK["images"]
+    # Every package says which inventory components it is the source of, so the
+    # licence-class check can find it.
+    assert all(p.covers for p in spec.packages)
+    for group, info in spec.groups.items():
+        if "baseImage" in info:
+            assert spec.group_for_base(info["baseImage"]) == group
+            assert info["baseImage"] in LOCK["images"]
+        elif "baseDigest" in info:
+            assert spec.group_for_digest(info["baseDigest"]) == group
+        else:
+            assert info["webUi"] is True and spec.web_ui_group == group
+
+
+def test_the_generator_group_is_pinned_to_the_base_its_recipe_pins():
+    """The group of the Test Set Generator's runtime image is the base digest its
+    image.json pins inline; a moved pin leaves the image in no group, and its
+    copyleft components then fail the check rather than going unpublished."""
+    spec = spec_module.load_spec(REPO)
+    descriptor = json.loads(
+        (
+            REPO / "feature-platform/idp-data-generator/agent-source/image.json"
+        ).read_text()
+    )
+    group = spec.group_for_digest(descriptor["baseImage"]["digest"])
+    assert group == "idp-data-generator"
+    assert spec.extension_of(group) == "idp-data-generator"
 
 
 def test_every_image_group_gets_its_sources_notice_and_licence_copies():
@@ -1063,6 +1103,931 @@ def test_the_checked_in_skip_list_is_exact_and_scoped():
     spec = spec_module.load_spec(REPO)
     assert sorted((e["name"], tuple(e["groups"])) for e in spec.not_shipped) == [
         ("bzip2", ("lambda-python",)),
+        ("icu (in the pypdfium2 wheel)", ("lambda-python", "idp-data-generator")),
+        (
+            "libgomp.so.1.0.0 (in the scikit_learn wheel)",
+            ("lambda-python", "idp-data-generator"),
+        ),
         ("sqlite", ("lambda-python",)),
         ("xz", ("lambda-python",)),
     ]
+
+
+# ── Sources derived by licence class, extension groups, upstream checks ──────
+
+from idp_sdk._core.third_party import notice as notice_module  # noqa: E402
+from idp_sdk._core.third_party.images import (  # noqa: E402
+    Component,
+    _section_for,
+    library_sections,
+)
+
+GEN_BASE = "sha256:" + "4" * 64
+SITE = "usr/local/lib/python3.12/site-packages"
+SDIST = b"an sdist"
+FFMPEG = b"an ffmpeg archive"
+AVUTIL = b"\x00FFmpeg version to the newest\x00FFmpeg version 9.0.2\x00"
+
+
+def generator_document() -> dict:
+    """The fixture spec, with a Debian-based extension group pinned by digest, its
+    detectors and packages, and a web UI group."""
+    document = spec_document()
+    document["groups"]["gen"] = {
+        "title": "the generator image",
+        "baseDigest": GEN_BASE,
+        "extension": "gen-ext",
+        "distribution": "debian",
+    }
+    document["groups"]["ui"] = {"title": "the web UI bundle", "webUi": True}
+    document["detectors"] += [
+        {
+            "name": "svglib",
+            "ecosystem": "pypi",
+            "path": r"(?:^|/)svglib-(?P<version>[^/]+)\.dist-info/METADATA$",
+        },
+        {
+            "name": "ffmpeg",
+            "ecosystem": "ffmpeg",
+            "path": r"(?:^|/)[^/]+\.libs/libavutil(?:-[0-9a-f]{8})?\.so(?:\.\d+)*$",
+            "content": r"FFmpeg version (?P<version>[0-9][0-9A-Za-z.+~-]*)",
+            "contentRequired": True,
+        },
+    ]
+
+    def package(name, version, group, data, ecosystem, covers, verify=None):
+        download = {
+            "name": f"{name}-{version}.tar.gz",
+            "urls": [f"https://example.test/{name}-{version}.tar.gz"],
+            "sha256": _sha(data),
+            "size": len(data),
+        }
+        if verify:
+            download["verify"] = verify
+        return {
+            "name": name,
+            "version": version,
+            "ecosystem": ecosystem,
+            "licence": "LGPL-3.0-or-later",
+            "groups": [group],
+            "ext": "tar.gz",
+            "sha256": _sha(data),
+            "size": len(data),
+            "downloads": [download],
+            "covers": covers,
+        }
+
+    document["packages"] += [
+        package(
+            "svglib",
+            "2.6.0",
+            "gen",
+            SDIST,
+            "pypi",
+            [{"kind": "python", "name": "svglib"}],
+            {"pypi": {"project": "svglib", "version": "2.6.0"}},
+        ),
+        package(
+            "ffmpeg",
+            "9.0.2",
+            "gen",
+            FFMPEG,
+            "ffmpeg",
+            [
+                {
+                    "kind": "native-library",
+                    "name": r"re:libav\w+\.so\.[0-9.]+ \(in the opencv_python wheel\)",
+                    "version": "",
+                }
+            ],
+        ),
+        package(
+            "dompurify",
+            "3.5.0",
+            "ui",
+            b"a tgz",
+            "npm",
+            [{"kind": "npm", "name": "dompurify"}],
+        ),
+    ]
+    return document
+
+
+def component(kind, name, version, declared, images=(), web_ui=False, evidence="/x"):
+    return Component(
+        kind,
+        name,
+        version,
+        declared,
+        images=set(images),
+        web_ui=web_ui,
+        evidence=evidence,
+    )
+
+
+def generator_layer(version: bytes = b"9.0.2") -> dict:
+    return {
+        f"{SITE}/svglib-2.6.0.dist-info/METADATA": b"Name: svglib\n",
+        f"{SITE}/opencv_python.libs/libavutil-9e56afea.so.61.1.102": AVUTIL.replace(
+            b"9.0.2", version
+        ),
+    }
+
+
+@pytest.fixture
+def generator_project(tmp_path: Path) -> Path:
+    return write_project(tmp_path / "gen-checkout", generator_document())
+
+
+def generator_layout(root: Path, project: Path, layer: dict | None = None) -> Path:
+    return write_layout(
+        root,
+        [
+            (
+                "gen-ext/runtime",
+                GEN_BASE,
+                [layer or generator_layer(), notice_layer(project, "gen")],
+            )
+        ],
+    )
+
+
+GEN_COMPONENTS = [
+    component("python", "svglib", "2.6.0", "LGPL-3.0-or-later", ["gen-ext/runtime"]),
+    component(
+        "native-library",
+        "libavutil.so.61.1.102 (in the opencv_python wheel)",
+        "",
+        "LGPL-2.1 OR GPL-2.0",
+        ["gen-ext/runtime"],
+    ),
+    component("python", "requests", "2.32.3", "Apache-2.0", ["gen-ext/runtime"]),
+]
+
+
+def test_a_group_is_named_by_its_inline_base_digest_and_an_extension():
+    spec = spec_module.parse_spec(json.dumps(generator_document()))
+    assert spec.group_for_digest(GEN_BASE) == "gen"
+    assert spec.group_for_base(GEN_BASE) is None
+    assert spec.extension_of("gen") == "gen-ext"
+    assert spec.extension_of("lambda-python") == ""
+    assert spec.web_ui_group == "ui"
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda d: d["groups"]["gen"].update(baseImage="lambda-python"), "one of"),
+        (lambda d: d["groups"]["gen"].update(baseDigest="sha256:x"), "not a sha256"),
+        (lambda d: d["groups"]["gen"].update(distribution="arch"), "distribution"),
+        (lambda d: d["groups"]["gen"].update(extension="Bad Id"), "featureId"),
+        (lambda d: d["groups"]["ui"].update(extension="gen-ext"), "webUi"),
+        (
+            lambda d: d["detectors"][-2].update(contentRequired=True),
+            "contentRequired needs",
+        ),
+        (lambda d: d["detectors"][-1].update(contentRequired="yes"), "true or false"),
+        (lambda d: d["packages"][-1]["covers"][0].update(extra=1), "only kind"),
+        (lambda d: d["packages"][-2]["covers"][0].update(name="re:("), "covers"),
+        (
+            lambda d: d["packages"][-3]["downloads"][0].update(verify={"pypi": {}}),
+            "project and a version",
+        ),
+        (
+            lambda d: d["packages"][-3]["downloads"][0].update(
+                verify={
+                    "openpgp": {
+                        "signatureUrl": "https://x",
+                        "keyUrl": "https://y",
+                        "fingerprint": "abc",
+                    }
+                }
+            ),
+            "40 upper-case",
+        ),
+        (
+            lambda d: d["packages"][-3]["downloads"][0].update(
+                verify={"checksum": {"url": "http://x", "algorithm": "sha256"}}
+            ),
+            "checksum needs",
+        ),
+        (
+            lambda d: d["packages"][-3]["downloads"][0].update(verify={"md5": {}}),
+            "is not pypi",
+        ),
+        (
+            lambda d: d["packages"][-3].update(archiveCheck={"member": "x"}),
+            "text or contains",
+        ),
+    ],
+)
+def test_a_malformed_extension_or_class_spec_is_refused(change, message):
+    document = generator_document()
+    change(document)
+    with pytest.raises(spec_module.SourcesError, match=message):
+        spec_module.parse_spec(json.dumps(document))
+
+
+def test_an_extension_group_s_notice_names_the_extension_s_sources_and_debian():
+    spec = spec_module.parse_spec(json.dumps(generator_document()))
+    text = spec_module.render_notice(spec, "gen")
+    assert "/extensions/gen-ext/<extension version>/sources/<file>" in text
+    assert "Debian's package manager" in text and "rpm -qa" not in text
+    assert "file: sources/svglib-2.6.0.tar.gz" in text
+    release = spec_module.render_notice(spec, "lambda-python")
+    assert "<IDP version>/sources/<file>" in release and "rpm -qa" in release
+    ui = spec_module.render_notice(spec, "ui")
+    assert (
+        "dompurify 3.5.0" in ui
+        and "package manager installed" not in ui.split("\n\n", 1)[1]
+    )
+
+
+def test_the_notice_layer_follows_an_inline_base_digest(generator_project, tmp_path):
+    layers = notices.Notices(generator_project, tmp_path / "cache")
+    tree, _content = layers.for_base(None, GEN_BASE)
+    assert "gen-ext" in (tree / "usr/share/doc/idp/SOURCES.txt").read_text()
+    assert layers.for_base(None, "sha256:" + "5" * 64) is None
+
+
+def test_an_extension_layout_publishes_what_its_classes_and_detectors_find(
+    generator_project, tmp_path
+):
+    layout = generator_layout(tmp_path / "oci", generator_project)
+    spec, images = release.check_layouts(
+        generator_project, [layout], tmp_path / "cache", components=GEN_COMPONENTS
+    )
+    held = {
+        f"{f.name} {f.version}" for f in images[0].findings if f.kind != "licence-file"
+    }
+    assert {"svglib 2.6.0", "ffmpeg 9.0.2"} <= held
+    assert images[0].group == "gen"
+    assert sorted(p.name for p in detect.held_packages(spec, images)) == [
+        "ffmpeg",
+        "svglib",
+    ]
+
+
+def test_a_class_component_no_package_covers_fails_naming_its_licence(
+    generator_project, tmp_path
+):
+    layout = generator_layout(tmp_path / "oci", generator_project)
+    extra = GEN_COMPONENTS + [
+        component("python", "certifi", "2026.11.20", "MPL-2.0", ["gen-ext/runtime"]),
+        component("runtime", "CPython", "3.12.16", "PSF-2.0", ["gen-ext/runtime"]),
+        component("deb", "libc6", "2.36", "LGPL-2.1", ["gen-ext/runtime"]),
+    ]
+    with pytest.raises(spec_module.SourcesError) as raised:
+        release.check_layouts(
+            generator_project, [layout], tmp_path / "cache", components=extra
+        )
+    message = str(raised.value)
+    assert "holds certifi 2026.11.20" in message and "(MPL-2.0)" in message
+    assert "holds CPython 3.12.16" in message
+    # A distribution package is referred to its distribution, never required here.
+    assert "libc6" not in message and "requests" not in message
+
+
+def test_a_moved_ffmpeg_version_or_an_unreadable_one_fails(generator_project, tmp_path):
+    moved = generator_layout(
+        tmp_path / "moved", generator_project, generator_layer(b"9.1.0")
+    )
+    with pytest.raises(spec_module.SourcesError, match="holds ffmpeg 9.1.0"):
+        release.check_layouts(
+            generator_project, [moved], tmp_path / "c1", components=GEN_COMPONENTS
+        )
+    layer = generator_layer()
+    layer[f"{SITE}/opencv_python.libs/libavutil-9e56afea.so.61.1.102"] = b"no string"
+    unreadable = generator_layout(tmp_path / "unreadable", generator_project, layer)
+    with pytest.raises(spec_module.SourcesError, match=re.escape(detect.NO_VERSION)):
+        release.check_layouts(
+            generator_project, [unreadable], tmp_path / "c2", components=GEN_COMPONENTS
+        )
+
+
+def test_a_skip_entry_may_name_an_inventory_component_exactly(
+    generator_project, tmp_path
+):
+    document = generator_document()
+    document["notShipped"].append(
+        {
+            "ecosystem": "python",
+            "name": "certifi",
+            "groups": ["gen"],
+            "reason": "an entry the test needs, with a reason in a sentence.",
+        }
+    )
+    write_spec(generator_project, document)
+    layout = generator_layout(tmp_path / "oci", generator_project)
+    extra = GEN_COMPONENTS + [
+        component("python", "certifi", "2026.11.20", "MPL-2.0", ["gen-ext/runtime"])
+    ]
+    release.check_layouts(
+        generator_project, [layout], tmp_path / "cache", components=extra
+    )
+    assert spec_module.parse_spec(
+        json.dumps(
+            {
+                **document,
+                "notShipped": [
+                    {**document["notShipped"][0], "name": "lib (in the x wheel)"}
+                ],
+            }
+        )
+    )
+    with pytest.raises(spec_module.SourcesError, match="exactly"):
+        spec_module.parse_spec(
+            json.dumps(
+                {
+                    **document,
+                    "notShipped": [{**document["notShipped"][0], "name": "lib*"}],
+                }
+            )
+        )
+
+
+def test_an_extension_group_s_sources_go_to_that_extension(generator_project, tmp_path):
+    gen = generator_layout(tmp_path / "gen", generator_project)
+    main = good_layout(tmp_path / "main", generator_project)
+    target = release.ExtensionTarget(
+        "gen-ext", "gen-ext", "idp/extensions/gen-ext/1.2.3"
+    )
+    s3 = FakeS3()
+    fetch = fake_fetch(
+        {
+            **UPSTREAM,
+            "https://example.test/svglib-2.6.0.tar.gz": SDIST,
+            "https://example.test/ffmpeg-9.0.2.tar.gz": FFMPEG,
+            "https://example.test/dompurify-3.5.0.tar.gz": b"a tgz",
+        }
+    )
+    result = release.publish_all_sources(
+        s3, "bucket", "idp/9.9.9", generator_project, [main, gen], tmp_path / "cache",
+        "9.9.9", fetch=fetch, extensions=[target], web_ui=True, components=GEN_COMPONENTS,
+    )  # fmt: skip
+    release_files = {p["name"] for p in result.release.manifest["packages"]}
+    extension_files = {p["name"] for p in result.extensions[0].manifest["packages"]}
+    assert release_files == {"dompurify", "gdbm", "jdk"}
+    assert extension_files == {"ffmpeg", "svglib"}
+    assert result.extensions[0].manifest["idpVersion"] == "1.2.3"
+    assert "idp/extensions/gen-ext/1.2.3/sources/ffmpeg-9.0.2.tar.gz" in s3.objects
+    assert not any(k.startswith("idp/9.9.9/sources/ffmpeg") for k in s3.objects)
+    assert len(result.manifest_keys) == 2
+    # An extension group's image outside its extension's scope is refused.
+    stray = write_layout(
+        tmp_path / "stray",
+        [
+            (
+                "other/runtime",
+                GEN_BASE,
+                [generator_layer(), notice_layer(generator_project, "gen")],
+            )
+        ],
+    )
+    stray_components = [
+        dataclasses_replace(c, images={"other/runtime"}) for c in GEN_COMPONENTS
+    ]
+    with pytest.raises(spec_module.SourcesError, match="not one of that extension"):
+        release.publish_all_sources(
+            FakeS3(), "bucket", "idp/9.9.9", generator_project, [stray],
+            tmp_path / "cache", "9.9.9", fetch=fetch, extensions=[target],
+            components=stray_components,
+        )  # fmt: skip
+
+
+def dataclasses_replace(item, **changes):
+    import dataclasses
+
+    return dataclasses.replace(item, **changes)
+
+
+def test_the_web_ui_is_checked_against_its_group(generator_project):
+    spec = spec_module.load_spec(generator_project)
+    covered = [
+        component("npm", "dompurify", "3.5.0", "(MPL-2.0 OR Apache-2.0)", web_ui=True)
+    ]
+    assert release.check_web_ui(spec, covered) == []
+    uncovered = covered + [
+        component("npm", "jszip", "3.10.1", "(MIT OR GPL-3.0-or-later)", web_ui=True),
+        component("npm", "react", "19.0.0", "MIT", web_ui=True),
+    ]
+    problems = release.check_web_ui(spec, uncovered)
+    assert len(problems) == 1 and "jszip 3.10.1" in problems[0]
+    stale = release.check_web_ui(spec, [])
+    assert stale and "does not hold" in stale[0]
+    extension = release.check_web_ui(spec, covered, "the x extension's UI")
+    assert extension and "the x extension's UI holds dompurify" in extension[0]
+
+
+def test_stage_writes_the_sources_the_publish_would_upload(generator_project, tmp_path):
+    layout = generator_layout(tmp_path / "oci", generator_project)
+    fetch = fake_fetch(
+        {
+            "https://example.test/svglib-2.6.0.tar.gz": SDIST,
+            "https://example.test/ffmpeg-9.0.2.tar.gz": FFMPEG,
+        }
+    )
+    document = release.stage_sources(
+        generator_project, [layout], tmp_path / "cache", tmp_path / "out", "1.2.3",
+        fetch=fetch, components=GEN_COMPONENTS,
+    )  # fmt: skip
+    out = tmp_path / "out" / "sources"
+    assert sorted(p.name for p in out.iterdir()) == [
+        "SOURCES-MANIFEST.json", "ffmpeg-9.0.2.tar.gz", "svglib-2.6.0.tar.gz",
+    ]  # fmt: skip
+    assert (out / "svglib-2.6.0.tar.gz").read_bytes() == SDIST
+    assert json.loads((out / "SOURCES-MANIFEST.json").read_text()) == document
+
+
+# ── Upstream checks at pin time ──────────────────────────────
+
+
+def _download(
+    verify: dict,
+    name: str = "pkg-1.0.tar.gz",
+    url: str = "https://example.test/pkg-1.0.tar.gz",
+):
+    return spec_module.Download(name, (url,), "0" * 64, 0, verify)
+
+
+def test_a_pypi_source_must_match_the_sha256_pypi_publishes(tmp_path):
+    path = tmp_path / "pkg-1.0.tar.gz"
+    path.write_bytes(SDIST)
+    listing = json.dumps(
+        {"urls": [{"filename": "pkg-1.0.tar.gz", "digests": {"sha256": _sha(SDIST)}}]}
+    ).encode()
+    download = _download({"pypi": {"project": "pkg", "version": "1.0"}})
+    url = collect.PYPI_RELEASE_URL.format(project="pkg", version="1.0")
+    assert "matches" in collect.verify_upstream(
+        download, path, fetch=fake_fetch({url: listing})
+    )
+    path.write_bytes(b"other bytes")
+    with pytest.raises(spec_module.SourcesError, match="PyPI publishes"):
+        collect.verify_upstream(download, path, fetch=fake_fetch({url: listing}))
+    with pytest.raises(spec_module.SourcesError, match="no such file"):
+        collect.verify_upstream(
+            _download(download.verify, name="other.tar.gz"),
+            path,
+            fetch=fake_fetch({url: listing}),
+        )
+
+
+def test_an_npm_tarball_must_match_the_registry_s_integrity(tmp_path):
+    import base64
+
+    path = tmp_path / "pkg-1.0.tgz"
+    path.write_bytes(b"a tgz")
+    tarball = "https://registry.npmjs.org/pkg/-/pkg-1.0.tgz"
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(b"a tgz").digest()).decode()
+    url = collect.NPM_VERSION_URL.format(package="pkg", version="1.0")
+    meta = json.dumps({"dist": {"integrity": integrity, "tarball": tarball}}).encode()
+    download = _download(
+        {"npm": {"package": "pkg", "version": "1.0"}}, "pkg-1.0.tgz", tarball
+    )
+    assert "integrity" in collect.verify_upstream(
+        download, path, fetch=fake_fetch({url: meta})
+    )
+    path.write_bytes(b"other")
+    with pytest.raises(spec_module.SourcesError, match="npm registry publishes"):
+        collect.verify_upstream(download, path, fetch=fake_fetch({url: meta}))
+
+
+def test_a_file_must_match_the_checksum_upstream_publishes(tmp_path):
+    path = tmp_path / "pkg-1.0.tar.gz"
+    path.write_bytes(SDIST)
+    url = "https://example.test/pkg-1.0.tar.gz.sha1"
+    download = _download({"checksum": {"url": url, "algorithm": "sha1"}})
+    bare = hashlib.sha1(SDIST).hexdigest().encode()  # noqa: S324 - the upstream's checksum
+    assert "sha1" in collect.verify_upstream(
+        download, path, fetch=fake_fetch({url: bare})
+    )
+    listed = b"%s  pkg-1.0.tar.gz\n%s  other.tar.gz\n" % (bare, b"0" * 40)
+    assert collect.verify_upstream(download, path, fetch=fake_fetch({url: listed}))
+    wrong = b"%s  other.tar.gz\n" % bare
+    with pytest.raises(spec_module.SourcesError, match="no checksum for it"):
+        collect.verify_upstream(download, path, fetch=fake_fetch({url: wrong}))
+
+
+FINGERPRINT = "A" * 40
+
+
+def test_a_signed_archive_needs_a_good_signature_by_the_pinned_key(tmp_path):
+    path = tmp_path / "pkg-1.0.tar.gz"
+    path.write_bytes(SDIST)
+    verify = {
+        "openpgp": {
+            "signatureUrl": "https://example.test/pkg.asc",
+            "keyUrl": "https://example.test/key.asc",
+            "fingerprint": FINGERPRINT,
+        }
+    }
+    seen = []
+
+    def check(file, signature, key, fingerprint):
+        seen.append((signature.read_bytes(), key.read_bytes(), fingerprint))
+        if signature.read_bytes() != b"good":
+            raise spec_module.SourcesError("bad signature")
+
+    upstream = {
+        "https://example.test/pkg.asc": b"good",
+        "https://example.test/key.asc": b"key",
+    }
+    assert "good signature" in collect.verify_upstream(
+        _download(verify), path, fetch=fake_fetch(upstream), signature_check=check
+    )
+    assert seen == [(b"good", b"key", FINGERPRINT)]
+    upstream["https://example.test/pkg.asc"] = b"forged"
+    with pytest.raises(spec_module.SourcesError, match="bad signature"):
+        collect.verify_upstream(
+            _download(verify), path, fetch=fake_fetch(upstream), signature_check=check
+        )
+    # The scratch copies of the signature and key are removed either way.
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["pkg-1.0.tar.gz"]
+
+
+class _Run:
+    def __init__(self, *outputs):
+        self.outputs = list(outputs)
+        self.calls: list = []
+
+    def __call__(self, argv, **kwargs):
+        import subprocess
+
+        self.calls.append(argv)
+        return subprocess.CompletedProcess(argv, 2, self.outputs.pop(0), "")
+
+
+def test_gpg_is_judged_by_its_status_lines_not_its_exit_code(tmp_path, monkeypatch):
+    for name in ("f", "sig", "key"):
+        (tmp_path / name).write_bytes(b"x")
+    monkeypatch.setattr(collect.shutil, "which", lambda _name: "/usr/bin/gpg")
+    good = _Run(
+        f"[GNUPG:] IMPORT_OK 1 {FINGERPRINT}\n",
+        f"[GNUPG:] GOODSIG X name\n[GNUPG:] VALIDSIG {'B' * 40} 2026 1 0 4 0 1 10 00 {FINGERPRINT}\n",
+    )
+    monkeypatch.setattr(collect.subprocess, "run", good)
+    collect.gpg_signature_check(
+        tmp_path / "f", tmp_path / "sig", tmp_path / "key", FINGERPRINT
+    )
+    assert all("--no-autostart" in argv for argv in good.calls)
+    other_key = _Run(f"[GNUPG:] IMPORT_OK 1 {'C' * 40}\n")
+    monkeypatch.setattr(collect.subprocess, "run", other_key)
+    with pytest.raises(spec_module.SourcesError, match="is not the key"):
+        collect.gpg_signature_check(
+            tmp_path / "f", tmp_path / "sig", tmp_path / "key", FINGERPRINT
+        )
+    revoked = _Run(
+        f"[GNUPG:] IMPORT_OK 1 {FINGERPRINT}\n",
+        f"[GNUPG:] REVKEYSIG X name\n[GNUPG:] VALIDSIG {'B' * 40} 2026 1 0 4 0 1 10 00 {FINGERPRINT}\n",
+    )
+    monkeypatch.setattr(collect.subprocess, "run", revoked)
+    with pytest.raises(spec_module.SourcesError, match="REVKEYSIG"):
+        collect.gpg_signature_check(
+            tmp_path / "f", tmp_path / "sig", tmp_path / "key", FINGERPRINT
+        )
+
+
+def test_pin_checks_a_new_download_against_upstream_before_recording_it(
+    generator_project, tmp_path
+):
+    document = generator_document()
+    entry = next(p for p in document["packages"] if p["name"] == "svglib")
+    entry["sha256"] = entry["downloads"][0]["sha256"] = cli.ZERO
+    entry["size"] = entry["downloads"][0]["size"] = 0
+    write_spec(generator_project, document)
+    url = collect.PYPI_RELEASE_URL.format(project="svglib", version="2.6.0")
+    upstream = {
+        **UPSTREAM,
+        "https://example.test/svglib-2.6.0.tar.gz": SDIST,
+        "https://example.test/ffmpeg-9.0.2.tar.gz": FFMPEG,
+        "https://example.test/dompurify-3.5.0.tar.gz": b"a tgz",
+    }
+    wrong = json.dumps(
+        {"urls": [{"filename": "svglib-2.6.0.tar.gz", "digests": {"sha256": "1" * 64}}]}
+    ).encode()
+    with pytest.raises(spec_module.SourcesError, match="PyPI publishes"):
+        cli.pin(
+            generator_project,
+            tmp_path / "dl",
+            fetch=fake_fetch({**upstream, url: wrong}),
+        )
+    assert cli.ZERO in (generator_project / spec_module.SPEC_FILE).read_text()
+    right = json.dumps(
+        {
+            "urls": [
+                {"filename": "svglib-2.6.0.tar.gz", "digests": {"sha256": _sha(SDIST)}}
+            ]
+        }
+    ).encode()
+    pinned = cli.pin(
+        generator_project, tmp_path / "dl", fetch=fake_fetch({**upstream, url: right})
+    )
+    assert pinned and "matches the SHA-256 PyPI publishes" in pinned[0]
+    assert _sha(SDIST) in (generator_project / spec_module.SPEC_FILE).read_text()
+    assert cli.verify(
+        generator_project, tmp_path / "dl", fetch=fake_fetch({**upstream, url: right})
+    )
+
+
+def test_a_contains_archive_check_reads_the_member(tmp_path):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+        data = b'#define PY_VERSION "3.12.16"\n'
+        info = tarfile.TarInfo("Python-3.12.16/Include/patchlevel.h")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    archive = tmp_path / "a.tar.gz"
+    archive.write_bytes(raw.getvalue())
+    document = generator_document()
+    entry = document["packages"][0]
+    entry["archiveCheck"] = {
+        "member": "Python-3.12.16/Include/patchlevel.h",
+        "contains": '"3.12.16"',
+    }
+    package = spec_module.parse_spec(json.dumps(document)).packages[0]
+    collect.check_archive(package, archive)
+    entry["archiveCheck"]["contains"] = '"3.12.17"'
+    package = spec_module.parse_spec(json.dumps(document)).packages[0]
+    with pytest.raises(spec_module.SourcesError, match="does not hold"):
+        collect.check_archive(package, archive)
+
+
+# ── The notice's claim, and the bundled-library attribution ──
+
+
+def test_the_notice_claims_a_published_source_by_class_and_the_list_that_backs_it():
+    listing = (
+        "  certifi 2026.11.20\n  cpython 3.12.16\n"
+        "    in this image: opencv_python.libs/ (libavcodec, libQt5Core)\n"
+    )
+    built = notice_module.build(
+        version="1", components=[], texts={},
+        sources_lists={"img": listing, notice_module.WEB_UI_SOURCES: "  dompurify 3.5.0\n"},
+    )  # fmt: skip
+    claimed = [
+        component("python", "certifi", "2026.11.20", "MPL-2.0", ["img"]),
+        component("runtime", "CPython", "3.12.16", "PSF-2.0", ["img"]),
+        component(
+            "native-library",
+            "libavcodec.so.63.1.102 (in the opencv_python wheel)",
+            "",
+            "LGPL-2.1",
+            ["img"],
+        ),
+        component(
+            "native-library",
+            "libQt5Core.so.5.15.19 (in the opencv_python wheel)",
+            "",
+            "LGPL-3.0",
+            ["img"],
+        ),
+        component("npm", "dompurify", "3.5.0", "(MPL-2.0 OR Apache-2.0)", web_ui=True),
+    ]
+    assert all(built.source_published(c) for c in claimed)
+    unclaimed = [
+        component("python", "certifi", "2024.8.30", "MPL-2.0", ["img"]),  # not listed
+        component("python", "requests", "2.32.3", "Apache-2.0", ["img"]),  # no class
+        component("python", "certifi", "2026.11.20", "MPL-2.0", ["bare"]),  # no list
+        component("npm", "jszip", "3.10.1", "(MIT OR GPL-3.0-or-later)", web_ui=True),
+    ]
+    assert not any(built.source_published(c) for c in unclaimed)
+
+
+def test_ffmpeg_and_qt_libraries_take_their_project_s_section():
+    text = (
+        "OpenCV library is redistributed within opencv-python package.\n"
+        "Apache License, Version 2.0\n"
+        "------------------------------------------------------------------------\n"
+        "FFmpeg is redistributed within all opencv-python packages.\n"
+        "GNU LESSER GENERAL PUBLIC LICENSE Version 2.1\n"
+        "------------------------------------------------------------------------\n"
+        "Qt 5 is redistributed within non-headless opencv-python packages.\n"
+        "GNU LESSER GENERAL PUBLIC LICENSE Version 3\n"
+    )
+    sections = library_sections(text)
+    assert _section_for("avcodec", sections).lstrip().startswith("FFmpeg")
+    assert _section_for("swscale", sections).lstrip().startswith("FFmpeg")
+    assert _section_for("qt5core", sections).lstrip().startswith("Qt 5")
+
+
+def test_the_sdk_operation_refuses_an_extension_ui_with_a_class_component(
+    generator_project, tmp_path
+):
+    from idp_sdk.operations.publish import PublishOperation
+
+    operation = PublishOperation.__new__(PublishOperation)
+    ui = [
+        component("npm", "dompurify", "3.5.0", "(MPL-2.0 OR Apache-2.0)", web_ui=True)
+    ]
+    problems = operation.check_ui_sources(
+        str(generator_project), ui, "the x extension's UI"
+    )
+    assert problems and "the x extension's UI holds dompurify 3.5.0" in problems[0]
+    permissive = [component("npm", "react", "19.0.0", "MIT", web_ui=True)]
+    assert (
+        operation.check_ui_sources(
+            str(generator_project), permissive, "the x extension's UI"
+        )
+        == []
+    )
+    # A checkout without the spec publishes no sources, so it checks nothing.
+    assert operation.check_ui_sources(str(tmp_path), ui, "the x extension's UI") == []
+
+
+def test_the_publisher_targets_each_bundled_extension_s_own_sources(
+    tmp_path, monkeypatch
+):
+    for name, feature_id, version in (
+        ("gen-dir", "gen-ext", "1.2.3"),
+        ("left", "left-ext", "1.0.0"),
+    ):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "feature.yaml").write_text(
+            f"featureId: {feature_id}\nversion: {version}\n", encoding="utf-8"
+        )
+    pub = _idp_publisher(FakeS3())
+    monkeypatch.setattr(
+        pub,
+        "_bundled_feature_dirs",
+        lambda: [
+            str(tmp_path / "gen-dir"),
+            str(tmp_path / "left"),
+            str(tmp_path / "missing"),
+        ],
+    )
+    pub.extensions_left_out = ["left"]
+    assert pub.extension_source_targets() == [
+        release.ExtensionTarget("gen-dir", "gen-ext", "idp/extensions/gen-ext/1.2.3")
+    ]
+
+
+def test_the_publisher_refuses_a_web_ui_whose_class_component_has_no_source(
+    generator_project, monkeypatch
+):
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(generator_project)
+    pub = _idp_publisher(FakeS3())
+    pub.sources_mode = "on"
+    covered = [
+        component("npm", "dompurify", "3.5.0", "(MPL-2.0 OR Apache-2.0)", web_ui=True)
+    ]
+    pub.check_web_ui_sources(SimpleNamespace(components=covered))
+    uncovered = covered + [
+        component("npm", "jszip", "3.10.1", "(MIT OR GPL-3.0-or-later)", web_ui=True)
+    ]
+    with pytest.raises(Exception, match="jszip 3.10.1"):
+        pub.check_web_ui_sources(SimpleNamespace(components=uncovered))
+    pub.sources_mode = "off"
+    pub.check_web_ui_sources(SimpleNamespace(components=uncovered))
+    assert pub.web_ui_sources_list() == ""
+    pub.sources_mode = "on"
+    assert "dompurify 3.5.0" in pub.web_ui_sources_list()
+
+
+GEN_UPSTREAM = {
+    **UPSTREAM,
+    "https://example.test/svglib-2.6.0.tar.gz": SDIST,
+    "https://example.test/ffmpeg-9.0.2.tar.gz": FFMPEG,
+    "https://example.test/dompurify-3.5.0.tar.gz": b"a tgz",
+}
+
+
+def test_the_publisher_writes_a_bundled_extension_s_own_sources(
+    generator_project, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    layout = generator_project / ".aws-sam" / "images" / "oci"
+    write_layout(
+        layout,
+        [
+            (
+                "fn-a",
+                PYTHON_BASE,
+                [python_base_layer(), notice_layer(generator_project, "lambda-python")],
+            ),
+            (
+                "gen-ext/runtime",
+                GEN_BASE,
+                [generator_layer(), notice_layer(generator_project, "gen")],
+            ),
+        ],
+    )
+    monkeypatch.chdir(generator_project)
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(GEN_UPSTREAM))
+    s3 = FakeS3()
+    pub = _idp_publisher(s3)
+    pub.third_party_images_found = SimpleNamespace(
+        inventory=SimpleNamespace(components=GEN_COMPONENTS)
+    )
+    target = release.ExtensionTarget(
+        "gen-ext", "gen-ext", "idp/extensions/gen-ext/1.2.3"
+    )
+    monkeypatch.setattr(pub, "extension_source_targets", lambda: [target])
+    pub.publish_third_party_sources()
+    assert "idp/extensions/gen-ext/1.2.3/sources/SOURCES-MANIFEST.json" in s3.objects
+    assert "idp/0.7.1/sources/dompurify-3.5.0.tar.gz" in s3.objects
+    assert [u.manifest_key for u in pub.extension_sources_uploads] == [
+        "idp/extensions/gen-ext/1.2.3/sources/SOURCES-MANIFEST.json"
+    ]
+    assert "idp/extensions/gen-ext/1.2.3" in pub.console.file.getvalue()
+
+
+def test_the_command_line_verifies_and_stages(
+    generator_project, tmp_path, monkeypatch, capsys
+):
+    url = collect.PYPI_RELEASE_URL.format(project="svglib", version="2.6.0")
+    listing = json.dumps(
+        {
+            "urls": [
+                {"filename": "svglib-2.6.0.tar.gz", "digests": {"sha256": _sha(SDIST)}}
+            ]
+        }
+    ).encode()
+    monkeypatch.setattr(
+        collect, "http_fetch", fake_fetch({**GEN_UPSTREAM, url: listing})
+    )
+    base = [
+        "--project-dir",
+        str(generator_project),
+        "--cache-dir",
+        str(tmp_path / "cache"),
+    ]
+    assert cli.main([*base, "verify"]) == 0
+    assert "matches the SHA-256 PyPI publishes" in capsys.readouterr().out
+    layout = generator_layout(tmp_path / "oci", generator_project)
+    monkeypatch.setattr(
+        release, "inventory_components", lambda *_a, **_k: GEN_COMPONENTS
+    )
+    stage = tmp_path / "stage"
+    assert (
+        cli.main(
+            [*base, "scan", str(layout), "--stage", str(stage), "--version", "1.2.3"]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert (
+        "sources/ffmpeg-9.0.2.tar.gz" in out
+        and (stage / "sources" / "SOURCES-MANIFEST.json").is_file()
+    )
+
+
+def test_pin_reports_a_download_no_address_serves(generator_project, tmp_path):
+    document = generator_document()
+    entry = next(p for p in document["packages"] if p["name"] == "svglib")
+    entry["sha256"] = entry["downloads"][0]["sha256"] = cli.ZERO
+    entry["size"] = entry["downloads"][0]["size"] = 0
+    write_spec(generator_project, document)
+    with pytest.raises(spec_module.SourcesError, match="no URL could be fetched"):
+        cli.pin(generator_project, tmp_path / "dl", fetch=fake_fetch({}))
+
+
+def test_an_upstream_listing_that_is_not_json_or_lacks_the_integrity_is_refused(
+    tmp_path,
+):
+    path = tmp_path / "pkg-1.0.tgz"
+    path.write_bytes(b"a tgz")
+    pypi = _download({"pypi": {"project": "pkg", "version": "1.0"}})
+    pypi_url = collect.PYPI_RELEASE_URL.format(project="pkg", version="1.0")
+    with pytest.raises(spec_module.SourcesError, match="is not JSON"):
+        collect.verify_upstream(pypi, path, fetch=fake_fetch({pypi_url: b"<html>"}))
+    tarball = "https://registry.npmjs.org/pkg/-/pkg-1.0.tgz"
+    npm = _download(
+        {"npm": {"package": "pkg", "version": "1.0"}}, "pkg-1.0.tgz", tarball
+    )
+    npm_url = collect.NPM_VERSION_URL.format(package="pkg", version="1.0")
+    with pytest.raises(spec_module.SourcesError, match="is not JSON"):
+        collect.verify_upstream(npm, path, fetch=fake_fetch({npm_url: b"<html>"}))
+    sha1 = json.dumps({"dist": {"shasum": "x", "tarball": tarball}}).encode()
+    with pytest.raises(spec_module.SourcesError, match="no sha512 integrity"):
+        collect.verify_upstream(npm, path, fetch=fake_fetch({npm_url: sha1}))
+    import base64
+
+    integrity = "sha512-" + base64.b64encode(hashlib.sha512(b"a tgz").digest()).decode()
+    elsewhere = json.dumps(
+        {"dist": {"integrity": integrity, "tarball": "https://elsewhere.test/pkg.tgz"}}
+    ).encode()
+    with pytest.raises(spec_module.SourcesError, match="does not list"):
+        collect.verify_upstream(npm, path, fetch=fake_fetch({npm_url: elsewhere}))
+    assert "no upstream check" in collect.verify_upstream(_download(None), path)
+
+
+def test_a_signature_cannot_be_checked_without_gpg(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect.shutil, "which", lambda _name: None)
+    with pytest.raises(spec_module.SourcesError, match="gpg is not installed"):
+        collect.gpg_signature_check(
+            tmp_path / "f", tmp_path / "s", tmp_path / "k", FINGERPRINT
+        )
+
+
+def test_the_sdk_ui_check_reports_a_malformed_spec(generator_project):
+    from idp_sdk.operations.publish import PublishOperation
+
+    (generator_project / spec_module.SPEC_FILE).write_text("{}")
+    operation = PublishOperation.__new__(PublishOperation)
+    problems = operation.check_ui_sources(
+        str(generator_project), [], "the x extension's UI"
+    )
+    assert problems and "schemaVersion" in problems[0]

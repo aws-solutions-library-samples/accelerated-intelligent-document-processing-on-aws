@@ -13,7 +13,10 @@ The sources describe exactly what customers downloaded, so nothing is rebuilt:
    its digest into a cache, and its SHA-256 is checked against the digest. A blob
    already on disk (the cache, or a local layout given as a seed) is used when its
    bytes hash to the digest: the same bytes, not a rebuild.
-3. The images are checked against this checkout's ``third-party-sources.json``,
+3. The images are checked against this checkout's ``third-party-sources.json``
+   (with the components of their third-party inventory in the class whose source a
+   release publishes, as a publish checks them; the web UI's packages are not
+   backfilled),
    with the base images named by the release tag's ``images/base-images.lock.json``,
    as a publish checks them, except for the notice files, which the release's images
    predate: a component the spec does not list at the version found stops the
@@ -444,9 +447,14 @@ def backfill(
         ))  # fmt: skip
     planner = s3 or anon
     scans = Path(cache_dir) / "sources" / "scans"
+    # The release's components in the class whose source a release publishes, from
+    # its third-party inventory, read once; an extension's images are some of them.
+    classes = detect.class_findings(
+        release.inventory_components(source_dir, [layout], Path(cache_dir) / "sources")
+    )
     for target in targets:
         try:
-            images = detect.layout_images(target.layout, spec, bases, scans)
+            images = detect.layout_images(target.layout, spec, bases, scans, classes)
         except detect.ScanError as error:
             raise SourcesError(str(error)) from None
         target.problems = [

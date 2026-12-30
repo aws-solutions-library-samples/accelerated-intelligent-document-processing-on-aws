@@ -15,16 +15,25 @@ source file already there with the same SHA-256 is left as it is, and one with
 other bytes is never replaced: the publish stops, naming the key, because a published source
 file is what an earlier deployment's notice points at. A source that cannot be
 fetched, or whose bytes differ from the pin, stops the publish too.
+
+``pin`` checks a new download against what upstream publishes for it before it
+records the SHA-256 (:func:`verify_upstream`): for a PyPI source distribution the
+SHA-256 PyPI lists for that file, for a release archive its detached OpenPGP
+signature by the key with the pinned fingerprint. A publish then needs only the
+pinned SHA-256, so it reads neither PyPI's index nor a key server.
 """
 
 from __future__ import annotations
 
+import base64
 import email.utils
 import hashlib
 import json
 import random
 import shutil
+import subprocess  # nosec B404 - gpg, with a fixed argv
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -153,6 +162,14 @@ def check_archive(package: Package, path: Path) -> None:
                         if handle
                         else ""
                     )
+                    if "contains" in check:
+                        if str(check["contains"]) in text:
+                            return
+                        raise SourcesError(
+                            f"{package.name} {package.version}: {check['member']} in "
+                            f"{package.download.name} does not hold "
+                            f"{check['contains']!r}"
+                        )
                     if text.strip() == str(check["text"]).strip():
                         return
                     raise SourcesError(
@@ -233,6 +250,221 @@ def manifest(spec: Spec, idp_version: str, packages: Iterable[Package]) -> dict:
 def manifest_body(document: dict) -> bytes:
     """The bytes of SOURCES-MANIFEST.json for ``document``."""
     return (json.dumps(document, indent=1) + "\n").encode()
+
+
+def stage_sources(
+    spec: Spec,
+    packages: Iterable[Package],
+    cache_dir: Path,
+    out_dir: Path,
+    idp_version: str,
+    fetch: Fetch | None = None,
+) -> dict:
+    """Write ``<out_dir>/sources/``, as :func:`publish_sources` would upload it.
+
+    Each source is fetched and checked as for an upload, then copied under its
+    published name, with ``SOURCES-MANIFEST.json`` beside them. Returns the manifest.
+    """
+    unique = {p.key: p for p in packages}
+    chosen = sorted(unique.values(), key=lambda p: (p.name.lower(), p.version))
+    target = Path(out_dir) / SOURCES_DIR
+    target.mkdir(parents=True, exist_ok=True)
+    for package in chosen:
+        shutil.copyfile(
+            materialize(package, Path(cache_dir), fetch), target / package.file_name
+        )
+    document = manifest(spec, idp_version, chosen)
+    (target / MANIFEST_NAME).write_bytes(manifest_body(document))
+    return document
+
+
+# ── Checking a new pin against upstream ──────────────────────
+
+#: PyPI's JSON description of one release of a project.
+PYPI_RELEASE_URL = "https://pypi.org/pypi/{project}/{version}/json"
+#: The npm registry's description of one version of a package.
+NPM_VERSION_URL = "https://registry.npmjs.org/{package}/{version}"
+
+#: Checks a detached OpenPGP signature: ``(file, signature, key, fingerprint)``,
+#: raising :class:`SourcesError` unless the key with that fingerprint made it.
+SignatureCheck = Callable[[Path, Path, Path, str], None]
+
+
+#: gpg status keywords that make a signature unacceptable whatever else it says.
+_BAD_SIGNATURE = ("BADSIG", "ERRSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG")
+
+
+def _status(output: str) -> list:
+    """The ``[GNUPG:]`` status lines of gpg's ``--status-fd`` output, split."""
+    prefix = "[GNUPG:] "
+    return [
+        line[len(prefix) :].split()
+        for line in output.splitlines()
+        if line.startswith(prefix)
+    ]
+
+
+def gpg_signature_check(
+    path: Path, signature: Path, key: Path, fingerprint: str
+) -> None:
+    """Verify with ``gpg`` in a keyring of its own that holds only ``key``.
+
+    Judged by gpg's status lines, not its exit code (which is 2 for an import on a
+    host without ``gpg-agent``, although the key is imported): ``key`` must import
+    as the key with ``fingerprint``, and the signature must be a valid one by that
+    key, with no bad, expired or revoked signature reported.
+    """
+    gpg = shutil.which("gpg")
+    if not gpg:
+        raise SourcesError("gpg is not installed, so the signature cannot be checked")
+    with tempfile.TemporaryDirectory(dir=Path(path).parent) as home:
+        base = [gpg, "--homedir", home, "--batch", "--no-tty", "--no-autostart"]
+        base += ["--status-fd", "1"]
+        imported = subprocess.run(  # nosec B603 - fixed argv, no shell
+            [*base, "--import", str(key)], capture_output=True, text=True, check=False
+        )
+        keys = [s[-1] for s in _status(imported.stdout) if s[0] == "IMPORT_OK"]
+        if fingerprint not in keys:
+            raise SourcesError(
+                f"{key.name} is not the key {fingerprint} (gpg imported: "
+                f"{', '.join(keys) or 'nothing'})"
+            )
+        checked = subprocess.run(  # nosec B603 - fixed argv, no shell
+            [*base, "--verify", str(signature), str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    status = _status(checked.stdout)
+    signers = [s[-1] for s in status if s[0] == "VALIDSIG"]
+    bad = [s[0] for s in status if s[0] in _BAD_SIGNATURE]
+    if bad or fingerprint not in signers:
+        raise SourcesError(
+            f"{path.name}: {signature.name} is not a good signature by the key "
+            f"{fingerprint} (signed by: {', '.join(signers) or 'none'}"
+            + (f"; gpg reports {', '.join(bad)}" if bad else "")
+            + ")"
+        )
+
+
+def verify_upstream(
+    download,
+    path: Path,
+    *,
+    fetch: Fetch | None = None,
+    signature_check: SignatureCheck | None = None,
+) -> str:
+    """Check the downloaded ``path`` against what upstream publishes for it; a line
+    saying what was checked, or :class:`SourcesError`.
+
+    ``pypi``: PyPI's JSON for the project's release must list a file of the
+    download's name with the file's SHA-256. ``openpgp``: the detached signature
+    must be a good one by the key with the pinned fingerprint.
+    """
+    verify = download.verify or {}
+    found = sha256_file(path)
+    scratch = Path(path).parent
+    if "pypi" in verify:
+        project, version = verify["pypi"]["project"], verify["pypi"]["version"]
+        url = PYPI_RELEASE_URL.format(project=project, version=version)
+        listing = scratch / f".{found}.pypi.json"
+        try:
+            (fetch or http_fetch)(url, listing)
+            files = json.loads(listing.read_text(encoding="utf-8")).get("urls") or []
+        except ValueError as error:
+            raise SourcesError(f"{url} is not JSON: {error}") from None
+        finally:
+            listing.unlink(missing_ok=True)
+        published = {
+            f.get("filename"): (f.get("digests") or {}).get("sha256") for f in files
+        }
+        if download.name not in published:
+            raise SourcesError(
+                f"{download.name}: PyPI lists no such file for {project} {version}"
+            )
+        if published[download.name] != found:
+            raise SourcesError(
+                f"{download.name} has SHA-256 {found}, and PyPI publishes "
+                f"{published[download.name]} for it"
+            )
+        return f"{download.name}: matches the SHA-256 PyPI publishes for {project} {version}"
+    if "npm" in verify:
+        name, version = verify["npm"]["package"], verify["npm"]["version"]
+        url = NPM_VERSION_URL.format(package=name.replace("/", "%2F"), version=version)
+        listing = scratch / f".{found}.npm.json"
+        try:
+            (fetch or http_fetch)(url, listing)
+            dist = json.loads(listing.read_text(encoding="utf-8")).get("dist") or {}
+        except ValueError as error:
+            raise SourcesError(f"{url} is not JSON: {error}") from None
+        finally:
+            listing.unlink(missing_ok=True)
+        integrity = str(dist.get("integrity") or "")
+        if not integrity.startswith("sha512-"):
+            raise SourcesError(
+                f"{url} publishes no sha512 integrity for {name} {version}"
+            )
+        digest = hashlib.sha512()
+        with Path(path).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(_CHUNK), b""):
+                digest.update(chunk)
+        mine = "sha512-" + base64.b64encode(digest.digest()).decode()
+        if mine != integrity:
+            raise SourcesError(
+                f"{download.name} has integrity {mine}, and the npm registry publishes "
+                f"{integrity} for {name} {version}"
+            )
+        if dist.get("tarball") not in download.urls:
+            raise SourcesError(
+                f"{download.name}: the npm registry's tarball for {name} {version} is "
+                f"{dist.get('tarball')}, which the spec does not list"
+            )
+        return (
+            f"{download.name}: matches the integrity npm publishes for {name} {version}"
+        )
+    if "checksum" in verify:
+        algorithm, url = verify["checksum"]["algorithm"], verify["checksum"]["url"]
+        listing = scratch / f".{found}.{algorithm}"
+        try:
+            (fetch or http_fetch)(url, listing)
+            text = listing.read_text(encoding="utf-8", errors="replace")
+        finally:
+            listing.unlink(missing_ok=True)
+        digest = hashlib.new(algorithm)
+        with Path(path).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(_CHUNK), b""):
+                digest.update(chunk)
+        # A checksum file holds the hash alone (Maven Central) or lines of
+        # "<hash>  <file name>" (sha256sum's format); the line for this file counts.
+        published = [
+            line.split()[0].lower()
+            for line in text.splitlines()
+            if line.split()
+            and (
+                len(line.split()) == 1 or line.split()[-1].lstrip("*") == download.name
+            )
+        ]
+        if digest.hexdigest() not in published:
+            raise SourcesError(
+                f"{download.name} has {algorithm} {digest.hexdigest()}, and {url} "
+                f"publishes {', '.join(published) or 'no checksum for it'}"
+            )
+        return f"{download.name}: matches the {algorithm} published at {url}"
+    if "openpgp" in verify:
+        spec = verify["openpgp"]
+        signature = scratch / f".{found}.sig"
+        key = scratch / f".{found}.key"
+        try:
+            (fetch or http_fetch)(spec["signatureUrl"], signature)
+            (fetch or http_fetch)(spec["keyUrl"], key)
+            (signature_check or gpg_signature_check)(
+                Path(path), signature, key, spec["fingerprint"]
+            )
+        finally:
+            signature.unlink(missing_ok=True)
+            key.unlink(missing_ok=True)
+        return f"{download.name}: good signature by the key {spec['fingerprint']}"
+    return f"{download.name}: no upstream check is named"
 
 
 def _remote(s3, bucket: str, key: str) -> dict | None:

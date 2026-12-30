@@ -12,6 +12,18 @@
    "title": "the AWS Lambda Java image (the workflows DMN engine)",
    "noun": "image",
    "baseImage": "lambda-java"
+  },
+  "idp-data-generator": {
+   "title": "the Test Set Generator extension's runtime image",
+   "noun": "image",
+   "baseDigest": "sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64",
+   "extension": "idp-data-generator",
+   "distribution": "debian"
+  },
+  "web-ui": {
+   "title": "the web UI bundle",
+   "noun": "bundle",
+   "webUi": true
   }
  },
  "detectors": [
@@ -34,9 +46,159 @@
    "ecosystem": "corretto",
    "path": "^var/lang/release$",
    "content": "JAVA_VERSION=\"(?P<version>[0-9.]+)\""
+  },
+  {
+   "name": "opencv-python",
+   "ecosystem": "pypi",
+   "path": "(?:^|/)opencv_python-(?P<version>[^/]+)\\.dist-info/METADATA$"
+  },
+  {
+   "name": "pyphen",
+   "ecosystem": "pypi",
+   "path": "(?:^|/)pyphen-(?P<version>[^/]+)\\.dist-info/METADATA$"
+  },
+  {
+   "name": "svglib",
+   "ecosystem": "pypi",
+   "path": "(?:^|/)svglib-(?P<version>[^/]+)\\.dist-info/METADATA$"
+  },
+  {
+   "name": "ffmpeg",
+   "ecosystem": "ffmpeg",
+   "path": "(?:^|/)[^/]+\\.libs/libavutil(?:-[0-9a-f]{8})?\\.so(?:\\.\\d+)*$",
+   "maxSize": 50000000,
+   "content": "FFmpeg version (?P<version>[0-9][0-9A-Za-z.+~-]*)",
+   "contentRequired": true
+  },
+  {
+   "name": "ffmpeg",
+   "ecosystem": "ffmpeg",
+   "path": "(?:^|/)[^/]+\\.libs/(?P<lib>lib(?:avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale))(?:-[0-9a-f]{8})?\\.so\\.(?P<version>[0-9]+(?:\\.[0-9]+)*)$",
+   "version": "{lib} {version}"
   }
  ],
  "packages": [
+  {
+   "name": "certifi",
+   "version": "2024.8.30",
+   "ecosystem": "pypi",
+   "licence": "MPL-2.0",
+   "groups": [
+    "lambda-python",
+    "idp-data-generator"
+   ],
+   "ext": "tar.gz",
+   "sha256": "bec941d2aa8195e248a60b31ff9f0558284cf01a52591ceda73ea9afffd69fd9",
+   "size": 168507,
+   "downloads": [
+    {
+     "name": "certifi-2024.8.30.tar.gz",
+     "urls": [
+      "https://files.pythonhosted.org/packages/b0/ee/9b19140fe824b367c04c5e1b369942dd754c4c5462d5674002f75c4dedc1/certifi-2024.8.30.tar.gz"
+     ],
+     "sha256": "bec941d2aa8195e248a60b31ff9f0558284cf01a52591ceda73ea9afffd69fd9",
+     "size": 168507,
+     "verify": {
+      "pypi": {
+       "project": "certifi",
+       "version": "2024.8.30"
+      }
+     }
+    }
+   ],
+   "where": {
+    "lambda-python": "/var/lang/lib/python3.12/site-packages/pip/_vendor/certifi/ (pip's vendored copy (pip/_vendor/certifi), as pip/_vendor/vendor.txt lists it, in AWS's Python runtime)",
+    "idp-data-generator": "/usr/local/lib/python3.12/site-packages/pip/_vendor/certifi/ (pip's vendored copy (pip/_vendor/certifi), as pip/_vendor/vendor.txt lists it)"
+   },
+   "description": "the certifi 2024.8.30 source distribution from PyPI",
+   "upstream": "https://github.com/certifi/python-certifi",
+   "covers": [
+    {
+     "kind": "python",
+     "name": "certifi"
+    }
+   ]
+  },
+  {
+   "name": "certifi",
+   "version": "2026.11.20",
+   "ecosystem": "pypi",
+   "licence": "MPL-2.0",
+   "groups": [
+    "lambda-python",
+    "idp-data-generator"
+   ],
+   "ext": "tar.gz",
+   "sha256": "af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e",
+   "size": 128901,
+   "downloads": [
+    {
+     "name": "certifi-2026.11.20.tar.gz",
+     "urls": [
+      "https://files.pythonhosted.org/packages/51/33/4cd27639502f010084bcef7a2036391dd637439901341ce1a530f36f6e51/certifi-2026.11.20.tar.gz"
+     ],
+     "sha256": "af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e",
+     "size": 128901,
+     "verify": {
+      "pypi": {
+       "project": "certifi",
+       "version": "2026.11.20"
+      }
+     }
+    }
+   ],
+   "where": {
+    "lambda-python": "/var/task/certifi/ in the images that install it (installed unmodified from its PyPI wheel)",
+    "idp-data-generator": "/usr/local/lib/python3.12/site-packages/certifi/ (installed unmodified from its PyPI wheel)"
+   },
+   "description": "the certifi 2026.11.20 source distribution from PyPI",
+   "upstream": "https://github.com/certifi/python-certifi",
+   "covers": [
+    {
+     "kind": "python",
+     "name": "certifi"
+    }
+   ]
+  },
+  {
+   "name": "com.github.javaparser:javaparser-core",
+   "version": "3.27.0",
+   "ecosystem": "maven",
+   "licence": "LGPL-2.1-or-later OR Apache-2.0",
+   "groups": [
+    "lambda-java"
+   ],
+   "ext": "sources.jar",
+   "sha256": "eb5b2d40b3a0be7e11164d9a75d1386f08156808abd12d67fa9a3e28728f520b",
+   "size": 1001221,
+   "downloads": [
+    {
+     "name": "javaparser-core-3.27.0-sources.jar",
+     "urls": [
+      "https://repo1.maven.org/maven2/com/github/javaparser/javaparser-core/3.27.0/javaparser-core-3.27.0-sources.jar"
+     ],
+     "sha256": "eb5b2d40b3a0be7e11164d9a75d1386f08156808abd12d67fa9a3e28728f520b",
+     "size": 1001221,
+     "verify": {
+      "checksum": {
+       "url": "https://repo1.maven.org/maven2/com/github/javaparser/javaparser-core/3.27.0/javaparser-core-3.27.0-sources.jar.sha1",
+       "algorithm": "sha1"
+      }
+     }
+    }
+   ],
+   "where": {
+    "lambda-java": "/var/task/lib/dmn-engine-0.1.0.jar (its classes, unmodified and not relocated, shaded into the workflows DMN engine's jar)"
+   },
+   "description": "the com.github.javaparser:javaparser-core 3.27.0 sources jar from Maven Central, checked against the sha1 Maven Central publishes beside it when it was pinned",
+   "upstream": "https://github.com/javaparser/javaparser",
+   "covers": [
+    {
+     "kind": "maven",
+     "name": "com.github.javaparser:javaparser-core"
+    }
+   ]
+  },
   {
    "name": "corretto",
    "version": "21.0.13.1.2",
@@ -81,6 +243,158 @@
      "sha256": "75292f03bf23d3db7c985aecc191029b93883200721ed23ed34a2e601463df33",
      "from": "the base image's Corretto 21.0.13.1.2 JDK"
     }
+   ],
+   "covers": [
+    {
+     "kind": "runtime",
+     "name": "Java runtime"
+    }
+   ]
+  },
+  {
+   "name": "cpython",
+   "version": "3.12.16",
+   "ecosystem": "cpython",
+   "licence": "PSF-2.0",
+   "groups": [
+    "lambda-python",
+    "idp-data-generator"
+   ],
+   "ext": "tar.xz",
+   "sha256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c",
+   "size": 20839652,
+   "downloads": [
+    {
+     "name": "Python-3.12.16.tar.xz",
+     "urls": [
+      "https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz"
+     ],
+     "sha256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c",
+     "size": 20839652,
+     "verify": {
+      "openpgp": {
+       "signatureUrl": "https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz.asc",
+       "keyUrl": "https://github.com/Yhg1s.gpg",
+       "fingerprint": "7169605F62C751356D054A26A821E680E5FA6305"
+      }
+     }
+    }
+   ],
+   "where": {
+    "lambda-python": "/var/lang (the CPython 3.12.16 runtime of AWS's Lambda Python base image, which no package manager installed; PY_VERSION in /var/lang/include/python3.12/patchlevel.h); licence in /var/lang/lib/python3.12/LICENSE.txt",
+    "idp-data-generator": "/usr/local (the CPython 3.12.16 of the official python:3.12-slim-bookworm image, which no package manager installed; PY_VERSION in /usr/local/include/python3.12/patchlevel.h); licence in /usr/local/lib/python3.12/LICENSE.txt"
+   },
+   "description": "the CPython 3.12.16 release archive Python-3.12.16.tar.xz from python.org; its detached signature by the Python 3.12 release manager's key was checked when it was pinned",
+   "upstream": "https://www.python.org/downloads/source/",
+   "covers": [
+    {
+     "kind": "runtime",
+     "name": "CPython"
+    }
+   ],
+   "archiveCheck": {
+    "member": "Python-3.12.16/Include/patchlevel.h",
+    "contains": "#define PY_VERSION              \"3.12.16\""
+   }
+  },
+  {
+   "name": "dompurify",
+   "version": "3.5.0",
+   "ecosystem": "npm",
+   "licence": "MPL-2.0 OR Apache-2.0",
+   "groups": [
+    "web-ui"
+   ],
+   "ext": "tgz",
+   "sha256": "faa5f2bfe2814384b83d6edb4ed66812fbfdb2a654b4d59edd4b12304058ec20",
+   "size": 337941,
+   "downloads": [
+    {
+     "name": "dompurify-3.5.0.tgz",
+     "urls": [
+      "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz"
+     ],
+     "sha256": "faa5f2bfe2814384b83d6edb4ed66812fbfdb2a654b4d59edd4b12304058ec20",
+     "size": 337941,
+     "verify": {
+      "npm": {
+       "package": "dompurify",
+       "version": "3.5.0"
+      }
+     }
+    }
+   ],
+   "where": {
+    "web-ui": "compiled into the web UI bundle (its module graph names it)"
+   },
+   "description": "the dompurify 3.5.0 package tarball from the npm registry, checked against the integrity the registry publishes when it was pinned",
+   "upstream": "https://github.com/cure53/DOMPurify",
+   "covers": [
+    {
+     "kind": "npm",
+     "name": "dompurify"
+    }
+   ]
+  },
+  {
+   "name": "ffmpeg",
+   "version": "9.0.2",
+   "alsoDetectedAs": [
+    "libavcodec 63.1.102",
+    "libavdevice 63.1.102",
+    "libavfilter 12.1.102",
+    "libavformat 63.1.102",
+    "libavutil 61.1.102",
+    "libswresample 7.1.102",
+    "libswscale 10.1.102"
+   ],
+   "ecosystem": "ffmpeg",
+   "licence": "LGPL-2.1-or-later",
+   "groups": [
+    "idp-data-generator"
+   ],
+   "ext": "tar.gz",
+   "sha256": "84960df915059e8754fef2cd7c9afeb614062b1b5458ec471eecee619ee04e98",
+   "size": 18129779,
+   "downloads": [
+    {
+     "name": "ffmpeg-9.0.2.tar.gz",
+     "urls": [
+      "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.gz"
+     ],
+     "sha256": "84960df915059e8754fef2cd7c9afeb614062b1b5458ec471eecee619ee04e98",
+     "size": 18129779,
+     "verify": {
+      "openpgp": {
+       "signatureUrl": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.gz.asc",
+       "keyUrl": "https://ffmpeg.org/ffmpeg-devel.asc",
+       "fingerprint": "FCF986EA15E6E293A5644F10B4322F04D67658D8"
+      }
+     }
+    }
+   ],
+   "archiveCheck": {
+    "member": "ffmpeg-9.0.2/RELEASE",
+    "text": "9.0.2"
+   },
+   "where": {
+    "idp-data-generator": "/usr/local/lib/python3.12/site-packages/opencv_python.libs/ (libavcodec, libavdevice, libavfilter, libavformat, libavutil, libswresample and libswscale, which the opencv-python 5.1.0.95 wheel bundles, built by the opencv-python project from this release and installed unmodified); licence in /usr/local/lib/python3.12/site-packages/cv2/LICENSE-3RD-PARTY.txt"
+   },
+   "description": "the FFmpeg 9.0.2 release archive ffmpeg-9.0.2.tar.gz from ffmpeg.org, the archive the opencv-python 5.1.0.95 build downloads and builds (docker/manylinux_2_28/Dockerfile_aarch64 in the opencv-python source distribution, also published here), whose RELEASE file is 9.0.2; its detached signature by the FFmpeg release signing key was checked when it was pinned",
+   "upstream": "https://ffmpeg.org/download.html",
+   "licenceFiles": [
+    {
+     "path": "usr/local/lib/python3.12/site-packages/cv2/LICENSE-3RD-PARTY.txt",
+     "sha256": "62e642873f509a614458665c9e75522545bc6120ff45bda27617958725e22ff3",
+     "from": "the opencv-python 5.1.0.95 wheel, whose section for FFmpeg holds the GNU LGPL 2.1"
+    }
+   ],
+   "covers": [
+    {
+     "kind": "native-library",
+     "name": "re:lib(?:avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)\\.so\\.[0-9.]+ \\(in the opencv_python wheel\\)",
+     "version": ""
+    }
    ]
   },
   {
@@ -115,6 +429,51 @@
      "sha256": "690d762f2e8e149ab1e2d6a409a3853b6151a2533b2382fae549a176d6bedecf",
      "from": "gdbm-1.19/COPYING in gdbm-1.19.tar.gz, in the source RPM gdbm-1.19-2.amzn2023.0.2.src.rpm",
      "copy": "images/notices/gdbm/COPYING"
+    }
+   ],
+   "covers": [
+    {
+     "kind": "copied-package",
+     "name": "gdbm"
+    }
+   ]
+  },
+  {
+   "name": "jszip",
+   "version": "3.10.1",
+   "ecosystem": "npm",
+   "licence": "MIT OR GPL-3.0-or-later",
+   "groups": [
+    "web-ui"
+   ],
+   "ext": "tgz",
+   "sha256": "5117f4a2a645aeb307bf3b829c575ad58135cc97e75291e594532ab5b5b21b23",
+   "size": 195083,
+   "downloads": [
+    {
+     "name": "jszip-3.10.1.tgz",
+     "urls": [
+      "https://registry.npmjs.org/jszip/-/jszip-3.10.1.tgz"
+     ],
+     "sha256": "5117f4a2a645aeb307bf3b829c575ad58135cc97e75291e594532ab5b5b21b23",
+     "size": 195083,
+     "verify": {
+      "npm": {
+       "package": "jszip",
+       "version": "3.10.1"
+      }
+     }
+    }
+   ],
+   "where": {
+    "web-ui": "compiled into the web UI bundle (its module graph names it)"
+   },
+   "description": "the jszip 3.10.1 package tarball from the npm registry, checked against the integrity the registry publishes when it was pinned",
+   "upstream": "https://github.com/Stuk/jszip",
+   "covers": [
+    {
+     "kind": "npm",
+     "name": "jszip"
     }
    ]
   },
@@ -163,6 +522,286 @@
      "from": "libxcrypt-4.4.33/LICENSING in libxcrypt-4.4.33.tar.xz, in the source RPM libxcrypt-4.4.33-7.amzn2023.src.rpm",
      "copy": "images/notices/libxcrypt/LICENSING"
     }
+   ],
+   "covers": [
+    {
+     "kind": "copied-package",
+     "name": "libxcrypt"
+    }
+   ]
+  },
+  {
+   "name": "net.sf.saxon:Saxon-HE",
+   "version": "12.7",
+   "ecosystem": "maven",
+   "licence": "MPL-2.0",
+   "groups": [
+    "lambda-java"
+   ],
+   "ext": "sources.jar",
+   "sha256": "f9e2d67e490a3b8d8087e209995095486cf0ac2daa9b53ea2fc549adf6d603b5",
+   "size": 4744197,
+   "downloads": [
+    {
+     "name": "Saxon-HE-12.7-sources.jar",
+     "urls": [
+      "https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/12.7/Saxon-HE-12.7-sources.jar"
+     ],
+     "sha256": "f9e2d67e490a3b8d8087e209995095486cf0ac2daa9b53ea2fc549adf6d603b5",
+     "size": 4744197,
+     "verify": {
+      "checksum": {
+       "url": "https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/12.7/Saxon-HE-12.7-sources.jar.sha256",
+       "algorithm": "sha256"
+      }
+     }
+    }
+   ],
+   "where": {
+    "lambda-java": "/var/task/lib/dmn-engine-0.1.0.jar (its classes, unmodified and not relocated, shaded into the workflows DMN engine's jar)"
+   },
+   "description": "the net.sf.saxon:Saxon-HE 12.7 sources jar from Maven Central, checked against the sha256 Maven Central publishes beside it when it was pinned",
+   "upstream": "https://github.com/Saxonica/Saxon-HE",
+   "covers": [
+    {
+     "kind": "maven",
+     "name": "net.sf.saxon:Saxon-HE"
+    }
+   ]
+  },
+  {
+   "name": "opencv-python",
+   "version": "5.1.0.95",
+   "ecosystem": "pypi",
+   "licence": "Apache-2.0 AND MIT",
+   "groups": [
+    "idp-data-generator"
+   ],
+   "ext": "tar.gz",
+   "sha256": "3d4a901a458e9503c92610f237850cfc970c66b3f1cc94f45f2942715280ebab",
+   "size": 83412736,
+   "downloads": [
+    {
+     "name": "opencv_python-5.1.0.95.tar.gz",
+     "urls": [
+      "https://files.pythonhosted.org/packages/24/a2/97d6867da049747d3cd39ddddbe31d421eec42a2f4edadd2e20d5a84b1da/opencv_python-5.1.0.95.tar.gz"
+     ],
+     "sha256": "3d4a901a458e9503c92610f237850cfc970c66b3f1cc94f45f2942715280ebab",
+     "size": 83412736,
+     "verify": {
+      "pypi": {
+       "project": "opencv-python",
+       "version": "5.1.0.95"
+      }
+     }
+    }
+   ],
+   "where": {
+    "idp-data-generator": "/usr/local/lib/python3.12/site-packages/cv2/ and /usr/local/lib/python3.12/site-packages/opencv_python.libs/ (installed unmodified from its PyPI wheel); licence in /usr/local/lib/python3.12/site-packages/cv2/LICENSE.txt and LICENSE-3RD-PARTY.txt"
+   },
+   "description": "the opencv-python 5.1.0.95 source distribution from PyPI, published with the FFmpeg source because its docker/manylinux_2_28/Dockerfile_aarch64 holds the build that produced the FFmpeg libraries the wheel bundles",
+   "upstream": "https://github.com/opencv/opencv-python",
+   "licenceFiles": [
+    {
+     "path": "usr/local/lib/python3.12/site-packages/cv2/LICENSE.txt",
+     "sha256": "09d719058e782ac7bc71ba21c944e1136cde2bb957c0e888121f0218d6b5f02c",
+     "from": "the opencv-python 5.1.0.95 wheel"
+    }
+   ],
+   "covers": [
+    {
+     "kind": "python",
+     "name": "opencv-python"
+    }
+   ]
+  },
+  {
+   "name": "org.eclipse.jdt:ecj",
+   "version": "3.44.0",
+   "ecosystem": "maven",
+   "licence": "EPL-2.0",
+   "groups": [
+    "lambda-java"
+   ],
+   "ext": "sources.jar",
+   "sha256": "814801cd7b05dd19047c6a263c65f983fe32f014be6e92b6dbf0048f10c25e36",
+   "size": 2346850,
+   "downloads": [
+    {
+     "name": "ecj-3.44.0-sources.jar",
+     "urls": [
+      "https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.44.0/ecj-3.44.0-sources.jar"
+     ],
+     "sha256": "814801cd7b05dd19047c6a263c65f983fe32f014be6e92b6dbf0048f10c25e36",
+     "size": 2346850,
+     "verify": {
+      "checksum": {
+       "url": "https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.44.0/ecj-3.44.0-sources.jar.sha1",
+       "algorithm": "sha1"
+      }
+     }
+    }
+   ],
+   "where": {
+    "lambda-java": "/var/task/lib/dmn-engine-0.1.0.jar (its classes, unmodified and not relocated, shaded into the workflows DMN engine's jar)"
+   },
+   "description": "the org.eclipse.jdt:ecj 3.44.0 sources jar from Maven Central, checked against the sha1 Maven Central publishes beside it when it was pinned",
+   "upstream": "https://github.com/eclipse-jdt/eclipse.jdt.core",
+   "covers": [
+    {
+     "kind": "maven",
+     "name": "org.eclipse.jdt:ecj"
+    }
+   ]
+  },
+  {
+   "name": "pathspec",
+   "version": "1.1.1",
+   "ecosystem": "pypi",
+   "licence": "MPL-2.0",
+   "groups": [
+    "lambda-python"
+   ],
+   "ext": "tar.gz",
+   "sha256": "17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a",
+   "size": 135180,
+   "downloads": [
+    {
+     "name": "pathspec-1.1.1.tar.gz",
+     "urls": [
+      "https://files.pythonhosted.org/packages/5a/82/42f767fc1c1143d6fd36efb827202a2d997a375e160a71eb2888a925aac1/pathspec-1.1.1.tar.gz"
+     ],
+     "sha256": "17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a",
+     "size": 135180,
+     "verify": {
+      "pypi": {
+       "project": "pathspec",
+       "version": "1.1.1"
+      }
+     }
+    }
+   ],
+   "where": {
+    "lambda-python": "/var/task/pathspec/ in the images that install it (installed unmodified from its PyPI wheel)"
+   },
+   "description": "the pathspec 1.1.1 source distribution from PyPI",
+   "upstream": "https://github.com/cpburnz/python-pathspec",
+   "covers": [
+    {
+     "kind": "python",
+     "name": "pathspec"
+    }
+   ]
+  },
+  {
+   "name": "pyphen",
+   "version": "0.19.0",
+   "ecosystem": "pypi",
+   "licence": "GPL-2.0-or-later OR LGPL-2.1-or-later OR MPL-1.1",
+   "groups": [
+    "idp-data-generator"
+   ],
+   "ext": "tar.gz",
+   "sha256": "6b20a4f6eb676f9ead6b76cca883a158f67dd99b167b0d05afffcc8085b03d55",
+   "size": 2118571,
+   "downloads": [
+    {
+     "name": "pyphen-0.19.0.tar.gz",
+     "urls": [
+      "https://files.pythonhosted.org/packages/41/1c/0d844a2bb7f33ac2d180efe6766a5151935e458bd19a175b8301bbf65f75/pyphen-0.19.0.tar.gz"
+     ],
+     "sha256": "6b20a4f6eb676f9ead6b76cca883a158f67dd99b167b0d05afffcc8085b03d55",
+     "size": 2118571,
+     "verify": {
+      "pypi": {
+       "project": "pyphen",
+       "version": "0.19.0"
+      }
+     }
+    }
+   ],
+   "where": {
+    "idp-data-generator": "/usr/local/lib/python3.12/site-packages/pyphen/ (installed unmodified from its PyPI wheel, a dependency of WeasyPrint); licence in /usr/local/lib/python3.12/site-packages/pyphen-0.19.0.dist-info/licenses/LICENSE and /usr/share/doc/idp/pyphen/"
+   },
+   "description": "the pyphen 0.19.0 source distribution from PyPI",
+   "upstream": "https://github.com/Kozea/Pyphen",
+   "licenceFiles": [
+    {
+     "path": "usr/local/lib/python3.12/site-packages/pyphen-0.19.0.dist-info/licenses/LICENSE",
+     "sha256": "4fd1c78fcec632bc872ba7b42ba04be330029cfffa411039b48a4f2262bb8240",
+     "from": "the pyphen 0.19.0 wheel"
+    },
+    {
+     "path": "usr/share/doc/idp/pyphen/COPYING.GPL",
+     "sha256": "2233a3eecf299bc271f1a9f57f0b3198343ad4ab16571d70320133002c51496b",
+     "from": "pyphen-0.19.0/COPYING.GPL in the source distribution pyphen-0.19.0.tar.gz",
+     "copy": "images/notices/pyphen/COPYING.GPL"
+    },
+    {
+     "path": "usr/share/doc/idp/pyphen/COPYING.LGPL",
+     "sha256": "5bbcbb737e60fe9deba08ecbd00920cfcc3403ba2e534c64fdeea49d6bb87509",
+     "from": "pyphen-0.19.0/COPYING.LGPL in the source distribution pyphen-0.19.0.tar.gz",
+     "copy": "images/notices/pyphen/COPYING.LGPL"
+    },
+    {
+     "path": "usr/share/doc/idp/pyphen/COPYING.MPL",
+     "sha256": "ad192a67649aa23ac9681939840f4f241643a98da9cd8aec8de28c3b8c6ee854",
+     "from": "pyphen-0.19.0/COPYING.MPL in the source distribution pyphen-0.19.0.tar.gz",
+     "copy": "images/notices/pyphen/COPYING.MPL"
+    }
+   ],
+   "covers": [
+    {
+     "kind": "python",
+     "name": "pyphen"
+    }
+   ]
+  },
+  {
+   "name": "qtbase",
+   "version": "5.15.19",
+   "ecosystem": "qt",
+   "licence": "LGPL-3.0-only",
+   "groups": [
+    "idp-data-generator"
+   ],
+   "ext": "tar.xz",
+   "sha256": "51e91c73abacab81e64efd01bf95794e79c0e605ad80947a024769f0dd620a32",
+   "size": 51588440,
+   "downloads": [
+    {
+     "name": "qtbase-everywhere-opensource-src-5.15.19.tar.xz",
+     "urls": [
+      "https://download.qt.io/archive/qt/5.15/5.15.19/submodules/qtbase-everywhere-opensource-src-5.15.19.tar.xz"
+     ],
+     "sha256": "51e91c73abacab81e64efd01bf95794e79c0e605ad80947a024769f0dd620a32",
+     "size": 51588440,
+     "verify": {
+      "checksum": {
+       "url": "https://download.qt.io/archive/qt/5.15/5.15.19/submodules/qtbase-everywhere-opensource-src-5.15.19.tar.xz.sha256",
+       "algorithm": "sha256"
+      }
+     }
+    }
+   ],
+   "where": {
+    "idp-data-generator": "/usr/local/lib/python3.12/site-packages/opencv_python.libs/ (libQt5Core, libQt5Gui, libQt5Test, libQt5Widgets and libQt5XcbQpa) and /usr/local/lib/python3.12/site-packages/cv2/qt/plugins/, which the opencv-python 5.1.0.95 wheel bundles, built by the opencv-python project from Qt 5.15.19 and installed unmodified; licence in /usr/local/lib/python3.12/site-packages/cv2/LICENSE-3RD-PARTY.txt"
+   },
+   "description": "the qtbase module of the Qt 5.15.19 open-source release, qtbase-everywhere-opensource-src-5.15.19.tar.xz from download.qt.io: every library and plugin the wheel bundles is built from qtbase (the opencv-python build, docker/manylinux_2_28/Dockerfile_aarch64 in its source distribution, configures the release's qt-everywhere archive with the other modules it does not build skipped); checked against the SHA-256 download.qt.io publishes beside it when it was pinned",
+   "upstream": "https://www.qt.io/download-open-source",
+   "covers": [
+    {
+     "kind": "native-library",
+     "name": "re:libQt5[A-Za-z]+\\.so\\.5\\.15\\.19 \\(in the opencv_python wheel\\)",
+     "version": ""
+    }
+   ],
+   "licenceFiles": [
+    {
+     "path": "usr/local/lib/python3.12/site-packages/cv2/LICENSE-3RD-PARTY.txt",
+     "sha256": "62e642873f509a614458665c9e75522545bc6120ff45bda27617958725e22ff3",
+     "from": "the opencv-python 5.1.0.95 wheel, whose section for Qt 5 holds the GNU LGPL 3"
+    }
    ]
   },
   {
@@ -196,6 +835,97 @@
      "path": "usr/share/licenses/readline/COPYING",
      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
      "from": "the base image's readline 8.1-2.amzn2023.0.2 package; readline-8.1/COPYING in readline-8.1.tar.gz, in the source RPM readline-8.1-2.amzn2023.0.2.src.rpm"
+    }
+   ],
+   "covers": [
+    {
+     "kind": "copied-package",
+     "name": "readline"
+    }
+   ]
+  },
+  {
+   "name": "svglib",
+   "version": "2.6.0",
+   "ecosystem": "pypi",
+   "licence": "LGPL-3.0-or-later",
+   "groups": [
+    "idp-data-generator"
+   ],
+   "ext": "tar.gz",
+   "sha256": "5b8cb5ccde74b19eb5879dafe26e0046a71bef64571f4665618009fdf3757a29",
+   "size": 1465961,
+   "downloads": [
+    {
+     "name": "svglib-2.6.0.tar.gz",
+     "urls": [
+      "https://files.pythonhosted.org/packages/50/c6/e9bf7aa646297a3f2c78fd28ac9b7361974cea965df45d80f9b2dcd47116/svglib-2.6.0.tar.gz"
+     ],
+     "sha256": "5b8cb5ccde74b19eb5879dafe26e0046a71bef64571f4665618009fdf3757a29",
+     "size": 1465961,
+     "verify": {
+      "pypi": {
+       "project": "svglib",
+       "version": "2.6.0"
+      }
+     }
+    }
+   ],
+   "where": {
+    "idp-data-generator": "/usr/local/lib/python3.12/site-packages/svglib/ and /usr/local/bin/svg2pdf (installed unmodified from its PyPI wheel, a dependency of xhtml2pdf); licence in /usr/local/lib/python3.12/site-packages/svglib-2.6.0.dist-info/licenses/LICENSE.txt"
+   },
+   "description": "the svglib 2.6.0 source distribution from PyPI",
+   "upstream": "https://github.com/deeplook/svglib",
+   "licenceFiles": [
+    {
+     "path": "usr/local/lib/python3.12/site-packages/svglib-2.6.0.dist-info/licenses/LICENSE.txt",
+     "sha256": "9ccf26cfe845e0eb8bb58053e47366e7ab6b697ae010f7650978d4b71b7d1fc1",
+     "from": "the svglib 2.6.0 wheel"
+    }
+   ],
+   "covers": [
+    {
+     "kind": "python",
+     "name": "svglib"
+    }
+   ]
+  },
+  {
+   "name": "tqdm",
+   "version": "4.70.2",
+   "ecosystem": "pypi",
+   "licence": "MPL-2.0 AND MIT",
+   "groups": [
+    "lambda-python"
+   ],
+   "ext": "tar.gz",
+   "sha256": "ade66c02b42aad5b97ae4ac56d6a3811e1bba404be081ae325e95d510f39079c",
+   "size": 167685,
+   "downloads": [
+    {
+     "name": "tqdm-4.70.2.tar.gz",
+     "urls": [
+      "https://files.pythonhosted.org/packages/68/5d/76f17d96e65e5f163a14e16be5e52e6b86aab549c9fd36a016e731256081/tqdm-4.70.2.tar.gz"
+     ],
+     "sha256": "ade66c02b42aad5b97ae4ac56d6a3811e1bba404be081ae325e95d510f39079c",
+     "size": 167685,
+     "verify": {
+      "pypi": {
+       "project": "tqdm",
+       "version": "4.70.2"
+      }
+     }
+    }
+   ],
+   "where": {
+    "lambda-python": "/var/task/tqdm/ in the images that install it (installed unmodified from its PyPI wheel)"
+   },
+   "description": "the tqdm 4.70.2 source distribution from PyPI",
+   "upstream": "https://github.com/tqdm/tqdm",
+   "covers": [
+    {
+     "kind": "python",
+     "name": "tqdm"
     }
    ]
   }

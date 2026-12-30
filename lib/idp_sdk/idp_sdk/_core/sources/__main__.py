@@ -5,13 +5,18 @@
   python -m idp_sdk._core.sources check          # the spec and the licence copies,
                                                  #   offline
   python -m idp_sdk._core.sources pin            # fetch every entry whose sha256 is
-                                                 #   64 zeros and record its SHA-256
-                                                 #   and size
+                                                 #   64 zeros, check it against
+                                                 #   upstream (its verify), and record
+                                                 #   its SHA-256 and size
+  python -m idp_sdk._core.sources verify         # check every pinned download that
+                                                 #   names a verify against upstream
   python -m idp_sdk._core.sources collect DIR    # fetch and check every source into DIR
   python -m idp_sdk._core.sources scan LAYOUT... # check the images of local OCI
                                                  #   layouts, as a publish does
                                                  #   (--no-notices for a release
-                                                 #   that predates the notice files)
+                                                 #   that predates the notice files;
+                                                 #   --stage DIR writes DIR/sources/
+                                                 #   as the publish would upload it)
 
 Run from the repository root (or pass --project-dir). To move a component to a new
 version (a new base image digest in images/base-images.lock.json), copy its entry,
@@ -20,8 +25,12 @@ zeros for the sha256s), and run ``pin``: it downloads each such file, checks an
 ``archiveCheck`` member, and writes the SHA-256 and size into the spec. A source
 RPM's address is the one ``dnf download --source --url <name>-<version>`` prints in
 an Amazon Linux 2023 container of the base image's release; check it with
-``rpm -K`` before committing. ``scan`` then confirms the new image holds what the
-spec says.
+``rpm -K`` before committing. A PyPI source distribution names
+``"verify": {"pypi": {"project": ..., "version": ...}}`` and a release archive with a
+detached signature ``"verify": {"openpgp": {"signatureUrl": ..., "keyUrl": ...,
+"fingerprint": ...}}``; ``pin`` refuses a file that does not match what upstream
+publishes for it (the signature check needs ``gpg``). ``scan`` then confirms the new
+image holds what the spec says.
 """
 
 from __future__ import annotations
@@ -51,12 +60,20 @@ def offline_problems(project_dir: Path) -> list:
     return stale_licence_copies(load_spec(project_dir), project_dir)
 
 
-def pin(project_dir: Path, cache_dir: Path) -> list:
-    """Fetch and pin every download whose sha256 is zeros; the names pinned."""
+def pin(
+    project_dir: Path,
+    cache_dir: Path,
+    *,
+    fetch: collect.Fetch | None = None,
+    signature_check: collect.SignatureCheck | None = None,
+) -> list:
+    """Fetch, check against upstream and pin every download whose sha256 is zeros;
+    the names pinned."""
     path = project_dir / SPEC_FILE
     data = json.loads(path.read_text(encoding="utf-8"))
     pinned = []
-    with tempfile.TemporaryDirectory() as scratch:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache_dir) as scratch:
         for entry in data["packages"]:
             for download in entry["downloads"]:
                 if download["sha256"] != ZERO:
@@ -65,7 +82,7 @@ def pin(project_dir: Path, cache_dir: Path) -> list:
                 problems = []
                 for url in download["urls"]:
                     try:
-                        collect.http_fetch(url, target)
+                        (fetch or collect.http_fetch)(url, target)
                         break
                     except SourcesError as error:
                         problems.append(str(error))
@@ -76,15 +93,47 @@ def pin(project_dir: Path, cache_dir: Path) -> list:
                 download["sha256"] = collect.sha256_file(target)
                 download["size"] = target.stat().st_size
                 entry["sha256"], entry["size"] = download["sha256"], download["size"]
-                cache_dir.mkdir(parents=True, exist_ok=True)
+                # Checked against upstream before it is recorded: the pin is what
+                # every later publish trusts.
+                checked = collect.verify_upstream(
+                    parse_spec(
+                        json.dumps({**data, "packages": [entry]}, ensure_ascii=False)
+                    )
+                    .packages[0]
+                    .download,
+                    target,
+                    fetch=fetch,
+                    signature_check=signature_check,
+                )
                 shutil.move(str(target), cache_dir / download["sha256"])
-                pinned.append(f"{download['name']}: {download['sha256']}")
+                pinned.append(f"{download['name']}: {download['sha256']} ({checked})")
     text = json.dumps(data, indent=1, ensure_ascii=False) + "\n"
     spec = parse_spec(text)
     for package in spec.packages:
-        collect.materialize(package, cache_dir)
+        collect.materialize(package, cache_dir, fetch)
     path.write_text(text, encoding="utf-8")
     return pinned
+
+
+def verify(
+    project_dir: Path,
+    cache_dir: Path,
+    *,
+    fetch: collect.Fetch | None = None,
+    signature_check: collect.SignatureCheck | None = None,
+) -> list:
+    """Check every pinned download that names a ``verify`` against upstream again."""
+    lines = []
+    for package in load_spec(project_dir).packages:
+        if not package.download.verify:
+            continue
+        path = collect.materialize(package, cache_dir, fetch)
+        lines.append(
+            collect.verify_upstream(
+                package.download, path, fetch=fetch, signature_check=signature_check
+            )
+        )
+    return lines
 
 
 def main(argv: list | None = None) -> int:
@@ -98,6 +147,7 @@ def main(argv: list | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check")
     sub.add_parser("pin")
+    sub.add_parser("verify")
     c = sub.add_parser("collect")
     c.add_argument("out", type=Path)
     s = sub.add_parser("scan")
@@ -107,6 +157,34 @@ def main(argv: list | None = None) -> int:
         action="store_true",
         help="leave out the notice files, for a release published before the build "
         "added them",
+    )
+    s.add_argument(
+        "--work-dir",
+        type=Path,
+        metavar="DIR",
+        help="the image engine's work directory the layouts were built with "
+        "(.aws-sam/images/work for a publish), so the scan reads what the build used "
+        "as the publish does",
+    )
+    s.add_argument(
+        "--web-ui",
+        action="store_true",
+        help="with --stage, also stage the web UI group's packages, as the release's "
+        "sources/ holds them",
+    )
+    s.add_argument(
+        "--stage",
+        type=Path,
+        metavar="DIR",
+        help="also fetch and check the sources the images hold, and write "
+        "DIR/sources/ with its manifest as the publish would upload it (nothing is "
+        "uploaded)",
+    )
+    s.add_argument(
+        "--version",
+        default="0.0.0",
+        help="the version --stage records in the manifest (the release's, or the "
+        "extension's)",
     )
     args = parser.parse_args(argv)
     project = args.project_dir.resolve()
@@ -121,6 +199,10 @@ def main(argv: list | None = None) -> int:
             for line in pin(project, cache / "downloads"):
                 print(line)
             return 0
+        if args.command == "verify":
+            for line in verify(project, cache / "downloads"):
+                print(line)
+            return 0
         if args.command == "collect":
             spec = load_spec(project)
             args.out.mkdir(parents=True, exist_ok=True)
@@ -130,7 +212,11 @@ def main(argv: list | None = None) -> int:
                 print(f"{package.file_name}  {package.sha256}  {package.size}")
             return 0
         spec, images = release.check_layouts(
-            project, args.layouts, cache, notices=not args.no_notices
+            project,
+            args.layouts,
+            cache,
+            notices=not args.no_notices,
+            work_dir=args.work_dir,
         )
         for image in images:
             held = sorted(
@@ -143,6 +229,18 @@ def main(argv: list | None = None) -> int:
             print(
                 f"{image.key} ({image.group or 'no group'}): {', '.join(held) or '-'}"
             )
+        if args.stage:
+            document = collect.stage_sources(
+                spec,
+                release.plan_sources(spec, images, web_ui=args.web_ui).release,
+                cache / "downloads",
+                args.stage,
+                args.version,
+            )
+            for package in document["packages"]:
+                for item in package["files"]:
+                    print(f"{item['path']}  {item['size']}  {item['sha256']}")
+            print(f"{args.stage / 'sources' / 'SOURCES-MANIFEST.json'}")
         return 0
     except SourcesError as error:
         print(f"error: {error}", file=sys.stderr)
