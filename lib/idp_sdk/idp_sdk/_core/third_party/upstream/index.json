@@ -682,6 +682,46 @@
      "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
     }
    ]
+  },
+  {
+   "kind": "copied-package",
+   "name": "gdbm",
+   "version": "1.19-2.amzn2023.0.2",
+   "licence": "GPL-3.0-or-later",
+   "address": "https://docs.aws.amazon.com/linux/al2023/ug/",
+   "files": [
+    {
+     "file": "texts/gdbm-1.19-2.amzn2023.0.2-COPYING",
+     "source": "https://cdn.amazonlinux.com/al2023/blobstore/7289cdd6f7a54c962de48a332d2b471deb0ec6e3aa1fa98c21c9f9ba12870417/gdbm-1.19-2.amzn2023.0.2.src.rpm (gdbm-1.19/COPYING in gdbm-1.19.tar.gz)",
+     "sha256": "690d762f2e8e149ab1e2d6a409a3853b6151a2533b2382fae549a176d6bedecf"
+    }
+   ],
+   "note": "copied into /var/lang/lib by AWS's Python runtime in the Lambda base image; the text is from the Amazon Linux 2023 source RPM, as the images of later releases carry it under /usr/share/doc/idp/"
+  },
+  {
+   "kind": "copied-package",
+   "name": "libxcrypt",
+   "version": "4.4.33-7.amzn2023",
+   "licence": "LGPL-2.1-or-later",
+   "address": "https://docs.aws.amazon.com/linux/al2023/ug/",
+   "files": [
+    {
+     "file": "texts/libxcrypt-4.4.33-7.amzn2023-AUTHORS",
+     "source": "https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm (libxcrypt-4.4.33/AUTHORS in libxcrypt-4.4.33.tar.xz)",
+     "sha256": "6d1e45c055b6d9e9bf4e9521419eb3dee4ca42a02dd4d824beaaad476dacfdca"
+    },
+    {
+     "file": "texts/libxcrypt-4.4.33-7.amzn2023-COPYING.LIB",
+     "source": "https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm (libxcrypt-4.4.33/COPYING.LIB in libxcrypt-4.4.33.tar.xz)",
+     "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    },
+    {
+     "file": "texts/libxcrypt-4.4.33-7.amzn2023-LICENSING",
+     "source": "https://cdn.amazonlinux.com/al2023/blobstore/15ec09ebcdac3bc32e7ede1ac2926be1722c05016a9b62d0be4e0cadcbfa1080/libxcrypt-4.4.33-7.amzn2023.src.rpm (libxcrypt-4.4.33/LICENSING in libxcrypt-4.4.33.tar.xz)",
+     "sha256": "f9b48b0bc67a92b752780710aa774cf08b62ec2ebaa3f4aebd00069fba6effd2"
+    }
+   ],
+   "note": "copied into /var/lang/lib by AWS's Python runtime in the Lambda base image; the text is from the Amazon Linux 2023 source RPM, as the images of later releases carry it under /usr/share/doc/idp/"
   }
  ]
 }

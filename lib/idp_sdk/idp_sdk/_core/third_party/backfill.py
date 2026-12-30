@@ -93,13 +93,21 @@ def backfill_notice(
     repo_root: Path = Path("."),
     acl: str | None = "public-read",
     existing_keys: list | None = None,
+    blockers: dict | None = None,
+    refuse_blockers: bool = False,
 ) -> str:
     """Write each target's notice; one sentence saying what was (or would be) written.
 
     ``existing_keys``: the notice keys a caller's plan already found in the bucket
     (the backfill's anonymous check), used instead of checking again, so that a dry
     run with no signed client reports the same conflicts as the plan.
+
+    ``blockers``: filled with ``{target label: [component "name version"]}`` for
+    every notice that has a blocker. With ``refuse_blockers`` (the release
+    backfill's setting, as in a strict publish) a notice with a blocker is never
+    written: a dry run says so, and an upload raises before writing any.
     """
+    found_blockers: dict = {} if blockers is None else blockers
     planned: list[tuple[str, bytes, str]] = []
     for target in report.targets:
         prefix = str(target.prefix_and_version).strip("/")
@@ -118,6 +126,11 @@ def backfill_notice(
             f"{target.label}: {len(notice.entries)} components, {len(notice.blockers)} "
             f"blockers, {len(notice.texts)} licence texts"
         )
+        if notice.blockers:
+            found_blockers[target.label] = [
+                f"{e.component.name} {e.component.version}".strip()
+                for e in notice.blockers
+            ]
         notice_key, inventory_key = notice_keys(prefix)
         planned.append(
             (notice_key, notice.text().encode("utf-8"), "text/plain; charset=utf-8")
@@ -138,6 +151,21 @@ def backfill_notice(
             for key, _, _ in planned
             if key not in existing and _exists(s3, bucket, key)
         ]
+    if found_blockers and refuse_blockers:
+        total = sum(len(v) for v in found_blockers.values())
+        listed = "; ".join(f"{label}: {len(v)}" for label, v in found_blockers.items())
+        message = (
+            f"the notices have {total} blockers ({listed}), and a notice with a "
+            "blocker is not published"
+        )
+        if existing:
+            message += (
+                "; and these notice keys already exist and are not replaced: "
+                + ", ".join(existing)
+            )
+        if dry_run:
+            return f"Would write nothing: {message}; an upload refuses."
+        raise BackfillError(message)
     if dry_run:
         if existing:
             return (

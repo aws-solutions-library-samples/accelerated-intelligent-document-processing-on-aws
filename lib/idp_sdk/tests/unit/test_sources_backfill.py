@@ -347,6 +347,7 @@ def _operation():
 
 
 def test_the_operation_reports_each_target(release, checkout, tmp_path, monkeypatch):
+    _clean_notice(monkeypatch)
     from idp_sdk._core.sources import collect
 
     monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
@@ -456,6 +457,7 @@ def test_a_key_of_the_same_size_without_a_recorded_sha256_is_a_conflict(
 def test_a_failed_upload_is_reported_as_a_stack_error(
     release, checkout, tmp_path, monkeypatch
 ):
+    _clean_notice(monkeypatch)
     import botocore.exceptions
 
     from idp_sdk._core.sources import collect
@@ -556,6 +558,7 @@ def test_an_existing_notice_key_stops_the_run_before_anything_is_written(
 def test_a_dry_run_notice_line_reports_the_conflicts_the_plan_found(
     release, checkout, tmp_path, monkeypatch
 ):
+    _clean_notice(monkeypatch)
     from idp_sdk._core.sources import collect
 
     monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
@@ -607,3 +610,78 @@ def test_the_notice_upload_still_checks_with_its_own_client(monkeypatch):
             report, dry_run=False, s3=Head(), bucket="b", log=lambda _m: None,
             existing_keys=[],
         )  # fmt: skip
+
+
+def _clean_notice(monkeypatch):
+    """The notice generator, made to report no blocker."""
+    import types
+
+    from idp_sdk._core.third_party import backfill as notice_backfill
+
+    notice = types.SimpleNamespace(
+        entries=[], blockers=[], texts=[], text=lambda: "n", json=lambda: "{}"
+    )
+    monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
+    monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
+
+
+def _blocked_notice(monkeypatch):
+    """The notice generator, made to report one blocker for every target."""
+    import types
+
+    from idp_sdk._core.third_party import backfill as notice_backfill
+
+    entry = types.SimpleNamespace(
+        component=types.SimpleNamespace(name="terraform", version="1.9.0")
+    )
+    notice = types.SimpleNamespace(
+        entries=[entry], blockers=[entry], texts=[], text=lambda: "n", json=lambda: "{}"
+    )
+    monkeypatch.setattr(notice_backfill, "release_notice", lambda **kwargs: notice)
+    monkeypatch.setattr(notice_backfill, "scan_images", lambda *a, **k: [])
+
+
+def test_a_dry_run_says_a_notice_with_blockers_is_not_published(
+    release, checkout, tmp_path, monkeypatch
+):
+    from idp_sdk._core.sources import collect
+
+    _blocked_notice(monkeypatch)
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    result = _operation().backfill_compliance(
+        VERSION, REGION, source_dir=str(checkout), bucket=BUCKET, prefix=PREFIX,
+        cache_dir=str(tmp_path / "cache"),
+    )  # fmt: skip
+    assert result.notice is not None and result.notice.startswith("Would write nothing")
+    assert "an upload refuses" in result.notice
+    assert "release: the notice has a blocker: terraform 1.9.0" in result.failures
+
+
+def test_an_upload_with_notice_blockers_writes_nothing(
+    release, checkout, tmp_path, monkeypatch
+):
+    from idp_sdk._core.sources import collect
+    from idp_sdk.exceptions import IDPStackError
+
+    _blocked_notice(monkeypatch)
+    monkeypatch.setattr(collect, "http_fetch", fake_fetch(UPSTREAM))
+    monkeypatch.setattr(bf, "anonymous_s3", lambda region: release)
+    monkeypatch.setattr("boto3.client", lambda *a, **k: release)
+    before = _keys(release)
+    with pytest.raises(IDPStackError, match="refused before writing anything"):
+        _operation().backfill_compliance(
+            VERSION, REGION, source_dir=str(checkout), bucket=BUCKET, prefix=PREFIX,
+            dry_run=False, cache_dir=str(tmp_path / "cache"),
+        )  # fmt: skip
+    assert _keys(release) == before
+
+
+def test_the_registry_gives_the_copied_libraries_their_licence_texts():
+    from idp_sdk._core.third_party import upstream_licences
+
+    entries = upstream_licences.load(upstream_licences.IMAGES_REGISTRY)
+    gdbm = entries[("copied-package", "gdbm", "1.19-2.amzn2023.0.2")]
+    libxcrypt = entries[("copied-package", "libxcrypt", "4.4.33-7.amzn2023")]
+    assert gdbm.licence == "GPL-3.0-or-later" and len(gdbm.files) == 1
+    assert libxcrypt.licence == "LGPL-2.1-or-later" and len(libxcrypt.files) == 3

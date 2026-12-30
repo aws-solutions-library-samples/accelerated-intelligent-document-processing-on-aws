@@ -223,7 +223,9 @@ def _release_location(
     return (match["bucket"], match["prefix"]) if match else None
 
 
-def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> str:
+def _backfill_notice(
+    report, dry_run: bool, s3, bucket: str, log, repo_root, blockers=None
+) -> str:
     """The third-party notice for a backfilled release, from the notice generator.
 
     ``idp_sdk._core.third_party.backfill_notice`` writes the release's notice and
@@ -239,11 +241,19 @@ def _backfill_notice(report, dry_run: bool, s3, bucket: str, log, repo_root) -> 
             # The plan already checked the notice keys (anonymously, in a dry run),
             # so the sentence reports the same conflicts the plan does.
             existing_keys=[k for t in report.targets for k in t.notice_conflicts],
+            blockers=blockers,
+            # A release is public, so its notice is held to a strict publish's
+            # rule: one with a blocker is not written.
+            refuse_blockers=True,
         )  # fmt: skip
     except Exception as error:  # noqa: BLE001 - the generator's BackfillError
         raise IDPStackError(
             f"Backfilling the third-party notice failed: {error}"
         ) from None
+
+
+def _blocker_summary(blockers: dict) -> str:
+    return "; ".join(f"{label}: {len(names)}" for label, names in blockers.items())
 
 
 def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
@@ -1270,14 +1280,31 @@ class PublishOperation:
                 )
             bucket, prefix = bucket or found[0], prefix or found[1]
         signed = None if dry_run else boto3.client("s3", region_name=region)
-        try:
-            report = bf.backfill(
+
+        def run(upload: bool):
+            return bf.backfill(
                 version, region, bucket, prefix, root,
                 Path(cache_dir) if cache_dir else root / ".aws-sam" / "backfill",
-                dry_run=dry_run, s3=signed,
+                dry_run=not upload, s3=signed if upload else None,
                 seeds=[Path(p) / "blobs" / "sha256" for p in seed_layouts or []],
                 log=log or (lambda _m: None),
             )  # fmt: skip
+
+        blockers: dict = {}
+        try:
+            report = run(upload=False)
+            if not dry_run:
+                # The notice is checked before anything is written: a notice with a
+                # blocker is not published, so neither are the sources beside it.
+                _backfill_notice(report, True, None, bucket, log, root, blockers)
+                if blockers:
+                    raise IDPStackError(
+                        "Backfill refused before writing anything: the notices have "
+                        f"{sum(len(v) for v in blockers.values())} blockers "
+                        f"({_blocker_summary(blockers)}); run without --upload to "
+                        "see them"
+                    )
+                report = run(upload=True)
         except (ClientError, BotoCoreError) as error:
             raise IDPStackError(f"Backfill failed: {error}") from None
         except SourcesError as error:
@@ -1285,9 +1312,14 @@ class PublishOperation:
             if "has no tag" in message or "lists no" in message:
                 raise IDPConfigurationError(message) from None
             raise IDPStackError(f"Backfill failed: {message}") from None
-        notice = _backfill_notice(report, dry_run, signed, bucket, log, root)
+        notice = _backfill_notice(report, dry_run, signed, bucket, log, root, blockers)
+        failures = list(report.failures) + [
+            f"{label}: the notice has a blocker: {name}"
+            for label, names in blockers.items()
+            for name in names
+        ]
         return BackfillResult(
-            version=version, bucket=bucket, dry_run=dry_run, failures=report.failures,
+            version=version, bucket=bucket, dry_run=dry_run, failures=failures,
             notice=notice, summary=report.summary(),
             targets=[
                 BackfillTarget(
