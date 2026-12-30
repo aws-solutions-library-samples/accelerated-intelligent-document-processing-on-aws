@@ -345,3 +345,56 @@ class TestReviewInfo:
         review = index.review_info(self._item())
         assert review["reviewResult"] is None
         assert review["reviewTarget"] is None
+
+
+def _stopped_by_a_table_item(*issues):
+    return {
+        "PK": "doc#batch/a.pdf",
+        "SK": "none",
+        "ObjectStatus": "FAILED",
+        "ProcessingIssues": list(issues),
+    }
+
+
+_TABLE_FAILED = {
+    "stage": "routing",
+    "severity": "error",
+    "code": "routing_table_failed",
+    "message": "Routing table 'ocr-quality' at post_ocr could not be evaluated",
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("status_only", [True, False])
+def test_a_document_a_routing_table_stopped_returns_the_reason(
+    tracking_item, status_only
+):
+    """S2-F2: the CLI printed "Unknown error" for it."""
+    earlier = {"stage": "ingest", "severity": "warning", "code": "x", "message": "m"}
+    tracking_item(_stopped_by_a_table_item(earlier, _TABLE_FAILED))
+
+    result = index.get_document_status("batch/a.pdf", status_only=status_only)
+
+    assert result["error"] == _TABLE_FAILED["message"]
+    assert result["failed_step"] == "Routing"
+
+
+@pytest.mark.unit
+def test_a_routing_issue_on_a_document_that_did_not_fail_is_no_error(tracking_item):
+    item = _stopped_by_a_table_item(_TABLE_FAILED)
+    item["ObjectStatus"] = "COMPLETED"
+    tracking_item(item)
+
+    result = index.get_document_status("batch/a.pdf", status_only=True)
+
+    assert "error" not in result
+
+
+@pytest.mark.unit
+def test_an_issue_of_another_stage_is_not_taken_for_the_reason(tracking_item):
+    other = {**_TABLE_FAILED, "stage": "ingest"}
+    tracking_item(_stopped_by_a_table_item(other))
+
+    result = index.get_document_status("batch/a.pdf", status_only=True)
+
+    assert "error" not in result

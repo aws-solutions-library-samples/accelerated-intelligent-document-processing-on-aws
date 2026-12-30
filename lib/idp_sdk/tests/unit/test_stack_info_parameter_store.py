@@ -92,6 +92,7 @@ CFN_ANSWER = {
     "DocumentsTable": CFN_TABLE,
     "HITLTable": "cfn-hitl",
     "SectionVectorIndex": "",
+    "DmnEngineFunction": "",
     "SettingsParameter": f"{HOST}-Settings",
 }
 
@@ -409,3 +410,35 @@ def test_api_resolver_function_without_a_nested_stack_id_is_none():
         is None
     )
     assert cfn.describe_stack_resource.call_count == 1
+
+
+def _engine_info(known=None, outputs=None, error=None) -> StackInfo:
+    info = StackInfo.__new__(StackInfo)
+    info.stack_name = HOST
+    info._resources_cache = known
+    info._get_stack_outputs = MagicMock(return_value=outputs, side_effect=error)
+    return info
+
+
+@pytest.mark.parametrize(
+    "known, outputs, error, expected",
+    [
+        # Resolved through CloudFormation: the resources hold the answer.
+        ({"DmnEngineFunction": "arn:engine"}, {}, None, "arn:engine"),
+        ({"DmnEngineFunction": ""}, {"DmnEngineFunctionArn": "x"}, None, ""),
+        # Resolved through the contract, which does not publish it.
+        (
+            {"HITLTable": "t"},
+            {"DmnEngineFunctionArn": "arn:engine"},
+            None,
+            "arn:engine",
+        ),
+        ({"HITLTable": "t"}, {}, None, ""),
+        # Unknown is not "no engine".
+        ({"HITLTable": "t"}, None, ValueError("Stack not found"), None),
+    ],
+)
+def test_the_dmn_engine_is_told_apart_from_an_unreadable_stack(
+    known, outputs, error, expected
+):
+    assert _engine_info(known, outputs, error).dmn_engine_function() == expected

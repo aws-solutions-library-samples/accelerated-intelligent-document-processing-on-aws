@@ -80,6 +80,7 @@ import {
   tableOf,
   withQueue,
   withRules,
+  withTable,
   type RoutingCondition,
   type RoutingConfig,
   type RoutingDefaultOutcome,
@@ -766,8 +767,7 @@ const RoutingLayout = ({
   const namedRule = refusedRuleId(serverError);
   const namedRuleIndex = namedRule ? rules.findIndex((rule) => rule.id === namedRule) : -1;
 
-  const setDefaultOutcome = (outcome: RoutingDefaultOutcome): void =>
-    onChange({ ...value, tables: [{ ...table, default_outcome: outcome }] });
+  const setDefaultOutcome = (outcome: RoutingDefaultOutcome): void => onChange(withTable(value, { ...table, default_outcome: outcome }));
 
   const queueOptions: SelectProps.Option[] = [
     ...(defaultQueue && !(queues ?? []).some((queue) => queue.id === defaultQueue) ? [{ value: defaultQueue, label: defaultQueue }] : []),
@@ -941,7 +941,14 @@ const RoutingLayout = ({
         }
       >
         {!readOnly && (
-          <RoutingDmnControls ref={dmn} routing={value} profileName={profileName} onImport={onChange} onBusyChange={setDmnBusy} />
+          <RoutingDmnControls
+            ref={dmn}
+            routing={value}
+            profileName={profileName}
+            // The imported table replaces the Review Routing step's; the section's other tables stay.
+            onImport={(imported) => onChange(withTable(value, tableOf(imported)))}
+            onBusyChange={setDmnBusy}
+          />
         )}
         <SpaceBetween size="m">
           {readOnly && <Alert type="info">{intl.formatMessage(messages.readOnly)}</Alert>}

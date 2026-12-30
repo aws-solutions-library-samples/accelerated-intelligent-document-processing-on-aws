@@ -219,13 +219,15 @@ Resources:
   # The engine answers a refused or invalid model in its response body, so a Lambda
   # error is an exception it did not handle, a timeout or running out of memory.
   # Throttles mean the account's concurrency could not hold another 2,048 MB
-  # environment. Either way the caller's decision is not evaluated: a routing step
-  # places the document in the Default queue, and a workflow step fails. Both notify
-  # the main stack's AlertsTopic, as its own alarms do.
+  # environment. Either way the caller's decision is not evaluated. A routing table is
+  # tried again first when the failure may pass; after that, the Review Routing step
+  # places the document in the Default queue (a reviewed document continues), and a
+  # table at a hook point fails the document. A workflow step fails. Both notify the
+  # main stack's AlertsTopic, as its own alarms do.
   DmnEngineFunctionErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmDescription: !Sub "The ${StackName} DMN engine function failed an invocation (an unhandled error, a timeout or out of memory). A routing step that called it placed its document in the Default queue; a workflow step that called it failed. Check the function's log group ${DmnEngineFunctionLogGroup}."
+      AlarmDescription: !Sub "The ${StackName} DMN engine function failed an invocation (an unhandled error, a timeout or out of memory). If retries did not help, a review routing table sent its document to the Default queue, a routing table at a hook point failed its document, and a workflow step failed. Check the function's log group ${DmnEngineFunctionLogGroup}."
       Namespace: AWS/Lambda
       MetricName: Errors
       Dimensions:

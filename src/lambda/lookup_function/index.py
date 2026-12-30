@@ -131,6 +131,27 @@ def document_attributes(item):
     return _native(stored)
 
 
+def routing_failure(item):
+    """Why a routing table, or the run a routing rule asked for, failed the
+    document, or None.
+
+    The routing step puts it on the row as a document-level processing issue of
+    stage ``routing`` and severity ``error`` (``routing_table_failed``,
+    ``routing_rerun_refused``), because the run's own failure is only in the
+    execution. The latest one is the reason.
+    """
+    issues = item.get('ProcessingIssues')
+    for issue in reversed(issues if isinstance(issues, list) else []):
+        if (
+            isinstance(issue, dict)
+            and issue.get('stage') == 'routing'
+            and issue.get('severity') == 'error'
+            and issue.get('message')
+        ):
+            return issue['message']
+    return None
+
+
 def get_document_status(object_key, status_only=False):
     """
     Get status for a single document
@@ -190,6 +211,13 @@ def get_document_status(object_key, status_only=False):
         if refusal:
             result['error'] = refusal
             result['failed_step'] = 'QueueSender'
+        elif result['status'] == 'FAILED':
+            # Likewise a document a routing table stopped: the reason is on the
+            # row as a processing issue, and otherwise only in the execution.
+            reason = routing_failure(item)
+            if reason:
+                result['error'] = reason
+                result['failed_step'] = 'Routing'
 
         # If status_only mode, skip expensive Step Functions queries
         if status_only:

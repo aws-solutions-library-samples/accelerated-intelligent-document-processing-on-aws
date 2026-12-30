@@ -62,6 +62,7 @@ from idp_common.config.routing_models import (
     DEFAULT_TABLE_ID,
     RoutingCondition,
     RoutingConfig,
+    routing_numbers,
 )
 from idp_common.config.routing_references import (
     DEFAULT_PROFILES_PER_PAGE,
@@ -1289,6 +1290,14 @@ def handle_get_configuration(manager, version: str):
             from idp_common.config.hook_only import with_own_model_routing
 
             with_own_model_routing(version_dict)
+        if "routing" in version_dict:
+            # Stored with every number as text; a table's `order` and the
+            # placement limit go out as the numbers the routing model holds, so
+            # the editor reads the order a table was saved with.
+            version_dict = {
+                **version_dict,
+                "routing": routing_numbers(version_dict["routing"]),
+            }
 
         # Return all configurations as dicts (GraphQL requires JSON-serializable)
         result = {

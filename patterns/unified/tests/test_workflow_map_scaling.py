@@ -474,7 +474,7 @@ def test_the_threshold_keeps_the_inline_branch_inside_both_limits():
     dispatchers' invoke envelopes.
 
     The threshold is a round count both bounds admit. The history bound comes out at
-    about 69 sections and the payload bound at about 31; ``docs/configuration.md``
+    about 68 sections and the payload bound at about 31; ``docs/configuration.md``
     states the same figures and assumptions.
     """
     for name in sorted(set(PAIRS) | set(TWINS.values())):

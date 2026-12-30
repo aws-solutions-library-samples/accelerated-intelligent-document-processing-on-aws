@@ -7941,7 +7941,9 @@ Resources:
   # PipelineHooksDispatcherFunction - invoked from the SFN at each pipeline
   # extension point. Reads `Configuration#System#PipelineHooks` from the
   # ConfigurationTable and fans out to feature-registered hook Lambdas.
-  # Zero-cost when no hooks are registered (one DDB GetItem + return).
+  # Costs little when nothing is registered: one DynamoDB GetItem, and at the three
+  # hook points a routing table can run at, one more for `Config#default` when the
+  # profile has no routing section.
   ##########################################################################
   PipelineHooksDispatcherFunctionRole:
     Type: AWS::IAM::Role
@@ -7982,6 +7984,20 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:Scan
                 Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTable}'
+              # Routing tables at hook points come from the revision a document
+              # is pinned to. A revision other than the profile's published one
+              # is read from its stored body (config_revisions/ prefix).
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucket}/config_revisions/*"
+              # ListBucket scoped to the revisions prefix. Without it S3 answers a
+              # missing body with 403 AccessDenied instead of 404 (#878).
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucket}"
+                Condition:
+                  StringLike:
+                    s3:prefix: config_revisions/*
               # Status-only write: flip the doc row to PREPROCESSING while a
               # preprocessing hook runs (UI step visibility; best-effort).
               - Effect: Allow
@@ -8052,6 +8068,13 @@ Resources:
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*'
+              # Routing tables at hook points: the dispatcher runs a table by
+              # invoking the Review Routing function with the table id, so the
+              # table is evaluated with the Review Routing step's inputs and
+              # engine. This one function only.
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt RoutingFunction.Arn
               # API resolvers take their caller from the invocation event, so only the
               # REST dispatcher may invoke them; a pattern grant above must not reach
               # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
@@ -8123,6 +8146,12 @@ Resources:
           # Where the review results a run references are read (#1980). Empty on
           # a stack with no review queues, where no run carries any.
           HITL_TABLE_NAME: !Ref HITLTableName
+          # The Review Routing function, which evaluates a routing table the
+          # dispatcher runs among a hook point's Lambda hooks.
+          ROUTING_FUNCTION_ARN: !GetAtt RoutingFunction.Arn
+          # Where the body of the revision a document is pinned to is read, for
+          # the routing tables at its hook points (config_revisions/ prefix).
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucket
       LoggingConfig:
         LogGroup: !Ref PipelineHooksDispatcherFunctionLogGroup
 

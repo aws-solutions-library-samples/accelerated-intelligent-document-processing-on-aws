@@ -1189,6 +1189,9 @@ class TestTheReasonTheReviewerReads:
             "start_at",
             "profile",
             "overrides",
+            "stage",
+            "table_id",
+            "tables",
         }
         assert "ZETA" not in decision.model_dump_json()
         assert decision.reason == "rule"
@@ -3091,6 +3094,23 @@ class TestModelEscalation:
         )
         assert decision.overrides == {}
         assert asked == []
+
+    def test_the_check_is_the_one_a_hook_table_asks(self, store, s3, monkeypatch):
+        """C19: ``decide`` and ``decide_at_hook`` both ask ``skips_run_from``."""
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", alert=True))
+        asked = []
+
+        def recorded(run_plan, *, finalizing):
+            asked.append((run_plan, finalizing))
+            return True
+
+        monkeypatch.setattr(routing_step, "skips_run_from", recorded)
+
+        decision, _ = _decide_rerun(document, store, s3, self._config())
+
+        assert decision.decision != "rerun"
+        assert asked == [(PLAN, False)]
 
     @pytest.mark.parametrize("confirmed", [False, True])
     def test_the_run_after_saved_edits_is_not_escalated(self, store, s3, confirmed):

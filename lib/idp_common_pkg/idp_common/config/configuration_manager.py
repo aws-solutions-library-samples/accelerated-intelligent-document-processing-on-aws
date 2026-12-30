@@ -2961,6 +2961,7 @@ class ConfigurationManager:
         write_guard: Optional[WriteGuard] = None,
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         routing_allowed_profiles: Optional[Sequence[str]] = None,
+        routing_engines: Optional[Sequence[str]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
         must_be_new: bool = False,
@@ -2999,6 +3000,7 @@ class ConfigurationManager:
                     write_guard=write_guard,
                     routing_queue_lookup=routing_queue_lookup,
                     routing_allowed_profiles=routing_allowed_profiles,
+                    routing_engines=routing_engines,
                     warnings=warnings,
                     must_exist=must_exist,
                     must_be_new=must_be_new,
@@ -3024,6 +3026,7 @@ class ConfigurationManager:
         write_guard: Optional[WriteGuard] = None,
         routing_queue_lookup: Optional[Callable[[str], Any]] = None,
         routing_allowed_profiles: Optional[Sequence[str]] = None,
+        routing_engines: Optional[Sequence[str]] = None,
         warnings: Optional[List[str]] = None,
         must_exist: bool = False,
         must_be_new: bool = False,
@@ -3078,6 +3081,11 @@ class ConfigurationManager:
                 that profile is checked. An override's model id is checked
                 against the models the stack's configuration schema offers for
                 that setting (``routing_model_choices``).
+            routing_engines: The engines the stack can run, when the caller knows
+                (``routing_validation.validate_routing``'s ``engines``). A headless
+                stack has no DMN engine, so a table at a hook stage that names
+                ``kie`` is refused. Without it, an engine is checked for being
+                registered.
             warnings: A list this operation adds to: what the configuration it
                 saves will not do although the save is accepted
                 (``routing_validation.routing_warnings``). Every save adds them,
@@ -3227,6 +3235,7 @@ class ConfigurationManager:
                 profile=version,
                 profile_lookup=profile_lookup,
                 model_choices=model_choices,
+                engines=routing_engines,
             )
             self._collect_routing_warnings(config, warnings)
             self._collect_model_region_warnings(config, config_dict, warnings)
@@ -3294,6 +3303,7 @@ class ConfigurationManager:
                     profile=version,
                     profile_lookup=profile_lookup,
                     model_choices=model_choices,
+                    engines=routing_engines,
                 )
                 self._collect_routing_warnings(full_config, warnings)
                 self._collect_model_region_warnings(
@@ -3338,6 +3348,7 @@ class ConfigurationManager:
                     profile=version,
                     profile_lookup=profile_lookup,
                     model_choices=model_choices,
+                    engines=routing_engines,
                 )
                 self._collect_routing_warnings(config, warnings)
                 self._collect_model_region_warnings(config, config_dict, warnings)
@@ -3416,6 +3427,7 @@ class ConfigurationManager:
             profile=version,
             profile_lookup=profile_lookup,
             model_choices=model_choices,
+            engines=routing_engines,
         )
         self._collect_routing_warnings(updated_config, warnings)
         self._collect_model_region_warnings(updated_config, config_dict, warnings)
@@ -3653,10 +3665,13 @@ class ConfigurationManager:
         profile: Optional[str] = None,
         profile_lookup: Optional[Callable[[str], Any]] = None,
         model_choices: Optional[Callable[[str], Any]] = None,
+        engines: Optional[Sequence[str]] = None,
     ) -> None:
         """Refuse a write whose ``routing`` section could not be evaluated.
 
-        Runs only when the write itself carries ``routing``: `delta` is what this
+        Runs only when the write itself carries ``routing``, except for the order of
+        a table and the PII tokenizer, which a write of ``ocr.postHook`` can also
+        break (``refuse_table_before_tokenizer``): `delta` is what this
         write asked to change, and a save that does not touch the section must
         not be refused over a routing table it never mentioned. A stored table
         can go stale without a save (a queue is deleted, a field leaves a class
@@ -3680,9 +3695,21 @@ class ConfigurationManager:
         Raises:
             ConfigurationValidationError: naming the table, the rule and the input.
         """
-        if not isinstance(delta, dict) or "routing" not in delta:
+        if not isinstance(delta, dict):
             return
-        from .routing_validation import refuse_single_outcome_shape, validate_routing
+        from .routing_validation import (
+            refuse_single_outcome_shape,
+            refuse_table_before_tokenizer,
+            validate_routing,
+        )
+
+        if "routing" not in delta:
+            # Moving the PII tokenizer behind a stored table is the same gap as
+            # putting a table in front of it.
+            ocr = delta.get("ocr")
+            if isinstance(ocr, dict) and "postHook" in ocr:
+                refuse_table_before_tokenizer(config)
+            return
 
         # On the section as the write carries it: the models drop the keys of the
         # single-outcome shape, so `config` does not show that it was written.
@@ -3693,6 +3720,7 @@ class ConfigurationManager:
             profile=profile,
             profile_lookup=profile_lookup,
             model_choices=model_choices,
+            engines=engines,
         )
 
     def _copy_source_config(self, copy_of: Any) -> Optional[IDPConfig]:
@@ -3719,6 +3747,7 @@ class ConfigurationManager:
         profile: Optional[str] = None,
         profile_lookup: Optional[Callable[[str], Any]] = None,
         model_choices: Optional[Callable[[str], Any]] = None,
+        engines: Optional[Sequence[str]] = None,
     ) -> None:
         """``_validate_routing`` for a Save as, which may copy another profile.
 
@@ -3747,6 +3776,7 @@ class ConfigurationManager:
                 profile=profile,
                 profile_lookup=profile_lookup,
                 model_choices=model_choices,
+                engines=engines,
             )
         except ConfigurationValidationError as refusal:
             source = (

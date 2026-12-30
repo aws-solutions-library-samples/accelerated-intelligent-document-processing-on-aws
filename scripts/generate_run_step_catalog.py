@@ -25,13 +25,16 @@ The web UI's routing rule editor has the same need for a second list: what a
 routing condition can test (``ROUTING_INPUTS`` in
 ``idp_common/config/routing_validation.py``) and the limits a rule is held to.
 That is written to the UI as ``routing-inputs.json`` by the same run and checked
-by the same ``--check``.
+by the same ``--check``. It also holds the built-in routing table, from
+``config/system_defaults/base-routing.yaml``: what the Review Routing step runs for a
+profile with no table there, so the tab shows it.
 
-Both sources are read from this checkout by path, never through
+The sources are read from this checkout by path, never through
 ``import idp_common``: an installed copy can belong to another tree, and a
 generated file has to describe the code it is committed beside. The step module
 imports the standard library only and is loaded; the routing module imports the
-configuration models, so its constants are read from its source instead.
+configuration models, so its constants are read from its source instead; and the
+system defaults are YAML.
 """
 
 from __future__ import annotations
@@ -45,6 +48,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STEPS_MODULE = Path("lib/idp_common_pkg/idp_common/run_plan/steps.py")
 
@@ -55,6 +60,11 @@ TARGETS = (
 )
 
 ROUTING_MODULE = Path("lib/idp_common_pkg/idp_common/config/routing_validation.py")
+
+#: The system defaults that hold the built-in routing table.
+ROUTING_DEFAULTS = Path(
+    "lib/idp_common_pkg/idp_common/config/system_defaults/base-routing.yaml"
+)
 
 #: The committed copy of the routing input catalogue.
 ROUTING_INPUT_TARGETS = (
@@ -171,6 +181,15 @@ def _literal(node: ast.AST, constants: dict[str, Any]) -> Any:
     raise ValueError(ast.dump(node))
 
 
+def builtin_table(root: Path = REPO_ROOT) -> dict[str, Any]:
+    """The one routing table of the system defaults: the built-in routing rules."""
+    path = root / ROUTING_DEFAULTS
+    tables = yaml.safe_load(path.read_text(encoding="utf-8"))["routing"]["tables"]
+    if len(tables) != 1 or not tables[0].get("rules"):
+        raise RuntimeError(f"{path} does not hold one routing table with rules")
+    return tables[0]
+
+
 def routing_inputs(root: Path = REPO_ROOT) -> dict[str, Any]:
     """What a routing condition can test, and the limits a rule is held to.
 
@@ -245,6 +264,7 @@ def routing_inputs(root: Path = REPO_ROOT) -> dict[str, Any]:
             "max_reason_bytes": constants["MAX_REASON_BYTES"],
             "max_reason_placeholders": constants["MAX_REASON_PLACEHOLDERS"],
         },
+        "builtin_table": builtin_table(root),
     }
 
 

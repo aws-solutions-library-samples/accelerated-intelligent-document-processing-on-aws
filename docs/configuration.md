@@ -1166,7 +1166,7 @@ assumptions:
   rest of the state. Review result references, a few dozen bytes each on a run that
   follows a review, are not counted.
 
-Those bounds come out at about 69 sections for the history and 31 for the payload.
+Those bounds come out at about 68 sections for the history and 31 for the payload.
 `patterns/unified/tests/test_workflow_map_scaling.py` recomputes both from the
 definition and fails if the threshold passes either.
 

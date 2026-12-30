@@ -203,6 +203,42 @@ def _runs_before_tokenizer(
     )
 
 
+def _table_can_skip_tokenizer(
+    config: Dict[str, Any], ours: List[Dict[str, Any]]
+) -> str:
+    """The id of an enabled routing table after OCR that can run the document again
+    before the tokenizer, or ``""``.
+
+    Such a table ends the run where it is, so the tokenizer never runs, and the run
+    that follows starts at classification with the untokenized text. On the same order
+    the dispatcher runs a hook before a table.
+    """
+    first = min(_hook_order(h) for h in ours)[0]
+    routing = config.get("routing")
+    tables = routing.get("tables") if isinstance(routing, dict) else None
+    for table in tables if isinstance(tables, list) else []:
+        if (
+            not isinstance(table, dict)
+            or table.get("stage") != "post_ocr"
+            or table.get("enabled") is False
+            or _hook_order(table)[0] >= first
+        ):
+            continue
+        rules = [
+            r
+            for r in table.get("rules") or []
+            if isinstance(r, dict) and r.get("enabled") is not False
+        ]
+        for outcome in [table.get("default_outcome"), *rules]:
+            actions = outcome.get("actions") if isinstance(outcome, dict) else None
+            if any(
+                isinstance(a, dict) and a.get("type") == "run_from"
+                for a in actions or []
+            ):
+                return str(table.get("id") or "with no id")
+    return ""
+
+
 def _unqualified(arn: str) -> str:
     """A Lambda ARN without a version or alias qualifier."""
     parts = str(arn).split(":")
@@ -274,6 +310,12 @@ def check_configuration(
             "another ocr.postHook entry runs before the PII tokenizer and would read "
             "untokenized text; give the tokenizer the lowest order"
         )
+    elif table := _table_can_skip_tokenizer(config, ours):
+        problems.append(
+            f"the routing table {table} at post_ocr can run the document again before "
+            f"the PII tokenizer has run; give the table the tokenizer's order or a "
+            f"higher one"
+        )
     pre = config.get("preprocessing") or {}
     pre_runs_tokenizer = (
         isinstance(pre, dict)
@@ -326,7 +368,16 @@ def run_preprocessing(
     ).get("Item")
     if not item:
         raise RefusedConfiguration(f"configuration profile {version!r} was not found")
-    problems = check_configuration(document, _decompress_config(item), hook_arn)
+    config = _decompress_config(item)
+    routing = config.get("routing")
+    if not isinstance(routing, dict) or "tables" not in routing:
+        # A profile that stores no tables runs the ones `default` holds.
+        default = clients.config_table.get_item(
+            Key={"Configuration": "Config#default"}
+        ).get("Item")
+        if default:
+            config = {**config, "routing": _decompress_config(default).get("routing")}
+    problems = check_configuration(document, config, hook_arn)
     if problems:
         # ERROR, so a refusal is alertable: if the preprocessing entry is not
         # onError: fail, this raise is logged and the document goes on anyway.

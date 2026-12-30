@@ -531,6 +531,7 @@ class StackInfo:
             resources = dict(contract)
             # SectionVectorIndex is not in the contract and is left out here, so a
             # delete knows to ask section_vector_index() for it (#2176).
+            # DmnEngineFunction is not either: see dmn_engine_function().
             resources["SettingsParameter"] = f"{self.stack_name}-Settings"
             self.source = SOURCE_PARAMETER_STORE
             self._resources_cache = resources
@@ -564,6 +565,9 @@ class StackInfo:
         resources["HITLTable"] = outputs.get("HITLTableName", "")
         # Section vector index (#2176); absent unless SectionVectorSearch=ENABLED
         resources["SectionVectorIndex"] = outputs.get("SectionVectorIndexArn", "")
+        # The DMN engine (absent on a stack with none: headless, or one deployed
+        # before the engine existed)
+        resources["DmnEngineFunction"] = outputs.get("DmnEngineFunctionArn", "")
 
         # Get settings parameter name
         resources["SettingsParameter"] = f"{self.stack_name}-Settings"
@@ -596,6 +600,27 @@ class StackInfo:
         except Exception as e:  # a missing stack or a denied DescribeStacks
             logger.info("No section vector index for %s: %s", self.stack_name, e)
             return ""
+
+    def dmn_engine_function(self) -> Optional[str]:
+        """The DMN engine's alias ARN, ``""`` when the stack has no engine, or
+        None when that cannot be read.
+
+        ``get_resources()`` carries it from a CloudFormation host's outputs. A host
+        resolved through its Parameter Store contract does not publish it, so the
+        stack's outputs are asked for it here. None (a Terraform host with no label
+        stack, a denied DescribeStacks) is not "no engine": the caller must not
+        refuse the ``kie`` engine on it.
+        """
+        known = (self._resources_cache or {}).get("DmnEngineFunction")
+        if known is not None:
+            return known
+        try:
+            return self._get_stack_outputs().get("DmnEngineFunctionArn", "")
+        except Exception as e:  # a missing stack or a denied DescribeStacks
+            logger.info(
+                "Could not tell whether %s has a DMN engine: %s", self.stack_name, e
+            )
+            return None
 
     def _get_stack_outputs(self) -> Dict[str, str]:
         """Get stack outputs"""

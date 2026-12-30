@@ -27687,6 +27687,10 @@
     "defaultMessage": "The file could not be imported",
     "description": "Heading of the error shown when a DMN file cannot be read as a routing table."
   },
+  "routing.dmn.otherStep": {
+    "defaultMessage": "The table in this file runs at a hook point, not at the Review Routing step, so it cannot replace this table. Add it with idp-cli config-routing-import.",
+    "description": "Error for a DMN file whose routing table runs at another step than the table on the Routing Rules tab. \"idp-cli config-routing-import\" is a command; keep it as is."
+  },
   "routing.dmn.replace": {
     "defaultMessage": "Replace",
     "description": "Button that replaces the routing table with the imported one."

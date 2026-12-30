@@ -134,7 +134,7 @@ https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
 
 | Hook point | What the tokenizer does |
 |---|---|
-| `preprocessing` | Refuses the document if it cannot be protected: Blueprint mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
+| `preprocessing` | Refuses the document if it cannot be protected: Blueprint mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text, or one where a routing table at `post_ocr` with a lower `order` than the tokenizer's can run the document again. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
 | `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. The confidence scores in `textConfidence.json` are numbers the tokenizer writes itself, so that check reads its text column and not the scores: a detected value such as `93` does not fail the page because another line's score is `93.0`. A detection can cover only part of a number; that part becomes the token in the page text, so models read, for example, `9061.[PII_PIN_0001]`, and restoring the extraction result puts the original digits back. An address or phone number Amazon Comprehend reports inside a number is not tokenized at all (see **Addresses Comprehend reports in numbers** and **Phone numbers Comprehend reports in amounts** below). If tokenizing fails, the document's page artifacts, with the versions this run wrote, are deleted from the Output bucket (see **When tokenizing fails** below). |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
 
@@ -142,6 +142,15 @@ All three are registered with `onError: fail`, so a tokenizer failure stops the
 document instead of letting it continue. If the hook dispatcher itself times out or
 fails at one of these points, the document fails as well (see
 [pipeline hooks](../feature-platform.md#pipeline-hooks)).
+
+A [routing table at `post_ocr`](../review-routing.md#tables-at-hook-points) runs
+among the `ocr.postHook` hooks. If it can run the document again, give it the
+tokenizer's `order` or a higher one: 100, unless you set the tokenizer's. A table that
+ran first would send untokenized OCR output to the next run, so saving such a profile
+is refused, and the `preprocessing` check refuses its documents. Both read the
+profile's current settings. A document pinned to an older revision runs that
+revision's tables, so after you add the tokenizer to a profile, process documents with
+its latest revision.
 
 **When tokenizing fails.** The OCR step writes each page's artifacts (the four
 files above and the page image) to the host's Output bucket before the tokenizer

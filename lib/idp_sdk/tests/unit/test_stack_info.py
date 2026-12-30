@@ -71,6 +71,9 @@ ALL_OUTPUTS = {
     "StateMachineArn": (
         "arn:aws:states:us-east-1:123456789012:stateMachine:IDP-test-StateMachine"
     ),
+    "DmnEngineFunctionArn": (
+        "arn:aws:lambda:us-east-1:123456789012:function:idp-test-dmn-engine:live"
+    ),
 }
 
 
@@ -178,6 +181,7 @@ def test_every_friendly_name_resolves_from_the_stack(aws):
         "DocumentsTable": TABLE_NAME,
         "HITLTable": ALL_OUTPUTS["HITLTableName"],
         "SectionVectorIndex": ALL_OUTPUTS["SectionVectorIndexArn"],
+        "DmnEngineFunction": ALL_OUTPUTS["DmnEngineFunctionArn"],
         "SettingsParameter": f"{STACK_NAME}-Settings",
     }
     assert resources["DocumentQueueUrl"].endswith(QUEUE_NAME)

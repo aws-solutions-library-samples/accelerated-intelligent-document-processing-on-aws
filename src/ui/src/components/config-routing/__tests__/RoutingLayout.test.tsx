@@ -651,12 +651,56 @@ describe('an empty table', () => {
       'builtin-missing-required',
     ]);
   });
+});
 
-  it('reads a profile with no routing section as an empty table', async () => {
-    await renderTab({ routing: undefined });
+describe('a profile with no table at the Review Routing step', () => {
+  // The server runs the built-in routing rules for it, so the tab shows them, and writes
+  // them only when an Admin changes the table.
+  const AFTER_OCR = { id: 'ocr-quality', stage: 'post_ocr', rules: [{ id: 'poor-scan', actions: [] }] };
+  const ONLY_HOOKS = { tables: [AFTER_OCR], max_consecutive_placements: 3 };
+  const BUILT_IN = ['builtin-extraction-failed', 'builtin-confidence-alerts', 'builtin-missing-required'];
 
-    expect(table().findRows()).toHaveLength(0);
-    expect(tab().findHeader()!.findHeader()!.findCounter()!.getElement().textContent?.trim()).toBe('(0)');
+  it.each([
+    ['only a table at a hook point', ONLY_HOOKS],
+    ['no routing section', undefined],
+  ])('shows the built-in routing rules with %s', async (_name, routing) => {
+    const onChange = await renderTab({ routing });
+
+    expect(ids()).toEqual(BUILT_IN);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('writes no table when only the limit changes', async () => {
+    const onChange = await renderTab({ routing: ONLY_HOOKS });
+
+    const input = within(tab().getElement()).getByRole('spinbutton');
+    fireEvent.change(input, { target: { value: '5' } });
+    fireEvent.blur(input);
+
+    expect(onChange).toHaveBeenLastCalledWith({ tables: [AFTER_OCR], max_consecutive_placements: 5 });
+  });
+
+  it('keeps the built-in routing rules when the default outcome changes', async () => {
+    const onChange = await renderTab({ routing: ONLY_HOOKS });
+
+    act(() => defaultOutcome().findInputByValue('queue')!.click());
+
+    const changed = onChange.mock.calls.at(-1)![0] as RoutingConfig;
+    expect(changed.tables.map((entry) => entry.id)).toEqual(['review-routing', 'ocr-quality']);
+    expect(lastRules(onChange).map((rule) => rule.id)).toEqual(BUILT_IN);
+  });
+
+  it('exports the table it shows, not the one at the hook point', async () => {
+    convert.mockResolvedValue({ data: { convertRoutingDmn: { xml: '<definitions/>', routing: null } } });
+    await renderTab({ routing: ONLY_HOOKS });
+
+    pickAction('export-1.5');
+    await settle();
+
+    const { variables } = convert.mock.calls[0][0] as { variables: { content: string } };
+    const sent = JSON.parse(variables.content) as RoutingConfig;
+    expect(sent.tables[0].id).toBe('review-routing');
+    expect(sent.tables[0].rules.map((rule) => rule.id)).toEqual(BUILT_IN);
   });
 });
 

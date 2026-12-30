@@ -34,8 +34,12 @@ kept, reviewed and edited in a DMN modeler.
 **In DMN XML** the table is one decision. A rule's label is its ``description``.
 What DMN has no place for travels in attributes of the namespace
 ``urn:aws:idp:routing:1`` (prefix ``idp``): ``idp:stage`` and ``idp:engine`` on the
-decision table, ``idp:enabled="false"`` on a disabled rule, and ``idp:id`` where a
-table or rule id is not a valid XML id.
+decision table, with ``idp:label``, ``idp:order`` and ``idp:enabled="false"`` when
+the table sets them, ``idp:enabled="false"`` on a disabled rule, and ``idp:id``
+where a table or rule id is not a valid XML id. A profile's routing section can
+hold several tables, and a file holds one: export picks it by id (the Review
+Routing step's table by default), and :func:`with_table` puts an imported one
+back into a section.
 
 This module never imports the XML code at load: ``export_xml`` and ``import_xml``
 import ``decision_tables.dmn`` when called, so the routing Lambda, which only
@@ -51,6 +55,7 @@ from typing import Any, Dict, NoReturn, Optional, Sequence, Union
 from idp_common.config.routing_models import (
     ACTION_RUN_FROM,
     DEFAULT_TABLE_ID,
+    DEFAULT_TABLE_ORDER,
     ENGINE_BUILTIN,
     STAGE_AFTER_POLICY_RULE_VALIDATION,
     RoutingAction,
@@ -110,6 +115,8 @@ _ATTR_STAGE = f"{{{ROUTING_NAMESPACE}}}stage"
 _ATTR_ENGINE = f"{{{ROUTING_NAMESPACE}}}engine"
 _ATTR_ENABLED = f"{{{ROUTING_NAMESPACE}}}enabled"
 _ATTR_ID = f"{{{ROUTING_NAMESPACE}}}id"
+_ATTR_LABEL = f"{{{ROUTING_NAMESPACE}}}label"
+_ATTR_ORDER = f"{{{ROUTING_NAMESPACE}}}order"
 
 #: An id that can be written as an XML ``id`` unchanged.
 _XML_ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
@@ -647,9 +654,19 @@ def from_decision_table(
     if defaults[0]:
         actions, reason = outcome_of(defaults, "default outcome")
         default_outcome = RoutingDefaultOutcome(actions=actions, reason=reason)
+    order_text = (table_attributes.get(_ATTR_ORDER) or "").strip()
+    if order_text and not re.fullmatch(r"-?[0-9]{1,9}", order_text):
+        _refuse(
+            f"The decision table's idp:order {order_text!r} is not a whole number",
+            "decisionTable",
+        )
     return RoutingTable(
         id=table_attributes.get(_ATTR_ID) or _slug(table.id, DEFAULT_TABLE_ID),
+        label=table_attributes.get(_ATTR_LABEL) or "",
+        enabled=(table_attributes.get(_ATTR_ENABLED) or "true").strip().lower()
+        != "false",
         stage=table_attributes.get(_ATTR_STAGE) or STAGE_AFTER_POLICY_RULE_VALIDATION,
+        order=int(order_text) if order_text else DEFAULT_TABLE_ORDER,
         hit_policy=table.hit_policy,
         engine=table_attributes.get(_ATTR_ENGINE) or ENGINE_BUILTIN,
         rules=rules,
@@ -670,28 +687,80 @@ def _xml_id(value: str, prefix: str) -> str:
     return cleaned if _XML_ID_RE.match(cleaned) else f"{prefix}{cleaned}"
 
 
-def export_xml(routing: RoutingConfig, *, dmn_version: str = "1.5") -> str:
-    """The profile's routing table as DMN XML.
+def table_of(routing: RoutingConfig, table_id: Optional[str] = None) -> RoutingTable:
+    """The table of a routing section with ``table_id``.
 
-    Disabled rules are written and flagged, so nothing is lost. ``dmn_version`` is
-    ``"1.5"`` or ``"1.3"``; the 1.3 form is what Camunda Modeler and dmn-js open.
-    ``max_consecutive_placements`` is a profile setting, not part of the table, and
-    is not written.
+    With no ``table_id``, the Review Routing step's table: the enabled one there,
+    else the first one there, else the only table of a section that holds one.
 
     Raises:
-        DecisionTableError: the section does not hold exactly one table, or the
-            table cannot be written (see ``decision_tables.dmn``).
+        DecisionTableError: no table has that id, or there is no table at the
+            Review Routing step to default to. The message lists the ids.
+    """
+    tables = list(routing.tables)
+    ids = ", ".join(table.id for table in tables) or "none"
+    if table_id:
+        for table in tables:
+            if table.id == table_id:
+                return table
+        raise DecisionTableError(
+            f"The routing section has no table '{table_id}' (tables: {ids})"
+        )
+    at_step = [t for t in tables if t.stage == STAGE_AFTER_POLICY_RULE_VALIDATION]
+    enabled = [t for t in at_step if t.enabled]
+    if enabled or at_step:
+        return (enabled or at_step)[0]
+    if len(tables) == 1:
+        return tables[0]
+    raise DecisionTableError(
+        f"The routing section has no table at the Review Routing step; name the "
+        f"table to export (tables: {ids})"
+    )
+
+
+def with_table(routing: RoutingConfig, table: RoutingTable) -> RoutingConfig:
+    """``routing`` with ``table`` in place of the table with its id, or added
+    after the others when no table has it. The other tables are kept as they
+    are."""
+    tables = list(routing.tables)
+    for position, existing in enumerate(tables):
+        if existing.id == table.id:
+            tables[position] = table
+            break
+    else:
+        tables.append(table)
+    return routing.model_copy(update={"tables": tables})
+
+
+def export_xml(
+    routing: RoutingConfig,
+    *,
+    dmn_version: str = "1.5",
+    table_id: Optional[str] = None,
+) -> str:
+    """One routing table of the profile as DMN XML.
+
+    ``table_id`` picks the table (:func:`table_of`); by default it is the Review
+    Routing step's. Disabled rules are written and flagged, so nothing is lost.
+    ``dmn_version`` is ``"1.5"`` or ``"1.3"``; the 1.3 form is what Camunda
+    Modeler and dmn-js open. ``max_consecutive_placements`` is a profile setting,
+    not part of the table, and is not written.
+
+    Raises:
+        DecisionTableError: there is no such table (see :func:`table_of`), or
+            the table cannot be written (see ``decision_tables.dmn``).
     """
     from idp_common.decision_tables.dmn import write_decision_table
 
-    if len(routing.tables) != 1:
-        raise DecisionTableError(
-            f"The routing section must hold exactly one table to be exported; it "
-            f"holds {len(routing.tables)}"
-        )
-    table = routing.tables[0]
+    table = table_of(routing, table_id)
     decision = to_decision_table(table, include_disabled=True)
     table_attributes = {_ATTR_STAGE: table.stage, _ATTR_ENGINE: table.engine}
+    if table.label:
+        table_attributes[_ATTR_LABEL] = table.label
+    if table.order != DEFAULT_TABLE_ORDER:
+        table_attributes[_ATTR_ORDER] = str(table.order)
+    if not table.enabled:
+        table_attributes[_ATTR_ENABLED] = "false"
     # An id is also written as idp:id wherever reading the XML id back would not
     # give it again: it is not a valid XML id, or it is not in id form.
     decision.id = _xml_id(table.id, "table_")
@@ -724,10 +793,16 @@ def export_xml(routing: RoutingConfig, *, dmn_version: str = "1.5") -> str:
     )
 
 
-def import_xml(xml: Union[str, bytes]) -> RoutingConfig:
+def import_xml(
+    xml: Union[str, bytes], *, table_id: Optional[str] = None
+) -> RoutingConfig:
     """A routing section holding the one table in a DMN file.
 
+    ``table_id`` gives the table that id; by default it keeps the id the file
+    carries, which is the Review Routing table's for a file exported from it.
     ``max_consecutive_placements`` is the default: a DMN file does not carry it.
+    To keep a profile's other tables, put the table into its section with
+    :func:`with_table`.
 
     Raises:
         DmnImportError: naming the construct. See ``decision_tables.dmn.read_dmn``
@@ -743,4 +818,6 @@ def import_xml(xml: Union[str, bytes]) -> RoutingConfig:
         rule_attributes=document.rule_attributes,
         aggregation=document.aggregation,
     )
+    if table_id:
+        table = table.model_copy(update={"id": table_id})
     return RoutingConfig(tables=[table])

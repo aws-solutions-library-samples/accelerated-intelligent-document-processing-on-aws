@@ -27687,6 +27687,10 @@
     "message": "Le fichier n’a pas pu être importé",
     "sourceHash": "2343af8e694b9991"
   },
+  "routing.dmn.otherStep": {
+    "message": "Le tableau de ce fichier s’exécute à un point d’ancrage, et non à l’étape Acheminement des révisions; il ne peut donc pas remplacer ce tableau. Ajoutez-le avec idp-cli config-routing-import.",
+    "sourceHash": "eb3ac56d4aba9458"
+  },
   "routing.dmn.replace": {
     "message": "Remplacer",
     "sourceHash": "95e154398a4bc009"

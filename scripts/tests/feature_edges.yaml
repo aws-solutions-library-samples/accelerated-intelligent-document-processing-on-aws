@@ -341,6 +341,31 @@ edges:
     tests:
       - scripts/tests/test_internal_submission_sources.py
 
+  anonymizer-runs-before-routing-tables:
+    between: [pii-anonymizer, configuration]
+    summary: >-
+      A routing table after OCR that can run a document again must not come before
+      the tokenizer hook. A profile save refuses it, and the tokenizer's own check
+      refuses the document.
+    contract:
+      - kind: shared-rule
+        detail: >-
+          the hook entry's featureId, order and arn in ocr.postHook, and the stage,
+          order and run_from actions of routing.tables
+    sides:
+      configuration:
+        - lib/idp_common_pkg/idp_common/config/routing_validation.py
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py
+    sites:
+      - mention:lib/idp_common_pkg/idp_common/config/routing_validation.py:pii-anonymizer
+    docs:
+      - docs/review-routing.md#tables-at-hook-points
+      - docs/extensions/pii-anonymizer.md#what-runs-where
+    tests:
+      - lib/idp_common_pkg/tests/unit/config/test_routing_tables_at_hooks.py
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_service.py
+
   anonymizer-pairs-profiles:
     between: [pii-anonymizer, configuration]
     summary: >-

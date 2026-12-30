@@ -77,6 +77,11 @@ actionable):
 return updated_document_result(document, halt=True, redactedKey=key)
 ```
 
+A routing table that runs after the hook can test one of those fields as
+`hook_result`, with the path `<featureId>.<field>` (see
+[`review_queues`](../review_queues/README.md#tables-at-hook-points)). It reads text,
+a number or true/false.
+
 ### `UPDATED_DOCUMENT_KEY`
 
 The response key the dispatcher reads a modified document from
