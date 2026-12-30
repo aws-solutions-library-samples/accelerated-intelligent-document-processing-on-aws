@@ -1,6 +1,6 @@
 {
   "ablation": "DG-06",
-  "verdict": "Layout only is a good place to start: it got every field right on 80% of W-2 forms, against 55% with the preset's tables, layout and signatures, for the lowest cost. Test it on your own documents.",
+  "verdict": "Layout only is a good place to start. On RealKIE invoices no set of Textract features scored measurably better, and Layout only cost the least: $26 per 1,000 invoices, against $68 to $270. On synthetic W-2 forms it also got every field right most often, on 80% of forms against 55% with the preset's tables, layout and signatures. Test it on your own documents.",
   "runs": {
     "realkie": {
       "Layout only (recommended)": [

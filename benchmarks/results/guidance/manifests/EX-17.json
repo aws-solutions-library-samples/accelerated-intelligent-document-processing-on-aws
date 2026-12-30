@@ -1,6 +1,6 @@
 {
   "ablation": "EX-17",
-  "verdict": "Keep single-pass extraction on documents like these. On ExtractBench Pro it scored 0.53 weighted accuracy against agentic's 0.34, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more total cost over its two runs; two runs do not establish that gain.",
+  "verdict": "Keep single-pass extraction on documents like these. On ExtractBench Pro, whose documents are synthetic, it scored 0.53 weighted accuracy against agentic's 0.34, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more total cost over its two runs; two runs do not establish that gain.",
   "runs": {
     "extractbenchpro": {
       "Single-pass (Simple, preset default)": [

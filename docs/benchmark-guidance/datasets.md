@@ -106,14 +106,14 @@ describes where each dataset comes from and how its ground truth was made.
 - **Test Studio test set:** `ocr-benchmark`, 293 documents per run
 - **Used by:** [TU-05](token-use.md#planned) (planned)
 
-### Fake-W2-Tax-Forms (W-2 forms, 45 fields)
+### Fake-W2-Tax-Forms (synthetic W-2 forms, 45 fields)
 
 - **About the dataset:** [Fake-W2-Tax-Forms](../idp-fundamentals/benchmark-datasets.md#fake-w2-tax-forms)
 - **Preset:** `fake-w2`
 - **Test Studio test set:** `fake-w2`, 20 documents per run
 - **Used by:** [DG-06](digitization.md#textract-features), [EX-02](extraction.md#extraction-model), [EX-03](extraction.md#reasoning-effort), [EX-04](extraction.md#planned) (planned), [EX-05](extraction.md#planned) (planned), [EX-06](extraction.md#document-modality), [EX-11](extraction.md#retrying-failed-fields-with-a-stronger-model), [EX-12](extraction.md#schema-enforcement), [EX-16](extraction.md#blueprint-mode), [CF-03](confidence-assessment.md#separate-or-integrated-scoring), [CF-06](confidence-assessment.md#planned) (planned), [TU-04](token-use.md#lowest-cost-configuration), [TU-06](token-use.md#latency-and-throughput)
 
-### ExtractBench Pro, stratified sample (26 documents, 1 to 56 pages)
+### ExtractBench Pro, stratified sample (26 synthetic documents, 1 to 56 pages)
 
 - **About the dataset:** [ExtractBench Pro](../idp-fundamentals/benchmark-datasets.md#extractbench-pro)
 - **Preset:** `extractbenchpro`
@@ -136,14 +136,14 @@ describes where each dataset comes from and how its ground truth was made.
 
 ### DocSplit same-class runs (60 packets)
 
-- **About the dataset:** 60 packets we built from the pages of DocSplit packets 101 to 500, 879 pages in all. Each packet holds one run of documents of the same class back to back: 40 runs of two and 20 of three, over all 13 classes. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.
+- **About the dataset:** 60 packets we built from the pages of DocSplit packets 101 to 500, 879 pages in all. The pages are real scans; the packets are assembled. Each packet holds one run of documents of the same class back to back: 40 runs of two and 20 of three, over all 13 classes. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.
 - **Preset:** `docsplit`
 - **Test Studio test set:** `docsplit-sameclass`, 60 documents per run
 - **Used by:** [SC-13](splitting-and-classification.md#splitting-approaches-by-model)
 
 ### DocSplit long packets (40 packets, 30 to 60 pages)
 
-- **About the dataset:** 40 packets we built from the pages of DocSplit packets 101 to 500, 1,815 pages and 508 documents in all, 10 packets in each of 30 to 37, 38 to 45, 46 to 53 and 54 to 60 pages. As in DocSplit, no two neighbouring documents share a class. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.
+- **About the dataset:** 40 packets we built from the pages of DocSplit packets 101 to 500, 1,815 pages and 508 documents in all. There are 10 packets each of 30 to 37, 38 to 45, 46 to 53 and 54 to 60 pages. The pages are real scans; the packets are assembled. As in DocSplit, no two neighbouring documents share a class. DocSplit reuses a small pool of documents, so many also appear in packets 1 to 100.
 - **Preset:** `docsplit`
 - **Test Studio test set:** `docsplit-long`, 40 documents per run
 - **Used by:** [SC-04](splitting-and-classification.md#holistic-window-size-on-long-packets), [SC-14](splitting-and-classification.md#long-or-short-packets)

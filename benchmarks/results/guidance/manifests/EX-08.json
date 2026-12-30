@@ -1,6 +1,6 @@
 {
   "ablation": "EX-08",
-  "verdict": "Agentic extraction is a good place to start for long lists. On synthetic statements with Claude Haiku 5.5, single-pass returned every row at 100 rows, but from 400 rows some statements came back with only the first page's rows (64% of rows at 400 rows, 2% at 1,600), and Amazon Bedrock rejected the 3,200-row requests as too long. Agentic extraction returned every row at every size with table parsing on, and 98% to 100% with it off. On these clean tables, table parsing also made agentic extraction cheaper: from 800 rows it cost less than single-pass even if every call billed at the long-context rate. Real invoices agree on agentic extraction, which found 67% of the line items against 17% for single-pass ([Agentic or single-pass extraction](#agentic-or-single-pass-extraction)), but not on table parsing, which didn't help on long real invoices ([Deterministic table parsing](#deterministic-table-parsing)). Test it on your own documents.",
+  "verdict": "Agentic extraction is a good place to start for long lists. On real invoices (RealKIE) with Claude Haiku 5.5, single-pass scored as well or better up to 100 line items. On the 4 invoices we could score with more than 100, a small sample, it got almost no line items right, and agentic got 44% to 79% ([Agentic or single-pass extraction](#agentic-or-single-pass-extraction)). The synthetic statements measured here also lose rows with single-pass. It returned every row at 100 rows, but from 400 rows some statements came back with only the first page's rows (64% of rows at 400 rows, 2% at 1,600), and Amazon Bedrock rejected the 3,200-row requests as too long. Agentic extraction returned 98% to 100% of the rows at every size. Table parsing made it cheaper on these clean tables, but didn't help on long real invoices ([Deterministic table parsing](#deterministic-table-parsing)). Test it on your own documents.",
   "runs": {
     "synth_100": {
       "Single-pass \u00b7 Claude Haiku 5.5": [
@@ -142,5 +142,10 @@
     "synth-statements-800-20261120-194904",
     "synth-statements-800-20261120-194940",
     "synth-statements-800-20261120-195046"
-  ]
+  ],
+  "finding": {
+    "release": "0.6.15-develop-d1be93f+fixes-2034-2035-2036",
+    "measured": "November 2026",
+    "data": "sha256:e26d6dfc9798"
+  }
 }

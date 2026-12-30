@@ -1,6 +1,6 @@
 {
   "ablation": "EX-06",
-  "verdict": "Page image plus OCR text is a good place to start. On W-2 forms and bank checks, OCR text alone scored lowest (W-2s 0.92 against 0.998; checks 0.89 against 0.993), and the page image alone got every field right on fewer W-2 forms (67% against 80%). On RealKIE invoices all three scored about the same (0.76 to 0.79). Our image-only runs still paid for OCR; skipping it would save about $10 per 1,000 pages. Test it on your own documents.",
+  "verdict": "Page image plus OCR text is a good place to start. On bank checks, OCR text alone scored lowest (0.89 against 0.993), and the page image alone scored a little lower (0.98). On RealKIE invoices all three scored about the same (0.76 to 0.79). On synthetic W-2 forms OCR text alone also scored lowest (0.92 against 0.998), and the page image alone got every field right on fewer forms (67% against 80%). Our image-only runs still paid for OCR; skipping it would save about $10 per 1,000 pages. Test it on your own documents.",
   "runs": {
     "realkie": {
       "Page image and OCR text": [

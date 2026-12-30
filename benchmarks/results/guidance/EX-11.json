@@ -3,7 +3,7 @@
   "measured": "December 2026",
   "region": "us-west-2",
   "source": "Test Studio runs RealKIE-FCC-Verified-20261224-091803, RealKIE-FCC-Verified-20261224-091809, RealKIE-FCC-Verified-20261224-091757, RealKIE-FCC-Verified-20261224-091815, RealKIE-FCC-Verified-20261224-092037, RealKIE-FCC-Verified-20261224-092050, Fake-W2-Tax-Forms-20261224-092056, Fake-W2-Tax-Forms-20261224-092219, Fake-W2-Tax-Forms-20261224-092111, Fake-W2-Tax-Forms-20261224-092251, Fake-W2-Tax-Forms-20261224-092301, Fake-W2-Tax-Forms-20261224-092333",
-  "verdict": "Warn, which only records validation failures, is a good place to start. On RealKIE invoices, escalating failed fields to Claude Sonnet 5.5 ran on few of them (its Claude Sonnet 5.5 calls averaged under 1,000 input tokens per invoice), added about 7% to the cost ($24 against $22 per 1,000 invoices) and gave no measurable gain in accuracy (0.80 against 0.79). On W-2 forms validation never failed, so escalation never ran. Test it on your own documents.",
+  "verdict": "Warn, which only records validation failures, is a good place to start. On RealKIE invoices, escalating failed fields to Claude Sonnet 5.5 ran on few of them (its Claude Sonnet 5.5 calls averaged under 1,000 input tokens per invoice), added about 7% to the cost ($24 against $22 per 1,000 invoices) and gave no measurable gain in accuracy (0.80 against 0.79). On synthetic W-2 forms validation never failed, so escalation never ran. Test it on your own documents.",
   "finding": {
     "release": "0.7.1.dev1-a78e7ec",
     "measured": "December 2026",

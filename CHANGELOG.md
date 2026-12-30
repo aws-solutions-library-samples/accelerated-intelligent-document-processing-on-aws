@@ -3,6 +3,12 @@ SPDX-License-Identifier: MIT-0
 
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Benchmark Findings lead with real documents, and synthetic data is labelled.** In [Benchmarks by Problem Set](docs/benchmark-guidance/index.md), the Findings on Textract features, document modality, long lists and schema enforcement now start from real invoices and bank checks, and Fake-W2-Tax-Forms and ExtractBench Pro are labelled synthetic in tables and charts. For documents with lists, the schema enforcement advice is now to keep the schema in the prompt: with Claude Haiku 5.5, structured output and the forced tool lost line items on real invoices. In [Configuration Guidance](docs/benchmarking/config-guidance.md), the OmniAI-OCR-Benchmark rows now say they are 20 bank checks, and the "small forms" row says it was measured on a generated bank statement.
+
 ## [0.7.1]
 
 This release tightens access controls across the solution: who can change configuration settings and create configuration profiles, who can read documents, review data and discovery jobs, what the Analytics agent's code can do, which reporting data each role sees, who can continue a chat, and which origins the web UI's content security policy allows. These changes come from the maintainers' own testing, and upgrading is recommended. It also adds the web UI in Korean, section search, an opt-in correction pass for sharded Advanced extraction, and answers in the web UI's language from the chat and analytics agents, and fixes many Terraform, delete and CLI issues. A stack on 0.7.0 upgrades with one stack update, and [v0.7.0 → v0.7.1 Migration](docs/migration-v070-to-v071.md) lists, for each change, who is affected and what to do; earlier releases upgrade as [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) describes, except that a Terraform deployment on 0.6.15 or 0.6.16 now upgrades directly. Read the ⚠️ entries below if you deploy new stacks with `idp-cli deploy --terraform`, call the discovery API from scripts, query the reporting database's section tables for a class whose name holds a character such as `/` or `:`, or have saved the Pricing page.
