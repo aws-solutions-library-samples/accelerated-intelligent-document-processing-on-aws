@@ -41,9 +41,10 @@ from test_sources import (
     fake_fetch,
     python_base_layer,
     spec_document,
+    write_spec,
 )
 
-from idp_sdk._core.images.sources_spec import SPEC_FILE, SourcesError
+from idp_sdk._core.images.sources_spec import SourcesError
 from idp_sdk._core.sources import backfill as bf
 from idp_sdk.operations.publish import _release_location
 
@@ -93,7 +94,7 @@ def checkout(tmp_path):
         "release",
     )
     _git(repo, "tag", f"v{VERSION}")
-    (repo / SPEC_FILE).write_text(json.dumps(spec_document()))
+    write_spec(repo, spec_document())
     return repo
 
 
@@ -272,7 +273,7 @@ def test_a_component_the_spec_does_not_list_stops_the_upload(
 ):
     document = spec_document()
     document["packages"][0]["version"] = "1.23-1"
-    (checkout / SPEC_FILE).write_text(json.dumps(document))
+    write_spec(checkout, document)
     report = _run(release, checkout, tmp_path, dry_run=True)
     assert any("holds gdbm 1.19-2" in f for f in report.failures)
     before = _keys(release)
