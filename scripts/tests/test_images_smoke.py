@@ -328,3 +328,11 @@ def test_each_image_is_loaded_and_lists_its_packages(smoke, tmp_path, monkeypatc
     found = smoke.rpm_listings(tmp_path, records)
     assert found == ["empty: rpm -qa exited 0 and listed 0 packages, without rpm: "]
     assert ["docker", "rmi", "-f", "idp-images-smoke/good:check"] in calls
+
+
+def test_a_root_level_whiteout_of_var_is_found(smoke, tmp_path):
+    layers = _layers(tmp_path, BASE_FILES, {".wh.var": b"", "./.wh.usr": b""})
+    record = {"key": "fn", "baseImage": "sha256:" + "9" * 64, "layers": layers}
+    found = smoke.notice_findings(tmp_path, [record])
+    assert "fn: a build layer holds /.wh.var" in found
+    assert "fn: a build layer holds /.wh.usr" in found
