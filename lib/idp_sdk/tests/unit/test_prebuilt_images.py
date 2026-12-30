@@ -464,9 +464,7 @@ def test_the_notice_step_scans_and_marks_the_prebuilt_layout(checkout, monkeypat
     assert seen["mark"] == layout
 
 
-def test_the_forbidden_content_check_runs_on_the_prebuilt_layout(
-    checkout, monkeypatch
-):
+def test_the_forbidden_content_check_runs_on_the_prebuilt_layout(checkout, monkeypatch):
     layout = _layout_elsewhere(checkout, scan_inputs=True)
     publisher = _prebuilt_publisher(checkout, monkeypatch, layout)
     third_party = publish_mod.third_party

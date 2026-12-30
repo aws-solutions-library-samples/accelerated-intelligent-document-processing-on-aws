@@ -448,7 +448,12 @@ def test_dry_run_with_no_webhook_says_so(tmp_path, capsys):
 #: The button the request asks testers to press, in .gitlab-ci.yml. It starts the
 #: child pipeline in .gitlab/govcloud.yml, which holds the GovCloud jobs.
 BUTTON = "govcloud_validation"
-FOLLOW_UPS = ("govcloud_deploy", "govcloud_test", "govcloud_teardown", "govcloud_notification")
+FOLLOW_UPS = (
+    "govcloud_deploy",
+    "govcloud_test",
+    "govcloud_teardown",
+    "govcloud_notification",
+)
 
 
 def _ci() -> dict:

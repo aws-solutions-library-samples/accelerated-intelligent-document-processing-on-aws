@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+
 from idp_sdk._core.prebuilt_images import SCAN_INPUTS, work_dir_for
 
 ROOT = Path(__file__).resolve().parents[2]
