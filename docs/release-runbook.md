@@ -358,27 +358,34 @@ anything.
 
 #### First: a passing GovCloud test of the release candidate
 
-The GovCloud deploy test is a manual job (`govcloud_validation`) in the GitLab pipeline,
-and only a person on the GovCloud access list can start it. So that the right people
-start it on the right pipeline, the `govcloud_test_request` job posts a request to
-the CI/CD Slack channel when a pipeline needs one:
+The GovCloud deploy test needs a person on the GovCloud access list to start its
+GovCloud part, and only that part waits for them. When a pipeline needs the test,
+GitLab starts the GovCloud child pipeline by itself (`govcloud_prepare`), builds the
+container images there on a privileged commercial runner, which takes up to two
+hours, and only after the build has succeeded posts a request to the CI/CD Slack
+channel:
 
 - **The release candidate.** Once `VERSION` is stamped final (Step 1) and pushed to
-  `develop`, that pipeline posts **GovCloud test needed: release candidate** with the
-  reason `release candidate v<x.y.z>`, the commit and a link to the pipeline.
+  `develop`, that pipeline builds the images and posts **GovCloud test needed:
+  release candidate** with the reason `release candidate v<x.y.z>`, the commit and a
+  link to the GovCloud child pipeline.
 - **The release.** When `make release` merges `develop` into `main` and pushes
-  `main` (its git phase, which also does Step 5's tagging), the `main` pipeline posts
-  **GovCloud test needed: release** with the reason `release v<x.y.z>`, so the
-  released commit is tested as well. GitLab runs no pipeline for the tag push, so
-  this is the one post per release. Tagging by hand as Step 5 shows pushes no `main`,
-  so it starts no such pipeline.
+  `main` (its git phase, which also does Step 5's tagging), the `main` pipeline does
+  the same and posts **GovCloud test needed: release** with the reason
+  `release v<x.y.z>`, so the released commit is tested as well. GitLab runs no
+  pipeline for the tag push, so this is the one post per release. Tagging by hand as
+  Step 5 shows pushes no `main`, so it starts no such pipeline.
 
-The request asks a tester to press `govcloud_validation` on that pipeline. It starts
-a child pipeline that builds the container images on a privileged commercial runner
-and then deploys, tests and tears down in GovCloud from the GovCloud runner, which
-cannot run Docker itself. If it cannot run or complete (for example, when the person
-pressing the button is not on the GovCloud runner access list), run the same test by hand from a host with Docker and
-GovCloud credentials, `make transform-deploy-test-govcloud REGION=us-gov-west-1` (see
+The request asks a tester to press `govcloud_validation` in that child pipeline. It
+deploys, tests and tears down in GovCloud, from the GovCloud runner, as the person
+who pressed it. Nothing presses it automatically, and nothing may: no script, bot or
+token. Press it within a week of the build, while the built images are kept. If the
+image build fails, no request is posted and nothing waits to be pressed; a
+**GovCloud integration tests (FAIL)** post says the image build failed. If the
+GovCloud part cannot run or complete (for example, when the person pressing the
+button is not on the GovCloud runner access list), run the same test by hand from a
+host with Docker and GovCloud credentials,
+`make transform-deploy-test-govcloud REGION=us-gov-west-1` (see
 `.claude/skills/transform-deploy-test/SKILL.md`).
 
 Before tagging, wait for a passing GovCloud test of the release candidate's commit:
@@ -386,7 +393,8 @@ the **GovCloud integration tests (PASS)** post from the pipeline, or a pass of t
 hand-run test above. The pass must cover the commit you release:
 the request goes out once, when `VERSION` turns final, so if `develop` has moved
 since, ask again for its head with Run pipeline on `develop` and
-`REQUEST_GOVCLOUD_TEST=true`. A FAIL is a reason to stop and fix before tagging. With `make release` that means before running it, since it tags as well
+`REQUEST_GOVCLOUD_TEST=true`, which builds the images for that commit and then
+posts the request. A FAIL is a reason to stop and fix before tagging. With `make release` that means before running it, since it tags as well
 (see [1.2](#12-validation-before-you-publish)). The request and the Slack setup it
 needs are described in
 [CI/CD Automated Test Coverage](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).

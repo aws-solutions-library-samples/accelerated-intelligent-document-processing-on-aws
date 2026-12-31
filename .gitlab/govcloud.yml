@@ -1,9 +1,38 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-# The manual govcloud_validation job starts this child pipeline as the user who
-# plays it. The GovCloud runner checks that user's access and vends a fresh
-# one-hour AWS session for each GovCloud job.
+# The GovCloud test, first half: everything that needs no GovCloud access.
+#
+# govcloud_prepare in .gitlab-ci.yml starts this child pipeline AUTOMATICALLY when a
+# GovCloud test is requested, as the user the parent pipeline runs as. It runs, in
+# order:
+#
+#   govcloud_test_check                 is a test requested? (a VERSION change that
+#                                       is not final is not; see the script)
+#   govcloud_build_images               build the publish's image layout on the
+#                                       privileged commercial runner; no AWS
+#   govcloud_test_request               only after the build succeeded: ask the
+#                                       GovCloud testers in Slack to press
+#                                       govcloud_validation on THIS pipeline
+#   govcloud_validation (MANUAL)        the GovCloud button: starts the grandchild
+#                                       pipeline in .gitlab/govcloud-deploy.yml as
+#                                       the person who presses it
+#   govcloud_build_failed_notification  a FAIL post when the build fails, which
+#                                       offers no button
+#
+# The GovCloud half (deploy, test, teardown, the result post) is the grandchild,
+# because the GovCloud runner checks the user a job runs as against its access list
+# and a job runs as the user its pipeline was created for. A manual trigger job
+# creates its downstream pipeline as the person who plays it, so every GovCloud job
+# runs as the person who pressed govcloud_validation, as it did when that button was
+# in the parent. An automatic job that merely `needs` a manual one would run as the
+# parent pipeline's user instead, whom the GovCloud runner may refuse.
+#
+# AUTOMATION NEVER PRESSES govcloud_validation. Not a CI job, not a script calling
+# the GitLab jobs API, not a bot or project access token: only a person on the
+# GovCloud access list, after reading the request. The GovCloud runner refuses a
+# token or bot anyway, but the rule does not rest on that refusal. See
+# scripts/sdlc/docs/CI_TEST_COVERAGE.md ("GovCloud test request").
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "parent_pipeline"
@@ -19,7 +48,8 @@ stages:
   - notify
 
 # YAML anchors are local to a file. The GovCloud CI tests keep these runner
-# defaults and setup fragments in sync with .gitlab-ci.yml.
+# defaults and setup fragments in sync with .gitlab-ci.yml and
+# .gitlab/govcloud-deploy.yml.
 variables:
   # code.aws.dev runs jobs as EKS pods (default 1 CPU / 1Gi). Baseline for untagged jobs; bigger jobs set their own KUBERNETES_* below. See sites.aws.dev/gitlab/Documentation/Amazon%20Customizations/cicd.html
   KUBERNETES_CPU_REQUEST: "4"
@@ -114,45 +144,31 @@ variables:
       docker_waited=$((docker_waited + 2))
     done
 
-.govcloud_job: &govcloud_job
+# Decides whether this pipeline asked for a GovCloud test, before anything is built.
+# govcloud_prepare's rules start this pipeline for an explicit request, the
+# `govcloud-test` label, or a VERSION change, and say which in GOVCLOUD_TEST_REASON.
+# A VERSION change asks for a test only when VERSION is a final x.y.z (the release
+# candidate, or the release on main); GitLab rules cannot read a file's contents, so
+# the script reads it here. When nothing was requested (the post-release `.dev1`
+# bump, for example) the script exits 1: this job fails, so the two-hour image
+# build, the request and the button never start, and govcloud_prepare, which allows
+# failure, shows a warning in the parent pipeline. Its log says why.
+govcloud_test_check:
   stage: integration_tests
-  environment:
-    name: govcloud
-    action: access
-  # x86: the CI image and the AWS CLI installer below are both x86_64.
-  tags: ["gov:amd64"]
-  # A cancelled deploy or teardown leaves a stack behind; never auto-cancel.
+  needs: []
   interruptible: false
+  timeout: 5m
   variables:
-    AWS_DEFAULT_REGION: us-gov-west-1
-    AWS_REGION: us-gov-west-1
-    AWS_CREDS_TARGET_ROLE: $GOVCLOUD_CI_ROLE_ARN
-    GOVCLOUD_STATE_FILE: transform-deploy-state.json
-  before_script:
-    # Project variables can override the YAML defaults. Pin both region
-    # variables in the job shell so the AWS CLI and boto3 use GovCloud.
-    - export AWS_DEFAULT_REGION=us-gov-west-1 AWS_REGION=us-gov-west-1
-    # Verify the exact configured role before creating or deleting resources.
-    - apt-get update -y
-    - apt-get install -y curl unzip
-    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
-    - unzip -q awscliv2.zip && ./aws/install && rm -rf awscliv2.zip aws
-    - CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
-    - |
-      case "$GOVCLOUD_CI_ROLE_ARN" in
-        arn:aws-us-gov:iam::*:role/*) ;;
-        *) echo "GOVCLOUD_CI_ROLE_ARN must be a GovCloud IAM role ARN"; exit 1 ;;
-      esac
-      expected_account="${GOVCLOUD_CI_ROLE_ARN#arn:aws-us-gov:iam::}"
-      expected_account="${expected_account%%:*}"
-      expected_role="${GOVCLOUD_CI_ROLE_ARN##*/}"
-      case "$CALLER_ARN" in
-        "arn:aws-us-gov:sts::${expected_account}:assumed-role/${expected_role}/"*) ;;
-        *) echo "GovCloud runner credentials do not match GOVCLOUD_CI_ROLE_ARN"; exit 1 ;;
-      esac
-    - *python_setup
-  after_script:
-    - printf '%s\n' "$CI_JOB_STATUS" > "${CI_JOB_NAME}.status"
+    GIT_DEPTH: "1"
+  script:
+    - python3 scripts/sdlc/request_govcloud_test.py --check
+    # Reached only when a test was requested. govcloud_build_failed_notification
+    # reads it, so it reports a failed build and never a check that stopped.
+    - echo requested > govcloud_test_check.status
+  artifacts:
+    paths:
+      - govcloud_test_check.status
+    expire_in: 1 week
 
 # The container image layout govcloud_deploy publishes, built where Docker works.
 # A publish builds every Lambda image with BuildKit, which needs a Docker daemon,
@@ -160,7 +176,8 @@ variables:
 # runner (see the comment on `.docker_in_docker_service` in .gitlab-ci.yml). So
 # the images are built here, on the
 # privileged commercial `sandbox:amd64` runner as `images_smoke` builds them, and
-# handed to govcloud_deploy as an artifact. No image input names a Region or a
+# handed to govcloud_deploy, in the pipeline govcloud_validation starts, as an
+# artifact. No image input names a Region or a
 # partition (see the cache-key note in idp_sdk/_core/images/engine.py), and a
 # GovCloud stack's image bootstrap copies them from the artifacts bucket into its
 # own ECR repository, as a commercial stack does.
@@ -176,21 +193,24 @@ variables:
 # and builds nothing in its place, so this job and govcloud_deploy must run the
 # same commit, which a pipeline guarantees.
 #
-# The manual parent trigger starts this build. It needs the toolchain govcloud_deploy
-# used to install: the distribution's Docker CLI and the pinned buildx plugin
-# scripts/setup_build_tools.sh installs (checksum-verified), and Node, which that
-# script's `required` mode checks too. BUILDKIT_IMAGE and IDP_REGISTRY_MIRRORS
-# reach it as project variables, as they reach images_smoke.
+# It runs automatically once govcloud_test_check has confirmed a request, as the
+# parent pipeline's user: it needs no GovCloud access. It needs the toolchain
+# govcloud_deploy used to install: the distribution's Docker CLI and the pinned
+# buildx plugin scripts/setup_build_tools.sh installs (checksum-verified), and
+# Node, which that script's `required` mode checks too. BUILDKIT_IMAGE and
+# IDP_REGISTRY_MIRRORS reach it as project variables, as they reach images_smoke.
 govcloud_build_images:
   stage: integration_tests
   image: public.ecr.aws/docker/library/python:3.12-bookworm
   services: *docker_in_docker_service
   tags:
     - sandbox:amd64
-  needs: []
-  # Like the rest of the chain: a newer push must not cancel a run somebody
-  # started by hand, and a cancelled build posts nothing (on_failure does not
-  # fire for a cancelled job).
+  needs:
+    - job: govcloud_test_check
+      artifacts: false
+  # Like the rest of the chain: a newer push must not cancel a build somebody
+  # is about to be asked to test, and a cancelled build posts nothing
+  # (on_failure does not fire for a cancelled job).
   interruptible: false
   timeout: 2h
   variables:
@@ -233,207 +253,91 @@ govcloud_build_images:
   # default of 100 MB is far too small. The upload happens after the build, so a
   # refusal costs the whole build: if this artifact grows, raise the limit before
   # the job is next run. `du -sh` above prints the layout's size in every run.
+  #
+  # Kept for a week, because a person now presses govcloud_validation some
+  # time after the build rather than starting the build by pressing it, and
+  # govcloud_deploy downloads this artifact when they do.
   artifacts:
     paths:
       - .aws-sam/images/oci/
       - .aws-sam/images/work/cache/maven-repository/
       - .aws-sam/images/work/cache/terraform/archives/
-    expire_in: 1 day
+    expire_in: 1 week
 
-govcloud_deploy:
-  <<: *govcloud_job
-  # Match the Lambda build runtime used by the commercial CodeBuild job.
-  image: public.ecr.aws/docker/library/python:3.12-bookworm
-  # Serialise GovCloud deploys: two runs in one account contend for the shared
-  # permissions boundary and the account's IAM mutating-call rate.
-  resource_group: govcloud_deploy
+# Asks the GovCloud testers, in Slack, to press govcloud_validation on THIS
+# pipeline. It needs the image build, so the request goes out only when the build
+# has succeeded and the button exists: govcloud_validation needs only the build as
+# well, so it becomes playable as this job starts, before the post is sent.
+#
+# It runs on the standard runner, never the GovCloud one, declares no environment
+# and no AWS_CREDS_TARGET_ROLE, and so is never vended the GovCloud role. The post's
+# pipeline_url is this child pipeline's URL, the one pipeline that holds the button,
+# and its instructions name govcloud_validation. It asks; it never presses.
+#
+# Not a gate: allow_failure, a script that exits 0 whatever Slack answers, and
+# absent from SHARED_GATES. The payload contract and the Slack workflow setup are
+# in scripts/sdlc/docs/CI_TEST_COVERAGE.md ("GovCloud test request").
+govcloud_test_request:
+  stage: integration_tests
   needs:
     - job: govcloud_build_images
-      artifacts: true
-  # Bounded by the one-hour credentials regardless; this only stops a hung job.
-  timeout: 75m
-  # A failed deploy can leave a stack state file that teardown needs.
+      artifacts: false
+  interruptible: false
   allow_failure: true
-  # No Docker here: the GovCloud runner cannot run the docker-in-docker service
-  # (see the comment on `.docker_in_docker_service` in .gitlab-ci.yml). The
-  # publish reads the image layout
-  # govcloud_build_images built, which IDP_PREBUILT_IMAGES names; it then skips its
-  # Docker, buildx and builder checks and its image build, checks the layout
-  # against this checkout, and fails rather than building anything if it does not
-  # match. The variables are exported in the script because a job-level
-  # `variables:` would replace the anchor's whole map. IDP_SKIP_DOCKERFILE_IMAGES
-  # is the value transform_deploy_test.py gives its publish, exported here as well
-  # so the `verify` step below checks the layout with the same setting.
-  script:
-    - export IDP_PREBUILT_IMAGES="$CI_PROJECT_DIR/.aws-sam/images/oci"
-    - export IDP_SKIP_DOCKERFILE_IMAGES=1
-    - apt-get install -y zip
-    # The shared uv setup leaves the virtualenv unseeded. SAM needs pip
-    # on the matching Python runtime to resolve Lambda dependencies.
-    - python3.12 -m ensurepip --upgrade
-    - python3.12 -m pip --version
-    # publish --from-code builds the web UI (Node) and the templates (SAM).
-    # SAM is pinned to the version the measured GovCloud run used, in its own
-    # tool environment so it cannot move a locked dependency.
-    - *node_setup
-    - uv tool install 'aws-sam-cli==1.141.0'
-    - export PATH="$HOME/.local/bin:$PATH"
-    - sam --version
-    # Verify the layout before publishing or creating resources.
-    - python3 -m idp_sdk._core.prebuilt_images_cli verify --layout "$IDP_PREBUILT_IMAGES"
-    - python3 scripts/sdlc/transform_deploy_test.py govcloud
-        --region us-gov-west-1 --phase deploy
-        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-deploy-result.json
-  artifacts:
-    when: always
-    paths:
-      - transform-deploy-state.json
-      - govcloud-deploy-result.json
-      - govcloud_deploy.status
-    expire_in: 1 week
-
-govcloud_test:
-  <<: *govcloud_job
-  timeout: 45m
-  needs: [govcloud_deploy]
-  # An unsuccessful validation is still visible and must reach teardown.
-  allow_failure: true
-  script:
-    - python3 scripts/sdlc/transform_deploy_test.py govcloud
-        --region us-gov-west-1 --phase test
-        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-test-result.json
-  artifacts:
-    when: always
-    paths:
-      - govcloud-test-result.json
-      - govcloud_test.status
-    expire_in: 1 week
-
-govcloud_teardown:
-  <<: *govcloud_job
-  timeout: 45m
-  # The test can fail and teardown still gets the deploy state file.
-  needs: [govcloud_deploy, govcloud_test]
-  # Let the notification report a failed cleanup before failing the pipeline.
-  allow_failure: true
-  script:
-    # No state file means the deploy job never started: nothing to delete.
-    - python3 scripts/sdlc/transform_deploy_test.py govcloud
-        --region us-gov-west-1 --phase teardown
-        --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-teardown-result.json
-  artifacts:
-    when: always
-    paths:
-      - govcloud-teardown-result.json
-      - govcloud_teardown.status
-    expire_in: 1 week
-
-govcloud_notification:
-  stage: notify
-  needs: [govcloud_deploy, govcloud_test, govcloud_teardown]
-  # Use on_success so GitLab waits for cleanup before reporting the result.
-  # GitLab can run when: always as soon as a needed job is skipped (#496174).
-  # A failed image build skips this job with the rest of the chain, so
-  # govcloud_build_failed_notification reports that case.
+  timeout: 5m
   variables:
-    GIT_STRATEGY: empty
+    GIT_DEPTH: "1"
   script:
-    - |
-      python3 - <<'PY'
-      import json
-      import os
-      from pathlib import Path
-      from urllib.request import Request, urlopen
+    - python3 scripts/sdlc/request_govcloud_test.py
 
-      phases = ("deploy", "test", "teardown")
-      statuses = {}
-      for phase in phases:
-          marker = Path(f"govcloud_{phase}.status")
-          if marker.is_file():
-              status = marker.read_text().strip()
-              statuses[phase] = status if status in {"success", "failed", "canceled"} else "unavailable"
-      if not statuses:
-          # None of the GovCloud jobs wrote a status file, so none of them ran its
-          # after_script: the GovCloud runner stops a job before it starts when
-          # the person who pressed govcloud_validation is not on its access list,
-          # and then nothing is cloned and no credentials are issued. That is a
-          # FAIL, not a reason to stay quiet.
-          passed = False
-          outcome = "FAIL"
-          summary = (
-              "❌ The GovCloud jobs did not run (no status artifacts), for example "
-              "because the GovCloud runner refused the person who pressed "
-              "govcloud_validation before the clone. Nothing was deployed."
-          )
-      else:
-          if statuses.get("teardown") == "success" and not Path("govcloud-teardown-result.json").is_file():
-              statuses["teardown"] = "skipped"
-          passed = all(statuses.get(phase) == "success" for phase in phases)
-          outcome = "PASS" if passed else "FAIL"
-          # One line: the phases that did not succeed, by name, with a warning when
-          # the teardown failed or was skipped, because then a stack may be left
-          # standing. A skipped teardown found no state file and deleted nothing,
-          # but the deploy writes that file before creating anything, so a missing
-          # one can also mean the deploy's artifact did not reach the teardown.
-          teardown = statuses.get("teardown", "unavailable")
-          not_ok = [
-              f"{phase} {statuses.get(phase, 'unavailable')}"
-              for phase in phases
-              if statuses.get(phase) != "success"
-          ]
-          if passed:
-              summary = "Deploy, test and teardown passed."
-          elif teardown == "success":
-              summary = f"❌ {', '.join(not_ok)}."
-          elif teardown == "skipped":
-              summary = (
-                  f"❌ {', '.join(not_ok)}. ⚠️ Teardown deleted nothing (no state file), "
-                  "so an idp-*-govcloud stack and its IAM pre-stack may be left: check "
-                  "CloudFormation in us-gov-west-1."
-              )
-          else:
-              summary = (
-                  f"❌ {', '.join(not_ok)}. ⚠️ Teardown {teardown}: a stack may be left "
-                  "standing."
-              )
-      payload = {
-          "status": f"GovCloud integration tests ({outcome})",
-          "commit": os.environ["CI_COMMIT_SHA"][:8],
-          "job_url": os.environ["CI_PIPELINE_URL"],
-          "summary": summary,
-      }
-      webhook = os.environ.get("SLACK_WEBHOOK_URL")
-      if webhook:
-          try:
-              request = Request(
-                  webhook,
-                  data=json.dumps(payload).encode(),
-                  headers={"Content-Type": "application/json"},
-              )
-              with urlopen(request, timeout=15):
-                  print("GovCloud integration test result posted to Slack")
-          except (OSError, ValueError):
-              print("GovCloud Slack notification failed")
-      else:
-          print("SLACK_WEBHOOK_URL not set; skipping notification")
+# THE GOVCLOUD BUTTON. A person on the GovCloud access list presses it after the
+# request above; automation never does (see the top of this file). It becomes
+# playable once govcloud_build_images has succeeded, and starts the grandchild
+# pipeline in .gitlab/govcloud-deploy.yml as the person who presses it, so the
+# GovCloud runner checks that person's access for every GovCloud job.
+#
+# PARENT_PIPELINE_ID hands the grandchild this pipeline's id, which govcloud_deploy
+# names in `needs:pipeline:job` to download govcloud_build_images' image layout.
+# The artifact is kept for a week (expire_in on govcloud_build_images), so a press
+# after that fails at govcloud_deploy; the request says so.
+#
+# allow_failure: true lets this pipeline finish while the button waits, so the
+# parent's govcloud_prepare reports the build, not a wait for a person. No
+# `strategy:`: the result is reported by govcloud_notification in the grandchild,
+# which also turns the grandchild red on any FAIL.
+govcloud_validation:
+  stage: integration_tests
+  needs:
+    - job: govcloud_build_images
+      artifacts: false
+  when: manual
+  allow_failure: true
+  inherit:
+    variables: false
+  variables:
+    PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+  trigger:
+    include:
+      - local: .gitlab/govcloud-deploy.yml
 
-      # Any FAIL turns the child pipeline red, not only a failed cleanup: the
-      # GovCloud jobs allow failure so that teardown still runs, which would
-      # otherwise leave a failed deploy or test showing green. The parent's
-      # govcloud_validation allows failure, so this gates nothing.
-      if not passed:
-          raise SystemExit(f"GovCloud integration tests failed: {summary}")
-      PY
-
-# A failed image build skips govcloud_deploy and everything after it, including
-# govcloud_notification, so without this job the person who pressed
-# govcloud_validation would hear nothing. It runs only when the build fails
-# (`when: on_failure` with `needs` considers only the needed job), posts one FAIL
-# in the same four keys to the same workflow, and then fails itself so the child
-# pipeline is red. Nothing was deployed, so there is nothing to clean up.
+# A failed image build skips the request and the button, so without this job
+# nobody would hear that the requested GovCloud test cannot start. It posts one
+# FAIL in the same four keys to the same workflow, saying that nothing is waiting
+# to be pressed, and then fails itself so the child pipeline is red. Nothing was
+# deployed, so there is nothing to clean up.
+#
+# `when: on_failure` with `needs` starts it when a needed job fails, and it needs
+# the check as well as the build, so it also starts when govcloud_test_check found
+# no request (the post-release `.dev1` bump, say), and possibly when the build is
+# merely skipped (GitLab can start a `when: always` job as soon as a needed job is
+# skipped, #496174, and this does not rely on on_failure behaving otherwise). So
+# it posts only when the check's govcloud_test_check.status artifact says a test
+# was requested; without it, it prints why and exits 0, posting nothing.
 govcloud_build_failed_notification:
   stage: notify
   needs:
+    - job: govcloud_test_check
+      artifacts: true
     - job: govcloud_build_images
       artifacts: false
   when: on_failure
@@ -444,15 +348,25 @@ govcloud_build_failed_notification:
       python3 - <<'PY'
       import json
       import os
+      from pathlib import Path
       from urllib.request import Request, urlopen
+
+      if not Path("govcloud_test_check.status").is_file():
+          print(
+              "No GovCloud test was requested (govcloud_test_check did not pass), "
+              "so no image build failed and there is nothing to report."
+          )
+          raise SystemExit(0)
 
       payload = {
           "status": "GovCloud integration tests (FAIL)",
           "commit": os.environ["CI_COMMIT_SHA"][:8],
           "job_url": os.environ["CI_PIPELINE_URL"],
           "summary": (
-              "❌ image build failed on the commercial runner, so nothing was "
-              "deployed in GovCloud and there is nothing to clean up."
+              "❌ image build failed on the commercial runner, so no GovCloud "
+              "test is waiting to be pressed: govcloud_validation was not "
+              "offered, nothing was deployed in GovCloud and there is nothing "
+              "to clean up."
           ),
       }
       webhook = os.environ.get("SLACK_WEBHOOK_URL")
