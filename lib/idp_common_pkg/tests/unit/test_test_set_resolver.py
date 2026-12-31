@@ -15259,6 +15259,25 @@ class TestForcedClassOnDraftLabels:
         )
         called.assert_called_once()
 
+    @pytest.mark.parametrize("groups", [["Author"], ["Admin"]])
+    @pytest.mark.parametrize("keys", [[], ["a.pdf", "b.pdf"]], ids=["none", "two"])
+    def test_a_forced_class_for_other_than_one_document_is_refused_unread(
+        self, groups, keys
+    ):
+        # The one-document rule comes before the review-copy lookup, so a long key
+        # list costs no read per key; generate_draft_labels refuses it the same way.
+        event = _draft_labels_event(groups, documentClass="W2")
+        event["arguments"]["input"]["objectKeys"] = keys
+        with (
+            patch.object(test_set_index, "_has_review_copy") as looked_up,
+            patch.object(test_set_index, "_assert_named_profile_in_scope"),
+            patch.object(test_set_index, "generate_draft_labels") as called,
+        ):
+            with pytest.raises(ValueError, match="exactly one objectKey"):
+                test_set_index.handler(event, None)
+        looked_up.assert_not_called()
+        called.assert_not_called()
+
     def test_draft_labeling_without_a_forced_class_is_unchanged(self):
         called = self._run(_draft_labels_event(["Author"]), review_copy=True)
         called.assert_called_once()
