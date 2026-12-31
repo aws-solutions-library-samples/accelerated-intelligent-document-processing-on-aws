@@ -118,7 +118,9 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
     A failed job's ``errorMessage`` is the ``Cause`` Step Functions recorded, which
     for a failed Lambda step is that function's error payload with its stack trace.
     Only an Admin is shown the trace; every other caller gets the error type and
-    message (:func:`withhold_stack_traces`).
+    message (:func:`withhold_stack_traces`). The tracking-table row still holds the
+    trace, so this handler is the control: another reader of the row must apply the
+    same rule.
     """
     result = _serve(event, context)
     if stack_traces.may_see_stack_traces(

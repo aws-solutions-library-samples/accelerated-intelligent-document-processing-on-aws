@@ -2313,9 +2313,12 @@ operations:
       finetuning_jobs_resolver/test_projected_keys.py pins the returned key set,
       fails if any projected value carries an `s3://` URI, and fails if the policy
       here stops being ANY — because one added line in that dict would otherwise turn
-      an unvetted read into a dataset-location disclosure with nothing to notice. The
-      one residual it cannot pin: `errorMessage` relays a caught exception string,
-      whose contents are not bounded by anything here.
+      an unvetted read into a dataset-location disclosure with nothing to notice.
+      `errorMessage` relays a caught exception string, the failed step's cause,
+      whose contents are not otherwise bounded here; it carries the failed
+      function's stack trace to an Admin only, because lambda_handler applies
+      idp_common.stack_traces.withhold_stack_traces to it for every other caller,
+      the rule getStepFunctionExecution follows (test_error_detail.py).
   getFinetuningJob:
     groups: ANY
     kind: read
@@ -2325,7 +2328,7 @@ operations:
       ANY is deliberate. One job by jobId, projected through the same
       _format_job_for_graphql as listFinetuningJobs, so the same platform-state
       fields, the same pinned key set (test_projected_keys.py covers both operations
-      through the one projection) and the same `errorMessage` residual apply to it —
+      through the one projection) and the same Admin-only stack traces in `errorMessage` apply to it —
       and it has no owner check either, because the rows record no owner.
 
   # ==========================================================================

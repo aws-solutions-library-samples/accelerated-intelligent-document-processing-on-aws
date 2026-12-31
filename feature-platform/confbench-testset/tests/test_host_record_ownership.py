@@ -1093,3 +1093,9 @@ class TestTheFailedJobRowCarriesNoStackTrace:
         planner.module.fail_handler({"jobId": "j1", "error": error}, None)
 
         assert json.loads(self._last_error(aws)) == error
+
+    def test_a_json_cause_that_is_not_a_lambda_payload_is_kept(self, aws, planner):
+        error = {"Error": "States.Runtime", "Cause": json.dumps({"detail": "x"})}
+        planner.module.fail_handler({"jobId": "j1", "error": error}, None)
+
+        assert json.loads(self._last_error(aws)) == error

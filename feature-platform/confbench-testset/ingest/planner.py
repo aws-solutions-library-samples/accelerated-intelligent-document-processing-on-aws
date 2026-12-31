@@ -629,14 +629,14 @@ def _job_error(error: Any) -> str:
             parsed = json.loads(cause)
         except ValueError:
             parsed = None
-        if isinstance(parsed, dict):
-            error["Cause"] = json.dumps(
-                {
-                    key: parsed[key]
-                    for key in _LAMBDA_ERROR_SUMMARY_KEYS
-                    if key in parsed
-                }
-            )
+        summary = (
+            {key: parsed[key] for key in _LAMBDA_ERROR_SUMMARY_KEYS if key in parsed}
+            if isinstance(parsed, dict)
+            else {}
+        )
+        # A JSON cause that is not a Lambda error payload is kept as it is.
+        if summary:
+            error["Cause"] = json.dumps(summary)
     return json.dumps(error)[:500]
 
 
