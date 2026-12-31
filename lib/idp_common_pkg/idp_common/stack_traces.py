@@ -232,7 +232,10 @@ def lambda_error_summary(payload: str | bytes) -> str:
             if error_type and message
             else error_type or message
         )
-        return _text_without_stack_traces(summary)
+        if summary:
+            return _text_without_stack_traces(summary)
+    # Not a Lambda error payload, or one whose type and message are both empty:
+    # whatever detail it has, less any stack trace.
     return _text_without_stack_traces(text)
 
 

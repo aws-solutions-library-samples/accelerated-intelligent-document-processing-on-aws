@@ -1099,3 +1099,13 @@ class TestTheFailedJobRowCarriesNoStackTrace:
         planner.module.fail_handler({"jobId": "j1", "error": error}, None)
 
         assert json.loads(self._last_error(aws)) == error
+
+    def test_a_json_cause_of_another_shape_loses_its_trace(self, aws, planner):
+        cause = {"detail": "x", "stackTrace": [f'  File "{self.FRAME}", line 1']}
+        planner.module.fail_handler(
+            {"jobId": "j1", "error": {"Error": "E", "Cause": json.dumps(cause)}},
+            None,
+        )
+
+        recorded = json.loads(self._last_error(aws))
+        assert json.loads(recorded["Cause"]) == {"detail": "x"}

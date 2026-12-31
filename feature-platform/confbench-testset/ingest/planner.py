@@ -634,9 +634,13 @@ def _job_error(error: Any) -> str:
             if isinstance(parsed, dict)
             else {}
         )
-        # A JSON cause that is not a Lambda error payload is kept as it is.
+        # A JSON cause that is not a Lambda error payload keeps its members, less
+        # any traceback member, as idp_common.stack_traces does for one.
         if summary:
             error["Cause"] = json.dumps(summary)
+        elif isinstance(parsed, dict) and "stackTrace" in parsed:
+            parsed.pop("stackTrace")
+            error["Cause"] = json.dumps(parsed)
     return json.dumps(error)[:500]
 
 

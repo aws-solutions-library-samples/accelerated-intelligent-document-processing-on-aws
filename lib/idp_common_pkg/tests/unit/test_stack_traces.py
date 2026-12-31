@@ -220,3 +220,12 @@ def test_a_payload_that_is_not_an_error_payload_has_its_trace_withheld():
     summary = lambda_error_summary(PY_TRACE)
     assert "/var/task/index.py" not in summary
     assert summary.endswith("ValueError: bad page")
+
+
+def test_a_payload_with_an_empty_type_and_message_keeps_its_other_detail():
+    payload = json.dumps(
+        {"errorType": "", "errorMessage": " ", "requestId": "r-1", "stackTrace": ["a"]}
+    )
+    summary = lambda_error_summary(payload)
+    assert "r-1" in summary
+    assert '"a"' not in summary
