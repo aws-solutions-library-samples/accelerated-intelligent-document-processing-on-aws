@@ -8216,7 +8216,7 @@
     "sourceHash": "6bc80deb0502cc70"
   },
   "configSchema.preprocessing.onError.description": {
-    "message": "훅에서 오류가 발생할 때의 동작입니다. `fail`은 실행을 종료 상태로 중지하며 전처리되지 않은 원본 처리로 넘어가지 않습니다. 훅이 처리를 제어해야 하는 경우(예: PII 삭제)에 사용하세요.",
+    "message": "훅에서 오류가 발생할 때의 동작입니다. `fail`은 실행을 종료 상태로 중지하며 전처리되지 않은 원본 처리로 넘어가지 않습니다. 훅이 처리를 제어해야 하는 경우(예: PII 마스킹)에 사용하세요.",
     "sourceHash": "8921a66400f51cad"
   },
   "configSchema.preprocessing.onError.enum.continue": {

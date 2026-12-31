@@ -1400,9 +1400,9 @@ once more.
   the chosen language where the entry translates them; the extensions bundled with the solution
   have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
   English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
-  whose names are kept as their AWS Marketplace listings give them. Their catalog entries have
-  no Korean, so in Korean the catalog and the side navigation show their English names and
-  descriptions above pages that are in Korean. On the PII Anonymization
+  whose names are kept as their AWS Marketplace listings give them. No bundled extension's
+  catalog entry has Korean yet, so in Korean the catalog and the side navigation show every
+  bundled extension's English name and description, above pages that are in Korean. On the PII Anonymization
   pages, the mode names stay English, as the extension's guide names them: **Redact copy and
   stop**, **Redact copy and continue** and **Tokenize and restore**, and in the Redaction Report
   **Redact & stop** and **Redact & continue**.
