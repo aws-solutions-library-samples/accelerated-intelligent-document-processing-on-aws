@@ -96,18 +96,15 @@ aws --profile "$GOVCLOUD_AWS_PROFILE" --region us-gov-west-1 cloudformation depl
 ```
 
 Set `GOVCLOUD_CI_ROLE_ARN` and the `govcloud`-scoped `AWS_CREDS_TARGET_ROLE`
-project variable in GitLab to the `RunnerRoleArn` stack output. To check the
-role, start `govcloud_deploy` in a fresh pipeline as an allowlisted user and
-confirm it passes the runner-credential check in its `before_script`, which
-proves the role and its trust. On the current `gov:amd64` runner the job then
-fails at the toolchain check in `scripts/setup_build_tools.sh`, because its
-image build needs the docker-in-docker service and that runner is not
-privileged (see the comment on `.docker_in_docker_service` in
-`.gitlab-ci.yml`), so `govcloud_test` and `govcloud_teardown` have nothing to
-act on. A full run of the three jobs needs a privileged GovCloud runner; until
-then the GovCloud template is tested with
-`make transform-deploy-test-govcloud REGION=us-gov-west-1` from a host with
-Docker and GovCloud credentials.
+project variable in GitLab to the `RunnerRoleArn` stack output. In a fresh
+pipeline, start `govcloud_validation` as an allowlisted user. Its child
+pipeline builds the container images on a commercial runner, then deploys,
+tests and tears down the stack in GovCloud. Follow the child pipeline through
+`govcloud_teardown`.
+
+If teardown reports missing permissions in an existing CI account, update its
+runner IAM stack with the current `govcloud-runner.yml`. Teardown uses the
+runner role to stop test-stack Glue crawlers and verify Lambda network-interface cleanup.
 
 For an account with a manually created role of the default name, either import
 it into CloudFormation as `RunnerRole` using its `RoleName` as the identifier,

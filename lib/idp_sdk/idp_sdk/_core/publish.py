@@ -292,6 +292,14 @@ def buildx_inspect_field(output: str, *names: str) -> str | None:
 
 
 class IDPPublisher:
+    #: Class-level defaults as well as instance ones, for a publisher made without
+    #: ``__init__`` (several tests build one with ``__new__``): the image layout the
+    #: publish reads, the image engine work directory whose cache the third-party
+    #: scan reads, and the prebuilt layout IDP_PREBUILT_IMAGES names, if any.
+    image_layout_dir = IMAGE_LAYOUT_DIR
+    image_work_dir = IMAGE_WORK_DIR
+    prebuilt_images = None
+
     def __init__(self, verbose=False):
         self.console = Console()
         self.verbose = verbose
@@ -361,6 +369,17 @@ class IDPPublisher:
         self.extension_sources_uploads = []
         # Extensions left out of the catalog because an image of theirs was.
         self.extensions_left_out = []
+        # The image layout this publish uploads and stamps from: its own build's,
+        # or the prebuilt one IDP_PREBUILT_IMAGES names (see prebuilt_images.py),
+        # in which case nothing is built and Docker is not checked.
+        self.image_layout_dir = IMAGE_LAYOUT_DIR
+        # The work directory the layout was built with. The third-party scan reads
+        # the jar builds' Maven repository and the Terraform release archives from
+        # its cache; beside a prebuilt layout, the one its build host left there.
+        self.image_work_dir = IMAGE_WORK_DIR
+        self.prebuilt_images = None
+        # The images this publish needs, as the last selection computed them.
+        self.image_specs = []
         # Each bundled extension's template as uploaded, for the Terraform module
         # `publish --terraform` translates from it (operations/publish.py):
         # {"featureId", "version", "extensionBase", "templateKey",
@@ -1038,15 +1057,10 @@ STDERR:
             SettingsError,
             build_images,
             remote,
-            specs_from_inventory,
         )
 
         try:
-            specs = self._without_left_out_extensions(
-                self._buildable_image_specs(
-                    self._published_image_specs(specs_from_inventory(Path.cwd()))
-                )
-            )
+            specs = self.publish_image_specs()
             # The mode and the builder matter only to a dockerfile-recipe image, so
             # neither a bad setting nor the builder's construction can fail a publish
             # that builds none (for example one with IDP_SKIP_DOCKERFILE_IMAGES=1).
@@ -1090,6 +1104,113 @@ STDERR:
             f"{report.store_bytes / 1e6:.1f} MB[/green]"
         )
         return report
+
+    def publish_image_specs(self):
+        """The images this publish needs: the inventory, narrowed as the build is.
+
+        Without images of templates the publish does not upload, without the
+        dockerfile-recipe images when ``IDP_SKIP_DOCKERFILE_IMAGES`` leaves them
+        out, and without the images of an extension that leaves out. Sets
+        ``images_left_out`` and ``extensions_left_out`` as it goes, which the
+        extension stage reads. The image build and a prebuilt layout's check both
+        use it, so they cannot disagree about the set.
+        """
+        from .images import specs_from_inventory
+
+        self.image_specs = self._without_left_out_extensions(
+            self._buildable_image_specs(
+                self._published_image_specs(specs_from_inventory(Path.cwd()))
+            )
+        )
+        return self.image_specs
+
+    def read_prebuilt_images_setting(self, environ=None):
+        """Read ``IDP_PREBUILT_IMAGES``: the prebuilt layout to publish from, or None."""
+        from . import prebuilt_images
+
+        layout = prebuilt_images.requested_layout(
+            os.environ if environ is None else environ
+        )
+        self.prebuilt_images = layout.resolve() if layout is not None else None
+        if self.prebuilt_images is not None:
+            self.console.print(
+                f"[cyan]{prebuilt_images.PREBUILT_IMAGES_VARIABLE} is set: publishing "
+                f"the prebuilt image layout at {self.prebuilt_images}, building no "
+                "image and not checking Docker[/cyan]"
+            )
+        return self.prebuilt_images
+
+    def verify_prebuilt_image_layout(self, layout):
+        """The records of a prebuilt layout, once it matches what this publish needs.
+
+        Raises ``PrebuiltImagesError`` naming every mismatch; see
+        ``prebuilt_images.verify_layout``. Nothing is rebuilt instead.
+        """
+        from . import prebuilt_images
+
+        try:
+            specs = self.publish_image_specs()
+        except ValueError as e:
+            raise prebuilt_images.PrebuiltImagesError(str(e)) from None
+        return prebuilt_images.verify_layout(
+            Path(layout),
+            specs,
+            Path.cwd(),
+            skip_dockerfile_images=image_publish.dockerfile_images_skipped(os.environ),
+        )
+
+    def use_prebuilt_images(self):
+        """Publish from the ``IDP_PREBUILT_IMAGES`` layout instead of building one."""
+        from . import prebuilt_images
+
+        layout = self.prebuilt_images
+        try:
+            records = self.verify_prebuilt_image_layout(layout)
+        except prebuilt_images.PrebuiltImagesError as e:
+            self.fatal_error = str(e)
+            raise Exception(str(e)) from None
+        self.image_layout_dir = str(layout)
+        self.image_work_dir = str(prebuilt_images.work_dir_for(Path(layout)))
+        self.image_digests = image_publish.image_digests(records)
+        self.console.print(
+            f"[green]✅ {len(records)} images from the prebuilt layout {layout} "
+            f"({prebuilt_images.layout_bytes(layout) / 1e6:.1f} MB), each matching "
+            "this checkout[/green]"
+        )
+        missing = prebuilt_images.missing_scan_inputs(Path(self.image_work_dir))
+        if missing:
+            # Not a refusal: a layout with no jar or Terraform image needs neither.
+            # What the scan then cannot identify is reported by the notice step, and
+            # a strict publish fails on it.
+            self.console.print(
+                "[yellow]⚠️  The third-party scan's build cache is not beside the "
+                f"prebuilt layout ({', '.join(missing)} missing under "
+                f"{self.image_work_dir}); a jar or Terraform component the scan then "
+                "cannot identify is reported by the notice step[/yellow]"
+            )
+        return records
+
+    def build_prebuilt_image_layout(self):
+        """Build the layout a publish with ``IDP_PREBUILT_IMAGES`` reads, and stop.
+
+        Needs Docker, buildx and the publish builder, and calls no AWS API. The
+        images are the ones this checkout's publish would build, into the publish's
+        own layout directory, and the provenance file the publishing host checks is
+        written beside ``images.json``. Returns the provenance file's path.
+        """
+        from . import prebuilt_images
+
+        self.apply_mirror_settings()
+        if not shutil.which("docker"):
+            self._toolchain_failure("docker is required but not installed")
+        self._check_image_builder()
+        self.build_container_images()
+        return prebuilt_images.write_provenance(
+            Path(IMAGE_LAYOUT_DIR),
+            self.image_specs,
+            Path.cwd(),
+            skip_dockerfile_images=image_publish.dockerfile_images_skipped(os.environ),
+        )
 
     def published_template_scopes(self):
         """The templates this publish uploads, as the inventory names them.
@@ -1166,7 +1287,7 @@ STDERR:
         any template is uploaded, so a failed push leaves no published template
         naming images that are not there.
         """
-        layout = Path(IMAGE_LAYOUT_DIR)
+        layout = Path(self.image_layout_dir)
         records = image_publish.read_records(layout)
         self.image_digests = image_publish.image_digests(records)
         if not records:
@@ -1223,11 +1344,14 @@ STDERR:
             )
         except third_party.publishing.NoticeError as e:
             raise Exception(str(e)) from None
-        layout = Path(IMAGE_LAYOUT_DIR)
+        layout = Path(self.image_layout_dir)
         if not (layout / image_publish.IMAGES_MANIFEST).is_file():
             return None
         found = third_party.scan_built_images(
-            layout, Path(IMAGE_WORK_DIR), repo_root=Path("."), log=self.log_verbose
+            layout,
+            Path(self.image_work_dir),
+            repo_root=Path("."),
+            log=self.log_verbose,
         )
         if found is None:
             return None
@@ -1283,8 +1407,8 @@ STDERR:
             return future, executor
         future = executor.submit(
             third_party.scan_built_images,
-            Path(IMAGE_LAYOUT_DIR),
-            Path(IMAGE_WORK_DIR),
+            Path(self.image_layout_dir),
+            Path(self.image_work_dir),
             repo_root=Path("."),
             log=self.log_verbose,
         )
@@ -1420,7 +1544,7 @@ STDERR:
                 "[/yellow]"
             )
             return None
-        layout = Path(IMAGE_LAYOUT_DIR)
+        layout = Path(self.image_layout_dir)
         if not (layout.is_dir() and image_publish.read_records(layout)):
             return None
         self.console.print(
@@ -1441,7 +1565,7 @@ STDERR:
                 extensions=self.extension_source_targets(),
                 web_ui=True,
                 components=found.inventory.components if found else None,
-                work_dir=Path(IMAGE_WORK_DIR),
+                work_dir=Path(self.image_work_dir),
             )
         except (third_party_sources.SourcesError, ClientError, BotoCoreError) as e:
             raise Exception(f"Third-party sources: {e}") from None
@@ -1674,7 +1798,10 @@ STDERR:
             )
             sys.exit(1)
 
-        self._check_build_toolchain()
+        if self.prebuilt_images is None:
+            self._check_build_toolchain()
+        else:
+            self._check_toolchain_for_prebuilt_images()
         self._export_build_python()
 
     def _toolchain_failure(self, message: str) -> NoReturn:
@@ -1712,7 +1839,30 @@ STDERR:
         for command in ("docker", "node", "npm"):
             if not shutil.which(command):
                 self._toolchain_failure(f"{command} is required but not installed")
+        buildkit = self._check_image_builder()
+        node_version = self._check_node_version()
+        self.console.print(
+            f"[dim]Build toolchain: builder {PUBLISH_BUILDER} (BuildKit {buildkit}), "
+            f"Node {node_version}[/dim]"
+        )
 
+    def _check_toolchain_for_prebuilt_images(self):
+        """Node and npm only: a prebuilt image layout needs no Docker here.
+
+        The web UI is still built, so Node is checked as ``_check_build_toolchain``
+        checks it; Docker, buildx and the builder are not checked at all.
+        """
+        for command in ("node", "npm"):
+            if not shutil.which(command):
+                self._toolchain_failure(f"{command} is required but not installed")
+        node_version = self._check_node_version()
+        self.console.print(
+            f"[dim]Build toolchain: Node {node_version}; images from the prebuilt "
+            "layout, so Docker is not checked[/dim]"
+        )
+
+    def _check_image_builder(self):
+        """A reachable daemon, buildx and the publish builder; its BuildKit version."""
         info = self._run_tool(["docker", "info"])
         if info is None or info.returncode != 0:
             detail = (info.stderr or "").strip().splitlines()[-1:] if info else []
@@ -1787,7 +1937,10 @@ STDERR:
                 f"`docker buildx rm {PUBLISH_BUILDER}` and publish again (set "
                 "BUILDKIT_IMAGE to a newer image if you use a mirror)"
             )
+        return buildkit
 
+    def _check_node_version(self):
+        """The Node version, once it is at least ``MIN_NODE_VERSION``."""
         node = self._run_tool(["node", "--version"])
         node_version = leading_version(node.stdout) if node else None
         if node_version is None:
@@ -1797,11 +1950,7 @@ STDERR:
                 f"Node >= {MIN_NODE_VERSION} is required. (Installed version is "
                 f"{node_version})"
             )
-
-        self.console.print(
-            f"[dim]Build toolchain: builder {PUBLISH_BUILDER} (BuildKit {buildkit}), "
-            f"Node {node_version}[/dim]"
-        )
+        return node_version
 
     def _export_build_python(self):
         """Hand the SAM makefile builds this interpreter, as ``PYTHON``.
@@ -4338,8 +4487,13 @@ STDERR:
             LIB_DEPENDENCY,
             *bootstrap_sources,
             # The digests stamped into the main template and its nested copies,
-            # and the manifest hash ImageBootstrap checks.
-            os.path.join(IMAGE_LAYOUT_DIR, image_publish.IMAGES_MANIFEST),
+            # and the manifest hash ImageBootstrap checks; from the prebuilt layout
+            # when there is one. getattr, because scripts/tests/gate_premises.py
+            # reads this map with ``self`` None.
+            os.path.join(
+                getattr(self, "image_layout_dir", IMAGE_LAYOUT_DIR),
+                image_publish.IMAGES_MANIFEST,
+            ),
         ]
 
         dependencies = {
@@ -5102,6 +5256,7 @@ STDERR:
             step_start = time.time()
             self.check_parameters(args)
             self.apply_mirror_settings()
+            self.read_prebuilt_images_setting()
             timing_breakdown["Parameter validation"] = time.time() - step_start
 
             # Check for interrupted build state at startup - recover from any previous crash
@@ -5152,9 +5307,15 @@ STDERR:
             # Build every container image into the local OCI layout. It comes
             # before the rebuild detection because the main template's digests
             # come from images.json, which is one of its dependencies.
+            # With IDP_PREBUILT_IMAGES the layout comes from elsewhere instead, and is
+            # checked against this checkout; a mismatch fails here, unbuilt.
             step_start = time.time()
-            self.build_container_images()
-            timing_breakdown["Build container images"] = time.time() - step_start
+            if self.prebuilt_images is None:
+                self.build_container_images()
+                timing_breakdown["Build container images"] = time.time() - step_start
+            else:
+                self.use_prebuilt_images()
+                timing_breakdown["Check prebuilt images"] = time.time() - step_start
 
             # Each image's own third-party notice, inside it, before any digest is
             # uploaded or stamped; the scan is kept for the release's notice.

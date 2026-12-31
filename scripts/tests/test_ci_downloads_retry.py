@@ -33,6 +33,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 CI_FILES = [
     ROOT / ".gitlab-ci.yml",
+    # The child pipelines .gitlab-ci.yml includes, such as .gitlab/govcloud.yml.
+    *sorted((ROOT / ".gitlab").glob("*.yml")),
     *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
     *sorted((ROOT / ".github" / "workflows").glob("*.yaml")),
     *sorted((ROOT / ".github" / "actions").glob("**/action.yml")),
