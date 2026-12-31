@@ -1176,7 +1176,8 @@ def test_every_positional_pickle_flag_is_checked():
     assert found, "no numpy function takes allow_pickle positionally"
     for name, positions in found.items():
         assert positions == {sandbox_code_checks.PICKLE_FLAG_POSITIONS.get(name)}, name
-        args = ", ".join(["a"] * max(positions) + ["True"])
+        # A literal file name first, so only the position list can refuse the call.
+        args = ", ".join(["'a.txt'"] + ["None"] * (max(positions) - 1) + ["True"])
         assert not _accepted(f"import numpy as np\nnp.{name}({args})"), name
 
 

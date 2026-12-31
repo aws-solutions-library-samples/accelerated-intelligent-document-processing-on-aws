@@ -49,8 +49,10 @@ imported before the hook is added, so their own import-time work is not refused.
 ⚠️ This is a guard inside the process the code runs in, not an isolation boundary.
 Audit events do not cover every native operation, and ``ctypes`` is already loaded
 in the session (numpy imports it). So the guard's refusals of native code and of the
-network hold for code that cannot run arbitrary Python, which the text check and the
-refusal of loading code from data together keep the analytics code from doing. Code
+network hold for code that cannot run arbitrary Python, which the two layers together
+keep the analytics code from doing: the text check refuses evaluation and lookup by
+name (``exec``, ``eval``, ``compile``, ``getattr``) and this guard refuses loading code
+from data, which the text check cannot see. Code
 that did run arbitrary Python could reach native code, through it the network the
 session itself has, and could remove the guard. The boundary is the Code
 Interpreter's own isolation. The guard narrows what a program that got past the text

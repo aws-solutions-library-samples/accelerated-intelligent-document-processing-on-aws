@@ -217,9 +217,9 @@ The analytics agent has access to four specialized tools:
   agent with an error instead of being run
 - **What the check is**: a check on the code's text, not a sandbox boundary. A
   construction it does not recognise still runs. While the code runs, a guard in the
-  session's Python process refuses processes, network access, native code, loading
-  code from data and files outside the directories the session needs whatever the
-  code says (see
+  session's Python process refuses processes, sockets, the audited native-code
+  operations, loading code from data and files outside the directories the session
+  needs whatever the code says (see
   [What the agent's code can do in a session](#what-the-agents-code-can-do-in-a-session)),
   and the session itself is set by the Code Interpreter (see
   [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)).

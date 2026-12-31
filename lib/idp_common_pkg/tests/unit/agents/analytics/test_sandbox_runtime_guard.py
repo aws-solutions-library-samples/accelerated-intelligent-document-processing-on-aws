@@ -96,10 +96,6 @@ REFUSED = {
         "import os\nopen('x.csv', 'w').close()\nd = os.open(os.getcwd(), os.O_RDONLY)\n"
         "open('x.csv', opener=lambda p, f: os.open(p, f, dir_fd=d)).read()"
     ),
-    "remove-relative-to-a-directory-descriptor": (
-        "import os\nopen('x.csv', 'w').close()\nd = os.open(os.getcwd(), os.O_RDONLY)\n"
-        "os.remove('x.csv', dir_fd=d)"
-    ),
     "write-a-device-file": "open('/dev/null', 'w').write('x')",
     "unpickle-a-function": (
         "import pickle\n"
@@ -130,6 +126,24 @@ REFUSED = {
         "f.register(g)"
     ),
 }
+
+
+#: For each event and descriptor position in DIR_FD_POSITIONS, a call that gives a
+#: descriptor on the working directory at that position with a relative path.
+_DIR_FD_SETUP = (
+    "import os\nopen('x.csv', 'w').close()\nos.makedirs('e', exist_ok=True)\n"
+    "d = os.open(os.getcwd(), os.O_RDONLY)\n"
+)
+DIR_FD_CALLS = {
+    ("os.remove", 1): "os.remove('x.csv', dir_fd=d)",
+    ("os.rmdir", 1): "os.rmdir('e', dir_fd=d)",
+    ("os.mkdir", 2): "os.mkdir('f', dir_fd=d)",
+    ("os.rename", 2): "os.rename('x.csv', 'y.csv', src_dir_fd=d)",
+    ("os.rename", 3): "os.rename('x.csv', 'y.csv', dst_dir_fd=d)",
+    ("os.utime", 3): "os.utime('x.csv', dir_fd=d)",
+}
+for (_event, _position), _call in DIR_FD_CALLS.items():
+    REFUSED[f"{_event}-relative-to-a-descriptor-{_position}"] = _DIR_FD_SETUP + _call
 
 
 _HARNESS = """
@@ -176,12 +190,26 @@ def test_refused(name, guarded_results):
 EXPECTED_REFUSAL = {
     "open-relative-to-a-directory-descriptor": "os.open of a relative path",
     "open-through-an-opener": "os.open of a relative path",
-    "remove-relative-to-a-directory-descriptor": "os.remove of a path relative to",
+    **{
+        f"{event}-relative-to-a-descriptor-{position}": f"{event} of a path relative to"
+        for event, position in DIR_FD_CALLS
+    },
     "write-a-device-file": "Writing /dev/null",
     "read-outside-the-readable-directories": "Reading /etc/passwd",
     "unpickle-a-function": "pickle.find_class",
     "build-a-code-object": "code.__new__",
 }
+
+
+@pytest.mark.unit
+def test_every_descriptor_position_has_a_case():
+    """Universe closure: each descriptor position the guard reads has a refused case
+    above, so a position the events do not use cannot leave the rule off silently."""
+    assert set(DIR_FD_CALLS) == {
+        (event, position)
+        for event, positions in sandbox_runtime_guard.DIR_FD_POSITIONS.items()
+        for position in positions
+    }
 
 
 @pytest.mark.unit
