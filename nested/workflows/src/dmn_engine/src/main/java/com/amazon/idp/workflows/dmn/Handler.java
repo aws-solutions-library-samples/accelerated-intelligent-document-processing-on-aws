@@ -63,8 +63,10 @@ public final class Handler implements RequestStreamHandler {
       };
 
   static {
-    // Runs during SnapStart's snapshot: loads and JIT-warms KIE's compiler and FEEL
-    // runtime so the first real invocation does not pay for it.
+    // Loads and JIT-warms KIE's compiler and FEEL runtime. Where SnapStart is on (the
+    // commercial partition; see UseDmnSnapStart in nested/workflows/template.yaml)
+    // this runs during the snapshot, so the first real invocation does not pay for
+    // it. In GovCloud there is no snapshot, so it runs on every cold start.
     try {
       Priming.prime();
     } catch (RuntimeException e) {

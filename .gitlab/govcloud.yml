@@ -353,39 +353,49 @@ govcloud_notification:
               status = marker.read_text().strip()
               statuses[phase] = status if status in {"success", "failed", "canceled"} else "unavailable"
       if not statuses:
-          print("No GovCloud job status artifacts; skipping notification")
-          raise SystemExit(0)
-
-      if statuses.get("teardown") == "success" and not Path("govcloud-teardown-result.json").is_file():
-          statuses["teardown"] = "skipped"
-      passed = all(statuses.get(phase) == "success" for phase in phases)
-      outcome = "PASS" if passed else "FAIL"
-      # One line: the phases that did not succeed, by name, with a warning when
-      # the teardown failed or was skipped, because then a stack may be left
-      # standing. A skipped teardown found no state file and deleted nothing,
-      # but the deploy writes that file before creating anything, so a missing
-      # one can also mean the deploy's artifact did not reach the teardown.
-      teardown = statuses.get("teardown", "unavailable")
-      not_ok = [
-          f"{phase} {statuses.get(phase, 'unavailable')}"
-          for phase in phases
-          if statuses.get(phase) != "success"
-      ]
-      if passed:
-          summary = "Deploy, test and teardown passed."
-      elif teardown == "success":
-          summary = f"❌ {', '.join(not_ok)}."
-      elif teardown == "skipped":
+          # None of the GovCloud jobs wrote a status file, so none of them ran its
+          # after_script: the GovCloud runner stops a job before it starts when
+          # the person who pressed govcloud_validation is not on its access list,
+          # and then nothing is cloned and no credentials are issued. That is a
+          # FAIL, not a reason to stay quiet.
+          passed = False
+          outcome = "FAIL"
           summary = (
-              f"❌ {', '.join(not_ok)}. ⚠️ Teardown deleted nothing (no state file), "
-              "so an idp-*-govcloud stack and its IAM pre-stack may be left: check "
-              "CloudFormation in us-gov-west-1."
+              "❌ The GovCloud jobs did not run (no status artifacts), for example "
+              "because the GovCloud runner refused the person who pressed "
+              "govcloud_validation before the clone. Nothing was deployed."
           )
       else:
-          summary = (
-              f"❌ {', '.join(not_ok)}. ⚠️ Teardown {teardown}: a stack may be left "
-              "standing."
-          )
+          if statuses.get("teardown") == "success" and not Path("govcloud-teardown-result.json").is_file():
+              statuses["teardown"] = "skipped"
+          passed = all(statuses.get(phase) == "success" for phase in phases)
+          outcome = "PASS" if passed else "FAIL"
+          # One line: the phases that did not succeed, by name, with a warning when
+          # the teardown failed or was skipped, because then a stack may be left
+          # standing. A skipped teardown found no state file and deleted nothing,
+          # but the deploy writes that file before creating anything, so a missing
+          # one can also mean the deploy's artifact did not reach the teardown.
+          teardown = statuses.get("teardown", "unavailable")
+          not_ok = [
+              f"{phase} {statuses.get(phase, 'unavailable')}"
+              for phase in phases
+              if statuses.get(phase) != "success"
+          ]
+          if passed:
+              summary = "Deploy, test and teardown passed."
+          elif teardown == "success":
+              summary = f"❌ {', '.join(not_ok)}."
+          elif teardown == "skipped":
+              summary = (
+                  f"❌ {', '.join(not_ok)}. ⚠️ Teardown deleted nothing (no state file), "
+                  "so an idp-*-govcloud stack and its IAM pre-stack may be left: check "
+                  "CloudFormation in us-gov-west-1."
+              )
+          else:
+              summary = (
+                  f"❌ {', '.join(not_ok)}. ⚠️ Teardown {teardown}: a stack may be left "
+                  "standing."
+              )
       payload = {
           "status": f"GovCloud integration tests ({outcome})",
           "commit": os.environ["CI_COMMIT_SHA"][:8],

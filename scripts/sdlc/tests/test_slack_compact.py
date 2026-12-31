@@ -790,6 +790,21 @@ def test_any_govcloud_fail_turns_the_child_pipeline_red(
     assert (codes[0] != 0) is fails, (statuses, codes)
 
 
+def test_govcloud_jobs_that_never_ran_are_reported_as_a_fail(tmp_path):
+    """A job the GovCloud runner refuses before it starts writes no status file.
+
+    That happens when the person who pressed govcloud_validation is not on the
+    runner's access list. The notification must say so and fail, not stay quiet.
+    """
+    codes = []
+    payload = _govcloud(tmp_path, {}, teardown_result=False, exit_codes=codes)
+    assert payload["status"] == "GovCloud integration tests (FAIL)"
+    assert "did not run" in payload["summary"]
+    assert "Nothing was deployed" in payload["summary"]
+    assert "\n" not in payload["summary"]
+    assert codes[0] != 0
+
+
 def test_the_govcloud_post_is_one_line(tmp_path):
     for name in ("pass", "fail"):
         (tmp_path / name).mkdir()
