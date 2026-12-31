@@ -16,9 +16,11 @@ saved rather than as an exception.
 import io
 import os
 import time
+from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 import boto3
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from botocore.exceptions import ClientError
@@ -548,3 +550,107 @@ class TestEarlierObjectRemoval:
         ):
             results = saver.save(_document(), ["metering", "sections"])
         assert [("earlierObjectsLeft" in r) for r in results] == [True, False]
+
+
+def _error(code, status, operation):
+    return ClientError(
+        {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}},
+        operation,
+    )
+
+
+def _on_key(real, key, behaviour):
+    """``real`` for every key but ``key``, which gets ``behaviour``."""
+
+    def call(**kwargs):
+        if kwargs.get("Key") == key:
+            return behaviour(**kwargs)
+        return real(**kwargs)
+
+    return call
+
+
+@pytest.mark.unit
+class TestEarlierObjectOwnerUnknown:
+    """An earlier object whose owner cannot be checked is left and reported."""
+
+    def _save(self, s3, saver, head=None, get=None):
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.emit_document_cost_metrics"))
+            if head is not None:
+                stack.enter_context(patch.object(s3, "head_object", side_effect=head))
+            if get is not None:
+                stack.enter_context(patch.object(s3, "get_object", side_effect=get))
+            return saver.save(_document(), ["metering"])
+
+    def test_an_earlier_object_whose_check_fails_is_reported(self, aws, caplog):
+        s3 = aws
+        saver = _saver(s3, _Sleeps())
+        key, legacy = _with_earlier_object(s3, saver)
+
+        def refuse(**kwargs):
+            raise _error("InvalidRequest", 400, "HeadObject")
+
+        with caplog.at_level("ERROR"):
+            results = self._save(
+                s3, saver, head=_on_key(s3.head_object, legacy, refuse)
+            )
+        assert [r["statusCode"] for r in results] == [200]
+        assert results[0]["earlierObjectsLeft"] == [legacy]
+        assert sorted(_keys(s3, "metering/")) == sorted([key, legacy])
+        assert any(
+            r.levelname == "ERROR"
+            and legacy in r.getMessage()
+            and "may count it twice" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_an_unreadable_earlier_object_is_reported(self, aws, caplog):
+        s3 = aws
+        saver = _saver(s3, _Sleeps())
+        key, legacy = _with_earlier_object(s3, saver)
+
+        def no_owner(**kwargs):
+            return {"Metadata": {}}
+
+        def unreadable(**kwargs):
+            raise _error("AccessDenied", 403, "GetObject")
+
+        with caplog.at_level("ERROR"):
+            results = self._save(
+                s3,
+                saver,
+                head=_on_key(s3.head_object, legacy, no_owner),
+                get=_on_key(s3.get_object, legacy, unreadable),
+            )
+        assert [r["statusCode"] for r in results] == [200]
+        assert results[0]["earlierObjectsLeft"] == [legacy]
+        assert sorted(_keys(s3, "metering/")) == sorted([key, legacy])
+        assert any(
+            r.levelname == "ERROR" and "may count it twice" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_a_forbidden_check_of_the_earlier_name_is_not_reported(self, aws):
+        # 403 is how S3 answers for a missing object when the caller may not
+        # list the bucket, so on such a bucket it means no earlier object; were
+        # it reported, every write with an earlier name would be counted.
+        s3 = aws
+        saver = _saver(s3, _Sleeps())
+        legacy = "metering/no-such-earlier-object.parquet"
+
+        def forbidden(**kwargs):
+            raise _error("403", 403, "HeadObject")
+
+        with patch.object(
+            s3, "head_object", side_effect=_on_key(s3.head_object, legacy, forbidden)
+        ):
+            written = saver._save_records_as_parquet(
+                [{"document_id": "acme/W2.pdf"}],
+                "metering/current.parquet",
+                pa.schema([("document_id", pa.string())]),
+                document_id="acme/W2.pdf",
+                legacy_key=legacy,
+            )
+        assert written is True
+        assert saver._earlier_objects_left == []

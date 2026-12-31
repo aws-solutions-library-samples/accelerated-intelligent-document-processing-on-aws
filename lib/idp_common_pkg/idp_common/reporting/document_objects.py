@@ -66,6 +66,7 @@ from idp_common.reporting.object_names import (
     encode_name_component,
     legacy_document_name,
 )
+from idp_common.utils.transient_errors import is_transient_error
 
 logger = logging.getLogger(__name__)
 
@@ -471,8 +472,6 @@ def delete_every_version(
         # code. The exception is raised from one built from it, a transient code
         # (``SlowDown``) first, so a caller's retry can tell a throttle it should
         # ride out from a refusal it should not.
-        from idp_common.utils.transient_errors import is_transient_error
-
         causes = [_per_key_error(error) for error in errors]
         cause = next((c for c in causes if is_transient_error(c)), causes[0])
         raise RuntimeError(

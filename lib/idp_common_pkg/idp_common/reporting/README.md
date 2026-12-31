@@ -791,12 +791,17 @@ carries that key's code. `document_objects.delete_every_version` therefore raise
 its `RuntimeError` from a `ClientError` built from the per-key error (a transient
 code such as `SlowDown` first), so a throttled removal of an earlier-named object is
 retried like a throttled write and a refusal such as `AccessDenied` is not. A removal
-that still fails, or an earlier object whose owner cannot be checked, leaves the
-document's rows under both names, so it can be counted twice: the writer logs an
-ERROR naming the object, `save()` lists it in the data set's result as
-`earlierObjectsLeft`, and the Lambda logs an ERROR and adds a `ReportingDataNotSaved`
-datapoint for that data set. The data set is not named in `notSaved`, because its
-rows were saved, so the tracker still writes the usage marker.
+that still fails, or an earlier object whose owner cannot be checked (a `HeadObject`
+that fails, or an object with no owner metadata that cannot be read or holds no
+usable `document_id`), leaves the document's rows under both names, so it can be
+counted twice. In either case the writer logs an ERROR naming the object, `save()`
+lists it in the data set's result as `earlierObjectsLeft`, and the Lambda logs an
+ERROR and adds a `ReportingDataNotSaved` datapoint for that data set. The data set is
+not named in `notSaved`, because its rows were saved, so the tracker still writes the
+usage marker. A `HeadObject` on the earlier name answered 403 is read as no object
+and is not reported, because that is how S3 answers for a missing object when the
+caller may not list the bucket, and an object that is there answers 200 to a caller
+that may read it.
 
 The window is shared by the whole `save()` call and is not restarted for each data set,
 so a data set written late gets what is left of it. `save()` therefore writes

@@ -70,6 +70,10 @@ _OWNER_METADATA_KEY = OWNER_METADATA_KEY
 _ABSENT = "absent"
 _MIXED = "mixed"
 _UNREADABLE = "unreadable"
+# Returned for a ``HeadObject`` answered 403, which is how S3 answers for a
+# missing object when the caller may not list the bucket; an object that is
+# there answers 200 to a caller that may read it. Treated as no object.
+_FORBIDDEN = "forbidden"
 
 # The reporting S3 client makes one attempt per call: ``ReportingS3Retry``
 # (``s3_retry.py``) is the only retry ladder for the writer's object calls.
@@ -271,8 +275,9 @@ class SaveReportingData:
         in its metadata; one written by an earlier release is read instead.
         Rows of more than one document return ``_MIXED``, and an object S3
         refuses to return (for example one encrypted with a key this function
-        cannot use) returns ``_UNREADABLE``. A ``HeadObject`` that fails other
-        than with a 404 returns None, so the write goes ahead (see below).
+        cannot use) returns ``_UNREADABLE``. A ``HeadObject`` answered 403 returns
+        ``_FORBIDDEN``, and one that fails otherwise (other than with a 404)
+        returns None; for both the write goes ahead (see below).
         """
         try:
             head = self._s3_retry.call(
@@ -295,7 +300,7 @@ class SaveReportingData:
                 logger.warning(
                     f"Could not check whether {s3_key} exists ({code}); writing it"
                 )
-                return None
+                return _FORBIDDEN
             # Any other failure is not transient or has outlasted the writer's
             # retries (``s3_retry.py``). The names
             # are injective, so the write goes ahead rather than losing the
@@ -367,7 +372,7 @@ class SaveReportingData:
         # owner check below costs a request only when an object is in place.
         if not self._put_parquet(records, s3_key, schema, metadata, if_absent=True):
             stored = self._stored_document_digest(s3_key)
-            if stored not in (_ABSENT, None, digest):
+            if stored not in (_ABSENT, _FORBIDDEN, None, digest):
                 logger.error(
                     f"Not writing s3://{self.reporting_bucket}/{s3_key} for document "
                     f"{document_id}: the object there holds another document's rows"
@@ -376,7 +381,16 @@ class SaveReportingData:
             self._put_parquet(records, s3_key, schema, metadata)
         if legacy_key and legacy_key != s3_key:
             try:
-                if self._stored_document_digest(legacy_key) == digest:
+                earlier = self._stored_document_digest(legacy_key)
+                if earlier in (None, _UNREADABLE):
+                    # Whose rows the earlier object holds is unknown, so it is
+                    # left in place; it may be this document's, so it is
+                    # reported as left, like a removal that failed.
+                    raise RuntimeError(
+                        f"the owner of the earlier object could not be checked "
+                        f"({'unreadable' if earlier == _UNREADABLE else 'unknown'})"
+                    )
+                if earlier == digest:
                     # Every version, so the moved rows are not left behind as a
                     # noncurrent version a later deletion of the document,
                     # which looks only at current names, cannot reach.
