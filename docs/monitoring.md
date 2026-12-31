@@ -807,9 +807,18 @@ that was not saved is therefore reported on its own:
   ERROR line naming the data sets that were not saved. The tracker records an
   execution's usage as reported only when `metering` was saved.
 
-No alarm watches this metric. While it has data, the named data sets are missing from
-the reporting database for those documents: their rows do not appear in Athena, the
-Analytics agent's answers or the rollups. Reprocessing a document writes them again.
+No alarm watches this metric. A datapoint means one of two things for that document,
+and the ERROR line tells them apart:
+
+- **Not saved** (`was not saved`): the data set's rows are missing from the reporting
+  database, so they do not appear in Athena, the Analytics agent's answers or the
+  rollups. Reprocessing the document writes them again.
+- **Saved with an earlier object left** (`was saved ... but its earlier object(s)
+  ... could not be removed`): the rows are present twice, once under the current name
+  and once in the object the line names, so the document is counted twice.
+  Reprocessing does not fix this. Delete the named object from the reporting bucket
+  (every version of it, if the bucket is versioned) once you have checked that it
+  holds only that document's rows.
 See [Reporting Database](reporting-database.md#object-and-table-names).
 
 ## Log Groups

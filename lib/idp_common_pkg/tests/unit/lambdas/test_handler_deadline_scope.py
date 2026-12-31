@@ -8,9 +8,10 @@ retry ladders they reach stop before the function is killed: both extraction
 handlers, the assessment handler, the evaluation handler, the OCR handler (whose
 Textract Insights backend waits for job slots, #2662) and the reporting writer (whose
 S3 writes back off under throttling). ``set_lambda_deadline_epoch`` writes process-wide
-state as well as a ContextVar, and each of them used to leave both set when it
-returned, so whatever ran next in the same process read a deadline belonging to an
-invocation that had already ended. In a test run that is every later test on the same
+state as well as a ContextVar, and each handler other than the reporting writer used
+to leave both set when it returned, so whatever ran next in the same process read a
+deadline belonging to an invocation that had already ended. The reporting writer has
+published its deadline inside the scope since it began publishing one. In a test run that is every later test on the same
 worker: once the 300 s the handler tests publish had passed, the retry ladders in
 ``tests/unit/utils/test_image_rejection_not_retried.py`` gave up after their first
 failure, and four of its tests failed only in a whole-suite run.

@@ -196,3 +196,25 @@ def test_an_earlier_object_left_is_logged_and_counted_but_not_named_not_saved(ca
     assert _data_sets(put_metric) == ["metering"]
     errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
     assert any("old.parquet" in m and "'metering'" in m for m in errors)
+
+
+@pytest.mark.unit
+def test_a_data_set_that_failed_and_left_an_earlier_object_is_reported_once(caplog):
+    # One section's earlier object could not be removed, then another section's
+    # write failed: the data set is not saved, and that is the one report.
+    response, put_metric = _run(
+        [
+            {
+                "statusCode": 500,
+                "body": "Error saving sections: SlowDown",
+                "data_type": "sections",
+                "earlierObjectsLeft": ["document_sections/old.parquet"],
+            },
+        ],
+        caplog,
+    )
+    assert response["notSaved"] == ["sections"]
+    assert _data_sets(put_metric) == ["sections"]
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1
+    assert "was not saved" in errors[0]

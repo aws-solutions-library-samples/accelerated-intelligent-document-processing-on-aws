@@ -119,7 +119,8 @@ def _report_earlier_objects_left(document_id: str, results: List[Any]) -> None:
         if not isinstance(result, dict):
             continue
         left = result.get("earlierObjectsLeft")
-        if not left:
+        # A data set that also failed is reported once, as not saved.
+        if not left or _not_saved([result]):
             continue
         data_type = str(result.get("data_type") or "unknown")
         logger.error(
