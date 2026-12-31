@@ -1,60 +1,60 @@
 {
   "ablation": "CF-02",
-  "verdict": "Claude Haiku 5.5 is a good place to start. On RealKIE invoices, reviewing the 30% of values it was least sure of found 2.6 times as many wrong values as reviewing a random 30% (this ratio is ECARB). That's as many as Claude Sonnet 5.5 and Claude Sonnet 5.6, for a fifth of the cost. Amazon Nova Lite, the preset's default, did no better than a random review (1.0 times). Test it on your own documents.",
+  "max_failed": {},
+  "verdict": "Claude Haiku 5.5 is a good place to start. On RealKIE invoices, reviewing the 30% of values it was least sure of found 2.4 times as many wrong values as reviewing a random 30% (this ratio is ECARB). That's within the noise of Claude Sonnet 5.5 (2.7 times), for a fifth of the cost; Claude Sonnet 5.6 found measurably more (2.9 times), for about five times the cost. Amazon Nova Lite, the preset's default, did no better than a random review (1.0 times). Test it on your own documents.",
   "runs": {
     "realkie": {
       "Amazon Nova Lite (preset default)": [
-        "RealKIE-FCC-Verified-20261224-095219",
-        "RealKIE-FCC-Verified-20261224-095225",
-        "RealKIE-FCC-Verified-20261224-095231"
+        "RealKIE-FCC-Verified-20261231-062227",
+        "RealKIE-FCC-Verified-20261231-062232",
+        "RealKIE-FCC-Verified-20261231-062237"
       ],
       "Claude Haiku 5.5": [
-        "RealKIE-FCC-Verified-20261224-095435",
-        "RealKIE-FCC-Verified-20261224-095638",
-        "RealKIE-FCC-Verified-20261224-095842"
+        "RealKIE-FCC-Verified-20261231-062426",
+        "RealKIE-FCC-Verified-20261231-062758",
+        "RealKIE-FCC-Verified-20261231-062808"
       ],
       "Amazon Nova 2 Lite": [
-        "RealKIE-FCC-Verified-20261224-095239",
-        "RealKIE-FCC-Verified-20261224-095422",
-        "RealKIE-FCC-Verified-20261224-095416"
+        "RealKIE-FCC-Verified-20261231-062244",
+        "RealKIE-FCC-Verified-20261231-062421",
+        "RealKIE-FCC-Verified-20261231-062416"
       ],
       "Claude Sonnet 5.5": [
-        "RealKIE-FCC-Verified-20261224-095856",
-        "RealKIE-FCC-Verified-20261224-100010",
-        "RealKIE-FCC-Verified-20261224-100002"
+        "RealKIE-FCC-Verified-20261231-062833",
+        "RealKIE-FCC-Verified-20261231-063007",
+        "RealKIE-FCC-Verified-20261231-062839"
       ],
       "Claude Sonnet 5.6": [
-        "RealKIE-FCC-Verified-20261224-100049",
-        "RealKIE-FCC-Verified-20261224-100148",
-        "RealKIE-FCC-Verified-20261224-100241"
+        "RealKIE-FCC-Verified-20261231-063028",
+        "RealKIE-FCC-Verified-20261231-063230",
+        "RealKIE-FCC-Verified-20261231-063300"
       ]
     }
   },
   "finding": {
-    "release": "0.7.1.dev1-a78e7ec",
+    "release": "0.7.1",
     "measured": "December 2026",
-    "data": "sha256:aec4fa067556"
+    "data": "sha256:0e1c06fc6b1a"
   },
-  "max_failed": {},
-  "stack": "b71b-bench",
+  "stack": "IDPUpg070071",
   "region": "us-west-2",
-  "release": "0.7.1.dev1-a78e7ec",
+  "release": "0.7.1",
   "measured": "December 2026",
   "cache_isolated": [
-    "RealKIE-FCC-Verified-20261224-095219",
-    "RealKIE-FCC-Verified-20261224-095225",
-    "RealKIE-FCC-Verified-20261224-095231",
-    "RealKIE-FCC-Verified-20261224-095239",
-    "RealKIE-FCC-Verified-20261224-095416",
-    "RealKIE-FCC-Verified-20261224-095422",
-    "RealKIE-FCC-Verified-20261224-095435",
-    "RealKIE-FCC-Verified-20261224-095638",
-    "RealKIE-FCC-Verified-20261224-095842",
-    "RealKIE-FCC-Verified-20261224-095856",
-    "RealKIE-FCC-Verified-20261224-100002",
-    "RealKIE-FCC-Verified-20261224-100010",
-    "RealKIE-FCC-Verified-20261224-100049",
-    "RealKIE-FCC-Verified-20261224-100148",
-    "RealKIE-FCC-Verified-20261224-100241"
+    "RealKIE-FCC-Verified-20261231-062227",
+    "RealKIE-FCC-Verified-20261231-062232",
+    "RealKIE-FCC-Verified-20261231-062237",
+    "RealKIE-FCC-Verified-20261231-062244",
+    "RealKIE-FCC-Verified-20261231-062416",
+    "RealKIE-FCC-Verified-20261231-062421",
+    "RealKIE-FCC-Verified-20261231-062426",
+    "RealKIE-FCC-Verified-20261231-062758",
+    "RealKIE-FCC-Verified-20261231-062808",
+    "RealKIE-FCC-Verified-20261231-062833",
+    "RealKIE-FCC-Verified-20261231-062839",
+    "RealKIE-FCC-Verified-20261231-063007",
+    "RealKIE-FCC-Verified-20261231-063028",
+    "RealKIE-FCC-Verified-20261231-063230",
+    "RealKIE-FCC-Verified-20261231-063300"
   ]
 }

@@ -1,82 +1,82 @@
 {
-  "release": "0.7.1.dev1-a78e7ec",
+  "release": "0.7.1",
   "measured": "December 2026",
   "region": "us-west-2",
-  "source": "Test Studio runs RealKIE-FCC-Verified-20261224-075851, RealKIE-FCC-Verified-20261224-080127, RealKIE-FCC-Verified-20261224-080351, Fake-W2-Tax-Forms-20261224-080626, Fake-W2-Tax-Forms-20261224-080759, Fake-W2-Tax-Forms-20261224-080922, DocSplit-Poly-Seq-20261224-081056, DocSplit-Poly-Seq-20261224-081312, DocSplit-Poly-Seq-20261224-081528",
-  "verdict": "With the baseline setup and 20 documents sent at once to a stack doing nothing else, a RealKIE invoice (4 pages on average) took 27 seconds at the median and 59 seconds at the 95th percentile, a W-2 form 25 and 28 seconds, and a DocSplit packet (15 pages on average) 52 and 66 seconds. Those runs processed about 49 pages per minute of invoices, 25 of W-2 forms and 229 of packets. The times end where Test Studio's evaluation starts. A run's throughput depends on how quickly its 20 documents were started as well as on how long each took, so it is not the stack's capacity: a larger batch is limited by the stack's concurrency limit (100 workflows by default; these runs used 20) and by the account's Bedrock and Textract quotas. Time it on your own documents and volumes.",
+  "source": "Test Studio runs RealKIE-FCC-Verified-20261231-183005, RealKIE-FCC-Verified-20261231-183229, RealKIE-FCC-Verified-20261231-183512, Fake-W2-Tax-Forms-20261231-183756, Fake-W2-Tax-Forms-20261231-183929, Fake-W2-Tax-Forms-20261231-184101, DocSplit-Poly-Seq-20261231-184244, DocSplit-Poly-Seq-20261231-184500, DocSplit-Poly-Seq-20261231-184727",
+  "verdict": "With the baseline setup and 20 documents sent at once to a stack doing nothing else, a RealKIE invoice (4 pages on average) took 28 seconds at the median and 57 seconds at the 95th percentile, a W-2 form 25 and 28 seconds, and a DocSplit packet (15 pages on average) 56 and 68 seconds. Those runs processed about 50 pages per minute of invoices, 26 of W-2 forms and 225 of packets. The times end where Test Studio's evaluation starts. A run's throughput depends on how quickly its 20 documents were started as well as on how long each took, so it is not the stack's capacity: a larger batch is limited by the stack's concurrency limit (100 workflows by default; these runs used 20) and by the account's Bedrock and Textract quotas. Time it on your own documents and volumes.",
   "finding": {
-    "release": "0.7.1.dev1-a78e7ec",
+    "release": "0.7.1",
     "measured": "December 2026",
-    "data": "sha256:8212c05b11d4"
+    "data": "sha256:28f90981a4b0"
   },
   "cells": {
     "realkie|Baseline setup|weighted_accuracy": {
-      "mean": 0.789208,
-      "se": 0.034641
+      "mean": 0.793181,
+      "se": 0.035361
     },
     "realkie|Baseline setup|extraction_tokens": {
-      "mean": 6785.563786,
-      "se": 10.053518
+      "mean": 6795.020576,
+      "se": 8.935072
     },
     "realkie|Baseline setup|scoring_tokens": {
-      "mean": 9693.246914,
-      "se": 218.994225
+      "mean": 9929.374486,
+      "se": 54.532297
     },
     "realkie|Baseline setup|total_tokens": {
-      "mean": 16478.8107,
-      "se": 225.021285
+      "mean": 16724.395062,
+      "se": 55.343665
     },
     "realkie|Baseline setup|median_seconds": {
-      "mean": 31.618687,
-      "se": 4.363317
+      "mean": 30.672035,
+      "se": 1.359512
     },
     "realkie|Baseline setup|p50_seconds": {
-      "mean": 27.435,
-      "se": 3.02918
+      "mean": 27.785,
+      "se": 1.416775
     },
     "realkie|Baseline setup|p95_seconds": {
-      "mean": 58.5034,
-      "se": 4.120127
+      "mean": 57.381067,
+      "se": 3.945947
     },
     "realkie|Baseline setup|docs_per_minute": {
-      "mean": 12.054998,
-      "se": 0.55267
+      "mean": 12.273087,
+      "se": 1.070314
     },
     "realkie|Baseline setup|pages_per_minute": {
-      "mean": 48.822744,
-      "se": 2.238312
+      "mean": 49.706002,
+      "se": 4.334772
     },
     "realkie|Baseline setup|list_recall": {
-      "mean": 0.249077,
-      "se": 0.006652
+      "mean": 0.271635,
+      "se": 0.005402
     },
     "realkie|Baseline setup|list_precision": {
-      "mean": 0.25917,
-      "se": 0.003513
+      "mean": 0.277706,
+      "se": 0.011155
     },
     "realkie|Baseline setup|all_fields_right": {
       "mean": 0.0,
       "se": 0.0
     },
     "realkie|Baseline setup|auroc": {
-      "mean": 0.867857,
-      "se": 0.019814
+      "mean": 0.869957,
+      "se": 0.012663
     },
     "realkie|Baseline setup|calibration_error": {
-      "mean": 0.162315,
-      "se": 0.003802
+      "mean": 0.154334,
+      "se": 0.008423
     },
     "realkie|Baseline setup|errors_caught_30": {
-      "mean": 0.771425,
-      "se": 0.052843
+      "mean": 0.755613,
+      "se": 0.027154
     },
     "realkie|Baseline setup|errors_caught_30_random": {
-      "mean": 0.298119,
-      "se": 5.6e-05
+      "mean": 0.29924,
+      "se": 0.000263
     },
     "realkie|Baseline setup|ecarb_30": {
-      "mean": 2.587625,
-      "se": 0.177075
+      "mean": 2.524954,
+      "se": 0.088679
     },
     "realkie|Baseline setup|page_accuracy": {
       "mean": 1.0,
@@ -103,56 +103,56 @@
       "se": 0.0
     },
     "realkie|Baseline setup|extraction_cost_per_1000_docs": {
-      "mean": 3.279324,
-      "se": 0.024194
+      "mean": 3.271221,
+      "se": 0.019903
     },
     "fake_w2|Baseline setup|weighted_accuracy": {
-      "mean": 0.996275,
-      "se": 0.001684
+      "mean": 0.996962,
+      "se": 0.001565
     },
     "fake_w2|Baseline setup|extraction_tokens": {
-      "mean": 7428.466667,
-      "se": 18.516982
+      "mean": 7432.1,
+      "se": 20.292384
     },
     "fake_w2|Baseline setup|scoring_tokens": {
-      "mean": 10648.816667,
-      "se": 22.681313
+      "mean": 10773.333333,
+      "se": 94.835209
     },
     "fake_w2|Baseline setup|total_tokens": {
-      "mean": 18077.283333,
-      "se": 32.827356
+      "mean": 18205.433333,
+      "se": 75.025242
     },
     "fake_w2|Baseline setup|median_seconds": {
-      "mean": 27.970113,
-      "se": 0.052507
+      "mean": 28.223349,
+      "se": 0.150547
     },
     "fake_w2|Baseline setup|p50_seconds": {
-      "mean": 25.0635,
-      "se": 0.217098
+      "mean": 25.492333,
+      "se": 0.191892
     },
     "fake_w2|Baseline setup|p95_seconds": {
-      "mean": 27.9793,
-      "se": 0.296237
+      "mean": 27.529067,
+      "se": 0.315197
     },
     "fake_w2|Baseline setup|docs_per_minute": {
-      "mean": 24.940491,
-      "se": 1.178609
+      "mean": 25.556662,
+      "se": 0.60793
     },
     "fake_w2|Baseline setup|pages_per_minute": {
-      "mean": 24.940491,
-      "se": 1.178609
+      "mean": 25.556662,
+      "se": 0.60793
     },
     "fake_w2|Baseline setup|all_fields_right": {
-      "mean": 0.783333,
-      "se": 0.044096
+      "mean": 0.766667,
+      "se": 0.016667
     },
     "fake_w2|Baseline setup|auroc": {
-      "mean": 0.999124,
-      "se": 0.000441
+      "mean": 0.998971,
+      "se": 0.000544
     },
     "fake_w2|Baseline setup|calibration_error": {
-      "mean": 0.047369,
-      "se": 0.000371
+      "mean": 0.049396,
+      "se": 0.000637
     },
     "fake_w2|Baseline setup|errors_caught_30": {
       "mean": 1.0,
@@ -191,48 +191,48 @@
       "se": 0.0
     },
     "fake_w2|Baseline setup|extraction_cost_per_1000_docs": {
-      "mean": 1.401827,
-      "se": 0.016782
+      "mean": 1.390577,
+      "se": 0.00461
     },
     "docsplit|Baseline setup|weighted_accuracy": {
-      "mean": 0.321972,
-      "se": 0.028159
+      "mean": 0.324418,
+      "se": 0.029614
     },
     "docsplit|Baseline setup|classification_tokens": {
-      "mean": 5946.904922,
-      "se": 5.561413
+      "mean": 6035.069351,
+      "se": 94.608644
     },
     "docsplit|Baseline setup|extraction_tokens": {
-      "mean": 6851.099553,
-      "se": 25.007046
+      "mean": 6788.446309,
+      "se": 36.725149
     },
     "docsplit|Baseline setup|scoring_tokens": {
-      "mean": 8030.267338,
-      "se": 32.573193
+      "mean": 7950.998881,
+      "se": 34.239023
     },
     "docsplit|Baseline setup|total_tokens": {
-      "mean": 20828.271812,
-      "se": 56.416411
+      "mean": 20774.514541,
+      "se": 133.121072
     },
     "docsplit|Baseline setup|median_seconds": {
-      "mean": 55.13796,
-      "se": 4.183543
+      "mean": 59.47785,
+      "se": 6.096159
     },
     "docsplit|Baseline setup|p50_seconds": {
-      "mean": 51.784667,
-      "se": 4.433738
+      "mean": 56.1025,
+      "se": 6.146037
     },
     "docsplit|Baseline setup|p95_seconds": {
-      "mean": 65.521,
-      "se": 4.032413
+      "mean": 68.492233,
+      "se": 5.411835
     },
     "docsplit|Baseline setup|docs_per_minute": {
-      "mean": 15.369201,
-      "se": 0.382545
+      "mean": 15.085577,
+      "se": 0.121225
     },
     "docsplit|Baseline setup|pages_per_minute": {
-      "mean": 229.001099,
-      "se": 5.699921
+      "mean": 224.775102,
+      "se": 1.806253
     },
     "docsplit|Baseline setup|list_precision": {
       "mean": 0.0,
@@ -243,48 +243,48 @@
       "se": 0.0
     },
     "docsplit|Baseline setup|calibration_error": {
-      "mean": 0.880017,
-      "se": 0.000494
+      "mean": 0.878841,
+      "se": 0.001305
     },
     "docsplit|Baseline setup|errors_caught_30": {
-      "mean": 0.298665,
-      "se": 0.000381
+      "mean": 0.29972,
+      "se": 7.1e-05
     },
     "docsplit|Baseline setup|errors_caught_30_random": {
-      "mean": 0.298665,
-      "se": 0.000381
+      "mean": 0.29972,
+      "se": 7.1e-05
     },
     "docsplit|Baseline setup|ecarb_30": {
       "mean": 1.0,
       "se": 0.0
     },
     "docsplit|Baseline setup|page_accuracy": {
-      "mean": 0.900447,
-      "se": 0.011017
+      "mean": 0.885906,
+      "se": 0.02563
     },
     "docsplit|Baseline setup|section_accuracy": {
       "mean": 0.796296,
-      "se": 0.02963
+      "se": 0.040741
     },
     "docsplit|Baseline setup|grouping_score": {
-      "mean": 0.908746,
-      "se": 0.0061
+      "mean": 0.918179,
+      "se": 0.012199
     },
     "docsplit|Baseline setup|boundary_accuracy": {
-      "mean": 0.824403,
-      "se": 0.019481
+      "mean": 0.819998,
+      "se": 0.038475
     },
     "docsplit|Baseline setup|label_accuracy": {
-      "mean": 0.934666,
-      "se": 0.022095
+      "mean": 0.958081,
+      "se": 0.011167
     },
     "docsplit|Baseline setup|classification_cost_per_1000_docs": {
-      "mean": 31.581914,
-      "se": 0.161327
+      "mean": 31.61902,
+      "se": 0.256993
     },
     "docsplit|Baseline setup|extraction_cost_per_1000_docs": {
-      "mean": 11.445674,
-      "se": 0.063697
+      "mean": 11.22565,
+      "se": 0.07179
     }
   },
   "sample": {
@@ -378,70 +378,70 @@
   "usage": {
     "realkie|Baseline setup": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5462.0,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 30014.65,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25351.4,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5165.55,
-        "textract/analyze_document-Layout|pages": 4.05
-      },
-      {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5649.35,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 29827.3,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25329.95,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4865.0,
-        "textract/analyze_document-Layout|pages": 4.05
-      },
-      {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 8243.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 7962.65,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 29550.6,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25389.25,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5368.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25359.2,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5249.45,
+        "textract/analyze_document-Layout|pages": 4.05
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 7273.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 29550.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25443.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5077.3,
+        "textract/analyze_document-Layout|pages": 4.05
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 7273.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 29550.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25450.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5459.15,
         "textract/analyze_document-Layout|pages": 4.05
       }
     ],
     "fake_w2|Baseline setup": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 3659.1,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4750.15,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4671.65,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4932.05,
-        "textract/analyze_document-Layout|pages": 1.0
-      },
-      {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 3599.8,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4809.45,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4671.6,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5039.95,
-        "textract/analyze_document-Layout|pages": 1.0
-      },
-      {
         "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 3708.0,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4701.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4671.55,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5151.8,
+        "textract/analyze_document-Layout|pages": 1.0
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 3914.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4495.25,
         "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4671.6,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5017.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4983.2,
+        "textract/analyze_document-Layout|pages": 1.0
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 3756.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4652.35,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 4671.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5238.8,
         "textract/analyze_document-Layout|pages": 1.0
       }
     ],
     "docsplit|Baseline setup": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 16898.15,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 105344.4,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 175579.45,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11434.15,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 17885.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 104549.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 179368.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11049.85,
         "textract/analyze_document-Layout|pages": 14.9
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 17593.05,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 105344.7,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 175722.55,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11111.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 15964.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 104879.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 175078.2,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 10072.5,
         "textract/analyze_document-Layout|pages": 14.9
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 17894.6,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 105749.9,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 176279.9,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12071.5,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 18098.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 104626.75,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 175623.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 11424.6,
         "textract/analyze_document-Layout|pages": 14.9
       }
     ]
@@ -467,14 +467,14 @@
       },
       "documents": 60,
       "long_documents": 0,
-      "requests": 127,
+      "requests": 129,
       "long_requests": 0,
       "unsized_documents": 0,
       "by_step": {
         "Assessment": {
           "documents": 60,
           "long_documents": 0,
-          "requests": 67,
+          "requests": 69,
           "long_requests": 0,
           "unsized_documents": 0
         },
@@ -544,37 +544,37 @@
         }
       },
       "documents": 60,
-      "long_documents": 25,
-      "requests": 778,
-      "long_requests": 25,
+      "long_documents": 24,
+      "requests": 741,
+      "long_requests": 24,
       "unsized_documents": 0,
       "by_step": {
         "Assessment": {
           "documents": 60,
-          "long_documents": 1,
-          "requests": 359,
-          "long_requests": 1,
+          "long_documents": 0,
+          "requests": 340,
+          "long_requests": 0,
           "unsized_documents": 0
         },
         "Classification": {
           "documents": 60,
           "long_documents": 24,
-          "requests": 60,
+          "requests": 61,
           "long_requests": 24,
           "unsized_documents": 0
         },
         "Extraction": {
           "documents": 60,
           "long_documents": 0,
-          "requests": 359,
+          "requests": 340,
           "long_requests": 0,
           "unsized_documents": 0
         }
       },
       "surcharge": [
-        0.02151715,
-        0.02114194,
-        0.02417125
+        0.02124908,
+        0.02098376,
+        0.02131783
       ],
       "unsized_ceiling": [
         0.0,
@@ -586,20 +586,20 @@
   "per_doc": {
     "realkie|Baseline setup": {
       "033f718b16cb597c065930410752c294.pdf": {
-        "list_score": 0.8,
+        "list_score": 0.864691,
         "list_rows": 10,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.978723,
-        "cost": 0.014603
+        "weighted_accuracy": 0.985605,
+        "cost": 0.01468
       },
       "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
-        "list_score": 0.266667,
+        "list_score": 0.3,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.687943,
-        "cost": 0.007021
+        "weighted_accuracy": 0.691489,
+        "cost": 0.006856
       },
       "08e2649c3291ee569a116260d46e9866.pdf": {
         "list_score": 0.0,
@@ -607,7 +607,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.680851,
-        "cost": 0.006641
+        "cost": 0.006695
       },
       "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
         "list_score": 0.584742,
@@ -615,23 +615,23 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.866306,
-        "cost": 0.027987
+        "cost": 0.027885
       },
       "1220d048d2a75d910c52e7f290e32ca0.pdf": {
-        "list_score": 0.289518,
+        "list_score": 0.194805,
         "list_rows": 11,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.477608,
-        "cost": 0.031367
+        "weighted_accuracy": 0.467532,
+        "cost": 0.03099
       },
       "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
-        "list_score": 0.469412,
+        "list_score": 0.581176,
         "list_rows": 20,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.922278,
-        "cost": 0.070358
+        "weighted_accuracy": 0.934168,
+        "cost": 0.071162
       },
       "1b238269de30dec67297e7ad8630116e.pdf": {
         "list_score": 0.666667,
@@ -639,55 +639,55 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.916869,
-        "cost": 0.007369
+        "cost": 0.007294
       },
       "1b26192b674944e82347df9cfa3288ff.pdf": {
-        "list_score": 0.015,
+        "list_score": 0.02,
         "list_rows": 80,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.824291,
-        "cost": 0.057572
+        "weighted_accuracy": 0.753901,
+        "cost": 0.0587
       },
       "21762bcc61029b7a5020647d7ced6aa5.pdf": {
-        "list_score": 0.8,
+        "list_score": 0.733333,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.519307,
-        "cost": 0.044872
+        "weighted_accuracy": 0.512214,
+        "cost": 0.044991
       },
       "26372a567adab41e404cab267067d73f.pdf": {
-        "list_score": 0.8,
+        "list_score": 0.733333,
         "list_rows": 6,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.978723,
-        "cost": 0.007679
+        "weighted_accuracy": 0.971631,
+        "cost": 0.007578
       },
       "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
-        "list_score": 0.4,
+        "list_score": 0.379487,
         "list_rows": 11,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.843972,
-        "cost": 0.031676
+        "weighted_accuracy": 0.841789,
+        "cost": 0.031793
       },
       "33fe0051cbf2e777e47a1e717091c61f.pdf": {
-        "list_score": 0.25,
+        "list_score": 0.2875,
         "list_rows": 12,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.678866,
-        "cost": 0.052245
+        "weighted_accuracy": 0.682856,
+        "cost": 0.052496
       },
       "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
-        "list_score": 0.797436,
+        "list_score": 0.8,
         "list_rows": 4,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.552919,
-        "cost": 0.007467
+        "weighted_accuracy": 0.553191,
+        "cost": 0.00743
       },
       "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
         "list_score": 0.577056,
@@ -695,7 +695,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.791885,
-        "cost": 0.034295
+        "cost": 0.035015
       },
       "3b9f33e058641d47cf2ebe76b9382648.pdf": {
         "list_score": 0.0,
@@ -703,7 +703,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.680851,
-        "cost": 0.006735
+        "cost": 0.006733
       },
       "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
         "list_score": 0.618124,
@@ -711,15 +711,15 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.888453,
-        "cost": 0.021768
+        "cost": 0.022446
       },
       "3dabc131205d3a2c74a73eb545494d3f.pdf": {
-        "list_score": 0.8272,
+        "list_score": 0.835714,
         "list_rows": 4,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.981617,
-        "cost": 0.012887
+        "weighted_accuracy": 0.982523,
+        "cost": 0.012599
       },
       "4d96667dff249bbfb513294f95313b71.pdf": {
         "list_score": 0.005797,
@@ -727,267 +727,266 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.894234,
-        "cost": 0.029655
+        "cost": 0.029585
       },
       "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
         "list_score": 0.555556,
         "list_rows": 3,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.739953,
-        "cost": 0.007045
+        "weighted_accuracy": 0.881797,
+        "cost": 0.007134
       },
       "536c5c90c803552970cad769b6caef45.pdf": {
-        "list_score": 0.600595,
+        "list_score": 0.666071,
         "list_rows": 16,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.878515,
-        "cost": 0.040369
+        "weighted_accuracy": 0.885481,
+        "cost": 0.038653
       }
     },
     "fake_w2|Baseline setup": {
       "w2_test_0000.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.991087,
-        "cost": 0.008135
+        "weighted_accuracy": 0.998663,
+        "cost": 0.00807
       },
       "w2_test_0001.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.008285
+        "cost": 0.008043
       },
       "w2_test_0002.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.984848,
-        "cost": 0.008054
+        "weighted_accuracy": 1.0,
+        "cost": 0.008156
       },
       "w2_test_0003.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007926
+        "cost": 0.00815
       },
       "w2_test_0004.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007933
+        "cost": 0.008088
       },
       "w2_test_0005.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.997869,
-        "cost": 0.008125
+        "cost": 0.008147
       },
       "w2_test_0006.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007951
+        "cost": 0.008077
       },
       "w2_test_0007.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.008011
+        "cost": 0.008067
       },
       "w2_test_0008.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007882
+        "cost": 0.007804
       },
       "w2_test_0009.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.008132
+        "cost": 0.007764
       },
       "w2_test_0010.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.997159,
-        "cost": 0.007811
+        "weighted_accuracy": 0.995739,
+        "cost": 0.008211
       },
       "w2_test_0011.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.977273,
-        "cost": 0.008048
+        "cost": 0.008101
       },
       "w2_test_0012.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007988
+        "cost": 0.007918
       },
       "w2_test_0013.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007737
+        "cost": 0.007946
       },
       "w2_test_0014.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.00766
+        "cost": 0.007839
       },
       "w2_test_0015.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007689
+        "cost": 0.007658
       },
       "w2_test_0016.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007933
+        "cost": 0.008287
       },
       "w2_test_0017.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.007852
+        "cost": 0.007819
       },
       "w2_test_0018.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.977273,
-        "cost": 0.008048
+        "cost": 0.007946
       },
       "w2_test_0019.jpg": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.007915
+        "weighted_accuracy": 0.992424,
+        "cost": 0.008083
       }
     },
     "docsplit|Baseline setup": {
       "packet_0001.pdf": {
         "boundary_accuracy": 0.8333,
         "label_accuracy": 0.866667,
-        "weighted_accuracy": 0.425253,
-        "cost": 0.192267
+        "weighted_accuracy": 0.413131,
+        "cost": 0.194775
       },
       "packet_0002.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.09375,
-        "cost": 0.067591
+        "weighted_accuracy": 0.104167,
+        "cost": 0.068605
       },
       "packet_0003.pdf": {
-        "boundary_accuracy": 0.916667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.425121,
-        "cost": 0.093791
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.958333,
+        "weighted_accuracy": 0.415232,
+        "cost": 0.093722
       },
       "packet_0004.pdf": {
-        "boundary_accuracy": 0.8,
-        "label_accuracy": 0.75,
-        "weighted_accuracy": 0.348148,
-        "cost": 0.060566
+        "boundary_accuracy": 0.933333,
+        "label_accuracy": 0.783333,
+        "weighted_accuracy": 0.362963,
+        "cost": 0.058811
       },
       "packet_0005.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.347222,
-        "cost": 0.03657
+        "cost": 0.036794
       },
       "packet_0006.pdf": {
-        "boundary_accuracy": 0.533333,
-        "label_accuracy": 0.666667,
-        "weighted_accuracy": 0.375971,
-        "cost": 0.191025
+        "boundary_accuracy": 0.466667,
+        "label_accuracy": 0.833333,
+        "weighted_accuracy": 0.362963,
+        "cost": 0.186592
       },
       "packet_0007.pdf": {
         "boundary_accuracy": 0.733333,
-        "label_accuracy": 0.916667,
-        "weighted_accuracy": 0.328042,
-        "cost": 0.094783
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.333333,
+        "cost": 0.097619
       },
       "packet_0008.pdf": {
-        "boundary_accuracy": 0.333333,
-        "label_accuracy": 0.0,
-        "weighted_accuracy": 0.505509,
-        "cost": 0.124597
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.546032,
+        "cost": 0.104098
       },
       "packet_0009.pdf": {
-        "boundary_accuracy": 0.5,
+        "boundary_accuracy": 0.666667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.2,
-        "cost": 0.07059
+        "weighted_accuracy": 0.244444,
+        "cost": 0.067136
       },
       "packet_0010.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.916667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.289474,
-        "cost": 0.104713
+        "weighted_accuracy": 0.383459,
+        "cost": 0.105104
       },
       "packet_0011.pdf": {
-        "boundary_accuracy": 0.904767,
-        "label_accuracy": 0.952367,
-        "weighted_accuracy": 0.396171,
-        "cost": 0.1737
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 0.904767,
+        "weighted_accuracy": 0.376023,
+        "cost": 0.173411
       },
       "packet_0012.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.561404,
-        "cost": 0.179081
+        "weighted_accuracy": 0.570175,
+        "cost": 0.180022
       },
       "packet_0013.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.254386,
-        "cost": 0.099139
+        "weighted_accuracy": 0.236842,
+        "cost": 0.098961
       },
       "packet_0014.pdf": {
-        "boundary_accuracy": 0.833333,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.141684,
-        "cost": 0.185243
+        "weighted_accuracy": 0.081301,
+        "cost": 0.183716
       },
       "packet_0015.pdf": {
-        "boundary_accuracy": 0.75,
+        "boundary_accuracy": 0.833333,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.166667,
-        "cost": 0.063699
+        "weighted_accuracy": 0.177778,
+        "cost": 0.063212
       },
       "packet_0016.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.388128,
-        "cost": 0.175661
+        "weighted_accuracy": 0.367485,
+        "cost": 0.175925
       },
       "packet_0017.pdf": {
         "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.425,
-        "cost": 0.192865
+        "weighted_accuracy": 0.45,
+        "cost": 0.188182
       },
       "packet_0018.pdf": {
         "boundary_accuracy": 0.6,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.340426,
-        "cost": 0.084435
+        "weighted_accuracy": 0.294852,
+        "cost": 0.084282
       },
       "packet_0019.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.904733,
-        "weighted_accuracy": 0.288197,
-        "cost": 0.172631
+        "label_accuracy": 0.8571,
+        "weighted_accuracy": 0.282061,
+        "cost": 0.172025
       },
       "packet_0020.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.138889,
-        "cost": 0.08232
+        "cost": 0.08243
       }
     }
   },

@@ -195,6 +195,33 @@ It is per configuration profile, so a multi-record corpus can have it while the
 rest of a deployment does not. With it off the extraction prompt and the forced
 toolSpec are byte-identical to earlier releases.
 
+### 3a. Detection on sharded Advanced sections (measured on v0.7.1)
+
+Everything above is Simple mode, where the whole section is one request. Since 0.7.1
+detection also covers a **sharded Advanced section** (#772): each shard is asked how many
+records its own pages hold and the section reports the largest answer as a lower bound
+("at least N"). The `midetectadv` suite measured it on the published v0.7.1 build
+(stack `IDPUpg070071`, us-west-2, 2026-12-31; Claude Sonnet 4.6, Textract TABLES,
+`separate` confidence, 3 repeats, 18 runs) with detection
+on and off on three documents:
+
+| document | records | detection on: warning | recall / cell acc (both arms) | cost/doc, on vs off (mean of 3) |
+|---|---:|---|---|---|
+| `scale_1200` (1,200 rows, 25 pages) | 1 | none, 3 of 3 | 1.000 / 1.000 | $0.7315 vs $0.7571 |
+| `twodocs_2x600` (two 600-row statements) | 2 | "at least 2", 3 of 3 | 1.000 / 1.000 | $0.7898 vs $0.7820 |
+| `threedocs_3x400` (three 400-row statements) | 3 | "at least 2", 3 of 3 | 1.000 / 1.000 | $0.8041 vs $0.7957 |
+
+So on sharded sections detection **finds the merged records on every run and raises no
+false alarm on the single-record document**, and on the three-statement document it
+under-counts, as a lower bound must when no shard holds all three. Every transaction row
+was extracted in both arms; the warning on the multi-statement documents is the
+configuration finding described above, not a loss. The cost difference is inside each
+pair's own three-run range, with extraction input tokens about 1–2% and output tokens
+about 3–6% higher with detection on. The data is
+`benchmarks/results/v0.7.1/midetectadv/`, and the
+[Configuration Guidance](../config-guidance.md#x-aws-idp-multi-instance-and-extractionmulti_instance_detection)
+carries the same measurement.
+
 ## Limitations
 
 - **Detection numbers alone cannot establish data loss.** "Each of those 18

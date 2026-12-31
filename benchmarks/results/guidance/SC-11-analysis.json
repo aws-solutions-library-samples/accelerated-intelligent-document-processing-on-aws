@@ -2,61 +2,70 @@
   "ablation": "SC-11",
   "dataset": "docsplit",
   "manifest": "benchmarks/results/guidance/manifests/SC-11.json",
-  "release": "0.6.15.dev1",
-  "measured": "November 2026",
+  "release": "0.7.1",
+  "measured": "December 2026",
   "scope": "common",
   "packets": {
     "analysed": [
+      "packet_0001.pdf",
+      "packet_0002.pdf",
+      "packet_0003.pdf",
+      "packet_0004.pdf",
       "packet_0005.pdf",
+      "packet_0006.pdf",
+      "packet_0007.pdf",
+      "packet_0008.pdf",
+      "packet_0009.pdf",
+      "packet_0010.pdf",
+      "packet_0011.pdf",
+      "packet_0012.pdf",
+      "packet_0013.pdf",
       "packet_0014.pdf",
       "packet_0015.pdf",
       "packet_0016.pdf",
+      "packet_0017.pdf",
+      "packet_0018.pdf",
       "packet_0020.pdf"
     ],
-    "n": 5,
+    "n": 19,
     "scored_by_some_run": 20,
     "left_out": {
-      "packet_0001.pdf": 4,
-      "packet_0002.pdf": 2,
-      "packet_0003.pdf": 1,
-      "packet_0004.pdf": 2,
-      "packet_0006.pdf": 1,
-      "packet_0007.pdf": 2,
-      "packet_0008.pdf": 2,
-      "packet_0009.pdf": 1,
-      "packet_0010.pdf": 3,
-      "packet_0011.pdf": 1,
-      "packet_0012.pdf": 1,
-      "packet_0013.pdf": 2,
-      "packet_0017.pdf": 2,
-      "packet_0018.pdf": 1,
-      "packet_0019.pdf": 3
+      "packet_0019.pdf": 1
     },
     "analysed_ground_truth": {
-      "packets": 5,
-      "pages": 66,
-      "true_sections": 20,
+      "packets": 19,
+      "pages": 280,
+      "true_sections": 83,
       "pages_per_packet": {
         "min": 5,
-        "median": 13,
+        "median": 15,
         "max": 20
       },
       "sections_per_packet": {
         "min": 2,
         "median": 4,
-        "max": 6
+        "max": 8
       },
       "pages_distribution": {
         "5": 1,
-        "9": 1,
+        "8": 1,
+        "9": 2,
+        "11": 1,
+        "12": 1,
         "13": 1,
-        "19": 1,
-        "20": 1
+        "14": 2,
+        "15": 1,
+        "16": 2,
+        "19": 2,
+        "20": 5
       },
       "packets_with_same_class_adjacent": [],
       "packets_repeating_a_class": [
+        "packet_0003.pdf",
+        "packet_0007.pdf",
         "packet_0014.pdf",
-        "packet_0016.pdf"
+        "packet_0016.pdf",
+        "packet_0017.pdf"
       ],
       "true_sections_without_pages": 0
     },
@@ -112,9 +121,9 @@
     ],
     "chosen": "automatic",
     "analysed_counts": [
-      2,
-      1,
-      2
+      6,
+      6,
+      7
     ],
     "all_scored_counts": [
       6,
@@ -125,75 +134,75 @@
   "values": {
     "Page by page \u00b7 Amazon Nova 2 Lite": {
       "runs": [
-        "DocSplit-Poly-Seq-20261116-172703",
-        "DocSplit-Poly-Seq-20261116-172704",
-        "DocSplit-Poly-Seq-20261116-172709"
+        "DocSplit-Poly-Seq-20261231-152151",
+        "DocSplit-Poly-Seq-20261231-152156",
+        "DocSplit-Poly-Seq-20261231-152146"
       ],
       "packets_per_run": [
-        5,
-        5,
-        5
+        19,
+        19,
+        19
       ],
       "section_accuracy": {
-        "mean": 0.566667,
-        "se": 0.033333,
+        "mean": 0.494403,
+        "se": 0.023767,
         "runs": 3,
         "per_run": [
-          0.533333,
-          0.533333,
-          0.633333
+          0.541479,
+          0.476566,
+          0.465163
         ]
       },
       "section_accuracy_by_length": {
         "5-12 pages": {
           "cell": {
-            "mean": 0.5,
-            "se": 0.0,
+            "mean": 0.475926,
+            "se": 0.050749,
             "runs": 3,
             "per_run": [
-              0.5,
-              0.5,
-              0.5
+              0.572222,
+              0.455556,
+              0.4
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            6,
+            6,
+            6
           ]
         },
         "13-18 pages": {
           "cell": {
-            "mean": 0.666667,
-            "se": 0.166667,
+            "mean": 0.551852,
+            "se": 0.025171,
             "runs": 3,
             "per_run": [
-              0.5,
-              0.5,
-              1.0
+              0.586111,
+              0.566667,
+              0.502778
             ]
           },
           "packets_per_run": [
-            1,
-            1,
-            1
+            6,
+            6,
+            6
           ]
         },
         "19-20 pages": {
           "cell": {
-            "mean": 0.583333,
-            "se": 0.0,
+            "mean": 0.460998,
+            "se": 0.022094,
             "runs": 3,
             "per_run": [
-              0.583333,
-              0.583333,
-              0.583333
+              0.476871,
+              0.417347,
+              0.488776
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            7,
+            7,
+            7
           ]
         }
       },
@@ -205,13 +214,13 @@
         ],
         "section_accuracy_with": null,
         "section_accuracy_without": {
-          "mean": 0.566667,
-          "se": 0.033333,
+          "mean": 0.494403,
+          "se": 0.023767,
           "runs": 3,
           "per_run": [
-            0.533333,
-            0.533333,
-            0.633333
+            0.541479,
+            0.476566,
+            0.465163
           ]
         },
         "pairs_per_run": [
@@ -221,9 +230,9 @@
         ],
         "pairs_merged": null,
         "different_class_pairs_per_run": [
-          15,
-          15,
-          15
+          64,
+          64,
+          64
         ],
         "different_class_pairs_merged": {
           "mean": 0.0,
@@ -238,29 +247,29 @@
       },
       "errors": {
         "true_sections_per_run": [
-          20,
-          20,
-          20
+          83,
+          83,
+          83
         ],
         "shares": {
           "correct": {
-            "mean": 0.566667,
-            "se": 0.016667,
+            "mean": 0.526104,
+            "se": 0.021251,
             "runs": 3,
             "per_run": [
-              0.55,
-              0.55,
-              0.6
+              0.566265,
+              0.493976,
+              0.518072
             ]
           },
           "wrong_class": {
-            "mean": 0.0,
-            "se": 0.0,
+            "mean": 0.036145,
+            "se": 0.006956,
             "runs": 3,
             "per_run": [
-              0.0,
-              0.0,
-              0.0
+              0.024096,
+              0.048193,
+              0.036145
             ]
           },
           "merged": {
@@ -274,13 +283,13 @@
             ]
           },
           "split": {
-            "mean": 0.433333,
-            "se": 0.016667,
+            "mean": 0.437751,
+            "se": 0.01448,
             "runs": 3,
             "per_run": [
-              0.45,
-              0.45,
-              0.4
+              0.409639,
+              0.457831,
+              0.445783
             ]
           },
           "other": {
@@ -295,140 +304,165 @@
           }
         },
         "counts": {
-          "correct": 34,
-          "wrong_class": 0,
+          "correct": 131,
+          "wrong_class": 9,
           "merged": 0,
-          "split": 26,
+          "split": 109,
           "other": 0
         },
         "split_kind": {
-          "within": 26,
+          "within": 109,
           "across": 0
         }
       },
-      "top_confusions": [],
+      "top_confusions": [
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
+        },
+        {
+          "true": "email",
+          "predicted": "letter",
+          "count": 3
+        },
+        {
+          "true": "email",
+          "predicted": "memo",
+          "count": 3
+        }
+      ],
       "confidence": {
-        "n_right": 34,
-        "n_wrong": 0,
+        "n_right": 131,
+        "n_wrong": 9,
         "n_without_confidence": 0,
         "per_run_right_wrong": [
           [
-            11,
-            0
+            47,
+            2
           ],
           [
-            11,
-            0
+            41,
+            4
           ],
           [
-            12,
-            0
+            43,
+            3
           ]
         ],
-        "distinct_values": 1,
-        "share_at_most_common": 1.0,
-        "constant": true,
+        "distinct_values": 3,
+        "share_at_most_common": 0.978571,
+        "constant": false,
         "notes": [
-          "every section confidence is 0.95: AUROC not defined"
+          "nearly constant: 97.9% of sections at 0.95, so AUROC rests on the few that differ"
         ],
         "ece": {
-          "mean": 0.05,
-          "se": 0.0,
+          "mean": 0.020542,
+          "se": 0.009224,
           "runs": 3,
           "per_run": [
-            0.05,
-            0.05,
-            0.05
+            0.009694,
+            0.038889,
+            0.013043
           ]
         },
-        "auroc": null,
+        "auroc": {
+          "mean": 0.469604,
+          "se": 0.003123,
+          "runs": 3,
+          "per_run": [
+            0.468085,
+            0.47561,
+            0.465116
+          ]
+        },
         "pooled": {
-          "auroc": null,
-          "ece": 0.05
+          "auroc": 0.469466,
+          "ece": 0.013393
         }
       },
       "predicted_sections_per_packet": {
-        "mean": 6.866667,
-        "se": 0.066667,
+        "mean": 9.912281,
+        "se": 0.137022,
         "runs": 3,
         "per_run": [
-          6.8,
-          7.0,
-          6.8
+          9.684211,
+          10.157895,
+          9.894737
         ]
       }
     },
     "Holistic \u00b7 Amazon Nova 2 Lite": {
       "runs": [
-        "DocSplit-Poly-Seq-20261116-172705",
-        "DocSplit-Poly-Seq-20261116-172707",
-        "DocSplit-Poly-Seq-20261116-172706"
+        "DocSplit-Poly-Seq-20261231-152201",
+        "DocSplit-Poly-Seq-20261231-152607",
+        "DocSplit-Poly-Seq-20261231-152614"
       ],
       "packets_per_run": [
-        5,
-        5,
-        5
+        19,
+        19,
+        19
       ],
       "section_accuracy": {
-        "mean": 0.738889,
-        "se": 0.022222,
+        "mean": 0.690476,
+        "se": 0.017388,
         "runs": 3,
         "per_run": [
-          0.716667,
-          0.716667,
-          0.783333
+          0.710902,
+          0.65589,
+          0.704637
         ]
       },
       "section_accuracy_by_length": {
         "5-12 pages": {
           "cell": {
-            "mean": 0.875,
-            "se": 0.0,
+            "mean": 0.769444,
+            "se": 0.01283,
             "runs": 3,
             "per_run": [
-              0.875,
-              0.875,
-              0.875
+              0.747222,
+              0.769444,
+              0.791667
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            6,
+            6,
+            6
           ]
         },
         "13-18 pages": {
           "cell": {
-            "mean": 1.0,
-            "se": 0.0,
+            "mean": 0.719444,
+            "se": 0.027778,
             "runs": 3,
             "per_run": [
-              1.0,
-              1.0,
-              1.0
+              0.775,
+              0.691667,
+              0.691667
             ]
           },
           "packets_per_run": [
-            1,
-            1,
-            1
+            6,
+            6,
+            6
           ]
         },
         "19-20 pages": {
           "cell": {
-            "mean": 0.472222,
-            "se": 0.055556,
+            "mean": 0.597959,
+            "se": 0.03535,
             "runs": 3,
             "per_run": [
-              0.416667,
-              0.416667,
-              0.583333
+              0.62483,
+              0.527891,
+              0.641156
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            7,
+            7,
+            7
           ]
         }
       },
@@ -440,13 +474,13 @@
         ],
         "section_accuracy_with": null,
         "section_accuracy_without": {
-          "mean": 0.738889,
-          "se": 0.022222,
+          "mean": 0.690476,
+          "se": 0.017388,
           "runs": 3,
           "per_run": [
-            0.716667,
-            0.716667,
-            0.783333
+            0.710902,
+            0.65589,
+            0.704637
           ]
         },
         "pairs_per_run": [
@@ -456,39 +490,69 @@
         ],
         "pairs_merged": null,
         "different_class_pairs_per_run": [
-          15,
-          15,
-          15
+          64,
+          64,
+          64
         ],
         "different_class_pairs_merged": {
-          "mean": 0.177778,
-          "se": 0.022222,
+          "mean": 0.161458,
+          "se": 0.01378,
           "runs": 3,
           "per_run": [
-            0.2,
-            0.2,
-            0.133333
+            0.140625,
+            0.1875,
+            0.15625
           ]
         }
       },
       "errors": {
         "true_sections_per_run": [
-          20,
-          20,
-          20
+          83,
+          83,
+          83
         ],
         "shares": {
           "correct": {
-            "mean": 0.683333,
-            "se": 0.033333,
+            "mean": 0.682731,
+            "se": 0.02236,
             "runs": 3,
             "per_run": [
-              0.65,
-              0.65,
-              0.75
+              0.710843,
+              0.638554,
+              0.698795
             ]
           },
           "wrong_class": {
+            "mean": 0.076305,
+            "se": 0.010626,
+            "runs": 3,
+            "per_run": [
+              0.072289,
+              0.096386,
+              0.060241
+            ]
+          },
+          "merged": {
+            "mean": 0.144578,
+            "se": 0.013912,
+            "runs": 3,
+            "per_run": [
+              0.120482,
+              0.168675,
+              0.144578
+            ]
+          },
+          "split": {
+            "mean": 0.096386,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.096386,
+              0.096386,
+              0.096386
+            ]
+          },
+          "other": {
             "mean": 0.0,
             "se": 0.0,
             "runs": 3,
@@ -497,173 +561,176 @@
               0.0,
               0.0
             ]
-          },
-          "merged": {
-            "mean": 0.2,
-            "se": 0.05,
-            "runs": 3,
-            "per_run": [
-              0.25,
-              0.25,
-              0.1
-            ]
-          },
-          "split": {
-            "mean": 0.1,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.1,
-              0.1,
-              0.1
-            ]
-          },
-          "other": {
-            "mean": 0.016667,
-            "se": 0.016667,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.05
-            ]
           }
         },
         "counts": {
-          "correct": 41,
-          "wrong_class": 0,
-          "merged": 12,
-          "split": 6,
-          "other": 1
+          "correct": 170,
+          "wrong_class": 19,
+          "merged": 36,
+          "split": 24,
+          "other": 0
         },
         "split_kind": {
           "within": 3,
-          "across": 3
+          "across": 21
         }
       },
-      "top_confusions": [],
+      "top_confusions": [
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 6
+        },
+        {
+          "true": "email",
+          "predicted": "letter",
+          "count": 4
+        },
+        {
+          "true": "questionnaire",
+          "predicted": "form",
+          "count": 3
+        },
+        {
+          "true": "memo",
+          "predicted": "scientific_publication",
+          "count": 2
+        },
+        {
+          "true": "form",
+          "predicted": "questionnaire",
+          "count": 1
+        }
+      ],
       "confidence": {
-        "n_right": 41,
-        "n_wrong": 0,
+        "n_right": 170,
+        "n_wrong": 19,
         "n_without_confidence": 0,
         "per_run_right_wrong": [
           [
-            13,
-            0
+            59,
+            6
           ],
           [
-            13,
-            0
+            53,
+            8
           ],
           [
-            15,
-            0
+            58,
+            5
           ]
         ],
-        "distinct_values": 5,
-        "share_at_most_common": 0.341463,
+        "distinct_values": 8,
+        "share_at_most_common": 0.587302,
         "constant": false,
-        "notes": [
-          "no wrong-class section carries a confidence: AUROC undefined"
-        ],
+        "notes": [],
         "ece": {
-          "mean": 0.024889,
-          "se": 0.001116,
+          "mean": 0.08131,
+          "se": 0.014682,
           "runs": 3,
           "per_run": [
-            0.026923,
-            0.023077,
-            0.024667
+            0.075385,
+            0.10918,
+            0.059365
           ]
         },
-        "auroc": null,
+        "auroc": {
+          "mean": 0.688198,
+          "se": 0.023153,
+          "runs": 3,
+          "per_run": [
+            0.644068,
+            0.698113,
+            0.722414
+          ]
+        },
         "pooled": {
-          "auroc": null,
-          "ece": 0.024878
+          "auroc": 0.68839,
+          "ece": 0.080952
         }
       },
       "predicted_sections_per_packet": {
-        "mean": 3.866667,
-        "se": 0.066667,
+        "mean": 4.333333,
+        "se": 0.035088,
         "runs": 3,
         "per_run": [
-          3.8,
-          3.8,
-          4.0
+          4.368421,
+          4.263158,
+          4.368421
         ]
       }
     },
     "Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": {
       "runs": [
-        "DocSplit-Poly-Seq-20261116-172710",
-        "DocSplit-Poly-Seq-20261116-172708",
-        "DocSplit-Poly-Seq-20261116-173502"
+        "DocSplit-Poly-Seq-20261231-152626",
+        "DocSplit-Poly-Seq-20261231-152619",
+        "DocSplit-Poly-Seq-20261231-152900"
       ],
       "packets_per_run": [
-        5,
-        5,
-        5
+        19,
+        19,
+        19
       ],
       "section_accuracy": {
-        "mean": 0.822222,
-        "se": 0.014699,
+        "mean": 0.650689,
+        "se": 0.018737,
         "runs": 3,
         "per_run": [
-          0.816667,
-          0.8,
-          0.85
+          0.68797,
+          0.635338,
+          0.628759
         ]
       },
       "section_accuracy_by_length": {
         "5-12 pages": {
           "cell": {
-            "mean": 0.666667,
-            "se": 0.041667,
+            "mean": 0.572222,
+            "se": 0.013889,
             "runs": 3,
             "per_run": [
-              0.75,
-              0.625,
-              0.625
+              0.586111,
+              0.586111,
+              0.544444
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            6,
+            6,
+            6
           ]
         },
         "13-18 pages": {
           "cell": {
-            "mean": 1.0,
-            "se": 0.0,
+            "mean": 0.695833,
+            "se": 0.012028,
             "runs": 3,
             "per_run": [
-              1.0,
-              1.0,
-              1.0
+              0.716667,
+              0.675,
+              0.695833
             ]
           },
           "packets_per_run": [
-            1,
-            1,
-            1
+            6,
+            6,
+            6
           ]
         },
         "19-20 pages": {
           "cell": {
-            "mean": 0.888889,
-            "se": 0.06054,
+            "mean": 0.679252,
+            "se": 0.035714,
             "runs": 3,
             "per_run": [
-              0.791667,
-              0.875,
-              1.0
+              0.75068,
+              0.643537,
+              0.643537
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            7,
+            7,
+            7
           ]
         }
       },
@@ -675,13 +742,13 @@
         ],
         "section_accuracy_with": null,
         "section_accuracy_without": {
-          "mean": 0.822222,
-          "se": 0.014699,
+          "mean": 0.650689,
+          "se": 0.018737,
           "runs": 3,
           "per_run": [
-            0.816667,
-            0.8,
-            0.85
+            0.68797,
+            0.635338,
+            0.628759
           ]
         },
         "pairs_per_run": [
@@ -691,66 +758,66 @@
         ],
         "pairs_merged": null,
         "different_class_pairs_per_run": [
-          15,
-          15,
-          15
+          64,
+          64,
+          64
         ],
         "different_class_pairs_merged": {
-          "mean": 0.044444,
-          "se": 0.022222,
+          "mean": 0.046875,
+          "se": 0.009021,
           "runs": 3,
           "per_run": [
-            0.0,
-            0.066667,
-            0.066667
+            0.03125,
+            0.0625,
+            0.046875
           ]
         }
       },
       "errors": {
         "true_sections_per_run": [
-          20,
-          20,
-          20
+          83,
+          83,
+          83
         ],
         "shares": {
           "correct": {
-            "mean": 0.816667,
-            "se": 0.016667,
+            "mean": 0.674699,
+            "se": 0.018404,
             "runs": 3,
             "per_run": [
-              0.8,
-              0.8,
-              0.85
+              0.710843,
+              0.662651,
+              0.650602
             ]
           },
           "wrong_class": {
-            "mean": 0.016667,
-            "se": 0.016667,
+            "mean": 0.040161,
+            "se": 0.004016,
             "runs": 3,
             "per_run": [
-              0.05,
-              0.0,
-              0.0
+              0.036145,
+              0.036145,
+              0.048193
             ]
           },
           "merged": {
-            "mean": 0.033333,
-            "se": 0.016667,
+            "mean": 0.044177,
+            "se": 0.010626,
             "runs": 3,
             "per_run": [
-              0.0,
-              0.05,
-              0.05
+              0.024096,
+              0.060241,
+              0.048193
             ]
           },
           "split": {
-            "mean": 0.133333,
-            "se": 0.016667,
+            "mean": 0.240964,
+            "se": 0.006956,
             "runs": 3,
             "per_run": [
-              0.15,
-              0.15,
-              0.1
+              0.228916,
+              0.240964,
+              0.253012
             ]
           },
           "other": {
@@ -765,146 +832,165 @@
           }
         },
         "counts": {
-          "correct": 49,
-          "wrong_class": 1,
-          "merged": 2,
-          "split": 8,
+          "correct": 168,
+          "wrong_class": 10,
+          "merged": 11,
+          "split": 60,
           "other": 0
         },
         "split_kind": {
-          "within": 6,
-          "across": 2
+          "within": 53,
+          "across": 7
         }
       },
       "top_confusions": [
         {
           "true": "questionnaire",
           "predicted": "form",
+          "count": 6
+        },
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
+        },
+        {
+          "true": "email",
+          "predicted": "memo",
           "count": 1
         }
       ],
       "confidence": {
-        "n_right": 49,
-        "n_wrong": 1,
+        "n_right": 168,
+        "n_wrong": 10,
         "n_without_confidence": 0,
         "per_run_right_wrong": [
           [
-            16,
-            1
+            59,
+            3
           ],
           [
-            16,
-            0
+            55,
+            3
           ],
           [
-            17,
-            0
+            54,
+            4
           ]
         ],
-        "distinct_values": 1,
-        "share_at_most_common": 1.0,
-        "constant": true,
+        "distinct_values": 2,
+        "share_at_most_common": 0.994382,
+        "constant": false,
         "notes": [
-          "every section confidence is 0.95: AUROC not defined"
+          "nearly constant: 99.4% of sections at 0.95, so AUROC rests on the few that differ"
         ],
         "ece": {
-          "mean": 0.036275,
-          "se": 0.013725,
+          "mean": 0.007722,
+          "se": 0.006053,
           "runs": 3,
           "per_run": [
-            0.008824,
-            0.05,
-            0.05
+            0.001613,
+            0.001724,
+            0.019828
           ]
         },
-        "auroc": null,
+        "auroc": {
+          "mean": 0.741627,
+          "se": 0.030774,
+          "runs": 3,
+          "per_run": [
+            0.765537,
+            0.778788,
+            0.680556
+          ]
+        },
         "pooled": {
-          "auroc": null,
-          "ece": 0.03
+          "auroc": 0.735714,
+          "ece": 0.006461
         }
       },
       "predicted_sections_per_packet": {
-        "mean": 4.733333,
-        "se": 0.066667,
+        "mean": 7.087719,
+        "se": 0.046417,
         "runs": 3,
         "per_run": [
-          4.8,
-          4.8,
-          4.6
+          7.0,
+          7.105263,
+          7.157895
         ]
       }
     },
     "Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": {
       "runs": [
-        "DocSplit-Poly-Seq-20261116-173535",
-        "DocSplit-Poly-Seq-20261116-173504",
-        "DocSplit-Poly-Seq-20261116-173830"
+        "DocSplit-Poly-Seq-20261231-152909",
+        "DocSplit-Poly-Seq-20261231-152935",
+        "DocSplit-Poly-Seq-20261231-152927"
       ],
       "packets_per_run": [
-        5,
-        5,
-        5
+        19,
+        19,
+        19
       ],
       "section_accuracy": {
-        "mean": 0.683333,
-        "se": 0.033333,
+        "mean": 0.563033,
+        "se": 0.032468,
         "runs": 3,
         "per_run": [
-          0.616667,
-          0.716667,
-          0.716667
+          0.627068,
+          0.540351,
+          0.521679
         ]
       },
       "section_accuracy_by_length": {
         "5-12 pages": {
           "cell": {
-            "mean": 0.625,
-            "se": 0.0,
+            "mean": 0.560185,
+            "se": 0.026708,
             "runs": 3,
             "per_run": [
-              0.625,
-              0.625,
-              0.625
+              0.508333,
+              0.575,
+              0.597222
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            6,
+            6,
+            6
           ]
         },
         "13-18 pages": {
           "cell": {
-            "mean": 1.0,
-            "se": 0.0,
+            "mean": 0.649074,
+            "se": 0.009259,
             "runs": 3,
             "per_run": [
-              1.0,
-              1.0,
-              1.0
+              0.658333,
+              0.658333,
+              0.630556
             ]
           },
           "packets_per_run": [
-            1,
-            1,
-            1
+            6,
+            6,
+            6
           ]
         },
         "19-20 pages": {
           "cell": {
-            "mean": 0.583333,
-            "se": 0.083333,
+            "mean": 0.491723,
+            "se": 0.105991,
             "runs": 3,
             "per_run": [
-              0.416667,
-              0.666667,
-              0.666667
+              0.702041,
+              0.409524,
+              0.363605
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            7,
+            7,
+            7
           ]
         }
       },
@@ -916,13 +1002,13 @@
         ],
         "section_accuracy_with": null,
         "section_accuracy_without": {
-          "mean": 0.683333,
-          "se": 0.033333,
+          "mean": 0.563033,
+          "se": 0.032468,
           "runs": 3,
           "per_run": [
-            0.616667,
-            0.716667,
-            0.716667
+            0.627068,
+            0.540351,
+            0.521679
           ]
         },
         "pairs_per_run": [
@@ -932,66 +1018,66 @@
         ],
         "pairs_merged": null,
         "different_class_pairs_per_run": [
-          15,
-          15,
-          15
+          64,
+          64,
+          64
         ],
         "different_class_pairs_merged": {
-          "mean": 0.244444,
-          "se": 0.058794,
+          "mean": 0.307292,
+          "se": 0.037558,
           "runs": 3,
           "per_run": [
-            0.333333,
-            0.133333,
-            0.266667
+            0.234375,
+            0.328125,
+            0.359375
           ]
         }
       },
       "errors": {
         "true_sections_per_run": [
-          20,
-          20,
-          20
+          83,
+          83,
+          83
         ],
         "shares": {
           "correct": {
-            "mean": 0.633333,
-            "se": 0.044096,
+            "mean": 0.558233,
+            "se": 0.042502,
             "runs": 3,
             "per_run": [
-              0.55,
-              0.7,
-              0.65
+              0.638554,
+              0.542169,
+              0.493976
             ]
           },
           "wrong_class": {
-            "mean": 0.066667,
-            "se": 0.016667,
+            "mean": 0.048193,
+            "se": 0.006956,
             "runs": 3,
             "per_run": [
-              0.05,
-              0.1,
-              0.05
+              0.048193,
+              0.060241,
+              0.036145
             ]
           },
           "merged": {
-            "mean": 0.25,
-            "se": 0.057735,
+            "mean": 0.253012,
+            "se": 0.041736,
             "runs": 3,
             "per_run": [
-              0.35,
-              0.15,
-              0.25
+              0.180723,
+              0.253012,
+              0.325301
             ]
           },
           "split": {
-            "mean": 0.05,
-            "se": 0.0,
+            "mean": 0.140562,
+            "se": 0.004016,
             "runs": 3,
             "per_run": [
-              0.05,
-              0.05,
-              0.05
+              0.13253,
+              0.144578,
+              0.144578
             ]
           },
           "other": {
@@ -1006,21 +1092,1799 @@
           }
         },
         "counts": {
-          "correct": 38,
-          "wrong_class": 4,
-          "merged": 15,
-          "split": 3,
+          "correct": 139,
+          "wrong_class": 12,
+          "merged": 63,
+          "split": 35,
           "other": 0
         },
         "split_kind": {
-          "within": 0,
-          "across": 3
+          "within": 2,
+          "across": 33
         }
       },
       "top_confusions": [
         {
           "true": "language",
           "predicted": "scientific_publication",
+          "count": 6
+        },
+        {
+          "true": "language",
+          "predicted": "news_article",
+          "count": 3
+        },
+        {
+          "true": "questionnaire",
+          "predicted": "form",
+          "count": 2
+        },
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 1
+        }
+      ],
+      "confidence": {
+        "n_right": 139,
+        "n_wrong": 12,
+        "n_without_confidence": 0,
+        "per_run_right_wrong": [
+          [
+            53,
+            4
+          ],
+          [
+            45,
+            5
+          ],
+          [
+            41,
+            3
+          ]
+        ],
+        "distinct_values": 3,
+        "share_at_most_common": 0.940397,
+        "constant": false,
+        "notes": [
+          "nearly constant: 94.0% of sections at 0.95, so AUROC rests on the few that differ"
+        ],
+        "ece": {
+          "mean": 0.074945,
+          "se": 0.015668,
+          "runs": 3,
+          "per_run": [
+            0.074561,
+            0.048,
+            0.102273
+          ]
+        },
+        "auroc": {
+          "mean": 0.904731,
+          "se": 0.083754,
+          "runs": 3,
+          "per_run": [
+            0.976415,
+            0.737778,
+            1.0
+          ]
+        },
+        "pooled": {
+          "auroc": 0.881894,
+          "ece": 0.053311
+        }
+      },
+      "predicted_sections_per_packet": {
+        "mean": 4.0,
+        "se": 0.109561,
+        "runs": 3,
+        "per_run": [
+          4.210526,
+          3.947368,
+          3.842105
+        ]
+      }
+    },
+    "Page by page \u00b7 Claude Haiku 5.5": {
+      "runs": [
+        "DocSplit-Poly-Seq-20261231-153226",
+        "DocSplit-Poly-Seq-20261231-153238",
+        "DocSplit-Poly-Seq-20261231-153233"
+      ],
+      "packets_per_run": [
+        19,
+        19,
+        19
+      ],
+      "section_accuracy": {
+        "mean": 0.634628,
+        "se": 0.015557,
+        "runs": 3,
+        "per_run": [
+          0.611654,
+          0.627945,
+          0.664286
+        ]
+      },
+      "section_accuracy_by_length": {
+        "5-12 pages": {
+          "cell": {
+            "mean": 0.572222,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.572222,
+              0.572222,
+              0.572222
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "13-18 pages": {
+          "cell": {
+            "mean": 0.711111,
+            "se": 0.027778,
+            "runs": 3,
+            "per_run": [
+              0.683333,
+              0.683333,
+              0.766667
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "19-20 pages": {
+          "cell": {
+            "mean": 0.622562,
+            "se": 0.020814,
+            "runs": 3,
+            "per_run": [
+              0.584014,
+              0.628231,
+              0.655442
+            ]
+          },
+          "packets_per_run": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      "same_class_adjacent": {
+        "packets_with_per_run": [
+          0,
+          0,
+          0
+        ],
+        "section_accuracy_with": null,
+        "section_accuracy_without": {
+          "mean": 0.634628,
+          "se": 0.015557,
+          "runs": 3,
+          "per_run": [
+            0.611654,
+            0.627945,
+            0.664286
+          ]
+        },
+        "pairs_per_run": [
+          0,
+          0,
+          0
+        ],
+        "pairs_merged": null,
+        "different_class_pairs_per_run": [
+          64,
+          64,
+          64
+        ],
+        "different_class_pairs_merged": {
+          "mean": 0.0,
+          "se": 0.0,
+          "runs": 3,
+          "per_run": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "errors": {
+        "true_sections_per_run": [
+          83,
+          83,
+          83
+        ],
+        "shares": {
+          "correct": {
+            "mean": 0.658635,
+            "se": 0.010626,
+            "runs": 3,
+            "per_run": [
+              0.638554,
+              0.662651,
+              0.674699
+            ]
+          },
+          "wrong_class": {
+            "mean": 0.036145,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.036145,
+              0.036145,
+              0.036145
+            ]
+          },
+          "merged": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "split": {
+            "mean": 0.305221,
+            "se": 0.010626,
+            "runs": 3,
+            "per_run": [
+              0.325301,
+              0.301205,
+              0.289157
+            ]
+          },
+          "other": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "counts": {
+          "correct": 164,
+          "wrong_class": 9,
+          "merged": 0,
+          "split": 76,
+          "other": 0
+        },
+        "split_kind": {
+          "within": 76,
+          "across": 0
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "questionnaire",
+          "predicted": "form",
+          "count": 6
+        },
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
+        }
+      ],
+      "confidence": {
+        "n_right": 164,
+        "n_wrong": 9,
+        "n_without_confidence": 0,
+        "per_run_right_wrong": [
+          [
+            53,
+            3
+          ],
+          [
+            55,
+            3
+          ],
+          [
+            56,
+            3
+          ]
+        ],
+        "distinct_values": 47,
+        "share_at_most_common": 0.196532,
+        "constant": false,
+        "notes": [],
+        "ece": {
+          "mean": 0.07961,
+          "se": 0.004745,
+          "runs": 3,
+          "per_run": [
+            0.087458,
+            0.080305,
+            0.071066
+          ]
+        },
+        "auroc": {
+          "mean": 0.962612,
+          "se": 0.007936,
+          "runs": 3,
+          "per_run": [
+            0.977987,
+            0.951515,
+            0.958333
+          ]
+        },
+        "pooled": {
+          "auroc": 0.962737,
+          "ece": 0.065456
+        }
+      },
+      "predicted_sections_per_packet": {
+        "mean": 8.017544,
+        "se": 0.185667,
+        "runs": 3,
+        "per_run": [
+          8.368421,
+          7.736842,
+          7.947368
+        ]
+      }
+    },
+    "Holistic \u00b7 Claude Haiku 5.5": {
+      "runs": [
+        "DocSplit-Poly-Seq-20261231-153250",
+        "DocSplit-Poly-Seq-20261231-153637",
+        "DocSplit-Poly-Seq-20261231-153737"
+      ],
+      "packets_per_run": [
+        19,
+        19,
+        19
+      ],
+      "section_accuracy": {
+        "mean": 0.785965,
+        "se": 0.00718,
+        "runs": 3,
+        "per_run": [
+          0.795614,
+          0.77193,
+          0.790351
+        ]
+      },
+      "section_accuracy_by_length": {
+        "5-12 pages": {
+          "cell": {
+            "mean": 0.725,
+            "se": 0.030046,
+            "runs": 3,
+            "per_run": [
+              0.666667,
+              0.741667,
+              0.766667
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "13-18 pages": {
+          "cell": {
+            "mean": 0.805556,
+            "se": 0.024216,
+            "runs": 3,
+            "per_run": [
+              0.85,
+              0.766667,
+              0.8
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "19-20 pages": {
+          "cell": {
+            "mean": 0.821429,
+            "se": 0.019048,
+            "runs": 3,
+            "per_run": [
+              0.859524,
+              0.802381,
+              0.802381
+            ]
+          },
+          "packets_per_run": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      "same_class_adjacent": {
+        "packets_with_per_run": [
+          0,
+          0,
+          0
+        ],
+        "section_accuracy_with": null,
+        "section_accuracy_without": {
+          "mean": 0.785965,
+          "se": 0.00718,
+          "runs": 3,
+          "per_run": [
+            0.795614,
+            0.77193,
+            0.790351
+          ]
+        },
+        "pairs_per_run": [
+          0,
+          0,
+          0
+        ],
+        "pairs_merged": null,
+        "different_class_pairs_per_run": [
+          64,
+          64,
+          64
+        ],
+        "different_class_pairs_merged": {
+          "mean": 0.036458,
+          "se": 0.005208,
+          "runs": 3,
+          "per_run": [
+            0.03125,
+            0.046875,
+            0.03125
+          ]
+        }
+      },
+      "errors": {
+        "true_sections_per_run": [
+          83,
+          83,
+          83
+        ],
+        "shares": {
+          "correct": {
+            "mean": 0.807229,
+            "se": 0.006956,
+            "runs": 3,
+            "per_run": [
+              0.807229,
+              0.795181,
+              0.819277
+            ]
+          },
+          "wrong_class": {
+            "mean": 0.040161,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.036145,
+              0.048193,
+              0.036145
+            ]
+          },
+          "merged": {
+            "mean": 0.044177,
+            "se": 0.008032,
+            "runs": 3,
+            "per_run": [
+              0.036145,
+              0.060241,
+              0.036145
+            ]
+          },
+          "split": {
+            "mean": 0.108434,
+            "se": 0.006956,
+            "runs": 3,
+            "per_run": [
+              0.120482,
+              0.096386,
+              0.108434
+            ]
+          },
+          "other": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "counts": {
+          "correct": 201,
+          "wrong_class": 10,
+          "merged": 11,
+          "split": 27,
+          "other": 0
+        },
+        "split_kind": {
+          "within": 24,
+          "across": 3
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "questionnaire",
+          "predicted": "form",
+          "count": 5
+        },
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
+        },
+        {
+          "true": "memo",
+          "predicted": "invoice",
+          "count": 2
+        }
+      ],
+      "confidence": {
+        "n_right": 201,
+        "n_wrong": 10,
+        "n_without_confidence": 0,
+        "per_run_right_wrong": [
+          [
+            67,
+            3
+          ],
+          [
+            66,
+            4
+          ],
+          [
+            68,
+            3
+          ]
+        ],
+        "distinct_values": 15,
+        "share_at_most_common": 0.246445,
+        "constant": false,
+        "notes": [],
+        "ece": {
+          "mean": 0.032894,
+          "se": 0.000846,
+          "runs": 3,
+          "per_run": [
+            0.034571,
+            0.031857,
+            0.032254
+          ]
+        },
+        "auroc": {
+          "mean": 0.7249,
+          "se": 0.054857,
+          "runs": 3,
+          "per_run": [
+            0.781095,
+            0.778409,
+            0.615196
+          ]
+        },
+        "pooled": {
+          "auroc": 0.73408,
+          "ece": 0.032891
+        }
+      },
+      "predicted_sections_per_packet": {
+        "mean": 5.789474,
+        "se": 0.132453,
+        "runs": 3,
+        "per_run": [
+          5.631579,
+          5.684211,
+          6.052632
+        ]
+      }
+    },
+    "Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
+      "runs": [
+        "DocSplit-Poly-Seq-20261231-153840",
+        "DocSplit-Poly-Seq-20261231-153747",
+        "DocSplit-Poly-Seq-20261231-153742"
+      ],
+      "packets_per_run": [
+        19,
+        19,
+        19
+      ],
+      "section_accuracy": {
+        "mean": 0.689996,
+        "se": 0.013346,
+        "runs": 3,
+        "per_run": [
+          0.716479,
+          0.679637,
+          0.673872
+        ]
+      },
+      "section_accuracy_by_length": {
+        "5-12 pages": {
+          "cell": {
+            "mean": 0.586111,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.586111,
+              0.586111,
+              0.586111
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "13-18 pages": {
+          "cell": {
+            "mean": 0.851389,
+            "se": 0.011111,
+            "runs": 3,
+            "per_run": [
+              0.8625,
+              0.829167,
+              0.8625
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "19-20 pages": {
+          "cell": {
+            "mean": 0.640703,
+            "se": 0.033691,
+            "runs": 3,
+            "per_run": [
+              0.703061,
+              0.631633,
+              0.587415
+            ]
+          },
+          "packets_per_run": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      "same_class_adjacent": {
+        "packets_with_per_run": [
+          0,
+          0,
+          0
+        ],
+        "section_accuracy_with": null,
+        "section_accuracy_without": {
+          "mean": 0.689996,
+          "se": 0.013346,
+          "runs": 3,
+          "per_run": [
+            0.716479,
+            0.679637,
+            0.673872
+          ]
+        },
+        "pairs_per_run": [
+          0,
+          0,
+          0
+        ],
+        "pairs_merged": null,
+        "different_class_pairs_per_run": [
+          64,
+          64,
+          64
+        ],
+        "different_class_pairs_merged": {
+          "mean": 0.078125,
+          "se": 0.009021,
+          "runs": 3,
+          "per_run": [
+            0.0625,
+            0.078125,
+            0.09375
+          ]
+        }
+      },
+      "errors": {
+        "true_sections_per_run": [
+          83,
+          83,
+          83
+        ],
+        "shares": {
+          "correct": {
+            "mean": 0.706827,
+            "se": 0.01448,
+            "runs": 3,
+            "per_run": [
+              0.73494,
+              0.698795,
+              0.686747
+            ]
+          },
+          "wrong_class": {
+            "mean": 0.044177,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.036145,
+              0.048193,
+              0.048193
+            ]
+          },
+          "merged": {
+            "mean": 0.11245,
+            "se": 0.010626,
+            "runs": 3,
+            "per_run": [
+              0.096386,
+              0.108434,
+              0.13253
+            ]
+          },
+          "split": {
+            "mean": 0.136546,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.13253,
+              0.144578,
+              0.13253
+            ]
+          },
+          "other": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "counts": {
+          "correct": 176,
+          "wrong_class": 11,
+          "merged": 28,
+          "split": 34,
+          "other": 0
+        },
+        "split_kind": {
+          "within": 33,
+          "across": 1
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "questionnaire",
+          "predicted": "form",
+          "count": 8
+        },
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
+        }
+      ],
+      "confidence": {
+        "n_right": 176,
+        "n_wrong": 11,
+        "n_without_confidence": 0,
+        "per_run_right_wrong": [
+          [
+            61,
+            3
+          ],
+          [
+            58,
+            4
+          ],
+          [
+            57,
+            4
+          ]
+        ],
+        "distinct_values": 13,
+        "share_at_most_common": 0.294118,
+        "constant": false,
+        "notes": [],
+        "ece": {
+          "mean": 0.068563,
+          "se": 0.000607,
+          "runs": 3,
+          "per_run": [
+            0.068437,
+            0.067581,
+            0.069672
+          ]
+        },
+        "auroc": {
+          "mean": 0.952079,
+          "se": 0.003386,
+          "runs": 3,
+          "per_run": [
+            0.945355,
+            0.954741,
+            0.95614
+          ]
+        },
+        "pooled": {
+          "auroc": 0.951188,
+          "ece": 0.059786
+        }
+      },
+      "predicted_sections_per_packet": {
+        "mean": 6.070175,
+        "se": 0.017544,
+        "runs": 3,
+        "per_run": [
+          6.052632,
+          6.105263,
+          6.052632
+        ]
+      }
+    },
+    "Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
+      "runs": [
+        "DocSplit-Poly-Seq-20261231-154227",
+        "DocSplit-Poly-Seq-20261231-154428",
+        "DocSplit-Poly-Seq-20261231-154336"
+      ],
+      "packets_per_run": [
+        19,
+        19,
+        19
+      ],
+      "section_accuracy": {
+        "mean": 0.719006,
+        "se": 0.006126,
+        "runs": 3,
+        "per_run": [
+          0.721429,
+          0.728195,
+          0.707393
+        ]
+      },
+      "section_accuracy_by_length": {
+        "5-12 pages": {
+          "cell": {
+            "mean": 0.805556,
+            "se": 0.024216,
+            "runs": 3,
+            "per_run": [
+              0.766667,
+              0.85,
+              0.8
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "13-18 pages": {
+          "cell": {
+            "mean": 0.655556,
+            "se": 0.027778,
+            "runs": 3,
+            "per_run": [
+              0.683333,
+              0.683333,
+              0.6
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "19-20 pages": {
+          "cell": {
+            "mean": 0.699206,
+            "se": 0.018532,
+            "runs": 3,
+            "per_run": [
+              0.715306,
+              0.662245,
+              0.720068
+            ]
+          },
+          "packets_per_run": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      "same_class_adjacent": {
+        "packets_with_per_run": [
+          0,
+          0,
+          0
+        ],
+        "section_accuracy_with": null,
+        "section_accuracy_without": {
+          "mean": 0.719006,
+          "se": 0.006126,
+          "runs": 3,
+          "per_run": [
+            0.721429,
+            0.728195,
+            0.707393
+          ]
+        },
+        "pairs_per_run": [
+          0,
+          0,
+          0
+        ],
+        "pairs_merged": null,
+        "different_class_pairs_per_run": [
+          64,
+          64,
+          64
+        ],
+        "different_class_pairs_merged": {
+          "mean": 0.083333,
+          "se": 0.005208,
+          "runs": 3,
+          "per_run": [
+            0.078125,
+            0.09375,
+            0.078125
+          ]
+        }
+      },
+      "errors": {
+        "true_sections_per_run": [
+          83,
+          83,
+          83
+        ],
+        "shares": {
+          "correct": {
+            "mean": 0.738956,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.746988,
+              0.73494,
+              0.73494
+            ]
+          },
+          "wrong_class": {
+            "mean": 0.044177,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.048193,
+              0.036145,
+              0.048193
+            ]
+          },
+          "merged": {
+            "mean": 0.056225,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.060241,
+              0.060241,
+              0.048193
+            ]
+          },
+          "split": {
+            "mean": 0.160643,
+            "se": 0.008032,
+            "runs": 3,
+            "per_run": [
+              0.144578,
+              0.168675,
+              0.168675
+            ]
+          },
+          "other": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "counts": {
+          "correct": 184,
+          "wrong_class": 11,
+          "merged": 14,
+          "split": 40,
+          "other": 0
+        },
+        "split_kind": {
+          "within": 23,
+          "across": 17
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "questionnaire",
+          "predicted": "form",
+          "count": 8
+        },
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
+        }
+      ],
+      "confidence": {
+        "n_right": 184,
+        "n_wrong": 11,
+        "n_without_confidence": 0,
+        "per_run_right_wrong": [
+          [
+            62,
+            4
+          ],
+          [
+            61,
+            3
+          ],
+          [
+            61,
+            4
+          ]
+        ],
+        "distinct_values": 15,
+        "share_at_most_common": 0.323077,
+        "constant": false,
+        "notes": [],
+        "ece": {
+          "mean": 0.075417,
+          "se": 0.008761,
+          "runs": 3,
+          "per_run": [
+            0.074394,
+            0.060781,
+            0.091077
+          ]
+        },
+        "auroc": {
+          "mean": 0.966523,
+          "se": 0.013076,
+          "runs": 3,
+          "per_run": [
+            0.959677,
+            0.948087,
+            0.991803
+          ]
+        },
+        "pooled": {
+          "auroc": 0.964674,
+          "ece": 0.06
+        }
+      },
+      "predicted_sections_per_packet": {
+        "mean": 5.947368,
+        "se": 0.052632,
+        "runs": 3,
+        "per_run": [
+          5.842105,
+          6.0,
+          6.0
+        ]
+      }
+    },
+    "Page by page \u00b7 Claude Sonnet 5.5": {
+      "runs": [
+        "DocSplit-Poly-Seq-20261231-154604",
+        "DocSplit-Poly-Seq-20261231-154450",
+        "DocSplit-Poly-Seq-20261231-154818"
+      ],
+      "packets_per_run": [
+        19,
+        19,
+        19
+      ],
+      "section_accuracy": {
+        "mean": 0.703843,
+        "se": 0.008571,
+        "runs": 3,
+        "per_run": [
+          0.686717,
+          0.711779,
+          0.713033
+        ]
+      },
+      "section_accuracy_by_length": {
+        "5-12 pages": {
+          "cell": {
+            "mean": 0.6,
+            "se": 0.027778,
+            "runs": 3,
+            "per_run": [
+              0.572222,
+              0.572222,
+              0.655556
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "13-18 pages": {
+          "cell": {
+            "mean": 0.786111,
+            "se": 0.027778,
+            "runs": 3,
+            "per_run": [
+              0.758333,
+              0.841667,
+              0.758333
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "19-20 pages": {
+          "cell": {
+            "mean": 0.722336,
+            "se": 0.001134,
+            "runs": 3,
+            "per_run": [
+              0.723469,
+              0.720068,
+              0.723469
+            ]
+          },
+          "packets_per_run": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      "same_class_adjacent": {
+        "packets_with_per_run": [
+          0,
+          0,
+          0
+        ],
+        "section_accuracy_with": null,
+        "section_accuracy_without": {
+          "mean": 0.703843,
+          "se": 0.008571,
+          "runs": 3,
+          "per_run": [
+            0.686717,
+            0.711779,
+            0.713033
+          ]
+        },
+        "pairs_per_run": [
+          0,
+          0,
+          0
+        ],
+        "pairs_merged": null,
+        "different_class_pairs_per_run": [
+          64,
+          64,
+          64
+        ],
+        "different_class_pairs_merged": {
+          "mean": 0.0,
+          "se": 0.0,
+          "runs": 3,
+          "per_run": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "errors": {
+        "true_sections_per_run": [
+          83,
+          83,
+          83
+        ],
+        "shares": {
+          "correct": {
+            "mean": 0.730924,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.722892,
+              0.73494,
+              0.73494
+            ]
+          },
+          "wrong_class": {
+            "mean": 0.012048,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.012048,
+              0.012048,
+              0.012048
+            ]
+          },
+          "merged": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "split": {
+            "mean": 0.257028,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.26506,
+              0.253012,
+              0.253012
+            ]
+          },
+          "other": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "counts": {
+          "correct": 182,
+          "wrong_class": 3,
+          "merged": 0,
+          "split": 64,
+          "other": 0
+        },
+        "split_kind": {
+          "within": 64,
+          "across": 0
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
+        }
+      ],
+      "confidence": {
+        "n_right": 182,
+        "n_wrong": 3,
+        "n_without_confidence": 0,
+        "per_run_right_wrong": [
+          [
+            60,
+            1
+          ],
+          [
+            61,
+            1
+          ],
+          [
+            61,
+            1
+          ]
+        ],
+        "distinct_values": 40,
+        "share_at_most_common": 0.281081,
+        "constant": false,
+        "notes": [],
+        "ece": {
+          "mean": 0.053882,
+          "se": 0.000903,
+          "runs": 3,
+          "per_run": [
+            0.054501,
+            0.055041,
+            0.052103
+          ]
+        },
+        "auroc": {
+          "mean": 0.931421,
+          "se": 0.018991,
+          "runs": 3,
+          "per_run": [
+            0.95,
+            0.893443,
+            0.95082
+          ]
+        },
+        "pooled": {
+          "auroc": 0.93315,
+          "ece": 0.053878
+        }
+      },
+      "predicted_sections_per_packet": {
+        "mean": 7.263158,
+        "se": 0.030387,
+        "runs": 3,
+        "per_run": [
+          7.263158,
+          7.210526,
+          7.315789
+        ]
+      }
+    },
+    "Holistic \u00b7 Claude Sonnet 5.5": {
+      "runs": [
+        "DocSplit-Poly-Seq-20261231-154843",
+        "DocSplit-Poly-Seq-20261231-154850",
+        "DocSplit-Poly-Seq-20261231-154948"
+      ],
+      "packets_per_run": [
+        19,
+        19,
+        19
+      ],
+      "section_accuracy": {
+        "mean": 0.870029,
+        "se": 0.007806,
+        "runs": 3,
+        "per_run": [
+          0.880702,
+          0.874561,
+          0.854825
+        ]
+      },
+      "section_accuracy_by_length": {
+        "5-12 pages": {
+          "cell": {
+            "mean": 0.777778,
+            "se": 0.011111,
+            "runs": 3,
+            "per_run": [
+              0.8,
+              0.766667,
+              0.766667
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "13-18 pages": {
+          "cell": {
+            "mean": 0.959722,
+            "se": 0.006944,
+            "runs": 3,
+            "per_run": [
+              0.966667,
+              0.966667,
+              0.945833
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "19-20 pages": {
+          "cell": {
+            "mean": 0.872222,
+            "se": 0.010499,
+            "runs": 3,
+            "per_run": [
+              0.87619,
+              0.888095,
+              0.852381
+            ]
+          },
+          "packets_per_run": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      "same_class_adjacent": {
+        "packets_with_per_run": [
+          0,
+          0,
+          0
+        ],
+        "section_accuracy_with": null,
+        "section_accuracy_without": {
+          "mean": 0.870029,
+          "se": 0.007806,
+          "runs": 3,
+          "per_run": [
+            0.880702,
+            0.874561,
+            0.854825
+          ]
+        },
+        "pairs_per_run": [
+          0,
+          0,
+          0
+        ],
+        "pairs_merged": null,
+        "different_class_pairs_per_run": [
+          64,
+          64,
+          64
+        ],
+        "different_class_pairs_merged": {
+          "mean": 0.0,
+          "se": 0.0,
+          "runs": 3,
+          "per_run": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "errors": {
+        "true_sections_per_run": [
+          83,
+          83,
+          83
+        ],
+        "shares": {
+          "correct": {
+            "mean": 0.875502,
+            "se": 0.010626,
+            "runs": 3,
+            "per_run": [
+              0.891566,
+              0.879518,
+              0.855422
+            ]
+          },
+          "wrong_class": {
+            "mean": 0.012048,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.012048,
+              0.012048,
+              0.012048
+            ]
+          },
+          "merged": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "split": {
+            "mean": 0.11245,
+            "se": 0.010626,
+            "runs": 3,
+            "per_run": [
+              0.096386,
+              0.108434,
+              0.13253
+            ]
+          },
+          "other": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "counts": {
+          "correct": 218,
+          "wrong_class": 3,
+          "merged": 0,
+          "split": 28,
+          "other": 0
+        },
+        "split_kind": {
+          "within": 28,
+          "across": 0
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
+        }
+      ],
+      "confidence": {
+        "n_right": 218,
+        "n_wrong": 3,
+        "n_without_confidence": 0,
+        "per_run_right_wrong": [
+          [
+            74,
+            1
+          ],
+          [
+            73,
+            1
+          ],
+          [
+            71,
+            1
+          ]
+        ],
+        "distinct_values": 10,
+        "share_at_most_common": 0.307692,
+        "constant": false,
+        "notes": [],
+        "ece": {
+          "mean": 0.041681,
+          "se": 0.000372,
+          "runs": 3,
+          "per_run": [
+            0.0416,
+            0.041081,
+            0.042361
+          ]
+        },
+        "auroc": {
+          "mean": 0.954109,
+          "se": 0.018656,
+          "runs": 3,
+          "per_run": [
+            0.97973,
+            0.917808,
+            0.964789
+          ]
+        },
+        "pooled": {
+          "auroc": 0.957187,
+          "ece": 0.041674
+        }
+      },
+      "predicted_sections_per_packet": {
+        "mean": 5.964912,
+        "se": 0.046417,
+        "runs": 3,
+        "per_run": [
+          5.894737,
+          5.947368,
+          6.052632
+        ]
+      }
+    },
+    "Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
+      "runs": [
+        "DocSplit-Poly-Seq-20261231-155132",
+        "DocSplit-Poly-Seq-20261231-155127",
+        "DocSplit-Poly-Seq-20261231-155143"
+      ],
+      "packets_per_run": [
+        19,
+        19,
+        19
+      ],
+      "section_accuracy": {
+        "mean": 0.786905,
+        "se": 0.001504,
+        "runs": 3,
+        "per_run": [
+          0.785401,
+          0.789912,
+          0.785401
+        ]
+      },
+      "section_accuracy_by_length": {
+        "5-12 pages": {
+          "cell": {
+            "mean": 0.669444,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.669444,
+              0.669444,
+              0.669444
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "13-18 pages": {
+          "cell": {
+            "mean": 0.851389,
+            "se": 0.011111,
+            "runs": 3,
+            "per_run": [
+              0.8625,
+              0.829167,
+              0.8625
+            ]
+          },
+          "packets_per_run": [
+            6,
+            6,
+            6
+          ]
+        },
+        "19-20 pages": {
+          "cell": {
+            "mean": 0.832313,
+            "se": 0.013605,
+            "runs": 3,
+            "per_run": [
+              0.818707,
+              0.859524,
+              0.818707
+            ]
+          },
+          "packets_per_run": [
+            7,
+            7,
+            7
+          ]
+        }
+      },
+      "same_class_adjacent": {
+        "packets_with_per_run": [
+          0,
+          0,
+          0
+        ],
+        "section_accuracy_with": null,
+        "section_accuracy_without": {
+          "mean": 0.786905,
+          "se": 0.001504,
+          "runs": 3,
+          "per_run": [
+            0.785401,
+            0.789912,
+            0.785401
+          ]
+        },
+        "pairs_per_run": [
+          0,
+          0,
+          0
+        ],
+        "pairs_merged": null,
+        "different_class_pairs_per_run": [
+          64,
+          64,
+          64
+        ],
+        "different_class_pairs_merged": {
+          "mean": 0.026042,
+          "se": 0.005208,
+          "runs": 3,
+          "per_run": [
+            0.03125,
+            0.015625,
+            0.03125
+          ]
+        }
+      },
+      "errors": {
+        "true_sections_per_run": [
+          83,
+          83,
+          83
+        ],
+        "shares": {
+          "correct": {
+            "mean": 0.799197,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.795181,
+              0.807229,
+              0.795181
+            ]
+          },
+          "wrong_class": {
+            "mean": 0.016064,
+            "se": 0.004016,
+            "runs": 3,
+            "per_run": [
+              0.024096,
+              0.012048,
+              0.012048
+            ]
+          },
+          "merged": {
+            "mean": 0.040161,
+            "se": 0.008032,
+            "runs": 3,
+            "per_run": [
+              0.048193,
+              0.024096,
+              0.048193
+            ]
+          },
+          "split": {
+            "mean": 0.144578,
+            "se": 0.006956,
+            "runs": 3,
+            "per_run": [
+              0.13253,
+              0.156627,
+              0.144578
+            ]
+          },
+          "other": {
+            "mean": 0.0,
+            "se": 0.0,
+            "runs": 3,
+            "per_run": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "counts": {
+          "correct": 199,
+          "wrong_class": 4,
+          "merged": 10,
+          "split": 36,
+          "other": 0
+        },
+        "split_kind": {
+          "within": 36,
+          "across": 0
+        }
+      },
+      "top_confusions": [
+        {
+          "true": "specification",
+          "predicted": "advertisement",
           "count": 3
         },
         {
@@ -1030,1804 +2894,134 @@
         }
       ],
       "confidence": {
-        "n_right": 38,
+        "n_right": 199,
         "n_wrong": 4,
         "n_without_confidence": 0,
         "per_run_right_wrong": [
           [
-            11,
-            1
-          ],
-          [
-            14,
+            66,
             2
           ],
           [
-            13,
+            67,
+            1
+          ],
+          [
+            66,
             1
           ]
         ],
-        "distinct_values": 2,
-        "share_at_most_common": 0.928571,
+        "distinct_values": 16,
+        "share_at_most_common": 0.261084,
         "constant": false,
-        "notes": [
-          "nearly constant: 92.9% of sections at 0.95, so AUROC rests on the few that differ"
-        ],
+        "notes": [],
         "ece": {
-          "mean": 0.09752,
-          "se": 0.014645,
+          "mean": 0.052952,
+          "se": 0.00253,
           "runs": 3,
           "per_run": [
-            0.116667,
-            0.06875,
-            0.107143
+            0.057647,
+            0.048971,
+            0.052239
           ]
         },
         "auroc": {
-          "mean": 0.988095,
-          "se": 0.011905,
+          "mean": 0.966098,
+          "se": 0.007842,
           "runs": 3,
           "per_run": [
-            1.0,
-            0.964286,
-            1.0
+            0.981061,
+            0.962687,
+            0.954545
           ]
         },
         "pooled": {
-          "auroc": 0.980263,
-          "ece": 0.083333
+          "auroc": 0.969849,
+          "ece": 0.052956
         }
       },
       "predicted_sections_per_packet": {
-        "mean": 3.466667,
-        "se": 0.176383,
+        "mean": 6.473684,
+        "se": 0.080396,
         "runs": 3,
         "per_run": [
-          3.2,
-          3.8,
-          3.4
-        ]
-      }
-    },
-    "Page by page \u00b7 Claude Haiku 5.5": {
-      "runs": [
-        "DocSplit-Poly-Seq-20261116-173854",
-        "DocSplit-Poly-Seq-20261116-173840",
-        "DocSplit-Poly-Seq-20261116-173853"
-      ],
-      "packets_per_run": [
-        5,
-        5,
-        5
-      ],
-      "section_accuracy": {
-        "mean": 0.777778,
-        "se": 0.005556,
-        "runs": 3,
-        "per_run": [
-          0.783333,
-          0.766667,
-          0.783333
-        ]
-      },
-      "section_accuracy_by_length": {
-        "5-12 pages": {
-          "cell": {
-            "mean": 0.708333,
-            "se": 0.041667,
-            "runs": 3,
-            "per_run": [
-              0.75,
-              0.625,
-              0.75
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        },
-        "13-18 pages": {
-          "cell": {
-            "mean": 1.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              1.0,
-              1.0,
-              1.0
-            ]
-          },
-          "packets_per_run": [
-            1,
-            1,
-            1
-          ]
-        },
-        "19-20 pages": {
-          "cell": {
-            "mean": 0.736111,
-            "se": 0.027778,
-            "runs": 3,
-            "per_run": [
-              0.708333,
-              0.791667,
-              0.708333
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        }
-      },
-      "same_class_adjacent": {
-        "packets_with_per_run": [
-          0,
-          0,
-          0
-        ],
-        "section_accuracy_with": null,
-        "section_accuracy_without": {
-          "mean": 0.777778,
-          "se": 0.005556,
-          "runs": 3,
-          "per_run": [
-            0.783333,
-            0.766667,
-            0.783333
-          ]
-        },
-        "pairs_per_run": [
-          0,
-          0,
-          0
-        ],
-        "pairs_merged": null,
-        "different_class_pairs_per_run": [
-          15,
-          15,
-          15
-        ],
-        "different_class_pairs_merged": {
-          "mean": 0.0,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.0,
-            0.0,
-            0.0
-          ]
-        }
-      },
-      "errors": {
-        "true_sections_per_run": [
-          20,
-          20,
-          20
-        ],
-        "shares": {
-          "correct": {
-            "mean": 0.75,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.75,
-              0.75,
-              0.75
-            ]
-          },
-          "wrong_class": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "merged": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "split": {
-            "mean": 0.25,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.25,
-              0.25,
-              0.25
-            ]
-          },
-          "other": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          }
-        },
-        "counts": {
-          "correct": 45,
-          "wrong_class": 0,
-          "merged": 0,
-          "split": 15,
-          "other": 0
-        },
-        "split_kind": {
-          "within": 15,
-          "across": 0
-        }
-      },
-      "top_confusions": [],
-      "confidence": {
-        "n_right": 45,
-        "n_wrong": 0,
-        "n_without_confidence": 0,
-        "per_run_right_wrong": [
-          [
-            15,
-            0
-          ],
-          [
-            15,
-            0
-          ],
-          [
-            15,
-            0
-          ]
-        ],
-        "distinct_values": 19,
-        "share_at_most_common": 0.311111,
-        "constant": false,
-        "notes": [
-          "no wrong-class section carries a confidence: AUROC undefined"
-        ],
-        "ece": {
-          "mean": 0.067685,
-          "se": 0.004698,
-          "runs": 3,
-          "per_run": [
-            0.063611,
-            0.077056,
-            0.062389
-          ]
-        },
-        "auroc": null,
-        "pooled": {
-          "auroc": null,
-          "ece": 0.067685
-        }
-      },
-      "predicted_sections_per_packet": {
-        "mean": 5.2,
-        "se": 0.11547,
-        "runs": 3,
-        "per_run": [
-          5.2,
-          5.0,
-          5.4
-        ]
-      }
-    },
-    "Holistic \u00b7 Claude Haiku 5.5": {
-      "runs": [
-        "DocSplit-Poly-Seq-20261116-174110",
-        "DocSplit-Poly-Seq-20261116-174026",
-        "DocSplit-Poly-Seq-20261116-173908"
-      ],
-      "packets_per_run": [
-        5,
-        5,
-        5
-      ],
-      "section_accuracy": {
-        "mean": 0.85,
-        "se": 0.05,
-        "runs": 3,
-        "per_run": [
-          0.8,
-          0.95,
-          0.8
-        ]
-      },
-      "section_accuracy_by_length": {
-        "5-12 pages": {
-          "cell": {
-            "mean": 0.791667,
-            "se": 0.041667,
-            "runs": 3,
-            "per_run": [
-              0.75,
-              0.875,
-              0.75
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        },
-        "13-18 pages": {
-          "cell": {
-            "mean": 0.666667,
-            "se": 0.166667,
-            "runs": 3,
-            "per_run": [
-              0.5,
-              1.0,
-              0.5
-            ]
-          },
-          "packets_per_run": [
-            1,
-            1,
-            1
-          ]
-        },
-        "19-20 pages": {
-          "cell": {
-            "mean": 1.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              1.0,
-              1.0,
-              1.0
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        }
-      },
-      "same_class_adjacent": {
-        "packets_with_per_run": [
-          0,
-          0,
-          0
-        ],
-        "section_accuracy_with": null,
-        "section_accuracy_without": {
-          "mean": 0.85,
-          "se": 0.05,
-          "runs": 3,
-          "per_run": [
-            0.8,
-            0.95,
-            0.8
-          ]
-        },
-        "pairs_per_run": [
-          0,
-          0,
-          0
-        ],
-        "pairs_merged": null,
-        "different_class_pairs_per_run": [
-          15,
-          15,
-          15
-        ],
-        "different_class_pairs_merged": {
-          "mean": 0.0,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.0,
-            0.0,
-            0.0
-          ]
-        }
-      },
-      "errors": {
-        "true_sections_per_run": [
-          20,
-          20,
-          20
-        ],
-        "shares": {
-          "correct": {
-            "mean": 0.883333,
-            "se": 0.033333,
-            "runs": 3,
-            "per_run": [
-              0.85,
-              0.95,
-              0.85
-            ]
-          },
-          "wrong_class": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "merged": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "split": {
-            "mean": 0.1,
-            "se": 0.028868,
-            "runs": 3,
-            "per_run": [
-              0.15,
-              0.05,
-              0.1
-            ]
-          },
-          "other": {
-            "mean": 0.016667,
-            "se": 0.016667,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.05
-            ]
-          }
-        },
-        "counts": {
-          "correct": 53,
-          "wrong_class": 0,
-          "merged": 0,
-          "split": 6,
-          "other": 1
-        },
-        "split_kind": {
-          "within": 6,
-          "across": 0
-        }
-      },
-      "top_confusions": [],
-      "confidence": {
-        "n_right": 51,
-        "n_wrong": 0,
-        "n_without_confidence": 2,
-        "per_run_right_wrong": [
-          [
-            15,
-            0
-          ],
-          [
-            19,
-            0
-          ],
-          [
-            17,
-            0
-          ]
-        ],
-        "distinct_values": 8,
-        "share_at_most_common": 0.235294,
-        "constant": false,
-        "notes": [
-          "no wrong-class section carries a confidence: AUROC undefined",
-          "2 sections carry no confidence"
-        ],
-        "ece": {
-          "mean": 0.067304,
-          "se": 0.001324,
-          "runs": 3,
-          "per_run": [
-            0.064667,
-            0.068421,
-            0.068824
-          ]
-        },
-        "auroc": null,
-        "pooled": {
-          "auroc": null,
-          "ece": 0.067451
-        }
-      },
-      "predicted_sections_per_packet": {
-        "mean": 4.4,
-        "se": 0.11547,
-        "runs": 3,
-        "per_run": [
-          4.6,
-          4.2,
-          4.4
-        ]
-      }
-    },
-    "Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
-      "runs": [
-        "DocSplit-Poly-Seq-20261116-174631",
-        "DocSplit-Poly-Seq-20261116-174726",
-        "DocSplit-Poly-Seq-20261116-174833"
-      ],
-      "packets_per_run": [
-        5,
-        5,
-        5
-      ],
-      "section_accuracy": {
-        "mean": 0.827778,
-        "se": 0.011111,
-        "runs": 3,
-        "per_run": [
-          0.816667,
-          0.85,
-          0.816667
-        ]
-      },
-      "section_accuracy_by_length": {
-        "5-12 pages": {
-          "cell": {
-            "mean": 0.625,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.625,
-              0.625,
-              0.625
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        },
-        "13-18 pages": {
-          "cell": {
-            "mean": 1.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              1.0,
-              1.0,
-              1.0
-            ]
-          },
-          "packets_per_run": [
-            1,
-            1,
-            1
-          ]
-        },
-        "19-20 pages": {
-          "cell": {
-            "mean": 0.944444,
-            "se": 0.027778,
-            "runs": 3,
-            "per_run": [
-              0.916667,
-              1.0,
-              0.916667
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        }
-      },
-      "same_class_adjacent": {
-        "packets_with_per_run": [
-          0,
-          0,
-          0
-        ],
-        "section_accuracy_with": null,
-        "section_accuracy_without": {
-          "mean": 0.827778,
-          "se": 0.011111,
-          "runs": 3,
-          "per_run": [
-            0.816667,
-            0.85,
-            0.816667
-          ]
-        },
-        "pairs_per_run": [
-          0,
-          0,
-          0
-        ],
-        "pairs_merged": null,
-        "different_class_pairs_per_run": [
-          15,
-          15,
-          15
-        ],
-        "different_class_pairs_merged": {
-          "mean": 0.066667,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.066667,
-            0.066667,
-            0.066667
-          ]
-        }
-      },
-      "errors": {
-        "true_sections_per_run": [
-          20,
-          20,
-          20
-        ],
-        "shares": {
-          "correct": {
-            "mean": 0.816667,
-            "se": 0.016667,
-            "runs": 3,
-            "per_run": [
-              0.8,
-              0.85,
-              0.8
-            ]
-          },
-          "wrong_class": {
-            "mean": 0.033333,
-            "se": 0.016667,
-            "runs": 3,
-            "per_run": [
-              0.05,
-              0.0,
-              0.05
-            ]
-          },
-          "merged": {
-            "mean": 0.1,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.1,
-              0.1,
-              0.1
-            ]
-          },
-          "split": {
-            "mean": 0.05,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.05,
-              0.05,
-              0.05
-            ]
-          },
-          "other": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          }
-        },
-        "counts": {
-          "correct": 49,
-          "wrong_class": 2,
-          "merged": 6,
-          "split": 3,
-          "other": 0
-        },
-        "split_kind": {
-          "within": 3,
-          "across": 0
-        }
-      },
-      "top_confusions": [
-        {
-          "true": "questionnaire",
-          "predicted": "form",
-          "count": 2
-        }
-      ],
-      "confidence": {
-        "n_right": 49,
-        "n_wrong": 2,
-        "n_without_confidence": 0,
-        "per_run_right_wrong": [
-          [
-            16,
-            1
-          ],
-          [
-            17,
-            0
-          ],
-          [
-            16,
-            1
-          ]
-        ],
-        "distinct_values": 10,
-        "share_at_most_common": 0.27451,
-        "constant": false,
-        "notes": [
-          "AUROC undefined in 1 of 3 runs (no wrong-class section, or one confidence value)"
-        ],
-        "ece": {
-          "mean": 0.089804,
-          "se": 0.003741,
-          "runs": 3,
-          "per_run": [
-            0.089412,
-            0.083529,
-            0.096471
-          ]
-        },
-        "auroc": {
-          "mean": 1.0,
-          "se": 0.0,
-          "runs": 2,
-          "per_run": [
-            1.0,
-            null,
-            1.0
-          ]
-        },
-        "pooled": {
-          "auroc": 0.994898,
-          "ece": 0.074118
-        }
-      },
-      "predicted_sections_per_packet": {
-        "mean": 4.0,
-        "se": 0.0,
-        "runs": 3,
-        "per_run": [
-          4.0,
-          4.0,
-          4.0
-        ]
-      }
-    },
-    "Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
-      "runs": [
-        "DocSplit-Poly-Seq-20261116-175241",
-        "DocSplit-Poly-Seq-20261116-175116",
-        "DocSplit-Poly-Seq-20261116-175338"
-      ],
-      "packets_per_run": [
-        5,
-        5,
-        5
-      ],
-      "section_accuracy": {
-        "mean": 0.805556,
-        "se": 0.005556,
-        "runs": 3,
-        "per_run": [
-          0.8,
-          0.8,
-          0.816667
-        ]
-      },
-      "section_accuracy_by_length": {
-        "5-12 pages": {
-          "cell": {
-            "mean": 0.791667,
-            "se": 0.041667,
-            "runs": 3,
-            "per_run": [
-              0.75,
-              0.75,
-              0.875
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        },
-        "13-18 pages": {
-          "cell": {
-            "mean": 1.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              1.0,
-              1.0,
-              1.0
-            ]
-          },
-          "packets_per_run": [
-            1,
-            1,
-            1
-          ]
-        },
-        "19-20 pages": {
-          "cell": {
-            "mean": 0.722222,
-            "se": 0.027778,
-            "runs": 3,
-            "per_run": [
-              0.75,
-              0.75,
-              0.666667
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        }
-      },
-      "same_class_adjacent": {
-        "packets_with_per_run": [
-          0,
-          0,
-          0
-        ],
-        "section_accuracy_with": null,
-        "section_accuracy_without": {
-          "mean": 0.805556,
-          "se": 0.005556,
-          "runs": 3,
-          "per_run": [
-            0.8,
-            0.8,
-            0.816667
-          ]
-        },
-        "pairs_per_run": [
-          0,
-          0,
-          0
-        ],
-        "pairs_merged": null,
-        "different_class_pairs_per_run": [
-          15,
-          15,
-          15
-        ],
-        "different_class_pairs_merged": {
-          "mean": 0.066667,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.066667,
-            0.066667,
-            0.066667
-          ]
-        }
-      },
-      "errors": {
-        "true_sections_per_run": [
-          20,
-          20,
-          20
-        ],
-        "shares": {
-          "correct": {
-            "mean": 0.8,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.8,
-              0.8,
-              0.8
-            ]
-          },
-          "wrong_class": {
-            "mean": 0.016667,
-            "se": 0.016667,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.05
-            ]
-          },
-          "merged": {
-            "mean": 0.05,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.05,
-              0.05,
-              0.05
-            ]
-          },
-          "split": {
-            "mean": 0.133333,
-            "se": 0.016667,
-            "runs": 3,
-            "per_run": [
-              0.15,
-              0.15,
-              0.1
-            ]
-          },
-          "other": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          }
-        },
-        "counts": {
-          "correct": 48,
-          "wrong_class": 1,
-          "merged": 3,
-          "split": 8,
-          "other": 0
-        },
-        "split_kind": {
-          "within": 5,
-          "across": 3
-        }
-      },
-      "top_confusions": [
-        {
-          "true": "questionnaire",
-          "predicted": "form",
-          "count": 1
-        }
-      ],
-      "confidence": {
-        "n_right": 48,
-        "n_wrong": 1,
-        "n_without_confidence": 0,
-        "per_run_right_wrong": [
-          [
-            16,
-            0
-          ],
-          [
-            16,
-            0
-          ],
-          [
-            16,
-            1
-          ]
-        ],
-        "distinct_values": 9,
-        "share_at_most_common": 0.244898,
-        "constant": false,
-        "notes": [
-          "AUROC undefined in 2 of 3 runs (no wrong-class section, or one confidence value)"
-        ],
-        "ece": {
-          "mean": 0.092096,
-          "se": 0.003768,
-          "runs": 3,
-          "per_run": [
-            0.09,
-            0.086875,
-            0.099412
-          ]
-        },
-        "auroc": {
-          "mean": 1.0,
-          "se": 0.0,
-          "runs": 1,
-          "per_run": [
-            null,
-            null,
-            1.0
-          ]
-        },
-        "pooled": {
-          "auroc": 0.979167,
-          "ece": 0.067755
-        }
-      },
-      "predicted_sections_per_packet": {
-        "mean": 4.333333,
-        "se": 0.066667,
-        "runs": 3,
-        "per_run": [
-          4.4,
-          4.4,
-          4.2
-        ]
-      }
-    },
-    "Page by page \u00b7 Claude Sonnet 5.5": {
-      "runs": [
-        "DocSplit-Poly-Seq-20261116-175421",
-        "DocSplit-Poly-Seq-20261116-175413",
-        "DocSplit-Poly-Seq-20261116-175754"
-      ],
-      "packets_per_run": [
-        5,
-        5,
-        5
-      ],
-      "section_accuracy": {
-        "mean": 0.805556,
-        "se": 0.011111,
-        "runs": 3,
-        "per_run": [
-          0.816667,
-          0.816667,
-          0.783333
-        ]
-      },
-      "section_accuracy_by_length": {
-        "5-12 pages": {
-          "cell": {
-            "mean": 0.75,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.75,
-              0.75,
-              0.75
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        },
-        "13-18 pages": {
-          "cell": {
-            "mean": 1.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              1.0,
-              1.0,
-              1.0
-            ]
-          },
-          "packets_per_run": [
-            1,
-            1,
-            1
-          ]
-        },
-        "19-20 pages": {
-          "cell": {
-            "mean": 0.763889,
-            "se": 0.027778,
-            "runs": 3,
-            "per_run": [
-              0.791667,
-              0.791667,
-              0.708333
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        }
-      },
-      "same_class_adjacent": {
-        "packets_with_per_run": [
-          0,
-          0,
-          0
-        ],
-        "section_accuracy_with": null,
-        "section_accuracy_without": {
-          "mean": 0.805556,
-          "se": 0.011111,
-          "runs": 3,
-          "per_run": [
-            0.816667,
-            0.816667,
-            0.783333
-          ]
-        },
-        "pairs_per_run": [
-          0,
-          0,
-          0
-        ],
-        "pairs_merged": null,
-        "different_class_pairs_per_run": [
-          15,
-          15,
-          15
-        ],
-        "different_class_pairs_merged": {
-          "mean": 0.0,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.0,
-            0.0,
-            0.0
-          ]
-        }
-      },
-      "errors": {
-        "true_sections_per_run": [
-          20,
-          20,
-          20
-        ],
-        "shares": {
-          "correct": {
-            "mean": 0.783333,
-            "se": 0.016667,
-            "runs": 3,
-            "per_run": [
-              0.8,
-              0.8,
-              0.75
-            ]
-          },
-          "wrong_class": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "merged": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "split": {
-            "mean": 0.216667,
-            "se": 0.016667,
-            "runs": 3,
-            "per_run": [
-              0.2,
-              0.2,
-              0.25
-            ]
-          },
-          "other": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          }
-        },
-        "counts": {
-          "correct": 47,
-          "wrong_class": 0,
-          "merged": 0,
-          "split": 13,
-          "other": 0
-        },
-        "split_kind": {
-          "within": 13,
-          "across": 0
-        }
-      },
-      "top_confusions": [],
-      "confidence": {
-        "n_right": 47,
-        "n_wrong": 0,
-        "n_without_confidence": 0,
-        "per_run_right_wrong": [
-          [
-            16,
-            0
-          ],
-          [
-            16,
-            0
-          ],
-          [
-            15,
-            0
-          ]
-        ],
-        "distinct_values": 19,
-        "share_at_most_common": 0.297872,
-        "constant": false,
-        "notes": [
-          "no wrong-class section carries a confidence: AUROC undefined"
-        ],
-        "ece": {
-          "mean": 0.054364,
-          "se": 0.00443,
-          "runs": 3,
-          "per_run": [
-            0.059722,
-            0.057795,
-            0.045574
-          ]
-        },
-        "auroc": null,
-        "pooled": {
-          "auroc": null,
-          "ece": 0.054551
-        }
-      },
-      "predicted_sections_per_packet": {
-        "mean": 4.866667,
-        "se": 0.066667,
-        "runs": 3,
-        "per_run": [
-          4.8,
-          4.8,
-          5.0
-        ]
-      }
-    },
-    "Holistic \u00b7 Claude Sonnet 5.5": {
-      "runs": [
-        "DocSplit-Poly-Seq-20261116-175755",
-        "DocSplit-Poly-Seq-20261116-180116",
-        "DocSplit-Poly-Seq-20261116-180225"
-      ],
-      "packets_per_run": [
-        5,
-        5,
-        5
-      ],
-      "section_accuracy": {
-        "mean": 0.9,
-        "se": 0.0,
-        "runs": 3,
-        "per_run": [
-          0.9,
-          0.9,
-          0.9
-        ]
-      },
-      "section_accuracy_by_length": {
-        "5-12 pages": {
-          "cell": {
-            "mean": 0.875,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.875,
-              0.875,
-              0.875
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        },
-        "13-18 pages": {
-          "cell": {
-            "mean": 1.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              1.0,
-              1.0,
-              1.0
-            ]
-          },
-          "packets_per_run": [
-            1,
-            1,
-            1
-          ]
-        },
-        "19-20 pages": {
-          "cell": {
-            "mean": 0.875,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.875,
-              0.875,
-              0.875
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        }
-      },
-      "same_class_adjacent": {
-        "packets_with_per_run": [
-          0,
-          0,
-          0
-        ],
-        "section_accuracy_with": null,
-        "section_accuracy_without": {
-          "mean": 0.9,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.9,
-            0.9,
-            0.9
-          ]
-        },
-        "pairs_per_run": [
-          0,
-          0,
-          0
-        ],
-        "pairs_merged": null,
-        "different_class_pairs_per_run": [
-          15,
-          15,
-          15
-        ],
-        "different_class_pairs_merged": {
-          "mean": 0.0,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.0,
-            0.0,
-            0.0
-          ]
-        }
-      },
-      "errors": {
-        "true_sections_per_run": [
-          20,
-          20,
-          20
-        ],
-        "shares": {
-          "correct": {
-            "mean": 0.9,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.9,
-              0.9,
-              0.9
-            ]
-          },
-          "wrong_class": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "merged": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "split": {
-            "mean": 0.1,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.1,
-              0.1,
-              0.1
-            ]
-          },
-          "other": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          }
-        },
-        "counts": {
-          "correct": 54,
-          "wrong_class": 0,
-          "merged": 0,
-          "split": 6,
-          "other": 0
-        },
-        "split_kind": {
-          "within": 6,
-          "across": 0
-        }
-      },
-      "top_confusions": [],
-      "confidence": {
-        "n_right": 0,
-        "n_wrong": 0,
-        "n_without_confidence": 54,
-        "per_run_right_wrong": [
-          [
-            0,
-            0
-          ],
-          [
-            0,
-            0
-          ],
-          [
-            0,
-            0
-          ]
-        ],
-        "distinct_values": 0,
-        "share_at_most_common": null,
-        "constant": false,
-        "notes": [
-          "no section with matched pages carries a confidence",
-          "54 sections carry no confidence"
-        ],
-        "auroc": null,
-        "ece": null,
-        "pooled": {
-          "auroc": null,
-          "ece": null
-        }
-      },
-      "predicted_sections_per_packet": {
-        "mean": 4.4,
-        "se": 0.0,
-        "runs": 3,
-        "per_run": [
-          4.4,
-          4.4,
-          4.4
-        ]
-      }
-    },
-    "Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
-      "runs": [
-        "DocSplit-Poly-Seq-20261116-180735",
-        "DocSplit-Poly-Seq-20261116-180823",
-        "DocSplit-Poly-Seq-20261116-180519"
-      ],
-      "packets_per_run": [
-        5,
-        5,
-        5
-      ],
-      "section_accuracy": {
-        "mean": 0.85,
-        "se": 0.0,
-        "runs": 3,
-        "per_run": [
-          0.85,
-          0.85,
-          0.85
-        ]
-      },
-      "section_accuracy_by_length": {
-        "5-12 pages": {
-          "cell": {
-            "mean": 0.625,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.625,
-              0.625,
-              0.625
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        },
-        "13-18 pages": {
-          "cell": {
-            "mean": 1.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              1.0,
-              1.0,
-              1.0
-            ]
-          },
-          "packets_per_run": [
-            1,
-            1,
-            1
-          ]
-        },
-        "19-20 pages": {
-          "cell": {
-            "mean": 1.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              1.0,
-              1.0,
-              1.0
-            ]
-          },
-          "packets_per_run": [
-            2,
-            2,
-            2
-          ]
-        }
-      },
-      "same_class_adjacent": {
-        "packets_with_per_run": [
-          0,
-          0,
-          0
-        ],
-        "section_accuracy_with": null,
-        "section_accuracy_without": {
-          "mean": 0.85,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.85,
-            0.85,
-            0.85
-          ]
-        },
-        "pairs_per_run": [
-          0,
-          0,
-          0
-        ],
-        "pairs_merged": null,
-        "different_class_pairs_per_run": [
-          15,
-          15,
-          15
-        ],
-        "different_class_pairs_merged": {
-          "mean": 0.066667,
-          "se": 0.0,
-          "runs": 3,
-          "per_run": [
-            0.066667,
-            0.066667,
-            0.066667
-          ]
-        }
-      },
-      "errors": {
-        "true_sections_per_run": [
-          20,
-          20,
-          20
-        ],
-        "shares": {
-          "correct": {
-            "mean": 0.85,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.85,
-              0.85,
-              0.85
-            ]
-          },
-          "wrong_class": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          },
-          "merged": {
-            "mean": 0.1,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.1,
-              0.1,
-              0.1
-            ]
-          },
-          "split": {
-            "mean": 0.05,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.05,
-              0.05,
-              0.05
-            ]
-          },
-          "other": {
-            "mean": 0.0,
-            "se": 0.0,
-            "runs": 3,
-            "per_run": [
-              0.0,
-              0.0,
-              0.0
-            ]
-          }
-        },
-        "counts": {
-          "correct": 51,
-          "wrong_class": 0,
-          "merged": 6,
-          "split": 3,
-          "other": 0
-        },
-        "split_kind": {
-          "within": 3,
-          "across": 0
-        }
-      },
-      "top_confusions": [],
-      "confidence": {
-        "n_right": 51,
-        "n_wrong": 0,
-        "n_without_confidence": 0,
-        "per_run_right_wrong": [
-          [
-            17,
-            0
-          ],
-          [
-            17,
-            0
-          ],
-          [
-            17,
-            0
-          ]
-        ],
-        "distinct_values": 7,
-        "share_at_most_common": 0.352941,
-        "constant": false,
-        "notes": [
-          "no wrong-class section carries a confidence: AUROC undefined"
-        ],
-        "ece": {
-          "mean": 0.057451,
-          "se": 0.002888,
-          "runs": 3,
-          "per_run": [
-            0.061176,
-            0.059412,
-            0.051765
-          ]
-        },
-        "auroc": null,
-        "pooled": {
-          "auroc": null,
-          "ece": 0.057451
-        }
-      },
-      "predicted_sections_per_packet": {
-        "mean": 4.0,
-        "se": 0.0,
-        "runs": 3,
-        "per_run": [
-          4.0,
-          4.0,
-          4.0
+          6.368421,
+          6.631579,
+          6.421053
         ]
       }
     },
     "Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5": {
       "runs": [
-        "DocSplit-Poly-Seq-20261116-180933",
-        "DocSplit-Poly-Seq-20261116-180912",
-        "DocSplit-Poly-Seq-20261116-181109"
+        "DocSplit-Poly-Seq-20261231-155212",
+        "DocSplit-Poly-Seq-20261231-155500",
+        "DocSplit-Poly-Seq-20261231-155445"
       ],
       "packets_per_run": [
-        5,
-        5,
-        5
+        19,
+        19,
+        19
       ],
       "section_accuracy": {
-        "mean": 0.916667,
-        "se": 0.033333,
+        "mean": 0.870468,
+        "se": 0.003256,
         "runs": 3,
         "per_run": [
-          0.95,
-          0.85,
-          0.95
+          0.874561,
+          0.864035,
+          0.872807
         ]
       },
       "section_accuracy_by_length": {
         "5-12 pages": {
           "cell": {
-            "mean": 0.833333,
-            "se": 0.041667,
+            "mean": 0.780556,
+            "se": 0.013889,
             "runs": 3,
             "per_run": [
-              0.875,
-              0.75,
-              0.875
+              0.808333,
+              0.766667,
+              0.766667
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            6,
+            6,
+            6
           ]
         },
         "13-18 pages": {
           "cell": {
-            "mean": 1.0,
+            "mean": 0.966667,
             "se": 0.0,
             "runs": 3,
             "per_run": [
-              1.0,
-              1.0,
-              1.0
+              0.966667,
+              0.966667,
+              0.966667
             ]
           },
           "packets_per_run": [
-            1,
-            1,
-            1
+            6,
+            6,
+            6
           ]
         },
         "19-20 pages": {
           "cell": {
-            "mean": 0.958333,
-            "se": 0.041667,
+            "mean": 0.865079,
+            "se": 0.009357,
             "runs": 3,
             "per_run": [
-              1.0,
-              0.875,
-              1.0
+              0.852381,
+              0.859524,
+              0.883333
             ]
           },
           "packets_per_run": [
-            2,
-            2,
-            2
+            7,
+            7,
+            7
           ]
         }
       },
@@ -2839,13 +3033,13 @@
         ],
         "section_accuracy_with": null,
         "section_accuracy_without": {
-          "mean": 0.916667,
-          "se": 0.033333,
+          "mean": 0.870468,
+          "se": 0.003256,
           "runs": 3,
           "per_run": [
-            0.95,
-            0.85,
-            0.95
+            0.874561,
+            0.864035,
+            0.872807
           ]
         },
         "pairs_per_run": [
@@ -2855,9 +3049,9 @@
         ],
         "pairs_merged": null,
         "different_class_pairs_per_run": [
-          15,
-          15,
-          15
+          64,
+          64,
+          64
         ],
         "different_class_pairs_merged": {
           "mean": 0.0,
@@ -2872,29 +3066,29 @@
       },
       "errors": {
         "true_sections_per_run": [
-          20,
-          20,
-          20
+          83,
+          83,
+          83
         ],
         "shares": {
           "correct": {
-            "mean": 0.916667,
-            "se": 0.033333,
+            "mean": 0.875502,
+            "se": 0.004016,
             "runs": 3,
             "per_run": [
-              0.95,
-              0.85,
-              0.95
+              0.879518,
+              0.86747,
+              0.879518
             ]
           },
           "wrong_class": {
-            "mean": 0.016667,
-            "se": 0.016667,
+            "mean": 0.012048,
+            "se": 0.0,
             "runs": 3,
             "per_run": [
-              0.0,
-              0.05,
-              0.0
+              0.012048,
+              0.012048,
+              0.012048
             ]
           },
           "merged": {
@@ -2908,13 +3102,13 @@
             ]
           },
           "split": {
-            "mean": 0.066667,
-            "se": 0.016667,
+            "mean": 0.11245,
+            "se": 0.004016,
             "runs": 3,
             "per_run": [
-              0.05,
-              0.1,
-              0.05
+              0.108434,
+              0.120482,
+              0.108434
             ]
           },
           "other": {
@@ -2929,81 +3123,79 @@
           }
         },
         "counts": {
-          "correct": 55,
-          "wrong_class": 1,
+          "correct": 218,
+          "wrong_class": 3,
           "merged": 0,
-          "split": 4,
+          "split": 28,
           "other": 0
         },
         "split_kind": {
-          "within": 4,
+          "within": 28,
           "across": 0
         }
       },
       "top_confusions": [
         {
-          "true": "handwritten",
-          "predicted": "generic",
-          "count": 1
+          "true": "specification",
+          "predicted": "advertisement",
+          "count": 3
         }
       ],
       "confidence": {
-        "n_right": 55,
-        "n_wrong": 1,
+        "n_right": 218,
+        "n_wrong": 3,
         "n_without_confidence": 0,
         "per_run_right_wrong": [
           [
-            19,
-            0
-          ],
-          [
-            17,
+            73,
             1
           ],
           [
-            19,
-            0
+            72,
+            1
+          ],
+          [
+            73,
+            1
           ]
         ],
-        "distinct_values": 9,
-        "share_at_most_common": 0.428571,
+        "distinct_values": 15,
+        "share_at_most_common": 0.239819,
         "constant": false,
-        "notes": [
-          "AUROC undefined in 2 of 3 runs (no wrong-class section, or one confidence value)"
-        ],
+        "notes": [],
         "ece": {
-          "mean": 0.079298,
-          "se": 0.000464,
+          "mean": 0.057587,
+          "se": 0.002464,
           "runs": 3,
           "per_run": [
-            0.079474,
-            0.08,
-            0.078421
+            0.062432,
+            0.054384,
+            0.055946
           ]
         },
         "auroc": {
-          "mean": 1.0,
-          "se": 0.0,
-          "runs": 1,
+          "mean": 0.942669,
+          "se": 0.002167,
+          "runs": 3,
           "per_run": [
-            null,
-            1.0,
-            null
+            0.938356,
+            0.944444,
+            0.945205
           ]
         },
         "pooled": {
-          "auroc": 1.0,
-          "ece": 0.079286
+          "auroc": 0.940367,
+          "ece": 0.057602
         }
       },
       "predicted_sections_per_packet": {
-        "mean": 4.266667,
-        "se": 0.066667,
+        "mean": 5.964912,
+        "se": 0.017544,
         "runs": 3,
         "per_run": [
-          4.2,
-          4.4,
-          4.2
+          5.947368,
+          6.0,
+          5.947368
         ]
       }
     }
@@ -3013,592 +3205,591 @@
     "values": {
       "Page by page \u00b7 Amazon Nova 2 Lite": {
         "pooled_all_scored": {
-          "mean": 0.567873,
-          "se": 0.007484,
+          "mean": 0.559259,
+          "se": 0.022529,
           "runs": 3,
           "per_run": [
-            0.581395,
-            0.555556,
-            0.566667
+            0.6,
+            0.522222,
+            0.555556
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.567873,
-          "se": 0.007484,
+          "mean": 0.559259,
+          "se": 0.022529,
           "runs": 3,
           "per_run": [
-            0.581395,
-            0.555556,
-            0.566667
+            0.6,
+            0.522222,
+            0.555556
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.518342,
-          "se": 0.001789,
+          "mean": 0.517302,
+          "se": 0.023576,
           "runs": 3,
           "per_run": [
-            0.519549,
-            0.514821,
-            0.520655
+            0.564405,
+            0.495595,
+            0.491905
           ]
         },
         "analysed": {
-          "mean": 0.566667,
-          "se": 0.033333,
+          "mean": 0.494403,
+          "se": 0.023767,
           "runs": 3,
           "per_run": [
-            0.533333,
-            0.533333,
-            0.633333
+            0.541479,
+            0.476566,
+            0.465163
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.567873,
-          "se": 0.007484
+          "mean": 0.559259,
+          "se": 0.022529
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": -0.001206
+        "analysed_minus_cell": -0.064856
       },
       "Holistic \u00b7 Amazon Nova 2 Lite": {
         "pooled_all_scored": {
-          "mean": 0.603704,
-          "se": 0.003704,
+          "mean": 0.666667,
+          "se": 0.027962,
           "runs": 3,
           "per_run": [
+            0.7,
             0.611111,
-            0.6,
-            0.6
+            0.688889
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.603704,
-          "se": 0.003704,
+          "mean": 0.666667,
+          "se": 0.027962,
           "runs": 3,
           "per_run": [
+            0.7,
             0.611111,
-            0.6,
-            0.6
+            0.688889
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.612659,
-          "se": 0.00525,
+          "mean": 0.679762,
+          "se": 0.02126,
           "runs": 3,
           "per_run": [
-            0.620595,
-            0.602738,
-            0.614643
+            0.703929,
+            0.637381,
+            0.697976
           ]
         },
         "analysed": {
-          "mean": 0.738889,
-          "se": 0.022222,
+          "mean": 0.690476,
+          "se": 0.017388,
           "runs": 3,
           "per_run": [
-            0.716667,
-            0.716667,
-            0.783333
+            0.710902,
+            0.65589,
+            0.704637
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.603704,
-          "se": 0.003704
+          "mean": 0.666667,
+          "se": 0.027962
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.135185
+        "analysed_minus_cell": 0.023809
       },
       "Two steps: split page by page, then classify \u00b7 Amazon Nova 2 Lite": {
         "pooled_all_scored": {
-          "mean": 0.72954,
-          "se": 0.013416,
+          "mean": 0.7,
+          "se": 0.016973,
           "runs": 3,
           "per_run": [
-            0.710843,
-            0.722222,
-            0.755556
+            0.733333,
+            0.688889,
+            0.677778
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.72954,
-          "se": 0.013416,
+          "mean": 0.7,
+          "se": 0.016973,
           "runs": 3,
           "per_run": [
-            0.710843,
-            0.722222,
-            0.755556
+            0.733333,
+            0.688889,
+            0.677778
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.715725,
-          "se": 0.013951,
+          "mean": 0.668155,
+          "se": 0.0178,
           "runs": 3,
           "per_run": [
-            0.720865,
-            0.689405,
-            0.736905
+            0.703571,
+            0.653571,
+            0.647321
           ]
         },
         "analysed": {
-          "mean": 0.822222,
-          "se": 0.014699,
+          "mean": 0.650689,
+          "se": 0.018737,
           "runs": 3,
           "per_run": [
-            0.816667,
-            0.8,
-            0.85
+            0.68797,
+            0.635338,
+            0.628759
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.72954,
-          "se": 0.013416
+          "mean": 0.7,
+          "se": 0.016973
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.092682
+        "analysed_minus_cell": -0.049311
       },
       "Two steps: split holistically, then classify \u00b7 Amazon Nova 2 Lite": {
         "pooled_all_scored": {
-          "mean": 0.561267,
-          "se": 0.033665,
+          "mean": 0.568407,
+          "se": 0.037347,
           "runs": 3,
           "per_run": [
+            0.638554,
             0.555556,
-            0.622222,
-            0.506024
+            0.511111
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.561267,
-          "se": 0.033665,
+          "mean": 0.568407,
+          "se": 0.037347,
           "runs": 3,
           "per_run": [
+            0.638554,
             0.555556,
-            0.622222,
-            0.506024
+            0.511111
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.563449,
-          "se": 0.021913,
+          "mean": 0.569142,
+          "se": 0.029412,
           "runs": 3,
           "per_run": [
-            0.558214,
-            0.60375,
-            0.528383
+            0.627068,
+            0.549048,
+            0.53131
           ]
         },
         "analysed": {
-          "mean": 0.683333,
-          "se": 0.033333,
+          "mean": 0.563033,
+          "se": 0.032468,
           "runs": 3,
           "per_run": [
-            0.616667,
-            0.716667,
-            0.716667
+            0.627068,
+            0.540351,
+            0.521679
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.561267,
-          "se": 0.033665
+          "mean": 0.568407,
+          "se": 0.037347
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.122066
+        "analysed_minus_cell": -0.005374
       },
       "Page by page \u00b7 Claude Haiku 5.5": {
         "pooled_all_scored": {
-          "mean": 0.690206,
-          "se": 0.011553,
+          "mean": 0.681481,
+          "se": 0.013354,
           "runs": 3,
           "per_run": [
+            0.655556,
             0.688889,
-            0.710843,
-            0.670886
+            0.7
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.690206,
-          "se": 0.011553,
+          "mean": 0.681481,
+          "se": 0.013354,
           "runs": 3,
           "per_run": [
+            0.655556,
             0.688889,
-            0.710843,
-            0.670886
+            0.7
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.66653,
-          "se": 0.012766,
+          "mean": 0.650516,
+          "se": 0.016615,
           "runs": 3,
           "per_run": [
-            0.656071,
-            0.691931,
-            0.651587
+            0.623929,
+            0.646548,
+            0.681071
           ]
         },
         "analysed": {
-          "mean": 0.777778,
-          "se": 0.005556,
+          "mean": 0.634628,
+          "se": 0.015557,
           "runs": 3,
           "per_run": [
-            0.783333,
-            0.766667,
-            0.783333
+            0.611654,
+            0.627945,
+            0.664286
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.690206,
-          "se": 0.011553
+          "mean": 0.681481,
+          "se": 0.013354
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.087572
+        "analysed_minus_cell": -0.046853
       },
       "Holistic \u00b7 Claude Haiku 5.5": {
         "pooled_all_scored": {
-          "mean": 0.755556,
-          "se": 0.01283,
+          "mean": 0.803704,
+          "se": 0.024287,
           "runs": 3,
           "per_run": [
-            0.733333,
+            0.822222,
             0.755556,
-            0.777778
+            0.833333
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.755556,
-          "se": 0.01283,
+          "mean": 0.803704,
+          "se": 0.024287,
           "runs": 3,
           "per_run": [
-            0.733333,
+            0.822222,
             0.755556,
-            0.777778
+            0.833333
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.752044,
-          "se": 0.018609,
+          "mean": 0.784762,
+          "se": 0.018627,
           "runs": 3,
           "per_run": [
-            0.715595,
-            0.776786,
-            0.76375
+            0.805833,
+            0.747619,
+            0.800833
           ]
         },
         "analysed": {
-          "mean": 0.85,
-          "se": 0.05,
+          "mean": 0.785965,
+          "se": 0.00718,
           "runs": 3,
           "per_run": [
-            0.8,
-            0.95,
-            0.8
+            0.795614,
+            0.77193,
+            0.790351
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.755556,
-          "se": 0.01283
+          "mean": 0.803704,
+          "se": 0.024287
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.094444
+        "analysed_minus_cell": -0.017739
       },
       "Two steps: split page by page, then classify \u00b7 Claude Haiku 5.5": {
         "pooled_all_scored": {
-          "mean": 0.698864,
-          "se": 0.022595,
+          "mean": 0.72963,
+          "se": 0.013354,
           "runs": 3,
           "per_run": [
-            0.666667,
-            0.6875,
-            0.742424
+            0.755556,
+            0.722222,
+            0.711111
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.698864,
-          "se": 0.022595,
+          "mean": 0.72963,
+          "se": 0.013354,
           "runs": 3,
           "per_run": [
-            0.666667,
-            0.6875,
-            0.742424
+            0.755556,
+            0.722222,
+            0.711111
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.677215,
-          "se": 0.030878,
+          "mean": 0.705496,
+          "se": 0.012678,
           "runs": 3,
           "per_run": [
-            0.639087,
-            0.654206,
-            0.73835
+            0.730655,
+            0.695655,
+            0.690179
           ]
         },
         "analysed": {
-          "mean": 0.827778,
-          "se": 0.011111,
+          "mean": 0.689996,
+          "se": 0.013346,
           "runs": 3,
           "per_run": [
-            0.816667,
-            0.85,
-            0.816667
+            0.716479,
+            0.679637,
+            0.673872
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.698864,
-          "se": 0.022595
+          "mean": 0.72963,
+          "se": 0.013354
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.128914
+        "analysed_minus_cell": -0.039634
       },
       "Two steps: split holistically, then classify \u00b7 Claude Haiku 5.5": {
         "pooled_all_scored": {
-          "mean": 0.761823,
-          "se": 0.027986,
+          "mean": 0.740741,
+          "se": 0.020621,
           "runs": 3,
           "per_run": [
             0.766667,
-            0.711111,
-            0.807692
+            0.755556,
+            0.7
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.761823,
-          "se": 0.027986,
+          "mean": 0.740741,
+          "se": 0.020621,
           "runs": 3,
           "per_run": [
             0.766667,
-            0.711111,
-            0.807692
+            0.755556,
+            0.7
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.741293,
-          "se": 0.035294,
+          "mean": 0.721151,
+          "se": 0.017519,
           "runs": 3,
           "per_run": [
-            0.751786,
-            0.675595,
-            0.796499
+            0.735357,
+            0.741786,
+            0.68631
           ]
         },
         "analysed": {
-          "mean": 0.805556,
-          "se": 0.005556,
+          "mean": 0.719006,
+          "se": 0.006126,
           "runs": 3,
           "per_run": [
-            0.8,
-            0.8,
-            0.816667
+            0.721429,
+            0.728195,
+            0.707393
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.761823,
-          "se": 0.027986
+          "mean": 0.740741,
+          "se": 0.020621
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.043733
+        "analysed_minus_cell": -0.021735
       },
       "Page by page \u00b7 Claude Sonnet 5.5": {
         "pooled_all_scored": {
-          "mean": 0.763505,
-          "se": 0.004002,
+          "mean": 0.751852,
+          "se": 0.003704,
           "runs": 3,
           "per_run": [
-            0.766667,
+            0.744444,
             0.755556,
-            0.768293
+            0.755556
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.763505,
-          "se": 0.004002,
+          "mean": 0.751852,
+          "se": 0.003704,
           "runs": 3,
           "per_run": [
-            0.766667,
+            0.744444,
             0.755556,
-            0.768293
+            0.755556
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.745608,
-          "se": 0.003387,
+          "mean": 0.718651,
+          "se": 0.008142,
           "runs": 3,
           "per_run": [
-            0.752381,
-            0.742381,
-            0.742063
+            0.702381,
+            0.72619,
+            0.727381
           ]
         },
         "analysed": {
-          "mean": 0.805556,
-          "se": 0.011111,
+          "mean": 0.703843,
+          "se": 0.008571,
           "runs": 3,
           "per_run": [
-            0.816667,
-            0.816667,
-            0.783333
+            0.686717,
+            0.711779,
+            0.713033
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.763505,
-          "se": 0.004002
+          "mean": 0.751852,
+          "se": 0.003704
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.042051
+        "analysed_minus_cell": -0.048009
       },
       "Holistic \u00b7 Claude Sonnet 5.5": {
         "pooled_all_scored": {
-          "mean": 0.91329,
-          "se": 0.013014,
+          "mean": 0.885185,
+          "se": 0.009799,
           "runs": 3,
           "per_run": [
-            0.933333,
+            0.9,
             0.888889,
-            0.917647
+            0.866667
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.91329,
-          "se": 0.013014,
+          "mean": 0.885185,
+          "se": 0.009799,
           "runs": 3,
           "per_run": [
-            0.933333,
+            0.9,
             0.888889,
-            0.917647
+            0.866667
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.900906,
-          "se": 0.019323,
+          "mean": 0.876528,
+          "se": 0.007416,
           "runs": 3,
           "per_run": [
-            0.9325,
-            0.865833,
-            0.904386
+            0.886667,
+            0.880833,
+            0.862083
           ]
         },
         "analysed": {
-          "mean": 0.9,
-          "se": 0.0,
+          "mean": 0.870029,
+          "se": 0.007806,
           "runs": 3,
           "per_run": [
-            0.9,
-            0.9,
-            0.9
+            0.880702,
+            0.874561,
+            0.854825
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.91329,
-          "se": 0.013014
+          "mean": 0.885185,
+          "se": 0.009799
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": -0.01329
+        "analysed_minus_cell": -0.015156
       },
       "Two steps: split page by page, then classify \u00b7 Claude Sonnet 5.5": {
         "pooled_all_scored": {
-          "mean": 0.819342,
-          "se": 0.012797,
+          "mean": 0.814815,
+          "se": 0.003704,
           "runs": 3,
           "per_run": [
-            0.844444,
             0.811111,
-            0.802469
+            0.822222,
+            0.811111
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.819342,
-          "se": 0.012797,
+          "mean": 0.814815,
+          "se": 0.003704,
           "runs": 3,
           "per_run": [
-            0.844444,
             0.811111,
-            0.802469
+            0.822222,
+            0.811111
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.800379,
-          "se": 0.010558,
+          "mean": 0.79756,
+          "se": 0.001429,
           "runs": 3,
           "per_run": [
-            0.820417,
             0.796131,
-            0.78459
+            0.800417,
+            0.796131
           ]
         },
         "analysed": {
-          "mean": 0.85,
-          "se": 0.0,
+          "mean": 0.786905,
+          "se": 0.001504,
           "runs": 3,
           "per_run": [
-            0.85,
-            0.85,
-            0.85
+            0.785401,
+            0.789912,
+            0.785401
           ]
         },
         "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.819342,
-          "se": 0.012797
+          "mean": 0.814815,
+          "se": 0.003704
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.030658
+        "analysed_minus_cell": -0.02791
       },
       "Two steps: split holistically, then classify \u00b7 Claude Sonnet 5.5": {
         "pooled_all_scored": {
-          "mean": 0.892593,
-          "se": 0.007407,
+          "mean": 0.885185,
+          "se": 0.003704,
           "runs": 3,
           "per_run": [
-            0.9,
+            0.888889,
             0.877778,
-            0.9
+            0.888889
           ]
         },
         "pooled_all_scored_reporting_runs": {
-          "mean": 0.888889,
-          "se": 0.011111,
-          "runs": 2,
+          "mean": 0.885185,
+          "se": 0.003704,
+          "runs": 3,
           "per_run": [
-            0.9,
-            0.877778
+            0.888889,
+            0.877778,
+            0.888889
           ]
         },
         "packet_mean_all_scored": {
-          "mean": 0.885,
-          "se": 0.008333,
+          "mean": 0.876944,
+          "se": 0.003093,
           "runs": 3,
           "per_run": [
-            0.893333,
-            0.868333,
-            0.893333
+            0.880833,
+            0.870833,
+            0.879167
           ]
         },
         "analysed": {
-          "mean": 0.916667,
-          "se": 0.033333,
+          "mean": 0.870468,
+          "se": 0.003256,
           "runs": 3,
           "per_run": [
-            0.95,
-            0.85,
-            0.95
+            0.874561,
+            0.864035,
+            0.872807
           ]
         },
-        "runs_without_run_figure": [
-          "DocSplit-Poly-Seq-20261116-181109"
-        ],
+        "runs_without_run_figure": [],
         "cell": {
-          "mean": 0.888889,
-          "se": 0.011111
+          "mean": 0.885185,
+          "se": 0.003704
         },
         "cell_reproduced": true,
-        "analysed_minus_cell": 0.027778
+        "analysed_minus_cell": -0.014717
       }
     }
   },

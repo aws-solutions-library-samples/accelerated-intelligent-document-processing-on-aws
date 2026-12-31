@@ -1,0 +1,3 @@
+cell,n_success,n_fail,cost_mean,cost_stdev,cost_cv,cost_min,cost_max,recall_mean,acc_mean,wall_mean
+adv-detect-off,9,0,0.77826,0.14677,0.1886,0.6448,0.9815,1.0,1.0,91.37401
+adv-detect-on,9,0,0.77514,0.13601,0.1755,0.6484,0.9847,1.0,1.0,90.43404
