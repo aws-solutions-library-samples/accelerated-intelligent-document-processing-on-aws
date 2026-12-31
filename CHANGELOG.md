@@ -12,6 +12,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
+- **An Author's Test Studio edits follow the authored-ground-truth rule on every route.** `startTestRun` refuses the forced class and section grouping inputs that only Test Studio's own re-extract sends, `generateDraftLabels` with a forced `documentClass` refuses an Author a document with a review copy as `reextractTestSetDocument` does, and `saveDocumentSectionEdits` accepts edits to a Test Studio run's document only from an Admin, whose edit page now opens it read-only for an Author. See [Role-based access control](docs/rbac.md).
 - **GovCloud publishes the workflows template without enabling Lambda SnapStart on the DMN engine.** The Java container image retains its published version and live alias in GovCloud.
 - **Two npm dependencies updated for HIGH advisories.** The web UI takes js-yaml 4.3.3 (GHSA-2xrw-5p2q-h55j), which several of its pages use to read YAML, so it ships in the UI bundle, and the docs site takes the same release at build time; the web UI's development tooling takes ws 8.23.4 (GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr, both fixed from 8.23.2), which is not part of the UI bundle.
 

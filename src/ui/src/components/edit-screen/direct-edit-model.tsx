@@ -53,6 +53,7 @@ const messages = defineMessages<{
   processRoleReason: ProcessChanges;
   processOwnerReason: ProcessChanges;
   editRoleReason: NoMessageValues;
+  testRunEditReason: NoMessageValues;
   regroupRoleReason: NoMessageValues;
   mirrorLagReason: NoMessageValues;
   mirrorLagNotice: NoMessageValues;
@@ -86,6 +87,12 @@ const messages = defineMessages<{
     defaultMessage: "Editing needs the Admin or Author role, or a Reviewer who holds this document's review.",
     description:
       "Why a document's edit page is read-only, as the reason its actions are unavailable and in its read-only notice: the user is not an Admin or an Author, nor a Reviewer who holds the document's review.",
+  },
+  testRunEditReason: {
+    id: 'editScreen.directEdit.testRunEditReason',
+    defaultMessage: "This document is a Test Studio run's, and its review is completed in Test Studio. Only an Admin can edit it here.",
+    description:
+      "Why a Test Studio run's document is read-only on its edit page for an Author, as the reason its actions are unavailable and in its read-only notice. Completing the document's review in Test Studio writes the test set's ground truth.",
   },
   regroupRoleReason: {
     id: 'editScreen.directEdit.regroupRoleReason',
@@ -182,6 +189,8 @@ const englishIntl = createIntl({ locale: 'en', defaultLocale: 'en' });
 export const PROCESS_OWNER_REASON = englishIntl.formatMessage(messages.processOwnerReason, { processChanges: PROCESS_CHANGES_LABEL });
 export { BDA_REGROUP_REASON };
 export const EDIT_ROLE_REASON = String(messages.editRoleReason.defaultMessage);
+/** saveDocumentSectionEdits refuses a caller who is not an Admin on a Test Studio run's document. */
+export const TEST_RUN_EDIT_REASON = String(messages.testRunEditReason.defaultMessage);
 /** updateDocumentSections is Admin, Reviewer and Annotator; an Annotator regroups only test-set documents. */
 export const REGROUP_ROLE_REASON = String(messages.regroupRoleReason.defaultMessage);
 /** The tracking row says in review, but the review item is missing or has finished (the mirror lags). */
@@ -283,15 +292,19 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
   const processChanges = intl.formatMessage(sharedLabelMessages.processChanges);
 
   // Why the document is read-only, if it is.
-  let readOnlyCause: 'in-review' | 'processing' | 'edit-role' | undefined;
+  let readOnlyCause: 'in-review' | 'processing' | 'edit-role' | 'test-run' | undefined;
   if (inReview) readOnlyCause = 'in-review';
   else if (!isEditableStatus(status)) readOnlyCause = 'processing';
   else if (!canWrite && !holdsReview) readOnlyCause = 'edit-role';
+  // saveDocumentSectionEdits refuses a caller who is not an Admin on a Test Studio
+  // run's document: completing its review writes the test set's ground truth.
+  else if (doc.isTestRunDocument && !isAdmin && !adapter.reviewerOnly) readOnlyCause = 'test-run';
   let readOnlyReason: string | undefined;
   if (readOnlyCause === 'in-review')
     readOnlyReason = lock === 'mirror-lag' ? intl.formatMessage(messages.mirrorLagReason) : inReviewQueueEditReason(false, intl);
   else if (readOnlyCause === 'processing') readOnlyReason = processingReason;
   else if (readOnlyCause === 'edit-role') readOnlyReason = intl.formatMessage(messages.editRoleReason);
+  else if (readOnlyCause === 'test-run') readOnlyReason = intl.formatMessage(messages.testRunEditReason);
   // Summary and Use as Evaluation Baseline are about a finished document: not one still
   // processing, nor one in a review queue, whose results change when its review ends.
   const finished = !inReview && isEditableStatus(status);
@@ -309,6 +322,8 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
   else if (readOnlyCause === 'processing') readOnlyNotice = intl.formatMessage(messages.processingNotice);
   else if (readOnlyCause === 'edit-role')
     readOnlyNotice = intl.formatMessage(messages.viewOnly, { reason: intl.formatMessage(messages.editRoleReason) });
+  else if (readOnlyCause === 'test-run')
+    readOnlyNotice = intl.formatMessage(messages.viewOnly, { reason: intl.formatMessage(messages.testRunEditReason) });
   // In review, the editing actions stay on the bar, disabled with the in-review reason.
   const showEditing = !readOnly || inReview;
   const { dirty, saving } = session;

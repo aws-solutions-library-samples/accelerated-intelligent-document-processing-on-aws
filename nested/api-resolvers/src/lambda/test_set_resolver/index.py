@@ -567,6 +567,16 @@ def _dispatch(event, context):
         _assert_named_profile_in_scope(
             event, input_data.get("configVersion"), input_data.get("testSetId")
         )
+        if input_data.get("documentClass"):
+            # A forced class is the re-extract after a class correction, sent for
+            # one document, so it is held to the rule reextractTestSetDocument
+            # applies: an Author edits authored ground truth only. Without a
+            # forced class the run classifies, as any draft labeling does.
+            for object_key in input_data.get("objectKeys") or []:
+                _assert_author_may_edit(
+                    event,
+                    {"testSetId": input_data.get("testSetId"), "objectKey": object_key},
+                )
         return generate_draft_labels(event["arguments"], event)
     elif field_name == "openTestSetAnnotationDraft":
         # Annotator-reachable: group membership alone would let one annotator open a

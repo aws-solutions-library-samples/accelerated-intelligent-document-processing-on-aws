@@ -15212,6 +15212,58 @@ class TestGroundTruthWritesOnAReviewCopy:
         called.assert_called_once()
 
 
+def _draft_labels_event(groups, **extra):
+    run_input = {"testSetId": "ts1", "objectKeys": ["a.pdf"]}
+    run_input.update(extra)
+    return {
+        "info": {"fieldName": "generateDraftLabels"},
+        "arguments": {"input": run_input},
+        "identity": {
+            "claims": {"cognito:groups": list(groups), "email": "u@example.com"}
+        },
+    }
+
+
+@pytest.mark.unit
+class TestForcedClassOnDraftLabels:
+    """generateDraftLabels with a documentClass is the re-extract after a class
+    correction, so it is held to the rule reextractTestSetDocument applies."""
+
+    def _run(self, event, *, review_copy):
+        with (
+            patch.object(test_set_index, "_has_review_copy", return_value=review_copy),
+            patch.object(test_set_index, "_assert_named_profile_in_scope"),
+            patch.object(
+                test_set_index, "generate_draft_labels", return_value={}
+            ) as called,
+        ):
+            test_set_index.handler(event, None)
+        return called
+
+    def test_an_author_is_refused_a_forced_class_on_a_review_copy(self):
+        with pytest.raises(test_set_index.ResourceAccessDenied, match="review copy"):
+            self._run(
+                _draft_labels_event(["Author"], documentClass="W2"), review_copy=True
+            )
+
+    def test_an_author_forces_a_class_on_authored_ground_truth(self):
+        called = self._run(
+            _draft_labels_event(["Author"], documentClass="W2"), review_copy=False
+        )
+        called.assert_called_once()
+
+    @pytest.mark.parametrize("groups", [["Admin"], ["Admin", "Author"]])
+    def test_an_admin_forces_a_class_on_a_review_copy(self, groups):
+        called = self._run(
+            _draft_labels_event(groups, documentClass="W2"), review_copy=True
+        )
+        called.assert_called_once()
+
+    def test_draft_labeling_without_a_forced_class_is_unchanged(self):
+        called = self._run(_draft_labels_event(["Author"]), review_copy=True)
+        called.assert_called_once()
+
+
 @pytest.mark.unit
 class TestGroundTruthProvenance:
     """The label's edit trail names who changed it, on every write path."""

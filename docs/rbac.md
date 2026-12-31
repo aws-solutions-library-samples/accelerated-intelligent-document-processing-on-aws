@@ -192,7 +192,13 @@ the Annotator role.
     Author is refused every write to the labels of a document with a review copy,
     whose completion (`completeSectionReview`) excludes Authors: the draft, the
     section save, the page grouping and class save (`updateTestSetDocumentSections`)
-    and the re-extract after a class correction (`reextractTestSetDocument`). The
+    and the re-extract after a class correction (`reextractTestSetDocument`), and a
+    `generateDraftLabels` that forces a `documentClass`, which is that re-extract. A
+    forced class or section grouping reaches a run only through those two operations:
+    `startTestRun` refuses `documentClass` and `documentSections`, which its input does
+    not declare, with 400. `saveDocumentSectionEdits` refuses a caller who is not an
+    Admin a Test Studio run's document, because completing that document's section
+    review writes the edited section into the test set's ground truth. The
     label's `_editHistory` is server-owned: a trail sent with a save is discarded, and
     the page grouping save and the re-extract each add an entry naming the caller.
   - `updateDocumentSections` (Edit Page Grouping) on a document of a test set in its
@@ -1343,7 +1349,7 @@ enforcement itself is Layer 2.
 | `validateRoutingCondition` | Admin. Checks one routing condition with the check a profile save runs and answers whether Save would accept it, with the message and column when it would not. It reads no profile and no document and writes nothing; the condition is at most 4 KiB and the class lists at most 1 MiB |
 | `convertRoutingDmn` | Admin, Author, Viewer. A pure conversion between a routing section and DMN XML: it reads no profile and no document |
 | `addTestSet`, `addDocumentsToTestSet`, `listBucketFiles` (import by file pattern searches a whole bucket, so it is not offered to Authors) | Admin |
-| `startTestRun`, `addTestSetFromUpload` (the archive lands at `<test_set_id>/<fileName>`, and `fileName` must be a file name rather than a path), `createEmptyTestSet`, `deleteTests`, `deleteTestSets` | Admin, Author |
+| `startTestRun` (a request that sends `documentClass` or `documentSections`, which only the Test Studio resolver's own runs carry, is refused), `addTestSetFromUpload` (the archive lands at `<test_set_id>/<fileName>`, and `fileName` must be a file name rather than a path), `createEmptyTestSet`, `deleteTests`, `deleteTestSets` | Admin, Author |
 | `addDocumentsToTestSetFromUpload` (the same archive rule as `addTestSetFromUpload`; the extractor acts only on an archive at `<test_set_id>/<name>.zip` for a set that is waiting for one), `addDocumentsToTestSetByKey` (exact document keys, each checked against the caller's configuration-profile scope before anything is copied; not a bucket search), `removeDocumentsFromTestSet`, `updateTestSet`, `publishTestSetVersion` | Admin, Author. `updateTestSet`'s `claimLeaseMinutes` is the test set's queue time limit, an Admin-only queue setting (`updateTestSetQueue`), so a request from anyone else that sends it is refused |
 | `syncBdaIdp`, `uploadDiscoveryDocument`, `deleteDiscoveryJob`, `autoDetectSections` | Admin, Author. A `syncBdaIdp` (`syncBlueprints`) that names a project with `bdaProjectArn` writes every profile that uses that project, so for a caller who is not an Admin each other profile the deployment associates with it (one that links it, or one it was created for) must be inside the caller's scope and one they may write; otherwise the sync is refused without naming that profile |
 | `copyToBaseline` | Admin, Author |
@@ -1355,7 +1361,7 @@ enforcement itself is Layer 2.
 | `completeSectionReview`, `claimReview`, `releaseReview` | Admin, Reviewer, Annotator (an Annotator only for a document of a test set in their `allowedTestSets`, and `completeSectionReview` only for one assigned to them; a Reviewer only for a production document; on a production document all three refuse a finished review, and `completeSectionReview` requires a caller who is not an Admin to own the review) |
 | `saveTestSetDocumentSection`, `saveTestSetDocumentSectionDraft`, `releaseTestSetDocument`, `updateTestSetDocumentSections` | Admin, Author, Annotator (an Annotator only for a document assigned to them; an Author edits authored ground truth only, so the three saves, like `reextractTestSetDocument`, refuse an Author a document with a review copy) |
 | `saveSectionReviewEdits` (saves a section's corrections without completing the review; a Reviewer must be the document's review owner) | Admin, Reviewer |
-| `saveDocumentSectionEdits` (saves field edits to one section result, and its evaluation baseline, outside a review queue: the document must be inside the caller's configuration-profile scope, checked before it is read and again through `_assert_caller_may_process(edit_only=True)`; a document in a review queue is refused (`QUEUE_MANAGED`), and so is one still processing; a section saved since the editor loaded it is refused (`STALE_EDIT`); a save carrying a baseline is refused for a Test Studio run's document, as `copyToBaseline` refuses it) | Admin, Author |
+| `saveDocumentSectionEdits` (saves field edits to one section result, and its evaluation baseline, outside a review queue: the document must be inside the caller's configuration-profile scope, checked before it is read and again through `_assert_caller_may_process(edit_only=True)`; a document in a review queue is refused (`QUEUE_MANAGED`), and so is one still processing; a section saved since the editor loaded it is refused (`STALE_EDIT`); a save carrying a baseline is refused for a Test Studio run's document, as `copyToBaseline` refuses it, and any other save to a Test Studio run's document is refused to a caller who is not an Admin) | Admin, Author |
 | `sendAgentChatMessage` | Admin, Author, Viewer (Reviewer and Annotator excluded; also IAM for backend) |
 | `deleteChatSession`, `deleteAgentJob` | Any assigned group (`ANY_GROUP`), further session-scoped; see note below |
 | `markInboxMessages`, `markAllInboxMessagesRead`, `deleteInboxMessages`, `clearReadInboxMessages`, `updateInboxPreferences` | Any assigned group (`ANY_GROUP`); every key is built from the caller's verified identity, so another user's message id is not found |

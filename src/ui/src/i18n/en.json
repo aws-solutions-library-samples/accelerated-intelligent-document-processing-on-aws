@@ -18095,6 +18095,10 @@
     "defaultMessage": "This section was saved by someone else after you opened it. Reload the page to see their changes, then make your edits again.",
     "description": "Why the section editor of a document's edit page could not save, shown after \"Failed to save:\": the section's result changed on the server since the page loaded it, so saving would have overwritten those changes."
   },
+  "editScreen.directEdit.testRunEditReason": {
+    "defaultMessage": "This document is a Test Studio run's, and its review is completed in Test Studio. Only an Admin can edit it here.",
+    "description": "Why a Test Studio run's document is read-only on its edit page for an Author, as the reason its actions are unavailable and in its read-only notice. Completing the document's review in Test Studio writes the test set's ground truth."
+  },
   "editScreen.directEdit.viewOnly": {
     "defaultMessage": "View only. {reason}",
     "description": "Read-only notice at the top of a document's edit page when the user's roles may not edit it. {reason} is a whole sentence saying which roles may."
