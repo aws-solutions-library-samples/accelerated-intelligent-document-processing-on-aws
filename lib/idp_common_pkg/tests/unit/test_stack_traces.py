@@ -10,6 +10,7 @@ import pytest
 
 from idp_common.stack_traces import (
     FRAMES_WITHHELD,
+    lambda_error_summary,
     may_see_stack_traces,
     withhold_stack_traces,
 )
@@ -192,3 +193,39 @@ def test_values_without_a_trace_are_unchanged():
 )
 def test_only_an_admin_sees_stack_traces(groups, shown):
     assert may_see_stack_traces(groups) is shown
+
+
+JAVA_PAYLOAD = json.dumps(
+    {
+        "errorMessage": "model has no decision named Route",
+        "errorType": "java.lang.IllegalArgumentException",
+        "stackTrace": ["org.example.Handler.handleRequest(Handler.java:88)"],
+    }
+)
+
+
+@pytest.mark.parametrize("payload", [JAVA_PAYLOAD, JAVA_PAYLOAD.encode()])
+def test_a_lambda_error_payload_is_summarised_to_its_type_and_message(payload):
+    assert lambda_error_summary(payload) == (
+        "java.lang.IllegalArgumentException: model has no decision named Route"
+    )
+
+
+def test_a_payload_with_only_a_message_keeps_the_message():
+    payload = json.dumps({"errorMessage": "boom", "stackTrace": ["a.py:1"]})
+    assert lambda_error_summary(payload) == "boom"
+
+
+def test_a_payload_that_is_not_an_error_payload_has_its_trace_withheld():
+    summary = lambda_error_summary(PY_TRACE)
+    assert "/var/task/index.py" not in summary
+    assert summary.endswith("ValueError: bad page")
+
+
+def test_a_payload_with_an_empty_type_and_message_keeps_its_other_detail():
+    payload = json.dumps(
+        {"errorType": "", "errorMessage": " ", "requestId": "r-1", "stackTrace": ["a"]}
+    )
+    summary = lambda_error_summary(payload)
+    assert "r-1" in summary
+    assert '"a"' not in summary

@@ -33,6 +33,7 @@ from decimal import Decimal
 from typing import Any, Optional
 from xml.etree import ElementTree as ET
 
+from ..stack_traces import lambda_error_summary
 from .models import DecisionResult, DecisionTable, DecisionTableError
 
 KIE = "kie"
@@ -130,9 +131,9 @@ def _lambda_invoker(function_name: str) -> Invoker:
         )
         payload = response["Payload"].read()
         if response.get("FunctionError"):
-            raise EngineRefusal(
-                "ENGINE_ERROR", payload.decode("utf-8", "replace")[:2000]
-            )
+            # The engine's error type and message, not its stack trace: the
+            # refusal is returned by the workflow API and recorded on a case.
+            raise EngineRefusal("ENGINE_ERROR", lambda_error_summary(payload)[:2000])
         return loads_exact(payload)
 
     return invoke
