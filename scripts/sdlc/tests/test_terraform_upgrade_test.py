@@ -1933,7 +1933,8 @@ def test_a_rewritten_hashed_asset_is_reported_when_the_deployment_did_not_run():
     after[tut.WEB_UI_DEPLOYMENT_RECORD] = dict(before[tut.WEB_UI_DEPLOYMENT_RECORD])
     cmp = tut.compare_bucket(role, before, after)
     assert "assets/pdf.worker-BgryrOlp.mjs" in cmp["changed"]
-    assert all(k.startswith("assets/") for k in cmp["changed"])
+    # The files the deployment writes on every run are reported too.
+    assert {"runtime-config.json", "webui-manifest.json"} <= set(cmp["changed"])
     # A record removed by the upgrade does not count as a deployment either.
     del after[tut.WEB_UI_DEPLOYMENT_RECORD]
     cmp = tut.compare_bucket(role, before, after)
@@ -1947,7 +1948,8 @@ def test_a_rewritten_hashed_asset_is_reported_when_the_deployment_did_not_run():
         "assets/main-1234567.js",  # seven characters, not eight
         "assets/sub/main-12345678.js",  # not at the top of assets/
         "main-12345678.js",  # not under assets/
-        "monaco/0.55.1/vs/loader.js",
+        "monaco/latest/vs/loader.js",  # not under an editor version
+        "monaco/vs/loader.js",
     ],
 )
 def test_a_same_size_rewrite_of_a_file_that_is_not_a_hashed_asset_is_reported(key):
@@ -1998,3 +2000,56 @@ def test_verify_passes_the_record_ids_to_the_comparison():
     source = inspect.getsource(tut.Run.phase_verify)
     assert "self.changed_record_ids(" in source
     assert "record_ids.get(bucket)" in source
+
+
+# -- the next release: both ship the same editor version ----------------------
+#
+# 0.7.1 is the release that added the Monaco editor and the third-party notice, so
+# in the recorded run both are added keys, which are not judged. An upgrade from
+# 0.7.1 to a release with the same editor version re-uploads every one of them.
+# The case is the recorded run's state after the upgrade, uploaded again in full.
+
+
+def _next_release_upload():
+    """Every key written again with a new ETag, except the re-encryption marker:
+    the deployment skips the pass, and so the marker, once it exists."""
+    _role, _before, after_0710 = _bucket_0710("web_ui_bucket")
+    before = json.loads(json.dumps(after_0710))
+    after = {
+        k: dict(v)
+        if tut.WEB_UI_REENCRYPTION_MARKER.fullmatch(k)
+        else {"etag": '"new-' + k + '"', "size": v["size"]}
+        for k, v in before.items()
+    }
+    return before, after
+
+
+def test_a_full_re_upload_of_the_same_editor_version_is_accounted_for():
+    before, after = _next_release_upload()
+    assert any(k.startswith("monaco/0.55.1/") for k in before)
+    assert tut.WEB_UI_NOTICE_FILE in before
+    cmp = tut.compare_bucket("web_ui_bucket", before, after)
+    assert (cmp["missing"], cmp["changed"]) == ([], [])
+    rules = {e["key"]: e["rule"] for e in cmp["expectedRewrites"]}
+    assert rules["monaco/0.55.1/vs/loader.js"] == "web-ui-editor-file-reuploaded"
+    assert rules[tut.WEB_UI_NOTICE_FILE] == "web-ui-notice-file"
+
+
+def test_a_resized_editor_file_is_reported():
+    before, after = _next_release_upload()
+    after["monaco/0.55.1/vs/loader.js"]["size"] += 1
+    cmp = tut.compare_bucket("web_ui_bucket", before, after)
+    assert cmp["changed"] == ["monaco/0.55.1/vs/loader.js"]
+
+
+def test_the_re_upload_is_reported_when_the_deployment_did_not_run():
+    before, after = _next_release_upload()
+    after[tut.WEB_UI_DEPLOYMENT_RECORD] = dict(before[tut.WEB_UI_DEPLOYMENT_RECORD])
+    changed = set(tut.compare_bucket("web_ui_bucket", before, after)["changed"])
+    assert {
+        "monaco/0.55.1/vs/loader.js",
+        tut.WEB_UI_NOTICE_FILE,
+        "runtime-config.json",
+        "webui-manifest.json",
+        "assets/pdf.worker-BgryrOlp.mjs",
+    } <= changed

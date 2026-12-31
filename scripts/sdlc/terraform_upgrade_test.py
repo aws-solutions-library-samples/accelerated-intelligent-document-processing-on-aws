@@ -176,7 +176,9 @@ class UpgradeRewrite:
     same content-hashed file again; accounted for only when the upgrade also
     rewrote :data:`WEB_UI_DEPLOYMENT_RECORD`, which that deployment writes on every
     run, so a resized asset, or one changed while the deployment did not run, is
-    still reported), or ``replaced``
+    still reported), ``deployed`` (same key, new ETag or size: a file the web UI
+    deployment writes on every run; accounted for only under the same condition,
+    the deployment's record having been rewritten), or ``replaced``
     (the key is gone and a new key matching the same pattern was added, which is
     how a content-addressed object moves).
 
@@ -193,10 +195,12 @@ class UpgradeRewrite:
     physical_id: Optional["re.Pattern[str]"] = None
 
 
-#: The object the web UI build writes once every earlier asset is under the
+#: The object the web UI deployment writes once every earlier asset is under the
 #: deployment's key: ``assets/.encrypted-`` and the first 16 hexadecimal characters
-#: of the SHA-256 of the key ARN (template.yaml's web UI buildspec, which names it
-#: from a hash so the public assets/ path does not disclose the key). Its
+#: of the SHA-256 of the key ARN (``marker_key`` in
+#: ``src/lambda/webui_deployer/index.py``, which names it from a hash so the public
+#: assets/ path does not disclose the key; the UI CodeBuild build of earlier
+#: releases wrote the same marker). Its
 #: appearance during the upgrade is what shows the pass ran.
 WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-[0-9a-f]{16}")
 
@@ -207,10 +211,27 @@ WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-[0-9a-f]{16}")
 WEB_UI_DEPLOYMENT_RECORD = ".idp-webui-manifest.json"
 
 #: A content-hashed file of the web UI build: ``assets/<name>-<8 characters>.<ext>``
-#: (``HASHED_ASSET`` in ``src/lambda/webui_deployer/index.py``, the files it writes
-#: as immutable). The name changes with the content, so the same key holding a
-#: file of another size is not the same file.
+#: (``HASHED_ASSET`` in ``src/lambda/webui_deployer/index.py``, the hashed files
+#: under ``assets/``, one of the two sets it writes as immutable). The name changes
+#: with the content, so the same key holding a file of another size is not the
+#: same file.
 WEB_UI_HASHED_ASSET = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+")
+
+#: A file of the Monaco editor the web UI build copies in under its npm version:
+#: ``monaco/<x.y.z>/...`` (``VERSIONED_EDITOR_ASSET`` in
+#: ``src/lambda/webui_deployer/index.py``, the other set it writes as immutable).
+#: A published npm version never changes its contents and another version is
+#: another path, so the same key holding a file of another size is not the same
+#: file either.
+WEB_UI_VERSIONED_EDITOR_FILE = re.compile(
+    r"monaco/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/[^/]+(?:/[^/]+)*"
+)
+
+#: The third-party notice the web UI build writes beside ``index.html``
+#: (``UI_NOTICE_FILE`` in ``lib/idp_sdk/idp_sdk/_core/webui_bundle.py``). It is
+#: build output under a fixed name outside ``src/ui/public``, so
+#: :data:`WEB_UI_STATIC_FILES` does not name it.
+WEB_UI_NOTICE_FILE = "THIRD-PARTY-LICENSES.txt"
 
 #: The physical id ``ImageBootstrap`` reports: ``images-`` and 16 hexadecimal
 #: characters of the SHA-256 of the release's image digests (``generation_id`` in
@@ -327,9 +348,10 @@ UPGRADE_REWRITES = (
         "web_ui_bucket",
         "reencrypted",
         re.compile(r"assets/(?!\.encrypted-[0-9a-f]{16}$).+"),
-        "the web UI build copies each earlier build's asset in place under the "
-        "deployment's KMS key, once per key (the re-encryption step in "
-        "template.yaml's web UI buildspec), which gives it a new ETag and the same "
+        "the web UI deployment copies each earlier build's asset in place under "
+        "the deployment's KMS key, once per key (reencrypt in "
+        "src/lambda/webui_deployer/index.py, as the UI CodeBuild build of earlier "
+        "releases did), which gives it a new ETag and the same "
         "size; a deployment of a release that wrote its assets under another key "
         "has every asset copied on its first build after the upgrade. Accounted "
         "for only when that build's marker was added during the upgrade",
@@ -347,6 +369,18 @@ UPGRADE_REWRITES = (
         "and the deployment's record was rewritten during the upgrade",
     ),
     UpgradeRewrite(
+        "web-ui-editor-file-reuploaded",
+        "web_ui_bucket",
+        "reuploaded",
+        WEB_UI_VERSIONED_EDITOR_FILE,
+        "the web UI deployment uploads the Monaco editor's files under "
+        "monaco/<npm version>/ with the rest of the bundle on each Create and "
+        "Update, so a release that ships the same editor version as the one "
+        "before writes each file again under the same name and SSE-KMS gives it a "
+        "new ETag. Accounted for only when the size is unchanged and the "
+        "deployment's record was rewritten during the upgrade",
+    ),
+    UpgradeRewrite(
         "web-ui-deployment-record",
         "web_ui_bucket",
         "changed",
@@ -357,7 +391,7 @@ UPGRADE_REWRITES = (
     UpgradeRewrite(
         "web-ui-bundle-manifest",
         "web_ui_bucket",
-        "changed",
+        "deployed",
         re.compile(r"webui-manifest\.json"),
         "the web UI deployment writes the release bundle's own file list beside "
         "index.html, so a release with another bundle has another list",
@@ -365,11 +399,20 @@ UPGRADE_REWRITES = (
     UpgradeRewrite(
         "web-ui-runtime-config",
         "web_ui_bucket",
-        "changed",
+        "deployed",
         re.compile(r"runtime-config\.json"),
         "the web UI deployment writes runtime-config.json from its RuntimeConfig "
         "property on every Create and Update; it holds stack values the UI reads, "
         "not user data",
+    ),
+    UpgradeRewrite(
+        "web-ui-notice-file",
+        "web_ui_bucket",
+        "deployed",
+        re.compile(re.escape(WEB_UI_NOTICE_FILE)),
+        "the web UI build writes its third-party notice beside index.html and the "
+        "deployment uploads it with the bundle on every Create and Update; it "
+        "changes whenever the UI's npm dependencies do",
     ),
     UpgradeRewrite(
         "web-ui-entry-page",
@@ -469,6 +512,7 @@ def upgrade_rewrite(
     same_size: bool = False,
     reuploaded: bool = False,
     ids: Optional[Sequence[Any]] = None,
+    deployed: bool = False,
 ) -> Optional[UpgradeRewrite]:
     """The rule that accounts for ``key``'s ``kind`` of change in a bucket of
     ``role``, or None. A missing key is accounted for only by a ``replaced`` rule
@@ -476,7 +520,8 @@ def upgrade_rewrite(
     spends each added key on one missing key. A ``reencrypted`` rule accounts for a
     change only when the object's size is unchanged (``same_size``), and a
     ``reuploaded`` rule only when its size is unchanged and the web UI deployment
-    ran (``reuploaded``). A rule with a ``physical_id`` accounts for a change only
+    ran (``reuploaded``), and a ``deployed`` rule only when the deployment ran
+    (``deployed``). A rule with a ``physical_id`` accounts for a change only
     when ``ids``, the record's physical id before and after, both match it."""
     for rule in UPGRADE_REWRITES:
         if rule.role != role or not rule.pattern.fullmatch(key):
@@ -492,6 +537,8 @@ def upgrade_rewrite(
         if kind == "changed" and rule.kind == "reencrypted" and same_size:
             return rule
         if kind == "changed" and rule.kind == "reuploaded" and reuploaded:
+            return rule
+        if kind == "changed" and rule.kind == "deployed" and deployed:
             return rule
         if (
             kind == "missing"
@@ -538,6 +585,7 @@ def compare_bucket(
                 same_size,
                 reuploaded=redeployed and unchanged_size,
                 ids=(record_ids or {}).get(key),
+                deployed=redeployed,
             )
             if rule and kind == "missing":
                 added.remove(next(k for k in added if rule.pattern.fullmatch(k)))
