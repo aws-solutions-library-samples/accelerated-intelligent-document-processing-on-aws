@@ -962,7 +962,8 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 8, value: 'code', children: [{ type: 1, value: 'testSetId' }] },
       {
         type: 0,
-        value: '(수집된 모든 문서와 해당 정답 데이터 기준선)을(를) Test Set 버킷에서 영구적으로 삭제하고 테스트 스튜디오에서 제거합니다.',
+        value:
+          '(수집된 모든 문서와 해당 정답 데이터 기준선)을(를) 테스트 세트 버킷에서 영구적으로 삭제하고 테스트 스튜디오에서 제거합니다.',
       },
     ],
     'extensions.confbenchTestset.deleteDialog.delete': [{ type: 0, value: '삭제' }],
@@ -978,7 +979,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.confbenchTestset.deployDialog.noiseVariants': [{ type: 0, value: '노이즈 변형' }],
     'extensions.confbenchTestset.deployDialog.startIngest': [{ type: 0, value: '수집 시작' }],
     'extensions.confbenchTestset.deployDialog.warning': [
-      { type: 0, value: 'HuggingFace에서 Test Set 버킷으로 ' },
+      { type: 0, value: 'HuggingFace에서 테스트 세트 버킷으로 ' },
       { type: 1, value: 'size' },
       { type: 0, value: '을(를) 다운로드합니다. 선택 항목이 많으면 시간이 걸릴 수 있습니다. 전체 데이터 세트는 ' },
       { type: 1, value: 'fullSize' },

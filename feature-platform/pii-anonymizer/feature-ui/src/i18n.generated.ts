@@ -1218,7 +1218,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
           '비식별화된 사본을 작성하고, 또한 원본을 별도 문서로 계속 처리합니다. allowedConfigVersions RBAC로 각각을 서로 다른 사용자에게 한정하세요.',
       },
     ],
-    'extensions.piiAnonymizer.mode.continueLabel': [{ type: 0, value: '사본 마스킹 후 계속' }],
+    'extensions.piiAnonymizer.mode.continueLabel': [{ type: 0, value: 'Redact copy and continue' }],
     'extensions.piiAnonymizer.mode.stopDescription': [
       {
         type: 0,
@@ -1226,7 +1226,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
           '비식별화된 사본을 작성한 다음 원본을 완전히 삭제하여 마스킹된 버전만 남깁니다. 처리 파이프라인에는 PII가 보이지 않습니다(탐지 단계 자체는 원본을 봅니다).',
       },
     ],
-    'extensions.piiAnonymizer.mode.stopLabel': [{ type: 0, value: '사본 마스킹 후 중지' }],
+    'extensions.piiAnonymizer.mode.stopLabel': [{ type: 0, value: 'Redact copy and stop' }],
     'extensions.piiAnonymizer.mode.tokenizeDescription': [
       {
         type: 0,
@@ -1234,7 +1234,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
           'OCR 출력의 PII를 토큰으로 대체하고(Comprehend 및 정규식, 선택하지 않으면 LLM 사용 안 함), 토큰만 처리한 다음 복원된 추출 결과를 작성합니다. 프로필 하나, Textract OCR을 사용하는 파이프라인 모드입니다. PiiRevealer 그룹의 검토자는 실제 값을 표시할 수 있습니다.',
       },
     ],
-    'extensions.piiAnonymizer.mode.tokenizeLabel': [{ type: 0, value: '토큰화 및 복원' }],
+    'extensions.piiAnonymizer.mode.tokenizeLabel': [{ type: 0, value: 'Tokenize and restore' }],
     'extensions.piiAnonymizer.model.haiku': [{ type: 0, value: 'Claude Haiku 4.5(권장, 큰 출력, 높은 재현율)' }],
     'extensions.piiAnonymizer.model.nova': [{ type: 0, value: 'Amazon Nova Lite(최저 비용, 밀도 높은 문서에서 잘릴 수 있음)' }],
     'extensions.piiAnonymizer.model.sonnet': [{ type: 0, value: 'Claude Sonnet 5(최고 품질, 최고 비용)' }],
@@ -1305,7 +1305,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.piiAnonymizer.pairing.tokenizerArnMissing': [
       {
         type: 0,
-        value: '기능 API가 토크나이저 ARN을 보고하지 않았습니다. 토큰화 및 복원 모드가 있는 버전으로 확장 기능을 업데이트하세요.',
+        value: '기능 API가 토크나이저 ARN을 보고하지 않았습니다. Tokenize and restore 모드가 있는 버전으로 확장 기능을 업데이트하세요.',
       },
     ],
     'extensions.piiAnonymizer.pairing.willCreatePair': [

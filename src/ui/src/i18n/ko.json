@@ -1576,11 +1576,11 @@
     "sourceHash": "ed309dcaf2fe171e"
   },
   "capacityPlanning.layout.noClassificationModel": {
-    "message": "<strong>⚠️ 분류 모델이 구성되지 않았습니다.</strong> 정확한 계산을 위해 <strong>View/Edit Configuration</strong>에서 모델을 구성하세요.",
+    "message": "<strong>⚠️ 분류 모델이 구성되지 않았습니다.</strong> 정확한 계산을 위해 <strong>구성 보기/편집</strong>에서 모델을 구성하세요.",
     "sourceHash": "5a73c11ce338df4b"
   },
   "capacityPlanning.layout.notLoaded": {
-    "message": "<strong>⚠️ 구성이 로드되지 않았습니다.</strong> 먼저 <strong>View/Edit Configuration</strong> 탭에서 구성 프로필을 로드한 다음 용량 계획으로 돌아오세요.",
+    "message": "<strong>⚠️ 구성이 로드되지 않았습니다.</strong> 먼저 <strong>구성 보기/편집</strong> 탭에서 구성 프로필을 로드한 다음 용량 계획으로 돌아오세요.",
     "sourceHash": "2009f91e42c6a5e0"
   },
   "capacityPlanning.layout.profileLabel": {
@@ -1588,7 +1588,7 @@
     "sourceHash": "cb61b6f147af8c47"
   },
   "capacityPlanning.layout.profileNote": {
-    "message": "토큰 계산과 처리 시간은 선택한 구성 프로필에서 로드됩니다. <strong>View/Edit Configuration</strong>에서 모델을 업데이트하면 변경 사항이 즉시 반영되며, 위에서 다른 구성 프로필을 선택할 수도 있습니다.",
+    "message": "토큰 계산과 처리 시간은 선택한 구성 프로필에서 로드됩니다. <strong>구성 보기/편집</strong>에서 모델을 업데이트하면 변경 사항이 즉시 반영되며, 위에서 다른 구성 프로필을 선택할 수도 있습니다.",
     "sourceHash": "88121c76b6451d74"
   },
   "capacityPlanning.layout.profilesLoading": {
@@ -1608,11 +1608,11 @@
     "sourceHash": "a28f8d41a4d51964"
   },
   "capacityPlanning.populate.addTypesInConfig": {
-    "message": "먼저 View/Edit Configuration에서 문서 유형 추가",
+    "message": "먼저 구성 보기/편집에서 문서 유형 추가",
     "sourceHash": "7f06f81254b912df"
   },
   "capacityPlanning.populate.addTypesInTokens": {
-    "message": "먼저 Expected Token Usage 섹션에서 문서 유형 추가",
+    "message": "먼저 문서 유형별 예상 토큰 사용량 섹션에서 문서 유형 추가",
     "sourceHash": "d58170c25175d10c"
   },
   "capacityPlanning.populate.configureSchedule": {
@@ -1620,7 +1620,7 @@
     "sourceHash": "9280ff368685ff61"
   },
   "capacityPlanning.populate.configureTypesFirst": {
-    "message": "먼저 Expected Token Usage 섹션에서 문서 유형을 구성하세요.",
+    "message": "먼저 문서 유형별 예상 토큰 사용량 섹션에서 문서 유형을 구성하세요.",
     "sourceHash": "9176507834e3b829"
   },
   "capacityPlanning.populate.manyHeader": {
@@ -1836,7 +1836,7 @@
     "sourceHash": "c636d96e58ee5ec4"
   },
   "capacityPlanning.quota.causeNoTokens": {
-    "message": "구성된 토큰 사용량 없음(Expected Token Usage 섹션 확인)",
+    "message": "구성된 토큰 사용량 없음(문서 유형별 예상 토큰 사용량 섹션 확인)",
     "sourceHash": "5f2f5042dd1772f7"
   },
   "capacityPlanning.quota.causeOcrZero": {
@@ -19140,7 +19140,7 @@
     "sourceHash": "5d591a71e0b09235"
   },
   "extensions.confbenchTestset.deleteDialog.body": {
-    "message": "<code>{testSetId}</code>(수집된 모든 문서와 해당 정답 데이터 기준선)을(를) Test Set 버킷에서 영구적으로 삭제하고 테스트 스튜디오에서 제거합니다.",
+    "message": "<code>{testSetId}</code>(수집된 모든 문서와 해당 정답 데이터 기준선)을(를) 테스트 세트 버킷에서 영구적으로 삭제하고 테스트 스튜디오에서 제거합니다.",
     "sourceHash": "dad425978f6fc4e0"
   },
   "extensions.confbenchTestset.deleteDialog.delete": {
@@ -19168,7 +19168,7 @@
     "sourceHash": "6f0b294aa9fd2c69"
   },
   "extensions.confbenchTestset.deployDialog.warning": {
-    "message": "HuggingFace에서 Test Set 버킷으로 {size}을(를) 다운로드합니다. 선택 항목이 많으면 시간이 걸릴 수 있습니다. 전체 데이터 세트는 {fullSize}이며 보통 1시간 이상 걸립니다. 다른 페이지로 이동해도 Job은 백그라운드에서 계속됩니다.",
+    "message": "HuggingFace에서 테스트 세트 버킷으로 {size}을(를) 다운로드합니다. 선택 항목이 많으면 시간이 걸릴 수 있습니다. 전체 데이터 세트는 {fullSize}이며 보통 1시간 이상 걸립니다. 다른 페이지로 이동해도 Job은 백그라운드에서 계속됩니다.",
     "sourceHash": "ddc489d2832d5423"
   },
   "extensions.confbenchTestset.jobs.colActions": {
@@ -19840,7 +19840,7 @@
     "sourceHash": "f6b7c140ba4ede52"
   },
   "extensions.piiAnonymizer.mode.continueLabel": {
-    "message": "사본 마스킹 후 계속",
+    "message": "Redact copy and continue",
     "sourceHash": "1894e337b5f9e061"
   },
   "extensions.piiAnonymizer.mode.stopDescription": {
@@ -19848,7 +19848,7 @@
     "sourceHash": "9e7aa86bf87f02de"
   },
   "extensions.piiAnonymizer.mode.stopLabel": {
-    "message": "사본 마스킹 후 중지",
+    "message": "Redact copy and stop",
     "sourceHash": "4c26bf2e8b0e1a28"
   },
   "extensions.piiAnonymizer.mode.tokenizeDescription": {
@@ -19856,7 +19856,7 @@
     "sourceHash": "acfa97bba59ef4f7"
   },
   "extensions.piiAnonymizer.mode.tokenizeLabel": {
-    "message": "토큰화 및 복원",
+    "message": "Tokenize and restore",
     "sourceHash": "53dd8be97de4cd49"
   },
   "extensions.piiAnonymizer.model.haiku": {
@@ -19996,7 +19996,7 @@
     "sourceHash": "837849dd27606ec7"
   },
   "extensions.piiAnonymizer.pairing.tokenizerArnMissing": {
-    "message": "기능 API가 토크나이저 ARN을 보고하지 않았습니다. 토큰화 및 복원 모드가 있는 버전으로 확장 기능을 업데이트하세요.",
+    "message": "기능 API가 토크나이저 ARN을 보고하지 않았습니다. Tokenize and restore 모드가 있는 버전으로 확장 기능을 업데이트하세요.",
     "sourceHash": "a0fb5b0604d9d27e"
   },
   "extensions.piiAnonymizer.pairing.willCreatePair": {
@@ -21240,7 +21240,7 @@
     "sourceHash": "ef84cab7fc158569"
   },
   "feedback.issueNote.truncation": {
-    "message": "…(잘림 — 앱에서 \"Copy full details\"을(를) 사용하여 나머지를 여기에 붙여 넣으세요)",
+    "message": "…(잘림 — 앱에서 \"전체 세부 정보 복사\"를 사용하여 나머지를 여기에 붙여 넣으세요)",
     "sourceHash": "858fa630c935b6be"
   },
   "guidedTour.i18n.closeAnnotation": {
@@ -23244,7 +23244,7 @@
     "sourceHash": "c66feb5eb8f217c7"
   },
   "modelConfigLimits.layout.noLimitsBody": {
-    "message": "로드된 모델 한도 항목이 없습니다. 항목을 직접 추가하려면 \"Add Pattern\"을 클릭하세요.",
+    "message": "로드된 모델 한도 항목이 없습니다. 항목을 직접 추가하려면 \"패턴 추가\"를 클릭하세요.",
     "sourceHash": "9e4d9feb31b9dd39"
   },
   "modelConfigLimits.layout.noLimitsHeader": {
@@ -27940,7 +27940,7 @@
     "sourceHash": "4616fd2e4cfcdabe"
   },
   "routing.layout.dragInstructions": {
-    "message": "라우팅 규칙을 집으려면 스페이스바 또는 Enter 키를 누르세요. 규칙을 잡은 상태에서 위쪽 및 아래쪽 화살표 키로 이동한 다음, 스페이스바 또는 Enter 키를 눌러 놓거나 Esc 키를 눌러 취소하세요. 각 규칙의 메뉴에도 Move up 및 Move down이 있습니다.",
+    "message": "라우팅 규칙을 집으려면 스페이스바 또는 Enter 키를 누르세요. 규칙을 잡은 상태에서 위쪽 및 아래쪽 화살표 키로 이동한 다음, 스페이스바 또는 Enter 키를 눌러 놓거나 Esc 키를 눌러 취소하세요. 각 규칙의 메뉴에도 위로 이동 및 아래로 이동이 있습니다.",
     "sourceHash": "9e340c06af4d2710"
   },
   "routing.layout.dragOver": {
@@ -29144,7 +29144,7 @@
     "sourceHash": "b7016c6c1d5c79c9"
   },
   "schemaBuilder.constraints.array.minItemsDescription": {
-    "message": "배열에 필요한 최소 항목 수입니다. 하한이 없으면 비워 두세요. 고급 추출에서는 에이전트가 작업하는 동안 적용되는 엄격한 하한이며, 섹션이 샤딩되면(기본 제공 기본값에서는 샤딩됨) 샤드별로 적용됩니다. 따라서 문서(또는 샤드 하나)가 도달할 수 없는 하한은 추출을 실패시키고 행을 하나도 유지하지 않습니다. 실패해도 되는 하한만 설정하세요. 대신 경고를 받으려면 이 필드를 비워 두고 추출 설정 \"Truncated list outcome\"(기본값: warn)에 맡기세요. 이 설정은 병합된 섹션에서 한 번 평가되며 추출한 행을 유지합니다.",
+    "message": "배열에 필요한 최소 항목 수입니다. 하한이 없으면 비워 두세요. 고급 추출에서는 에이전트가 작업하는 동안 적용되는 엄격한 하한이며, 섹션이 샤딩되면(기본 제공 기본값에서는 샤딩됨) 샤드별로 적용됩니다. 따라서 문서(또는 샤드 하나)가 도달할 수 없는 하한은 추출을 실패시키고 행을 하나도 유지하지 않습니다. 실패해도 되는 하한만 설정하세요. 대신 경고를 받으려면 이 필드를 비워 두고 추출 설정 \"잘린 목록 결과\"(기본값: warn)에 맡기세요. 이 설정은 병합된 섹션에서 한 번 평가되며 추출한 행을 유지합니다.",
     "sourceHash": "6b282c362605ccda"
   },
   "schemaBuilder.constraints.array.minItemsLabel": {
@@ -29840,7 +29840,7 @@
     "sourceHash": "b0668a86ebf1f2fd"
   },
   "schemaBuilder.inspector.escalationModelHelp": {
-    "message": "Fail Action이 \"escalate\"인 상태로 Schema Validation이 활성화되면 이 클래스에서 실패한 필드를 이 더 강력한 모델로 다시 추출합니다. 전역 extraction.agentic.validation.escalation_model을 재정의합니다. 전역 기본값을 사용하려면 빈 값을 선택하세요.",
+    "message": "\"스키마 검증 및 에스컬레이션\"이 활성화되어 있고 \"실패 시 작업\"이 \"escalate\"이면 이 클래스에서 실패한 필드를 이 더 강력한 모델로 다시 추출합니다. 전역 extraction.agentic.validation.escalation_model을 재정의합니다. 전역 기본값을 사용하려면 빈 값을 선택하세요.",
     "sourceHash": "8ca0c8388977a36d"
   },
   "schemaBuilder.inspector.escalationModelLabel": {
@@ -31360,7 +31360,7 @@
     "sourceHash": "3ee1474289a03fcf"
   },
   "testStudio.annotationEditFlags.draftPromptBody": {
-    "message": "{processChanges}은(는) 이 세트의 다음 버전을 열고(현재 버전은 그대로 유지) 이 레이블을 검토된 정답 데이터로 기록합니다. 테스트 세트의 Publish version으로 버전을 고정합니다.",
+    "message": "{processChanges}은(는) 이 세트의 다음 버전을 열고(현재 버전은 그대로 유지) 이 레이블을 검토된 정답 데이터로 기록합니다. 테스트 세트의 버전 게시로 버전을 고정합니다.",
     "sourceHash": "22dd8dabd0528119"
   },
   "testStudio.annotationEditFlags.draftPromptHeader": {
@@ -31376,7 +31376,7 @@
     "sourceHash": "10e03ce9845e0cbe"
   },
   "testStudio.annotationEditFlags.noReviewRecord": {
-    "message": "이 문서에는 아직 검토 레코드가 없습니다. 먼저 테스트 세트의 Generate draft labels를 실행하세요.",
+    "message": "이 문서에는 아직 검토 레코드가 없습니다. 먼저 테스트 세트의 초안 레이블 생성을 실행하세요.",
     "sourceHash": "b70eacd0b7628aaf"
   },
   "testStudio.annotationEditFlags.queueEmpty": {
@@ -32264,11 +32264,11 @@
     "sourceHash": "58f80761989b9699"
   },
   "testStudio.createTestSetWizard.createdEmpty": {
-    "message": "테스트 세트 \"{name}\"이(가) {id}(으)로 생성되었으며 아직 문서가 없습니다. 테스트 세트를 열고 Add documents를 사용하세요.",
+    "message": "테스트 세트 \"{name}\"이(가) {id}(으)로 생성되었으며 아직 문서가 없습니다. 테스트 세트를 열고 문서 추가를 사용하세요.",
     "sourceHash": "c8f0408bc36c9290"
   },
   "testStudio.createTestSetWizard.createdForLabeling": {
-    "message": "테스트 세트 \"{name}\"이(가) {id}(으)로 생성되었습니다. zip 처리가 완료되면 \"Generate draft labels\"를 사용하여 레이블을 지정하세요.",
+    "message": "테스트 세트 \"{name}\"이(가) {id}(으)로 생성되었습니다. zip 처리가 완료되면 \"초안 레이블 생성\"을 사용하여 레이블을 지정하세요.",
     "sourceHash": "5f687f4b19fe91cb"
   },
   "testStudio.createTestSetWizard.createdFromPattern": {
@@ -32308,7 +32308,7 @@
     "sourceHash": "0cbe2725b7428b52"
   },
   "testStudio.createTestSetWizard.emptyNextStep": {
-    "message": "이 세트는 문서 없이 생성됩니다. 세트를 열고 <strong>Add documents</strong>를 사용하여 처리된 문서, 버킷의 파일, zip 업로드 또는 생성된 문서를 추가하세요.",
+    "message": "이 세트는 문서 없이 생성됩니다. 세트를 열고 <strong>문서 추가</strong>를 사용하여 처리된 문서, 버킷의 파일, zip 업로드 또는 생성된 문서를 추가하세요.",
     "sourceHash": "0eaaec772ea1c342"
   },
   "testStudio.createTestSetWizard.enterPatternFirst": {
@@ -32744,7 +32744,7 @@
     "sourceHash": "98a62968788560ec"
   },
   "testStudio.generateSyntheticDataModal.intro": {
-    "message": "Test Set Generator로 레이블이 지정된 합성 문서(PDF + 정답 데이터 JSON)를 생성합니다. 백그라운드 Job이 시작되며, 완료되면 결과 테스트 세트가 여기에 표시됩니다.",
+    "message": "테스트 세트 생성기로 레이블이 지정된 합성 문서(PDF + 정답 데이터 JSON)를 생성합니다. 백그라운드 Job이 시작되며, 완료되면 결과 테스트 세트가 여기에 표시됩니다.",
     "sourceHash": "ad00ef3ec33e5cc6"
   },
   "testStudio.generateSyntheticForm.augmentCheckbox": {
@@ -35100,7 +35100,7 @@
     "sourceHash": "2c1c0da4276e5f1c"
   },
   "testStudio.syntheticGenerator.notInstalled": {
-    "message": "Test Set Generator 확장 기능이 설치되어 있지 않습니다",
+    "message": "테스트 세트 생성기 확장 기능이 설치되어 있지 않습니다",
     "sourceHash": "636e84a1202a36a8"
   },
   "testStudio.syntheticGenerator.requestFailed": {
@@ -35316,7 +35316,7 @@
     "sourceHash": "464c4ffd019e1e96"
   },
   "testStudio.testSetDetail.emptySet": {
-    "message": "이 테스트 세트에 문서가 없습니다. Add documents를 사용하여 처리된 문서, 버킷의 파일, zip 업로드 또는 생성된 문서를 가져오세요.",
+    "message": "이 테스트 세트에 문서가 없습니다. 문서 추가를 사용하여 처리된 문서, 버킷의 파일, zip 업로드 또는 생성된 문서를 가져오세요.",
     "sourceHash": "de61a693f26a2995"
   },
   "testStudio.testSetDetail.estimatedAccuracy": {
@@ -35356,7 +35356,7 @@
     "sourceHash": "42f8ac6742dd8583"
   },
   "testStudio.testSetDetail.generatorMissing": {
-    "message": "문서를 생성하려면 Test Set Generator 확장 기능을 설치하세요.",
+    "message": "문서를 생성하려면 테스트 세트 생성기 확장 기능을 설치하세요.",
     "sourceHash": "56c352bddba01c82"
   },
   "testStudio.testSetDetail.labelingComplete": {
