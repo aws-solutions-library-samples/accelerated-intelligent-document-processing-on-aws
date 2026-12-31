@@ -60,6 +60,11 @@ def _retry(sleeps, **kwargs):
     return ReportingS3Retry(sleep=sleeps, jitter=lambda low, high: high, **kwargs)
 
 
+def _short_retry(sleeps, **kwargs):
+    # Short waits, so the attempt limit rather than the wait budget ends a ladder.
+    return ReportingS3Retry(sleep=sleeps, jitter=lambda low, high: high / 100, **kwargs)
+
+
 @pytest.fixture(autouse=True)
 def _no_deadline():
     with lambda_deadline.lambda_deadline_scope():
@@ -112,7 +117,7 @@ class TestLadder:
         sleeps = _Sleeps()
         operation = MagicMock(side_effect=_slow_down())
         with pytest.raises(ClientError), caplog.at_level("ERROR"):
-            _retry(sleeps).call("PutObject s3://b/k", operation)
+            _short_retry(sleeps).call("PutObject s3://b/k", operation)
         assert operation.call_count == s3_retry.MAX_ATTEMPTS
         assert len(sleeps.calls) == s3_retry.MAX_ATTEMPTS - 1
         assert max(sleeps.calls) <= s3_retry.MAX_DELAY_SECONDS
@@ -121,6 +126,50 @@ class TestLadder:
             and "PutObject s3://b/k failed after" in r.getMessage()
             for r in caplog.records
         )
+
+    def test_the_wait_allowance_can_end_a_call_before_its_last_attempt(self):
+        sleeps = _Sleeps()
+        operation = MagicMock(side_effect=_slow_down())
+        with pytest.raises(ClientError):
+            _retry(sleeps).call("put", operation)
+        # 0.5 + 1 + 2 + 4 at the jitter's maximum, then the 0.5 s left of 8 s.
+        assert sleeps.calls == [0.5, 1.0, 2.0, 4.0, 0.5]
+        assert sum(sleeps.calls) == pytest.approx(s3_retry.MAX_TOTAL_DELAY_SECONDS)
+        assert operation.call_count == 6
+
+    def test_no_retry_ends_after_the_window_the_tracker_waits_for(self):
+        # Each attempt takes 2 s on the injected clock and the waits are short,
+        # so only the retry window can stop the ladder.
+        now = {"t": 0.0}
+
+        def clock():
+            return now["t"]
+
+        def operation():
+            now["t"] += 2.0
+            raise _slow_down()
+
+        def sleep(seconds):
+            now["t"] += seconds
+
+        retry = ReportingS3Retry(
+            sleep=sleep, jitter=lambda low, high: high / 100, clock=clock
+        )
+        with pytest.raises(ClientError):
+            retry.call("put", operation)
+        assert now["t"] <= s3_retry.MAX_RETRY_WINDOW_SECONDS
+        assert now["t"] < s3_retry.MAX_ATTEMPTS * 2.0
+        # A second call by the same writer is past the window: one attempt.
+        calls = []
+
+        def second():
+            calls.append(1)
+            now["t"] += 2.0
+            raise _slow_down()
+
+        with pytest.raises(ClientError):
+            retry.call("put", second)
+        assert len(calls) == 1
 
     def test_the_total_backoff_of_one_writer_is_bounded(self):
         sleeps = _Sleeps()
@@ -267,6 +316,7 @@ class TestWriter:
         s3 = aws
         sleeps = _Sleeps()
         saver = _saver(s3, sleeps)
+        saver._s3_retry = _short_retry(sleeps)
         reached = []
         with (
             patch.object(s3, "put_object", side_effect=_slow_down()),

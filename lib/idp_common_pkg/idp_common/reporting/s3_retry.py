@@ -12,7 +12,7 @@ the write then failed and the document's rows were never stored. S3's guidance f
 here. Its S3 client makes one attempt per call, so this is the only ladder and its
 bounds are the whole of the time a call can take.
 
-The ladder is bounded three ways, because an unbounded ladder in a Lambda is a
+The ladder is bounded four ways, because an unbounded ladder in a Lambda is a
 known way to lose a whole invocation:
 
 * at most :data:`MAX_ATTEMPTS` attempts per call;
@@ -21,6 +21,9 @@ known way to lose a whole invocation:
   one :class:`ReportingS3Retry` (one invocation's writer) add up to at most
   :data:`MAX_TOTAL_DELAY_SECONDS`; once that is spent, a transient failure is
   raised at once;
+* no retry is begun that could not end within :data:`MAX_RETRY_WINDOW_SECONDS` of
+  the writer's creation, counting the worst attempt measured, so the step answers
+  inside the workflow tracker's wait for it;
 * with the invocation's deadline published (``idp_common.lambda_deadline``), a
   sleep is shortened to end before it, and an attempt as expensive as the worst
   one measured is not begun when the invocation cannot hold it.
@@ -51,15 +54,17 @@ MAX_ATTEMPTS = 8
 BASE_DELAY_SECONDS = 0.5
 #: The cap of any one sleep.
 MAX_DELAY_SECONDS = 8.0
-#: The most one writer sleeps in total across all its calls. It keeps the writer
-#: well inside its 300 s timeout and inside the 60 s read timeout of the callers
-#: that invoke it with boto3's default Lambda client, which would otherwise invoke
-#: it a second time. The workflow tracker waits at most 15 s for the answer
-#: (``REPORTING_MAX_READ_SECONDS``) and makes one attempt, so a save that takes
-#: longer still completes, and the tracker handles it as any reporting answer it
-#: stopped waiting for: it logs a warning and does not write the run's usage
-#: marker, which only guards against a redelivered event reporting usage twice.
-MAX_TOTAL_DELAY_SECONDS = 40.0
+#: The most one writer sleeps in total across all its calls.
+MAX_TOTAL_DELAY_SECONDS = 8.0
+#: The time, from the writer's creation, within which every retry must be able to
+#: end. The workflow tracker waits for the step's answer for at most 15 s
+#: (``REPORTING_MAX_READ_SECONDS``, less when its own invocation is short of time)
+#: and makes one attempt, and it records a run's usage as reported only from that
+#: answer, so the writer stops retrying in time to give it. The configuration read
+#: before the writer is created and a cold start are outside this window; a step
+#: that still answers late is handled as any answer the tracker stops waiting for
+#: (a warning, the usage saved, the marker not written).
+MAX_RETRY_WINDOW_SECONDS = 10.0
 
 
 class ReportingS3Retry:
@@ -77,6 +82,7 @@ class ReportingS3Retry:
         self._clock = clock if clock is not None else time.monotonic
         self.total_slept = 0.0
         self.worst_attempt_seconds = 0.0
+        self._created = self._clock()
 
     def call(self, what: str, operation: Callable[..., Any], **kwargs: Any) -> Any:
         """``operation(**kwargs)``, retried while it fails transiently.
@@ -119,8 +125,9 @@ class ReportingS3Retry:
         """The sleep before attempt ``attempt + 1``, or None to stop retrying.
 
         None after the last attempt, once this writer's total sleep allowance is
-        spent, and when the costliest attempt measured plus the sleep cannot finish
-        in what is left of the invocation. A sleep is shortened, never lengthened,
+        spent, when the costliest attempt measured plus the sleep cannot finish
+        in what is left of the invocation, and when they could not end within
+        ``MAX_RETRY_WINDOW_SECONDS`` of the writer's creation. A sleep is shortened, never lengthened,
         to fit the allowance and the deadline (less
         ``lambda_deadline.DEADLINE_RESERVE_SECONDS``).
         """
@@ -136,6 +143,9 @@ class ReportingS3Retry:
         )
         if attempt_cannot_finish(worst_attempt_seconds + backoff, "reporting S3 call"):
             return None
+        elapsed = self._clock() - self._created
+        if elapsed + backoff + worst_attempt_seconds > MAX_RETRY_WINDOW_SECONDS:
+            return None
         return backoff
 
 
@@ -143,6 +153,7 @@ __all__ = [
     "BASE_DELAY_SECONDS",
     "MAX_ATTEMPTS",
     "MAX_DELAY_SECONDS",
+    "MAX_RETRY_WINDOW_SECONDS",
     "MAX_TOTAL_DELAY_SECONDS",
     "ReportingS3Retry",
 ]

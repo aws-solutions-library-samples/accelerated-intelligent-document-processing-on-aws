@@ -761,12 +761,14 @@ calls: the client makes one attempt per call (`_S3_CLIENT_CONFIG`). A failure
 500/502/503/504, `RequestTimeout`, `InternalError`, a dropped connection) is tried up
 to `MAX_ATTEMPTS` (8) times, with full-jitter waits capped at `0.5 s * 2^n` and at
 `MAX_DELAY_SECONDS` (8 s). The waits of one writer add up to at most
-`MAX_TOTAL_DELAY_SECONDS` (40 s) of backoff per invocation. That bounds the sleeping only,
-not the attempts themselves or the rest of the step's work, and it is chosen to leave the
-Lambda well inside its 300 s timeout and, in the usual case, inside the 60 s read timeout of
-callers that invoke it with boto3's default Lambda client. The workflow tracker waits at most 15 s and makes one attempt; a save that
-takes longer still completes, and the tracker then logs a warning and leaves the run's
-usage marker unwritten, as for any answer it stops waiting for. With the invocation's deadline published (the Lambda does), a wait is shortened
+`MAX_TOTAL_DELAY_SECONDS` (8 s), and no retry is begun that could not end, counting the
+costliest attempt measured, within `MAX_RETRY_WINDOW_SECONDS` (10 s) of the writer's
+creation. That window is what keeps the step's answer inside the workflow tracker's wait
+(at most 15 s, one attempt), which is the only place the tracker learns that a run's
+usage was saved and writes its usage marker. Time before the writer is created (a cold
+start, the configuration read) is outside the window; a step that still answers late
+saves its data, and the tracker logs a warning and leaves the marker unwritten, as for
+any answer it stops waiting for. With the invocation's deadline published (the Lambda does), a wait is shortened
 to end before it, and an attempt as expensive as the worst one measured is not begun
 when it cannot finish (`idp_common.lambda_deadline`). A 404, 403 or 412 is not retried.
 

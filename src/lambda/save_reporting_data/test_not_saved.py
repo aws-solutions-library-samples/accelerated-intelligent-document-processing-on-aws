@@ -25,6 +25,12 @@ EVENT = {
 }
 
 
+def _data_sets(put_metric):
+    """The ``DataSet`` of each ``ReportingDataNotSaved`` datapoint, in order."""
+    assert all(c.args == (NOT_SAVED_METRIC, 1) for c in put_metric.call_args_list)
+    return [c.kwargs["dimensions"][0]["Value"] for c in put_metric.call_args_list]
+
+
 def _run(results, caplog):
     document = MagicMock()
     document.id = "acme/W2.pdf"
@@ -57,9 +63,7 @@ def test_a_declined_data_set_is_logged_and_counted_and_the_call_stays_200(caplog
     assert "Successfully" not in response["body"]
     errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert any("'sections'" in m and "409" in m and "acme/W2.pdf" in m for m in errors)
-    put_metric.assert_called_once_with(
-        NOT_SAVED_METRIC, 1, dimensions=[{"Name": "DataSet", "Value": "sections"}]
-    )
+    assert _data_sets(put_metric) == ["sections"]
 
 
 @pytest.mark.unit
@@ -74,10 +78,7 @@ def test_every_failed_data_set_is_counted_separately(caplog):
 
     assert response["statusCode"] == 200
     assert response["notSaved"] == ["metering", "sections"]
-    assert [c.kwargs["dimensions"][0]["Value"] for c in put_metric.call_args_list] == [
-        "metering",
-        "sections",
-    ]
+    assert _data_sets(put_metric) == ["metering", "sections"]
 
 
 @pytest.mark.unit
@@ -110,10 +111,7 @@ def test_a_failure_before_any_writer_is_logged_and_counted_per_data_set(caplog):
         response = handler(dict(EVENT), {})
 
     assert response["statusCode"] == 500
-    assert [c.kwargs["dimensions"][0]["Value"] for c in put_metric.call_args_list] == [
-        "metering",
-        "sections",
-    ]
+    assert _data_sets(put_metric) == ["metering", "sections"]
     errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert any("'metering'" in m and "acme/W2.pdf" in m for m in errors), errors
 
@@ -155,6 +153,11 @@ def test_a_throttle_that_outlasts_the_retries_is_counted_not_lost(caplog):
         patch.dict(os.environ, {"STACK_NAME": "", "CONFIGURATION_TABLE_NAME": ""}),
         patch("idp_common.reporting.save_reporting_data.boto3.client", return_value=s3),
         patch("idp_common.reporting.s3_retry.time.sleep", side_effect=sleeps.append),
+        # Short waits, so the attempt limit rather than the wait budget ends it.
+        patch(
+            "idp_common.reporting.s3_retry.random.uniform",
+            side_effect=lambda low, high: high / 100,
+        ),
         patch("idp_common.reporting.save_reporting_data.emit_document_cost_metrics"),
         patch("index.put_metric") as put_metric,
         caplog.at_level(logging.ERROR),
@@ -167,8 +170,6 @@ def test_a_throttle_that_outlasts_the_retries_is_counted_not_lost(caplog):
 
     assert s3.put_object.call_count == s3_retry.MAX_ATTEMPTS
     assert len(sleeps) == s3_retry.MAX_ATTEMPTS - 1
-    put_metric.assert_called_once_with(
-        NOT_SAVED_METRIC, 1, dimensions=[{"Name": "DataSet", "Value": "metering"}]
-    )
+    assert _data_sets(put_metric) == ["metering"]
     errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert any("'metering' was not saved" in m and "SlowDown" in m for m in errors)

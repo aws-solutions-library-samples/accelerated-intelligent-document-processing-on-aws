@@ -765,12 +765,13 @@ document in one call: `metering`, `sections`, `evaluation_results`,
 `rule_validation_results` and `document_reviews`. A writer can decline a data set,
 because the file it would replace holds another document's rows, or fail to write it.
 A throttled or transient S3 answer (`SlowDown`, HTTP 500 or 503, `RequestTimeout`) is
-retried first, with jittered backoff of at most 8 s per wait and at most 40 s in total
-per invocation, and never past the function's own timeout; a write is a failure only
-when it still fails after that. The workflow tracker calls the step once and does not
-repeat the call. It waits at most 15 s for the answer: a save that takes longer under
-throttling still completes, and the tracker logs a warning that the save may still
-complete, as for any reporting answer it stops waiting for. The call still answers the workflow 200, because the workflow tracker records an
+retried first, with jittered backoff of at most 8 s of waiting per invocation, and no
+retry is begun that could not end within 10 s of the step starting to write, so the step
+answers inside the workflow tracker's wait for it (at most 15 s); a write is a failure
+only when it still fails after that. The workflow tracker calls the step once and does
+not repeat the call. A step that still answers late (a cold start, or a slow
+configuration read before the writes) completes its save, and the tracker logs a
+warning that the save may still complete and leaves the run's usage marker unwritten. The call still answers the workflow 200, because the workflow tracker records an
 execution's metering as reported only on a 200, so a failure there would leave
 metering that was written unrecorded and let a redelivery count it twice. A data set
 that was not saved is therefore reported on its own:

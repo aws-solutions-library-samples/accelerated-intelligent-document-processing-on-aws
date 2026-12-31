@@ -326,7 +326,9 @@ class TestOtherObjects:
         doc.workflow_execution_arn = "arn:aws:states:us-east-1:1:execution:sm:run-1"
         saver = _saver(s3)
         # No waiting between the retried checks.
-        saver._s3_retry = ReportingS3Retry(sleep=lambda seconds: None)
+        saver._s3_retry = ReportingS3Retry(
+            sleep=lambda seconds: None, jitter=lambda low, high: high / 100
+        )
         with patch(f"{MODULE}.emit_document_cost_metrics"):
             saver.save_metering_data(doc)
         throttled = ClientError(
