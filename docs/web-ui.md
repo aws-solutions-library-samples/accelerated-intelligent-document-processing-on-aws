@@ -1322,11 +1322,6 @@ once more.
 - a setting the configuration editor does not know, such as one an extension adds: it shows its
   English in every language (the editor's own settings, help text and options are translated in
   French (Canada) and Korean);
-- in Korean, the text that is not yet in the Korean catalog on the Test Studio screens, the
-  schema editors, the Discovery page, the configuration screens and the administration screens
-  (Capacity Planning, Custom Models, Prefix Mappings, Model Limits, Pricing and User Management),
-  and the instructions and announcements a screen reader reads on the **Edit Page Grouping**
-  board: these are translated in French (Canada) and only partly in Korean;
 - the emails Amazon Cognito sends (invitations and verification codes), and the Cognito errors on
   the sign-in form that the sign-in form's own dictionary for the chosen language does not cover;
 - the documentation site the UI links to;
@@ -1399,14 +1394,15 @@ once more.
   whose text is not yet in the message catalog;
 - extensions that do not translate their own text, and the name and description of an extension
   whose catalog entry has no translation for the chosen language. The extensions bundled with the
-  solution show their own pages in French (Canada) too, from the version this release publishes:
-  an Admin updates an installed one from its page to see them. In Korean their pages show in
-  English, with Korean dates and numbers. The extension catalog and the
+  solution show their own pages in French (Canada) and Korean too, from the version this release
+  publishes: an Admin updates an installed one from its page to see them. The extension catalog and the
   side navigation list each extension under the name and description in its catalog entry, in
   the chosen language where the entry translates them; the extensions bundled with the solution
   have French (Canada) names and descriptions, apart from **PII Anonymization**, whose name stays
   English, and Auto Optimizer (Beta) and Monitor (Beta), whose descriptions are translated and
-  whose names are kept as their AWS Marketplace listings give them. On the PII Anonymization
+  whose names are kept as their AWS Marketplace listings give them. No bundled extension's
+  catalog entry has Korean yet, so in Korean the catalog and the side navigation show every
+  bundled extension's English name and description, above pages that are in Korean. On the PII Anonymization
   pages, the mode names stay English, as the extension's guide names them: **Redact copy and
   stop**, **Redact copy and continue** and **Tokenize and restore**, and in the Redaction Report
   **Redact & stop** and **Redact & continue**.

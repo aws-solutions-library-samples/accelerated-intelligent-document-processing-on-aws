@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en, fr-CA.
+ * available to extensions). Locales: en, fr-CA, ko.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -274,5 +274,38 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       },
     ],
     'extensions.decisionModelDecider.page.title': [{ type: 0, value: 'Modèle de décision : Strands Decider' }],
+  },
+  ko: {
+    'extensions.decisionModelDecider.page.configurationProfile': [{ type: 0, value: '구성 프로필' }],
+    'extensions.decisionModelDecider.page.description': [
+      { type: 0, value: 'v' },
+      { type: 1, value: 'version' },
+      { type: 0, value: ' — 파이프라인이 호출하는 의사 결정 모델' },
+    ],
+    'extensions.decisionModelDecider.page.endpoint': [{ type: 0, value: '엔드포인트' }],
+    'extensions.decisionModelDecider.page.endpointValue': [{ type: 0, value: '확장 기능 스택 출력 DeciderEndpoint' }],
+    'extensions.decisionModelDecider.page.guideLink': [
+      { type: 0, value: '모델, 라이선스, 비용 및 이 스택이 받는 설정은 ' },
+      { type: 8, value: 'link', children: [{ type: 0, value: '확장 기능 가이드' }] },
+      { type: 0, value: '를 참조하세요.' },
+    ],
+    'extensions.decisionModelDecider.page.hostStack': [{ type: 0, value: '호스트 스택' }],
+    'extensions.decisionModelDecider.page.intro': [
+      {
+        type: 0,
+        value:
+          '이 확장 기능은 고정된 소스 및 모델 커밋으로 이 계정에 Strands Decider를 Lambda 함수로 빌드했습니다. 섹션 분류와 추출 신뢰도는 LLM 대신 이 함수를 호출할 수 있습니다. 이 함수는 생성된 텍스트 대신 모든 클래스의 확률을 반환합니다.',
+      },
+    ],
+    'extensions.decisionModelDecider.page.profileNote': [
+      { type: 0, value: '설치된 구성 프로필 ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'profile' }] },
+      {
+        type: 0,
+        value:
+          '은(는) 분할 후 분류 전략에서 섹션 분류를 의사 결정 모델로 설정하고, 이 함수를 엔드포인트로 사용합니다. 설치해도 활성 구성은 변경되지 않았습니다. 구성 페이지에서 검토한 후 활성화하거나, 섹션 분류 설정을 사용 중인 프로필에 복사하세요.',
+      },
+    ],
+    'extensions.decisionModelDecider.page.title': [{ type: 0, value: '의사 결정 모델: Strands Decider' }],
   },
 };
