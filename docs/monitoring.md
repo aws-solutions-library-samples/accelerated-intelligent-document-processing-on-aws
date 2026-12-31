@@ -764,7 +764,11 @@ The reporting step (`SaveReportingDataFunctionV2`) writes several data sets for 
 document in one call: `metering`, `sections`, `evaluation_results`,
 `rule_validation_results` and `document_reviews`. A writer can decline a data set,
 because the file it would replace holds another document's rows, or fail to write it.
-The call still answers the workflow 200, because the workflow tracker records an
+A throttled or transient S3 answer (`SlowDown`, HTTP 500 or 503, `RequestTimeout`) is
+retried first, with jittered backoff of at most 8 s per wait and at most 40 s in total
+per invocation, and never past the function's own timeout; a write is a failure only
+when it still fails after that. The workflow tracker calls the step once and does not
+repeat the call. The call still answers the workflow 200, because the workflow tracker records an
 execution's metering as reported only on a 200, so a failure there would leave
 metering that was written unrecorded and let a redelivery count it twice. A data set
 that was not saved is therefore reported on its own:
@@ -776,7 +780,12 @@ that was not saved is therefore reported on its own:
   saved for document '<document id>': status <code>, <reason>`. A 409 is a writer that
   declined, and the writer's own ERROR line just before it names the file it left in
   place; a 500 is a write that failed, including a section that could not be read
-  or written while the document's other sections were saved.
+  or written while the document's other sections were saved. A request that failed
+  before any data set was written (for example one the step could not read) answers
+  the workflow 500 and counts every data set it asked for.
+- The caller's own log (the workflow tracker's, or the evaluation function's) has an
+  ERROR line naming the data sets that were not saved. The tracker records an
+  execution's usage as reported only when `metering` was saved.
 
 No alarm watches this metric. While it has data, the named data sets are missing from
 the reporting database for those documents: their rows do not appear in Athena, the

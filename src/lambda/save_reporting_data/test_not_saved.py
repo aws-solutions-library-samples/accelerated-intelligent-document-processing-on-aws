@@ -95,3 +95,80 @@ def test_all_saved_reports_success_and_counts_nothing(caplog):
         "body": "Successfully saved data to reporting bucket",
     }
     put_metric.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_failure_before_any_writer_is_logged_and_counted_per_data_set(caplog):
+    """The catch-all answers 500 and now also counts each data set it lost."""
+    with (
+        patch.dict(os.environ, {"STACK_NAME": "test-stack"}),
+        patch.dict(os.environ, {"CONFIGURATION_TABLE_NAME": ""}),
+        patch("index.Document.from_dict", side_effect=ValueError("bad document")),
+        patch("index.put_metric") as put_metric,
+        caplog.at_level(logging.ERROR),
+    ):
+        response = handler(dict(EVENT), {})
+
+    assert response["statusCode"] == 500
+    assert [c.kwargs["dimensions"][0]["Value"] for c in put_metric.call_args_list] == [
+        "metering",
+        "sections",
+    ]
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert any("'metering'" in m and "acme/W2.pdf" in m for m in errors), errors
+
+
+@pytest.mark.unit
+def test_a_throttle_that_outlasts_the_retries_is_counted_not_lost(caplog):
+    """End to end through the real writer: S3 answers SlowDown to every PutObject.
+
+    Before the fix the writer's exception reached the catch-all, which answered
+    500 with no metric, and the tracker logged a warning and moved on.
+    """
+    from botocore.exceptions import ClientError
+
+    slow_down = ClientError(
+        {
+            "Error": {
+                "Code": "SlowDown",
+                "Message": "Please reduce your request rate.",
+            },
+            "ResponseMetadata": {"HTTPStatusCode": 503},
+        },
+        "PutObject",
+    )
+    s3 = MagicMock()
+    s3.put_object.side_effect = slow_down
+    event = {
+        "document": {
+            "id": "acme/W2.pdf",
+            "input_key": "acme/W2.pdf",
+            "initial_event_time": "2026-12-01T10:00:00Z",
+            "workflow_execution_arn": "arn:aws:states:us-east-1:1:execution:sm:run-1",
+            "metering": {"OCR/textract/analyze_document": {"pages": 1}},
+        },
+        "reporting_bucket": "reporting-bucket",
+        "data_to_save": ["metering"],
+    }
+    sleeps = []
+    with (
+        patch.dict(os.environ, {"STACK_NAME": "", "CONFIGURATION_TABLE_NAME": ""}),
+        patch("idp_common.reporting.save_reporting_data.boto3.client", return_value=s3),
+        patch("idp_common.reporting.s3_retry.time.sleep", side_effect=sleeps.append),
+        patch("idp_common.reporting.save_reporting_data.emit_document_cost_metrics"),
+        patch("index.put_metric") as put_metric,
+        caplog.at_level(logging.ERROR),
+    ):
+        response = handler(event, {})
+
+    assert response["statusCode"] == 200
+    assert response["notSaved"] == ["metering"]
+    from idp_common.reporting import s3_retry
+
+    assert s3.put_object.call_count == s3_retry.MAX_ATTEMPTS
+    assert len(sleeps) == s3_retry.MAX_ATTEMPTS - 1
+    put_metric.assert_called_once_with(
+        NOT_SAVED_METRIC, 1, dimensions=[{"Name": "DataSet", "Value": "metering"}]
+    )
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert any("'metering' was not saved" in m and "SlowDown" in m for m in errors)

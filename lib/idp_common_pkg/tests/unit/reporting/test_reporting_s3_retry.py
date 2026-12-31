@@ -1,0 +1,320 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The reporting writer retries a throttled S3 call, within bounds, and reports
+what it could not save.
+
+Under load S3 answers ``SlowDown`` (503) while it scales a prefix. botocore's
+three attempts gave up within about three seconds, the writer's exception reached
+the Lambda's catch-all, and the document's metering and section rows were lost
+with no metric. These tests pin the three halves of the fix: a throttle that
+clears is ridden out, the retries are bounded per call, per writer and by the
+invocation's deadline, and a write that still fails comes back as a data set not
+saved rather than as an exception.
+"""
+
+import io
+import os
+import time
+from unittest.mock import MagicMock, patch
+
+import boto3
+import pyarrow.parquet as pq
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+
+from idp_common import lambda_deadline
+from idp_common.models import Document, Section
+from idp_common.reporting import s3_retry
+from idp_common.reporting.s3_retry import ReportingS3Retry
+from idp_common.reporting.save_reporting_data import SaveReportingData
+
+MODULE = "idp_common.reporting.save_reporting_data"
+BUCKET = "reporting-bucket"
+
+
+def _slow_down(operation="PutObject"):
+    return ClientError(
+        {
+            "Error": {
+                "Code": "SlowDown",
+                "Message": "Please reduce your request rate.",
+            },
+            "ResponseMetadata": {"HTTPStatusCode": 503},
+        },
+        operation,
+    )
+
+
+class _Sleeps:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, seconds):
+        self.calls.append(seconds)
+
+
+def _retry(sleeps, **kwargs):
+    # Jitter at its maximum, so the bounds are tested at their worst case.
+    return ReportingS3Retry(sleep=sleeps, jitter=lambda low, high: high, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def _no_deadline():
+    with lambda_deadline.lambda_deadline_scope():
+        lambda_deadline.set_lambda_deadline_epoch(None)
+        yield
+
+
+@pytest.mark.unit
+class TestLadder:
+    def test_a_throttle_that_clears_is_ridden_out(self):
+        sleeps = _Sleeps()
+        operation = MagicMock(side_effect=[_slow_down(), _slow_down(), "stored"])
+        assert _retry(sleeps).call("put", operation, Key="k") == "stored"
+        assert operation.call_count == 3
+        assert sleeps.calls == [0.5, 1.0]
+
+    @pytest.mark.parametrize(
+        "code,status",
+        [
+            ("SlowDown", 503),
+            ("503", 503),
+            ("500", 500),
+            ("InternalError", 500),
+            ("RequestTimeout", 400),
+            ("ServiceUnavailable", 503),
+        ],
+    )
+    def test_each_transient_answer_is_retried(self, code, status):
+        error = ClientError(
+            {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}},
+            "PutObject",
+        )
+        operation = MagicMock(side_effect=[error, "stored"])
+        assert _retry(_Sleeps()).call("put", operation) == "stored"
+        assert operation.call_count == 2
+
+    @pytest.mark.parametrize(
+        "code", ["404", "NoSuchKey", "403", "AccessDenied", "PreconditionFailed"]
+    )
+    def test_a_definite_answer_is_not_retried(self, code):
+        sleeps = _Sleeps()
+        error = ClientError({"Error": {"Code": code}}, "HeadObject")
+        operation = MagicMock(side_effect=error)
+        with pytest.raises(ClientError):
+            _retry(sleeps).call("head", operation)
+        assert operation.call_count == 1
+        assert sleeps.calls == []
+
+    def test_a_throttle_that_persists_ends_after_the_last_attempt(self, caplog):
+        sleeps = _Sleeps()
+        operation = MagicMock(side_effect=_slow_down())
+        with pytest.raises(ClientError), caplog.at_level("ERROR"):
+            _retry(sleeps).call("PutObject s3://b/k", operation)
+        assert operation.call_count == s3_retry.MAX_ATTEMPTS
+        assert len(sleeps.calls) == s3_retry.MAX_ATTEMPTS - 1
+        assert max(sleeps.calls) <= s3_retry.MAX_DELAY_SECONDS
+        assert any(
+            r.levelname == "ERROR"
+            and "PutObject s3://b/k failed after" in r.getMessage()
+            for r in caplog.records
+        )
+
+    def test_the_total_backoff_of_one_writer_is_bounded(self):
+        sleeps = _Sleeps()
+        retry = _retry(sleeps)
+        calls = 0
+        for _ in range(20):
+            operation = MagicMock(side_effect=_slow_down())
+            with pytest.raises(ClientError):
+                retry.call("put", operation)
+            calls += operation.call_count
+        assert sum(sleeps.calls) <= s3_retry.MAX_TOTAL_DELAY_SECONDS + 1e-9
+        assert retry.total_slept == pytest.approx(sum(sleeps.calls))
+        # Once the allowance is spent a throttle is raised on its first attempt.
+        operation = MagicMock(side_effect=_slow_down())
+        with pytest.raises(ClientError):
+            retry.call("put", operation)
+        assert operation.call_count == 1
+
+    def test_no_sleep_outlasts_the_invocation(self):
+        sleeps = _Sleeps()
+        lambda_deadline.set_lambda_deadline_epoch(
+            time.time() + lambda_deadline.DEADLINE_RESERVE_SECONDS + 2.0
+        )
+        operation = MagicMock(side_effect=[_slow_down()] * 5 + ["stored"])
+        assert _retry(sleeps).call("put", operation) == "stored"
+        assert sleeps.calls and max(sleeps.calls) <= 2.0 + 1e-6
+
+    def test_an_attempt_the_invocation_cannot_hold_is_not_begun(self):
+        # Each attempt costs 10 s on the injected clock; 5 s are left.
+        ticks = iter(range(0, 1000, 10))
+        lambda_deadline.set_lambda_deadline_epoch(time.time() + 5.0)
+        sleeps = _Sleeps()
+        operation = MagicMock(side_effect=_slow_down())
+        retry = _retry(sleeps, clock=lambda: float(next(ticks)))
+        with pytest.raises(ClientError):
+            retry.call("put", operation)
+        assert operation.call_count == 1
+        assert sleeps.calls == []
+
+
+@pytest.fixture
+def aws():
+    with patch.dict(
+        os.environ,
+        {
+            "AWS_ACCESS_KEY_ID": "AKIAIOSFODNN7EXAMPLE",
+            "AWS_SECRET_ACCESS_KEY": "testing",  # nosec B105 - moto placeholder
+            "AWS_DEFAULT_REGION": "us-east-1",
+        },
+    ):
+        with mock_aws():
+            s3 = boto3.client("s3", region_name="us-east-1")
+            s3.create_bucket(Bucket=BUCKET)
+            yield s3
+
+
+def _saver(s3, sleeps):
+    with patch("boto3.client", return_value=MagicMock()):
+        saver = SaveReportingData(reporting_bucket=BUCKET)
+    saver.s3_client = s3
+    saver._s3_retry = _retry(sleeps)
+    return saver
+
+
+def _document(document_id="acme/W2.pdf"):
+    doc = Document(id=document_id, input_key=document_id)
+    doc.initial_event_time = "2026-12-01T10:00:00Z"
+    doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
+    doc.workflow_execution_arn = "arn:aws:states:us-east-1:1:execution:sm:run-1"
+    doc.sections = [
+        Section(
+            section_id="1",
+            classification="W2",
+            page_ids=["1"],
+            extraction_result_uri=f"s3://out/{document_id}/sections/1/result.json",
+        )
+    ]
+    return doc
+
+
+def _keys(s3, prefix):
+    listed = s3.list_objects_v2(Bucket=BUCKET, Prefix=prefix).get("Contents", [])
+    return sorted(o["Key"] for o in listed)
+
+
+def _throttled_puts(s3, failures):
+    """``put_object`` answering SlowDown ``failures`` times, then really writing."""
+    real = s3.put_object
+    state = {"left": failures}
+
+    def put_object(**kwargs):
+        if state["left"] > 0:
+            state["left"] -= 1
+            raise _slow_down()
+        return real(**kwargs)
+
+    return put_object
+
+
+@pytest.mark.unit
+class TestWriter:
+    def test_metering_throttled_twice_is_saved(self, aws):
+        s3 = aws
+        sleeps = _Sleeps()
+        saver = _saver(s3, sleeps)
+        with (
+            patch.object(s3, "put_object", side_effect=_throttled_puts(s3, 2)),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            results = saver.save(_document(), ["metering"])
+        assert [r["statusCode"] for r in results] == [200]
+        (key,) = _keys(s3, "metering/")
+        body = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+        assert pq.read_table(io.BytesIO(body)).num_rows == 1
+        assert len(sleeps.calls) == 2
+
+    def test_a_first_write_makes_one_conditional_put_and_no_head(self, aws):
+        # A document key with no "/" and an execution name with no "_" have no
+        # earlier name to look for; other names are also checked under the name
+        # an earlier release gave them, so a reprocessed document is not counted
+        # twice.
+        s3 = aws
+        saver = _saver(s3, _Sleeps())
+        with (
+            patch.object(s3, "put_object", wraps=s3.put_object) as put,
+            patch.object(s3, "head_object", wraps=s3.head_object) as head,
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            results = saver.save(_document("W2.pdf"), ["metering"])
+        assert [r["statusCode"] for r in results] == [200]
+        assert [c.kwargs.get("IfNoneMatch") for c in put.call_args_list] == ["*"]
+        head.assert_not_called()
+
+    def test_a_second_write_of_the_same_document_replaces_its_own_object(self, aws):
+        s3 = aws
+        saver = _saver(s3, _Sleeps())
+        with patch(f"{MODULE}.emit_document_cost_metrics"):
+            saver.save(_document(), ["metering"])
+            results = saver.save(_document(), ["metering"])
+        assert [r["statusCode"] for r in results] == [200]
+        assert len(_keys(s3, "metering/")) == 1
+
+    def test_a_persistent_throttle_is_a_data_set_not_saved(self, aws):
+        s3 = aws
+        sleeps = _Sleeps()
+        saver = _saver(s3, sleeps)
+        reached = []
+        with (
+            patch.object(s3, "put_object", side_effect=_slow_down()),
+            patch.object(
+                saver,
+                "save_document_sections",
+                side_effect=lambda d: reached.append(d) or {"statusCode": 200},
+            ),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            results = saver.save(_document(), ["metering", "sections"])
+        assert [(r["data_type"], r["statusCode"]) for r in results] == [
+            ("metering", 500),
+            ("sections", 200),
+        ]
+        assert "SlowDown" in results[0]["body"]
+        # The data set after the failed one was still written.
+        assert reached
+        assert _keys(s3, "metering/") == []
+        assert len(sleeps.calls) == s3_retry.MAX_ATTEMPTS - 1
+
+    def test_the_reporting_client_states_its_retry_mode(self):
+        with patch("boto3.client", return_value=MagicMock()) as client:
+            SaveReportingData(reporting_bucket=BUCKET)
+        config = client.call_args_list[0].kwargs["config"]
+        assert config.retries == {"mode": "standard", "total_max_attempts": 1}
+
+    def test_an_endpoint_without_conditional_writes_still_takes_the_write(self, aws):
+        s3 = aws
+        saver = _saver(s3, _Sleeps())
+        real = s3.put_object
+        not_implemented = ClientError(
+            {
+                "Error": {"Code": "NotImplemented"},
+                "ResponseMetadata": {"HTTPStatusCode": 501},
+            },
+            "PutObject",
+        )
+
+        def put_object(**kwargs):
+            if "IfNoneMatch" in kwargs:
+                raise not_implemented
+            return real(**kwargs)
+
+        with (
+            patch.object(s3, "put_object", side_effect=put_object),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            results = saver.save(_document("W2.pdf"), ["metering"])
+        assert [r["statusCode"] for r in results] == [200]
+        assert len(_keys(s3, "metering/")) == 1

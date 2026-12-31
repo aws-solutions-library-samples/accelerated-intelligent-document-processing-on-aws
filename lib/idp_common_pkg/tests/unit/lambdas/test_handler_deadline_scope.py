@@ -3,10 +3,11 @@
 
 """A handler's invocation deadline ends with the invocation that published it.
 
-Five deployed entry points publish the time their invocation must finish, so the
+Several deployed entry points publish the time their invocation must finish, so the
 retry ladders they reach stop before the function is killed: both extraction
-handlers, the assessment handler, the evaluation handler and the OCR handler (whose
-Textract Insights backend waits for job slots, #2662). ``set_lambda_deadline_epoch`` writes process-wide
+handlers, the assessment handler, the evaluation handler, the OCR handler (whose
+Textract Insights backend waits for job slots, #2662) and the reporting writer (whose
+S3 writes back off under throttling). ``set_lambda_deadline_epoch`` writes process-wide
 state as well as a ContextVar, and each of them used to leave both set when it
 returned, so whatever ran next in the same process read a deadline belonging to an
 invocation that had already ended. In a test run that is every later test on the same
@@ -76,6 +77,10 @@ evaluation_index = _load(
     "deadline_scope_evaluation_index", "evaluation_function/index.py"
 )
 ocr_index = _load("deadline_scope_ocr_index", "ocr_function/index.py")
+save_reporting_index = load_with_xray_stubbed(
+    "deadline_scope_save_reporting_index",
+    REPO_ROOT / "src" / "lambda" / "save_reporting_data" / "index.py",
+)
 
 
 class _Context:
@@ -221,6 +226,36 @@ def _drive_ocr(monkeypatch, seen, fail):
     return ocr_index.handler({"document": _document().to_dict()}, _Context())
 
 
+def _drive_save_reporting(monkeypatch, seen, fail):
+    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
+    monkeypatch.setenv("STACK_NAME", "")
+    reporter = MagicMock()
+    reporter.save.side_effect = _service_call(
+        seen,
+        fail,
+        lambda *a, **kw: [{"statusCode": 200, "body": "ok", "data_type": "metering"}],
+    )
+    monkeypatch.setattr(
+        save_reporting_index, "SaveReportingData", lambda *a, **kw: reporter
+    )
+    monkeypatch.setattr(save_reporting_index, "put_metric", MagicMock())
+    response = save_reporting_index.handler(
+        {
+            "document": _document().to_dict(),
+            "reporting_bucket": "reporting",
+            "data_to_save": ["metering"],
+        },
+        _Context(),
+    )
+    # This handler answers a failure with a 500 rather than raising it; the
+    # harness expects the raise, so the answer is turned into one here and the
+    # leak check still runs on the failure path.
+    if fail:
+        assert response["statusCode"] == 500, response
+        raise TransientError(_read_timeout(), "save reporting data")
+    return response
+
+
 DRIVEN_PUBLISHERS: dict[str, Callable[..., Any]] = {
     "patterns/unified/src/extraction_function/index.py": _drive_extraction,
     "patterns/unified/src/extraction_function/sfn_runtime_handler.py": (
@@ -229,6 +264,7 @@ DRIVEN_PUBLISHERS: dict[str, Callable[..., Any]] = {
     "patterns/unified/src/assessment_function/index.py": _drive_assessment,
     "patterns/unified/src/evaluation_function/index.py": _drive_evaluation,
     "patterns/unified/src/ocr_function/index.py": _drive_ocr,
+    "src/lambda/save_reporting_data/index.py": _drive_save_reporting,
 }
 
 

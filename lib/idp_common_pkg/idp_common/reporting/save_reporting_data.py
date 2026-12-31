@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import boto3
 import pyarrow as pa
 import pyarrow.parquet as pq
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from idp_common.config.models import IDPConfig
@@ -41,6 +42,7 @@ from idp_common.reporting.pricing import (
     iter_metering_rows,
     unit_cost,
 )
+from idp_common.reporting.s3_retry import ReportingS3Retry
 from idp_common.reporting.schema_columns import (
     find_class_schema,
     legacy_section_table_description,
@@ -68,6 +70,27 @@ _OWNER_METADATA_KEY = OWNER_METADATA_KEY
 _ABSENT = "absent"
 _MIXED = "mixed"
 _UNREADABLE = "unreadable"
+
+# The reporting S3 client makes one attempt per call: ``ReportingS3Retry``
+# (``s3_retry.py``) is the only retry ladder for the writer's object calls, so
+# its bounds are the whole of the time a call can take. ``total_max_attempts``,
+# because botocore reads ``max_attempts`` as a retry count.
+_S3_CLIENT_CONFIG = Config(retries={"mode": "standard", "total_max_attempts": 1})
+
+# The answers to a conditional ``PutObject`` (``IfNoneMatch="*"``) after which
+# the object's owner is checked, as before conditional writes were used, before
+# the object is written: 412 (an object is there), 409 (another write to the key
+# is in flight), and 501 (an endpoint that does not take the condition).
+_CHECK_BEFORE_WRITE_CODES = frozenset(
+    {
+        "PreconditionFailed",
+        "412",
+        "ConditionalRequestConflict",
+        "409",
+        "NotImplemented",
+        "501",
+    }
+)
 
 
 def _document_digest(document_id: str) -> str:
@@ -121,8 +144,11 @@ class SaveReportingData:
         self.reporting_bucket = reporting_bucket
         self.database_name = database_name
         self.config = config or IDPConfig()
-        self.s3_client = boto3.client("s3")
+        self.s3_client = boto3.client("s3", config=_S3_CLIENT_CONFIG)
         self.glue_client = boto3.client("glue") if database_name else None
+        # One retry state per writer, so the total backoff is bounded per
+        # invocation rather than per call.
+        self._s3_retry = ReportingS3Retry()
 
         # Cache for pricing data to avoid repeated processing
         self._pricing_cache = None
@@ -157,19 +183,30 @@ class SaveReportingData:
         s3_key: str,
         schema: pa.Schema,
         metadata: Optional[Dict[str, str]] = None,
-    ) -> None:
+        *,
+        if_absent: bool = False,
+    ) -> bool:
         """
         Save a list of records as a Parquet file to S3 with explicit schema.
+
+        A transient failure (``SlowDown`` and the like) is retried within the
+        writer's bounds (``s3_retry.py``); one that outlasts them is raised.
 
         Args:
             records: List of dictionaries to save
             s3_key: S3 key path
             schema: PyArrow schema for the table
             metadata: S3 user metadata to store on the object (optional)
+            if_absent: write only when no object is at ``s3_key`` (a conditional
+                ``PutObject``). Returns False, writing nothing, when S3 answers
+                that one is (or does not take the condition).
+
+        Returns:
+            False when ``if_absent`` did not write, else True.
         """
         if not records:
             logger.warning("No records to save")
-            return
+            return True
 
         # Create PyArrow table from records with explicit schema
         table = pa.Table.from_pylist(records, schema=schema)
@@ -182,16 +219,32 @@ class SaveReportingData:
 
         # Upload to S3
         buffer.seek(0)
-        self.s3_client.put_object(
-            Bucket=self.reporting_bucket,
-            Key=s3_key,
-            Body=buffer.getvalue(),
-            ContentType="application/octet-stream",
-            **({"Metadata": metadata} if metadata else {}),
-        )
+        try:
+            self._s3_retry.call(
+                f"PutObject s3://{self.reporting_bucket}/{s3_key}",
+                self.s3_client.put_object,
+                Bucket=self.reporting_bucket,
+                Key=s3_key,
+                Body=buffer.getvalue(),
+                ContentType="application/octet-stream",
+                **({"Metadata": metadata} if metadata else {}),
+                **({"IfNoneMatch": "*"} if if_absent else {}),
+            )
+        except ClientError as error:
+            code = str(error.response.get("Error", {}).get("Code", ""))
+            if if_absent and code in _CHECK_BEFORE_WRITE_CODES:
+                return False
+            raise
         logger.info(
             f"Saved {len(records)} records as Parquet to s3://{self.reporting_bucket}/{s3_key}"
         )
+        return True
+
+    def _read_object(self, s3_key: str) -> bytes:
+        """The body of the object at ``s3_key``, read in full."""
+        return self.s3_client.get_object(Bucket=self.reporting_bucket, Key=s3_key)[
+            "Body"
+        ].read()
 
     def _stored_document_digest(self, s3_key: str) -> Optional[str]:
         """Which document's rows the object at ``s3_key`` holds.
@@ -207,7 +260,12 @@ class SaveReportingData:
         than with a 404 returns None, so the write goes ahead (see below).
         """
         try:
-            head = self.s3_client.head_object(Bucket=self.reporting_bucket, Key=s3_key)
+            head = self._s3_retry.call(
+                f"HeadObject s3://{self.reporting_bucket}/{s3_key}",
+                self.s3_client.head_object,
+                Bucket=self.reporting_bucket,
+                Key=s3_key,
+            )
         except ClientError as error:
             code = str(error.response.get("Error", {}).get("Code", ""))
             if code in ("404", "NoSuchKey", "NotFound"):
@@ -223,7 +281,8 @@ class SaveReportingData:
                     f"Could not check whether {s3_key} exists ({code}); writing it"
                 )
                 return None
-            # Any other failure has outlasted botocore's own retries. The names
+            # Any other failure is not transient or has outlasted the writer's
+            # retries (``s3_retry.py``). The names
             # are injective, so the write goes ahead rather than losing the
             # rows; the error is logged so the dashboard's error widget shows it.
             logger.error(f"Could not check {s3_key} before writing it: {error}")
@@ -234,9 +293,11 @@ class SaveReportingData:
             if isinstance(stored, str) and stored:
                 return stored
         try:
-            body = self.s3_client.get_object(Bucket=self.reporting_bucket, Key=s3_key)[
-                "Body"
-            ].read()
+            body = self._s3_retry.call(
+                f"GetObject s3://{self.reporting_bucket}/{s3_key}",
+                self._read_object,
+                s3_key=s3_key,
+            )
         except ClientError as error:
             # The object exists but cannot be read, so whose rows it holds is
             # unknown: treat it as another document's rather than replace it.
@@ -286,16 +347,18 @@ class SaveReportingData:
             self._put_parquet(records, s3_key, schema)
             return True
         digest = _document_digest(document_id)
-        stored = self._stored_document_digest(s3_key)
-        if stored not in (_ABSENT, None, digest):
-            logger.error(
-                f"Not writing s3://{self.reporting_bucket}/{s3_key} for document "
-                f"{document_id}: the object there holds another document's rows"
-            )
-            return False
-        self._put_parquet(
-            records, s3_key, schema, metadata={_OWNER_METADATA_KEY: digest}
-        )
+        metadata = {_OWNER_METADATA_KEY: digest}
+        # Written only if nothing is there, which is the usual case, so the
+        # owner check below costs a request only when an object is in place.
+        if not self._put_parquet(records, s3_key, schema, metadata, if_absent=True):
+            stored = self._stored_document_digest(s3_key)
+            if stored not in (_ABSENT, None, digest):
+                logger.error(
+                    f"Not writing s3://{self.reporting_bucket}/{s3_key} for document "
+                    f"{document_id}: the object there holds another document's rows"
+                )
+                return False
+            self._put_parquet(records, s3_key, schema, metadata)
         if legacy_key and legacy_key != s3_key:
             try:
                 if self._stored_document_digest(legacy_key) == digest:
@@ -954,38 +1017,49 @@ class SaveReportingData:
         results = []
         self._review = review
 
+        def run(data_type: str, writer: Any, *args: Any, **kwargs: Any) -> None:
+            # A writer that raises (an S3 failure that outlasted the retries, for
+            # example) is answered as a 500 for its own data set, so the other
+            # data sets are still saved and the caller can report this one.
+            try:
+                result = writer(*args, **kwargs)
+            except Exception as error:
+                logger.error(
+                    f"Error saving {data_type} for document {document.id!r}: {error}",
+                    exc_info=True,
+                )
+                result = {
+                    "statusCode": 500,
+                    "body": f"Error saving {data_type}: {error}",
+                }
+            if result:
+                results.append(_tagged(result, data_type))
+
         # Process each data type based on data_to_save
         if "evaluation_results" in data_to_save:
             logger.info("Processing evaluation results")
-            result = self.save_evaluation_results(document)
-            if result:
-                results.append(_tagged(result, "evaluation_results"))
+            run("evaluation_results", self.save_evaluation_results, document)
 
         if "metering" in data_to_save:
             logger.info("Processing metering data")
-            result = self.save_metering_data(
-                document, execution_status=execution_status
+            run(
+                "metering",
+                self.save_metering_data,
+                document,
+                execution_status=execution_status,
             )
-            if result:
-                results.append(_tagged(result, "metering"))
 
         if "sections" in data_to_save:
             logger.info("Processing document sections")
-            result = self.save_document_sections(document)
-            if result:
-                results.append(_tagged(result, "sections"))
+            run("sections", self.save_document_sections, document)
 
         if "rule_validation_results" in data_to_save:
             logger.info("Processing rule validation results")
-            result = self.save_rule_validation_results(document)
-            if result:
-                results.append(_tagged(result, "rule_validation_results"))
+            run("rule_validation_results", self.save_rule_validation_results, document)
 
         if "document_reviews" in data_to_save and review is not None:
             logger.info("Processing document review status")
-            result = self.save_document_reviews(document, review)
-            if result:
-                results.append(_tagged(result, "document_reviews"))
+            run("document_reviews", self.save_document_reviews, document, review)
 
         # Add more data types here as needed
         # if 'document_metadata' in data_to_save:

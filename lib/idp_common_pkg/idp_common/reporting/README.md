@@ -732,7 +732,11 @@ mapping there is injective, so no two documents share an object:
 
 `_save_records_as_parquet(..., document_id=..., legacy_key=...)` records a SHA-256 of
 the document id in the object's metadata (`idp-document-id-sha256`) and refuses to
-replace an object that holds another document's rows. An object written by an earlier
+replace an object that holds another document's rows. It first writes with a
+conditional `PutObject` (`IfNoneMatch="*"`), which succeeds when nothing is at the key,
+so a first write costs one request; only when S3 answers that an object is there (412,
+or 409 for a write in flight) does it run the owner check below (`HeadObject`, and
+`GetObject` for an object with no owner metadata) and then write unconditionally. An object written by an earlier
 release has no such metadata, so its `document_id` column is read instead. When
 `legacy_key` (the name an earlier release used) differs from the new key and holds only
 this document's rows, it is deleted, so a reprocessed document is not counted twice
@@ -740,13 +744,30 @@ this document's rows, it is deleted, so a reprocessed document is not counted tw
 before). An object that exists but cannot be read (a `ClientError` on `GetObject`) is treated
 as another document's, so that one write is refused and an error is logged. A failed
 `HeadObject` other than a 404 lets the write go ahead: a 403 is how S3 answers for a
-missing object when the caller may not list the bucket, any other failure has outlasted
-botocore's retries, and the names are injective, so losing the rows would be the worse
+missing object when the caller may not list the bucket, any other failure is not
+transient or has outlasted the writer's retries, and the names are injective, so losing the rows would be the worse
 outcome (the failure is logged as an error). A writer that declines returns `statusCode: 409` and logs
 an error. The `save_reporting_data` Lambda still returns 200 for the call: its callers send
 several data sets in one call, and the workflow tracker records the execution's metering
 as reported only on a 200, so passing one writer's 409 on would leave metering that was
-written unrecorded and let a later redelivery count it twice. Each result `save()` returns carries `data_type`, the `data_to_save` entry it answers, and the Lambda logs an error for every result that is not a 2xx and adds a datapoint to `ReportingDataNotSaved` (dimension `DataSet`, namespace `METRIC_NAMESPACE`, which is the stack name). Its response then names those data sets in `notSaved`. The sections,
+written unrecorded and let a later redelivery count it twice. Each result `save()` returns carries `data_type`, the `data_to_save` entry it answers, and the Lambda logs an error for every result that is not a 2xx and adds a datapoint to `ReportingDataNotSaved` (dimension `DataSet`, namespace `METRIC_NAMESPACE`, which is the stack name). Its response then names those data sets in `notSaved`. A writer that raises (an S3
+write that still failed after the retries below, for example) is answered as a
+`statusCode: 500` result for its own data set, and `save()` goes on to the next data set.
+
+Every S3 call the writer makes for its objects (`PutObject`, `HeadObject`, `GetObject`)
+goes through `ReportingS3Retry` (`s3_retry.py`), the only retry ladder for those
+calls: the client makes one attempt per call (`_S3_CLIENT_CONFIG`). A failure
+`utils.transient_errors.is_transient_error` calls transient (`SlowDown`, HTTP
+500/502/503/504, `RequestTimeout`, `InternalError`, a dropped connection) is tried up
+to `MAX_ATTEMPTS` (8) times, with full-jitter waits capped at `0.5 s * 2^n` and at
+`MAX_DELAY_SECONDS` (8 s). The waits of one writer add up to at most
+`MAX_TOTAL_DELAY_SECONDS` (40 s), which keeps the Lambda well inside its 300 s timeout and
+inside the 60 s read timeout of callers that invoke it with boto3's default Lambda
+client. With the invocation's deadline published (the Lambda does), a wait is shortened
+to end before it, and an attempt as expensive as the worst one measured is not begun
+when it cannot finish (`idp_common.lambda_deadline`). A 404, 403 or 412 is not retried.
+
+The sections,
 document-review and rule-validation
 writers pass a `legacy_key`, and so does the metering writer for an execution-named
 object, because a redelivery in the same hour replaces it; the evaluation writers and
