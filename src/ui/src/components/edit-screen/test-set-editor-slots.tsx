@@ -79,7 +79,15 @@ const messages = defineMessages<{
   emptyHintMerge: Bold;
   tiffPreview: NoMessageValues;
   regroupConsequence: Bold;
+  profileUnreadable: { readonly profile: string };
 }>({
+  profileUnreadable: {
+    id: 'editScreen.testSetSlots.profileUnreadable',
+    defaultMessage:
+      'This test set uses the {profile} configuration profile, which is not one you may read, so Edit Page Grouping lists no classes and Add item, the remove buttons and Add field are not offered. An Admin can add the profile to your configuration scope.',
+    description:
+      "Warning above the fields of a Test Studio document's edit page when the configuration profile the test set declares, or the profile named after it, is outside the signed-in user's configuration scope, so the page cannot read its classes and schemas. {profile} is the profile name, shown as it is. Edit Page Grouping, Add item and Add field name controls of the page; Admin is the role.",
+  },
   reextractTimeout: {
     id: 'editScreen.testSetSlots.reextractTimeout',
     defaultMessage:
@@ -509,7 +517,7 @@ export const useTestSetEditorSlots = ({
   // the deployment's active one, which may have moved on since the labels were written.
   // The fallback order lives in resolveClassConfigVersion (#662).
   const stampedConfigVersion = (openData?.metadata as Record<string, unknown> | undefined)?.config_version as string | undefined;
-  const { versions } = useConfigurationVersions();
+  const { versions, loaded: versionsLoaded } = useConfigurationVersions();
   const { allowedConfigVersions, loading: roleLoading } = useUserRole();
   const activeConfigVersion = useMemo(() => versions.find((v) => v.isActive)?.versionName, [versions]);
   const versionNames = useMemo(() => versions.map((v) => v.versionName), [versions]);
@@ -520,6 +528,12 @@ export const useTestSetEditorSlots = ({
   const classConfigVersion = classConfig.version;
   const classConfigReadable = isProfileReadable(classConfigVersion, versions, { allowedConfigVersions, loading: roleLoading });
   const { mergedConfig } = useConfiguration(classConfigReadable ? classConfigVersion : null);
+  // The set's own profile (declared, or named after it) is outside the caller's scope.
+  // Said only once the list and the scope have both been read, when "not readable" is an
+  // answer rather than "not yet", and only for the set's profile: an unreadable stamp or
+  // active profile is covered by the class schema note in the Visual Editor tab.
+  const setProfileUnreadable =
+    (classConfig.source === 'testSet' || classConfig.source === 'testSetName') && versionsLoaded && !roleLoading && !classConfigReadable;
   const classOptions = useMemo(() => getConfigClassOptions(mergedConfig), [mergedConfig]);
 
   /** Pages for the board, in the 1-based page-id space. */
@@ -697,6 +711,11 @@ export const useTestSetEditorSlots = ({
 
   const headerExtras: EditorSlot = () => (
     <>
+      {setProfileUnreadable && (
+        <Alert type="warning">
+          <FormattedMessage {...messages.profileUnreadable} values={{ profile: classConfigVersion }} />
+        </Alert>
+      )}
       {/* Named sections rather than a count: after a re-group the reviewer needs to know
           WHICH sections to look at. Not acted on automatically — re-extracting would
           regenerate exactly the field values this feature exists to preserve. */}

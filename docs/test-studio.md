@@ -1275,7 +1275,7 @@ do not block a save. The server applies the same rule when a section's labels ar
 as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
 `saveTestSetDocumentSection`), against the stored labels and the section's
 current draft, which is what Process Changes sends, and the class schema of the profile stamped on the stored
-labels, else the set's profile, else the active one, so labels sent by another client or
+labels, else the set's profile, else a profile named after the set, else the active one, so labels sent by another client or
 through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). Labels are
 not checked where the class schema or the stored labels cannot be read, or where that
 profile is not one you may read: the set's own profile always is, another profile must
@@ -1376,7 +1376,11 @@ and with it the classes and schemas their labels use rather than those of whiche
 preset the active profile holds. The same order chooses the class schema
 behind **Add item** and **Add field**. Hand-uploaded and synthetic ground truth
 carries no stamp — nothing produced it through the pipeline — so those sets fall to
-the active config rather than to the built-in preset. After a section's class is changed and saved in **Edit Page Grouping**, the
+the active config rather than to the built-in preset. When the set's own profile,
+declared or named after it, is outside your configuration scope, a warning above the
+fields names it and says that **Edit Page Grouping** lists no classes and the
+structure controls are not offered; an Admin can add the profile to your scope.
+**Re-extract** runs on the same profile the class list comes from. After a section's class is changed and saved in **Edit Page Grouping**, the
 section says **Fields still reflect the previous class** and offers **Re-extract**,
 which re-runs that document and waits for the new labels before returning, so you
 are never left looking at fields from the previous class. On a document with one

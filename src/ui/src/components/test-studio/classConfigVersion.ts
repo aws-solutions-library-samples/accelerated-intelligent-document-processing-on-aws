@@ -13,7 +13,9 @@
  *
  * Nothing failed, nothing logged, and the UI hid the fallback: the config badge
  * was suppressed precisely when the version was `'default'`. So the source is
- * returned alongside the version and the caller is expected to display it.
+ * returned alongside the version, for a caller that shows where the class list
+ * came from. None does today: the editor reads it only to say when the set's own
+ * profile is one the caller may not read.
  */
 
 export type ClassConfigSource = 'baseline' | 'testSet' | 'testSetName' | 'active' | 'default';
@@ -43,11 +45,11 @@ export interface ClassConfigChoice {
  *    `W2`), or absent altogether (RealKIE-FCC-Verified's `Invoice`, so Add item
  *    and Add field were not offered). Only a name in `availableVersions` counts,
  *    because unlike a declaration it is a guess.
- * 4. **The active config.** What this deployment actually runs, and what a
- *    re-extract would use.
+ * 4. **The active config.** What this deployment actually runs.
  * 5. **`'default'`** — the built-in preset. Correct only when the deployment has
- *    no active version at all, which is why it must be visibly labelled rather
- *    than passed off as the config in force.
+ *    no active version at all.
+ *
+ * The profile chosen is also the one the editor's Re-extract runs on.
  *
  * Blank strings are treated as absent: an empty `config_version` on a baseline
  * is missing data, not a request for a config named "".

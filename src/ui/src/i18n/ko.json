@@ -18955,6 +18955,10 @@
     "message": "이 필드는 <b>{previousClass}</b>(으)로 추출되었습니다. 다시 추출은 이 섹션의 필드를 <b>{documentClass}</b> 스키마가 생성하는 필드로 대체합니다. 나머지 {others, plural, other {섹션 #개의}} 페이지, 클래스, 필드는 유지됩니다.",
     "sourceHash": "98518f26eb70a5ba"
   },
+  "editScreen.testSetSlots.profileUnreadable": {
+    "message": "이 테스트 세트는 {profile} 구성 프로필을 사용하지만, 이 프로필은 읽을 수 있는 프로필이 아니므로 페이지 그룹화 편집에 클래스가 표시되지 않고 항목 추가, 제거 버튼, 필드 추가가 제공되지 않습니다. 관리자가 이 프로필을 구성 범위에 추가할 수 있습니다.",
+    "sourceHash": "10d4b413b64557e7"
+  },
   "editScreen.testSetSlots.reextract": {
     "message": "다시 추출",
     "sourceHash": "d8b9f40424a3f54b"

@@ -18955,6 +18955,10 @@
     "defaultMessage": "These fields were extracted as <b>{previousClass}</b>. Re-extract replaces this section's fields with ones the <b>{documentClass}</b> schema produces; the other {others, plural, one {# section keeps its} other {# sections keep their}} pages, class and fields.",
     "description": "Text of the notice that the open section's fields still reflect its previous class, on a document with several sections, in the section editor of a test-set item's edit page. <b>…</b> marks bold text. {previousClass} is the class the fields were extracted under and {documentClass} the section's class now, both shown as is; {others} is how many other sections the document has. Re-extract is the notice's button."
   },
+  "editScreen.testSetSlots.profileUnreadable": {
+    "defaultMessage": "This test set uses the {profile} configuration profile, which is not one you may read, so Edit Page Grouping lists no classes and Add item, the remove buttons and Add field are not offered. An Admin can add the profile to your configuration scope.",
+    "description": "Warning above the fields of a Test Studio document's edit page when the configuration profile the test set declares, or the profile named after it, is outside the signed-in user's configuration scope, so the page cannot read its classes and schemas. {profile} is the profile name, shown as it is. Edit Page Grouping, Add item and Add field name controls of the page; Admin is the role."
+  },
   "editScreen.testSetSlots.reextract": {
     "defaultMessage": "Re-extract",
     "description": "Button of the notice that the open section's fields still reflect its previous class, in the section editor of a test-set item's edit page: extracts the fields again under the section's class (the whole document's when it has one section)."

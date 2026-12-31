@@ -24,6 +24,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const graphql = vi.fn();
 const requested: (string | null)[] = [];
 const queue: { configVersion: string | null } = { configVersion: null };
+/** The caller's configuration scope (null: unrestricted) and the profiles listed for it. */
+const caller: { scope: string[] | null; listed: string[] } = { scope: null, listed: [] };
+const ALL_PROFILES = ['default', 'realkie-fcc-verified', 'extractbenchpro'];
 
 vi.mock('../../../api/client-shim', () => ({ generateClient: () => ({ graphql: (...a: unknown[]) => graphql(...a) }) }));
 vi.mock('../../../contexts/app', () => ({
@@ -40,7 +43,7 @@ vi.mock('../../../hooks/use-user-role', () => ({
     canAnnotate: true,
     canWorkTestSetQueues: false,
     loading: false,
-    allowedConfigVersions: null,
+    allowedConfigVersions: caller.scope,
   }),
 }));
 vi.mock('../../../hooks/use-test-doc-pages', () => ({
@@ -52,14 +55,18 @@ vi.mock('../../../hooks/use-configuration', () => ({
     return { mergedConfig: null };
   },
 }));
-// A new stack: `default` is active, and the managed profiles are listed beside it.
+// A new stack: `default` is active, and the managed profiles are listed beside it, as far
+// as the caller's scope lets the list show them.
 vi.mock('../../../hooks/use-configuration-versions', () => ({
   default: () => ({
-    versions: [{ versionName: 'default', isActive: true }, { versionName: 'realkie-fcc-verified' }, { versionName: 'extractbenchpro' }],
+    versions: caller.listed.map((versionName) => ({ versionName, isActive: versionName === 'default' })),
+    loaded: true,
   }),
 }));
 vi.mock('../../review-queues/ReviewQueuesLayout', () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
-vi.mock('../SectionEditor', () => ({ default: () => <div data-testid="editor" /> }));
+vi.mock('../SectionEditor', () => ({
+  default: ({ headerExtras }: { headerExtras?: (ctx: unknown) => React.ReactNode }) => <div data-testid="editor">{headerExtras?.({})}</div>,
+}));
 
 import { getAnnotationQueueDocument } from '../../../graphql/generated';
 import TestSetItemEdit from '../TestSetItemEdit';
@@ -74,6 +81,8 @@ beforeEach(() => {
   document.body.innerHTML = '';
   requested.length = 0;
   queue.configVersion = null;
+  caller.scope = null;
+  caller.listed = [...ALL_PROFILES];
   // The baseline carries no `metadata.config_version` stamp.
   global.fetch = vi.fn(() => Promise.resolve({ ok: true, text: () => Promise.resolve('{}') })) as never;
   graphql.mockReset().mockImplementation(async ({ query, variables }: { query: unknown; variables?: { testSetId?: string } }) => {
@@ -146,5 +155,38 @@ describe("the profile a Test Studio item's editor reads", () => {
   it('is the active profile when the set declares none and no profile has its name', async () => {
     renderItem('my-uploads');
     await settledOn('default');
+  });
+});
+
+describe("the notice on a Test Studio item's editor when the set's profile cannot be read", () => {
+  const notice = () => document.body.textContent ?? '';
+
+  it('names the declared profile when it is outside the caller scope, and asks for none', async () => {
+    caller.scope = ['tenant-a_*'];
+    caller.listed = ['tenant-a_dev'];
+    queue.configVersion = 'extractbenchpro';
+    renderItem('extractbenchpro-stratified');
+    await waitFor(() =>
+      expect(notice()).toContain(
+        'This test set uses the extractbenchpro configuration profile, which is not one you may read, so Edit Page Grouping lists no classes',
+      ),
+    );
+    expect(requested.filter(Boolean)).toEqual([]);
+  });
+
+  it('is not shown when the declared profile is readable', async () => {
+    queue.configVersion = 'extractbenchpro';
+    renderItem('extractbenchpro-stratified');
+    await settledOn('extractbenchpro');
+    expect(notice()).not.toContain('which is not one you may read');
+  });
+
+  it('is not shown when the set has no profile of its own and the active one is used', async () => {
+    caller.scope = ['tenant-a_*'];
+    caller.listed = ['tenant-a_dev'];
+    renderItem('my-uploads');
+    await waitFor(() => expect(graphql).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(notice()).not.toContain('which is not one you may read');
   });
 });
