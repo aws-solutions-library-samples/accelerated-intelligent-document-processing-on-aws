@@ -9,6 +9,12 @@ SPDX-License-Identifier: MIT-0
 
 - **Korean demo videos.** Three narrated Korean demos with English subtitles, from a one-minute clip to a four-minute product tour, are on the [Demo Videos](docs/demo-videos.md#korean) page, and the one-minute clip is in [Interface language](docs/web-ui.md#interface-language).
 
+### Fixed
+
+- **Two npm dependencies updated for HIGH advisories.** The web UI takes js-yaml 4.3.3 (GHSA-2xrw-5p2q-h55j), which several of its pages use to read YAML, so it ships in the UI bundle, and the docs site takes the same release at build time; the web UI's development tooling takes ws 8.23.4 (GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr, both fixed from 8.23.2), which is not part of the UI bundle.
+
+- **The upgrade neutraliser's release snapshot includes 0.7.1.** The committed list of released templates it reads (`scripts/upgrade_source_releases.json`) had not been refreshed for 0.7.1, which failed its test on `develop`; the template blocks derived from it are unchanged.
+
 ## [0.7.1]
 
 This release tightens access controls across the solution: who can change configuration settings and create configuration profiles, who can read documents, review data and discovery jobs, what the Analytics agent's code can do, which reporting data each role sees, who can continue a chat, and which origins the web UI's content security policy allows. These changes come from the maintainers' own testing, and upgrading is recommended. It also adds the web UI in Korean, section search, an opt-in correction pass for sharded Advanced extraction, and answers in the web UI's language from the chat and analytics agents, and fixes many Terraform, delete and CLI issues. A stack on 0.7.0 upgrades with one stack update, and [v0.7.0 → v0.7.1 Migration](docs/migration-v070-to-v071.md) lists, for each change, who is affected and what to do; earlier releases upgrade as [v0.6.18 → v0.7.0 Migration](docs/migration-v0618-to-v070.md) describes, except that a Terraform deployment on 0.6.15 or 0.6.16 now upgrades directly. Read the ⚠️ entries below if you deploy new stacks with `idp-cli deploy --terraform`, call the discovery API from scripts, query the reporting database's section tables for a class whose name holds a character such as `/` or `:`, or have saved the Pricing page.
