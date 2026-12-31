@@ -45,6 +45,7 @@ circuit breaker,서킷 브레이커,"Noun; software pattern, kept as the Korean 
 class,클래스,Noun (document or page class); never a verb in this UI.
 classification,분류,Noun (pipeline step).
 classification method,분류 방법,Noun phrase.
+companion profile,동반 프로필,"Noun phrase; the PII Anonymization profile that processes the redacted copy, paired with the initiating profile (시작 프로필). Never 보조."
 confidence,신뢰도,Noun.
 confidence alert,신뢰도 알림,Noun phrase.
 confidence score,신뢰도 점수,Noun phrase.
@@ -61,6 +62,7 @@ data extraction,데이터 추출,Noun phrase.
 date range,날짜 범위,Noun phrase.
 decision model,의사 결정 모델,Noun phrase; a model that returns a probability for each class.
 default configuration,기본 구성,Noun phrase.
+detection method,탐지 방법,"Noun phrase; how PII Anonymization finds PII (LLM, Amazon Comprehend). Never 감지."
 discovery,디스커버리,"Noun; feature name, transliterated. 탐색 is what Cloudscape's Korean uses for navigation (탐색 창), so it is not reused here; the two would collide on the same screens."
 document,문서,Noun.
 document attributes,문서 속성,Noun phrase. Key-value attributes a caller attaches to a document.
@@ -153,6 +155,12 @@ queue,대기열,Noun; Amazon SQS Korean usage; never a verb in this UI.
 queues,대기열,"Noun, plural."
 Quick Start,빠른 시작,"Feature name, translated."
 reason code,이유 코드,Noun phrase.
+Redact & continue,Redact & continue,"Proper noun; the Redaction Report's short name for the PII Anonymization mode Redact copy and continue, kept in English as the extension's pages show it, in every language."
+Redact & stop,Redact & stop,"Proper noun; the Redaction Report's short name for the PII Anonymization mode Redact copy and stop, kept in English as the extension's pages show it, in every language."
+Redact copy and continue,Redact copy and continue,"Proper noun; the name of a PII Anonymization mode, kept in English as the extension's pages show it, in every language."
+Redact copy and stop,Redact copy and stop,"Proper noun; the name of a PII Anonymization mode, kept in English as the extension's pages show it, in every language."
+redaction,마스킹,"Noun; removing PII from a document copy (redacted copy: 마스킹된 사본). Never 수정, which is edit."
+Redaction Report,마스킹 보고서,Noun phrase; the PII Anonymization page's report tab.
 Region,리전,AWS Region; AWS console usage.
 reject reasons,거부 이유,"Noun phrase, plural; a queue's reasons for a rejected review (거부됨)."
 release reasons,반환 이유,"Noun phrase, plural; Release (반환) hands an item back to its queue."
@@ -189,6 +197,7 @@ Show when,표시 조건,"Name of a question's display condition in the questionn
 side navigation,측면 탐색,Noun phrase; AWS console usage (탐색 창).
 side panel,측면 패널,Noun phrase.
 single agent token limit,단일 에이전트 토큰 한도,"Noun phrase; the Advanced extraction setting below which a section goes to one agent instead of being sharded."
+split-then-classify,분할 후 분류,"Noun phrase; the section classification strategy, as the configuration's help link names it."
 stack,스택,Noun; CloudFormation stack.
 stack-managed profile,스택 관리 프로필,"Noun phrase; a configuration profile the stack deploys and revises, which only an Admin may change."
 start date,시작 날짜,Noun phrase.
@@ -212,6 +221,7 @@ Test Studio,테스트 스튜디오,"Feature name, translated; team decision."
 test studio documents,테스트 스튜디오 문서,Noun phrase; follows the Test Studio decision.
 timeline,타임라인,Noun; the History report's tab of all events.
 token,토큰,"Noun (a model token or an access token). Counted as 토큰 #개, never #토큰."
+Tokenize and restore,Tokenize and restore,"Proper noun; the name of a PII Anonymization mode, kept in English as the extension's pages show it, in every language."
 tokens,토큰,"Noun, plural; Korean has no plural marker here."
 tool schema,도구 스키마,Noun phrase; the input schema of a tool sent to the model.
 unknown error,알 수 없는 오류,Noun phrase.

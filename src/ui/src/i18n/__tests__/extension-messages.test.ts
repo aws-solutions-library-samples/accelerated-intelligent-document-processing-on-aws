@@ -25,6 +25,7 @@ import { collect, compileExtension, MIRROR, renderAll, renderModule } from '../.
 import { sourceHash } from '../../../scripts/i18n/catalog.mjs';
 import en from '../en.json';
 import frCA from '../fr-CA.json';
+import ko from '../ko.json';
 
 /**
  * Each extension's generated module, through the alias only Vitest defines (see
@@ -52,6 +53,7 @@ const MODULES: Record<string, TextModule> = {
 type Catalog = Record<string, { defaultMessage?: string; message?: string; sourceHash?: string }>;
 const english = en as Catalog;
 const french = frCA as Catalog;
+const korean = ko as Catalog;
 
 type Value = string | number | ((chunks: unknown[], key?: string) => string);
 type RichValues = Parameters<ReturnType<TextModule['createText']>['rich']>[1];
@@ -107,16 +109,20 @@ describe("the bundled extensions' messages", () => {
     expect(wrong, `run make ui-i18n-extensions (it re-extracts ${MIRROR})`).toEqual([]);
   });
 
-  it('format in English and French (Canada) as react-intl formats the same message', () => {
+  it('format in English, French (Canada) and Korean as react-intl formats the same message', () => {
     let checked = 0;
     for (const extension of collect()) {
       const module = MODULES[extension.name];
       for (const message of extension.messages) {
+        const hash = sourceHash(message.defaultMessage);
         const translation = french[message.id];
-        const current = translation?.message && translation.sourceHash === sourceHash(message.defaultMessage);
+        const current = translation?.message && translation.sourceHash === hash;
+        const koTranslation = korean[message.id];
+        const koCurrent = koTranslation?.message && koTranslation.sourceHash === hash;
         for (const [locale, source, shownIn] of [
           ['en', message.defaultMessage, 'en'],
           ['fr-CA', current ? (translation.message as string) : message.defaultMessage, current ? 'fr-CA' : 'en'],
+          ['ko', koCurrent ? (koTranslation.message as string) : message.defaultMessage, koCurrent ? 'ko' : 'en'],
         ] as const) {
           for (const values of sampleValues(parse(source))) {
             const text = module.createText(locale).rich(message, values as RichValues);
@@ -197,7 +203,7 @@ describe("the formatter an extension's bundle carries", () => {
   });
 
   it('shows the English, with English plural rules, for a language it has no catalog for', () => {
-    for (const locale of ['ko', 'en-XA', 'de', undefined]) {
+    for (const locale of ['ja', 'en-XA', 'de', undefined]) {
       expect(module.createText(locale).t(fixture.variants, { count: 1 })).toBe('1 variant');
       expect(module.createText(locale).t(fixture.variants, { count: 2 })).toBe('2 variants');
     }
@@ -211,7 +217,7 @@ describe("the formatter an extension's bundle carries", () => {
       return new PluralRules(locale, options);
     } as unknown as typeof Intl.PluralRules);
     module.createText('fr-CA').t(fixture.variants, { count: 0 });
-    module.createText('ko').t(fixture.variants, { count: 1 });
+    module.createText('ja').t(fixture.variants, { count: 1 });
     module.createText('fr-CA').t(fixture.documents, { count: 0 });
     expect(asked).toEqual(['en', 'en', 'fr-CA']);
     expect(module.createText('en').t(fixture.variants, { count: 1346 })).toBe('1,346 variants');
