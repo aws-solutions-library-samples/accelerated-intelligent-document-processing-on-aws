@@ -1275,8 +1275,10 @@ do not block a save. The server applies the same rule when a section's labels ar
 as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
 `saveTestSetDocumentSection`), against the stored labels and the section's
 current draft, which is what Process Changes sends, and the class schema of the profile stamped on the stored
-labels, else the set's profile, else a profile named after the set, else the active one, so labels sent by another client or
-through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). Labels are
+labels, else the set's declared profile, a profile bound to it or the one its draft-labeling run used, else a profile named after the set, else the active one, so labels sent by another client or
+through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). The editor
+reads only the declared profile and the name, so for a set with a bound or draft-labeling
+profile the server can check a different profile than the editor offered. Labels are
 not checked where the class schema or the stored labels cannot be read, or where that
 profile is not one you may read: the set's own profile always is, another profile must
 be in your configuration scope, and the active one is used only for an account with no
@@ -1374,9 +1376,10 @@ stack-managed test sets (RealKIE-FCC-Verified, Fake-W2, DocSplit, OCR benchmark)
 the managed profile of the same name, the one **Run Test Set** preselects for them,
 and with it the classes and schemas their labels use rather than those of whichever
 preset the active profile holds. The same order chooses the class schema
-behind **Add item** and **Add field**. Hand-uploaded and synthetic ground truth
-carries no stamp — nothing produced it through the pipeline — so those sets fall to
-the active config rather than to the built-in preset. When the profile the set
+behind **Add item** and **Add field**. Hand-uploaded ground truth carries no stamp —
+nothing produced it through the pipeline — so a hand-uploaded set falls to the active
+config rather than to the built-in preset. A synthetic set the configuration bootstrap
+creates is named after its profile, so it gets that profile through the name step. When the profile the set
 declares is outside your configuration scope, a warning above the
 fields names it and says that **Edit Page Grouping** lists no classes and the
 structure controls are not offered; an Admin can add the profile to your scope.

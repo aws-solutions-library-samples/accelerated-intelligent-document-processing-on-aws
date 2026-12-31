@@ -181,7 +181,7 @@ describe("the notice on a Test Studio item's editor when the set's profile canno
     expect(notice()).not.toContain('which is not one you may read');
   });
 
-  it('is not shown when the set has no profile of its own and the active one is used', async () => {
+  it('is not shown when the set has no profile of its own and the built-in default is used', async () => {
     caller.scope = ['tenant-a_*'];
     caller.listed = ['tenant-a_dev'];
     renderItem('my-uploads');
