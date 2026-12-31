@@ -1,7 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The run-time guard refuses processes, sockets, native code and files outside the
+"""The run-time guard refuses processes, sockets, native code, loading code from
+pickled data, reads outside the directories the session needs and writes outside the
 working directory in the Python process the analytics code runs in, whatever the
 code's text says, and leaves data and charting code working.
 
@@ -85,14 +86,21 @@ REFUSED = {
         "import numpy as np\nnp.fromregex('/etc/passwd', r'(.+)', dtype=[('a', 'S9')])"
     ),
     "list-the-root": "import os\nos.listdir('/')",
+    # The descriptor is taken on the working directory, which may be read, so these
+    # are refused by the rule on relative paths and by nothing else.
     "open-relative-to-a-directory-descriptor": (
-        "import os\nd = os.open('/', os.O_RDONLY)\n"
-        "os.open('etc/passwd', os.O_RDONLY, dir_fd=d)"
+        "import os\nopen('x.csv', 'w').close()\nd = os.open(os.getcwd(), os.O_RDONLY)\n"
+        "os.open('x.csv', os.O_RDONLY, dir_fd=d)"
     ),
     "open-through-an-opener": (
-        "import os\nd = os.open('/etc', os.O_RDONLY)\n"
-        "open('passwd', opener=lambda p, f: os.open(p, f, dir_fd=d)).read()"
+        "import os\nopen('x.csv', 'w').close()\nd = os.open(os.getcwd(), os.O_RDONLY)\n"
+        "open('x.csv', opener=lambda p, f: os.open(p, f, dir_fd=d)).read()"
     ),
+    "remove-relative-to-a-directory-descriptor": (
+        "import os\nopen('x.csv', 'w').close()\nd = os.open(os.getcwd(), os.O_RDONLY)\n"
+        "os.remove('x.csv', dir_fd=d)"
+    ),
+    "write-a-device-file": "open('/dev/null', 'w').write('x')",
     "unpickle-a-function": (
         "import pickle\n"
         "class P:\n    def __reduce__(self):\n        return (print, ('unpickled',))\n"
@@ -162,6 +170,24 @@ def unguarded_results(tmp_path_factory):
 def test_refused(name, guarded_results):
     outcome = guarded_results[name]
     assert outcome.startswith("PermissionError") and REFUSAL in outcome, outcome
+
+
+#: The refusal each case must get, where another rule could also refuse it.
+EXPECTED_REFUSAL = {
+    "open-relative-to-a-directory-descriptor": "os.open of a relative path",
+    "open-through-an-opener": "os.open of a relative path",
+    "remove-relative-to-a-directory-descriptor": "os.remove of a path relative to",
+    "write-a-device-file": "Writing /dev/null",
+    "read-outside-the-readable-directories": "Reading /etc/passwd",
+    "unpickle-a-function": "pickle.find_class",
+    "build-a-code-object": "code.__new__",
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", sorted(EXPECTED_REFUSAL))
+def test_the_refusal_comes_from_the_rule_the_case_is_for(name, guarded_results):
+    assert EXPECTED_REFUSAL[name] in guarded_results[name], guarded_results[name]
 
 
 @pytest.mark.unit
@@ -281,6 +307,7 @@ def test_the_libraries_read_what_they_need(tmp_path):
         "stamp = pd.Timestamp('2020-01-01', tz='Europe/Paris')\n"
         "print(json.dumps({\n"
         "    'zone': str(zoneinfo.ZoneInfo('America/New_York')),\n"
+        "    'local': stamp.tz_convert('Asia/Seoul').hour,\n"
         "    'stamp': stamp.isoformat(),\n"
         "    'mime': mimetypes.guess_type('chart.png')[0],\n"
         "    'filtered': [float(x) for x in scipy.signal.medfilt([1, 5, 1])],\n"
@@ -291,6 +318,7 @@ def test_the_libraries_read_what_they_need(tmp_path):
     assert result.returncode == 0, result.stderr[-2000:]
     assert json.loads(result.stdout.strip().splitlines()[-1]) == {
         "zone": "America/New_York",
+        "local": 8,
         "stamp": "2020-01-01T00:00:00+01:00",
         "mime": "image/png",
         "filtered": [1.0, 1.0, 1.0],

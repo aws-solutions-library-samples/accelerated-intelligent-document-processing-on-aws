@@ -597,7 +597,8 @@ data are bounded in code rather than by the prompt:
   garbage collector's object lists, replacing a function's code, reading or listing a
   file outside the directories the session needs, and always `/proc`, `/sys` and
   `/dev`, an `os.open` of a relative path (it may be relative to a directory
-  descriptor the event does not carry), writing outside the working and temporary
+  descriptor the event does not carry) and a relative path given with a descriptor
+  to the file changes in `DIR_FD_POSITIONS`, writing outside the working and temporary
   directories or writing a file Python would import (`CODE_SUFFIXES`), and changing
   directory. The readable directories are computed when the guard is installed,
   from the process's own state: the working and temporary directories, the absolute

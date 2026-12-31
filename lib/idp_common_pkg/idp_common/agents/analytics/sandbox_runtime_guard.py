@@ -28,7 +28,8 @@ adds a second layer inside the session's Python process itself: a
   import from, matplotlib's data, font, configuration and cache directories, the
   time zone database, and the files in :data:`READABLE_FILES`), and always ``/proc``,
   ``/sys`` and ``/dev``; a path given to ``os.open`` that is not absolute, because it
-  may be relative to a directory descriptor the guard cannot see; writing a file anywhere but the working and
+  may be relative to a directory descriptor the guard cannot see, and a relative path
+  given with a descriptor to the file changes in :data:`DIR_FD_POSITIONS`; writing a file anywhere but the working and
   temporary directories, writing a file Python would import or run
   (:data:`CODE_SUFFIXES`) anywhere, and changing directory.
 
@@ -118,7 +119,8 @@ REFUSED_EVENTS = (
     "os.mkfifo",
 )
 
-#: Event-name prefixes the hook refuses: every ``ctypes`` operation.
+#: Event-name prefixes the hook refuses: every ``ctypes`` operation that raises an
+#: audit event.
 REFUSED_EVENT_PREFIXES = ("ctypes.",)
 
 #: Modules the code may not import once the guard is installed, because they load
@@ -158,7 +160,9 @@ CODE_SUFFIXES = (".py", ".pyc", ".pyo", ".pyw", ".pth", ".so", ".pyd")
 DEVICE_FILES = ("/dev/null", "/dev/urandom", "/dev/random", "/dev/zero")
 
 #: Files outside the readable directories that stay readable: the device files, and
-#: the local time zone, which dateutil reads when no zone is named.
+#: the local time zone, which dateutil reads when no zone is named. Only reading them
+#: is allowed; a write is refused as anywhere outside the working and temporary
+#: directories.
 READABLE_FILES = (*DEVICE_FILES, "/etc/localtime")
 
 #: Functions replaced by one that refuses, in modules already imported when the
@@ -182,7 +186,20 @@ PRELOADED_MODULES = (
     "scipy.stats",
     "seaborn",
     "mimetypes",
+    "zoneinfo",
 )
+
+#: For the events of file changes that take a directory descriptor, the positions of
+#: the descriptors in the event's arguments (``-1`` when none was given). A path is
+#: resolved against the working directory, so a relative path given with a descriptor
+#: is refused, as for ``os.open``.
+DIR_FD_POSITIONS = {
+    "os.remove": (1,),
+    "os.rmdir": (1,),
+    "os.mkdir": (2,),
+    "os.rename": (2, 3),
+    "os.utime": (3,),
+}
 
 #: Set in ``sys`` once the hook is in place in a process.
 SENTINEL = "_idp_analytics_guard_installed"
@@ -212,9 +229,9 @@ def _idp_install_analytics_guard():
     refused_prefixes = tuple({prefixes!r})
     refused_imports = frozenset({imports!r})
     refused_dirs = tuple({dirs!r})
-    device_files = frozenset(os.path.realpath(p) for p in {devices!r})
     readable_files = frozenset(os.path.realpath(p) for p in {readable!r})
     code_suffixes = tuple({suffixes!r})
+    dir_fd_positions = {dir_fds!r}
     realpath = os.path.realpath
     fspath = os.fspath
     writable_roots = tuple(
@@ -298,12 +315,13 @@ def _idp_install_analytics_guard():
         resolved = _resolved(path)
         if resolved is None:
             return
+        action = "Writing " if writing else "Reading "
         if resolved in readable_files:
-            if writing and resolved not in device_files:
-                _refuse("Writing " + resolved)
+            if writing:
+                _refuse(action + resolved)
             return
         if _inside(resolved, refused_dirs) or not _inside(resolved, readable_roots):
-            _refuse("Reading " + resolved)
+            _refuse(action + resolved)
         if writing and (
             not _inside(resolved, writable_roots)
             or resolved.lower().endswith(code_suffixes)
@@ -337,6 +355,12 @@ def _idp_install_analytics_guard():
             "os.utime", "shutil.rmtree", "shutil.move", "shutil.copyfile",
             "shutil.copytree",
         ):
+            for position in dir_fd_positions.get(event, ()):
+                if len(args) > position and args[position] not in (None, -1):
+                    for arg in args[:2]:
+                        text = _text(arg)
+                        if text is not None and not text.startswith("/"):
+                            _refuse(event + " of a path relative to a descriptor")
             for arg in args[:2]:
                 if isinstance(arg, (str, bytes)) or hasattr(arg, "__fspath__"):
                     _check_path(arg, True)
@@ -379,8 +403,8 @@ GUARD_SOURCE = _GUARD_TEMPLATE.format(
     prefixes=REFUSED_EVENT_PREFIXES,
     imports=REFUSED_IMPORTS,
     dirs=REFUSED_DIRECTORIES,
-    devices=DEVICE_FILES,
     readable=READABLE_FILES,
+    dir_fds=DIR_FD_POSITIONS,
     suffixes=CODE_SUFFIXES,
     replaced=REPLACED_FUNCTIONS,
     failed=INSTALL_FAILED_MESSAGE,

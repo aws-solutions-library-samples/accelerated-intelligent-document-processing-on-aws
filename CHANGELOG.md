@@ -20,7 +20,7 @@ SPDX-License-Identifier: MIT-0
 
 - **The upgrade neutraliser's release snapshot includes 0.7.1.** The committed list of released templates it reads (`scripts/upgrade_source_releases.json`) had not been refreshed for 0.7.1, which failed its test on `develop`; the template blocks derived from it are unchanged.
 
-- **The Analytics agent's Python runs with fewer capabilities.** In the Code Interpreter session the run-time guard now also refuses loading a pickle that names a function or a class, whichever library reads it, reading or listing files outside the directories the session needs, and an `os.open` of a relative path; the code check also refuses `allow_pickle` given by position and more file readers. Charts, tables and statistics work as before. See [What the agent's code can do in a session](docs/agent-analysis.md#what-the-agents-code-can-do-in-a-session).
+- **The Analytics agent's Python runs with fewer capabilities.** In the Code Interpreter session the run-time guard now also refuses loading a pickle that names a function or a class, whichever library reads it, reading or listing files outside the directories the session needs, and an `os.open` of a relative path; the code check also refuses `allow_pickle` given by position and more file readers. 0.7.1 described this code as running with network access and native code unavailable; that holds while the code cannot run arbitrary Python, which is what these two layers together keep it from doing, and the guard alone does not establish it. Charts, tables and statistics work as before. See [What the agent's code can do in a session](docs/agent-analysis.md#what-the-agents-code-can-do-in-a-session).
 
 ## [0.7.1]
 
