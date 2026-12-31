@@ -5,7 +5,7 @@
 | Field | Value |
 |-------|-------|
 | **Version** | 3.41 |
-| **Last Updated** | 2026-12-29 |
+| **Last Updated** | 2026-12-31 |
 | **Applies to release** | v0.7.1 |
 | **Last reviewed against version** | 0.7.1 |
 | **System** | GenAI Intelligent Document Processing (IDP) Accelerator |
