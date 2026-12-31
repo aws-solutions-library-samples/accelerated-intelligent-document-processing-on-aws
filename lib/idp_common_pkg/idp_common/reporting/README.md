@@ -767,15 +767,36 @@ to `MAX_ATTEMPTS` (8) times, with full-jitter waits capped at `0.5 s * 2^n` and 
 `MAX_DELAY_SECONDS` (8 s). The waits of one writer add up to at most
 `MAX_TOTAL_DELAY_SECONDS` (8 s), and no retry is begun that could not end, counting the
 costliest attempt measured, within `MAX_RETRY_WINDOW_SECONDS` (10 s) of the writer's
-creation. That window is what keeps the step's answer inside the workflow tracker's wait
-(at most 15 s, one attempt), which is the only place the tracker learns that a run's
-usage was saved and writes its usage marker. Time before the writer is created (a cold
-start, the configuration read) is outside the window; a step that still answers late
-saves its data, and the tracker logs a warning and leaves the marker unwritten, as for
-any answer it stops waiting for. With the invocation's deadline published (the Lambda does), a wait is shortened
+creation. Each attempt is bounded too: the client's `connect_timeout` (2 s) and
+`read_timeout` (3 s) end an attempt that makes no progress for that long, and a
+timeout is transient, so it is retried while the budgets allow. So the last retry,
+begun at most 10 s after the writer's creation, gives up by about 15 s if S3 stops
+answering, which is the workflow tracker's longest wait for the step's answer. That
+wait runs from 2 to 15 s (`REPORTING_MIN_READ_SECONDS` to
+`REPORTING_MAX_READ_SECONDS` in `workflow_tracker/index.py`), shorter when the
+tracker's own invocation is short of time, and it is the only place the tracker
+learns that a run's usage was saved and writes its usage marker. The window bounds
+when a retry begins, not when the step answers: every call still makes its first
+attempt after the window, the read timeout bounds a wait between bytes rather than a
+whole transfer, and time before the writer is created (a cold start, the
+configuration read) is outside it. A step that answers after the tracker stops
+waiting still saves its data, and the tracker logs a warning and leaves the marker
+unwritten, as for any answer it stops waiting for. With the invocation's deadline published (the Lambda does), a wait is shortened
 to end before it, and an attempt as expensive as the worst one measured is not begun
 when it cannot finish (`idp_common.lambda_deadline`). A 404, 403, 409, 412 or 501 is
 not retried.
+
+S3 refuses a key of a `DeleteObjects` call inside a 200 answer, so no `ClientError`
+carries that key's code. `document_objects.delete_every_version` therefore raises
+its `RuntimeError` from a `ClientError` built from the per-key error (a transient
+code such as `SlowDown` first), so a throttled removal of an earlier-named object is
+retried like a throttled write and a refusal such as `AccessDenied` is not. A removal
+that still fails, or an earlier object whose owner cannot be checked, leaves the
+document's rows under both names, so it can be counted twice: the writer logs an
+ERROR naming the object, `save()` lists it in the data set's result as
+`earlierObjectsLeft`, and the Lambda logs an ERROR and adds a `ReportingDataNotSaved`
+datapoint for that data set. The data set is not named in `notSaved`, because its
+rows were saved, so the tracker still writes the usage marker.
 
 The window is shared by the whole `save()` call and is not restarted for each data set,
 so a data set written late gets what is left of it. `save()` therefore writes

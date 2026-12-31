@@ -378,6 +378,23 @@ class TestWriter:
         config = client.call_args_list[0].kwargs["config"]
         assert config.retries == {"mode": "standard", "total_max_attempts": 1}
 
+    def test_the_reporting_client_bounds_one_attempt(self):
+        # botocore's default read timeout is 60 s. The last retry begins at most
+        # MAX_RETRY_WINDOW_SECONDS after the writer's creation, so one attempt
+        # that makes no progress must give up within the rest of the tracker's
+        # longest wait (15 s).
+        with patch("boto3.client", return_value=MagicMock()) as client:
+            SaveReportingData(reporting_bucket=BUCKET)
+        config = client.call_args_list[0].kwargs["config"]
+        assert config.connect_timeout == 2
+        assert config.read_timeout == 3
+        assert (
+            s3_retry.MAX_RETRY_WINDOW_SECONDS
+            + config.connect_timeout
+            + config.read_timeout
+            <= 15
+        )
+
     def test_an_endpoint_without_conditional_writes_still_takes_the_write(self, aws):
         s3 = aws
         saver = _saver(s3, _Sleeps())
@@ -438,3 +455,96 @@ class TestWriter:
         assert [r["statusCode"] for r in results] == [200]
         assert _keys(s3, "metering/") == [key]
         assert len(sleeps.calls) == 2
+
+
+def _with_earlier_object(s3, saver):
+    """Leave this document's metering object under its earlier name only."""
+    with patch(f"{MODULE}.emit_document_cost_metrics"):
+        saver.save(_document(), ["metering"])
+    (key,) = _keys(s3, "metering/")
+    prefix = key.rsplit("/", 1)[0]
+    legacy = f"{prefix}/acme_W2.pdf_exec_run-1_results.parquet"
+    assert legacy != key
+    s3.copy_object(Bucket=BUCKET, Key=legacy, CopySource={"Bucket": BUCKET, "Key": key})
+    s3.delete_object(Bucket=BUCKET, Key=key)
+    return key, legacy
+
+
+def _per_key_refusals(s3, code, failures):
+    """``delete_objects`` answering 200 with a per-key ``code`` ``failures`` times."""
+    real = s3.delete_objects
+    calls = {"n": 0}
+
+    def delete_objects(**kwargs):
+        calls["n"] += 1
+        if calls["n"] <= failures:
+            return {
+                "Errors": [
+                    {"Key": o["Key"], "Code": code, "Message": "refused"}
+                    for o in kwargs["Delete"]["Objects"]
+                ]
+            }
+        return real(**kwargs)
+
+    return delete_objects, calls
+
+
+@pytest.mark.unit
+class TestEarlierObjectRemoval:
+    def test_a_per_key_throttle_on_the_removal_is_retried(self, aws):
+        # S3 refuses one key of a DeleteObjects inside a 200 answer, so no
+        # ClientError carries the SlowDown; the ladder must still see it.
+        s3 = aws
+        sleeps = _Sleeps()
+        saver = _saver(s3, sleeps)
+        key, _legacy = _with_earlier_object(s3, saver)
+        delete_objects, calls = _per_key_refusals(s3, "SlowDown", 2)
+        with (
+            patch.object(s3, "delete_objects", side_effect=delete_objects),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            results = saver.save(_document(), ["metering"])
+        assert [r["statusCode"] for r in results] == [200]
+        assert "earlierObjectsLeft" not in results[0]
+        assert _keys(s3, "metering/") == [key]
+        assert calls["n"] == 3
+        assert len(sleeps.calls) == 2
+
+    def test_a_per_key_refusal_is_not_retried_and_is_reported(self, aws, caplog):
+        s3 = aws
+        sleeps = _Sleeps()
+        saver = _saver(s3, sleeps)
+        key, legacy = _with_earlier_object(s3, saver)
+        delete_objects, calls = _per_key_refusals(s3, "AccessDenied", 99)
+        with (
+            patch.object(s3, "delete_objects", side_effect=delete_objects),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+            caplog.at_level("ERROR"),
+        ):
+            results = saver.save(_document(), ["metering"])
+        assert calls["n"] == 1
+        assert sleeps.calls == []
+        # Saved under the new name, with the earlier object named as left.
+        assert [(r["data_type"], r["statusCode"]) for r in results] == [
+            ("metering", 200)
+        ]
+        assert results[0]["earlierObjectsLeft"] == [legacy]
+        assert sorted(_keys(s3, "metering/")) == sorted([key, legacy])
+        assert any(
+            r.levelname == "ERROR" and legacy in r.getMessage() for r in caplog.records
+        )
+
+    def test_the_report_names_only_the_data_set_that_left_one(self, aws):
+        s3 = aws
+        saver = _saver(s3, _Sleeps())
+        _with_earlier_object(s3, saver)
+        delete_objects, _calls = _per_key_refusals(s3, "AccessDenied", 99)
+        with (
+            patch.object(s3, "delete_objects", side_effect=delete_objects),
+            patch.object(
+                saver, "save_document_sections", return_value={"statusCode": 200}
+            ),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            results = saver.save(_document(), ["metering", "sections"])
+        assert [("earlierObjectsLeft" in r) for r in results] == [True, False]

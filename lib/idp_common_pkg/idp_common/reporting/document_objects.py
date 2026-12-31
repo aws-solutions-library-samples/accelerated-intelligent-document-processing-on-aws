@@ -59,6 +59,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
+from botocore.exceptions import ClientError
+
 from idp_common.reporting.object_names import (
     OWNER_METADATA_KEY,
     encode_name_component,
@@ -382,6 +384,20 @@ def keys_deleted_with_versions_left(
     return sorted(found)
 
 
+def _per_key_error(error: Dict[str, Any]) -> ClientError:
+    """A ``ClientError`` carrying one ``DeleteObjects`` per-key error's code."""
+    return ClientError(
+        {
+            "Error": {
+                "Code": str(error.get("Code") or "Unknown"),
+                "Message": str(error.get("Message") or ""),
+                "Key": str(error.get("Key") or ""),
+            }
+        },
+        "DeleteObjects",
+    )
+
+
 def delete_every_version(
     s3_client: Any,
     bucket: str,
@@ -451,7 +467,17 @@ def delete_every_version(
             len(failed),
             errors[0].get("Code"),
         )
-        raise RuntimeError(f"{len(failed)} reporting objects could not be deleted")
+        # A per-key refusal arrives in a 200 answer, so no ClientError carries its
+        # code. The exception is raised from one built from it, a transient code
+        # (``SlowDown``) first, so a caller's retry can tell a throttle it should
+        # ride out from a refusal it should not.
+        from idp_common.utils.transient_errors import is_transient_error
+
+        causes = [_per_key_error(error) for error in errors]
+        cause = next((c for c in causes if is_transient_error(c)), causes[0])
+        raise RuntimeError(
+            f"{len(failed)} reporting objects could not be deleted"
+        ) from cause
     if stopped:
         return [key for key in keys if key in listed]
     return keys

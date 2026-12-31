@@ -9,8 +9,9 @@ for every document. botocore's standard mode makes three attempts and sleeps at
 most about three seconds between them, which a burst at benchmark load outlasts:
 the write then failed and the document's rows were never stored. S3's guidance for
 ``SlowDown`` is to retry with backoff, so the writer retries a transient failure
-here. Its S3 client makes one attempt per call, so this is the only ladder and its
-bounds are the whole of the time a call can take.
+here. Its S3 client makes one attempt per call, so this is the only ladder, and
+the client's connect and read timeouts (``save_reporting_data._S3_CLIENT_CONFIG``)
+bound one attempt that makes no progress.
 
 The ladder is bounded four ways, because an unbounded ladder in a Lambda is a
 known way to lose a whole invocation:
@@ -22,16 +23,19 @@ known way to lose a whole invocation:
   :data:`MAX_TOTAL_DELAY_SECONDS`; once that is spent, a transient failure is
   raised at once;
 * no retry is begun that could not end within :data:`MAX_RETRY_WINDOW_SECONDS` of
-  the writer's creation, counting the worst attempt measured, so the step answers
-  inside the workflow tracker's wait for it;
+  the writer's creation, counting the worst attempt measured. With the client's
+  timeouts (2 s to connect, 3 s to read) the last retry gives up by about 15 s if
+  S3 stops answering, the workflow tracker's longest wait. The window bounds when a
+  retry begins, not when the step answers: every call still makes its first
+  attempt;
 * with the invocation's deadline published (``idp_common.lambda_deadline``), a
   sleep is shortened to end before it, and an attempt as expensive as the worst
   one measured is not begun when the invocation cannot hold it.
 
 Only failures :func:`idp_common.utils.transient_errors.is_transient_error` calls
 transient are retried (throttling such as ``SlowDown``, HTTP 500/502/503/504,
-``RequestTimeout``, ``InternalError``, dropped connections). A 404, 403 or 412 is
-raised on the first attempt. Every call retried here is idempotent: a PUT to the
+``RequestTimeout``, ``InternalError``, dropped connections, timeouts). A 404, 403,
+409, 412 or 501 is raised on the first attempt. Every call retried here is idempotent: a PUT to the
 same key with the same body, a HEAD, a GET, or the deletion of an object under the
 name an earlier release gave it.
 """
@@ -57,8 +61,9 @@ MAX_DELAY_SECONDS = 8.0
 #: The most one writer sleeps in total across all its calls.
 MAX_TOTAL_DELAY_SECONDS = 8.0
 #: The time, from the writer's creation, within which every retry must be able to
-#: end. The workflow tracker waits for the step's answer for at most 15 s
-#: (``REPORTING_MAX_READ_SECONDS``, less when its own invocation is short of time)
+#: end. The workflow tracker waits for the step's answer for 2 to 15 s
+#: (``REPORTING_MIN_READ_SECONDS`` to ``REPORTING_MAX_READ_SECONDS``, less when its
+#: own invocation is short of time)
 #: and makes one attempt, and it records a run's usage as reported only from that
 #: answer, so the writer stops retrying in time to give it. The configuration read
 #: before the writer is created and a cold start are outside this window; a step

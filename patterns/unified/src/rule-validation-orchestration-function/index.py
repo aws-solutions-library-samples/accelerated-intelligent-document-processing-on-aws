@@ -217,7 +217,7 @@ def handler(event, context):
                 
                 response_payload = json.loads(lambda_response['Payload'].read().decode('utf-8'))
                 if response_payload.get('statusCode') != 200:
-                    logger.warning(f"SaveReportingData returned non-200 status: {response_payload}")
+                    logger.error(f"SaveReportingData returned non-200 status: {response_payload}")
                 elif response_payload.get('notSaved'):
                     # Counted in ReportingDataNotSaved by SaveReportingData itself.
                     logger.error(

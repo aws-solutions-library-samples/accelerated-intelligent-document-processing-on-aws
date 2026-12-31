@@ -105,6 +105,35 @@ def _report_not_saved(document_id: str, failed: List[Dict[str, Any]]) -> None:
         )
 
 
+def _report_earlier_objects_left(document_id: str, results: List[Any]) -> None:
+    """Log and count each data set saved with an earlier-named object left.
+
+    The data set's rows were written under the current name, but the object an
+    earlier release named for the same document could not be removed, so the
+    document can be counted twice in the reporting database until it is. That is
+    counted in ``ReportingDataNotSaved`` for the data set, with an ERROR line.
+    The data set is not named in ``notSaved``: its rows are saved, so the
+    workflow tracker still records the run's usage as reported.
+    """
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        left = result.get("earlierObjectsLeft")
+        if not left:
+            continue
+        data_type = str(result.get("data_type") or "unknown")
+        logger.error(
+            f"Reporting data set {data_type!r} was saved for document "
+            f"{document_id!r}, but its earlier object(s) {left} could not be "
+            "removed, so the document may be counted twice until they are"
+        )
+        put_metric(
+            NOT_SAVED_METRIC,
+            1,
+            dimensions=[{"Name": "DataSet", "Value": data_type}],
+        )
+
+
 def handler(event, context):
     """
     Lambda handler for saving document evaluation data to the reporting bucket.
@@ -235,6 +264,9 @@ def _handle(event):
                 "body": "No data was processed - check data_to_save parameter",
             }
 
+        _report_earlier_objects_left(
+            document.id or document.input_key or "unknown", results
+        )
         failed = _not_saved(results)
         if failed:
             _report_not_saved(document.id or document.input_key or "unknown", failed)

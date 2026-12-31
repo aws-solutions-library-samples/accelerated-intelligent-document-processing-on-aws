@@ -72,10 +72,22 @@ _MIXED = "mixed"
 _UNREADABLE = "unreadable"
 
 # The reporting S3 client makes one attempt per call: ``ReportingS3Retry``
-# (``s3_retry.py``) is the only retry ladder for the writer's object calls, so
-# its bounds are the whole of the time a call can take. ``total_max_attempts``,
-# because botocore reads ``max_attempts`` as a retry count.
-_S3_CLIENT_CONFIG = Config(retries={"mode": "standard", "total_max_attempts": 1})
+# (``s3_retry.py``) is the only retry ladder for the writer's object calls.
+# ``total_max_attempts``, because botocore reads ``max_attempts`` as a retry
+# count. The timeouts bound one attempt that makes no progress: botocore's
+# default read timeout is 60 s, so without them one hung attempt begun inside the
+# retry window would answer long after the workflow tracker stops waiting. With
+# them, the last retry, begun at most ``MAX_RETRY_WINDOW_SECONDS`` (10 s) after
+# the writer's creation, gives up by about 15 s if S3 stops answering, the
+# tracker's longest wait (``REPORTING_MAX_READ_SECONDS``). A timeout is
+# transient, so it is retried like a throttle while the budgets allow.
+S3_CONNECT_TIMEOUT_SECONDS = 2
+S3_READ_TIMEOUT_SECONDS = 3
+_S3_CLIENT_CONFIG = Config(
+    connect_timeout=S3_CONNECT_TIMEOUT_SECONDS,
+    read_timeout=S3_READ_TIMEOUT_SECONDS,
+    retries={"mode": "standard", "total_max_attempts": 1},
+)
 
 # The answers to a conditional ``PutObject`` (``IfNoneMatch="*"``) after which
 # the object's owner is checked, as before conditional writes were used, before
@@ -149,6 +161,9 @@ class SaveReportingData:
         # One retry state per writer, so the total backoff is bounded per
         # invocation rather than per call.
         self._s3_retry = ReportingS3Retry()
+        # Earlier-named objects the current data set's writer could not remove;
+        # reported on that data set's result by ``save()``.
+        self._earlier_objects_left: List[str] = []
 
         # Cache for pricing data to avoid repeated processing
         self._pricing_cache = None
@@ -380,10 +395,14 @@ class SaveReportingData:
                         f"earlier name of {s3_key}"
                     )
             except Exception as error:
-                logger.warning(
+                # The rows are saved under the new name; the earlier object
+                # may still hold them, so the document can be counted twice.
+                logger.error(
                     f"Could not check or remove the earlier object {legacy_key} "
-                    f"for document {document_id}: {error}"
+                    f"for document {document_id}, which may count it twice: "
+                    f"{error}"
                 )
+                self._earlier_objects_left.append(legacy_key)
         return True
 
     def _parse_s3_uri(self, uri: str) -> tuple:
@@ -1028,6 +1047,7 @@ class SaveReportingData:
             # A writer that raises (an S3 failure that outlasted the retries, for
             # example) is answered as a 500 for its own data set, so the other
             # data sets are still saved and the caller can report this one.
+            self._earlier_objects_left = []
             try:
                 result = writer(*args, **kwargs)
             except Exception as error:
@@ -1038,6 +1058,15 @@ class SaveReportingData:
                 result = {
                     "statusCode": 500,
                     "body": f"Error saving {data_type}: {error}",
+                }
+            if self._earlier_objects_left:
+                # Saved, but an object under the name an earlier release used
+                # still holds this document's rows: the caller counts it.
+                if not result:
+                    result = {"statusCode": 200, "body": f"Saved {data_type}"}
+                result = {
+                    **result,
+                    "earlierObjectsLeft": list(self._earlier_objects_left),
                 }
             if result:
                 results.append(_tagged(result, data_type))

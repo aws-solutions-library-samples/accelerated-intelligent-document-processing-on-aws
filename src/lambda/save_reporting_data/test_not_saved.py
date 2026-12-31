@@ -173,3 +173,26 @@ def test_a_throttle_that_outlasts_the_retries_is_counted_not_lost(caplog):
     assert _data_sets(put_metric) == ["metering"]
     errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert any("'metering' was not saved" in m and "SlowDown" in m for m in errors)
+
+
+@pytest.mark.unit
+def test_an_earlier_object_left_is_logged_and_counted_but_not_named_not_saved(caplog):
+    # The rows are saved, so the tracker still records the usage as reported, but
+    # the earlier object counts the document twice: an ERROR and a datapoint.
+    response, put_metric = _run(
+        [
+            {
+                "statusCode": 200,
+                "body": "ok",
+                "data_type": "metering",
+                "earlierObjectsLeft": ["metering/date=2026-12-01/old.parquet"],
+            },
+            {"statusCode": 200, "body": "ok", "data_type": "sections"},
+        ],
+        caplog,
+    )
+    assert response["statusCode"] == 200
+    assert "notSaved" not in response
+    assert _data_sets(put_metric) == ["metering"]
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert any("old.parquet" in m and "'metering'" in m for m in errors)
