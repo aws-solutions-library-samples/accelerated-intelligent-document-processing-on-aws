@@ -155,7 +155,9 @@ none: the server decides where the run starts, and
   next save. A reviewer-only caller saves the prediction with `saveSectionReviewEdits`
   and no baseline. A Test Studio run's document (`isTestRunDocument`) offers no
   baseline editing, because its baseline is the test set's ground truth and the
-  server refuses a save that carries one.
+  server refuses a save that carries one. For a caller who is not an Admin it opens
+  read-only, because the server refuses that caller any save to it: completing its
+  section review writes the edited section into the test set's ground truth.
 - **Reload.** A Production item is read again every 60 seconds
   (`REVIEW_ITEM_POLL_INTERVAL_MS`, `production-item-edit-adapter.ts`); a draft is
   saved as the reviewer types.

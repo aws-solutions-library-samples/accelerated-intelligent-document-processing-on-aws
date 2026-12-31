@@ -379,12 +379,16 @@ ADMIN_ONLY_FIELDS = (
 )
 
 
-# Operations that write one test-set document's ground truth (its field values, its
-# class or its page grouping) or the label's provenance. A document with a review
-# copy is completed by Admins and Annotators, so every one of these applies the same
-# rule to an Author (`_assert_author_may_edit`), and the rule is about the document
-# rather than about one operation. A new operation that writes a document's labels
-# belongs here; the resolver tests assert each branch listed here calls the check.
+# The per-document saves that write one test-set document's ground truth (its field
+# values, its class or its page grouping) or the label's provenance, each of which
+# also holds the caller to the document's assignee. A document with a review copy is
+# completed by Admins and Annotators, so every one of these applies the same rule to
+# an Author (`_assert_author_may_edit`), and the rule is about the document rather
+# than about one operation. A new per-document save belongs here; the resolver tests
+# assert each branch listed here calls the check. One other operation applies the
+# check without being listed, because it is not a per-document save:
+# `generateDraftLabels` with a forced `documentClass`, which is the re-extract after a
+# class correction, checks its one named document in its dispatch branch.
 GROUND_TRUTH_WRITE_FIELDS = (
     "saveTestSetDocumentSection",
     "saveTestSetDocumentSectionDraft",
@@ -567,6 +571,23 @@ def _dispatch(event, context):
         _assert_named_profile_in_scope(
             event, input_data.get("configVersion"), input_data.get("testSetId")
         )
+        if input_data.get("documentClass"):
+            # A forced class is the re-extract after a class correction, sent for
+            # one document, so it is held to the rule reextractTestSetDocument
+            # applies: an Author edits authored ground truth only. Without a
+            # forced class the run classifies, as any draft labeling does. The
+            # one-document rule generate_draft_labels applies is checked first, so
+            # the review-copy lookup runs once.
+            object_keys = input_data.get("objectKeys") or []
+            if len(object_keys) != 1:
+                raise ValueError(
+                    "documentClass forces one class onto a whole document, so it "
+                    f"needs exactly one objectKey (got {len(object_keys)})"
+                )
+            _assert_author_may_edit(
+                event,
+                {"testSetId": input_data.get("testSetId"), "objectKey": object_keys[0]},
+            )
         return generate_draft_labels(event["arguments"], event)
     elif field_name == "openTestSetAnnotationDraft":
         # Annotator-reachable: group membership alone would let one annotator open a
@@ -3434,7 +3455,8 @@ def _assert_author_may_edit(event, args):
     draft (an Author could save edits no Author can apply), the section save, the page
     grouping and class save, and the re-extract after a class correction, which
     replaces the reviewed field values. Called by every operation in
-    ``GROUND_TRUTH_WRITE_FIELDS``.
+    ``GROUND_TRUTH_WRITE_FIELDS``, and by ``generateDraftLabels`` for the one document
+    a forced ``documentClass`` names, which is that re-extract.
     """
     if not _caller_in_groups(event, ("Author",)) or _caller_in_groups(
         event, ("Admin", "Annotator")

@@ -213,6 +213,36 @@ def _require_revision_may_run(event, config_table, profile, revision):
         raise PermissionError(refusal)
 
 
+#: Run inputs that only the Test Studio resolver sends, on its direct invocation for
+#: ``generateDraftLabels`` and ``reextractTestSetDocument``. Each replaces
+#: classification with a class or a section grouping, which is a write to the
+#: document's ground truth once its review is completed, so it is decided by those
+#: operations and their checks (per-set scope, the assignee, and an Author editing
+#: authored ground truth only). ``TestRunInput`` does not declare them, and a
+#: request through the REST API that sends one is refused.
+SERVICE_ONLY_RUN_INPUTS = ("documentClass", "documentSections")
+
+
+def _refuse_service_only_inputs(input_data):
+    """Refuse a request through the REST API that sends a service-only input.
+
+    The dispatcher checks an input object's shape but not its fields, so an input
+    the schema does not declare reaches this handler unless it is refused here.
+    A null or empty value is treated as absent, as the handler below treats it.
+    """
+    if not isinstance(input_data, dict):
+        return
+    sent = [name for name in SERVICE_ONLY_RUN_INPUTS if input_data.get(name)]
+    if sent:
+        logger.warning(
+            "Refused startTestRun: service-only input(s) sent: %s", ", ".join(sent)
+        )
+        raise ValueError(
+            f"{', '.join(sent)} is not an input of startTestRun; correct a "
+            "document's class or sections with reextractTestSetDocument"
+        )
+
+
 def handler(event, context):
     logger.info(
         f"Test runner invoked with event: {json.dumps(sanitize_event_for_logging(event))}"
@@ -236,6 +266,8 @@ def handler(event, context):
             return send_test_run_to_review(event["arguments"], event)
 
         input_data = event["arguments"]["input"]
+        if is_appsync_invoke:
+            _refuse_service_only_inputs(input_data)
         test_set_id = input_data["testSetId"]
         test_context = input_data.get("context", "")
 

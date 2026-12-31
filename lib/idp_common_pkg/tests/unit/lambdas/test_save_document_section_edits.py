@@ -237,9 +237,44 @@ class TestSaveDocumentSectionEdits:
             )
         assert _stored(env) == STORED
 
-    def test_test_run_prediction_edit_without_a_baseline_is_saved(self, env):
-        # Only the baseline is the test set's: editing the run's own result,
-        # with no baseline in the request, is unaffected.
+    @pytest.mark.parametrize(
+        "marker", [{"TestSetId": "ts-1"}, {"SubmissionSource": "test-studio"}]
+    )
+    @pytest.mark.parametrize("groups", [("Author",), ("Author", "Reviewer")])
+    def test_test_run_prediction_edit_refused_to_a_caller_who_is_not_an_admin(
+        self, env, marker, groups
+    ):
+        # Completing the section review of a Test Studio run's document writes the
+        # edited section into the test set's ground truth, and an Author never
+        # completes that review, so an Author does not set its values here either.
+        from idp_common.api_adapter import ResourceAccessDenied
+
+        _seed(env, **marker)
+        with pytest.raises(ResourceAccessDenied, match="reviewed in Test Studio"):
+            _call(env, groups)
+        _assert_untouched(env)
+
+    def test_test_run_prediction_edit_refused_when_the_lookup_fails(
+        self, env, monkeypatch
+    ):
+        from idp_common import document_scope
+        from idp_common.api_adapter import ResourceAccessDenied
+
+        _seed(env)
+
+        def unanswerable(*_args, **_kwargs):
+            raise RuntimeError("tracking table unavailable")
+
+        monkeypatch.setattr(document_scope, "is_test_run_document_key", unanswerable)
+        with pytest.raises(ResourceAccessDenied, match="reviewed in Test Studio"):
+            _call(env, ("Author",))
+        _assert_untouched(env)
+
+    def test_test_run_prediction_edit_without_a_baseline_is_saved_by_an_admin(
+        self, env
+    ):
+        # Only the baseline is the test set's for every role: an Admin, who may
+        # complete the run's review, still edits the run's own result.
         _seed(env, TestSetId="ts-1")
-        saved = _call(env, ("Author",))
+        saved = _call(env, ("Admin",))
         assert json.loads(saved["savedData"])["inference_result"]["Total"] == "12"

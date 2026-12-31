@@ -1228,6 +1228,50 @@ def process_changes_plan(event):
     return _planned_run_for(run_plan, mode).model_dump(by_alias=True)
 
 
+#: The refusal of a direct field edit on a Test Studio run's document to a caller
+#: who is not an Admin.
+TEST_RUN_EDIT_REFUSAL = (
+    "Unauthorized: a Test Studio run's document is reviewed in Test Studio; only an "
+    "Admin can save edits to it here"
+)
+
+
+def _assert_test_run_document_editor(event, object_key):
+    """Refuse a caller who is not an Admin field edits to a Test Studio run's document.
+
+    Completing the section review of a Test Studio run's document writes the edited
+    section into the test set's ground truth, and that review is completed by an
+    Admin, Reviewer or Annotator, never an Author. The Test Studio saves that come
+    before it (the draft, the section save, the page grouping and the re-extract)
+    refuse an Author a document with a review copy; this save, which admits Admin
+    and Author, would otherwise set the values that review then writes. A lookup
+    that cannot be answered refuses.
+    """
+    identity = event.get("identity") or {}
+    groups = groups_from_claim((identity.get("claims") or {}).get("cognito:groups"))
+    if "Admin" in groups:
+        return
+    from idp_common import document_scope
+
+    try:
+        is_test_run = document_scope.is_test_run_document_key(
+            object_key, tracking_table=_tracking_table_resource
+        )
+    except Exception as e:  # noqa: BLE001 — fail closed
+        logger.error(
+            "Refusing saveDocumentSectionEdits: whether the document is a Test "
+            "Studio run's could not be read: %s",
+            e,
+        )
+        raise ResourceAccessDenied(TEST_RUN_EDIT_REFUSAL) from e
+    if is_test_run:
+        logger.warning(
+            "Denied saveDocumentSectionEdits on a Test Studio run's document by a "
+            "caller who is not an Admin"
+        )
+        raise ResourceAccessDenied(TEST_RUN_EDIT_REFUSAL)
+
+
 def save_document_section_edits(event):
     """Save field edits to one section result, outside a review queue.
 
@@ -1285,6 +1329,7 @@ def save_document_section_edits(event):
                 "is a Test Studio run's"
             )
             raise _refusal(document_scope.TEST_RUN_BASELINE_REFUSAL)
+    _assert_test_run_document_editor(event, object_key)
     status = str(getattr(document.status, "value", document.status) or "").upper()
     if status not in _EDITABLE_STATUSES:
         logger.warning("Rejecting saveDocumentSectionEdits on a document in flight")

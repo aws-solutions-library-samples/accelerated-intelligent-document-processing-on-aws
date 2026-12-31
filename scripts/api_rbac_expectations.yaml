@@ -1024,6 +1024,8 @@ operations:
     scope_enforced_in: _require_profile_in_scope
     # schema: startTestRun(input: TestRunInput!) — wrapped input object
     args: { input: {} }
+    note: >-
+      documentClass and documentSections, which replace classification with a class or a section grouping, are sent only by the Test Studio resolver on its direct invoke for generateDraftLabels and reextractTestSetDocument, after those operations' checks. TestRunInput does not declare them, and a request through the REST API that sends either is refused with 400 before anything is written.
   sendTestRunToReview:
     groups: [Admin, Author]
     kind: mutation
@@ -1206,6 +1208,8 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/test_set_resolver/index.py
     # schema: generateDraftLabels(input: GenerateDraftLabelsInput!)
     args: { input: {} }
+    note: >-
+      A documentClass forces the class of the one named document, which is the re-extract after a class correction, so the resolver then applies reextractTestSetDocument's rule that an Author edits authored ground truth only and refuses an Author a document with a review copy. Without one the run classifies, as any draft labeling does.
   # Internally publishes version 1 of a never-published set (via
   # publish_test_set_version, bypassing that mutation's Admin/Author gate) so there
   # is a state to snapshot. Deliberate: an Annotator is the role that starts a
@@ -1416,7 +1420,7 @@ operations:
     enforced_in: nested/api-resolvers/src/lambda/process_changes_resolver/index.py
     args: { objectKey: "__x__", sectionId: "1", editedData: "{}", baseHash: "0" }
     note: >-
-      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history. A save that carries a baseline is refused for a Test Studio run's document, for every role and with copyToBaseline's text, because that baseline is the test set's ground truth.
+      Saves field edits to one section result outside a review queue (IDP-0015). It overwrites the section result in the output bucket and, with a baseline, the evaluation baseline, so it is limited to the groups that edit documents (Admin and Author, the writers uploadDocument allowed for this save before). The handler checks document scope, then refuses a document a review queue manages and one still processing; the server builds the edit history and records the edit in the document's history. A save that carries a baseline is refused for a Test Studio run's document, for every role and with copyToBaseline's text, because that baseline is the test set's ground truth. Any other save to a Test Studio run's document is refused to a caller who is not an Admin (403), because completing that document's section review, which an Author never does, writes the edited section into the test set's ground truth.
   completeSectionReview:
     # Annotator annotates test-set ground truth; the resolver additionally
     # requires the document's test set to be in their allowedTestSets. On a

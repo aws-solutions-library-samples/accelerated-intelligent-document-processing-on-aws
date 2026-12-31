@@ -18095,6 +18095,10 @@
     "message": "Cette section a été enregistrée par quelqu’un d’autre après que vous l’avez ouverte. Rechargez la page pour voir ses modifications, puis refaites les vôtres.",
     "sourceHash": "ca80b4589b8ce8c1"
   },
+  "editScreen.directEdit.testRunEditReason": {
+    "message": "Ce document appartient à une exécution du Studio de test, et sa révision se termine dans le Studio de test. Seul un administrateur peut le modifier ici.",
+    "sourceHash": "04f02bdcc87a8405"
+  },
   "editScreen.directEdit.viewOnly": {
     "message": "Consultation seulement. {reason}",
     "sourceHash": "a6461457f1e35bb9"

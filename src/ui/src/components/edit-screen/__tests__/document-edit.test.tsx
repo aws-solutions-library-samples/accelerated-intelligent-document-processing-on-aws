@@ -94,7 +94,14 @@ vi.mock('../SectionEditor', () => ({
 }));
 
 import DocumentEdit from '../DocumentEdit';
-import { BDA_REGROUP_REASON, EDIT_ROLE_REASON, MIRROR_LAG_REASON, PROCESS_OWNER_REASON, REGROUP_ROLE_REASON } from '../direct-edit-model';
+import {
+  BDA_REGROUP_REASON,
+  EDIT_ROLE_REASON,
+  MIRROR_LAG_REASON,
+  PROCESS_OWNER_REASON,
+  REGROUP_ROLE_REASON,
+  TEST_RUN_EDIT_REASON,
+} from '../direct-edit-model';
 import type { DirectEditOptions } from '../direct-edit-model';
 import { inReviewQueueEditReason } from '../../common/review-status';
 import { STALE_SAVE_REFUSED, sha256Hex } from '../document-edit-save';
@@ -343,6 +350,24 @@ describe('the direct edit', () => {
     await renderEditor();
     expect(button('Save')).toBeTruthy();
     expect(disabledReason('Process Changes')).toBe('Process Changes needs the Admin or Reviewer role.');
+  });
+
+  it("opens a Test Studio run's document read-only for an Author, saying why", async () => {
+    Object.assign(role, { isAdmin: false, isAuthor: true, canWrite: true, canReview: false, canWorkReviewQueues: false });
+    server.doc = rawDoc({ IsTestRunDocument: true });
+    await renderEditor();
+    expect(editorProps!.isReadOnly).toBe(true);
+    expect(document.body.textContent).toContain(`View only. ${TEST_RUN_EDIT_REASON}`);
+    // A read-only page offers no Save, as for a role that may not edit.
+    expect(button('Save')).toBeUndefined();
+    expect(disabledReason('Process Changes')).toBe(TEST_RUN_EDIT_REASON);
+  });
+
+  it("leaves a Test Studio run's document editable for an Admin", async () => {
+    server.doc = rawDoc({ IsTestRunDocument: true });
+    await renderEditor();
+    expect(editorProps!.isReadOnly).toBe(false);
+    expect(disabledReason('Save')).not.toBe(TEST_RUN_EDIT_REASON);
   });
 
   it('shows an Author Edit Page Grouping disabled, saying why', async () => {
