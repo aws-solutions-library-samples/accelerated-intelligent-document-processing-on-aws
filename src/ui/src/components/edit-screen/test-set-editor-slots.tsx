@@ -403,8 +403,8 @@ export interface TestSetEditorSlotsOptions {
   sections: TestSetDocumentSectionRef[];
   /**
    * Config version whose classes to offer when the baseline carries no stamp of its
-   * own — the test set's declared version, if known. Without it the active config is
-   * used; see resolveClassConfigVersion.
+   * own — the test set's declared version, if known. Without it a profile named after
+   * the test set, then the active config, is used; see resolveClassConfigVersion.
    */
   configVersion?: string;
   /** Whether the caller's role may change this document's class (see mayChangeClassFor). */
@@ -512,9 +512,10 @@ export const useTestSetEditorSlots = ({
   const { versions } = useConfigurationVersions();
   const { allowedConfigVersions, loading: roleLoading } = useUserRole();
   const activeConfigVersion = useMemo(() => versions.find((v) => v.isActive)?.versionName, [versions]);
+  const versionNames = useMemo(() => versions.map((v) => v.versionName), [versions]);
   const classConfig = useMemo(
-    () => resolveClassConfigVersion(stampedConfigVersion, configVersion, activeConfigVersion),
-    [stampedConfigVersion, configVersion, activeConfigVersion],
+    () => resolveClassConfigVersion(stampedConfigVersion, configVersion, activeConfigVersion, testSetId, versionNames),
+    [stampedConfigVersion, configVersion, activeConfigVersion, testSetId, versionNames],
   );
   const classConfigVersion = classConfig.version;
   const classConfigReadable = isProfileReadable(classConfigVersion, versions, { allowedConfigVersions, loading: roleLoading });

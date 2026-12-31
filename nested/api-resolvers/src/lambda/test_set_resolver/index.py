@@ -3947,6 +3947,8 @@ def get_annotation_queue(args, event=None):
     result = {
         "testSetId": test_set_id,
         "name": meta.get("name"),
+        # The profile the set declares, so the editor can offer its classes.
+        "configVersion": meta.get("configVersion") or None,
         "claimLeaseMinutes": time_limit_minutes(meta),
         # What a Release may give as its reason (releaseTestSetDocument).
         "releaseReasons": _release_reasons(meta),

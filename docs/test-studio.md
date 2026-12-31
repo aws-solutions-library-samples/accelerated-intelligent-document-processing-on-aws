@@ -1368,10 +1368,14 @@ fallback ("… (active config)", "built-in default"), because a list of classes
 from the wrong config looks exactly like a list of classes from the right one.
 
 The order is: the config stamped on the baseline; failing that the test set's own
-declared profile; failing that the deployment's **active** config. Hand-uploaded
-and synthetic ground truth carries no stamp — nothing produced it through the
-pipeline — so those sets fall to the active config rather than to the built-in
-preset. After a section's class is changed and saved in **Edit Page Grouping**, the
+declared profile; failing that a profile named after the test set, if one is listed
+for you; failing that the deployment's **active** config. The third step is how the
+stack-managed test sets (RealKIE-FCC-Verified, Fake-W2, DocSplit, OCR benchmark) get
+the managed profile of the same name, the one **Run Test Set** preselects for them,
+and with it the classes their labels use. The same order chooses the class schema
+behind **Add item** and **Add field**. Hand-uploaded and synthetic ground truth
+carries no stamp — nothing produced it through the pipeline — so those sets fall to
+the active config rather than to the built-in preset. After a section's class is changed and saved in **Edit Page Grouping**, the
 section says **Fields still reflect the previous class** and offers **Re-extract**,
 which re-runs that document and waits for the new labels before returning, so you
 are never left looking at fields from the previous class. On a document with one

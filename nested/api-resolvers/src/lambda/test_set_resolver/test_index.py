@@ -831,6 +831,28 @@ def test_get_annotation_queue_returns_the_set_name(queues, monkeypatch):
     assert (result["testSetId"], result["name"]) == (TEST_SET_ID, "my set")
 
 
+@pytest.mark.unit
+def test_get_annotation_queue_returns_the_declared_profile(queues, monkeypatch):
+    """The editor offers the classes of the profile the set declares.
+
+    Without it the editor fell back to the active profile, which may define none
+    of the set's classes, and the structure controls were never offered.
+    """
+    index, _, tracking = queues
+    monkeypatch.setattr(index, "_harvest_active_label_job", lambda *a: None)
+    monkeypatch.setattr(index, "_ensure_summaries", lambda *a: ("READY", 0))
+    event = _event("getAnnotationQueue", {"testSetId": TEST_SET_ID})
+
+    assert index.handler(event, None)["configVersion"] is None
+
+    tracking.update_item(
+        Key={"PK": f"testset#{TEST_SET_ID}", "SK": "metadata"},
+        UpdateExpression="SET configVersion = :c",
+        ExpressionAttributeValues={":c": "extractbenchpro"},
+    )
+    assert index.handler(event, None)["configVersion"] == "extractbenchpro"
+
+
 # --- BatchGetItem UnprocessedKeys --------------------------------------------
 #
 # DynamoDB returns keys it did not read under throttling in ``UnprocessedKeys``.

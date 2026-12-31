@@ -33,6 +33,34 @@ describe('resolveClassConfigVersion', () => {
     });
   });
 
+  it('falls back to a profile named after the test set before the active config', () => {
+    // The stack-managed sets declare nothing and are paired with the managed profile
+    // of the same name. Falling through to the active profile (`default` on a new
+    // stack) offered none of their classes, so the structure controls never appeared.
+    const listed = ['default', 'realkie-fcc-verified'];
+    expect(resolveClassConfigVersion(undefined, undefined, 'default', 'realkie-fcc-verified', listed)).toEqual({
+      version: 'realkie-fcc-verified',
+      source: 'testSetName',
+    });
+    // A declaration still wins over the name.
+    expect(resolveClassConfigVersion(undefined, 'set-config', 'default', 'realkie-fcc-verified', listed)).toEqual({
+      version: 'set-config',
+      source: 'testSet',
+    });
+  });
+
+  it('ignores the test set name when no listed profile has it', () => {
+    // Unlike a declaration the name is a guess, so only a listed profile counts.
+    expect(resolveClassConfigVersion(undefined, undefined, 'default', 'my-uploads', ['default'])).toEqual({
+      version: 'default',
+      source: 'active',
+    });
+    expect(resolveClassConfigVersion(undefined, undefined, 'default', 'realkie-fcc-verified')).toEqual({
+      version: 'default',
+      source: 'active',
+    });
+  });
+
   it('falls back to the ACTIVE config rather than the built-in preset', () => {
     // The bug. Previously this landed on 'default' — the built-in preset — so an
     // uploaded test set was offered lending-package classes on a deployment

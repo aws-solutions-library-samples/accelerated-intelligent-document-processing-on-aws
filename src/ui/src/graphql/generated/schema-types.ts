@@ -73,6 +73,7 @@ export type AnnotationQueue = {
   claimLeaseMinutes?: Maybe<Scalars['Int']['output']>;
   claimedByOthers: Scalars['Int']['output'];
   completedDocs?: Maybe<Scalars['Int']['output']>;
+  configVersion?: Maybe<Scalars['String']['output']>;
   documents: Array<AnnotationQueueItem>;
   draftVersion?: Maybe<Scalars['Int']['output']>;
   inspectedDocs?: Maybe<Scalars['Int']['output']>;
