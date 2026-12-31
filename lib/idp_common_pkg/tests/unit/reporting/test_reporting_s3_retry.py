@@ -338,6 +338,40 @@ class TestWriter:
         assert _keys(s3, "metering/") == []
         assert len(sleeps.calls) == s3_retry.MAX_ATTEMPTS - 1
 
+    def test_metering_is_written_first_whatever_order_is_asked_for(self, aws):
+        # The retry window is shared by the invocation and measured from the
+        # writer's creation, so the first data set gets all of it. Metering decides
+        # whether the workflow tracker writes the run's usage marker, so it goes
+        # first, ahead of data sets whose writers read from S3 before writing.
+        saver = _saver(aws, _Sleeps())
+        order = []
+
+        def writer(data_type):
+            def write(*args, **kwargs):
+                order.append(data_type)
+                return {"statusCode": 200}
+
+            return write
+
+        requested = [
+            "evaluation_results",
+            "sections",
+            "rule_validation_results",
+            "document_reviews",
+            "metering",
+        ]
+        with (
+            patch.object(saver, "save_evaluation_results", writer(requested[0])),
+            patch.object(saver, "save_document_sections", writer(requested[1])),
+            patch.object(saver, "save_rule_validation_results", writer(requested[2])),
+            patch.object(saver, "save_document_reviews", writer(requested[3])),
+            patch.object(saver, "save_metering_data", writer(requested[4])),
+        ):
+            results = saver.save(_document(), requested, review=object())
+        assert order[0] == "metering"
+        assert sorted(order) == sorted(requested)
+        assert [r["data_type"] for r in results] == order
+
     def test_the_reporting_client_states_its_retry_mode(self):
         with patch("boto3.client", return_value=MagicMock()) as client:
             SaveReportingData(reporting_bucket=BUCKET)

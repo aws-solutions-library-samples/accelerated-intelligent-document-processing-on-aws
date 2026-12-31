@@ -764,14 +764,21 @@ The reporting step (`SaveReportingDataFunctionV2`) writes several data sets for 
 document in one call: `metering`, `sections`, `evaluation_results`,
 `rule_validation_results` and `document_reviews`. A writer can decline a data set,
 because the file it would replace holds another document's rows, or fail to write it.
-A throttled or transient S3 answer (`SlowDown`, HTTP 500 or 503, `RequestTimeout`) is
-retried first, with jittered backoff of at most 8 s of waiting per invocation, and no
+A throttled or transient S3 answer (`SlowDown`, HTTP 429, 500, 502, 503 or 504,
+`RequestTimeout`, `InternalError`, `ServiceUnavailable`, a dropped connection, and the
+other answers `idp_common/utils/transient_errors.py` calls transient) is retried first, with jittered backoff of at most 8 s of waiting per invocation, and no
 retry is begun that could not end within 10 s of the step starting to write, so the step
 answers inside the workflow tracker's wait for it (at most 15 s); a write is a failure
 only when it still fails after that. The workflow tracker calls the step once and does
 not repeat the call. A step that still answers late (a cold start, or a slow
 configuration read before the writes) completes its save, and the tracker logs a
-warning that the save may still complete and leaves the run's usage marker unwritten. The call still answers the workflow 200, because the workflow tracker records an
+warning that the save may still complete and leaves the run's usage marker unwritten.
+The 10 s is shared by every data set in the call and counted from the start, so
+`metering`, whose result decides whether the tracker writes the usage marker, is
+written first and gets all of it. A data set written late in the call (`sections` on a
+packet with many sections, for example, after the step has read each section's
+result) may get fewer retry attempts, or none; any loss is counted in
+`ReportingDataNotSaved` with an ERROR line, as below. The call still answers the workflow 200, because the workflow tracker records an
 execution's metering as reported only on a 200, so a failure there would leave
 metering that was written unrecorded and let a redelivery count it twice. A data set
 that was not saved is therefore reported on its own:

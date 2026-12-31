@@ -736,7 +736,11 @@ replace an object that holds another document's rows. It first writes with a
 conditional `PutObject` (`IfNoneMatch="*"`), which succeeds when nothing is at the key,
 so a first write costs one request; only when S3 answers that an object is there (412,
 or 409 for a write in flight) does it run the owner check below (`HeadObject`, and
-`GetObject` for an object with no owner metadata) and then write unconditionally. An object written by an earlier
+`GetObject` for an object with no owner metadata) and then write unconditionally. A
+bucket or endpoint that does not support conditional writes answers 501
+(`NotImplemented`); that answer takes the same path, the owner check followed by an
+unconditional write, so such a bucket costs every write the extra requests but loses
+none (`_CHECK_BEFORE_WRITE_CODES` in `save_reporting_data.py`). An object written by an earlier
 release has no such metadata, so its `document_id` column is read instead. When
 `legacy_key` (the name an earlier release used) differs from the new key and holds only
 this document's rows, it is deleted, so a reprocessed document is not counted twice
@@ -770,7 +774,17 @@ start, the configuration read) is outside the window; a step that still answers 
 saves its data, and the tracker logs a warning and leaves the marker unwritten, as for
 any answer it stops waiting for. With the invocation's deadline published (the Lambda does), a wait is shortened
 to end before it, and an attempt as expensive as the worst one measured is not begun
-when it cannot finish (`idp_common.lambda_deadline`). A 404, 403 or 412 is not retried.
+when it cannot finish (`idp_common.lambda_deadline`). A 404, 403, 409, 412 or 501 is
+not retried.
+
+The window is shared by the whole `save()` call and is not restarted for each data set,
+so a data set written late gets what is left of it. `save()` therefore writes
+`metering` first, because its result is what decides whether the tracker writes the
+usage marker. A data set written later, after the writers before it have spent part of
+the window (`sections` on a packet with many sections, whose writer first reads each
+section's result from S3, for example), may get fewer retry attempts, or none. Any data
+set that is lost this way is a 500 result, counted in `ReportingDataNotSaved` with an
+ERROR line, as above.
 
 The sections,
 document-review and rule-validation

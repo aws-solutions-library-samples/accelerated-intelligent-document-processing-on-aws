@@ -41,9 +41,10 @@ bounds (see `idp_common/reporting/s3_retry.py`). A data set that still is not sa
 logged at ERROR and counted in the `ReportingDataNotSaved` metric (dimension
 `DataSet`), and the function answers 200 with the data set named in `notSaved`.
 
-If the request itself cannot be processed, the function logs an error, counts every
-requested data set in `ReportingDataNotSaved`, and returns a non-200 status code and
-an error message:
+If the request itself cannot be processed, the function logs an error and returns a
+non-200 status code and an error message. Only an unexpected failure (status 500)
+also counts every requested data set in `ReportingDataNotSaved`; a request with no
+document or no reporting bucket is answered 400 and counts nothing:
 
 ```json
 {

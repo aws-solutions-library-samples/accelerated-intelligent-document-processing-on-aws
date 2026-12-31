@@ -503,7 +503,8 @@ class TestSaveDispatch:
             patch.object(saver, "save_metering_data", return_value={"b": 2}),
         ):
             results = saver.save(_document(), ["evaluation_results", "metering"])
+        # Metering is written first, whatever order is asked for.
         assert results == [
-            {"a": 1, "data_type": "evaluation_results"},
             {"b": 2, "data_type": "metering"},
+            {"a": 1, "data_type": "evaluation_results"},
         ]

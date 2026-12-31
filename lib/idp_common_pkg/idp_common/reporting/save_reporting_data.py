@@ -1042,11 +1042,12 @@ class SaveReportingData:
             if result:
                 results.append(_tagged(result, data_type))
 
-        # Process each data type based on data_to_save
-        if "evaluation_results" in data_to_save:
-            logger.info("Processing evaluation results")
-            run("evaluation_results", self.save_evaluation_results, document)
-
+        # Process each data type based on data_to_save. Metering goes first: the
+        # S3 retry window is shared by the whole invocation and measured from the
+        # writer's creation, so the data set written first gets all of it, and
+        # metering is the one whose result decides whether the workflow tracker
+        # writes the run's usage marker. Data sets written later (sections on a
+        # packet with many sections, for example) may get fewer retry attempts.
         if "metering" in data_to_save:
             logger.info("Processing metering data")
             run(
@@ -1055,6 +1056,10 @@ class SaveReportingData:
                 document,
                 execution_status=execution_status,
             )
+
+        if "evaluation_results" in data_to_save:
+            logger.info("Processing evaluation results")
+            run("evaluation_results", self.save_evaluation_results, document)
 
         if "sections" in data_to_save:
             logger.info("Processing document sections")
