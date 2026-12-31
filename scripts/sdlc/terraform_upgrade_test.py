@@ -171,15 +171,26 @@ class UpgradeRewrite:
     under another key; accounted for only when the upgrade also added an object
     :data:`WEB_UI_REENCRYPTION_MARKER` matches, which the build writes after a pass
     that re-encrypted every asset, so an asset changed in place by anything else,
-    or resized, is still reported) or ``replaced``
+    or resized, is still reported),
+    ``reuploaded`` (same key and size, new ETag: the web UI deployment wrote the
+    same content-hashed file again; accounted for only when the upgrade also
+    rewrote :data:`WEB_UI_DEPLOYMENT_RECORD`, which that deployment writes on every
+    run, so a resized asset, or one changed while the deployment did not run, is
+    still reported), or ``replaced``
     (the key is gone and a new key matching the same pattern was added, which is
-    how a content-addressed object moves)."""
+    how a content-addressed object moves).
+
+    ``physical_id``, when set, narrows a ``changed`` rule for a bridge record: the
+    change is accounted for only when the physical id the record held before the
+    upgrade and the one it holds after both match it (:meth:`Run.changed_record_ids`
+    reads them), so the same record holding any other id is still reported."""
 
     name: str
     role: str
     kind: str
     pattern: "re.Pattern[str]"
     reason: str
+    physical_id: Optional["re.Pattern[str]"] = None
 
 
 #: The object the web UI build writes once every earlier asset is under the
@@ -188,6 +199,23 @@ class UpgradeRewrite:
 #: from a hash so the public assets/ path does not disclose the key). Its
 #: appearance during the upgrade is what shows the pass ran.
 WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-[0-9a-f]{16}")
+
+#: The web UI deployment's own record of the files it wrote
+#: (``RECORD_KEY`` in ``src/lambda/webui_deployer/index.py``). The
+#: ``Custom::IdpWebUIDeployment`` handler rewrites it on every Create and Update,
+#: so its change during the upgrade is what shows that the deployment ran.
+WEB_UI_DEPLOYMENT_RECORD = ".idp-webui-manifest.json"
+
+#: A content-hashed file of the web UI build: ``assets/<name>-<8 characters>.<ext>``
+#: (``HASHED_ASSET`` in ``src/lambda/webui_deployer/index.py``, the files it writes
+#: as immutable). The name changes with the content, so the same key holding a
+#: file of another size is not the same file.
+WEB_UI_HASHED_ASSET = re.compile(r"assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+")
+
+#: The physical id ``ImageBootstrap`` reports: ``images-`` and 16 hexadecimal
+#: characters of the SHA-256 of the release's image digests (``generation_id`` in
+#: ``lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py``).
+IMAGE_GENERATION_ID = re.compile(r"images-[0-9a-f]{16}")
 
 #: The files the web UI bundle carries verbatim from ``src/ui/public`` at the top of
 #: the bucket under fixed names, apart from the entry page, which has its own rule.
@@ -247,6 +275,22 @@ UPGRADE_REWRITES = (
         "reported",
     ),
     UpgradeRewrite(
+        "bridge-image-bootstrap-generation",
+        "cfn_bridge",
+        "changed",
+        re.compile(r"state/[^/]+/ImageBootstrap\.json"),
+        "ImageBootstrap's physical id is a generation id computed from the set of "
+        "image digests alone (generation_id in "
+        "lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py), so a release with "
+        "new images reports a new id and the bridge rewrites the record; the "
+        "Delete the bridge then sends for the old id is a no-op in every mode and "
+        "stack status, and whether the functions run on the delivered images is "
+        "what verify's new-document check measures. Accounted for only when the "
+        "id before and "
+        "after both have the generation-id shape",
+        physical_id=IMAGE_GENERATION_ID,
+    ),
+    UpgradeRewrite(
         "bridge-resource-directory",
         "cfn_bridge",
         "changed",
@@ -289,6 +333,43 @@ UPGRADE_REWRITES = (
         "size; a deployment of a release that wrote its assets under another key "
         "has every asset copied on its first build after the upgrade. Accounted "
         "for only when that build's marker was added during the upgrade",
+    ),
+    UpgradeRewrite(
+        "web-ui-hashed-asset-reuploaded",
+        "web_ui_bucket",
+        "reuploaded",
+        WEB_UI_HASHED_ASSET,
+        "the web UI deployment (src/lambda/webui_deployer/index.py) uploads every "
+        "file of the release's bundle on each Create and Update, and an object "
+        "stored under SSE-KMS gets a new ETag on every upload even when its bytes "
+        "are the same, so a content-hashed asset both releases ship is written "
+        "again under the same name. Accounted for only when the size is unchanged "
+        "and the deployment's record was rewritten during the upgrade",
+    ),
+    UpgradeRewrite(
+        "web-ui-deployment-record",
+        "web_ui_bucket",
+        "changed",
+        re.compile(re.escape(WEB_UI_DEPLOYMENT_RECORD)),
+        "the web UI deployment rewrites its record of the files it wrote, this "
+        "deployment's list and the previous one's, on every Create and Update",
+    ),
+    UpgradeRewrite(
+        "web-ui-bundle-manifest",
+        "web_ui_bucket",
+        "changed",
+        re.compile(r"webui-manifest\.json"),
+        "the web UI deployment writes the release bundle's own file list beside "
+        "index.html, so a release with another bundle has another list",
+    ),
+    UpgradeRewrite(
+        "web-ui-runtime-config",
+        "web_ui_bucket",
+        "changed",
+        re.compile(r"runtime-config\.json"),
+        "the web UI deployment writes runtime-config.json from its RuntimeConfig "
+        "property on every Create and Update; it holds stack values the UI reads, "
+        "not user data",
     ),
     UpgradeRewrite(
         "web-ui-entry-page",
@@ -381,19 +462,36 @@ def defaulted_physical_id_keys(
 
 
 def upgrade_rewrite(
-    role: str, key: str, kind: str, added: Sequence[str], same_size: bool = False
+    role: str,
+    key: str,
+    kind: str,
+    added: Sequence[str],
+    same_size: bool = False,
+    reuploaded: bool = False,
+    ids: Optional[Sequence[Any]] = None,
 ) -> Optional[UpgradeRewrite]:
     """The rule that accounts for ``key``'s ``kind`` of change in a bucket of
     ``role``, or None. A missing key is accounted for only by a ``replaced`` rule
     and only when a key matching the same pattern was added; :func:`compare_bucket`
     spends each added key on one missing key. A ``reencrypted`` rule accounts for a
-    change only when the object's size is unchanged (``same_size``)."""
+    change only when the object's size is unchanged (``same_size``), and a
+    ``reuploaded`` rule only when its size is unchanged and the web UI deployment
+    ran (``reuploaded``). A rule with a ``physical_id`` accounts for a change only
+    when ``ids``, the record's physical id before and after, both match it."""
     for rule in UPGRADE_REWRITES:
         if rule.role != role or not rule.pattern.fullmatch(key):
+            continue
+        if rule.physical_id is not None and not (
+            ids is not None
+            and len(ids) == 2
+            and all(isinstance(i, str) and rule.physical_id.fullmatch(i) for i in ids)
+        ):
             continue
         if kind == "changed" and rule.kind == "changed":
             return rule
         if kind == "changed" and rule.kind == "reencrypted" and same_size:
+            return rule
+        if kind == "changed" and rule.kind == "reuploaded" and reuploaded:
             return rule
         if (
             kind == "missing"
@@ -409,25 +507,38 @@ def compare_bucket(
     before: Dict[str, Dict[str, Any]],
     after: Dict[str, Dict[str, Any]],
     defaulted_ids: Sequence[str] = (),
+    record_ids: Optional[Dict[str, Sequence[Any]]] = None,
 ) -> Dict[str, Any]:
     """``tmt.compare_objects``, with each change :data:`UPGRADE_REWRITES` accounts
     for moved out of ``missing``/``changed`` into ``expectedRewrites`` under the
     rule's name, so the report still shows it. ``defaulted_ids`` are the bridge
     records :func:`defaulted_physical_id_keys` found, accounted for in a bridge
-    bucket only."""
+    bucket only. ``record_ids`` maps a changed bridge record to the physical id
+    it held before and after (:meth:`Run.changed_record_ids`), which a rule with a
+    ``physical_id`` reads; a record missing from it is not accounted for by one."""
     cmp = tmt.compare_objects(before, after)
     added = [k for k in after if k not in before]
     reencrypted = any(WEB_UI_REENCRYPTION_MARKER.fullmatch(k) for k in added)
+    redeployed = (
+        WEB_UI_DEPLOYMENT_RECORD in after
+        and before.get(WEB_UI_DEPLOYMENT_RECORD) != after[WEB_UI_DEPLOYMENT_RECORD]
+    )
     expected = []
     for kind in ("missing", "changed"):
         unexplained = []
         for key in cmp[kind]:
-            same_size = (
-                reencrypted
-                and kind == "changed"
-                and before[key].get("size") == after[key].get("size")
+            size_before = before[key].get("size")
+            unchanged_size = kind == "changed" and size_before == after[key].get("size")
+            same_size = reencrypted and unchanged_size
+            rule = upgrade_rewrite(
+                role,
+                key,
+                kind,
+                added,
+                same_size,
+                reuploaded=redeployed and unchanged_size,
+                ids=(record_ids or {}).get(key),
             )
-            rule = upgrade_rewrite(role, key, kind, added, same_size)
             if rule and kind == "missing":
                 added.remove(next(k for k in added if rule.pattern.fullmatch(k)))
             if rule:
@@ -1084,13 +1195,14 @@ class Run(tmt.Run):
             out[bucket] = ids
         return out
 
-    def defaulted_record_ids(
+    def changed_record_ids(
         self, before: Dict[str, Any], after: Dict[str, Any]
-    ) -> Dict[str, List[str]]:
-        """Bridge bucket -> the changed records whose only change is a per-run
-        physical id (:func:`defaulted_physical_id_keys`). Reads back only the
-        records that changed. A work directory whose snapshot predates the
-        recorded ids has none, so each such record is reported, as before."""
+    ) -> Dict[str, Dict[str, List[Any]]]:
+        """Bridge bucket -> changed record -> ``[id before, id after]``, for each
+        record that changed and whose id was recorded before the upgrade. Reads
+        back only the records that changed. A work directory whose snapshot
+        predates the recorded ids has none, so no rule that reads an id accounts
+        for any record, and each such record is reported, as before."""
         before_ids = self.ctx.get("bridgeRecordIds") or {}
         changed = {
             bucket: [
@@ -1105,11 +1217,31 @@ class Run(tmt.Run):
         wanted = [k for keys in changed.values() for k in keys]
         after_ids = self.bridge_record_ids(after, wanted) if wanted else {}
         return {
-            bucket: defaulted_physical_id_keys(
-                {k: before_ids[bucket][k] for k in keys}, after_ids.get(bucket) or {}
-            )
+            bucket: {
+                k: [before_ids[bucket][k], (after_ids.get(bucket) or {}).get(k)]
+                for k in keys
+            }
             for bucket, keys in changed.items()
             if keys
+        }
+
+    def defaulted_record_ids(
+        self,
+        before: Dict[str, Any],
+        after: Dict[str, Any],
+        record_ids: Optional[Dict[str, Dict[str, List[Any]]]] = None,
+    ) -> Dict[str, List[str]]:
+        """Bridge bucket -> the changed records whose only change is a per-run
+        physical id (:func:`defaulted_physical_id_keys`), from ``record_ids``
+        (:meth:`changed_record_ids`, read here when not given)."""
+        if record_ids is None:
+            record_ids = self.changed_record_ids(before, after)
+        return {
+            bucket: defaulted_physical_id_keys(
+                {k: pair[0] for k, pair in ids.items()},
+                {k: pair[1] for k, pair in ids.items() if pair[1] is not None},
+            )
+            for bucket, ids in record_ids.items()
         }
 
     def bucket(self, resource_name: str) -> str:
@@ -1613,7 +1745,8 @@ class Run(tmt.Run):
         kinds = self.ctx.get("tableKinds") or {}
         report: Dict[str, Any] = {"buckets": {}, "tables": {}}
         report["retiredBridgeBuckets"] = sorted(retired)
-        defaulted = self.defaulted_record_ids(before, after)
+        record_ids = self.changed_record_ids(before, after)
+        defaulted = self.defaulted_record_ids(before, after, record_ids)
         for bucket, objects in before["buckets"].items():
             if bucket in retired:
                 continue
@@ -1622,6 +1755,7 @@ class Run(tmt.Run):
                 objects,
                 after["buckets"].get(bucket, {}),
                 defaulted.get(bucket, []),
+                record_ids.get(bucket),
             )
             report["buckets"][bucket] = cmp
             if cmp["missing"] or cmp["changed"]:

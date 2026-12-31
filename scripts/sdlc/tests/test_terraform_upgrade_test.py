@@ -1804,3 +1804,197 @@ def test_a_failed_review_routing_switch_off_reports_its_log_tail(tmp_path, monke
     with pytest.raises(tmt.PhaseFailed) as failed:
         run.switch_off_review_routing("review-routing-off.log")
     assert str(failed.value).endswith("Error: configuration refused")
+
+
+# -- 0.7.0 -> 0.7.1: the image generation record and the web UI re-upload -----
+#
+# The fixture is the root bridge bucket and the web UI bucket of a live
+# 0.7.0 -> 0.7.1 run, whose verify phase reported exactly the two kinds of change
+# below and nothing else in either bucket. The bucket names are dropped and the
+# deployment name is shortened. The run recorded ImageBootstrap's id before the
+# upgrade, not after it (the deployment was torn down), so the id after is a
+# stand-in of the same shape: the record's size did not change.
+
+FIXTURE_0710 = json.loads(
+    (
+        Path(__file__).parent / "fixtures" / "terraform_upgrade_0710_verify.json"
+    ).read_text()
+)
+IMAGE_RECORD = "state/tfup/ImageBootstrap.json"
+IMAGE_IDS = [FIXTURE_0710["imageBootstrapIdBefore"], "images-" + "0123456789abcdef"]
+
+
+def _bucket_0710(label):
+    entry = FIXTURE_0710["buckets"][label]
+    return (
+        entry["role"],
+        json.loads(json.dumps(entry["before"])),
+        json.loads(json.dumps(entry["after"])),
+    )
+
+
+def test_the_0710_run_reported_what_the_new_rules_account_for():
+    """Non-vacuity: without the rules the fixture holds the run's two findings."""
+    bridge = tmt.compare_objects(*_bucket_0710("cfn_bridge:root")[1:])
+    web = tmt.compare_objects(*_bucket_0710("web_ui_bucket")[1:])
+    assert IMAGE_RECORD in bridge["changed"]
+    assert {
+        ".idp-webui-manifest.json",
+        "webui-manifest.json",
+        "runtime-config.json",
+        "assets/pdf.worker-BgryrOlp.mjs",
+    } <= set(web["changed"])
+    _role, before, after = _bucket_0710("web_ui_bucket")
+    # The re-encryption marker was there before, so that rule does not apply.
+    assert not [
+        k for k in after if k not in before and tut.WEB_UI_REENCRYPTION_MARKER.match(k)
+    ]
+
+
+def test_the_0710_runs_bridge_bucket_is_accounted_for_with_the_generation_ids():
+    role, before, after = _bucket_0710("cfn_bridge:root")
+    cmp = tut.compare_bucket(role, before, after, (), {IMAGE_RECORD: IMAGE_IDS})
+    assert (cmp["missing"], cmp["changed"]) == ([], [])
+    assert {
+        "key": IMAGE_RECORD,
+        "kind": "changed",
+        "rule": "bridge-image-bootstrap-generation",
+    } in cmp["expectedRewrites"]
+
+
+def test_the_0710_runs_web_ui_bucket_is_accounted_for():
+    role, before, after = _bucket_0710("web_ui_bucket")
+    cmp = tut.compare_bucket(role, before, after)
+    assert (cmp["missing"], cmp["changed"]) == ([], [])
+    rules = {e["key"]: e["rule"] for e in cmp["expectedRewrites"]}
+    assert rules[".idp-webui-manifest.json"] == "web-ui-deployment-record"
+    assert rules["webui-manifest.json"] == "web-ui-bundle-manifest"
+    assert rules["runtime-config.json"] == "web-ui-runtime-config"
+    assert rules["assets/all.en-GB-CIY-xvRn.js"] == "web-ui-hashed-asset-reuploaded"
+    assert rules["index.html"] == "web-ui-entry-page"
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        None,  # no id recorded
+        [None, "images-0123456789abcdef"],  # the record could not be read before
+        ["images-d4e128d8d7d36d18", None],  # or after
+        ["images-d4e128d8d7d36d18", "tfup-ImageBootstrap"],  # not a generation id
+        ["tfup-ImageBootstrap", "images-0123456789abcdef"],
+        ["images-d4e128d8d7d36d18", "images-0123456789ABCDEF"],  # not lowercase hex
+        ["images-d4e128d8d7d36d18", "images-0123456789abcde"],  # 15 hex
+    ],
+)
+def test_the_image_record_is_reported_unless_both_ids_are_generation_ids(ids):
+    role, before, after = _bucket_0710("cfn_bridge:root")
+    record_ids = {} if ids is None else {IMAGE_RECORD: ids}
+    assert tut.compare_bucket(role, before, after, (), record_ids)["changed"] == [
+        IMAGE_RECORD
+    ]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "state/tfup/WebUIDeployment.json",  # another record in the same stack
+        "state/tfup/ImageBootstrapPreflight.json",  # a name that starts the same
+        "state/tfup/x/ImageBootstrap.json",  # not a bridge record
+        "terraform/ImageBootstrap.json",
+    ],
+)
+def test_another_key_holding_generation_ids_is_still_reported(key):
+    role, before, after = _bucket_0710("cfn_bridge:root")
+    before[key] = {"etag": '"1"', "size": 49}
+    after[key] = {"etag": '"2"', "size": 49}
+    cmp = tut.compare_bucket(
+        role, before, after, (), {IMAGE_RECORD: IMAGE_IDS, key: IMAGE_IDS}
+    )
+    assert cmp["changed"] == [key]
+
+
+def test_the_image_rule_reaches_only_a_bridge_bucket():
+    role, before, after = _bucket_0710("cfn_bridge:root")
+    assert role == "cfn_bridge"
+    for other in ("configuration_bucket", "web_ui_bucket", "unknown"):
+        cmp = tut.compare_bucket(other, before, after, (), {IMAGE_RECORD: IMAGE_IDS})
+        assert IMAGE_RECORD in cmp["changed"]
+
+
+def test_a_hashed_asset_that_changed_size_is_reported():
+    role, before, after = _bucket_0710("web_ui_bucket")
+    key = "assets/pdf.worker-BgryrOlp.mjs"
+    after[key]["size"] += 1
+    assert tut.compare_bucket(role, before, after)["changed"] == [key]
+
+
+def test_a_rewritten_hashed_asset_is_reported_when_the_deployment_did_not_run():
+    role, before, after = _bucket_0710("web_ui_bucket")
+    after[tut.WEB_UI_DEPLOYMENT_RECORD] = dict(before[tut.WEB_UI_DEPLOYMENT_RECORD])
+    cmp = tut.compare_bucket(role, before, after)
+    assert "assets/pdf.worker-BgryrOlp.mjs" in cmp["changed"]
+    assert all(k.startswith("assets/") for k in cmp["changed"])
+    # A record removed by the upgrade does not count as a deployment either.
+    del after[tut.WEB_UI_DEPLOYMENT_RECORD]
+    cmp = tut.compare_bucket(role, before, after)
+    assert "assets/pdf.worker-BgryrOlp.mjs" in cmp["changed"]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "assets/vendor.js",  # no content hash in the name
+        "assets/main-1234567.js",  # seven characters, not eight
+        "assets/sub/main-12345678.js",  # not at the top of assets/
+        "main-12345678.js",  # not under assets/
+        "monaco/0.55.1/vs/loader.js",
+    ],
+)
+def test_a_same_size_rewrite_of_a_file_that_is_not_a_hashed_asset_is_reported(key):
+    role, before, after = _bucket_0710("web_ui_bucket")
+    before[key] = {"etag": '"1"', "size": 10}
+    after[key] = {"etag": '"2"', "size": 10}
+    assert tut.compare_bucket(role, before, after)["changed"] == [key]
+
+
+def test_the_web_ui_rules_reach_only_the_web_ui_bucket():
+    _role, before, after = _bucket_0710("web_ui_bucket")
+    changed = tut.compare_bucket("output_bucket", before, after)["changed"]
+    assert {
+        ".idp-webui-manifest.json",
+        "webui-manifest.json",
+        "runtime-config.json",
+        "assets/pdf.worker-BgryrOlp.mjs",
+    } <= set(changed)
+
+
+def test_the_run_pairs_each_changed_records_ids(tmp_path):
+    run = tut.Run(_settings(tmp_path))
+    run.ctx["bucketRoles"] = {"bridge": "cfn_bridge"}
+    snap_before = {
+        "buckets": {
+            "bridge": {
+                IMAGE_RECORD: {"etag": '"1"', "size": 49},
+                "state/tfup/Stable.json": {"etag": '"1"', "size": 1},
+            }
+        }
+    }
+    store = _RecordStore({IMAGE_RECORD: IMAGE_IDS[0], "state/tfup/Stable.json": "s"})
+    run._boto_cache["s3"] = store
+    run.ctx["bridgeRecordIds"] = run.bridge_record_ids(snap_before)
+    snap_after = json.loads(json.dumps(snap_before))
+    snap_after["buckets"]["bridge"][IMAGE_RECORD]["etag"] = '"2"'
+    store.ids = {IMAGE_RECORD: IMAGE_IDS[1], "state/tfup/Stable.json": "s"}
+    store.read = []
+    assert run.changed_record_ids(snap_before, snap_after) == {
+        "bridge": {IMAGE_RECORD: IMAGE_IDS}
+    }
+    assert [k for _b, k in store.read] == [IMAGE_RECORD]
+
+
+def test_verify_passes_the_record_ids_to_the_comparison():
+    import inspect
+
+    source = inspect.getsource(tut.Run.phase_verify)
+    assert "self.changed_record_ids(" in source
+    assert "record_ids.get(bucket)" in source

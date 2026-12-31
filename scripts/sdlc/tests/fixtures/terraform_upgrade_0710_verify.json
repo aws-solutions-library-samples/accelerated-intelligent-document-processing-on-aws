@@ -1,0 +1,1127 @@
+{
+ "buckets": {
+  "cfn_bridge:root": {
+   "after": {
+    "state/tfup/BackfillCustomResourceG2.json": {
+     "etag": "\"d2b69180361ebda27ffd30024abe1a21\"",
+     "size": 57
+    },
+    "state/tfup/CopyConfigurationFilesG2.json": {
+     "etag": "\"bb897040027dbdf1a947aae5005dd381\"",
+     "size": 57
+    },
+    "state/tfup/CopySampleFilesG2.json": {
+     "etag": "\"c906e50e8bda9bb529234702a3ef088f\"",
+     "size": 50
+    },
+    "state/tfup/CustomerManagedKmsKeyCheckG2.json": {
+     "etag": "\"97529d74134a621dfc7528da2b66fdb0\"",
+     "size": 46
+    },
+    "state/tfup/DataMartRollupMigrationCustomResourceG2.json": {
+     "etag": "\"4b5b3a205286b9461e150bb1b17fb5c6\"",
+     "size": 72
+    },
+    "state/tfup/FccDatasetDeploymentG2.json": {
+     "etag": "\"08911d8a60da38febd44cd498d0fcf9d\"",
+     "size": 55
+    },
+    "state/tfup/GetDomainG2.json": {
+     "etag": "\"c92a729b5563c772bd6157dd56371eab\"",
+     "size": 44
+    },
+    "state/tfup/GetLowercaseG2.json": {
+     "etag": "\"602286c4dce2498ee48662a79c572c63\"",
+     "size": 47
+    },
+    "state/tfup/ImageBootstrap.json": {
+     "etag": "\"30d2002ae75f24ff0cc62836e153157e\"",
+     "size": 49
+    },
+    "state/tfup/ImageBootstrapPreflight.json": {
+     "etag": "\"595084eb56740d80c162774ec2435f6f\"",
+     "size": 56
+    },
+    "state/tfup/InitializeConcurrencyTableCustomResourceG2.json": {
+     "etag": "\"c889d6d63e1127310839ffbe5d4997ce\"",
+     "size": 75
+    },
+    "state/tfup/MergedDashboardG2.json": {
+     "etag": "\"d97e6f58986d9c8fcf932ab14a8f60fb\"",
+     "size": 42
+    },
+    "state/tfup/MeteringHourMigrationCustomResourceG2.json": {
+     "etag": "\"7174ea54dd49164c90dec86f1bac4117\"",
+     "size": 70
+    },
+    "state/tfup/OcrBenchmarkDeploymentG2.json": {
+     "etag": "\"f19b61a70cc87b24ef149c34646c2fed\"",
+     "size": 57
+    },
+    "state/tfup/PreviousIDPPatternValueG2.json": {
+     "etag": "\"761fd97491cf8b8ccdb4e658cacbb9d7\"",
+     "size": 58
+    },
+    "state/tfup/RvlCdipNmpDeploymentG2.json": {
+     "etag": "\"fa2641d5ce8375326f63381af8039926\"",
+     "size": 55
+    },
+    "state/tfup/TestSetBucketAutoDeleteG2.json": {
+     "etag": "\"9b4a7131654b8d6b94357f096b014c7b\"",
+     "size": 58
+    },
+    "state/tfup/TestSetBucketNotificationConfigurationG2.json": {
+     "etag": "\"509b66a61671bff90c66e0d82799c803\"",
+     "size": 98
+    },
+    "state/tfup/UpdateSettingsValuesG2.json": {
+     "etag": "\"a6126e012742da68c968e521e71a3865\"",
+     "size": 55
+    },
+    "state/tfup/W2DatasetDeploymentG2.json": {
+     "etag": "\"9cd2f1f7a37d7c65714924710925a704\"",
+     "size": 54
+    },
+    "state/tfup/WebUIClientOAuthUrlsG2.json": {
+     "etag": "\"d402c85c7b717bcb595497c1c46aa914\"",
+     "size": 76
+    },
+    "state/tfup/WebUIDeployment.json": {
+     "etag": "\"f9b6dad59e4473252a1073ffe95f09db\"",
+     "size": 48
+    },
+    "terraform/cfn-resource-directory.json": {
+     "etag": "\"02bf96e666dc2e7870fa8f1f3df49413\"",
+     "size": 114706
+    },
+    "terraform/label-template-428df8245c87a8d641b6966bfd70e4bb.json": {
+     "etag": "\"0de01c848a8cfdabe2108b895d90798a\"",
+     "size": 96717
+    }
+   },
+   "before": {
+    "state/tfup/BackfillCustomResourceG2.json": {
+     "etag": "\"d2b69180361ebda27ffd30024abe1a21\"",
+     "size": 57
+    },
+    "state/tfup/CopyConfigurationFilesG2.json": {
+     "etag": "\"bb897040027dbdf1a947aae5005dd381\"",
+     "size": 57
+    },
+    "state/tfup/CopySampleFilesG2.json": {
+     "etag": "\"c906e50e8bda9bb529234702a3ef088f\"",
+     "size": 50
+    },
+    "state/tfup/CustomerManagedKmsKeyCheckG2.json": {
+     "etag": "\"97529d74134a621dfc7528da2b66fdb0\"",
+     "size": 46
+    },
+    "state/tfup/DataMartRollupMigrationCustomResourceG2.json": {
+     "etag": "\"4b5b3a205286b9461e150bb1b17fb5c6\"",
+     "size": 72
+    },
+    "state/tfup/FccDatasetDeploymentG2.json": {
+     "etag": "\"08911d8a60da38febd44cd498d0fcf9d\"",
+     "size": 55
+    },
+    "state/tfup/GetDomainG2.json": {
+     "etag": "\"c92a729b5563c772bd6157dd56371eab\"",
+     "size": 44
+    },
+    "state/tfup/GetLowercaseG2.json": {
+     "etag": "\"602286c4dce2498ee48662a79c572c63\"",
+     "size": 47
+    },
+    "state/tfup/ImageBootstrap.json": {
+     "etag": "\"22a2b55a90d763c8389e615d65fc9382\"",
+     "size": 49
+    },
+    "state/tfup/ImageBootstrapPreflight.json": {
+     "etag": "\"595084eb56740d80c162774ec2435f6f\"",
+     "size": 56
+    },
+    "state/tfup/InitializeConcurrencyTableCustomResourceG2.json": {
+     "etag": "\"c889d6d63e1127310839ffbe5d4997ce\"",
+     "size": 75
+    },
+    "state/tfup/MergedDashboardG2.json": {
+     "etag": "\"d97e6f58986d9c8fcf932ab14a8f60fb\"",
+     "size": 42
+    },
+    "state/tfup/MeteringHourMigrationCustomResourceG2.json": {
+     "etag": "\"7174ea54dd49164c90dec86f1bac4117\"",
+     "size": 70
+    },
+    "state/tfup/OcrBenchmarkDeploymentG2.json": {
+     "etag": "\"f19b61a70cc87b24ef149c34646c2fed\"",
+     "size": 57
+    },
+    "state/tfup/PreviousIDPPatternValueG2.json": {
+     "etag": "\"761fd97491cf8b8ccdb4e658cacbb9d7\"",
+     "size": 58
+    },
+    "state/tfup/RvlCdipNmpDeploymentG2.json": {
+     "etag": "\"fa2641d5ce8375326f63381af8039926\"",
+     "size": 55
+    },
+    "state/tfup/TestSetBucketAutoDeleteG2.json": {
+     "etag": "\"9b4a7131654b8d6b94357f096b014c7b\"",
+     "size": 58
+    },
+    "state/tfup/TestSetBucketNotificationConfigurationG2.json": {
+     "etag": "\"509b66a61671bff90c66e0d82799c803\"",
+     "size": 98
+    },
+    "state/tfup/UpdateSettingsValuesG2.json": {
+     "etag": "\"a6126e012742da68c968e521e71a3865\"",
+     "size": 55
+    },
+    "state/tfup/W2DatasetDeploymentG2.json": {
+     "etag": "\"9cd2f1f7a37d7c65714924710925a704\"",
+     "size": 54
+    },
+    "state/tfup/WebUIClientOAuthUrlsG2.json": {
+     "etag": "\"d402c85c7b717bcb595497c1c46aa914\"",
+     "size": 76
+    },
+    "state/tfup/WebUIDeployment.json": {
+     "etag": "\"f9b6dad59e4473252a1073ffe95f09db\"",
+     "size": 48
+    },
+    "terraform/cfn-resource-directory.json": {
+     "etag": "\"50f796d0e4cc11c981ef4ab45021f9e1\"",
+     "size": 110896
+    },
+    "terraform/label-template-e8d65354816525dee3408807fa0946a8.json": {
+     "etag": "\"717d36fd73a1d1ca0f2178e7fe97d328\"",
+     "size": 92334
+    }
+   },
+   "role": "cfn_bridge"
+  },
+  "web_ui_bucket": {
+   "after": {
+    ".idp-webui-manifest.json": {
+     "etag": "\"11e39b2619eef224472dac583af4bfcb\"",
+     "size": 9165
+    },
+    "THIRD-PARTY-LICENSES.txt": {
+     "etag": "\"8cd460f69963f78fc28bd7b24e562e0f\"",
+     "size": 1271538
+    },
+    "apple-touch-icon.png": {
+     "etag": "\"108b89d50b377295ac483abf403dfea8\"",
+     "size": 570
+    },
+    "assets/.encrypted-3b73bccfbdd659f4": {
+     "etag": "\"695760d2821c8632cfef3f1a7d147b86\"",
+     "size": 0
+    },
+    "assets/LocaleProvider-CFc-3Ybj.css": {
+     "etag": "\"ac71799425562baf465343e591c3b298\"",
+     "size": 185326
+    },
+    "assets/LocaleProvider-CHRHFNao.js": {
+     "etag": "\"925421c6f969e923dba306daefcfc8c4\"",
+     "size": 58811
+    },
+    "assets/LocaleProvider-Ddt5b6_s.js": {
+     "etag": "\"356ed7132f80c7aeec049c692e05c673\"",
+     "size": 56855
+    },
+    "assets/RuntimeConfigErrorPage-8huVKyg9.js": {
+     "etag": "\"b9c19e64ed24b550cc7a23c5efdffda8\"",
+     "size": 4519
+    },
+    "assets/RuntimeConfigErrorPage-C28vjA5S.js": {
+     "etag": "\"641d951e13e371a29d0099a48ce053bd\"",
+     "size": 4519
+    },
+    "assets/all.ar-D86ymU7v.js": {
+     "etag": "\"26fe9020d96d3b4a2c5393a162b1c045\"",
+     "size": 49445
+    },
+    "assets/all.de-CnmBDHlL.js": {
+     "etag": "\"44ba61151472378095ee3c4dc29d3703\"",
+     "size": 44547
+    },
+    "assets/all.en-B0CkjDu6.js": {
+     "etag": "\"e39a2bb7cf029f2fba1ad82b69014fb5\"",
+     "size": 41436
+    },
+    "assets/all.en-GB-CIY-xvRn.js": {
+     "etag": "\"88374dbce93704be006aa4244f65cbbb\"",
+     "size": 41490
+    },
+    "assets/all.es-D9FXMJJH.js": {
+     "etag": "\"a243138ee3fd572514637cc136c9f950\"",
+     "size": 43901
+    },
+    "assets/all.fr-CqZcLNbb.js": {
+     "etag": "\"0ab2a39bc2ac3f99e499a0390ff92987\"",
+     "size": 44917
+    },
+    "assets/all.id-kg3uZiUr.js": {
+     "etag": "\"f4c56fee0f037d7914de4ef64f96d84e\"",
+     "size": 42379
+    },
+    "assets/all.it-DGIBtQ20.js": {
+     "etag": "\"e402f839109fb8a6d5c74c4ebae09546\"",
+     "size": 43569
+    },
+    "assets/all.ja-Dsr_jCGc.js": {
+     "etag": "\"636b9d4e00baf8950a55db3d2bc0e9ed\"",
+     "size": 45870
+    },
+    "assets/all.ko-swp6Dc3g.js": {
+     "etag": "\"4e15a2a46f27787f778031c14a9352e9\"",
+     "size": 43698
+    },
+    "assets/all.pt-BR-B_55lBzz.js": {
+     "etag": "\"cd281742aabe6bd9c5918ae3314fc286\"",
+     "size": 43421
+    },
+    "assets/all.th-Bph639C1.js": {
+     "etag": "\"cbcb3ff40f89038ee370cd4a530d4b5f\"",
+     "size": 35427
+    },
+    "assets/all.tr-Ck_OSSe9.js": {
+     "etag": "\"a20b10de867a8b0200c9916e3c184d85\"",
+     "size": 43190
+    },
+    "assets/all.zh-CN-CQ77cbH5.js": {
+     "etag": "\"06b0eef9fb5155ceb35a761883ab7873\"",
+     "size": 41964
+    },
+    "assets/all.zh-TW-DSagxY-U.js": {
+     "etag": "\"2f8abad35e896389021129f1d797b52c\"",
+     "size": 42018
+    },
+    "assets/aws-amplify-CJijXG3r.js": {
+     "etag": "\"89c1984bd167424d3053496a4496b1ec\"",
+     "size": 666334
+    },
+    "assets/aws-amplify-DDRjuQ39.js": {
+     "etag": "\"712b06a991274f9c6ee6d351619f68be\"",
+     "size": 662765
+    },
+    "assets/aws-sdk-7gSWWjJF.js": {
+     "etag": "\"f05117a71d4658d97d317813709bb900\"",
+     "size": 159758
+    },
+    "assets/aws-sdk-MH5kIbdR.js": {
+     "etag": "\"3a463e3c515d2adfb4d4c6cf176639e0\"",
+     "size": 159758
+    },
+    "assets/chart-UVjFoLKI.js": {
+     "etag": "\"265603ae9212b2b029b86549abc8c68f\"",
+     "size": 184768
+    },
+    "assets/chart-i-WMkE_A.js": {
+     "etag": "\"3f8b94892a877ebff82b73912687c989\"",
+     "size": 184768
+    },
+    "assets/cloudscape-BocZNg3J.css": {
+     "etag": "\"dd52e65b36228f3f8727426a9122393f\"",
+     "size": 1236746
+    },
+    "assets/cloudscape-CJM9KHB3.js": {
+     "etag": "\"b8104ea505c0de3911435a605cbb4631\"",
+     "size": 1390679
+    },
+    "assets/cloudscape-Cxo4q2Bf.js": {
+     "etag": "\"b3c21857f6e55b155cecad50eb4b0e49\"",
+     "size": 1390679
+    },
+    "assets/fr-CA-D71EHICI.js": {
+     "etag": "\"5dd9cea2f16d6f2d9218f92a83d9a1bc\"",
+     "size": 1303082
+    },
+    "assets/fr-CA-DxUEEEDf.js": {
+     "etag": "\"e1d1bb4602b302677e884b7491c22586\"",
+     "size": 528137
+    },
+    "assets/index-BLdNm95y.js": {
+     "etag": "\"7843690aabbd8c158cd6c607a8773f38\"",
+     "size": 4065
+    },
+    "assets/index-BvsG10bC.js": {
+     "etag": "\"d837d4f1809fa0c4ae45396b3aebce37\"",
+     "size": 3745
+    },
+    "assets/index-D_LrMUNz.js": {
+     "etag": "\"2a17cdd7a904651e0cf10b2b429ac305\"",
+     "size": 4065
+    },
+    "assets/index-Djg2hhmA.js": {
+     "etag": "\"fc8268cdd4b5cc333ff11e32b31b3261\"",
+     "size": 3745
+    },
+    "assets/ko-DQ3ZaTwm.js": {
+     "etag": "\"2bc3282a36b3c02892409447e7682930\"",
+     "size": 828070
+    },
+    "assets/main-BKPitqD1.css": {
+     "etag": "\"fd1f6c2c1ec58ce0aaacc794f6ca0be6\"",
+     "size": 358541
+    },
+    "assets/main-BPO8UzMo.css": {
+     "etag": "\"74a5ddec77a93d36986ccae217cbca8f\"",
+     "size": 358417
+    },
+    "assets/main-D_ErmYZF.js": {
+     "etag": "\"0cc144ab37d112d5fc9140fd9801617d\"",
+     "size": 5031791
+    },
+    "assets/main-Dke8ieAS.js": {
+     "etag": "\"509fca5baaaca31051d4b449159362ec\"",
+     "size": 6473726
+    },
+    "assets/pdf-DUPavs6M.js": {
+     "etag": "\"c396771a130ccc7de211a3e1fc5b40b6\"",
+     "size": 334073
+    },
+    "assets/pdf.worker-BgryrOlp.mjs": {
+     "etag": "\"2ed9fef0d4aaf49c27e1943ab98e4396\"",
+     "size": 2209730
+    },
+    "assets/react-vendor-2H9SAVJE.js": {
+     "etag": "\"d08ee76e97f21ea9578897b4b52718fd\"",
+     "size": 198071
+    },
+    "assets/react-vendor-egB4kSFL.js": {
+     "etag": "\"ce5cd71bea21e42d4096f623b907f384\"",
+     "size": 198071
+    },
+    "browserconfig.xml": {
+     "etag": "\"d8dde4496717f3daf2f8bf726dcb0e83\"",
+     "size": 345
+    },
+    "favicon-16x16.png": {
+     "etag": "\"25708bbdcfbf95bb53f97fe9bd139e2a\"",
+     "size": 126
+    },
+    "favicon-32x32.png": {
+     "etag": "\"907053c57574400f854dd5166edb36a4\"",
+     "size": 163
+    },
+    "favicon-64x64.png": {
+     "etag": "\"0744e345f25d4859d2d053cb8c7ea419\"",
+     "size": 228
+    },
+    "favicon.ico": {
+     "etag": "\"2103d253fa00023244de284e107e8a5f\"",
+     "size": 561
+    },
+    "index.html": {
+     "etag": "\"c4f9e6c8e1f6ace1bab8dd4aa29bd42d\"",
+     "size": 1788
+    },
+    "logo192.png": {
+     "etag": "\"f92a8e635747d468ed064b314a0d4e16\"",
+     "size": 612
+    },
+    "logo512.png": {
+     "etag": "\"9d30d2ce8579e7cc5a8a52d426638fa4\"",
+     "size": 1947
+    },
+    "manifest.json": {
+     "etag": "\"67e0d93c637d64e3af44e4526a870443\"",
+     "size": 552
+    },
+    "monaco/0.55.1/LICENSE": {
+     "etag": "\"44d846b15a2d7669818ec392d7a1bdcd\"",
+     "size": 1098
+    },
+    "monaco/0.55.1/ThirdPartyNotices.txt": {
+     "etag": "\"d635f52823edb863c8eee709b74cc0ff\"",
+     "size": 63064
+    },
+    "monaco/0.55.1/vs/_commonjsHelpers-CT9FvmAN.js": {
+     "etag": "\"dd0982fe87718f3ac755b99ca872acf1\"",
+     "size": 208
+    },
+    "monaco/0.55.1/vs/abap-D-t0cyap.js": {
+     "etag": "\"89d3e07589525e4735baf39643a5a2d6\"",
+     "size": 14143
+    },
+    "monaco/0.55.1/vs/apex-CcIm7xu6.js": {
+     "etag": "\"a312d9885b3fa9e1c6d01a02ab9a13b1\"",
+     "size": 3938
+    },
+    "monaco/0.55.1/vs/assets/css.worker-HnVq6Ewq.js": {
+     "etag": "\"7281d03a2bcfcb448d6619614765228b\"",
+     "size": 1030368
+    },
+    "monaco/0.55.1/vs/assets/editor.worker-Be8ye1pW.js": {
+     "etag": "\"2f30812ae210aef85d46c4ba697db886\"",
+     "size": 251818
+    },
+    "monaco/0.55.1/vs/assets/html.worker-B51mlPHg.js": {
+     "etag": "\"a0d7620c3ad0f421e5a90823f1b31d77\"",
+     "size": 693169
+    },
+    "monaco/0.55.1/vs/assets/json.worker-DKiEKt88.js": {
+     "etag": "\"61fcabfb9ac139f91aa4bcf365a4ee56\"",
+     "size": 383078
+    },
+    "monaco/0.55.1/vs/assets/ts.worker-CMbG-7ft.js": {
+     "etag": "\"37072da11702306a3b90201de5f810c1\"",
+     "size": 7011550
+    },
+    "monaco/0.55.1/vs/azcli-BA0tQDCg.js": {
+     "etag": "\"406427afabc4889722457982829f8e5c\"",
+     "size": 829
+    },
+    "monaco/0.55.1/vs/basic-languages/monaco.contribution.js": {
+     "etag": "\"c05cd1b3c4a6a723b320c2589a575d93\"",
+     "size": 15037
+    },
+    "monaco/0.55.1/vs/bat-C397hTD6.js": {
+     "etag": "\"eb6e47f07f2454fe75930ae665ebdc51\"",
+     "size": 1824
+    },
+    "monaco/0.55.1/vs/bicep-DF5aW17k.js": {
+     "etag": "\"6e90a8d4f63aeb29b894dd03793aa3c2\"",
+     "size": 2497
+    },
+    "monaco/0.55.1/vs/cameligo-plsz8qhj.js": {
+     "etag": "\"63f00e9bcf8e9eda2159ecd728334669\"",
+     "size": 2169
+    },
+    "monaco/0.55.1/vs/clojure-Y2auQMzK.js": {
+     "etag": "\"1b0d22e2d08a42a0dfec03cbd8f2bf3a\"",
+     "size": 9626
+    },
+    "monaco/0.55.1/vs/coffee-Bu45yuWE.js": {
+     "etag": "\"bde7dafe7921a6d9ebb2ae4d51a6b8d5\"",
+     "size": 3572
+    },
+    "monaco/0.55.1/vs/cpp-CkKPQIni.js": {
+     "etag": "\"4e6e54d6fecd5b532d467a2c6de7368b\"",
+     "size": 5279
+    },
+    "monaco/0.55.1/vs/csharp-CX28MZyh.js": {
+     "etag": "\"a80529e12b69993e019418d9e61b9f15\"",
+     "size": 4506
+    },
+    "monaco/0.55.1/vs/csp-D8uWnyxW.js": {
+     "etag": "\"fdc9a0574bfed23e24ce06e746599504\"",
+     "size": 1398
+    },
+    "monaco/0.55.1/vs/css-CaeNmE3S.js": {
+     "etag": "\"cfc0fbf1b1bf9828e12dcdbbc8b7180a\"",
+     "size": 4489
+    },
+    "monaco/0.55.1/vs/cssMode-CjiAH6dQ.js": {
+     "etag": "\"207345c1ff609f98fa612a8cd3ed2b80\"",
+     "size": 3748
+    },
+    "monaco/0.55.1/vs/cypher-DVThT8BS.js": {
+     "etag": "\"33a718e18aecf95af95a22f156f578ea\"",
+     "size": 3367
+    },
+    "monaco/0.55.1/vs/dart-CmGfCvrO.js": {
+     "etag": "\"d087cdfe49dade9025bfd0daf32ab107\"",
+     "size": 4230
+    },
+    "monaco/0.55.1/vs/dockerfile-CZqqYdch.js": {
+     "etag": "\"0f3e6e2b3d5fad1a43f60c1ff4337f29\"",
+     "size": 1855
+    },
+    "monaco/0.55.1/vs/ecl-30fUercY.js": {
+     "etag": "\"fe9f8e60dd6cd1a3327e1b149bec76fa\"",
+     "size": 5321
+    },
+    "monaco/0.55.1/vs/editor.api-CalNCsUg.js": {
+     "etag": "\"0949054a3e8c8f5d840454cdcec6df8c\"",
+     "size": 3669759
+    },
+    "monaco/0.55.1/vs/editor/editor.main.css": {
+     "etag": "\"ececf638e2bd7ac33dccabb95b535b16\"",
+     "size": 308989
+    },
+    "monaco/0.55.1/vs/editor/editor.main.js": {
+     "etag": "\"afb744fe92ae6c22a18933fdd414535c\"",
+     "size": 79052
+    },
+    "monaco/0.55.1/vs/elixir-xjPaIfzF.js": {
+     "etag": "\"e6956e096c6f5d6ea806918cdcc80965\"",
+     "size": 10239
+    },
+    "monaco/0.55.1/vs/flow9-DqtmStfK.js": {
+     "etag": "\"f6e2e23c09e5247d87fd6b46291d95cf\"",
+     "size": 1791
+    },
+    "monaco/0.55.1/vs/freemarker2-Cz_sV6Md.js": {
+     "etag": "\"254092d9cb3e169548976b0b5648efc7\"",
+     "size": 15741
+    },
+    "monaco/0.55.1/vs/fsharp-BOMdg4U1.js": {
+     "etag": "\"6f0292b1f96b96990b7fdc14526d60a4\"",
+     "size": 2965
+    },
+    "monaco/0.55.1/vs/go-D_hbi-Jt.js": {
+     "etag": "\"7d14d5dd6f04232c2edcaa7a8bf0c8b5\"",
+     "size": 2635
+    },
+    "monaco/0.55.1/vs/graphql-CKUU4kLG.js": {
+     "etag": "\"58ce63429a96d2fc7d8dcd2a1f5feccc\"",
+     "size": 2243
+    },
+    "monaco/0.55.1/vs/handlebars-OwglfO-1.js": {
+     "etag": "\"945791e2be932ce11316f774414550fa\"",
+     "size": 6420
+    },
+    "monaco/0.55.1/vs/hcl-DTaboeZW.js": {
+     "etag": "\"767aa2a2cdb2c4d664c30e90824d344d\"",
+     "size": 3569
+    },
+    "monaco/0.55.1/vs/html-Pa1xEWsY.js": {
+     "etag": "\"b619375afb169ffa498a1133d1a79245\"",
+     "size": 4654
+    },
+    "monaco/0.55.1/vs/htmlMode-Bz67EXwp.js": {
+     "etag": "\"4a8b3f2ce405d948e5d59d58a370cea7\"",
+     "size": 4435
+    },
+    "monaco/0.55.1/vs/ini-CsNwO04R.js": {
+     "etag": "\"5a0b786a765929028cf045c0379cc8b7\"",
+     "size": 1080
+    },
+    "monaco/0.55.1/vs/java-CI4ZMsH9.js": {
+     "etag": "\"c86b2390b1f8157b9a49c26d74885d51\"",
+     "size": 3201
+    },
+    "monaco/0.55.1/vs/javascript-PczUCGdz.js": {
+     "etag": "\"13a2fe417e747c017e0de0e0871687b5\"",
+     "size": 957
+    },
+    "monaco/0.55.1/vs/jsonMode-DULH5oaX.js": {
+     "etag": "\"bd3e71e482d7db0d9e7341d32eba4150\"",
+     "size": 13005
+    },
+    "monaco/0.55.1/vs/julia-BwzEvaQw.js": {
+     "etag": "\"d0a51388ad68d07adc4a1a48b471b9f8\"",
+     "size": 7130
+    },
+    "monaco/0.55.1/vs/kotlin-IUYPiTV8.js": {
+     "etag": "\"fd24a8122fe2b99225c789ecd3624128\"",
+     "size": 3382
+    },
+    "monaco/0.55.1/vs/language/css/monaco.contribution.js": {
+     "etag": "\"98eb7ad8ae45d8bfad348ee5e43ef068\"",
+     "size": 305
+    },
+    "monaco/0.55.1/vs/language/html/monaco.contribution.js": {
+     "etag": "\"ede3dc92dadbdde9cfb52004513a680d\"",
+     "size": 524
+    },
+    "monaco/0.55.1/vs/language/json/monaco.contribution.js": {
+     "etag": "\"4b460c170ab7b1108d1e4c6b8d19412e\"",
+     "size": 272
+    },
+    "monaco/0.55.1/vs/language/typescript/monaco.contribution.js": {
+     "etag": "\"6f10a0656438d953cdf7af5690c71cc5\"",
+     "size": 586
+    },
+    "monaco/0.55.1/vs/less-C0eDYdqa.js": {
+     "etag": "\"4ef9beccf78603fa583525a1c8b134cf\"",
+     "size": 3878
+    },
+    "monaco/0.55.1/vs/lexon-iON-Kj97.js": {
+     "etag": "\"bf19fa28a0ff65d05e678eb3d379f4de\"",
+     "size": 2418
+    },
+    "monaco/0.55.1/vs/liquid-DqKjdPGy.js": {
+     "etag": "\"03c4f025c06c196239c28a42be20c045\"",
+     "size": 3602
+    },
+    "monaco/0.55.1/vs/loader.js": {
+     "etag": "\"4a754594f8e6143d14db24870cb953e0\"",
+     "size": 39848
+    },
+    "monaco/0.55.1/vs/lspLanguageFeatures-kM9O9rjY.js": {
+     "etag": "\"f00ed0f5d106abceaf09a5f27a81acc3\"",
+     "size": 29247
+    },
+    "monaco/0.55.1/vs/lua-DtygF91M.js": {
+     "etag": "\"791aeb3aaaa0b46cc4553e7d459df96f\"",
+     "size": 2102
+    },
+    "monaco/0.55.1/vs/m3-CsR4AuFi.js": {
+     "etag": "\"9daca83f4cbf5b67ef006ab9c1079859\"",
+     "size": 2795
+    },
+    "monaco/0.55.1/vs/markdown-C_rD0bIw.js": {
+     "etag": "\"85fe4e51f0cdca88d9cbf65700447b01\"",
+     "size": 3772
+    },
+    "monaco/0.55.1/vs/mdx-DEWtB1K5.js": {
+     "etag": "\"0b374dd515118e1a8431d2559e78357c\"",
+     "size": 4504
+    },
+    "monaco/0.55.1/vs/mips-CiYP61RB.js": {
+     "etag": "\"8115e1b770f19e4e268d2f8f82b087d9\"",
+     "size": 2559
+    },
+    "monaco/0.55.1/vs/monaco.contribution-D2OdxNBt.js": {
+     "etag": "\"bb2deee0426181008a5b3ca730bc5aca\"",
+     "size": 4785
+    },
+    "monaco/0.55.1/vs/monaco.contribution-DO3azKX8.js": {
+     "etag": "\"8f4b8ed8826cf1b5d8e0cfb13d2d8ee7\"",
+     "size": 2151
+    },
+    "monaco/0.55.1/vs/monaco.contribution-EcChJV6a.js": {
+     "etag": "\"3653bad67642ad14f8fae0d04b49ab2d\"",
+     "size": 1552
+    },
+    "monaco/0.55.1/vs/monaco.contribution-qLAYrEOP.js": {
+     "etag": "\"4875ca188b3c62cb580e30dd538a9974\"",
+     "size": 2157
+    },
+    "monaco/0.55.1/vs/msdax-C38-sJlp.js": {
+     "etag": "\"b8dc56c2946864a775eba947268dfcc8\"",
+     "size": 4893
+    },
+    "monaco/0.55.1/vs/mysql-CdtbpvbG.js": {
+     "etag": "\"29503636cd72a046f0fe8da5a3a329c2\"",
+     "size": 11255
+    },
+    "monaco/0.55.1/vs/nls.messages-loader.js": {
+     "etag": "\"45b8016c9401b9d994c6cca2a15d3612\"",
+     "size": 270
+    },
+    "monaco/0.55.1/vs/nls.messages.cs.js.js": {
+     "etag": "\"849a07810f37804764fc5d7a884ad435\"",
+     "size": 123823
+    },
+    "monaco/0.55.1/vs/nls.messages.de.js.js": {
+     "etag": "\"8b0779b0ddba140c5c850c18c698e93b\"",
+     "size": 129290
+    },
+    "monaco/0.55.1/vs/nls.messages.es.js.js": {
+     "etag": "\"61382a9121b1ff4e322102da8eb7bee5\"",
+     "size": 130007
+    },
+    "monaco/0.55.1/vs/nls.messages.fr.js.js": {
+     "etag": "\"e02fa18028355bfbaedda8c824365640\"",
+     "size": 138621
+    },
+    "monaco/0.55.1/vs/nls.messages.it.js.js": {
+     "etag": "\"ced2511f2eb6cb8db9295cbd221429e0\"",
+     "size": 134101
+    },
+    "monaco/0.55.1/vs/nls.messages.ja.js.js": {
+     "etag": "\"f315e9e2c3e1f10ba95a59e3e384ba7b\"",
+     "size": 150151
+    },
+    "monaco/0.55.1/vs/nls.messages.js.js": {
+     "etag": "\"c746ebff036fc7e2a4c65c6a43c9287b\"",
+     "size": 104018
+    },
+    "monaco/0.55.1/vs/nls.messages.ko.js.js": {
+     "etag": "\"807678f4e776dd9da1697c1dda15941a\"",
+     "size": 128474
+    },
+    "monaco/0.55.1/vs/nls.messages.pl.js.js": {
+     "etag": "\"897531a5ee1ace9eed27890148f96bb0\"",
+     "size": 127032
+    },
+    "monaco/0.55.1/vs/nls.messages.pt-br.js.js": {
+     "etag": "\"0becc5653b41c26c143f242e4424554f\"",
+     "size": 10735
+    },
+    "monaco/0.55.1/vs/nls.messages.ru.js.js": {
+     "etag": "\"a72a9bd6a52a154deb81194f857dec6e\"",
+     "size": 218037
+    },
+    "monaco/0.55.1/vs/nls.messages.tr.js.js": {
+     "etag": "\"49f7bfbe488c984e5440527e824e94dc\"",
+     "size": 127934
+    },
+    "monaco/0.55.1/vs/nls.messages.zh-cn.js.js": {
+     "etag": "\"70c3fe487ea938f29b8572b9418d9bb5\"",
+     "size": 93731
+    },
+    "monaco/0.55.1/vs/nls.messages.zh-tw.js.js": {
+     "etag": "\"25352858722436e64e05dce7027ed616\"",
+     "size": 96421
+    },
+    "monaco/0.55.1/vs/objective-c-CntZFaHX.js": {
+     "etag": "\"d38ff5a91dba7c13fcc2d2d402d35dc9\"",
+     "size": 2389
+    },
+    "monaco/0.55.1/vs/pascal-r6kuqfl_.js": {
+     "etag": "\"8500ee28879e41c6aa68958a517f8dd3\"",
+     "size": 2977
+    },
+    "monaco/0.55.1/vs/pascaligo-BiXoTmXh.js": {
+     "etag": "\"73ff7d5580c83f5c0462633417294b08\"",
+     "size": 1985
+    },
+    "monaco/0.55.1/vs/perl-DABw_TcH.js": {
+     "etag": "\"a73319eb00fd956f5bdaa85e6d482c85\"",
+     "size": 8235
+    },
+    "monaco/0.55.1/vs/pgsql-me_jFXeX.js": {
+     "etag": "\"5a81e73419a944119aa77a4383bab4b4\"",
+     "size": 13445
+    },
+    "monaco/0.55.1/vs/php-D_kh-9LK.js": {
+     "etag": "\"1b5a9d45bf3cd44e6b98233e5bc5fed2\"",
+     "size": 8006
+    },
+    "monaco/0.55.1/vs/pla-VfZjczW0.js": {
+     "etag": "\"b7d0b70fd2bdf1bf263198be80d00e3e\"",
+     "size": 1662
+    },
+    "monaco/0.55.1/vs/postiats-BBSzz8Pk.js": {
+     "etag": "\"b2a1e739abc71f44a1fdbef60063c447\"",
+     "size": 7840
+    },
+    "monaco/0.55.1/vs/powerquery-Dt-g_2cc.js": {
+     "etag": "\"004d619f742c0daebdaba28f1de2aa86\"",
+     "size": 16925
+    },
+    "monaco/0.55.1/vs/powershell-B-7ap1zc.js": {
+     "etag": "\"12912730d8969607c208dab5ba4a49fa\"",
+     "size": 3255
+    },
+    "monaco/0.55.1/vs/protobuf-BmtuEB1A.js": {
+     "etag": "\"3c4496bf57b2c95477ff77431405f23f\"",
+     "size": 9030
+    },
+    "monaco/0.55.1/vs/pug-BRpRNeEb.js": {
+     "etag": "\"53736f61705f8e26fa3afc45773c11f3\"",
+     "size": 4807
+    },
+    "monaco/0.55.1/vs/python-Cr0UkIbn.js": {
+     "etag": "\"aedd4a8b9f232ac508c482b77b109ef5\"",
+     "size": 3836
+    },
+    "monaco/0.55.1/vs/qsharp-BzsFaUU9.js": {
+     "etag": "\"0df0ac115cb2f223cdd8ceb095690e9d\"",
+     "size": 3171
+    },
+    "monaco/0.55.1/vs/r-f8dDdrp4.js": {
+     "etag": "\"c61b4abae3e692b3cd0d159254a589a2\"",
+     "size": 3108
+    },
+    "monaco/0.55.1/vs/razor-BYAHOTkz.js": {
+     "etag": "\"1015d8caba8a0365ba3e758c28e6abbb\"",
+     "size": 8419
+    },
+    "monaco/0.55.1/vs/redis-fvZQY4PI.js": {
+     "etag": "\"c5e2bc99c944d74673d826df46ad2dde\"",
+     "size": 3537
+    },
+    "monaco/0.55.1/vs/redshift-45Et0LQi.js": {
+     "etag": "\"0e00c2b455480a444ce913e9132830c0\"",
+     "size": 11784
+    },
+    "monaco/0.55.1/vs/restructuredtext-C7UUFKFD.js": {
+     "etag": "\"21f22b9869be5be16c7989cb2436ec20\"",
+     "size": 3885
+    },
+    "monaco/0.55.1/vs/ruby-CZO8zYTz.js": {
+     "etag": "\"b6bffab29f7d0e5a97d5f45ef04020b1\"",
+     "size": 8484
+    },
+    "monaco/0.55.1/vs/rust-Bfetafyc.js": {
+     "etag": "\"885cba2714dd555f1078a53a2fc44394\"",
+     "size": 4140
+    },
+    "monaco/0.55.1/vs/sb-3GYllVck.js": {
+     "etag": "\"593556e3d56657cab750fbc746edae5f\"",
+     "size": 1807
+    },
+    "monaco/0.55.1/vs/scala-foMgrKo1.js": {
+     "etag": "\"9c55120bb8e41398d5654fb96c7553f2\"",
+     "size": 7299
+    },
+    "monaco/0.55.1/vs/scheme-CHdMtr7p.js": {
+     "etag": "\"a971c3b87e25af1841ee73a1d07d3e2d\"",
+     "size": 1749
+    },
+    "monaco/0.55.1/vs/scss-C1cmLt9V.js": {
+     "etag": "\"e9c7ab9f6bea8094684f811ff80f72f7\"",
+     "size": 6389
+    },
+    "monaco/0.55.1/vs/shell-ClXCKCEW.js": {
+     "etag": "\"f9c770039b26346babd798e7e245ae2b\"",
+     "size": 3054
+    },
+    "monaco/0.55.1/vs/solidity-MZ6ExpPy.js": {
+     "etag": "\"a5c1a22d4770fc744876170049dee6b7\"",
+     "size": 18581
+    },
+    "monaco/0.55.1/vs/sophia-DWkuSsPQ.js": {
+     "etag": "\"24b5670808f979c38b71fe3ed7ce68a6\"",
+     "size": 2746
+    },
+    "monaco/0.55.1/vs/sparql-AUGFYSyk.js": {
+     "etag": "\"9fce3bc3db48423d4c797ea4f2e2c26b\"",
+     "size": 2534
+    },
+    "monaco/0.55.1/vs/sql-32GpJSV2.js": {
+     "etag": "\"74948daefb448d9bd47b8835a6754d92\"",
+     "size": 10276
+    },
+    "monaco/0.55.1/vs/st-CuDFIVZ_.js": {
+     "etag": "\"dc8a015350058ddf5b8f1676712b1711\"",
+     "size": 7377
+    },
+    "monaco/0.55.1/vs/swift-n-2HociN.js": {
+     "etag": "\"f06b8b911ffb049aa70c2975906985ee\"",
+     "size": 5152
+    },
+    "monaco/0.55.1/vs/systemverilog-Ch4vA8Yt.js": {
+     "etag": "\"a6e87be8183c1504e4ae74ca28a73cd6\"",
+     "size": 7592
+    },
+    "monaco/0.55.1/vs/tcl-D74tq1nH.js": {
+     "etag": "\"6bd7004c0a61f356e30e381b497d6a67\"",
+     "size": 3550
+    },
+    "monaco/0.55.1/vs/tsMode-CZz1Umrk.js": {
+     "etag": "\"21ccc7d20c9344ba77a8b338a2c9e999\"",
+     "size": 22849
+    },
+    "monaco/0.55.1/vs/twig-C6taOxMV.js": {
+     "etag": "\"a547fb7530e4a5e1ffd31a35adc6066c\"",
+     "size": 5953
+    },
+    "monaco/0.55.1/vs/typescript-DfOrAzoV.js": {
+     "etag": "\"b92f194324adb704142b9444bc2f56b9\"",
+     "size": 5053
+    },
+    "monaco/0.55.1/vs/typespec-D-PIh9Xw.js": {
+     "etag": "\"a414ce88d605682e3874b00443ae7419\"",
+     "size": 2762
+    },
+    "monaco/0.55.1/vs/vb-Dyb2648j.js": {
+     "etag": "\"d9197e90690c939442b0ef9c02a1a5f7\"",
+     "size": 5769
+    },
+    "monaco/0.55.1/vs/wgsl-BhLXMOR0.js": {
+     "etag": "\"8e4dfff8f90a39cc12bd2f258392f7cd\"",
+     "size": 7328
+    },
+    "monaco/0.55.1/vs/workers-DcJshg-q.js": {
+     "etag": "\"41a1e8dfb0c0b403e0a774081f6c6a82\"",
+     "size": 1300
+    },
+    "monaco/0.55.1/vs/xml-CdsdnY8S.js": {
+     "etag": "\"022c0623a86d26935e721476fa25d1ec\"",
+     "size": 2052
+    },
+    "monaco/0.55.1/vs/yaml-DYGvmE88.js": {
+     "etag": "\"3511c02d10b3186f63995855ad5a3356\"",
+     "size": 3655
+    },
+    "robots.txt": {
+     "etag": "\"b9cbe44e47c04b2f0a48ebb581f2a9fb\"",
+     "size": 67
+    },
+    "runtime-config.json": {
+     "etag": "\"20fbbdfcf39de50dcc86fd4af9ce4ab7\"",
+     "size": 626
+    },
+    "webui-manifest.json": {
+     "etag": "\"00ffe33f5c70cd860e25f4a1651c7fa7\"",
+     "size": 42580
+    }
+   },
+   "before": {
+    ".idp-webui-manifest.json": {
+     "etag": "\"38fded61f07e800b7237a6102a2f1be0\"",
+     "size": 2244
+    },
+    "apple-touch-icon.png": {
+     "etag": "\"46b21729d904c9ba93dab58d18504311\"",
+     "size": 570
+    },
+    "assets/.encrypted-3b73bccfbdd659f4": {
+     "etag": "\"695760d2821c8632cfef3f1a7d147b86\"",
+     "size": 0
+    },
+    "assets/LocaleProvider-CFc-3Ybj.css": {
+     "etag": "\"82623fbe31a34a112c1f8faa8668bb95\"",
+     "size": 185326
+    },
+    "assets/LocaleProvider-Ddt5b6_s.js": {
+     "etag": "\"356ed7132f80c7aeec049c692e05c673\"",
+     "size": 56855
+    },
+    "assets/RuntimeConfigErrorPage-C28vjA5S.js": {
+     "etag": "\"641d951e13e371a29d0099a48ce053bd\"",
+     "size": 4519
+    },
+    "assets/all.ar-D86ymU7v.js": {
+     "etag": "\"d3c226fe46fcd8d5cd439ec986553a84\"",
+     "size": 49445
+    },
+    "assets/all.de-CnmBDHlL.js": {
+     "etag": "\"4cff0405c8c80ac3312847ef65f3d429\"",
+     "size": 44547
+    },
+    "assets/all.en-B0CkjDu6.js": {
+     "etag": "\"603a0e2212dfc1eb9d21d88f249c01f2\"",
+     "size": 41436
+    },
+    "assets/all.en-GB-CIY-xvRn.js": {
+     "etag": "\"0eaec18c09a58aeeb715fa48491699dd\"",
+     "size": 41490
+    },
+    "assets/all.es-D9FXMJJH.js": {
+     "etag": "\"6a6c5d80e29c7001e2854e19d1982359\"",
+     "size": 43901
+    },
+    "assets/all.fr-CqZcLNbb.js": {
+     "etag": "\"c06f4676f98073a2ee8edf57170f2320\"",
+     "size": 44917
+    },
+    "assets/all.id-kg3uZiUr.js": {
+     "etag": "\"5d4ce89f4bba43511e1dce80247025e8\"",
+     "size": 42379
+    },
+    "assets/all.it-DGIBtQ20.js": {
+     "etag": "\"50cc3d6154c3d997679422daca5257ff\"",
+     "size": 43569
+    },
+    "assets/all.ja-Dsr_jCGc.js": {
+     "etag": "\"c3c4b5db9d610bce86d9fc0898a94086\"",
+     "size": 45870
+    },
+    "assets/all.ko-swp6Dc3g.js": {
+     "etag": "\"ed4769397e926a8d50e281ee4b73d16f\"",
+     "size": 43698
+    },
+    "assets/all.pt-BR-B_55lBzz.js": {
+     "etag": "\"fb69677f3d2597580486f17a4deffdd6\"",
+     "size": 43421
+    },
+    "assets/all.th-Bph639C1.js": {
+     "etag": "\"233742d8cfd4d92c38a2bf8d9383f2ec\"",
+     "size": 35427
+    },
+    "assets/all.tr-Ck_OSSe9.js": {
+     "etag": "\"07d6171ac9b7650589e4492510780bbc\"",
+     "size": 43190
+    },
+    "assets/all.zh-CN-CQ77cbH5.js": {
+     "etag": "\"b39e7d18ecfb5cabf6b0d314e9318186\"",
+     "size": 41964
+    },
+    "assets/all.zh-TW-DSagxY-U.js": {
+     "etag": "\"497a57b6c29200eda15efeaba86acc6a\"",
+     "size": 42018
+    },
+    "assets/aws-amplify-DDRjuQ39.js": {
+     "etag": "\"712b06a991274f9c6ee6d351619f68be\"",
+     "size": 662765
+    },
+    "assets/aws-sdk-MH5kIbdR.js": {
+     "etag": "\"3a463e3c515d2adfb4d4c6cf176639e0\"",
+     "size": 159758
+    },
+    "assets/chart-UVjFoLKI.js": {
+     "etag": "\"265603ae9212b2b029b86549abc8c68f\"",
+     "size": 184768
+    },
+    "assets/cloudscape-BocZNg3J.css": {
+     "etag": "\"c21f172aa1b4943bd6cfdd3141fe7dbf\"",
+     "size": 1236746
+    },
+    "assets/cloudscape-CJM9KHB3.js": {
+     "etag": "\"b8104ea505c0de3911435a605cbb4631\"",
+     "size": 1390679
+    },
+    "assets/fr-CA-DxUEEEDf.js": {
+     "etag": "\"e1d1bb4602b302677e884b7491c22586\"",
+     "size": 528137
+    },
+    "assets/index-BvsG10bC.js": {
+     "etag": "\"d837d4f1809fa0c4ae45396b3aebce37\"",
+     "size": 3745
+    },
+    "assets/index-D_LrMUNz.js": {
+     "etag": "\"2a17cdd7a904651e0cf10b2b429ac305\"",
+     "size": 4065
+    },
+    "assets/main-BPO8UzMo.css": {
+     "etag": "\"74a5ddec77a93d36986ccae217cbca8f\"",
+     "size": 358417
+    },
+    "assets/main-D_ErmYZF.js": {
+     "etag": "\"0cc144ab37d112d5fc9140fd9801617d\"",
+     "size": 5031791
+    },
+    "assets/pdf-DUPavs6M.js": {
+     "etag": "\"31989d9cd0fa7a5f214f4a66f20b7c47\"",
+     "size": 334073
+    },
+    "assets/pdf.worker-BgryrOlp.mjs": {
+     "etag": "\"6afcd0a8172b69554b6a4bf1284ba76d\"",
+     "size": 2209730
+    },
+    "assets/react-vendor-2H9SAVJE.js": {
+     "etag": "\"d08ee76e97f21ea9578897b4b52718fd\"",
+     "size": 198071
+    },
+    "browserconfig.xml": {
+     "etag": "\"e0ec05e051a07b0c94428f9b3f76fc84\"",
+     "size": 345
+    },
+    "favicon-16x16.png": {
+     "etag": "\"9e5416dbafc8bba29e83e240d7e017f8\"",
+     "size": 126
+    },
+    "favicon-32x32.png": {
+     "etag": "\"dea0a276082d012541685eb87205589c\"",
+     "size": 163
+    },
+    "favicon-64x64.png": {
+     "etag": "\"8cc54b6a38184185a21fc9489f78f1b6\"",
+     "size": 228
+    },
+    "favicon.ico": {
+     "etag": "\"7cc5d337c650c4aa10668179ebe63c7f\"",
+     "size": 561
+    },
+    "index.html": {
+     "etag": "\"846397759584568a167a5a203b447c97\"",
+     "size": 1788
+    },
+    "logo192.png": {
+     "etag": "\"f2aa0dfdaad9abb7f12e2f9f12e1d885\"",
+     "size": 612
+    },
+    "logo512.png": {
+     "etag": "\"89af99a3368c852002602144cff918db\"",
+     "size": 1947
+    },
+    "manifest.json": {
+     "etag": "\"7dfd9a61c72a42e40a38fcdbbeba98d1\"",
+     "size": 552
+    },
+    "robots.txt": {
+     "etag": "\"75244aa7469577122eb96a3d5340a78f\"",
+     "size": 67
+    },
+    "runtime-config.json": {
+     "etag": "\"74dfd74dbfe3480c4ef239986f4f4fee\"",
+     "size": 626
+    },
+    "webui-manifest.json": {
+     "etag": "\"aa43fb74551ed049dbcde982bfb07d72\"",
+     "size": 10212
+    }
+   },
+   "role": "web_ui_bucket"
+  }
+ },
+ "imageBootstrapIdBefore": "images-d4e128d8d7d36d18"
+}
