@@ -3,11 +3,20 @@
 
 """The ``kie`` engine behind the ``Engine`` protocol, and its registration."""
 
+import io
+import json
+from unittest.mock import MagicMock, patch
+
 import pytest
 from defusedxml import ElementTree as SafeET
 
 from idp_common.decision_tables import ENGINES, DecisionTable
-from idp_common.decision_tables.kie import EngineRefusal, KieEngine, table_model
+from idp_common.decision_tables.kie import (
+    EngineRefusal,
+    KieEngine,
+    _lambda_invoker,
+    table_model,
+)
 from idp_common.decision_tables.models import (
     DecisionTableError,
     TableInput,
@@ -132,3 +141,29 @@ def test_without_a_function_name_the_engine_says_what_is_missing(monkeypatch):
     monkeypatch.delenv("IDP_DMN_ENGINE_FUNCTION", raising=False)
     with pytest.raises(DecisionTableError, match="IDP_DMN_ENGINE_FUNCTION"):
         KieEngine().evaluate_model({"m": "<x/>"}, {})
+
+
+def test_an_engine_function_error_is_refused_without_its_stack_trace():
+    # The refusal reaches the workflow API's responses and a case's decision event.
+    payload = json.dumps(
+        {
+            "errorMessage": "model has no decision named Route",
+            "errorType": "java.lang.IllegalArgumentException",
+            "stackTrace": ["org.example.dmn.Handler.handleRequest(Handler.java:88)"],
+        }
+    ).encode()
+    client = MagicMock()
+    client.invoke.return_value = {
+        "FunctionError": "Unhandled",
+        "Payload": io.BytesIO(payload),
+    }
+    with patch("boto3.client", return_value=client):
+        invoke = _lambda_invoker("engine-fn")
+    with pytest.raises(EngineRefusal) as raised:
+        invoke({"op": "evaluate"})
+    assert raised.value.code == "ENGINE_ERROR"
+    assert "Handler.java" not in str(raised.value)
+    assert str(raised.value) == (
+        "ENGINE_ERROR: java.lang.IllegalArgumentException: "
+        "model has no decision named Route"
+    )

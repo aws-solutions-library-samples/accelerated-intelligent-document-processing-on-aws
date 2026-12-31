@@ -82,7 +82,7 @@ The job will progress through these stages:
 | TRAINING | Bedrock is training the model (can take 1-4 hours) |
 | DEPLOYING | Creating the on-demand endpoint |
 | COMPLETED | Model is ready to use |
-| FAILED | An error occurred (check error message) |
+| FAILED | An error occurred (check error message; it shows the failed step's error type and message, and an Admin also sees the function's stack trace) |
 
 ### Using a Custom Model
 

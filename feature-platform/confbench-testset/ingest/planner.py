@@ -609,11 +609,42 @@ def _fail_test_set(test_set_id: str, job_id: str) -> None:
         logger.warning("Could not mark test set %s failed: %s", test_set_id, exc)
 
 
+#: The members of a Lambda error payload kept on the job row: its type and message.
+#: Its ``stackTrace`` is left out.
+_LAMBDA_ERROR_SUMMARY_KEYS = ("errorType", "errorMessage")
+
+
+def _job_error(error: Any) -> str:
+    """The ``lastError`` recorded for the state machine's caught ``error``.
+
+    The ``Cause`` of a failed Lambda step is that function's error payload, stack
+    trace included, and the job row is returned to every caller of ``GET /jobs``.
+    So a JSON ``Cause`` keeps only its error type and message; the trace stays in
+    the function's log and the execution history.
+    """
+    error = dict(error) if isinstance(error, dict) else {}
+    cause = error.get("Cause")
+    if isinstance(cause, str):
+        try:
+            parsed = json.loads(cause)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            error["Cause"] = json.dumps(
+                {
+                    key: parsed[key]
+                    for key in _LAMBDA_ERROR_SUMMARY_KEYS
+                    if key in parsed
+                }
+            )
+    return json.dumps(error)[:500]
+
+
 def fail_handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     """Mark a job FAILED when the state machine's catch-all fires."""
     job_id = event.get("jobId", "unknown")
     test_set_id = event.get("testSetId", "")
-    error = json.dumps(event.get("error") or {})[:500]
+    error = _job_error(event.get("error"))
     try:
         _ddb.Table(JOB_TABLE).update_item(
             Key={"jobId": job_id},

@@ -13,9 +13,11 @@ names a source file, a line number and the libraries a function bundles.
 Only an Admin is shown them. ``getStepFunctionExecution`` applies
 :func:`withhold_stack_traces` to its response for every other caller, and the Error
 Analyzer agent applies it to the output of its tools for every other caller
-(:func:`idp_common.agents.common.caller_context.withholds_stack_traces`). The error
-type and message of every failure are kept, so the reader can still see why a
-document failed.
+(:func:`idp_common.agents.common.caller_context.withholds_stack_traces`), as do the
+fine-tuning job reads for a job's ``errorMessage``. The error type and message of
+every failure are kept, so the reader can still see why a document failed. Where a
+message is built from another function's error payload and outlives the request,
+:func:`lambda_error_summary` keeps only that payload's type and message.
 
 A leaf module: it imports only the standard library.
 """
@@ -207,6 +209,31 @@ def _text_without_stack_traces(text: str) -> str:
     # is the error message and type, and withhold the rest rather than return it.
     prefix = text[: text.find(STACK_TRACE_KEY)].rstrip(' \t{[,:-"\\')
     return f"{prefix}: {WITHHELD}" if prefix else WITHHELD
+
+
+def lambda_error_summary(payload: str | bytes) -> str:
+    """The error type and message of the error payload a failed Lambda invocation
+    returns (``FunctionError``), without its stack trace.
+
+    For a message that names another function's failure and is read beyond its logs:
+    stored on a record, returned by an API, or raised into a step error. A payload
+    that is not a Lambda error payload is returned with any stack trace withheld.
+    """
+    text = payload.decode("utf-8", "replace") if isinstance(payload, bytes) else payload
+    try:
+        parsed = json.loads(text)
+    except (json.JSONDecodeError, ValueError):
+        parsed = None
+    if isinstance(parsed, dict) and ("errorMessage" in parsed or "errorType" in parsed):
+        error_type = str(parsed.get("errorType") or "").strip()
+        message = str(parsed.get("errorMessage") or "").strip()
+        summary = (
+            f"{error_type}: {message}"
+            if error_type and message
+            else error_type or message
+        )
+        return _text_without_stack_traces(summary)
+    return _text_without_stack_traces(text)
 
 
 def withhold_stack_traces(value: Any) -> Any:

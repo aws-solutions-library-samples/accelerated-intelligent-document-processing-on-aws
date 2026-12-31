@@ -1048,3 +1048,48 @@ def test_the_grant_covers_every_key_the_ingest_writes():
     # And it is a narrowing: a user's set and the host's document records are out.
     for other in ("testset#mine", "doc#confbench/input/a.pdf", "confbench"):
         assert not fnmatch.fnmatchcase(other, pattern), other
+
+
+@pytest.mark.unit
+class TestTheFailedJobRowCarriesNoStackTrace:
+    """``GET /jobs`` returns the job row to every caller, so ``lastError`` keeps a
+    failed Lambda step's error type and message and leaves out its stack trace."""
+
+    FRAME = "/var/task/planner.py"
+
+    def _lambda_error(self):
+        return {
+            "Error": "ValueError",
+            "Cause": json.dumps(
+                {
+                    "errorMessage": "variant 'original' has no files",
+                    "errorType": "ValueError",
+                    "requestId": "00000000-0000-0000-0000-000000000000",
+                    "stackTrace": [
+                        f'  File "{self.FRAME}", line 88, in plan_handler\n'
+                    ],
+                }
+            ),
+        }
+
+    def _last_error(self, aws):
+        return aws.jobs.get_item(Key={"jobId": "j1"})["Item"]["lastError"]
+
+    def test_a_lambda_cause_keeps_its_type_and_message_only(self, aws, planner):
+        planner.module.fail_handler(
+            {"jobId": "j1", "error": self._lambda_error()}, None
+        )
+
+        recorded = json.loads(self._last_error(aws))
+        assert recorded["Error"] == "ValueError"
+        assert json.loads(recorded["Cause"]) == {
+            "errorMessage": "variant 'original' has no files",
+            "errorType": "ValueError",
+        }
+        assert self.FRAME not in self._last_error(aws)
+
+    def test_a_cause_that_is_not_json_is_kept(self, aws, planner):
+        error = {"Error": "States.Timeout", "Cause": "Task timed out after 900s"}
+        planner.module.fail_handler({"jobId": "j1", "error": error}, None)
+
+        assert json.loads(self._last_error(aws)) == error

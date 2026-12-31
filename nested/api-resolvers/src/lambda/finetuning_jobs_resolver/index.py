@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 
-from idp_common import page_tokens
+from idp_common import page_tokens, stack_traces
 from idp_common.cognito_groups import groups_from_claim
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
@@ -113,7 +113,44 @@ class DecimalEncoder(json.JSONEncoder):
 
 
 def lambda_handler(event: Dict[str, Any], context: Any) -> Any:
-    """Lambda handler for fine-tuning job resolver."""
+    """Lambda handler for fine-tuning job resolver.
+
+    A failed job's ``errorMessage`` is the ``Cause`` Step Functions recorded, which
+    for a failed Lambda step is that function's error payload with its stack trace.
+    Only an Admin is shown the trace; every other caller gets the error type and
+    message (:func:`withhold_stack_traces`).
+    """
+    result = _serve(event, context)
+    if stack_traces.may_see_stack_traces(
+        groups_from_claim(_caller_claims(event).get("cognito:groups"))
+    ):
+        return result
+    return withhold_stack_traces(result)
+
+
+def withhold_stack_traces(result: Any) -> Any:
+    """``result`` with the stack trace removed from every job's ``errorMessage``.
+
+    Only that field is rewritten: the redaction in :mod:`idp_common.stack_traces`
+    recognises a trace by its shape, and no other field this function returns holds
+    an error.
+    """
+    if isinstance(result, dict):
+        if isinstance(result.get("items"), list):
+            return {**result, "items": [withhold_stack_traces(i) for i in result["items"]]}
+        if isinstance(result.get("errorMessage"), str):
+            return {
+                **result,
+                "errorMessage": stack_traces.withhold_stack_traces(
+                    result["errorMessage"]
+                ),
+            }
+    return result
+
+
+def _serve(event: Dict[str, Any], context: Any) -> Any:
+    """The response for ``event``, before :func:`lambda_handler` applies the
+    caller's view of failure detail."""
     logger.info(
         "Received event: %s",
         json.dumps(sanitize_event_for_logging(event), cls=DecimalEncoder),
