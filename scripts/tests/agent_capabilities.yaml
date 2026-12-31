@@ -211,9 +211,11 @@ vocabulary:
       note: >-
         The AgentCore Code Interpreter session, which can reach Amazon S3 in its own
         region (docs/agent-analysis.md, "Network reach of the Python interpreter").
-        The analytics agent's code runs there under a run-time guard that refuses
-        sockets, name resolution, processes and native code, so that code itself
-        reaches no network (sandbox_runtime_guard.py).
+        The analytics agent's code runs there after a check on its text and under a
+        run-time guard that refuses sockets, name resolution, processes, native code,
+        loading code from pickled data and reads outside the directories the session
+        needs, so that code itself reaches no network while it cannot run arbitrary
+        Python (sandbox_code_checks.py, sandbox_runtime_guard.py).
     deepwiki_mcp_server:
       external: true
       note: The public DeepWiki MCP server the Code Intelligence agent asks.
@@ -577,8 +579,9 @@ entries:
         {symbol: lib/idp_common_pkg/idp_common/agents/analytics/sandbox_code_checks.py::check_sandbox_code,
          limits: code_interpreter_sandbox}
       # Starts every executeCode call: an audit hook in the session's Python process
-      # that refuses processes, sockets, native code and files outside the working
-      # directory, whatever the checked code's text says.
+      # that refuses processes, sockets, native code, loading code from pickled data
+      # and files outside the directories the session needs, whatever the checked
+      # code's text says.
       - &sandbox_runtime_guard
         {symbol: lib/idp_common_pkg/idp_common/agents/analytics/sandbox_runtime_guard.py::guarded_code,
          limits: code_interpreter_sandbox}

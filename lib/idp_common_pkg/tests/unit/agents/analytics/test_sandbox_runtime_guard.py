@@ -80,6 +80,31 @@ REFUSED = {
     "read-proc": "open('/proc/self/status').read()",
     "list-proc": "import os\nos.listdir('/proc')",
     "read-proc-relative": "import os\nopen('../' * 40 + 'proc/self/status').read()",
+    "read-outside-the-readable-directories": "open('/etc/passwd').read()",
+    "read-with-a-numpy-reader": (
+        "import numpy as np\nnp.fromregex('/etc/passwd', r'(.+)', dtype=[('a', 'S9')])"
+    ),
+    "list-the-root": "import os\nos.listdir('/')",
+    "open-relative-to-a-directory-descriptor": (
+        "import os\nd = os.open('/', os.O_RDONLY)\n"
+        "os.open('etc/passwd', os.O_RDONLY, dir_fd=d)"
+    ),
+    "open-through-an-opener": (
+        "import os\nd = os.open('/etc', os.O_RDONLY)\n"
+        "open('passwd', opener=lambda p, f: os.open(p, f, dir_fd=d)).read()"
+    ),
+    "unpickle-a-function": (
+        "import pickle\n"
+        "class P:\n    def __reduce__(self):\n        return (print, ('unpickled',))\n"
+        "pickle.loads(pickle.dumps(P()))"
+    ),
+    "build-a-code-object": (
+        "c = (lambda: 1).__code__\n"
+        "type(c)(c.co_argcount, c.co_posonlyargcount, c.co_kwonlyargcount,"
+        " c.co_nlocals, c.co_stacksize, c.co_flags, c.co_code, c.co_consts,"
+        " c.co_names, c.co_varnames, c.co_filename, c.co_name, c.co_qualname,"
+        " c.co_firstlineno, c.co_linetable, c.co_exceptiontable)"
+    ),
     "write-code-file": "open('sitecustomize.py', 'w').write('x = 1')",
     "write-pth": "open('extra.pth', 'w').write('x')",
     "rename-to-code": (
@@ -191,6 +216,86 @@ def test_data_and_charting_code_runs(tmp_path):
         "mean": 3.5,
     }
     assert (tmp_path / "chart.png").exists()
+
+
+_PICKLED_CALL = (
+    "import pickle\n"
+    "class P:\n    def __reduce__(self):\n        return (print, ('UNPICKLED-CALL',))\n"
+    "with open('fixture.txt', 'wb') as f:\n    f.write(pickle.dumps(P()))\n"
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "reader",
+    [
+        "pickle.load(open('fixture.txt', 'rb'))",
+        "import numpy as np\nnp.load('fixture.txt', None, True)",
+        "import numpy as np\nnp.load('fixture.txt', allow_pickle=True)",
+        "import pandas as pd\npd.read_pickle('fixture.txt')",
+    ],
+    ids=["pickle", "numpy-positional-flag", "numpy-keyword-flag", "pandas"],
+)
+def test_a_pickle_that_names_a_function_runs_nothing_whichever_reader_loads_it(
+    reader, tmp_path
+):
+    """Every unpickler looks up the functions and classes a pickle names through
+    pickle.find_class, so the refusal holds for each library's reader and however
+    its pickle flag was given. Without the guard the same file runs the call."""
+    pytest.importorskip("pandas")
+    code = _PICKLED_CALL + reader
+    guarded = _run(code, tmp_path)
+    assert "UNPICKLED-CALL" not in guarded.stdout
+    assert guarded.returncode != 0
+    assert f"pickle.find_class {REFUSAL}" in guarded.stderr, guarded.stderr[-2000:]
+    unguarded = _run(code, tmp_path, guard=False)
+    assert "UNPICKLED-CALL" in unguarded.stdout, unguarded.stderr[-2000:]
+
+
+@pytest.mark.unit
+def test_the_libraries_read_what_they_need(tmp_path):
+    """Reads are confined to the directories the session needs, and those include
+    what the data and charting libraries read after the guard is in place: lazily
+    imported submodules, style sheets, fonts, time zones and MIME types."""
+    pytest.importorskip("pandas")
+    pytest.importorskip("matplotlib")
+    pytest.importorskip("scipy")
+    pytest.importorskip("seaborn")
+    (tmp_path / "query_results.csv").write_text("k,v\nx,1\ny,3\n")
+    code = (
+        "import json, mimetypes, pickle, zoneinfo\n"
+        "import pandas as pd\n"
+        "import matplotlib\n"
+        "matplotlib.use('Agg')\n"
+        "import matplotlib.pyplot as plt\n"
+        "import seaborn as sns\n"
+        "import scipy.signal\n"
+        "import scipy.optimize\n"
+        "df = pd.read_csv('query_results.csv')\n"
+        "plt.style.use('ggplot')\n"
+        "sns.set_theme()\n"
+        "ax = sns.barplot(data=df, x='k', y='v')\n"
+        "ax.set_title('Totals')\n"
+        "for name in ('chart.png', 'chart.svg', 'chart.pdf'):\n"
+        "    ax.figure.savefig(name)\n"
+        "stamp = pd.Timestamp('2020-01-01', tz='Europe/Paris')\n"
+        "print(json.dumps({\n"
+        "    'zone': str(zoneinfo.ZoneInfo('America/New_York')),\n"
+        "    'stamp': stamp.isoformat(),\n"
+        "    'mime': mimetypes.guess_type('chart.png')[0],\n"
+        "    'filtered': [float(x) for x in scipy.signal.medfilt([1, 5, 1])],\n"
+        "    'data': pickle.loads(pickle.dumps({'a': [1, 2.5]})),\n"
+        "}))\n"
+    )
+    result = _run(code, tmp_path)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == {
+        "zone": "America/New_York",
+        "stamp": "2020-01-01T00:00:00+01:00",
+        "mime": "image/png",
+        "filtered": [1.0, 1.0, 1.0],
+        "data": {"a": [1, 2.5]},
+    }
 
 
 @pytest.mark.unit

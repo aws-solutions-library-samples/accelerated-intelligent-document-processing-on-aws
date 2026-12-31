@@ -130,17 +130,25 @@ The analytics agent's Python runs only after two layers:
 2. **A guard in the session's Python process.** Every call the agent makes starts by
    installing an audit hook in the session's Python process, which then refuses,
    whatever the code says: starting a process or running a shell command, opening a
-   socket or resolving a host name (so the code has no network access at all,
-   including to Amazon S3 and the instance metadata address), loading native code
-   through `ctypes`, reading `/proc`, `/sys` and `/dev`, writing outside the working
-   and temporary directories, and writing a file Python would import. The data and
+   socket or resolving a host name from Python, loading native code through `ctypes`,
+   loading code from data (unpickling anything that names a function or a class,
+   whichever library reads the pickle), reading or listing a file outside the
+   directories the session needs (the working and temporary directories, the Python
+   and library installation, matplotlib's data, fonts and caches, and the time zone
+   database), and always `/proc`, `/sys` and `/dev`, writing outside the working and
+   temporary directories, and writing a file Python would import. The data and
    charting libraries are loaded before the hook is added, so charts, tables and
    statistics work as before. If the guard cannot be installed, the code does not
    run.
 
-The text check reads only text, and the guard works inside the process the code runs
-in, so neither is an isolation boundary on its own. The boundary is the Code
-Interpreter session, which holds no credentials, as measured above.
+Together the two layers keep the agent's code to data computation: with no way to run
+arbitrary Python, it has no network access, including to Amazon S3 and the instance
+metadata address, and no native code. That rests on both layers rather than on the
+guard alone, because the guard works inside the process the code runs in and not
+every native operation raises an event it sees; code that did run arbitrary Python
+could reach native code and, through it, the network the session itself has. Neither
+layer is an isolation boundary on its own. The boundary is the Code Interpreter
+session, which holds no credentials, as measured above.
 
 ### Data Flow
 
@@ -209,8 +217,9 @@ The analytics agent has access to four specialized tools:
   agent with an error instead of being run
 - **What the check is**: a check on the code's text, not a sandbox boundary. A
   construction it does not recognise still runs. While the code runs, a guard in the
-  session's Python process refuses processes, network access, native code and files
-  outside the working directory whatever the code says (see
+  session's Python process refuses processes, network access, native code, loading
+  code from data and files outside the directories the session needs whatever the
+  code says (see
   [What the agent's code can do in a session](#what-the-agents-code-can-do-in-a-session)),
   and the session itself is set by the Code Interpreter (see
   [Network reach of the Python interpreter](#network-reach-of-the-python-interpreter)).

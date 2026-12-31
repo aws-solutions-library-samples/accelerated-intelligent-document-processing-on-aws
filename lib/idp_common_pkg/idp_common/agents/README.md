@@ -563,7 +563,8 @@ data are bounded in code rather than by the prompt:
   list, `io`, and third-party and package-internal names), `REFUSED_NAMES`,
   `REFUSED_NAME_PREFIXES` and `REFUSED_NAME_PARTS`, and the built-ins in
   `DYNAMIC_NAMES`. It also refuses `**` keyword unpacking, `REFUSED_KEYWORDS`,
-  `allow_pickle` other than `False`, string literals holding `://`, a
+  `allow_pickle` other than `False` as a keyword or at the position
+  `PICKLE_FLAG_POSITIONS` gives for `load` and `save`, string literals holding `://`, a
   double-underscore name or a refused format field, `DataFrame.query` with anything
   but a plain literal expression, matplotlib setting keys that are computed or in
   `REFUSED_SETTINGS`, and pandas options other than full `display.`, `mode.` and
@@ -588,19 +589,34 @@ data are bounded in code rather than by the prompt:
   process it imports the data and charting libraries and then adds a
   `sys.addaudithook` hook that raises `PermissionError` on starting or signalling a
   process (including `_posixsubprocess.fork_exec`, which raises no audit event and is
-  replaced), creating a socket or resolving a name, any `ctypes` operation, importing
-  the modules in `REFUSED_IMPORTS`, walking the garbage collector's object lists,
-  replacing a function's code, reading or listing `/proc`, `/sys` and `/dev`, writing
-  outside the working and temporary directories or writing a file Python would import
-  (`CODE_SUFFIXES`), and changing directory. It installs the hook once per process,
+  replaced), creating a socket or resolving a name, the `ctypes` operations that
+  raise an audit event, importing the modules in `REFUSED_IMPORTS`, unpickling
+  anything that names a function or a class (`pickle.find_class`, which every
+  unpickler calls, so this holds for `pickle`, `np.load` and `pd.read_pickle` alike
+  and however their pickle flag was given), building a code object, walking the
+  garbage collector's object lists, replacing a function's code, reading or listing a
+  file outside the directories the session needs, and always `/proc`, `/sys` and
+  `/dev`, an `os.open` of a relative path (it may be relative to a directory
+  descriptor the event does not carry), writing outside the working and temporary
+  directories or writing a file Python would import (`CODE_SUFFIXES`), and changing
+  directory. The readable directories are computed when the guard is installed,
+  from the process's own state: the working and temporary directories, the absolute
+  `sys.path` entries, the directory of every loaded module's top-level package,
+  matplotlib's data, configuration, cache and font directories, `zoneinfo.TZPATH`,
+  and the files in `READABLE_FILES`. It installs the hook once per process,
   and because it is part of every call it is in place again before any analytics
   code runs if the session's process restarts; if the hook cannot be added, the call
   fails before the code runs. It works whatever the code's text says, so it covers
   what the text check cannot see, but it is a guard inside the process, not an
-  isolation boundary: the boundary is the Code Interpreter's own. Measured in a
-  `us-west-2` session: a pandas, matplotlib, seaborn and SciPy chart runs, and
-  `os.system`, `os.popen`, sockets (including to the instance metadata address and a
-  raw socket), name resolution and reads of `/proc` are refused.
+  isolation boundary: the boundary is the Code Interpreter's own. Audit events do not
+  cover every native operation and numpy loads `ctypes`, so the absence of native
+  code and of network access holds for code that cannot run arbitrary Python, which
+  is what the text check and the refusal of loading code from data keep it from
+  doing. Measured in a `us-west-2` session: a pandas, matplotlib, seaborn and SciPy
+  chart runs, the `writeFiles`, `listFiles` and `readFiles` tools work after the
+  guard, and `os.system`, `os.popen`, sockets (including to the instance metadata
+  address and a raw socket), name resolution, reads of `/proc` and of files outside
+  the readable directories, and loading a pickle that names a function are refused.
   `tests/unit/agents/analytics/test_sandbox_runtime_guard.py` runs every refused
   case, each in its own namespace, in one interpreter started with the guard (as a
   session that keeps its context runs successive calls), and the same cases in one
