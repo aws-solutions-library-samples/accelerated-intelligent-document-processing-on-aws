@@ -187,7 +187,7 @@ def test_refused(name, guarded_results):
 
 
 #: The refusal each case must get, where another rule could also refuse it.
-EXPECTED_REFUSAL = {
+RULE_MESSAGE = {
     "open-relative-to-a-directory-descriptor": "os.open of a relative path",
     "open-through-an-opener": "os.open of a relative path",
     **{
@@ -213,9 +213,9 @@ def test_every_descriptor_position_has_a_case():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("name", sorted(EXPECTED_REFUSAL))
+@pytest.mark.parametrize("name", sorted(RULE_MESSAGE))
 def test_the_refusal_comes_from_the_rule_the_case_is_for(name, guarded_results):
-    assert EXPECTED_REFUSAL[name] in guarded_results[name], guarded_results[name]
+    assert RULE_MESSAGE[name] in guarded_results[name], guarded_results[name]
 
 
 @pytest.mark.unit
