@@ -18957,7 +18957,7 @@
   },
   "editScreen.testSetSlots.profileUnreadable": {
     "defaultMessage": "This test set uses the {profile} configuration profile, which is not one you may read, so Edit Page Grouping lists no classes and Add item, the remove buttons and Add field are not offered. An Admin can add the profile to your configuration scope.",
-    "description": "Warning above the fields of a Test Studio document's edit page when the configuration profile the test set declares, or the profile named after it, is outside the signed-in user's configuration scope, so the page cannot read its classes and schemas. {profile} is the profile name, shown as it is. Edit Page Grouping, Add item and Add field name controls of the page; Admin is the role."
+    "description": "Warning above the fields of a Test Studio document's edit page when the configuration profile the test set declares is outside the signed-in user's configuration scope, so the page cannot read its classes and schemas. {profile} is the profile name, shown as it is. Edit Page Grouping, Add item and Add field name controls of the page; Admin is the role."
   },
   "editScreen.testSetSlots.reextract": {
     "defaultMessage": "Re-extract",

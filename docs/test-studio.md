@@ -1376,8 +1376,8 @@ and with it the classes and schemas their labels use rather than those of whiche
 preset the active profile holds. The same order chooses the class schema
 behind **Add item** and **Add field**. Hand-uploaded and synthetic ground truth
 carries no stamp — nothing produced it through the pipeline — so those sets fall to
-the active config rather than to the built-in preset. When the set's own profile,
-declared or named after it, is outside your configuration scope, a warning above the
+the active config rather than to the built-in preset. When the profile the set
+declares is outside your configuration scope, a warning above the
 fields names it and says that **Edit Page Grouping** lists no classes and the
 structure controls are not offered; an Admin can add the profile to your scope.
 **Re-extract** runs on the same profile the class list comes from. After a section's class is changed and saved in **Edit Page Grouping**, the

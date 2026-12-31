@@ -86,7 +86,7 @@ const messages = defineMessages<{
     defaultMessage:
       'This test set uses the {profile} configuration profile, which is not one you may read, so Edit Page Grouping lists no classes and Add item, the remove buttons and Add field are not offered. An Admin can add the profile to your configuration scope.',
     description:
-      "Warning above the fields of a Test Studio document's edit page when the configuration profile the test set declares, or the profile named after it, is outside the signed-in user's configuration scope, so the page cannot read its classes and schemas. {profile} is the profile name, shown as it is. Edit Page Grouping, Add item and Add field name controls of the page; Admin is the role.",
+      "Warning above the fields of a Test Studio document's edit page when the configuration profile the test set declares is outside the signed-in user's configuration scope, so the page cannot read its classes and schemas. {profile} is the profile name, shown as it is. Edit Page Grouping, Add item and Add field name controls of the page; Admin is the role.",
   },
   reextractTimeout: {
     id: 'editScreen.testSetSlots.reextractTimeout',
@@ -528,12 +528,12 @@ export const useTestSetEditorSlots = ({
   const classConfigVersion = classConfig.version;
   const classConfigReadable = isProfileReadable(classConfigVersion, versions, { allowedConfigVersions, loading: roleLoading });
   const { mergedConfig } = useConfiguration(classConfigReadable ? classConfigVersion : null);
-  // The set's own profile (declared, or named after it) is outside the caller's scope.
-  // Said only once the list and the scope have both been read, when "not readable" is an
-  // answer rather than "not yet", and only for the set's profile: an unreadable stamp or
-  // active profile is covered by the class schema note in the Visual Editor tab.
-  const setProfileUnreadable =
-    (classConfig.source === 'testSet' || classConfig.source === 'testSetName') && versionsLoaded && !roleLoading && !classConfigReadable;
+  // The profile the set declares is outside the caller's scope. Said only once the list
+  // and the scope have both been read, when "not readable" is an answer rather than "not
+  // yet". A profile named after the set needs no notice: it is chosen only when it is in
+  // the caller's list, which makes it readable. An unreadable stamp or active profile is
+  // covered by the class schema note in the Visual Editor tab.
+  const setProfileUnreadable = classConfig.source === 'testSet' && versionsLoaded && !roleLoading && !classConfigReadable;
   const classOptions = useMemo(() => getConfigClassOptions(mergedConfig), [mergedConfig]);
 
   /** Pages for the board, in the 1-based page-id space. */
