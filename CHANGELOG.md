@@ -10,6 +10,9 @@ SPDX-License-Identifier: MIT-0
 - **Two npm dependencies updated for HIGH advisories.** The web UI takes js-yaml 4.3.3 (GHSA-2xrw-5p2q-h55j), which its configuration editor uses to read YAML, and the docs site takes the same release at build time; the web UI's development tooling takes ws 8.23.4 (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr), which is not part of the UI bundle.
 
 - **The upgrade neutraliser's release snapshot includes 0.7.1.** The committed list of released templates it reads (`scripts/upgrade_source_releases.json`) had not been refreshed for 0.7.1, which failed its test on `develop`; the template blocks derived from it are unchanged.
+### Added
+
+- **Korean demo videos.** Three narrated Korean demos with English subtitles, from a one-minute clip to a four-minute product tour, are on the [Demo Videos](docs/demo-videos.md#korean) page, and the one-minute clip is in [Interface language](docs/web-ui.md#interface-language).
 
 ## [0.7.1]
 
