@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en, fr-CA.
+ * available to extensions). Locales: en, fr-CA, ko.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -735,5 +735,244 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.sampleHealthInsuranceReview.window.last24Hours': [{ type: 0, value: '24 dernières heures' }],
     'extensions.sampleHealthInsuranceReview.window.last28Days': [{ type: 0, value: '28 derniers jours' }],
     'extensions.sampleHealthInsuranceReview.window.last7Days': [{ type: 0, value: '7 derniers jours' }],
+  },
+  ko: {
+    'extensions.sampleHealthInsuranceReview.cancel': [{ type: 0, value: '취소' }],
+    'extensions.sampleHealthInsuranceReview.delete.failed': [
+      { type: 0, value: '삭제 실패: ' },
+      { type: 1, value: 'failures' },
+    ],
+    'extensions.sampleHealthInsuranceReview.delete.header': [{ type: 0, value: '청구 삭제' }],
+    'extensions.sampleHealthInsuranceReview.delete.note': [
+      {
+        type: 0,
+        value:
+          '이 대시보드에서 청구 레코드만 제거됩니다. 문서와 해당 규칙 검증 출력은 그대로 유지되며, 문서를 다시 처리하면 청구가 다시 생성됩니다. 관리자 또는 작성자 역할이 필요합니다.',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.delete.question': [
+      { type: 0, value: '대시보드에서 ' },
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          other: { value: [{ type: 8, value: 'b', children: [{ type: 0, value: '청구 ' }, { type: 7 }, { type: 0, value: '건' }] }] },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: '을 삭제하시겠습니까?' },
+    ],
+    'extensions.sampleHealthInsuranceReview.detail.back': [{ type: 0, value: '청구 목록으로 돌아가기' }],
+    'extensions.sampleHealthInsuranceReview.detail.claimStatus': [{ type: 0, value: '청구 상태' }],
+    'extensions.sampleHealthInsuranceReview.detail.fullSummary': [{ type: 0, value: '전체 마크다운 요약' }],
+    'extensions.sampleHealthInsuranceReview.detail.noRuleResults': [{ type: 0, value: '규칙 결과 없음' }],
+    'extensions.sampleHealthInsuranceReview.detail.pages': [{ type: 0, value: '근거 페이지' }],
+    'extensions.sampleHealthInsuranceReview.detail.policySection': [
+      { type: 1, value: 'policyType' },
+      { type: 0, value: '(' },
+      { type: 1, value: 'passCount' },
+      { type: 0, value: '/' },
+      { type: 1, value: 'totalRules' },
+      { type: 0, value: ' 통과)' },
+    ],
+    'extensions.sampleHealthInsuranceReview.detail.reasoning': [{ type: 0, value: '근거' }],
+    'extensions.sampleHealthInsuranceReview.detail.recommendation': [{ type: 0, value: '권장 사항' }],
+    'extensions.sampleHealthInsuranceReview.detail.rule': [{ type: 0, value: '규칙' }],
+    'extensions.sampleHealthInsuranceReview.discovery.dropzone': [{ type: 0, value: '여기에 정책 PDF를 놓으세요' }],
+    'extensions.sampleHealthInsuranceReview.discovery.errorIcon': [{ type: 0, value: '오류' }],
+    'extensions.sampleHealthInsuranceReview.discovery.intro': [
+      { type: 0, value: '내 지급자 정책 문서를 업로드하세요. 호스트가 규칙 디스커버리를 실행하고 추출된 검증 규칙을 구성 버전 "' },
+      { type: 1, value: 'configVersion' },
+      { type: 0, value: '"에 기록합니다.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.jobsEmpty': [{ type: 0, value: '디스커버리 Jobs 없음' }],
+    'extensions.sampleHealthInsuranceReview.discovery.jobsTitle': [{ type: 0, value: '규칙 디스커버리 Jobs' }],
+    'extensions.sampleHealthInsuranceReview.discovery.noBucket': [
+      { type: 0, value: '호스트에서 사용할 수 있는 디스커버리 버킷이 없습니다.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.phaseRequesting': [{ type: 0, value: '업로드 요청 중…' }],
+    'extensions.sampleHealthInsuranceReview.discovery.phaseStarted': [
+      { type: 0, value: '디스커버리 Job이 시작되었습니다. 새로 고치는 중…' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.phaseUploading': [{ type: 0, value: 'S3에 문서 업로드 중…' }],
+    'extensions.sampleHealthInsuranceReview.discovery.policyRules': [
+      { type: 1, value: 'policyType' },
+      { type: 0, value: '(' },
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '규칙 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ')' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.removeFile': [
+      { type: 0, value: '파일 ' },
+      { type: 1, value: 'position' },
+      { type: 0, value: ' 제거' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.roleRequired': [
+      {
+        type: 0,
+        value:
+          '규칙 디스커버리에는 관리자 또는 작성자 역할이 필요합니다. 관리자에게 디스커버리 실행을 요청하거나 관리자/작성자 계정으로 전환하세요.',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesDescription': [
+      { type: 0, value: '현재 구성 버전 "' },
+      { type: 1, value: 'configVersion' },
+      { type: 0, value: '"에 정의된 검증 규칙입니다.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesEmpty': [
+      { type: 0, value: '이 구성 버전에 아직 정책 클래스가 없습니다. 위에서 디스커버리를 실행하거나 ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'field' }] },
+      { type: 0, value: '이(가) 이미 정의된 구성 버전을 활성화하세요.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesReload': [{ type: 0, value: '다시 로드' }],
+    'extensions.sampleHealthInsuranceReview.discovery.rulesTitle': [{ type: 0, value: '발견된 규칙' }],
+    'extensions.sampleHealthInsuranceReview.discovery.showFewer': [{ type: 0, value: '간단히 보기' }],
+    'extensions.sampleHealthInsuranceReview.discovery.showMore': [{ type: 0, value: '더 보기' }],
+    'extensions.sampleHealthInsuranceReview.discovery.start': [{ type: 0, value: '규칙 디스커버리 시작' }],
+    'extensions.sampleHealthInsuranceReview.discovery.title': [{ type: 0, value: '정책 문서에서 규칙 검색' }],
+    'extensions.sampleHealthInsuranceReview.discovery.uploadButton': [{ type: 0, value: '정책 PDF 선택' }],
+    'extensions.sampleHealthInsuranceReview.discovery.uploadConstraint': [
+      { type: 0, value: '지급자의 코딩 정책 매뉴얼 같은 단일 PDF 정책 문서입니다.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.couldNotRead': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: '을(를) 읽을 수 없음' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.emptyResponse': [{ type: 0, value: '빈 GraphQL 응답' }],
+    'extensions.sampleHealthInsuranceReview.errors.noEndpoint': [{ type: 0, value: '구성된 기능 API 엔드포인트가 없습니다.' }],
+    'extensions.sampleHealthInsuranceReview.errors.noHostClient': [
+      {
+        type: 0,
+        value:
+          '호스트 API 클라이언트를 사용할 수 없습니다(window.IdpFeatureHost.generateClient). 호스트 UI가 이 클라이언트를 제공하는 버전보다 오래되었을 수 있습니다.',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.notJson': [
+      { type: 1, value: 'label' },
+      { type: 0, value: '은(는) 유효한 JSON이 아닙니다' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.notObject': [
+      { type: 1, value: 'label' },
+      { type: 0, value: '은(는) 구성 객체가 아닙니다' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.s3UploadFailed': [
+      { type: 0, value: 'S3 업로드 실패: HTTP ' },
+      { type: 1, value: 'status' },
+    ],
+    'extensions.sampleHealthInsuranceReview.errors.unsupportedUpload': [
+      { type: 0, value: '호스트가 지원되지 않는 업로드 방법을 반환했습니다(POST 필요).' },
+    ],
+    'extensions.sampleHealthInsuranceReview.page.description': [
+      { type: 0, value: '샘플 사용 사례 추가 기능 · v' },
+      { type: 1, value: 'version' },
+      { type: 0, value: ' — IDP 규칙 검증 파이프라인 기반 건강 보험 청구 검토' },
+    ],
+    'extensions.sampleHealthInsuranceReview.page.readOnlyBody': [
+      { type: 0, value: '이 기능의 구독이 활성 상태가 아닙니다. 보기는 표시되지만 데이터는 로드되지 않습니다.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.page.readOnlyHeader': [{ type: 0, value: '읽기 전용' }],
+    'extensions.sampleHealthInsuranceReview.page.title': [{ type: 0, value: '샘플: 건강 보험 검토' }],
+    'extensions.sampleHealthInsuranceReview.prefs.claimProperties': [{ type: 0, value: '청구 속성' }],
+    'extensions.sampleHealthInsuranceReview.prefs.confirm': [{ type: 0, value: '확인' }],
+    'extensions.sampleHealthInsuranceReview.prefs.pageSize': [{ type: 0, value: '페이지 크기' }],
+    'extensions.sampleHealthInsuranceReview.prefs.pageSizeOption': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '청구 ' }, { type: 7 }, { type: 0, value: '건' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.prefs.title': [{ type: 0, value: '기본 설정' }],
+    'extensions.sampleHealthInsuranceReview.prefs.visibleColumns': [{ type: 0, value: '표시할 열 선택' }],
+    'extensions.sampleHealthInsuranceReview.prefs.wrapLines': [{ type: 0, value: '줄 바꿈' }],
+    'extensions.sampleHealthInsuranceReview.prefs.wrapLinesDescription': [{ type: 0, value: '긴 셀 텍스트를 여러 줄로 줄 바꿈합니다.' }],
+    'extensions.sampleHealthInsuranceReview.recommendation.fail': [{ type: 0, value: '실패' }],
+    'extensions.sampleHealthInsuranceReview.recommendation.notFound': [{ type: 0, value: '정보 찾을 수 없음' }],
+    'extensions.sampleHealthInsuranceReview.recommendation.pass': [{ type: 0, value: '통과' }],
+    'extensions.sampleHealthInsuranceReview.status.all': [{ type: 0, value: '모든 상태' }],
+    'extensions.sampleHealthInsuranceReview.status.cleanClaim': [{ type: 0, value: '정상 청구' }],
+    'extensions.sampleHealthInsuranceReview.status.insufficientDocumentation': [{ type: 0, value: '서류 불충분' }],
+    'extensions.sampleHealthInsuranceReview.status.reviewRequired': [{ type: 0, value: '검토 필요' }],
+    'extensions.sampleHealthInsuranceReview.table.clearFilter': [{ type: 0, value: '필터 지우기' }],
+    'extensions.sampleHealthInsuranceReview.table.counter': [
+      { type: 0, value: '(' },
+      { type: 1, value: 'total' },
+      { type: 0, value: ')' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.counterSelected': [
+      { type: 0, value: '(' },
+      { type: 1, value: 'selected' },
+      { type: 0, value: '/' },
+      { type: 1, value: 'total' },
+      { type: 0, value: ')' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.counts': [{ type: 0, value: '통과 / 실패 / 찾을 수 없음' }],
+    'extensions.sampleHealthInsuranceReview.table.countsValue': [
+      { type: 1, value: 'pass' },
+      { type: 0, value: ' / ' },
+      { type: 1, value: 'fail' },
+      { type: 0, value: ' / ' },
+      { type: 1, value: 'notFound' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.delete': [{ type: 0, value: '삭제' }],
+    'extensions.sampleHealthInsuranceReview.table.document': [{ type: 0, value: '문서' }],
+    'extensions.sampleHealthInsuranceReview.table.emptyBody': [
+      { type: 8, value: 'code', children: [{ type: 1, value: 'profile' }] },
+      {
+        type: 0,
+        value:
+          ' 구성 프로필을 활성화한 다음 직접 준비한 사전 승인 패킷을 입력 버킷에 업로드하세요. 파일 이름은 프로필의 정책 클래스와 일치하도록 지정하세요(예: ',
+      },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'fileName' }] },
+      { type: 0, value: '). 규칙 검증이 실행되면 postRuleValidation 훅이 여기에 청구를 기록합니다.' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.emptyTitle': [{ type: 0, value: '아직 처리된 청구 없음' }],
+    'extensions.sampleHealthInsuranceReview.table.filterAriaLabel': [{ type: 0, value: '청구 필터링' }],
+    'extensions.sampleHealthInsuranceReview.table.filterPlaceholder': [{ type: 0, value: '청구 찾기' }],
+    'extensions.sampleHealthInsuranceReview.table.header': [{ type: 0, value: '처리된 청구' }],
+    'extensions.sampleHealthInsuranceReview.table.loading': [{ type: 0, value: '청구 로드 중…' }],
+    'extensions.sampleHealthInsuranceReview.table.matches': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '일치 ' }, { type: 7 }, { type: 0, value: '건' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.noMatches': [{ type: 0, value: '일치 항목 없음' }],
+    'extensions.sampleHealthInsuranceReview.table.policyTypes': [{ type: 0, value: '정책 유형' }],
+    'extensions.sampleHealthInsuranceReview.table.refresh': [{ type: 0, value: '새로 고침' }],
+    'extensions.sampleHealthInsuranceReview.table.selectClaim': [
+      { type: 1, value: 'documentId' },
+      { type: 0, value: ' 선택' },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.selectedClaims': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '청구 ' }, { type: 7 }, { type: 0, value: '건 선택됨' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.sampleHealthInsuranceReview.table.selectionGroupLabel': [{ type: 0, value: '청구 선택' }],
+    'extensions.sampleHealthInsuranceReview.table.status': [{ type: 0, value: '상태' }],
+    'extensions.sampleHealthInsuranceReview.table.totalRules': [{ type: 0, value: '총 규칙 수' }],
+    'extensions.sampleHealthInsuranceReview.table.updated': [{ type: 0, value: '업데이트됨' }],
+    'extensions.sampleHealthInsuranceReview.tabs.claims': [{ type: 0, value: '청구 대시보드' }],
+    'extensions.sampleHealthInsuranceReview.tabs.discovery': [{ type: 0, value: '규칙 디스커버리' }],
+    'extensions.sampleHealthInsuranceReview.window.allTime': [{ type: 0, value: '전체 기간' }],
+    'extensions.sampleHealthInsuranceReview.window.last24Hours': [{ type: 0, value: '지난 24시간' }],
+    'extensions.sampleHealthInsuranceReview.window.last28Days': [{ type: 0, value: '지난 28일' }],
+    'extensions.sampleHealthInsuranceReview.window.last7Days': [{ type: 0, value: '지난 7일' }],
   },
 };

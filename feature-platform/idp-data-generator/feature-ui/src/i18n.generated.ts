@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en, fr-CA.
+ * available to extensions). Locales: en, fr-CA, ko.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -254,5 +254,26 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.idpDataGenerator.page.seedDocsLink': [{ type: 0, value: 'Documentation du générateur SEED' }],
     'extensions.idpDataGenerator.page.testStudioLink': [{ type: 0, value: 'Aller au Studio de test → Jeux de tests' }],
     'extensions.idpDataGenerator.page.title': [{ type: 0, value: 'Générateur de jeux de tests' }],
+  },
+  ko: {
+    'extensions.idpDataGenerator.page.description': [
+      { type: 0, value: '레이블이 지정된 합성 테스트 세트 생성 · v' },
+      { type: 1, value: 'version' },
+    ],
+    'extensions.idpDataGenerator.page.howTo': [
+      { type: 8, value: 'b', children: [{ type: 0, value: '테스트 스튜디오 → 테스트 세트 → 테스트 세트 생성' }] },
+      { type: 0, value: '에서 생성을 시작하세요. 백그라운드 Job이 완료되면 생성된 테스트 세트가 테스트 세트 목록에 표시됩니다.' },
+    ],
+    'extensions.idpDataGenerator.page.intro': [
+      {
+        type: 0,
+        value:
+          '이 확장 기능은 액셀러레이터에 합성 테스트 세트 생성 기능을 추가합니다. 일반 언어로 작성한 설명이나 기존 구성 버전에서 레이블이 지정된 문서(PDF + 정답 데이터 JSON)를 생성합니다.',
+      },
+    ],
+    'extensions.idpDataGenerator.page.opensInNewTab': [{ type: 0, value: '새 탭에서 열림' }],
+    'extensions.idpDataGenerator.page.seedDocsLink': [{ type: 0, value: 'SEED 생성기 설명서' }],
+    'extensions.idpDataGenerator.page.testStudioLink': [{ type: 0, value: '테스트 스튜디오 → 테스트 세트로 이동' }],
+    'extensions.idpDataGenerator.page.title': [{ type: 0, value: '테스트 세트 생성기' }],
   },
 };

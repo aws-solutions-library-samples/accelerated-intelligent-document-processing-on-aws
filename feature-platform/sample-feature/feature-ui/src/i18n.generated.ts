@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en, fr-CA.
+ * available to extensions). Locales: en, fr-CA, ko.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -317,6 +317,60 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.docsByStatus.window.weeks': [
       { type: 1, value: 'count' },
       { type: 0, value: ' sem.' },
+    ],
+  },
+  ko: {
+    'extensions.docsByStatus.chart.ariaLabel': [{ type: 0, value: '문서 상태 분포' }],
+    'extensions.docsByStatus.chart.count': [{ type: 0, value: '개수' }],
+    'extensions.docsByStatus.chart.empty': [{ type: 0, value: '문서 없음' }],
+    'extensions.docsByStatus.chart.segment': [
+      { type: 2, value: 'count', style: null },
+      { type: 0, value: '(' },
+      { type: 1, value: 'percent' },
+      { type: 0, value: '%)' },
+    ],
+    'extensions.docsByStatus.chart.share': [{ type: 0, value: '비율' }],
+    'extensions.docsByStatus.chart.sharePercent': [
+      { type: 1, value: 'percent' },
+      { type: 0, value: '%' },
+    ],
+    'extensions.docsByStatus.page.description': [
+      { type: 0, value: '샘플 기능 애드온 · v' },
+      { type: 1, value: 'version' },
+      { type: 0, value: ' — IDP 추적 테이블의 실시간 개수' },
+    ],
+    'extensions.docsByStatus.page.noEndpoint': [{ type: 0, value: '기능 API 엔드포인트가 구성되지 않았습니다.' }],
+    'extensions.docsByStatus.page.refresh': [{ type: 0, value: '새로 고침' }],
+    'extensions.docsByStatus.page.title': [{ type: 0, value: '샘플: 문서 상태' }],
+    'extensions.docsByStatus.status.cancelled': [{ type: 0, value: '취소됨' }],
+    'extensions.docsByStatus.status.classifying': [{ type: 0, value: '분류 중' }],
+    'extensions.docsByStatus.status.completed': [{ type: 0, value: '완료됨' }],
+    'extensions.docsByStatus.status.extracting': [{ type: 0, value: '추출 중' }],
+    'extensions.docsByStatus.status.failed': [{ type: 0, value: '실패' }],
+    'extensions.docsByStatus.status.hitlPending': [{ type: 0, value: '사람 검토 대기 중' }],
+    'extensions.docsByStatus.status.new': [{ type: 0, value: '신규' }],
+    'extensions.docsByStatus.status.ocr': [{ type: 0, value: 'OCR' }],
+    'extensions.docsByStatus.status.postprocessing': [{ type: 0, value: '후처리 중' }],
+    'extensions.docsByStatus.status.queued': [{ type: 0, value: '대기 중' }],
+    'extensions.docsByStatus.status.running': [{ type: 0, value: '실행 중' }],
+    'extensions.docsByStatus.summary.asOf': [{ type: 0, value: '기준 시점' }],
+    'extensions.docsByStatus.summary.total': [{ type: 0, value: '합계' }],
+    'extensions.docsByStatus.summary.window': [{ type: 0, value: '기간' }],
+    'extensions.docsByStatus.window.allTime': [{ type: 0, value: '전체 기간' }],
+    'extensions.docsByStatus.window.days': [
+      { type: 1, value: 'count' },
+      { type: 0, value: '일' },
+    ],
+    'extensions.docsByStatus.window.hours': [
+      { type: 1, value: 'count' },
+      { type: 0, value: '시간' },
+    ],
+    'extensions.docsByStatus.window.last24Hours': [{ type: 0, value: '지난 24시간' }],
+    'extensions.docsByStatus.window.last28Days': [{ type: 0, value: '지난 28일' }],
+    'extensions.docsByStatus.window.last7Days': [{ type: 0, value: '지난 7일' }],
+    'extensions.docsByStatus.window.weeks': [
+      { type: 1, value: 'count' },
+      { type: 0, value: '주' },
     ],
   },
 };
