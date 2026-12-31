@@ -1312,7 +1312,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       { type: 8, value: 'b', children: [{ type: 1, value: 'initiating' }] },
       { type: 0, value: '(시작, 마스킹 포함) 및 ' },
       { type: 8, value: 'b', children: [{ type: 1, value: 'companion' }] },
-      { type: 0, value: '(보조, 마스킹된 사본 처리)이(가) 생성됩니다. 둘 다 비활성 상태로 시작합니다.' },
+      { type: 0, value: '(동반, 마스킹된 사본 처리)이(가) 생성됩니다. 둘 다 비활성 상태로 시작합니다.' },
     ],
     'extensions.piiAnonymizer.pairing.willCreateTokenize': [
       { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
@@ -1437,7 +1437,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.piiAnonymizer.tokenize.blueprintMode': [
       { type: 0, value: '기본 프로필은 블루프린트 모드로 실행되고, 이 프로필은 파이프라인 모드로 실행됩니다.' },
     ],
-    'extensions.piiAnonymizer.tokenize.llmNeedsModel': [{ type: 0, value: 'LLM 감지 방법에는 모델이 필요합니다.' }],
+    'extensions.piiAnonymizer.tokenize.llmNeedsModel': [{ type: 0, value: 'LLM 탐지 방법에는 모델이 필요합니다.' }],
     'extensions.piiAnonymizer.tokenize.ocrBackend': [
       { type: 0, value: '기본 프로필은 ' },
       { type: 1, value: 'backend' },

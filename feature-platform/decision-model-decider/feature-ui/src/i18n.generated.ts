@@ -303,7 +303,7 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       {
         type: 0,
         value:
-          '은(는) split-then-classify 전략에서 섹션 분류를 의사 결정 모델로 설정하고, 이 함수를 엔드포인트로 사용합니다. 설치해도 활성 구성은 변경되지 않았습니다. 구성 페이지에서 검토한 후 활성화하거나, 섹션 분류 설정을 사용 중인 프로필에 복사하세요.',
+          '은(는) 분할 후 분류 전략에서 섹션 분류를 의사 결정 모델로 설정하고, 이 함수를 엔드포인트로 사용합니다. 설치해도 활성 구성은 변경되지 않았습니다. 구성 페이지에서 검토한 후 활성화하거나, 섹션 분류 설정을 사용 중인 프로필에 복사하세요.',
       },
     ],
     'extensions.decisionModelDecider.page.title': [{ type: 0, value: '의사 결정 모델: Strands Decider' }],

@@ -19492,7 +19492,7 @@
     "sourceHash": "a39cb7779bb168df"
   },
   "extensions.decisionModelDecider.page.profileNote": {
-    "message": "설치된 구성 프로필 <code>{profile}</code>은(는) split-then-classify 전략에서 섹션 분류를 의사 결정 모델로 설정하고, 이 함수를 엔드포인트로 사용합니다. 설치해도 활성 구성은 변경되지 않았습니다. 구성 페이지에서 검토한 후 활성화하거나, 섹션 분류 설정을 사용 중인 프로필에 복사하세요.",
+    "message": "설치된 구성 프로필 <code>{profile}</code>은(는) 분할 후 분류 전략에서 섹션 분류를 의사 결정 모델로 설정하고, 이 함수를 엔드포인트로 사용합니다. 설치해도 활성 구성은 변경되지 않았습니다. 구성 페이지에서 검토한 후 활성화하거나, 섹션 분류 설정을 사용 중인 프로필에 복사하세요.",
     "sourceHash": "194577d141222530"
   },
   "extensions.decisionModelDecider.page.title": {
@@ -20000,7 +20000,7 @@
     "sourceHash": "a0fb5b0604d9d27e"
   },
   "extensions.piiAnonymizer.pairing.willCreatePair": {
-    "message": "<b>{initiating}</b>(시작, 마스킹 포함) 및 <b>{companion}</b>(보조, 마스킹된 사본 처리)이(가) 생성됩니다. 둘 다 비활성 상태로 시작합니다.",
+    "message": "<b>{initiating}</b>(시작, 마스킹 포함) 및 <b>{companion}</b>(동반, 마스킹된 사본 처리)이(가) 생성됩니다. 둘 다 비활성 상태로 시작합니다.",
     "sourceHash": "f1afd52968dfb857"
   },
   "extensions.piiAnonymizer.pairing.willCreateTokenize": {
@@ -20168,7 +20168,7 @@
     "sourceHash": "0def0607c2390d76"
   },
   "extensions.piiAnonymizer.tokenize.llmNeedsModel": {
-    "message": "LLM 감지 방법에는 모델이 필요합니다.",
+    "message": "LLM 탐지 방법에는 모델이 필요합니다.",
     "sourceHash": "c8859541017ebcbf"
   },
   "extensions.piiAnonymizer.tokenize.ocrBackend": {
