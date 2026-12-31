@@ -49,9 +49,8 @@ account's credentials can expire during a long run; start with a fresh session.
 
 1. **GovCloud test of the release candidate.** Confirm that the release candidate's
    commit (the `develop` head with the final `VERSION`) has passed the GovCloud test:
-   the "GovCloud integration tests (PASS)" post in the CI/CD Slack channel, or, while
-   `govcloud_deploy` cannot complete on its runner, a passing
-   `make transform-deploy-test-govcloud REGION=us-gov-west-1`. If neither exists, stop
+   the "GovCloud integration tests (PASS)" post in the CI/CD Slack channel, or a
+   passing `make transform-deploy-test-govcloud REGION=us-gov-west-1` run by hand. If neither exists, stop
    and ask; `make release` tags, so this cannot wait until after it, and it checks
    nothing itself (the result is a Slack post, not something the script can read).
    The pass must cover the commit being released: CI asks once, when `VERSION` turns

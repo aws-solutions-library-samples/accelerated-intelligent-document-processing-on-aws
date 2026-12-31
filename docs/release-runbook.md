@@ -358,7 +358,7 @@ anything.
 
 #### First: a passing GovCloud test of the release candidate
 
-The GovCloud deploy test is a manual job (`govcloud_deploy`) in the GitLab pipeline,
+The GovCloud deploy test is a manual job (`govcloud_validation`) in the GitLab pipeline,
 and only a person on the GovCloud access list can start it. So that the right people
 start it on the right pipeline, the `govcloud_test_request` job posts a request to
 the CI/CD Slack channel when a pipeline needs one:
@@ -373,18 +373,17 @@ the CI/CD Slack channel when a pipeline needs one:
   this is the one post per release. Tagging by hand as Step 5 shows pushes no `main`,
   so it starts no such pipeline.
 
-⚠️ **`govcloud_deploy` cannot complete on its current runner.** Its image build needs
-the docker-in-docker service, which must run privileged, and the GovCloud runner is
-not privileged, so the job fails before it publishes or deploys anything and no PASS
-can arrive from the pipeline. Until the job has a privileged runner, treat the request
-as the prompt to run the same test by hand from a host with Docker and GovCloud
-credentials, `make transform-deploy-test-govcloud REGION=us-gov-west-1` (see
-`.claude/skills/transform-deploy-test/SKILL.md`), and wait for that run to pass
-instead.
+The request asks a tester to press `govcloud_validation` on that pipeline. It starts
+a child pipeline that builds the container images on a privileged commercial runner
+and then deploys, tests and tears down in GovCloud from the GovCloud runner, which
+cannot run Docker itself. If it cannot run or complete (for example, when the person
+pressing the button is not on the GovCloud runner access list), run the same test by hand from a host with Docker and
+GovCloud credentials, `make transform-deploy-test-govcloud REGION=us-gov-west-1` (see
+`.claude/skills/transform-deploy-test/SKILL.md`).
 
 Before tagging, wait for a passing GovCloud test of the release candidate's commit:
-the **GovCloud integration tests (PASS)** post once the pipeline job can run, and
-the hand-run test above until then. The pass must cover the commit you release:
+the **GovCloud integration tests (PASS)** post from the pipeline, or a pass of the
+hand-run test above. The pass must cover the commit you release:
 the request goes out once, when `VERSION` turns final, so if `develop` has moved
 since, ask again for its head with Run pipeline on `develop` and
 `REQUEST_GOVCLOUD_TEST=true`. A FAIL is a reason to stop and fix before tagging. With `make release` that means before running it, since it tags as well

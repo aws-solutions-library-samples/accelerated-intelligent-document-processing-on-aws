@@ -5,9 +5,11 @@
 
 Why this exists
 ---------------
-``govcloud_deploy`` in ``.gitlab-ci.yml`` is a manual job, and only a person on the
-GovCloud access list can start it: the GovCloud runners refuse a project access
-token or a bot account before the repository is cloned. So the GovCloud test cannot
+``govcloud_validation`` in ``.gitlab-ci.yml`` is a manual job that starts the
+GovCloud child pipeline (``.gitlab/govcloud.yml``) as the person who presses it, and
+only a person on the GovCloud access list can usefully press it: the GovCloud
+runners refuse a project access token or a bot account before the repository is
+cloned. So the GovCloud test cannot
 be started automatically. What can be automated is telling the right people which
 pipeline needs it, with a link to that exact pipeline, which is what this script
 does. It runs in the ``govcloud_test_request`` job, on the standard runner, as soon
@@ -28,7 +30,7 @@ The three kinds of request differ in both ``status`` (:data:`STATUS_CANDIDATE`,
 candidate v1.2.3``, ``release v1.2.3``, ``requested via ...``).
 
 The job's ``rules:`` decide whether the job exists at all (only where
-``govcloud_deploy`` exists); this decides whether the job posts.
+``govcloud_validation`` exists); this decides whether the job posts.
 
 What it posts
 -------------
@@ -95,16 +97,17 @@ STATUS = "GovCloud test needed"
 STATUS_CANDIDATE = f"{STATUS}: release candidate"
 STATUS_RELEASE = f"{STATUS}: release"
 STATUS_REQUESTED = f"{STATUS}: requested"
-#: Delete this caveat, and its mention in INSTRUCTIONS, once govcloud_deploy has a
-#: privileged runner (see `.docker_in_docker_service` in `.gitlab-ci.yml`).
+#: The hand-run route, for when the child pipeline cannot run or complete (for
+#: example when the person pressing the button is not on the GovCloud access list).
 RUNNER_CAVEAT = (
-    "Until govcloud_deploy has a privileged runner it cannot complete: run "
-    "make transform-deploy-test-govcloud REGION=us-gov-west-1 by hand from a host "
-    "with Docker and GovCloud credentials instead, and post the result here"
+    "If it cannot run, run make transform-deploy-test-govcloud "
+    "REGION=us-gov-west-1 by hand from a host with Docker and GovCloud credentials "
+    "instead, and post the result here"
 )
 INSTRUCTIONS = (
-    f"{RUNNER_CAVEAT}. Once it can: click ▶ on govcloud_deploy in this pipeline; "
-    "the result posts here when teardown finishes"
+    "Click ▶ on govcloud_validation in this pipeline: it builds the images on a "
+    "commercial runner, then deploys, tests and tears down in GovCloud, and the "
+    f"result posts here when teardown finishes. {RUNNER_CAVEAT}"
 )
 TIMEOUT_SECONDS = 15
 

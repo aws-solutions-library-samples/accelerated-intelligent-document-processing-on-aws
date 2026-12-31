@@ -316,16 +316,30 @@ def test_the_unified_pull_policy_names_only_the_stacks_repository() -> None:
 
 
 def test_the_dmn_engine_version_follows_its_image() -> None:
-    """A SnapStart version is published once; it follows a new image only if the
+    """A version is published once; it follows a new image only if the
     version resource's properties change with the digest."""
     resources = _resources(STACKS["WORKFLOWSSTACK"])
     engine = resources["DmnEngineFunction"]
-    assert engine["Properties"]["SnapStart"] == {"ApplyOn": "PublishedVersions"}
     token = _sub_text(_image_uri(engine)).split("@", 1)[1]
     description = _sub_text(
         resources["DmnEngineFunctionVersion"]["Properties"]["Description"]
     )
     assert description and token in description
+
+
+def test_dmn_engine_uses_snapstart_only_in_the_commercial_partition() -> None:
+    workflows = load_template(STACKS["WORKFLOWSSTACK"], root=REPO)
+    assert workflows["Conditions"]["UseDmnSnapStart"] == {
+        "Fn::Equals": [{"Fn::Ref": "AWS::Partition"}, "aws"]
+    }
+    engine = workflows["Resources"]["DmnEngineFunction"]["Properties"]
+    assert engine["SnapStart"] == {
+        "Fn::If": [
+            "UseDmnSnapStart",
+            {"ApplyOn": "PublishedVersions"},
+            {"Fn::Ref": "AWS::NoValue"},
+        ]
+    }
 
 
 # --------------------------------------------------------------------------- #

@@ -73,9 +73,9 @@ JSONata runs only inside Step Functions, and FEEL runs only inside the DMN engin
 
 The engine is `nested/workflows/src/dmn_engine`, a Maven project around Apache KIE Drools
 DMN 10.2.0 (Apache-2.0). It evaluates every hit policy, full FEEL, literal expressions,
-business knowledge models and decision requirement graphs. It runs in a Java 21 Lambda
-with SnapStart. A static initializer compiles and evaluates a small model, so the snapshot
-holds a warmed engine.
+business knowledge models and decision requirement graphs. It runs in a Java 21 Lambda.
+A static initializer compiles and evaluates a small model so the SnapStart snapshot
+holds a warmed engine where SnapStart is available. The GovCloud deployment omits SnapStart.
 
 It is registered as `kie` in `idp_common.decision_tables.ENGINES`, beside `builtin`, and
 implements the same `Engine` protocol. The client is
@@ -88,8 +88,7 @@ has a JDK, and the publisher must not need one. So the publisher builds the engi
 with Maven inside the pinned Maven container, running the engine's JUnit suite as it
 does, and packages the jar into an arm64 container image on the AWS Lambda java21 base,
 as it does every function's image. The root stack's image bootstrap copies the image
-into the stack's repository, and the function pulls it by digest. SnapStart applies to
-an image on that base, so the function keeps it. Locally, `make -C nested/workflows
+into the stack's repository, and the function pulls it by digest. Locally, `make -C nested/workflows
 dmn-engine` runs Maven and the engine's JUnit suite in a `maven:3-amazoncorretto-21`
 container, so a developer needs Docker but no JDK.
 
@@ -1635,7 +1634,7 @@ compile and at activation), not by CloudFormation, so deleting the stack does no
 | Id | Item | Status |
 |---|---|---|
 | A-26 | A document with `evaluate.language: jsonata` is valid DSL | Verified for documents; a runtime that cannot evaluate jq is not conformant, which is why the format is our own |
-| A-29 | KIE cold start with SnapStart and warm latency are acceptable | Unmeasured. Measured in M1 on the deployed engine |
+| A-29 | KIE cold start with SnapStart (commercial partition; GovCloud runs without SnapStart) and warm latency are acceptable | Unmeasured. Measured in M1 on the deployed engine |
 | A-4 | Tracking row fields `ObjectStatus` and `HITLStatus` hold a document's terminal status | Verified from code: the row is `PK = doc#<input key>`, `SK = none`, with `ObjectStatus` (the `Status` value) and `HITLStatus` (`in_review`, `complete` or `rejected` for review queues), written by `idp_common.dynamodb.service`. Not yet observed on a deployed stack |
 | — | A run_profile step resolves on a deployed stack | Unverified. The submitter and the signal are tested against moto and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_document.py` exercises a deployed stack and has not been run |
 | — | The engine Lambda has no network access | Not yet. It runs outside a VPC, so it has the Lambda default egress. Its role grants only its own logs and X-Ray trace segments, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |

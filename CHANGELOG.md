@@ -7,10 +7,12 @@ SPDX-License-Identifier: MIT-0
 
 ### Added
 
+- **A host without Docker can publish images built on another host.** Build the OCI layout with `python3 -m idp_sdk._core.prebuilt_images_cli build`, then set `IDP_PREBUILT_IMAGES` to the layout directory before publishing. The publisher verifies the layout against the checkout before uploading it. See [Publishing images built on another host](docs/deployment.md#publishing-images-built-on-another-host-idp_prebuilt_images).
 - **Korean demo videos.** Three narrated Korean demos with English subtitles, from a one-minute clip to a four-minute product tour, are on the [Demo Videos](docs/demo-videos.md#korean) page, and the one-minute clip is in [Interface language](docs/web-ui.md#interface-language).
 
 ### Fixed
 
+- **GovCloud publishes the workflows template without enabling Lambda SnapStart on the DMN engine.** The Java container image retains its published version and live alias in GovCloud.
 - **Two npm dependencies updated for HIGH advisories.** The web UI takes js-yaml 4.3.3 (GHSA-2xrw-5p2q-h55j), which several of its pages use to read YAML, so it ships in the UI bundle, and the docs site takes the same release at build time; the web UI's development tooling takes ws 8.23.4 (GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr, both fixed from 8.23.2), which is not part of the UI bundle.
 
 - **The upgrade neutraliser's release snapshot includes 0.7.1.** The committed list of released templates it reads (`scripts/upgrade_source_releases.json`) had not been refreshed for 0.7.1, which failed its test on `develop`; the template blocks derived from it are unchanged.

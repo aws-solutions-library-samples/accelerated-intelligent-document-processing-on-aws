@@ -302,7 +302,7 @@ def test_it_falls_back_to_the_result_workflow_in_that_workflows_keys(tmp_path):
     assert payload["job_url"] == BASE_ENV["CI_PIPELINE_URL"]
     assert "release candidate v1.2.3" in payload["summary"]
     assert "/-/merge_requests/17" in payload["summary"]
-    assert "govcloud_deploy" in payload["summary"]
+    assert "govcloud_validation" in payload["summary"]
 
 
 @pytest.mark.unit
@@ -442,12 +442,28 @@ def test_dry_run_with_no_webhook_says_so(tmp_path, capsys):
 
 
 # --------------------------------------------------------------------------- #
-# The GitLab job: it exists only where govcloud_deploy does.
+# The GitLab job: it exists only where the govcloud_validation button does.
 # --------------------------------------------------------------------------- #
+
+#: The button the request asks testers to press, in .gitlab-ci.yml. It starts the
+#: child pipeline in .gitlab/govcloud.yml, which holds the GovCloud jobs.
+BUTTON = "govcloud_validation"
+FOLLOW_UPS = (
+    "govcloud_deploy",
+    "govcloud_test",
+    "govcloud_teardown",
+    "govcloud_notification",
+)
 
 
 def _ci() -> dict:
     return yaml.safe_load((REPO_ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8"))
+
+
+def _child() -> dict:
+    return yaml.safe_load(
+        (REPO_ROOT / ".gitlab" / "govcloud.yml").read_text(encoding="utf-8")
+    )
 
 
 def _outcome(rules: list[dict], env: dict[str, str], changed: set[str]) -> str:
@@ -586,24 +602,21 @@ def test_the_request_job_exists_only_where_the_deploy_button_does(name):
     env, changed, expected = PIPELINES[name]
     ci = _ci()
     request = _outcome(ci["govcloud_test_request"]["rules"], env, changed)
-    deploy = _outcome(ci["govcloud_deploy"]["rules"], env, changed)
+    button = _outcome(ci[BUTTON]["rules"], env, changed)
     assert (request != "never") is expected, (name, request)
     if request != "never":
-        assert deploy == "manual", f"{name}: a request with no govcloud_deploy button"
-        # The rest of the chain exists too, so the result reaches Slack.
-        for follow_up in (
-            "govcloud_test",
-            "govcloud_teardown",
-            "govcloud_notification",
-        ):
-            outcome = _outcome(ci[follow_up]["rules"], env, changed)
-            assert outcome != "never", f"{name}: no {follow_up} after the button"
+        assert button == "manual", f"{name}: a request with no {BUTTON} button"
+        # The rest of the chain exists too, so the result reaches Slack: the child
+        # pipeline's jobs carry no rules of their own, so the button starts them all.
+        child = _child()
+        for follow_up in FOLLOW_UPS:
+            assert "rules" not in child[follow_up], f"{name}: {follow_up} has rules"
 
 
 @pytest.mark.unit
 def test_the_deploy_button_on_main_stays_manual_and_off_schedules():
-    """The one change to the existing GovCloud jobs: they also exist on main."""
-    rules = _ci()["govcloud_deploy"]["rules"]
+    """The GovCloud button also exists on main, and is still manual there."""
+    rules = _ci()[BUTTON]["rules"]
     main_push = _outcome(rules, {**ROLE, **MAIN_PUSH}, set())
     assert main_push == "manual"
     for rule in rules:

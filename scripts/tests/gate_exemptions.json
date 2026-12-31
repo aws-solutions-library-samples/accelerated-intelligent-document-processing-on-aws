@@ -2149,6 +2149,15 @@
       "memberKind": "path",
       "ratchetEvidence": "scripts/tests/test_classification_prompt_copies_in_sync.py"
     },
+    "scripts/tests/test_classification_setting_values.py::GITLAB_TRIGGER_STRATEGY_EXEMPTION": {
+      "kind": "exemption",
+      "memberKind": "one YAML key path and value in the GitLab pipeline",
+      "turnsOff": "classification value validation for the mirror strategy under the GovCloud GitLab child pipeline trigger",
+      "premise": ["JUDGEMENT"],
+      "ratchet": "non-vacuity",
+      "reason": "GitLab's trigger.strategy controls how a bridge reports child pipeline status. The scan locates the exact YAML key and checks its value. The owning gate asserts that it matches a real finding and still reports the same scalar in a classification block.",
+      "ratchetEvidence": "scripts/tests/test_classification_setting_values.py"
+    },
     "scripts/tests/test_config_head_writers.py::_KNOWN_UNPRESERVED_HEAD_WRITERS": {
       "kind": "exemption",
       "memberKind": "write site (source path plus the enclosing function name)",

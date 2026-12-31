@@ -160,7 +160,7 @@ nightly schedule or on request.
 | **integration_tests** | Full stack deploy + primary suite (the numbered steps) on the **primary shared stack**. The deployment-variant probes run here only on the **weekly variant-probe schedule** — see below. | Yes (deploys) | ~1 hour; longer with the probes |
 | **integration_tests** (`integration_marked_tests`) | The pytest `integration` marker tier⁶, `make test-integration-all`, advisory: real Bedrock, Textract and bedrock-mantle calls, no stack deployed and no resource created; on the scheduled `develop` pipeline (not the weekly variant-probe, region, Terraform or load-probe schedules) and as a manual button on a push to `develop` | Yes (Bedrock, Textract, through the job's own role) | `needs: []`, so it waits for nothing; inside a 1-hour job |
 | **ux_review** | `ux_test_build` (builds the MR's `src/ui`) and `ai_ux_test` (advisory UX test with video)³, only on non-Draft MRs to `develop` that change `src/ui/`; `ai_ux_test_stories` (advisory first-time-user stories)⁴, only on non-Draft MRs to `develop` that change `CHANGELOG.md` | Yes (Bedrock, Polly; reads the review stack) | ~20–30 min, UI MRs only; the stories job stops at its precheck in about a minute on most CHANGELOG MRs, and otherwise keeps to the catalogue's deadline inside a 60-minute job |
-| **integration_tests** (`govcloud_test_request`) | Advisory: posts a "GovCloud test needed" request to Slack with a link to the pipeline, for the release candidate (a `develop` push or MR to it that changes `VERSION` to a final version), the release (the `main` push `make release` makes), or on request; only where the manual `govcloud_deploy` exists - see "GovCloud test request" below | No | `needs: []`, seconds |
+| **integration_tests** (`govcloud_test_request`) | Advisory: posts a "GovCloud test needed" request to Slack with a link to the pipeline, for the release candidate (a `develop` push or MR to it that changes `VERSION` to a final version), the release (the `main` push `make release` makes), or on request; only where the manual `govcloud_validation` exists - see "GovCloud test request" below | No | `needs: []`, seconds |
 | **integration_tests** (`load_probe`) | The load probe, only on the **weekly load-probe schedule** (`IDP_RUN_LOAD_PROBE=true`): through CodeBuild, it updates the long-lived `idp-loadprobe` stack to the run's template, then probes it; that schedule runs no primary suite — see "Weekly load probe" below | Yes (updates one long-lived stack, processes documents) | under an hour, capped by an estimated-cost limit |
 | **notify** | `nightly_notification`: on a scheduled pipeline, posts the result to Slack when `integration_tests` did not | No | seconds |
 | **ux_nightly** | `ai_ux_test_stories_nightly` (the nightly story set, tier `p0`, in parallel shards, and every tier on the weekly full-set night), then `ai_ux_test_stories_digest` (merges the shards into the night's digest and, on the schedule, compares it with earlier scheduled nights)⁴; on the scheduled `develop` pipeline (not the weekly variant-probe or region schedules, nor the nightly Terraform schedule), on a manual one with `UX_TEST_STORIES_RUN=all`, and as a manual button on a push to `develop` | Yes for the shards (Bedrock, Polly; they read the review stack); the digest needs none | after `notify`, so `nightly_notification` never waits for it; each shard keeps to a dollar cap derived from its flows and to the catalogue's deadline inside a 120-minute job |
@@ -1333,10 +1333,14 @@ validates the configurations without touching AWS, and the same command without
 
 ### GovCloud test request
 
-The real-GovCloud `--govcloud` deploy test is three jobs on the GovCloud runners
-(`govcloud_deploy`, `govcloud_test`, `govcloud_teardown`), and `govcloud_deploy` is a
-manual button that only a person on the GovCloud access list can press: a project
-access token or a bot account is refused before the clone. The test therefore cannot
+The real-GovCloud `--govcloud` deploy test is a child pipeline,
+`.gitlab/govcloud.yml`: an image build on the privileged commercial `sandbox:amd64`
+runner (`govcloud_build_images`), then three jobs on the GovCloud runners
+(`govcloud_deploy`, `govcloud_test`, `govcloud_teardown`). It is started by
+`govcloud_validation`, a manual button in `.gitlab-ci.yml` that starts the child as
+the person who presses it, and only a person on the GovCloud access list can press it
+usefully: the GovCloud runners refuse a project access token or a bot account before
+the clone. The test therefore cannot
 start itself. `govcloud_test_request` tells the GovCloud testers which pipeline needs
 it: it posts to Slack, with a link to that exact pipeline, as soon as the pipeline
 starts (`needs: []`). It runs on the standard runner and declares no `environment`
@@ -1346,14 +1350,14 @@ is advisory (`allow_failure: true`, and `scripts/sdlc/request_govcloud_test.py` 
 `govcloud_notification`, as **GovCloud integration tests (PASS)** or **(FAIL)**, once
 teardown finishes.
 
-⚠️ **The button the request points at cannot complete today.** `govcloud_deploy`
-needs the docker-in-docker service for its image build, which must run privileged,
-and its `gov:amd64` runner is not, so it fails at the toolchain check before it
-publishes or deploys anything (see the comment on `.docker_in_docker_service` in
-`.gitlab-ci.yml`, and the `--govcloud` item under "Fast-gate additions" below). Until it has a
-privileged runner, the request is the prompt to run the same test by hand,
-`make transform-deploy-test-govcloud REGION=us-gov-west-1`, from a host with Docker
-and GovCloud credentials, and the release runbook waits for that run's pass.
+The image build runs on the commercial runner because the docker-in-docker service
+cannot start on the unprivileged `gov:amd64` runner (see the comment on
+`.docker_in_docker_service` in `.gitlab-ci.yml`, and the `--govcloud` item under
+"Fast-gate additions" below), and the deploy publishes that build through
+`IDP_PREBUILT_IMAGES` with no Docker. For when the child pipeline cannot run, the
+request also names the hand-run fallback,
+`make transform-deploy-test-govcloud REGION=us-gov-west-1` from a host with Docker and
+GovCloud credentials, and the release runbook accepts either run's pass.
 
 It asks at two points of a release, and the post's `status` and `reason` say which:
 
@@ -1385,7 +1389,7 @@ The job's rules, in order. The first that matches decides:
    `changes: [VERSION]`;
 7. otherwise never.
 
-Every pipeline that matches 3 to 6 also has `govcloud_deploy` as a manual job, and
+Every pipeline that matches 3 to 6 also has `govcloud_validation` as a manual job, and
 `scripts/tests/test_request_govcloud_test.py` checks that over a set of pipeline
 shapes. `changes:` compares an MR's whole diff with its target on a merge request
 pipeline, and a branch push with the previous push to that branch. For any other
@@ -1408,7 +1412,7 @@ Builder webhook variable is a string:
 | `pipeline_url` | `CI_PIPELINE_URL`, the pipeline whose button to press |
 | `mr_url` | the merge request's URL on a merge request pipeline, otherwise an empty string |
 | `reason` | as above, followed by the merge request's title in parentheses when there is one |
-| `instructions` | while `govcloud_deploy` cannot complete on its runner, a sentence asking for the hand-run `make transform-deploy-test-govcloud REGION=us-gov-west-1` instead, then `Once it can: click ▶ on govcloud_deploy in this pipeline; the result posts here when teardown finishes` |
+| `instructions` | `Click ▶ on govcloud_validation in this pipeline: it builds the images on a commercial runner, then deploys, tests and tears down in GovCloud, and the result posts here when teardown finishes.`, followed by a sentence naming the hand-run `make transform-deploy-test-govcloud REGION=us-gov-west-1` for when it cannot run |
 
 `python3 scripts/sdlc/request_govcloud_test.py --dry-run` prints the payload and the
 variable it would post to, and posts nothing.
@@ -4234,24 +4238,21 @@ additions.
       availability, the BDA project rejection) — that needs
       `REGION=us-gov-west-1` against a GovCloud account, which the runner
       supports unchanged. The real-GovCloud `--govcloud` run is wired into
-      GitLab as three manual jobs on the GovCloud runners (`govcloud_deploy`,
+      GitLab as three jobs on the GovCloud runners (`govcloud_deploy`,
       `govcloud_test`, `govcloud_teardown`), split because those runners'
-      credentials last one hour and a whole run takes longer. Not a gate.
-      They exist on `develop`, `main` and MR-to-`develop` pipelines, and
-      `govcloud_test_request` asks the GovCloud testers in Slack to press
-      the button for a release candidate and for a release (see "GovCloud
-      test request").
-      ⚠️ `govcloud_deploy` cannot build its container images on its current
-      runner, so starting it gets a failed run: the build needs the
-      docker-in-docker service, which must run privileged, and the
-      `gov:amd64` runner is not privileged, so `dockerd` never starts and the
-      job fails at the toolchain check in `scripts/setup_build_tools.sh`,
-      before anything is published or deployed (see the comment on
-      `.docker_in_docker_service` in `.gitlab-ci.yml`). Until the job has a
-      privileged GovCloud runner or no longer needs docker-in-docker, test the
-      GovCloud template with the `--govcloud` transform deploy test run by
-      hand, `make transform-deploy-test-govcloud REGION=us-gov-west-1`, from a
-      host with Docker and GovCloud credentials.
+      credentials last one hour and a whole run takes longer, after a fourth,
+      `govcloud_build_images`, on the privileged commercial `sandbox:amd64`
+      runner, which builds the container images the deploy publishes through
+      `IDP_PREBUILT_IMAGES`, because the GovCloud runners cannot run Docker.
+      The optional manual `govcloud_validation` trigger starts the child
+      pipeline as the person who plays it. The child deploys after the image
+      build succeeds. Not a gate. The trigger exists on `develop`, `main` and
+      MR-to-`develop` pipelines, and `govcloud_test_request` asks the GovCloud
+      testers in Slack to press it for a release candidate and for a release
+      (see "GovCloud test request"). For when the child pipeline cannot
+      run, the hand-run `--govcloud` transform deploy test,
+      `make transform-deploy-test-govcloud REGION=us-gov-west-1` from a host
+      with Docker and GovCloud credentials, stays the fallback.
 - [x] **Register the `pytest.mark.unit` marker repo-wide.** A minimal repo-root
       `pytest.ini` registers the `unit` / `integration` markers, so the ~12
       per-Lambda/resolver dirs without their own config no longer emit
