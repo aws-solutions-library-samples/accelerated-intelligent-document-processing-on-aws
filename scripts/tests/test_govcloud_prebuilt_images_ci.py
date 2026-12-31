@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from repo_files import tracked_paths
 
 from idp_sdk._core.prebuilt_images import SCAN_INPUTS, work_dir_for
 
@@ -372,27 +373,18 @@ PRESS_PATTERNS = re.compile(
 def test_nothing_in_the_tree_presses_the_govcloud_button():
     """Automation never plays govcloud_validation: only a person on the GovCloud
     access list does. No CI file, script or make target plays any manual job, so a
-    change that starts to fails here and has to argue with the rule."""
-    tracked = subprocess.run(
-        [
-            "git",
-            "ls-files",
-            "-z",
-            ".gitlab-ci.yml",
-            ".gitlab",
-            "scripts",
-            "Makefile",
-            "make",
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split("\0")
+    change that starts to play one fails here and has to argue with the rule."""
+    scopes = (".gitlab-ci.yml", ".gitlab/", "scripts/", "Makefile", "make/")
+    candidates = [
+        path
+        for path in tracked_paths(ROOT, "*")
+        if path.relative_to(ROOT).as_posix().startswith(scopes)
+    ]
+    assert any(p.name == "request_govcloud_test.py" for p in candidates)
     hits = []
     this_file = Path(__file__).resolve()
-    for name in filter(None, tracked):
-        path = ROOT / name
+    for path in candidates:
+        name = path.relative_to(ROOT).as_posix()
         if path.resolve() == this_file or path.suffix in {".png", ".jpg", ".mp4"}:
             continue
         try:

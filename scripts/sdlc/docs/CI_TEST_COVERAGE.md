@@ -1385,8 +1385,10 @@ a CI file, script or make target in the tree plays a manual job.
    after the build finds the artifact expired and fails at `govcloud_deploy`; start
    a new pipeline with `REQUEST_GOVCLOUD_TEST=true` instead.
 
-Every job in the chain is `interruptible: false`, so a newer push does not cancel a
-build somebody is about to be asked to test, or a GovCloud deploy in progress. All
+Every job in the chain that does work declares `interruptible: false`, and the
+trigger jobs and notifications take GitLab's default, which is the same, so a newer
+push does not cancel a build somebody is about to be asked to test, or a GovCloud
+deploy in progress. All
 of it is advisory: `govcloud_prepare`, the button and the request allow failure, the
 script exits 0 whatever Slack answers, and none of these jobs is in `SHARED_GATES`.
 The check and the request run on the standard runner and declare no `environment`
@@ -1423,7 +1425,11 @@ that starts the child sets `GOVCLOUD_TEST_REASON`, which `--check` reads:
    variable, set on Run pipeline; saved as a project variable it would start a build
    on every such pipeline;
 4. `label` on a merge request pipeline targeting `develop` whose labels include
-   `govcloud-test`;
+   `govcloud-test`. ⚠️ This rule has no `changes:` filter, so while the label is
+   on the merge request **every push builds the images again and asks the testers
+   again**, each build running to the end and keeping a ~2 GB artifact for a week.
+   Remove the label once the request has gone out, and add it back (then push, or
+   use Run pipeline on the merge request) to ask for a newer commit;
 5. `candidate` on a merge request pipeline targeting `develop` with
    `changes: [VERSION]`;
 6. `candidate` on a `develop` branch pipeline from a **push** with

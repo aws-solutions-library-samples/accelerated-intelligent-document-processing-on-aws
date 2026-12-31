@@ -246,10 +246,10 @@ govcloud_build_images:
   # default of 100 MB is far too small. The upload happens after the build, so a
   # refusal costs the whole build: if this artifact grows, raise the limit before
   # the job is next run. `du -sh` above prints the layout's size in every run.
-#
-# Kept for a week, because a person now presses govcloud_validation some time
-# after the build rather than starting the build by pressing it, and
-# govcloud_deploy downloads this artifact when they do.
+  #
+  # Kept for a week, because a person now presses govcloud_validation some
+  # time after the build rather than starting the build by pressing it, and
+  # govcloud_deploy downloads this artifact when they do.
   artifacts:
     paths:
       - .aws-sam/images/oci/

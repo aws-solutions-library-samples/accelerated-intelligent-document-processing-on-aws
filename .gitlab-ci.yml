@@ -1708,7 +1708,11 @@ load_probe:
 #     pipeline or a develop-targeted MR pipeline. A per-run variable set on Run
 #     pipeline; as a project variable it would start a build on every such
 #     pipeline;
-#   - `label`: a develop-targeted MR carrying the `govcloud-test` label;
+#   - `label`: a develop-targeted MR carrying the `govcloud-test` label. It has
+#     no `changes:` filter, so while the label is on the MR EVERY push builds
+#     the images again (up to two hours, not interruptible, a ~2 GB artifact
+#     kept a week) and asks the testers again: remove the label once the
+#     request has gone out, and add it back to ask for a newer commit;
 #   - `candidate`: a develop-targeted MR, or a develop push, that changes VERSION;
 #   - `release`: a main push that changes VERSION, which is what `make release`
 #     makes when it merges develop into main and tags the merge. GitLab starts no

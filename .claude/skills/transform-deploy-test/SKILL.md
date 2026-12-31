@@ -125,8 +125,8 @@ When a test is requested, `govcloud_prepare` starts the first by itself, which
 builds the images and then offers the manual `govcloud_validation`. A person on
 the GovCloud access list presses it (automation never does), and that starts the
 second, which runs `govcloud_deploy`, `govcloud_test`, and `govcloud_teardown` on
-the GovCloud runners (`gov:amd64`) as that person,
-which vend credentials that last **one hour** and cannot be refreshed. A whole run
+the GovCloud runners (`gov:amd64`) as that person.
+Those runners vend credentials that last **one hour** and cannot be refreshed. A whole run
 measured 61 minutes in `us-gov-west-1`, so it is split into three jobs, each with
 its own hour, sharing the stack name through a state file artifact.
 
