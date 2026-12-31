@@ -365,8 +365,15 @@ class SaveReportingData:
                     # Every version, so the moved rows are not left behind as a
                     # noncurrent version a later deletion of the document,
                     # which looks only at current names, cannot reach.
-                    delete_every_version(
-                        self.s3_client, self.reporting_bucket, [legacy_key]
+                    # Through the writer's retries too: its client makes one
+                    # attempt per call, and an earlier object left behind
+                    # counts the document twice.
+                    self._s3_retry.call(
+                        f"Delete s3://{self.reporting_bucket}/{legacy_key}",
+                        delete_every_version,
+                        s3_client=self.s3_client,
+                        bucket=self.reporting_bucket,
+                        keys=[legacy_key],
                     )
                     logger.info(
                         f"Removed s3://{self.reporting_bucket}/{legacy_key}, the "

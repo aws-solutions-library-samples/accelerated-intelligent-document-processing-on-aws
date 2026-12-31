@@ -754,16 +754,17 @@ written unrecorded and let a later redelivery count it twice. Each result `save(
 write that still failed after the retries below, for example) is answered as a
 `statusCode: 500` result for its own data set, and `save()` goes on to the next data set.
 
-Every S3 call the writer makes for its objects (`PutObject`, `HeadObject`, `GetObject`)
-goes through `ReportingS3Retry` (`s3_retry.py`), the only retry ladder for those
+Every S3 call the writer makes for its objects (`PutObject`, `HeadObject`, `GetObject`,
+and the removal of an object under its earlier name) goes through `ReportingS3Retry` (`s3_retry.py`), the only retry ladder for those
 calls: the client makes one attempt per call (`_S3_CLIENT_CONFIG`). A failure
 `utils.transient_errors.is_transient_error` calls transient (`SlowDown`, HTTP
 500/502/503/504, `RequestTimeout`, `InternalError`, a dropped connection) is tried up
 to `MAX_ATTEMPTS` (8) times, with full-jitter waits capped at `0.5 s * 2^n` and at
 `MAX_DELAY_SECONDS` (8 s). The waits of one writer add up to at most
-`MAX_TOTAL_DELAY_SECONDS` (40 s), which keeps the Lambda well inside its 300 s timeout and
-inside the 60 s read timeout of callers that invoke it with boto3's default Lambda
-client. The workflow tracker waits at most 15 s and makes one attempt; a save that
+`MAX_TOTAL_DELAY_SECONDS` (40 s) of backoff per invocation. That bounds the sleeping only,
+not the attempts themselves or the rest of the step's work, and it is chosen to leave the
+Lambda well inside its 300 s timeout and, in the usual case, inside the 60 s read timeout of
+callers that invoke it with boto3's default Lambda client. The workflow tracker waits at most 15 s and makes one attempt; a save that
 takes longer still completes, and the tracker then logs a warning and leaves the run's
 usage marker unwritten, as for any answer it stops waiting for. With the invocation's deadline published (the Lambda does), a wait is shortened
 to end before it, and an attempt as expensive as the worst one measured is not begun

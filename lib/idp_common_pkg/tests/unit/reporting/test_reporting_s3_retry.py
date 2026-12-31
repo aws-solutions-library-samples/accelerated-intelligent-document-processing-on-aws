@@ -318,3 +318,39 @@ class TestWriter:
             results = saver.save(_document("W2.pdf"), ["metering"])
         assert [r["statusCode"] for r in results] == [200]
         assert len(_keys(s3, "metering/")) == 1
+
+    def test_a_throttled_removal_of_the_earlier_object_is_retried(self, aws):
+        # A document key with "/" has an earlier name; the object there holding
+        # this document's rows is removed after the write, and a throttle on that
+        # removal must not leave the document counted twice.
+        s3 = aws
+        sleeps = _Sleeps()
+        saver = _saver(s3, sleeps)
+        with patch(f"{MODULE}.emit_document_cost_metrics"):
+            saver.save(_document(), ["metering"])
+        (key,) = _keys(s3, "metering/")
+        prefix, name = key.rsplit("/", 1)
+        legacy = f"{prefix}/acme_W2.pdf_exec_run-1_results.parquet"
+        assert legacy != key, name
+        s3.copy_object(
+            Bucket=BUCKET, Key=legacy, CopySource={"Bucket": BUCKET, "Key": key}
+        )
+        s3.delete_object(Bucket=BUCKET, Key=key)
+
+        real = s3.delete_objects
+        state = {"left": 2}
+
+        def delete_objects(**kwargs):
+            if state["left"] > 0:
+                state["left"] -= 1
+                raise _slow_down("DeleteObjects")
+            return real(**kwargs)
+
+        with (
+            patch.object(s3, "delete_objects", side_effect=delete_objects),
+            patch(f"{MODULE}.emit_document_cost_metrics"),
+        ):
+            results = saver.save(_document(), ["metering"])
+        assert [r["statusCode"] for r in results] == [200]
+        assert _keys(s3, "metering/") == [key]
+        assert len(sleeps.calls) == 2

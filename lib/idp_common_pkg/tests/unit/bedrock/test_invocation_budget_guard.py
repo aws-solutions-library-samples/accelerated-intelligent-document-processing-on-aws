@@ -1235,9 +1235,10 @@ def test_the_attempt_timer_is_bound_before_the_try_that_reads_it():
             "only inside the try, so an early failure raises UnboundLocalError "
             "instead of the error the caller has to classify"
         )
-    # bedrock/client.py's three ladders, decision_model/invoker.py's one, and the
-    # Textract Insights OCR backend's wait for a job slot (ocr/textract_insights_ocr.py).
-    assert len(functions_needing_it) == 5, functions_needing_it
+    # bedrock/client.py's three ladders, decision_model/invoker.py's one, the
+    # Textract Insights OCR backend's wait for a job slot (ocr/textract_insights_ocr.py),
+    # and the reporting writer's S3 retries (reporting/s3_retry.py).
+    assert len(functions_needing_it) == 6, functions_needing_it
 
 
 @pytest.mark.unit

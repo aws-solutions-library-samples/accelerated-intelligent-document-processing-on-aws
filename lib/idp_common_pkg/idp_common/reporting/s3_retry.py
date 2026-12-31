@@ -29,7 +29,8 @@ Only failures :func:`idp_common.utils.transient_errors.is_transient_error` calls
 transient are retried (throttling such as ``SlowDown``, HTTP 500/502/503/504,
 ``RequestTimeout``, ``InternalError``, dropped connections). A 404, 403 or 412 is
 raised on the first attempt. Every call retried here is idempotent: a PUT to the
-same key with the same body, a HEAD or a GET.
+same key with the same body, a HEAD, a GET, or the deletion of an object under the
+name an earlier release gave it.
 """
 
 from __future__ import annotations
@@ -85,12 +86,12 @@ class ReportingS3Retry:
         """
         attempt = 1
         while True:
-            attempt_started = self._clock()
+            attempt_start_time = self._clock()
             try:
                 return operation(**kwargs)
             except Exception as error:
                 self.worst_attempt_seconds = max(
-                    self.worst_attempt_seconds, self._clock() - attempt_started
+                    self.worst_attempt_seconds, self._clock() - attempt_start_time
                 )
                 if not is_transient_error(error):
                     raise
