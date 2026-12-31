@@ -96,11 +96,12 @@ aws --profile "$GOVCLOUD_AWS_PROFILE" --region us-gov-west-1 cloudformation depl
 ```
 
 Set `GOVCLOUD_CI_ROLE_ARN` and the `govcloud`-scoped `AWS_CREDS_TARGET_ROLE`
-project variable in GitLab to the `RunnerRoleArn` stack output. In a fresh
-pipeline, start `govcloud_validation` as an allowlisted user. Its child
-pipeline builds the container images on a commercial runner, then deploys,
-tests and tears down the stack in GovCloud. Follow the child pipeline through
-`govcloud_teardown`.
+project variable in GitLab to the `RunnerRoleArn` stack output. Run a pipeline
+on `develop` with `REQUEST_GOVCLOUD_TEST=true`: it builds the container images
+on a commercial runner in the GovCloud child pipeline by itself. When the build
+has finished, press `govcloud_validation` in that child pipeline as an
+allowlisted user; it deploys, tests and tears down the stack in GovCloud as
+you. Follow that pipeline through `govcloud_teardown`.
 
 If teardown reports missing permissions in an existing CI account, update its
 runner IAM stack with the current `govcloud-runner.yml`. Teardown uses the

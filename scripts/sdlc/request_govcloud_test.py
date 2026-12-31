@@ -1,36 +1,47 @@
 #!/usr/bin/env python3
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""Ask the GovCloud testers, in Slack, to start the GovCloud test on this pipeline.
+"""Decide whether this pipeline wants a GovCloud test, and ask the testers in Slack.
 
 Why this exists
 ---------------
-``govcloud_validation`` in ``.gitlab-ci.yml`` is a manual job that starts the
-GovCloud child pipeline (``.gitlab/govcloud.yml``) as the person who presses it, and
-only a person on the GovCloud access list can usefully press it: the GovCloud
-runners refuse a project access token or a bot account before the repository is
-cloned. So the GovCloud test cannot
-be started automatically. What can be automated is telling the right people which
-pipeline needs it, with a link to that exact pipeline, which is what this script
-does. It runs in the ``govcloud_test_request`` job, on the standard runner, as soon
-as the pipeline starts.
+The GovCloud deploy test runs in the GovCloud runners as the person who starts it,
+and only a person on the GovCloud access list can start it: the GovCloud runners
+refuse a project access token or a bot account before the repository is cloned. So
+the GovCloud part is a manual button, ``govcloud_validation`` in the GovCloud child
+pipeline (``.gitlab/govcloud.yml``), and **no automation may press it**: not this
+script, not a CI job, not a script calling the GitLab API. What is automated is
+everything before the button. When a test is requested, ``govcloud_prepare`` in
+``.gitlab-ci.yml`` starts that child pipeline automatically; it builds the images on
+a commercial runner, and only after the build has succeeded does this script tell
+the right people which pipeline holds the button, with a link to it.
 
-When it posts
--------------
-* ``REQUEST_GOVCLOUD_TEST`` is ``true`` (an explicit request, for example a variable
-  set on "Run pipeline"), or the merge request carries the ``govcloud-test`` label;
-* otherwise only when ``./VERSION`` holds a final version (``x.y.z``). On ``develop``
-  or a merge request to it that is the **release candidate**, which has to pass in
-  GovCloud before it is tagged; on ``main`` (or a ``vX.Y.Z`` tag) it is the
-  **release** itself, which ``make release`` has just merged and tagged. A ``.dev1``
-  or release-candidate version stays quiet.
+It runs twice in the child pipeline, on the standard runner:
+
+* ``--check``, in ``govcloud_test_check``, before the image build. It exits 0 when a
+  test is requested and 1 when it is not, so a pipeline whose ``VERSION`` change is
+  not a final version builds nothing and offers no button.
+* with no option, in ``govcloud_test_request``, after the image build succeeded. It
+  posts the request.
+
+When a test is requested
+------------------------
+The parent's ``govcloud_prepare`` rules decide that the child pipeline exists at all,
+and say why in ``GOVCLOUD_TEST_REASON``, one value per kind of rule:
+
+* ``explicit``: ``REQUEST_GOVCLOUD_TEST`` was ``true`` (for example a variable set on
+  "Run pipeline");
+* ``label``: the merge request carries the ``govcloud-test`` label;
+* ``candidate``: a push to ``develop``, or a merge request to it, changed
+  ``VERSION``. Requested only when ``./VERSION`` holds a final version (``x.y.z``):
+  that is the **release candidate**, which has to pass in GovCloud before it is
+  tagged. A ``.dev1`` or release-candidate version is not a request;
+* ``release``: the ``main`` push that ``make release`` makes changed ``VERSION``.
+  Requested on a final version, as the **release** itself.
 
 The three kinds of request differ in both ``status`` (:data:`STATUS_CANDIDATE`,
 :data:`STATUS_RELEASE`, :data:`STATUS_REQUESTED`) and ``reason`` (``release
 candidate v1.2.3``, ``release v1.2.3``, ``requested via ...``).
-
-The job's ``rules:`` decide whether the job exists at all (only where
-``govcloud_validation`` exists); this decides whether the job posts.
 
 What it posts
 -------------
@@ -41,10 +52,11 @@ falls back to ``SLACK_WEBHOOK_URL``, the workflow ``govcloud_notification`` post
 GovCloud *result* to, and sends that workflow's own four keys (``status``,
 ``commit``, ``job_url``, ``summary``) instead, so the existing workflow renders the
 request without being edited; its ``status`` says plainly that this is a request and
-not a result.
+not a result. ``pipeline_url`` is this child pipeline's URL, the one pipeline that
+holds the button, and ``instructions`` names the button.
 
-Neither webhook URL is ever printed, and nothing here can fail the pipeline: a
-missing or refused webhook is one line in the job log and exit status 0.
+Neither webhook URL is ever printed, and nothing in the posting run can fail the
+pipeline: a missing or refused webhook is one line in the job log and exit status 0.
 """
 
 from __future__ import annotations
@@ -88,8 +100,25 @@ REQUEST_KEYS = (
     "instructions",
 )
 
-#: A release tag, as ``make release`` writes it.
-RELEASE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+#: The variable the parent's ``govcloud_prepare`` rules set, and its values.
+REASON_ENV = "GOVCLOUD_TEST_REASON"
+REASON_EXPLICIT = "explicit"
+REASON_LABEL = "label"
+REASON_CANDIDATE = "candidate"
+REASON_RELEASE = "release"
+
+#: The merge request context the parent passes down. A child pipeline is not a
+#: merge request pipeline, so it has no ``CI_MERGE_REQUEST_*`` variables of its own.
+PARENT_MR_IID_ENV = "GOVCLOUD_PARENT_MR_IID"
+PARENT_MR_PROJECT_URL_ENV = "GOVCLOUD_PARENT_MR_PROJECT_URL"
+
+#: The manual job in the child pipeline that a GovCloud tester presses. Only a
+#: person presses it; no automation does.
+BUTTON_JOB = "govcloud_validation"
+
+#: How long the image build's artifact is kept (``expire_in`` on
+#: ``govcloud_build_images``); the button needs it, so it must be pressed sooner.
+ARTIFACT_DAYS = 7
 
 #: The ``status`` line, one per kind of request, so the channel can tell a release
 #: candidate on ``develop`` from the release itself and from an ad hoc request.
@@ -105,11 +134,19 @@ RUNNER_CAVEAT = (
     "instead, and post the result here"
 )
 INSTRUCTIONS = (
-    "Click ▶ on govcloud_validation in this pipeline: it builds the images on a "
-    "commercial runner, then deploys, tests and tears down in GovCloud, and the "
-    f"result posts here when teardown finishes. {RUNNER_CAVEAT}"
+    "The images for this commit are built. Click ▶ on "
+    f"{BUTTON_JOB} in this pipeline: it deploys, tests and tears down in GovCloud "
+    "as you, and the result posts here when teardown finishes. Only a person on "
+    "the GovCloud access list can start it; no automation presses it. Press it "
+    f"within {ARTIFACT_DAYS} days, before the built images expire; after that, run "
+    "a new pipeline with REQUEST_GOVCLOUD_TEST=true. "
+    f"{RUNNER_CAVEAT}"
 )
 TIMEOUT_SECONDS = 15
+
+#: ``--check``'s exit status when no test is requested: the check job fails, so
+#: the image build, the request and the button never start.
+NOT_REQUESTED_EXIT = 1
 
 
 def read_version(path: Path) -> str:
@@ -120,55 +157,41 @@ def read_version(path: Path) -> str:
         return ""
 
 
-def merge_request_labels(env: Mapping[str, str]) -> list[str]:
-    """``CI_MERGE_REQUEST_LABELS``, a comma-separated list, as label names."""
-    raw = env.get("CI_MERGE_REQUEST_LABELS", "")
-    return [label.strip() for label in raw.split(",") if label.strip()]
-
-
-def is_release_pipeline(env: Mapping[str, str]) -> bool:
-    """A pipeline for a released commit: ``main``, or a ``vX.Y.Z`` tag.
-
-    ``make release`` merges ``develop`` into ``main`` and tags the merge, so the
-    ``main`` push is the release. GitLab creates no tag pipeline here (no
-    ``workflow: rules`` entry admits one), so the tag case is never reached in
-    today's pipeline; it is answered the same way so that admitting tag pipelines
-    later cannot turn a release into a "release candidate" post.
-    """
-    if RELEASE_TAG_RE.fullmatch(env.get("CI_COMMIT_TAG", "")):
-        return True
-    return env.get("CI_COMMIT_BRANCH", "") == "main"
-
-
 def decide(env: Mapping[str, str], version: str) -> tuple[bool, str, str]:
-    """Whether to post, the ``status`` line, and the reason for the post or log."""
+    """Whether a test is requested, the ``status`` line, and the reason for the log."""
+    kind = env.get(REASON_ENV, "").strip()
     # An explicit request outranks the release/candidate reading on purpose: whoever
-    # asked chose this pipeline, and the post says so whatever VERSION holds.
-    if env.get("REQUEST_GOVCLOUD_TEST", "") == "true":
+    # asked chose this pipeline, and the post says so whatever VERSION holds. The
+    # parent's rules give the explicit rule precedence over the others too.
+    if kind == REASON_EXPLICIT:
         return True, STATUS_REQUESTED, "requested via REQUEST_GOVCLOUD_TEST"
-    if REQUEST_LABEL in merge_request_labels(env):
+    if kind == REASON_LABEL:
         return True, STATUS_REQUESTED, f"requested via {REQUEST_LABEL} label"
-    if FINAL_VERSION_RE.fullmatch(version):
-        if is_release_pipeline(env):
-            return True, STATUS_RELEASE, f"release v{plain(version)}"
+    if kind in (REASON_CANDIDATE, REASON_RELEASE):
+        if FINAL_VERSION_RE.fullmatch(version):
+            if kind == REASON_RELEASE:
+                return True, STATUS_RELEASE, f"release v{plain(version)}"
+            return True, STATUS_CANDIDATE, f"release candidate v{plain(version)}"
+        shown = plain(version) or "missing"
         return (
-            True,
-            STATUS_CANDIDATE,
-            f"release candidate v{plain(version)}",
+            False,
+            "",
+            f"VERSION {shown} is not a final version and no test was requested",
         )
-    shown = version or "missing"
-    return (
-        False,
-        "",
-        f"VERSION {shown} is not a final version and no test was requested",
-    )
+    # Fail safe: a child pipeline started without a reason requests nothing.
+    shown = plain(kind) or "unset"
+    return False, "", f"{REASON_ENV} is {shown}, so no test was requested"
 
 
 def merge_request_url(env: Mapping[str, str]) -> str:
-    """The merge request's URL on a merge request pipeline, otherwise ``""``."""
-    iid = env.get("CI_MERGE_REQUEST_IID", "").strip()
-    project = env.get("CI_MERGE_REQUEST_PROJECT_URL", "").strip().rstrip("/")
-    if iid and project:
+    """The parent merge request's URL when the parent passed one, otherwise ``""``.
+
+    GitLab leaves a reference to an unset variable either empty or as its literal
+    ``$NAME`` text, so anything but a number and an https URL is treated as absent.
+    """
+    iid = env.get(PARENT_MR_IID_ENV, "").strip()
+    project = env.get(PARENT_MR_PROJECT_URL_ENV, "").strip().rstrip("/")
+    if iid.isdigit() and project.startswith("https://") and "$" not in project:
         return f"{project}/-/merge_requests/{iid}"
     return ""
 
@@ -186,8 +209,9 @@ PLAIN_LIMIT = 120
 def plain(text: str) -> str:
     """``text`` as plain words: Slack markup removed, whitespace folded, truncated.
 
-    Applied to the values a merge request's author controls in free text (its
-    title and its branch name), so neither can mention a person or a channel, or
+    Applied to the values a merge request's author controls in free text (the
+    branch name, and ``VERSION`` in a log line), so neither can mention a person or
+    a channel, or
     show a link whose text differs from its target. A ``://`` and any full stop
     that could join a domain name go too, so Slack finds no bare URL or domain to
     link; a full stop between two digits (``1.2.3``) or before a space stays.
@@ -206,9 +230,6 @@ def request_payload(
 ) -> dict[str, str]:
     """The request workflow's payload: :data:`REQUEST_KEYS`, every value a string."""
     branch = plain(env.get("CI_COMMIT_REF_NAME", ""))
-    title = plain(env.get("CI_MERGE_REQUEST_TITLE", ""))
-    if title:
-        reason = f"{reason} ({title})"
     return {
         "status": status,
         "version": version if VERSION_SHAPE_RE.fullmatch(version) else "unknown",
@@ -327,6 +348,14 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
+        "--check",
+        action="store_true",
+        help=(
+            "post nothing; exit 0 when a GovCloud test is requested and "
+            f"{NOT_REQUESTED_EXIT} when it is not"
+        ),
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="print the payload and the variable it would go to, and post nothing",
@@ -336,6 +365,16 @@ def main(
 
     version = read_version(version_file)
     should_post, status, reason = decide(env, version)
+    if args.check:
+        if should_post:
+            print(f"GovCloud test requested ({reason}): building the images")
+            return 0
+        print(
+            f"No GovCloud test requested: {reason}. Stopping the GovCloud child "
+            "pipeline here, so no images are built, no request is posted and no "
+            f"{BUTTON_JOB} button is offered. govcloud_prepare allows this failure."
+        )
+        return NOT_REQUESTED_EXIT
     if not should_post:
         print(f"No GovCloud test request: {reason}")
         return 0

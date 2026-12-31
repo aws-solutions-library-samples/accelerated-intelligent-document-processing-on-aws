@@ -120,9 +120,12 @@ host with Docker and GovCloud credentials:
 `make transform-deploy-test-govcloud REGION=us-gov-west-1` (whole run, or the
 `PHASE=` split below).
 
-`--govcloud` in a real GovCloud account starts with the manual
-`govcloud_validation` job on GitLab. Its child pipeline runs
-`govcloud_deploy`, `govcloud_test`, and `govcloud_teardown` on the GovCloud runners (`gov:amd64`),
+`--govcloud` in a real GovCloud account runs on GitLab in two child pipelines.
+When a test is requested, `govcloud_prepare` starts the first by itself, which
+builds the images and then offers the manual `govcloud_validation`. A person on
+the GovCloud access list presses it (automation never does), and that starts the
+second, which runs `govcloud_deploy`, `govcloud_test`, and `govcloud_teardown` on
+the GovCloud runners (`gov:amd64`) as that person,
 which vend credentials that last **one hour** and cannot be refreshed. A whole run
 measured 61 minutes in `us-gov-west-1`, so it is split into three jobs, each with
 its own hour, sharing the stack name through a state file artifact.
@@ -130,7 +133,7 @@ its own hour, sharing the stack name through a state file artifact.
 Those runners cannot run Docker (their pods are not privileged, so the
 docker-in-docker service cannot start), so the container images are built first by
 `govcloud_build_images` on the commercial `sandbox:amd64` runner with no AWS
-access. After it succeeds, `govcloud_deploy` publishes that layout with
+access, before anyone is asked. `govcloud_deploy` publishes that layout with
 `IDP_PREBUILT_IMAGES`. See
 [Publishing images built on another host](../../../docs/deployment.md#publishing-images-built-on-another-host-idp_prebuilt_images).
 
@@ -146,13 +149,14 @@ Teardown deletes only the stack the state file names, and refuses a name that is
 not this runner's own `idp-MMDD-HHMMSS-<variant>` shape.
 
 The jobs exist only when the `GOVCLOUD_CI_ROLE_ARN` project variable is set, and
-the person clicking must be on the GovCloud runner access list. The trigger,
-`govcloud_validation`, and the setup comment are in `.gitlab-ci.yml`, and the child
-jobs are in `.gitlab/govcloud.yml`. The trigger exists on `develop`, `main` and
-merge-request-to-`develop` pipelines.
+the person clicking must be on the GovCloud runner access list. The automatic
+trigger, `govcloud_prepare`, and the setup comment are in `.gitlab-ci.yml`; the
+image build, the request and the `govcloud_validation` button are in
+`.gitlab/govcloud.yml`; and the GovCloud jobs are in `.gitlab/govcloud-deploy.yml`.
 
-Because only those people can start the test, the advisory `govcloud_test_request`
-job asks them in Slack, with a link to the pipeline: for the release candidate
+Because only those people can start the GovCloud part, the advisory
+`govcloud_test_request` job asks them in Slack, after the image build has
+succeeded, with a link to the pipeline that holds the button: for the release candidate
 (`VERSION` stamped final on `develop`), for the release (the `main` push
 `make release` makes), and on request (`REQUEST_GOVCLOUD_TEST=true` on Run pipeline,
 or the `govcloud-test` label on a merge request). The request also names the

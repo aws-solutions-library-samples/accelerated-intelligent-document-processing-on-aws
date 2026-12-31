@@ -10,6 +10,10 @@ SPDX-License-Identifier: MIT-0
 - **A host without Docker can publish images built on another host.** Build the OCI layout with `python3 -m idp_sdk._core.prebuilt_images_cli build`, then set `IDP_PREBUILT_IMAGES` to the layout directory before publishing. The publisher verifies the layout against the checkout before uploading it. See [Publishing images built on another host](docs/deployment.md#publishing-images-built-on-another-host-idp_prebuilt_images).
 - **Korean demo videos.** Three narrated Korean demos with English subtitles, from a one-minute clip to a four-minute product tour, are on the [Demo Videos](docs/demo-videos.md#korean) page, and the one-minute clip is in [Interface language](docs/web-ui.md#interface-language).
 
+### Changed
+
+- **A requested GovCloud test now builds its images by itself, and asks a GovCloud tester only once the build has succeeded.** When a GovCloud test is requested (the release candidate, the release, `REQUEST_GOVCLOUD_TEST=true` or the `govcloud-test` label), the GitLab pipeline starts the GovCloud child pipeline automatically and builds the images on the commercial runner, which needs no GovCloud access. Only then does the Slack request go out, naming the manual `govcloud_validation` in that child pipeline; pressing it runs the deploy, test and teardown in GovCloud as the person who pressed it, and automation never presses it. A failed build posts a FAIL saying that nothing is waiting to be pressed. A pipeline that requests no test still builds nothing. See [CI test coverage](scripts/sdlc/docs/CI_TEST_COVERAGE.md#govcloud-test-request).
+
 ### Fixed
 
 - **An Author's Test Studio edits follow the authored-ground-truth rule on every route.** `startTestRun` refuses the forced class and section grouping inputs that only Test Studio's own re-extract sends, `generateDraftLabels` with a forced `documentClass` refuses an Author a document with a review copy as `reextractTestSetDocument` does, and `saveDocumentSectionEdits` accepts edits to a Test Studio run's document only from an Admin, whose edit page now opens it read-only for an Author. See [Role-based access control](docs/rbac.md).

@@ -97,7 +97,7 @@ def _is_flat_classification_config(path: Path) -> bool:
 # Resolve the exact YAML key so other uses of `strategy: mirror` remain checked.
 GITLAB_TRIGGER_STRATEGY_EXEMPTION = (
     ".gitlab-ci.yml",
-    ("govcloud_validation", "trigger", "strategy"),
+    ("govcloud_prepare", "trigger", "strategy"),
     "mirror",
 )
 
@@ -192,7 +192,7 @@ def test_no_tracked_file_names_a_rejected_classification_value():
 def test_gitlab_trigger_strategy_does_not_hide_a_classification_value(tmp_path):
     path = tmp_path / ".gitlab-ci.yml"
     path.write_text(
-        "govcloud_validation:\n"
+        "govcloud_prepare:\n"
         "  trigger:\n"
         "    strategy: mirror\n"
         "  classification:\n"

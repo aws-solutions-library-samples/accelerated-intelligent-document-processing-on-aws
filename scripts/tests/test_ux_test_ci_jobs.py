@@ -995,21 +995,36 @@ def test_no_other_job_declares_or_inherits_a_ux_environment(ci_config) -> None:
     also match, or a name built from a variable. Each of the two story jobs among
     them reaches exactly ``ai_ux_test``'s, by declaring it. A job reaches one
     through ``extends`` as well as by declaring it, and a hidden template counts,
-    since another job can extend it. Check the parent and the GovCloud child."""
+    since another job can extend it. Check the parent and both GovCloud pipelines."""
     assert "include" not in ci_config, (
         ".gitlab-ci.yml now includes other files, whose jobs this test cannot see"
     )
     jobs = {name: body for name, body in ci_config.items() if isinstance(body, dict)}
     triggering = sorted(name for name, body in jobs.items() if "trigger" in body)
-    assert triggering == ["govcloud_validation"], triggering
-    assert jobs["govcloud_validation"]["trigger"]["include"] == [
+    assert triggering == ["govcloud_prepare"], triggering
+    assert jobs["govcloud_prepare"]["trigger"]["include"] == [
         {"local": ".gitlab/govcloud.yml"}
     ]
     child_path = GITLAB_CI.parent / ".gitlab" / "govcloud.yml"
     child = yaml.safe_load(child_path.read_text(encoding="utf-8"))
     assert "include" not in child
-    assert not any("trigger" in job for job in child.values() if isinstance(job, dict))
+    child_triggers = sorted(
+        name
+        for name, job in child.items()
+        if isinstance(job, dict) and "trigger" in job
+    )
+    assert child_triggers == ["govcloud_validation"], child_triggers
+    assert child["govcloud_validation"]["trigger"]["include"] == [
+        {"local": ".gitlab/govcloud-deploy.yml"}
+    ]
     assert not _jobs_reaching_a_ux_environment(child)
+    grandchild_path = GITLAB_CI.parent / ".gitlab" / "govcloud-deploy.yml"
+    grandchild = yaml.safe_load(grandchild_path.read_text(encoding="utf-8"))
+    assert "include" not in grandchild
+    assert not any(
+        "trigger" in job for job in grandchild.values() if isinstance(job, dict)
+    )
+    assert not _jobs_reaching_a_ux_environment(grandchild)
     for job in ("static_checks", "unit_tests", "package_tests", "ui_tests"):
         assert job in jobs, f"{job} is gone, so this test may be reading nothing"
     for job in STORY_RUN_JOBS:

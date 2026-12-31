@@ -716,13 +716,16 @@ def test_a_cause_ending_like_a_run_label_is_still_read(cbd):
 def _govcloud(tmp_path, statuses, *, teardown_result=True, exit_codes=None):
     """Run govcloud_notification's script; return the payload it posted.
 
-    The job is in the GovCloud child pipeline that govcloud_validation starts.
+    The job is in the GovCloud pipeline that the manual govcloud_validation
+    starts, .gitlab/govcloud-deploy.yml.
     The script's exit code is appended to ``exit_codes`` when one is given.
     """
     import http.server
     import threading
 
-    config = yaml.safe_load((REPO_ROOT / ".gitlab/govcloud.yml").read_text("utf-8"))
+    config = yaml.safe_load(
+        (REPO_ROOT / ".gitlab/govcloud-deploy.yml").read_text("utf-8")
+    )
     (step,) = config["govcloud_notification"]["script"]
     body = re.search(r"<<'PY'\n(.*?)\n\s*PY\s*$", step, re.S | re.M).group(1)
     script = tmp_path / "govcloud.py"
