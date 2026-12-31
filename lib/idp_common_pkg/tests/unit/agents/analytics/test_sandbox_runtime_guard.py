@@ -289,7 +289,7 @@ def test_the_libraries_read_what_they_need(tmp_path):
     pytest.importorskip("seaborn")
     (tmp_path / "query_results.csv").write_text("k,v\nx,1\ny,3\n")
     code = (
-        "import json, mimetypes, pickle, zoneinfo\n"
+        "import json, mimetypes, os, pickle, zoneinfo\n"
         "import pandas as pd\n"
         "import matplotlib\n"
         "matplotlib.use('Agg')\n"
@@ -312,6 +312,8 @@ def test_the_libraries_read_what_they_need(tmp_path):
         "    'mime': mimetypes.guess_type('chart.png')[0],\n"
         "    'filtered': [float(x) for x in scipy.signal.medfilt([1, 5, 1])],\n"
         "    'data': pickle.loads(pickle.dumps({'a': [1, 2.5]})),\n"
+        "    'localtime': len(open('/etc/localtime', 'rb').read(4))\n"
+        "    if os.path.exists('/etc/localtime') else 4,\n"
         "}))\n"
     )
     result = _run(code, tmp_path)
@@ -323,7 +325,27 @@ def test_the_libraries_read_what_they_need(tmp_path):
         "mime": "image/png",
         "filtered": [1.0, 1.0, 1.0],
         "data": {"a": [1, 2.5]},
+        "localtime": 4,
     }
+
+
+@pytest.mark.unit
+def test_file_changes_in_the_working_directory_without_a_descriptor_run(tmp_path):
+    """The descriptor rule applies only when a descriptor is given: the events carry
+    -1 otherwise, so a relative rename or remove in the working directory runs."""
+    code = (
+        "import os\n"
+        "open('a.csv', 'w').close()\n"
+        "os.mkdir('d')\n"
+        "os.rename('a.csv', 'd/b.csv')\n"
+        "os.utime('d/b.csv')\n"
+        "os.remove('d/b.csv')\n"
+        "os.rmdir('d')\n"
+        "print(sorted(os.listdir('.')))\n"
+    )
+    result = _run(code, tmp_path)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip() == "[]"
 
 
 @pytest.mark.unit

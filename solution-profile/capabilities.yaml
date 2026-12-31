@@ -629,8 +629,10 @@ capabilities:
       the Error Analyzer answer in that language, while the queries they run, the
       values they return and the Code Intelligence and external MCP agents stay as
       they are. The Analytics agent's Python runs in a Code Interpreter session with
-      processes, network access and native code refused and only listed analysis
-      modules allowed, and its code does not run if that guard cannot be installed.
+      only listed analysis modules allowed and processes, sockets, loading code from
+      pickled data and files outside the directories the session needs refused, so it
+      has no network access and no native code while it cannot run arbitrary Python;
+      its code does not run if that guard cannot be installed.
     evidence:
       - docs/agent-companion-chat.md
       - docs/agent-companion-chat.md#code-intelligence-and-third-party-services

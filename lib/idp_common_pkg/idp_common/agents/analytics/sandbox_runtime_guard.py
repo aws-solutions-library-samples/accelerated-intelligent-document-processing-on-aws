@@ -29,9 +29,9 @@ adds a second layer inside the session's Python process itself: a
   time zone database, and the files in :data:`READABLE_FILES`), and always ``/proc``,
   ``/sys`` and ``/dev``; a path given to ``os.open`` that is not absolute, because it
   may be relative to a directory descriptor the guard cannot see, and a relative path
-  given with a descriptor to the file changes in :data:`DIR_FD_POSITIONS`; writing a file anywhere but the working and
-  temporary directories, writing a file Python would import or run
-  (:data:`CODE_SUFFIXES`) anywhere, and changing directory.
+  given with a descriptor to the file changes in :data:`DIR_FD_POSITIONS`; writing a
+  file anywhere but the working and temporary directories, writing a file Python
+  would import or run (:data:`CODE_SUFFIXES`) anywhere, and changing directory.
 
 Each refusal raises :class:`PermissionError`, so a library that tries something
 optional (a font lookup through a subprocess, a bytecode cache write) degrades the
@@ -52,9 +52,9 @@ in the session (numpy imports it). So the guard's refusals of native code and of
 network hold for code that cannot run arbitrary Python, which the text check and the
 refusal of loading code from data together keep the analytics code from doing. Code
 that did run arbitrary Python could reach native code, through it the network the
-session itself has, and could remove the guard. The boundary is the Code Interpreter's own
-isolation. The guard narrows what a program that got past the text check can do in
-that session to the data computation the tool exists for.
+session itself has, and could remove the guard. The boundary is the Code
+Interpreter's own isolation. The guard narrows what a program that got past the text
+check can do in that session to the data computation the tool exists for.
 """
 
 from __future__ import annotations

@@ -1311,7 +1311,10 @@ def _call_refusals(node: ast.Call, ctx: _Context) -> list[str]:
             and node.args[position].value is False
         )
     ):
-        found.append("allow_pickle other than False")
+        found.append(
+            f"a third positional argument to {name}(), where numpy takes allow_pickle "
+            "(pass allow_pickle=False by keyword)"
+        )
     if _takes_a_path(name) and not _is_json_call(node.func, ctx):
         found += _path_call_refusals(node, name, ctx)
     if name == "query" and isinstance(node.func, ast.Attribute):
