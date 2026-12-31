@@ -18959,6 +18959,10 @@
     "message": "Ces champs ont été extraits en tant que <b>{previousClass}</b>. « Réextraire » remplace les champs de cette section par ceux que produit le schéma <b>{documentClass}</b>; {others, plural, one {# autre section conserve ses} other {les # autres sections conservent leurs}} pages, leur classe et leurs champs.",
     "sourceHash": "98518f26eb70a5ba"
   },
+  "editScreen.testSetSlots.profileUnreadable": {
+    "message": "Ce jeu de tests utilise le profil de configuration {profile}, qui ne fait pas partie de ceux que vous pouvez lire; Modifier le regroupement de pages ne liste donc aucune classe, et Ajouter un élément, les boutons de retrait et Ajouter un champ ne sont pas offerts. Un administrateur peut ajouter le profil à votre périmètre de configuration.",
+    "sourceHash": "10d4b413b64557e7"
+  },
   "editScreen.testSetSlots.reextract": {
     "message": "Réextraire",
     "sourceHash": "d8b9f40424a3f54b"

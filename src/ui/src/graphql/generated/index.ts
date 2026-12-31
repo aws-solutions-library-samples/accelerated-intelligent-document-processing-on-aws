@@ -879,6 +879,7 @@ export const getAnnotationQueueDocument = /* GraphQL */ `
     getAnnotationQueue(testSetId: $testSetId, objectKey: $objectKey, includeCompleted: true) {
       testSetId
       name
+      configVersion
       claimLeaseMinutes
       releaseReasons
       summaryStatus

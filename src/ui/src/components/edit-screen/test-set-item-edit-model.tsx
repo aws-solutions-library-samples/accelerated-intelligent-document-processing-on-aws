@@ -477,6 +477,9 @@ export const useTestSetItemEditModel = (testSetId: string, objectKey: string, se
     objectKey: doc?.objectKey ?? objectKey,
     testSetId,
     sections,
+    // The profile the set declares, when it declares one (ExtractBench Pro's sets and
+    // extension-deployed sets do).
+    configVersion: queue?.configVersion ?? undefined,
     mayChangeClass,
     openSectionId: session.selectedSectionId,
     openData: session.sectionData,

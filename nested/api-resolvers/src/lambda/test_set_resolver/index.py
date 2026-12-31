@@ -3969,6 +3969,8 @@ def get_annotation_queue(args, event=None):
     result = {
         "testSetId": test_set_id,
         "name": meta.get("name"),
+        # The profile the set declares, so the editor can offer its classes.
+        "configVersion": meta.get("configVersion") or None,
         "claimLeaseMinutes": time_limit_minutes(meta),
         # What a Release may give as its reason (releaseTestSetDocument).
         "releaseReasons": _release_reasons(meta),
@@ -6163,6 +6165,33 @@ def _label_schema_config(version):
     return config
 
 
+def _profile_named_after_set(test_set_id):
+    """``test_set_id`` when a Configuration Profile of that name exists, else None.
+
+    The label check's tier between the set's declared profile and the active one, as
+    in the editor's ``resolveClassConfigVersion``: the stack-managed test sets declare
+    no profile and are paired with the managed profile of the same name. One key read
+    on the configuration table; a failed read is treated as no such profile.
+    """
+    table_name = os.environ.get("CONFIGURATION_TABLE_NAME")
+    if not (table_name and test_set_id):
+        return None
+    try:
+        item = (
+            boto3.resource("dynamodb")
+            .Table(table_name)
+            .get_item(
+                Key={"Configuration": f"Config#{test_set_id}"},
+                ProjectionExpression="Configuration",
+            )
+            .get("Item")
+        )
+    except Exception as e:  # noqa: BLE001 -- the check then uses the active profile
+        logger.warning(f"Could not look up a profile named after the test set: {e}")
+        return None
+    return test_set_id if item else None
+
+
 class _ProfileOutOfScope(Exception):
     """The label check's profile is not one the writer may read; the check is skipped."""
 
@@ -6238,10 +6267,14 @@ def _refuse_labels_that_break_schema(
     # The set's own profile, whichever tier records it (a declared configVersion, a
     # bound one, or the drafting run's), as _assert_named_profile_in_scope resolves it.
     declared = _resolve_set_config_version(test_set_id, meta)[0] if meta else None
+    # Failing that, a profile named after the set, as the editor chooses. It is not the
+    # set's declaration, so the loader holds it to the writer's scope, as the editor
+    # offers it only when it is in the caller's scope-filtered profile list.
+    profile = declared or _profile_named_after_set(test_set_id)
     refusal = check_labels(
         label,
         stored,
-        declared_config_version=declared,
+        declared_config_version=profile,
         load_config=_label_schema_loader(event, declared),
         also_before=earlier,
     )

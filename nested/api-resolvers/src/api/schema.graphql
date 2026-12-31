@@ -1936,6 +1936,10 @@ type AnnotationQueue @aws_cognito_user_pools @aws_iam {
   testSetId: String!
   # The test set's display name.
   name: String
+  # The configuration profile the set declares (TestSet.configVersion), if any. The
+  # annotation editor offers that profile's classes and schema when the labels carry
+  # no profile stamp of their own.
+  configVersion: String
   # The set's time limit in minutes: an assigned document still open after this
   # long sends its Annotator a reminder. Assignments do not expire.
   claimLeaseMinutes: Int

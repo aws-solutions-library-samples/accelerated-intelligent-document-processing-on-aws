@@ -1275,8 +1275,10 @@ do not block a save. The server applies the same rule when a section's labels ar
 as a draft or as reviewed (`saveTestSetDocumentSectionDraft`,
 `saveTestSetDocumentSection`), against the stored labels and the section's
 current draft, which is what Process Changes sends, and the class schema of the profile stamped on the stored
-labels, else the set's profile, else the active one, so labels sent by another client or
-through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). Labels are
+labels, else the set's declared profile, a profile bound to it or the one its draft-labeling run used, else a profile named after the set, else the active one, so labels sent by another client or
+through the API are refused with the problems named (`LABELS_BREAK_SCHEMA`). The editor
+reads only the declared profile and the name, so for a set with a bound or draft-labeling
+profile the server can check a different profile than the editor offered. Labels are
 not checked where the class schema or the stored labels cannot be read, or where that
 profile is not one you may read: the set's own profile always is, another profile must
 be in your configuration scope, and the active one is used only for an account with no
@@ -1362,16 +1364,26 @@ To find misclassifications *measured against a baseline*, use the
 
 A section's class is changed in **Edit Page Grouping**, whose class list holds the classes defined by the configuration
 profile that produced these labels — not the deployment's currently active
-configuration, which may have moved on since. A badge above the fields always
-names which config the class list came from, and says so explicitly when it is a
-fallback ("… (active config)", "built-in default"), because a list of classes
-from the wrong config looks exactly like a list of classes from the right one.
+configuration, which may have moved on since. The page does not show which
+profile the class list came from, so where it matters, check the order below
+against the set: a list of classes from the wrong profile looks exactly like a
+list of classes from the right one.
 
 The order is: the config stamped on the baseline; failing that the test set's own
-declared profile; failing that the deployment's **active** config. Hand-uploaded
-and synthetic ground truth carries no stamp — nothing produced it through the
-pipeline — so those sets fall to the active config rather than to the built-in
-preset. After a section's class is changed and saved in **Edit Page Grouping**, the
+declared profile; failing that a profile named after the test set, if one is listed
+for you; failing that the deployment's **active** config. The third step is how the
+stack-managed test sets (RealKIE-FCC-Verified, Fake-W2, DocSplit, OCR benchmark) get
+the managed profile of the same name, the one **Run Test Set** preselects for them,
+and with it the classes and schemas their labels use rather than those of whichever
+preset the active profile holds. The same order chooses the class schema
+behind **Add item** and **Add field**. Hand-uploaded ground truth carries no stamp —
+nothing produced it through the pipeline — so a hand-uploaded set falls to the active
+config rather than to the built-in preset. A synthetic set the configuration bootstrap
+creates is named after its profile, so it gets that profile through the name step. When the profile the set
+declares is outside your configuration scope, a warning above the
+fields names it and says that **Edit Page Grouping** lists no classes and the
+structure controls are not offered; an Admin can add the profile to your scope.
+**Re-extract** runs on the same profile the class list comes from. After a section's class is changed and saved in **Edit Page Grouping**, the
 section says **Fields still reflect the previous class** and offers **Re-extract**,
 which re-runs that document and waits for the new labels before returning, so you
 are never left looking at fields from the previous class. On a document with one

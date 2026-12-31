@@ -16,10 +16,15 @@ an ``anyOf``/``oneOf`` with one shaped branch) is not judged, and a class whose 
 cannot be read is no schema at all. Being stricter than the editor would refuse on the
 server a save the editor offered.
 
-The class schema comes from the configuration the labels were written under, chosen as
-the editor chooses it (``resolveClassConfigVersion`` in
-``src/ui/src/components/test-studio/classConfigVersion.ts``): the profile stamped on the
-**stored** label, then the set's declared profile, then the active one. A stamp on the
+The class schema comes from the configuration the labels were written under: the profile
+stamped on the **stored** label, then the profile the caller resolves for the set and
+passes as ``declared_config_version``, then the active one. ``test_set_resolver``
+resolves it as the set's declared profile, then a profile bound to the set, then the
+profile of the set's draft-labeling run, then a profile named after the set. The
+editor (``resolveClassConfigVersion`` in
+``src/ui/src/components/test-studio/classConfigVersion.ts``) reads the declared profile
+and the name only, so for a set with a bound or draft-labeling profile the two can
+choose differently. A stamp on the
 labels being sent is never read: the caller chose it, and the refusal names fields of
 the profile it selects. The caller that loads the profile holds it to the writer's
 configuration scope as well (``load_config`` raising skips the check).
@@ -254,7 +259,8 @@ def _stamp(label: Any) -> Optional[str]:
 
 def class_config_version(stored: Any, declared: Optional[str]) -> Optional[str]:
     """The profile whose class schema the labels are held to, or None for the active
-    one: the profile stamped on the stored label, then the set's declared profile."""
+    one: the profile stamped on the stored label, then ``declared``, the profile the
+    caller resolved for the set (see the module docstring)."""
     declared = declared.strip() if isinstance(declared, str) else None
     return _stamp(stored) or declared or None
 
