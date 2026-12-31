@@ -1634,7 +1634,7 @@ compile and at activation), not by CloudFormation, so deleting the stack does no
 | Id | Item | Status |
 |---|---|---|
 | A-26 | A document with `evaluate.language: jsonata` is valid DSL | Verified for documents; a runtime that cannot evaluate jq is not conformant, which is why the format is our own |
-| A-29 | KIE cold start with SnapStart and warm latency are acceptable | Unmeasured. Measured in M1 on the deployed engine |
+| A-29 | KIE cold start with SnapStart (commercial partition; GovCloud runs without SnapStart) and warm latency are acceptable | Unmeasured. Measured in M1 on the deployed engine |
 | A-4 | Tracking row fields `ObjectStatus` and `HITLStatus` hold a document's terminal status | Verified from code: the row is `PK = doc#<input key>`, `SK = none`, with `ObjectStatus` (the `Status` value) and `HITLStatus` (`in_review`, `complete` or `rejected` for review queues), written by `idp_common.dynamodb.service`. Not yet observed on a deployed stack |
 | — | A run_profile step resolves on a deployed stack | Unverified. The submitter and the signal are tested against moto and the compiled wait in the test interpreter; `nested/workflows/scripts/e2e_document.py` exercises a deployed stack and has not been run |
 | — | The engine Lambda has no network access | Not yet. It runs outside a VPC, so it has the Lambda default egress. Its role grants only its own logs and X-Ray trace segments, and it reads no files and calls no service. A VPC without NAT is planned with the deployment hardening |

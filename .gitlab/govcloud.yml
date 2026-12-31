@@ -188,7 +188,10 @@ govcloud_build_images:
   tags:
     - sandbox:amd64
   needs: []
-  interruptible: true
+  # Like the rest of the chain: a newer push must not cancel a run somebody
+  # started by hand, and a cancelled build posts nothing (on_failure does not
+  # fire for a cancelled job).
+  interruptible: false
   timeout: 2h
   variables:
     # Python prepares dependencies in the build container, while BuildKit runs

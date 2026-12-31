@@ -1630,7 +1630,8 @@ load_probe:
 # One manual button here, govcloud_validation, starts the child pipeline in
 # .gitlab/govcloud.yml as the person who presses it. That person must be on the
 # GovCloud runner access list: a project access token or bot account is refused
-# before the clone. The child runs six jobs:
+# before the clone. The child pipeline has completed full runs in GovCloud,
+# image build through teardown, and runs six jobs:
 #
 #   govcloud_build_images (sandbox:amd64)  build the publish's image layout; no AWS
 #   govcloud_deploy       (gov:amd64)      IAM pre-stack + `idp-cli deploy --govcloud`

@@ -207,6 +207,9 @@ def test_govcloud_validation_has_one_optional_manual_trigger():
     for name in jobs:
         assert "rules" not in child[name]
     assert not child["govcloud_build_images"].get("allow_failure", False)
+    # A newer push must not cancel a run somebody started by hand.
+    for name in jobs - {"govcloud_notification", "govcloud_build_failed_notification"}:
+        assert child[name].get("interruptible") is False, name
 
 
 def test_child_uses_the_same_setup_and_runner_defaults_as_the_parent(ci):
