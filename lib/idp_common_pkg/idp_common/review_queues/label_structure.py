@@ -19,7 +19,9 @@ server a save the editor offered.
 The class schema comes from the configuration the labels were written under, chosen as
 the editor chooses it (``resolveClassConfigVersion`` in
 ``src/ui/src/components/test-studio/classConfigVersion.ts``): the profile stamped on the
-**stored** label, then the set's declared profile, then the active one. A stamp on the
+**stored** label, then the set's declared profile, then a profile named after the set,
+then the active one. The caller resolves the second and third tiers and passes the
+result as ``declared_config_version``. A stamp on the
 labels being sent is never read: the caller chose it, and the refusal names fields of
 the profile it selects. The caller that loads the profile holds it to the writer's
 configuration scope as well (``load_config`` raising skips the check).

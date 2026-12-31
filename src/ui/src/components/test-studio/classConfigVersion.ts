@@ -37,10 +37,12 @@ export interface ClassConfigChoice {
  *    test sets (`realkie-fcc-verified`, `fake-w2`, `docsplit`, `ocr-benchmark`)
  *    declare nothing and are paired with the managed profile of the same name;
  *    the Run Test Set form preselects by the same convention. Without this step
- *    their editor fell through to the active profile, which on a new stack is
- *    `default` and has none of their classes, so the structure controls were
- *    never offered. Only a name in `availableVersions` counts, because unlike a
- *    declaration it is a guess.
+ *    their editor fell through to the active profile, on a new stack `default`,
+ *    which holds whichever preset the stack was deployed with: the classes and
+ *    schemas offered were another profile's (Fake-W2 got the lending preset's
+ *    `W2`), or absent altogether (RealKIE-FCC-Verified's `Invoice`, so Add item
+ *    and Add field were not offered). Only a name in `availableVersions` counts,
+ *    because unlike a declaration it is a guess.
  * 4. **The active config.** What this deployment actually runs, and what a
  *    re-extract would use.
  * 5. **`'default'`** — the built-in preset. Correct only when the deployment has

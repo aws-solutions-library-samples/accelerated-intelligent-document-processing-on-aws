@@ -15966,6 +15966,67 @@ class TestLabelSchemaCheck:
         )
         assert loads == [None, "declared", "stored"]
 
+    @staticmethod
+    def _profile_table(*names):
+        """The configuration table, holding a profile record for each of ``names``."""
+        ddb = boto3.resource("dynamodb", region_name="us-east-1")
+        table = ddb.create_table(
+            TableName="config-table",
+            KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
+            AttributeDefinitions=[
+                {"AttributeName": "Configuration", "AttributeType": "S"}
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        for name in names:
+            table.put_item(Item={"Configuration": f"Config#{name}"})
+
+    def test_a_profile_named_after_the_set_comes_before_the_active_one(
+        self, schema_env, drafts_env
+    ):
+        """As in the editor: the stack-managed sets declare no profile and are paired
+        with the managed profile of their own name, so the check reads that profile's
+        class schema rather than the active profile's."""
+        table, *_ = drafts_env
+        _s3, loads = schema_env
+        self._profile_table("ts1")
+        bad = json.dumps(_invoice({"lines": []}))
+        with pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"):
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == ["ts1"]
+
+        # A declaration still wins over the name.
+        table.update_item(
+            Key={"PK": "testset#ts1", "SK": "metadata"},
+            UpdateExpression="SET configVersion = :v",
+            ExpressionAttributeValues={":v": "declared"},
+        )
+        with pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"):
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == ["ts1", "declared"]
+
+    def test_a_profile_named_after_the_set_is_held_to_the_writers_scope(
+        self, schema_env
+    ):
+        """Unlike a declaration it is not the set's own profile, so a writer outside
+        its scope is not checked against it."""
+        _s3, loads = schema_env
+        self._profile_table("ts1")
+        bad = json.dumps(_invoice({"lines": []}))
+        with patch.object(
+            test_set_index, "_caller_config_scope", return_value=["mine-*"]
+        ):
+            assert test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == []
+
+    def test_no_profile_named_after_the_set_leaves_the_active_one(self, schema_env):
+        _s3, loads = schema_env
+        self._profile_table("other-set")
+        bad = json.dumps(_invoice({"lines": []}))
+        with pytest.raises(ValueError, match="LABELS_BREAK_SCHEMA"):
+            test_set_index.handler(_draft_event(["Annotator"], data=bad), None)
+        assert loads == [None]
+
     def test_a_profile_outside_the_writers_scope_is_not_loaded(self, schema_env):
         """The refusal names its fields, so it is not read for a writer outside it."""
         s3, loads = schema_env

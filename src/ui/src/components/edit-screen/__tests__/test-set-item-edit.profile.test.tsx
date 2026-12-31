@@ -7,8 +7,9 @@
  *
  * The stack-managed test sets declare no profile, and are paired with the managed
  * profile of the same name (`realkie-fcc-verified`, `fake-w2`, ...). The editor used to
- * fall through to the active profile, `default` on a new stack, which has no Invoice
- * class, so on RealKIE-FCC-Verified Add item and Add field were never offered. A set that
+ * fall through to the active profile, `default` on a new stack, which holds the preset the
+ * stack was deployed with: on a lending stack it has no Invoice class, so on
+ * RealKIE-FCC-Verified Add item and Add field were never offered. A set that
  * does declare one (ExtractBench Pro's) was no better off: the page never passed the
  * declaration to the editor. Only `useConfiguration` and the profile list are mocked, so
  * the assertion is on the profile the page actually asks for.
@@ -54,11 +55,7 @@ vi.mock('../../../hooks/use-configuration', () => ({
 // A new stack: `default` is active, and the managed profiles are listed beside it.
 vi.mock('../../../hooks/use-configuration-versions', () => ({
   default: () => ({
-    versions: [
-      { versionName: 'default', isActive: true },
-      { versionName: 'realkie-fcc-verified' },
-      { versionName: 'extractbenchpro' },
-    ],
+    versions: [{ versionName: 'default', isActive: true }, { versionName: 'realkie-fcc-verified' }, { versionName: 'extractbenchpro' }],
   }),
 }));
 vi.mock('../../review-queues/ReviewQueuesLayout', () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
@@ -122,10 +119,14 @@ const renderItem = (testSetId: string) =>
   );
 
 const settledOn = async (profile: string) => {
+  // Once the queue has loaded, every profile the page asks for is this one: nothing
+  // later moves it back to the active profile.
+  await waitFor(() =>
+    expect(graphql.mock.calls.some(([arg]) => (arg as { query: unknown }).query === getAnnotationQueueDocument)).toBe(true),
+  );
   await waitFor(() => expect(requested.at(-1)).toBe(profile));
-  // It stays there: nothing later moves it back to the active profile.
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(requested.at(-1)).toBe(profile);
+  const from = requested.indexOf(profile);
+  expect(new Set(requested.slice(from))).toEqual(new Set([profile]));
 };
 
 describe("the profile a Test Studio item's editor reads", () => {
@@ -135,8 +136,10 @@ describe("the profile a Test Studio item's editor reads", () => {
   });
 
   it('is the profile the test set declares, which the queue now carries', async () => {
+    // ExtractBench Pro's stratified set matches no profile by name: only its declaration
+    // names the profile.
     queue.configVersion = 'extractbenchpro';
-    renderItem('extractbenchpro-invoice');
+    renderItem('extractbenchpro-stratified');
     await settledOn('extractbenchpro');
   });
 

@@ -1372,7 +1372,8 @@ declared profile; failing that a profile named after the test set, if one is lis
 for you; failing that the deployment's **active** config. The third step is how the
 stack-managed test sets (RealKIE-FCC-Verified, Fake-W2, DocSplit, OCR benchmark) get
 the managed profile of the same name, the one **Run Test Set** preselects for them,
-and with it the classes their labels use. The same order chooses the class schema
+and with it the classes and schemas their labels use rather than those of whichever
+preset the active profile holds. The same order chooses the class schema
 behind **Add item** and **Add field**. Hand-uploaded and synthetic ground truth
 carries no stamp — nothing produced it through the pipeline — so those sets fall to
 the active config rather than to the built-in preset. After a section's class is changed and saved in **Edit Page Grouping**, the
