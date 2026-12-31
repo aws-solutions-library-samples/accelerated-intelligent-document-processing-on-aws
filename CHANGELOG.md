@@ -11,7 +11,7 @@ SPDX-License-Identifier: MIT-0
 
 ### Fixed
 
-- **Two npm dependencies updated for HIGH advisories.** The web UI takes js-yaml 4.3.3 (GHSA-2xrw-5p2q-h55j), which its configuration editor uses to read YAML, and the docs site takes the same release at build time; the web UI's development tooling takes ws 8.23.4 (GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr, both fixed from 8.23.2), which is not part of the UI bundle.
+- **Two npm dependencies updated for HIGH advisories.** The web UI takes js-yaml 4.3.3 (GHSA-2xrw-5p2q-h55j), which several of its pages use to read YAML, so it ships in the UI bundle, and the docs site takes the same release at build time; the web UI's development tooling takes ws 8.23.4 (GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr, both fixed from 8.23.2), which is not part of the UI bundle.
 
 - **The upgrade neutraliser's release snapshot includes 0.7.1.** The committed list of released templates it reads (`scripts/upgrade_source_releases.json`) had not been refreshed for 0.7.1, which failed its test on `develop`; the template blocks derived from it are unchanged.
 
