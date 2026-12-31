@@ -93,7 +93,7 @@ not run on this release, and their sections keep the v0.6.16 (or earlier) figure
 | §5.4 confidence model | ✅ **all 3** | `nova_lite` (default), `nova_2_lite`, `sonnet5`, 133 Pipeline-mode runs each, plus the offline calibration report over them |
 | §5.5 recommendations by document profile | ✅ re-derived | from §3, §5.1, §5.2 and the per-document breakdown of §5.1's arms |
 | §5.6 classification granularity, modality and strategy | ❌ **not re-measured** | `clsvariants` did not run; the section keeps the v0.6.16 figures |
-| §6 standing hazards and backlog | ✅ re-measured | `intconf`, `advverify__extraction-model-sonnet5` — **both closed**, 8/8 each — and every backlog item re-read against this edition's grids |
+| §6 standing hazards and backlog | ✅ re-measured | `intconf`, `advverify__extraction-model-sonnet5` — **neither observed**, 8/8 each — and every backlog item re-read against this edition's grids |
 | §7 knob A/Bs | ⚠️ **the knobs 0.7.1 touched, plus the grid's arms** | re-measured: `sizerab` (three arms), `midetectadv` (multi-instance detection on sharded Advanced, #772), `advscale` (the Advanced cell across the large documents, under the new `single_agent_token_limit` default), and the restatement and structured-outputs arms inside `core`. **Not re-measured**: `enforcement`, `enforcecost`, `forcing`, `boundaryab`, `boundary` (their subsections keep the v0.6.16 figures) and `multiinstance` (v0.6.8 figures) |
 
 Knob changes in the 0.7.1 `CHANGELOG.md` that **no suite measures**, so nothing on this page
@@ -202,7 +202,7 @@ Headline results at v0.7.1:
 10. **Neither premium classification model earns its price.** Every arm produces downstream
     recall 1.0000 and gets 131–133 of 133 boundaries right, and Sonnet 5 raises the grid bill
     from **$77.71 to $91.63** (§5.3).
-11. **Both standing list-loss hazards stay closed.** `integrated` confidence with simple
+11. **Neither standing list-loss hazard was observed on this release.** `integrated` confidence with simple
     extraction is recall 1.000 and cell accuracy 1.000 on **4 of 4 repeats** at the same cost
     as `separate`, and the advanced-mode tool-decline list loss is **0 of 8** at the shipped
     default (§2.1).
@@ -950,8 +950,8 @@ records it). A class can opt back into true inline scoring with
 `x-aws-idp-allow-integrated-lists: true`, and these numbers do not cover that path. Both
 arms produced one section per run and **0 of 2,456 confidence leaves below 0.9**.
 
-**The advanced-mode counterpart is closed too, and it is the arm measured at the shipped
-default.** `advverify__extraction-model-sonnet5` (the agentic cell with `integrated` and
+**The advanced-mode counterpart was not observed either, and it is the arm measured at the
+shipped default.** `advverify__extraction-model-sonnet5` (the agentic cell with `integrated` and
 `separate` confidence on `longdesc_100`, 4× each, Sonnet 5): **8 of 8 runs complete**,
 recall 1.000 and cell accuracy 1.000 over 200 `cells_compared` per run, one section each.
 Cost is `integrated` **$0.1565** mean ($0.1240–0.1905) against `separate` **$0.1207**
@@ -2348,7 +2348,7 @@ the stack, commit and `pricing.yaml` hash), `summary.csv` and `cell_stats.csv`.
 | §2c | `v0.7.1/core/` — reference slice | the same run's two reference corpora, 838 documents scored (760 Pipeline-mode). **ONE arm only:** the control model. The v0.6.8 pair is in git history |
 | §2d | `v0.7.1/extractbenchpro/` and `guidance/EX-17.json` | measured on the 0.7.1 development build at `94f32a9`, not re-run for this edition; see the notes below |
 | §2e | the `core-bda-simple-sep` and `core-bda-adv-sep` rows of `v0.7.1/core/`, every `v0.7.1/coresynth__*/`, the three `v0.7.1/simplegrid*/` and the two `v0.7.1/cost*/` sets | pooled; 255 synthetic runs and 78 reference-corpus documents, every one `processing_path: bda` |
-| §2.1, §6 | `v0.7.1/intconf/`, `v0.7.1/advverify__extraction-model-sonnet5/` | 8 runs each (4 repeats per cell); both standing hazards closed, 8/8 |
+| §2.1, §6 | `v0.7.1/intconf/`, `v0.7.1/advverify__extraction-model-sonnet5/` | 8 runs each (4 repeats per cell); neither standing hazard observed, 8/8 |
 | §3 | `v0.7.1/scaling/` | 42 runs, 25 → 3,200 rows, **3 repeats**, at the control model |
 | §4 | `v0.7.1/cost/`, `v0.7.1/cost__extraction-model-sonnet5/` | 5 repeats × 5 cells at the control and at the shipped default |
 | §5.1 — the nine-arm grid | `v0.7.1/coresynth__extraction-model-sonnet5/`, `…-sonnet5-1m/`, `…-sonnet55/`, `…-sonnet56/`, `…-haiku55/`, `…-opus5/`, `…-opus55/`, `…-opus56/`, `…-astra/` | `coresynth --set extraction_model=<m>`, 147 runs each, 133 of them Pipeline mode |
