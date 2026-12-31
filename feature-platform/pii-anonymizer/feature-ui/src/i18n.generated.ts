@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en, fr-CA.
+ * available to extensions). Locales: en, fr-CA, ko.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -1093,5 +1093,397 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
     'extensions.piiAnonymizer.window.twoDays': [{ type: 0, value: '2 jours' }],
     'extensions.piiAnonymizer.window.twoHours': [{ type: 0, value: '2 h' }],
     'extensions.piiAnonymizer.window.twoWeeks': [{ type: 0, value: '2 semaines' }],
+  },
+  ko: {
+    'extensions.piiAnonymizer.api.noEndpoint': [{ type: 0, value: '기능 API 엔드포인트가 구성되지 않았습니다.' }],
+    'extensions.piiAnonymizer.app.description': [
+      { type: 0, value: 'v' },
+      { type: 1, value: 'version' },
+      { type: 0, value: ' — 분류/추출 모델이 문서를 보기 전에 PII 마스킹' },
+    ],
+    'extensions.piiAnonymizer.app.experimentalBody': [
+      { type: 0, value: 'PII Anonymization은 ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: '실험적이며 검증되지 않은' }] },
+      {
+        type: 0,
+        value:
+          ' 기능입니다. 사용해 보되, 마스킹된 출력을 직접 검증하고 유일한 PII 통제 수단으로 의존하지 마세요. 잘 작동하는 점, 부족한 점, 필요한 사용 사례에 대한 피드백을 ',
+      },
+      {
+        type: 8,
+        value: 'b',
+        children: [{ type: 0, value: 'github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws' }],
+      },
+      { type: 0, value: '의 GitHub 이슈로 보내 주세요.' },
+    ],
+    'extensions.piiAnonymizer.app.experimentalHeader': [{ type: 0, value: '실험적 기능' }],
+    'extensions.piiAnonymizer.app.name': [{ type: 0, value: 'PII Anonymization' }],
+    'extensions.piiAnonymizer.app.readOnlyBody': [
+      { type: 0, value: '이 기능의 구독이 활성 상태가 아닙니다. 보기는 표시되지만 데이터는 로드되지 않습니다.' },
+    ],
+    'extensions.piiAnonymizer.app.readOnlyHeader': [{ type: 0, value: '읽기 전용' }],
+    'extensions.piiAnonymizer.app.tabPairing': [{ type: 0, value: '구성 페어링' }],
+    'extensions.piiAnonymizer.app.tabReport': [{ type: 0, value: '마스킹 보고서' }],
+    'extensions.piiAnonymizer.cell.carried': [{ type: 0, value: '전달됨' }],
+    'extensions.piiAnonymizer.cell.carriedTrimmed': [{ type: 0, value: '전달됨, 공백 정리됨' }],
+    'extensions.piiAnonymizer.cell.dropped': [{ type: 0, value: '누락됨' }],
+    'extensions.piiAnonymizer.cell.notStored': [{ type: 0, value: '저장되지 않음' }],
+    'extensions.piiAnonymizer.cell.redactContinue': [{ type: 0, value: 'Redact & continue' }],
+    'extensions.piiAnonymizer.cell.redactStop': [{ type: 0, value: 'Redact & stop' }],
+    'extensions.piiAnonymizer.cell.viewMapping': [{ type: 0, value: '매핑 보기' }],
+    'extensions.piiAnonymizer.column.attributes': [{ type: 0, value: '속성' }],
+    'extensions.piiAnonymizer.column.document': [{ type: 0, value: '문서' }],
+    'extensions.piiAnonymizer.column.mapping': [{ type: 0, value: 'PII 매핑' }],
+    'extensions.piiAnonymizer.column.mode': [{ type: 0, value: '모드' }],
+    'extensions.piiAnonymizer.column.piiCount': [{ type: 0, value: '마스킹된 PII' }],
+    'extensions.piiAnonymizer.column.processedAs': [{ type: 0, value: '처리 프로필' }],
+    'extensions.piiAnonymizer.column.redactedCopy': [{ type: 0, value: '마스킹된 사본' }],
+    'extensions.piiAnonymizer.column.when': [{ type: 0, value: '일시' }],
+    'extensions.piiAnonymizer.hookOnly.redact': [
+      {
+        type: 0,
+        value:
+          '이 기본 프로필은 LambdaHook 전용 프로필입니다. 익명화 도구의 탐지 단계는 프로필의 LambdaHook을 거치지 않고 여기에서 선택한 PII 탐지 모델로 Amazon Bedrock을 직접 호출하며, 저장된 프로필은 계속 LambdaHook 전용으로 표시됩니다. IAM이 확장 기능의 Bedrock 액세스를 거부하면 탐지가 실패합니다. 이 경우 "Redact copy and stop"에서는 이 프로필로 처리되는 모든 문서가 실패하고, "Redact copy and continue"에서는 마스킹된 사본 없이 원본이 처리됩니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.hookOnly.tokenize': [
+      {
+        type: 0,
+        value:
+          '이 기본 프로필은 LambdaHook 전용 프로필입니다. 토큰화 도구의 LLM 탐지 방법은 프로필의 LambdaHook을 거치지 않고 여기에서 선택한 모델로 Amazon Bedrock을 직접 호출하며, 저장된 프로필은 계속 LambdaHook 전용으로 표시됩니다. IAM이 확장 기능의 Bedrock 액세스를 거부하면 탐지가 실패하며, 토큰화 도구의 훅은 오류 발생 시 실행을 중지하므로 이 프로필로 처리되는 모든 문서가 실패합니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.host.activateFailed': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: '을(를) 활성화할 수 없습니다' },
+    ],
+    'extensions.piiAnonymizer.host.clientMissing': [
+      {
+        type: 0,
+        value:
+          '호스트 API 클라이언트를 사용할 수 없습니다(window.IdpFeatureHost.generateClient). 호스트 UI가 이를 제공하는 버전보다 오래된 버전일 수 있습니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.host.emptyResponse': [{ type: 0, value: 'GraphQL 응답이 비어 있습니다' }],
+    'extensions.piiAnonymizer.host.listFailed': [{ type: 0, value: '구성 프로필을 나열할 수 없습니다' }],
+    'extensions.piiAnonymizer.host.readEmpty': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: '을(를) 읽을 수 없습니다. 호스트가 빈 구성을 반환했습니다' },
+    ],
+    'extensions.piiAnonymizer.host.readFailed': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: '을(를) 읽을 수 없습니다' },
+    ],
+    'extensions.piiAnonymizer.host.saveFailed': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: '을(를) 저장할 수 없습니다' },
+    ],
+    'extensions.piiAnonymizer.host.valueNotJson': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: ': ' },
+      { type: 1, value: 'part' },
+      { type: 0, value: '은(는) 유효한 JSON이 아닙니다' },
+    ],
+    'extensions.piiAnonymizer.host.valueNotObject': [
+      { type: 1, value: 'versionName' },
+      { type: 0, value: ': ' },
+      { type: 1, value: 'part' },
+      { type: 0, value: '은(는) 구성 객체가 아닙니다' },
+    ],
+    'extensions.piiAnonymizer.imageMode.masked': [
+      { type: 0, value: '토큰화된 이미지도 모델에 전송(PII 위에 토큰 표시, 서명과 그림은 검게 가림, 누락된 항목은 그대로 보임)' },
+    ],
+    'extensions.piiAnonymizer.imageMode.textOnly': [
+      { type: 0, value: '텍스트만(페이지 픽셀이 어떤 모델에도 전달되지 않음, 검토자에게는 토큰이 표시된 페이지가 보임)' },
+    ],
+    'extensions.piiAnonymizer.mapping.close': [{ type: 0, value: '닫기' }],
+    'extensions.piiAnonymizer.mapping.columnOriginal': [{ type: 0, value: '원본' }],
+    'extensions.piiAnonymizer.mapping.columnSynthetic': [{ type: 0, value: '합성 대체값' }],
+    'extensions.piiAnonymizer.mapping.empty': [{ type: 0, value: '매핑 항목이 없습니다.' }],
+    'extensions.piiAnonymizer.mapping.title': [{ type: 0, value: 'PII 매핑(민감 정보)' }],
+    'extensions.piiAnonymizer.mapping.warning': [
+      {
+        type: 0,
+        value:
+          '원본→합성 매핑이며 실제 PII가 포함되어 있습니다. 원본 문서를 처리한 구성 프로필에 액세스할 수 있으므로 이 매핑이 표시됩니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.method.comprehend': [{ type: 0, value: 'Amazon Comprehend' }],
+    'extensions.piiAnonymizer.method.llm': [{ type: 0, value: 'LLM(텍스트만, 페이지 텍스트를 모델에 전송)' }],
+    'extensions.piiAnonymizer.method.regex': [{ type: 0, value: '정규식 패턴(기본 제공 및 사용자 지정)' }],
+    'extensions.piiAnonymizer.mode.continueDescription': [
+      {
+        type: 0,
+        value:
+          '비식별화된 사본을 작성하고, 또한 원본을 별도 문서로 계속 처리합니다. allowedConfigVersions RBAC로 각각을 서로 다른 사용자에게 한정하세요.',
+      },
+    ],
+    'extensions.piiAnonymizer.mode.continueLabel': [{ type: 0, value: '사본 마스킹 후 계속' }],
+    'extensions.piiAnonymizer.mode.stopDescription': [
+      {
+        type: 0,
+        value:
+          '비식별화된 사본을 작성한 다음 원본을 완전히 삭제하여 마스킹된 버전만 남깁니다. 처리 파이프라인에는 PII가 보이지 않습니다(탐지 단계 자체는 원본을 봅니다).',
+      },
+    ],
+    'extensions.piiAnonymizer.mode.stopLabel': [{ type: 0, value: '사본 마스킹 후 중지' }],
+    'extensions.piiAnonymizer.mode.tokenizeDescription': [
+      {
+        type: 0,
+        value:
+          'OCR 출력의 PII를 토큰으로 대체하고(Comprehend 및 정규식, 선택하지 않으면 LLM 사용 안 함), 토큰만 처리한 다음 복원된 추출 결과를 작성합니다. 프로필 하나, Textract OCR을 사용하는 파이프라인 모드입니다. PiiRevealer 그룹의 검토자는 실제 값을 표시할 수 있습니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.mode.tokenizeLabel': [{ type: 0, value: '토큰화 및 복원' }],
+    'extensions.piiAnonymizer.model.haiku': [{ type: 0, value: 'Claude Haiku 4.5(권장, 큰 출력, 높은 재현율)' }],
+    'extensions.piiAnonymizer.model.nova': [{ type: 0, value: 'Amazon Nova Lite(최저 비용, 밀도 높은 문서에서 잘릴 수 있음)' }],
+    'extensions.piiAnonymizer.model.sonnet': [{ type: 0, value: 'Claude Sonnet 5(최고 품질, 최고 비용)' }],
+    'extensions.piiAnonymizer.pairing.baseActive': [
+      { type: 1, value: 'name' },
+      { type: 0, value: '(활성)' },
+    ],
+    'extensions.piiAnonymizer.pairing.baseDescription': [
+      { type: 0, value: '현재 사용 중인 기존 구성입니다. 이 구성에서 페어를 복제하므로 추출 설정이 유지됩니다.' },
+    ],
+    'extensions.piiAnonymizer.pairing.baseEmpty': [{ type: 0, value: '사용 가능한 구성 프로필이 없습니다' }],
+    'extensions.piiAnonymizer.pairing.baseLabel': [{ type: 0, value: '기준 구성 프로필' }],
+    'extensions.piiAnonymizer.pairing.basePlaceholder': [{ type: 0, value: '보호할 구성 프로필 선택' }],
+    'extensions.piiAnonymizer.pairing.customPatternsDescription': [
+      { type: 0, value: 'JSON 목록입니다(예: ' },
+      { type: 1, value: 'example' },
+      {
+        type: 0,
+        value:
+          '). value라는 이름의 그룹이 있으면 토큰이 해당 그룹으로 제한됩니다. 문서를 처리할 때 타이밍 검사와 함께 다시 확인합니다. 정규식 패턴을 선택한 경우에만 사용됩니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.customPatternsLabel': [{ type: 0, value: '사용자 지정 정규식 패턴(선택 사항)' }],
+    'extensions.piiAnonymizer.pairing.description': [
+      { type: 0, value: '기존 프로필 중 하나에서 복제하여, 처리 전에 PII를 마스킹하는 구성 프로필 한 쌍을 생성합니다.' },
+    ],
+    'extensions.piiAnonymizer.pairing.detectionModelDescription': [
+      { type: 0, value: '처리 전에 페이지별로 탐지 단계를 실행합니다. 기본값은 Claude Haiku입니다(밀도 높은 양식을 위한 큰 출력 한도).' },
+    ],
+    'extensions.piiAnonymizer.pairing.detectionModelLabel': [{ type: 0, value: 'PII 탐지 모델' }],
+    'extensions.piiAnonymizer.pairing.errorHeader': [{ type: 0, value: '완료할 수 없음' }],
+    'extensions.piiAnonymizer.pairing.hookArnMissing': [
+      {
+        type: 0,
+        value:
+          '기능 API가 훅 함수 ARN을 보고하지 않았습니다. 페이지를 다시 로드하세요. 문제가 계속되면 기능 스택이 정상적으로 배포되었는지 확인하세요.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.hookOnlyHeader': [{ type: 0, value: 'LambdaHook 전용 기본 프로필' }],
+    'extensions.piiAnonymizer.pairing.hookOnlyLink': [{ type: 0, value: 'LambdaHook 전용 프로필이 다루지 않는 항목' }],
+    'extensions.piiAnonymizer.pairing.imageModeLabel': [{ type: 0, value: '모델이 받는 페이지 이미지' }],
+    'extensions.piiAnonymizer.pairing.inactiveBody': [{ type: 0, value: 'PII 마스킹을 구성하려면 구독을 활성화하세요.' }],
+    'extensions.piiAnonymizer.pairing.inactiveHeader': [{ type: 0, value: '구독 비활성' }],
+    'extensions.piiAnonymizer.pairing.llmModelDescription': [
+      { type: 0, value: 'LLM 방법이 각 페이지의 텍스트를 보내는 모델입니다. 기본값은 Claude Haiku입니다.' },
+    ],
+    'extensions.piiAnonymizer.pairing.llmModelLabel': [{ type: 0, value: 'LLM 탐지 모델' }],
+    'extensions.piiAnonymizer.pairing.methodsDescription': [
+      { type: 0, value: '선택한 방법의 결과가 병합됩니다. PII가 모델에 전달되면 안 되는 경우 LLM을 끄세요.' },
+    ],
+    'extensions.piiAnonymizer.pairing.methodsError': [{ type: 0, value: '방법을 하나 이상 선택하세요.' }],
+    'extensions.piiAnonymizer.pairing.methodsLabel': [{ type: 0, value: '탐지 방법' }],
+    'extensions.piiAnonymizer.pairing.modeLabel': [{ type: 0, value: '모드' }],
+    'extensions.piiAnonymizer.pairing.redactionLabel': [{ type: 0, value: '마스킹 스타일' }],
+    'extensions.piiAnonymizer.pairing.refreshAriaLabel': [{ type: 0, value: '구성 프로필 새로 고침' }],
+    'extensions.piiAnonymizer.pairing.saveConfigPair': [{ type: 0, value: '구성 페어 저장' }],
+    'extensions.piiAnonymizer.pairing.saveTokenizeProfile': [{ type: 0, value: '토큰화 프로필 저장' }],
+    'extensions.piiAnonymizer.pairing.storeMappingCheckbox': [{ type: 0, value: '이 페어의 원본→가상 값 매핑 저장' }],
+    'extensions.piiAnonymizer.pairing.storeMappingDescription': [
+      {
+        type: 0,
+        value:
+          '가상 값 마스킹을 사용할 때 원본→가짜 값 매핑을 저장하여 마스킹 보고서에서 볼 수 있게 합니다. 이 매핑은 실제 PII(재식별 키) 그 자체입니다. 암호화되며 원본의 구성 프로필에 액세스할 수 있는 사용자에게만 표시됩니다. 기본적으로 꺼져 있습니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.storeMappingLabel': [{ type: 0, value: 'PII 매핑 저장(민감)' }],
+    'extensions.piiAnonymizer.pairing.title': [{ type: 0, value: '구성 페어링' }],
+    'extensions.piiAnonymizer.pairing.tokenizerArnMissing': [
+      {
+        type: 0,
+        value: '기능 API가 토크나이저 ARN을 보고하지 않았습니다. 토큰화 및 복원 모드가 있는 버전으로 확장 기능을 업데이트하세요.',
+      },
+    ],
+    'extensions.piiAnonymizer.pairing.willCreatePair': [
+      { type: 8, value: 'b', children: [{ type: 1, value: 'initiating' }] },
+      { type: 0, value: '(시작, 마스킹 포함) 및 ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'companion' }] },
+      { type: 0, value: '(보조, 마스킹된 사본 처리)이(가) 생성됩니다. 둘 다 비활성 상태로 시작합니다.' },
+    ],
+    'extensions.piiAnonymizer.pairing.willCreateTokenize': [
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+      { type: 0, value: '이(가) 비활성 상태로 생성됩니다. 이 프로필로 업로드된 문서는 OCR 후 토큰화되어 토큰으로 처리됩니다.' },
+    ],
+    'extensions.piiAnonymizer.pattern.empty': [
+      { type: 0, value: '패턴 ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: '이(가) 빈 문자열과 일치합니다.' },
+    ],
+    'extensions.piiAnonymizer.pattern.entityType': [
+      { type: 0, value: '패턴 ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: ': entityType은 대문자, 숫자, 밑줄로만 구성되어야 합니다.' },
+    ],
+    'extensions.piiAnonymizer.pattern.needsName': [
+      { type: 0, value: '패턴 ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: '에 이름이 필요합니다.' },
+    ],
+    'extensions.piiAnonymizer.pattern.nested': [
+      { type: 0, value: '패턴 ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: '이(가) 수량자가 적용된 그룹 안에 수량자를 중첩하므로 치명적인 역추적이 발생할 수 있습니다.' },
+    ],
+    'extensions.piiAnonymizer.pattern.noCompile': [
+      { type: 0, value: '패턴 ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: '이(가) 브라우저에서 컴파일되지 않습니다(' },
+      { type: 1, value: 'reason' },
+      { type: 0, value: '). 토크나이저 엔진은 이를 허용할 수 있으며, 문서가 처리될 때 패턴을 다시 확인합니다.' },
+    ],
+    'extensions.piiAnonymizer.pattern.noText': [
+      { type: 0, value: '패턴 ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: '에 패턴 텍스트가 없습니다.' },
+    ],
+    'extensions.piiAnonymizer.pattern.notList': [{ type: 0, value: '사용자 지정 패턴은 JSON 목록이어야 합니다.' }],
+    'extensions.piiAnonymizer.pattern.tooLong': [
+      { type: 0, value: '패턴 ' },
+      { type: 1, value: 'label' },
+      { type: 0, value: '이(가) 500자를 초과합니다.' },
+    ],
+    'extensions.piiAnonymizer.redaction.blackout': [{ type: 0, value: '블랙아웃(단색 상자 / [REDACTED])' }],
+    'extensions.piiAnonymizer.redaction.synthetic': [{ type: 0, value: '가상 값(구조를 유지하는 가짜 값 — 추출 정확도 유지)' }],
+    'extensions.piiAnonymizer.report.countText': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '일치 항목 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.piiAnonymizer.report.description': [
+      {
+        type: 0,
+        value: '마스킹된 문서의 메타데이터 전용 감사입니다. PII는 저장되거나 표시되지 않습니다. 현재 보기에서 마스킹된 PII 항목: ',
+      },
+      { type: 1, value: 'count' },
+      { type: 0, value: '개.' },
+    ],
+    'extensions.piiAnonymizer.report.empty': [{ type: 0, value: '아직 마스킹된 문서가 없습니다.' }],
+    'extensions.piiAnonymizer.report.errorHeader': [{ type: 0, value: '보고서를 로드할 수 없음' }],
+    'extensions.piiAnonymizer.report.filterAriaLabel': [{ type: 0, value: '마스킹된 문서 필터링' }],
+    'extensions.piiAnonymizer.report.filterPlaceholder': [{ type: 0, value: '문서 찾기' }],
+    'extensions.piiAnonymizer.report.inactiveBody': [{ type: 0, value: '마스킹 활동을 보려면 구독을 활성화하세요.' }],
+    'extensions.piiAnonymizer.report.inactiveHeader': [{ type: 0, value: '구독이 활성 상태가 아님' }],
+    'extensions.piiAnonymizer.report.prefsCancel': [{ type: 0, value: '취소' }],
+    'extensions.piiAnonymizer.report.prefsColumnsGroup': [{ type: 0, value: '보고서 열' }],
+    'extensions.piiAnonymizer.report.prefsColumnsTitle': [{ type: 0, value: '표시할 열 선택' }],
+    'extensions.piiAnonymizer.report.prefsConfirm': [{ type: 0, value: '확인' }],
+    'extensions.piiAnonymizer.report.prefsPageSize': [{ type: 0, value: '페이지 크기' }],
+    'extensions.piiAnonymizer.report.prefsPageSizeOption': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '문서 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.piiAnonymizer.report.prefsTitle': [{ type: 0, value: '기본 설정' }],
+    'extensions.piiAnonymizer.report.prefsWrapDescription': [{ type: 0, value: '긴 값(예: 문서 키)을 여러 줄로 줄 바꿈' }],
+    'extensions.piiAnonymizer.report.prefsWrapLabel': [{ type: 0, value: '줄 바꿈' }],
+    'extensions.piiAnonymizer.report.refreshAriaLabel': [{ type: 0, value: '마스킹 보고서 새로 고침' }],
+    'extensions.piiAnonymizer.report.title': [{ type: 0, value: '마스킹 보고서' }],
+    'extensions.piiAnonymizer.report.windowAriaLabel': [{ type: 0, value: '기간 필터' }],
+    'extensions.piiAnonymizer.result.activate': [
+      { type: 1, value: 'name' },
+      { type: 0, value: ' 활성화' },
+    ],
+    'extensions.piiAnonymizer.result.companion': [
+      { type: 0, value: '동반: ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+    ],
+    'extensions.piiAnonymizer.result.initiating': [
+      { type: 0, value: '시작: ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+    ],
+    'extensions.piiAnonymizer.result.pairHeader': [{ type: 0, value: '구성 쌍 생성됨(비활성)' }],
+    'extensions.piiAnonymizer.result.pairNext': [
+      {
+        type: 0,
+        value:
+          '마스킹을 시작하려면 시작 프로필을 활성화하세요. 이 프로필로 업로드된 문서는 먼저 마스킹되고, 마스킹된 사본은 동반 프로필로 처리됩니다. 업로드 메타데이터, 접두사 매핑 또는 속성 매핑에 의해 다른 프로필로 라우팅되는 문서는 마스킹되지 않습니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.result.profile': [
+      { type: 0, value: '프로필: ' },
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+    ],
+    'extensions.piiAnonymizer.result.tokenizeHeader': [{ type: 0, value: '토큰화 프로필 생성됨(비활성)' }],
+    'extensions.piiAnonymizer.result.tokenizeNext': [
+      {
+        type: 0,
+        value:
+          '토큰화를 시작하려면 프로필을 활성화하세요. 복원된 추출 결과는 확장 기능의 제한된 버킷에 기록됩니다. PiiRevealer 그룹의 검토자는 섹션 편집기에서 실제 값을 표시할 수 있습니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.result.warningsHeader': [{ type: 0, value: '저장됨(경고 있음)' }],
+    'extensions.piiAnonymizer.tokenize.blueprintMode': [
+      { type: 0, value: '기본 프로필은 블루프린트 모드로 실행되고, 이 프로필은 파이프라인 모드로 실행됩니다.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.llmNeedsModel': [{ type: 0, value: 'LLM 감지 방법에는 모델이 필요합니다.' }],
+    'extensions.piiAnonymizer.tokenize.ocrBackend': [
+      { type: 0, value: '기본 프로필은 ' },
+      { type: 1, value: 'backend' },
+      { type: 0, value: ' OCR 백엔드를 사용하고, 이 프로필은 Textract를 사용합니다.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.otherHooks': [
+      {
+        type: 6,
+        value: 'count',
+        options: {
+          other: {
+            value: [
+              { type: 0, value: '기본 프로필에 다른 OCR 후 훅이 ' },
+              { type: 7 },
+              { type: 0, value: '개 있습니다. 이 훅은 유지되며 토크나이저 다음에 실행되므로 토큰만 볼 수 있습니다.' },
+            ],
+          },
+        },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.piiAnonymizer.tokenize.postprocessingReplaced': [
+      { type: 0, value: '기본 프로필의 후처리 훅(' },
+      { type: 1, value: 'hook' },
+      { type: 0, value: ')이 토크나이저로 대체됩니다.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.preprocessingReplaced': [
+      { type: 0, value: '기본 프로필의 전처리 훅(' },
+      { type: 1, value: 'hook' },
+      { type: 0, value: ')이 토크나이저로 대체됩니다.' },
+    ],
+    'extensions.piiAnonymizer.tokenize.textOnlyImages': [
+      {
+        type: 0,
+        value:
+          '텍스트 전용 모드에서는 페이지 이미지가 자리 표시자이므로 분류는 텍스트만 보내도록 설정됩니다. 추출 및 신뢰도 프롬프트에서도 {DOCUMENT_IMAGE}를 제거하세요. 그렇지 않으면 자리 표시자 이미지를 보냅니다.',
+      },
+    ],
+    'extensions.piiAnonymizer.window.eightHours': [{ type: 0, value: '8시간' }],
+    'extensions.piiAnonymizer.window.fourHours': [{ type: 0, value: '4시간' }],
+    'extensions.piiAnonymizer.window.oneDay': [{ type: 0, value: '1일' }],
+    'extensions.piiAnonymizer.window.oneWeek': [{ type: 0, value: '1주' }],
+    'extensions.piiAnonymizer.window.thirtyDays': [{ type: 0, value: '30일' }],
+    'extensions.piiAnonymizer.window.twoDays': [{ type: 0, value: '2일' }],
+    'extensions.piiAnonymizer.window.twoHours': [{ type: 0, value: '2시간' }],
+    'extensions.piiAnonymizer.window.twoWeeks': [{ type: 0, value: '2주' }],
   },
 };
