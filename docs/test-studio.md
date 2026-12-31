@@ -1362,10 +1362,10 @@ To find misclassifications *measured against a baseline*, use the
 
 A section's class is changed in **Edit Page Grouping**, whose class list holds the classes defined by the configuration
 profile that produced these labels — not the deployment's currently active
-configuration, which may have moved on since. A badge above the fields always
-names which config the class list came from, and says so explicitly when it is a
-fallback ("… (active config)", "built-in default"), because a list of classes
-from the wrong config looks exactly like a list of classes from the right one.
+configuration, which may have moved on since. The page does not show which
+profile the class list came from, so where it matters, check the order below
+against the set: a list of classes from the wrong profile looks exactly like a
+list of classes from the right one.
 
 The order is: the config stamped on the baseline; failing that the test set's own
 declared profile; failing that a profile named after the test set, if one is listed

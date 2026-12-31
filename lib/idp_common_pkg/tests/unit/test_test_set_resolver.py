@@ -15882,6 +15882,16 @@ class TestLabelSchemaCheck:
             Body=json.dumps(_invoice({"total": "1", "lines": [{}]})).encode(),
         )
         monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "config-table")
+        # The configuration table, holding no profile named after the set unless a
+        # test adds one, so the name tier's lookup reads a real table.
+        boto3.resource("dynamodb", region_name="us-east-1").create_table(
+            TableName="config-table",
+            KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
+            AttributeDefinitions=[
+                {"AttributeName": "Configuration", "AttributeType": "S"}
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
         loads = []
 
         def load(version):
@@ -15968,15 +15978,9 @@ class TestLabelSchemaCheck:
 
     @staticmethod
     def _profile_table(*names):
-        """The configuration table, holding a profile record for each of ``names``."""
-        ddb = boto3.resource("dynamodb", region_name="us-east-1")
-        table = ddb.create_table(
-            TableName="config-table",
-            KeySchema=[{"AttributeName": "Configuration", "KeyType": "HASH"}],
-            AttributeDefinitions=[
-                {"AttributeName": "Configuration", "AttributeType": "S"}
-            ],
-            BillingMode="PAY_PER_REQUEST",
+        """Add a profile record for each of ``names`` to the configuration table."""
+        table = boto3.resource("dynamodb", region_name="us-east-1").Table(
+            "config-table"
         )
         for name in names:
             table.put_item(Item={"Configuration": f"Config#{name}"})

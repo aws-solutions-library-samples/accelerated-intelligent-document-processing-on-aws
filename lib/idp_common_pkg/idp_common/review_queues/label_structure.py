@@ -256,7 +256,8 @@ def _stamp(label: Any) -> Optional[str]:
 
 def class_config_version(stored: Any, declared: Optional[str]) -> Optional[str]:
     """The profile whose class schema the labels are held to, or None for the active
-    one: the profile stamped on the stored label, then the set's declared profile."""
+    one: the profile stamped on the stored label, then ``declared``, the profile the
+    caller resolved for the set (see the module docstring)."""
     declared = declared.strip() if isinstance(declared, str) else None
     return _stamp(stored) or declared or None
 
