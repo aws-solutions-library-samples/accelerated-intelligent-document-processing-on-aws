@@ -199,8 +199,7 @@ class UpgradeRewrite:
 #: deployment's key: ``assets/.encrypted-`` and the first 16 hexadecimal characters
 #: of the SHA-256 of the key ARN (``marker_key`` in
 #: ``src/lambda/webui_deployer/index.py``, which names it from a hash so the public
-#: assets/ path does not disclose the key; the UI CodeBuild build of earlier
-#: releases wrote the same marker). Its
+#: assets/ path does not disclose the key). Its
 #: appearance during the upgrade is what shows the pass ran.
 WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-[0-9a-f]{16}")
 
@@ -350,8 +349,7 @@ UPGRADE_REWRITES = (
         re.compile(r"assets/(?!\.encrypted-[0-9a-f]{16}$).+"),
         "the web UI deployment copies each earlier build's asset in place under "
         "the deployment's KMS key, once per key (reencrypt in "
-        "src/lambda/webui_deployer/index.py, as the UI CodeBuild build of earlier "
-        "releases did), which gives it a new ETag and the same "
+        "src/lambda/webui_deployer/index.py), which gives it a new ETag and the same "
         "size; a deployment of a release that wrote its assets under another key "
         "has every asset copied on its first build after the upgrade. Accounted "
         "for only when that build's marker was added during the upgrade",
