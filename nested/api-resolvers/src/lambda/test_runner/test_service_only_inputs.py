@@ -33,9 +33,9 @@ OBJECT_KEY = "lending_package.pdf"
 GROUPING = encode_forced_sections(
     [{"section_id": "7", "classification": "W2", "page_indices": [0]}]
 )
-SCHEMA = (
-    Path(__file__).resolve().parents[2] / "api" / "schema.graphql"
-).read_text(encoding="utf-8")
+SCHEMA = (Path(__file__).resolve().parents[2] / "api" / "schema.graphql").read_text(
+    encoding="utf-8"
+)
 
 
 def _load(name):
@@ -87,7 +87,10 @@ def _api_event(groups, **extra):
 
 
 def _direct_event(**extra):
-    return {"info": {"fieldName": "startTestRun"}, "arguments": {"input": _input(**extra)}}
+    return {
+        "info": {"fieldName": "startTestRun"},
+        "arguments": {"input": _input(**extra)},
+    }
 
 
 def _queued_body(index):
