@@ -570,9 +570,10 @@ def _hand_over_reporting(request: str, data_to_save: Any, object_key: str) -> No
     Lambda runs the function once it has accepted the request whether or not the
     caller is still reading. No answer comes back either way, so the usage marker
     is not written, as for a read that timed out, and a save that then fails shows
-    only in SaveReportingData's own log: it answers the failures it catches with a
-    status code rather than an error, so Lambda neither retries those nor records
-    them as failed.
+    only in SaveReportingData's own log and its ``ReportingDataNotSaved`` metric: it
+    retries its S3 writes itself and answers the failures it catches with a status
+    code rather than an error, so Lambda neither retries those nor records them as
+    failed.
     """
     what = f"reporting data ({', '.join(data_to_save)}) for {object_key}"
     client = _reporting_lambda_client(REPORTING_MIN_READ_SECONDS)
@@ -883,13 +884,28 @@ def update_document_completion(
                 response_payload = json.loads(
                     lambda_response["Payload"].read().decode("utf-8")
                 )
+                # SaveReportingData retries its S3 writes itself and counts a data
+                # set it could not save in ReportingDataNotSaved, so this call is
+                # not repeated: a second invocation is what this client's single
+                # attempt exists to prevent.
+                not_saved = response_payload.get("notSaved") or []
+                if not isinstance(not_saved, list):
+                    not_saved = [not_saved]
                 if response_payload.get("statusCode") != 200:
-                    logger.warning(
+                    logger.error(
                         f"SaveReportingData Lambda returned non-200 status: {response_payload}"
                     )
                 else:
-                    logger.info("SaveReportingData Lambda executed successfully")
-                    if "metering" in data_to_save:
+                    if not_saved:
+                        logger.error(
+                            f"SaveReportingData did not save {', '.join(map(str, not_saved))} "
+                            f"for {object_key}: {response_payload.get('body')}"
+                        )
+                    else:
+                        logger.info("SaveReportingData Lambda executed successfully")
+                    # The usage marker only when the usage itself was saved, so a
+                    # redelivered event can still report usage that was not.
+                    if "metering" in data_to_save and "metering" not in not_saved:
                         _record_metering_reported(reporting_arn)
             except ReadTimeoutError as e:
                 # The invoked function keeps running after the read gives up and

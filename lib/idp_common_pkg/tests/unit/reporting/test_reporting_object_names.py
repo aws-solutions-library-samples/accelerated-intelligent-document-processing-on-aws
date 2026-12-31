@@ -33,6 +33,7 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from idp_common.models import Document, Section
+from idp_common.reporting import s3_retry
 from idp_common.reporting.object_names import (
     alternate_section_table_name,
     encode_name_component,
@@ -41,6 +42,7 @@ from idp_common.reporting.object_names import (
     legacy_section_type_prefix,
     section_type_prefix,
 )
+from idp_common.reporting.s3_retry import ReportingS3Retry
 from idp_common.reporting.save_reporting_data import SaveReportingData
 
 from .test_save_document_reviews import _review
@@ -320,15 +322,28 @@ class TestOtherObjects:
         s3, _ = aws
         doc = _document("acme/W2.pdf")
         doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
+        # Named by execution, so the second write goes to the same key.
+        doc.workflow_execution_arn = "arn:aws:states:us-east-1:1:execution:sm:run-1"
         saver = _saver(s3)
+        # No waiting between the retried checks.
+        saver._s3_retry = ReportingS3Retry(
+            sleep=lambda seconds: None, jitter=lambda low, high: high / 100
+        )
+        with patch(f"{MODULE}.emit_document_cost_metrics"):
+            saver.save_metering_data(doc)
         throttled = ClientError(
             {"Error": {"Code": "SlowDown", "Message": "slow"}}, "HeadObject"
         )
+        # The object is there, so the conditional write is refused and the
+        # check runs, and fails however often it is retried.
         with (
-            patch.object(s3, "head_object", side_effect=throttled),
+            patch.object(s3, "head_object", side_effect=throttled) as head,
             patch(f"{MODULE}.emit_document_cost_metrics"),
         ):
             result = saver.save_metering_data(doc)
+        (key,) = _keys(s3, "metering/")
+        checked = [c.kwargs["Key"] for c in head.call_args_list]
+        assert checked[: s3_retry.MAX_ATTEMPTS] == [key] * s3_retry.MAX_ATTEMPTS
         assert result["statusCode"] == 200
         assert len(_keys(s3, "metering/")) == 1
 
@@ -336,13 +351,21 @@ class TestOtherObjects:
         s3, _ = aws
         doc = _document("acme/W2.pdf")
         doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
+        # Named by execution, so the second write goes to the same key.
+        doc.workflow_execution_arn = "arn:aws:states:us-east-1:1:execution:sm:run-1"
         saver = _saver(s3)
+        with patch(f"{MODULE}.emit_document_cost_metrics"):
+            saver.save_metering_data(doc)
         forbidden = ClientError({"Error": {"Code": "403", "Message": ""}}, "HeadObject")
         with (
-            patch.object(s3, "head_object", side_effect=forbidden),
+            patch.object(s3, "head_object", side_effect=forbidden) as head,
             patch(f"{MODULE}.emit_document_cost_metrics"),
         ):
             result = saver.save_metering_data(doc)
+        (key,) = _keys(s3, "metering/")
+        checked = [c.kwargs["Key"] for c in head.call_args_list]
+        # Not retried: the first check of the key is its only one.
+        assert checked.count(key) == 1
         assert result["statusCode"] == 200
         assert len(_keys(s3, "metering/")) == 1
 
@@ -352,13 +375,20 @@ class TestOtherObjects:
         doc.metering = {"OCR/textract/analyze_document": {"pages": 1}}
         doc.workflow_execution_arn = "arn:aws:states:us-east-1:1:execution:sm:run_1"
         saver = _saver(s3)
+        with patch(f"{MODULE}.emit_document_cost_metrics"):
+            saver.save_metering_data(doc)
+        (key,) = _keys(s3, "metering/")
+        # The object is there now, so the conditional write is refused and the
+        # owner check decides; it reports rows of more than one document.
         with (
             patch.object(saver, "_stored_document_digest", return_value="mixed"),
+            patch.object(s3, "put_object", wraps=s3.put_object) as put,
             patch(f"{MODULE}.emit_document_cost_metrics"),
         ):
             result = saver.save_metering_data(doc)
         assert result["statusCode"] == 409
-        assert _keys(s3, "metering/") == []
+        assert _keys(s3, "metering/") == [key]
+        assert [c.kwargs.get("IfNoneMatch") for c in put.call_args_list] == ["*"]
 
     def test_document_reviews_are_kept_apart_and_never_replaced(self, aws):
         s3, _ = aws

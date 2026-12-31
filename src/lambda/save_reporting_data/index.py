@@ -7,11 +7,13 @@ Lambda function for saving document evaluation data to the reporting bucket in P
 import json
 import logging
 import os
+import time
 import traceback
 from typing import Dict, Any, List, Optional
 
 from idp_common.config import get_config
 from idp_common.config.configuration_manager import ConfigurationManager
+from idp_common.lambda_deadline import lambda_deadline_scope, set_lambda_deadline_epoch
 from idp_common.models import Document
 from idp_common.metrics import put_metric
 from idp_common.reporting import SaveReportingData
@@ -103,9 +105,43 @@ def _report_not_saved(document_id: str, failed: List[Dict[str, Any]]) -> None:
         )
 
 
+def _report_earlier_objects_left(document_id: str, results: List[Any]) -> None:
+    """Log and count each data set saved with an earlier-named object left.
+
+    The data set's rows were written under the current name, but the object an
+    earlier release named for the same document could not be removed, so the
+    document can be counted twice in the reporting database until it is. That is
+    counted in ``ReportingDataNotSaved`` for the data set, with an ERROR line.
+    The data set is not named in ``notSaved``: its rows are saved, so the
+    workflow tracker still records the run's usage as reported.
+    """
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        left = result.get("earlierObjectsLeft")
+        # A data set that also failed is reported once, as not saved.
+        if not left or _not_saved([result]):
+            continue
+        data_type = str(result.get("data_type") or "unknown")
+        logger.error(
+            f"Reporting data set {data_type!r} was saved for document "
+            f"{document_id!r}, but its earlier object(s) {left} could not be "
+            "removed, so the document may be counted twice until they are"
+        )
+        put_metric(
+            NOT_SAVED_METRIC,
+            1,
+            dimensions=[{"Name": "DataSet", "Value": data_type}],
+        )
+
+
 def handler(event, context):
     """
     Lambda handler for saving document evaluation data to the reporting bucket.
+
+    The invocation's deadline is published for the whole call, so the writer's
+    S3 retries (``idp_common.reporting.s3_retry``) shorten their backoff and stop
+    before the function is killed.
 
     Args:
         event: Lambda event containing document data, reporting bucket name, and data_to_save
@@ -114,6 +150,18 @@ def handler(event, context):
     Returns:
         Dict with status and message
     """
+    with lambda_deadline_scope():
+        try:
+            remaining_seconds = context.get_remaining_time_in_millis() / 1000.0
+            deadline_epoch = time.time() + remaining_seconds
+        except Exception:  # noqa: BLE001 - context may be absent in local/test runs
+            deadline_epoch = None
+        set_lambda_deadline_epoch(deadline_epoch)
+        return _handle(event)
+
+
+def _handle(event):
+    """Save the event's data sets; see :func:`handler`."""
     logger.info(
         "Starting save_reporting_data process with event: "
         f"{json.dumps(sanitize_event_for_logging(event), indent=2)}"
@@ -217,6 +265,9 @@ def handler(event, context):
                 "body": "No data was processed - check data_to_save parameter",
             }
 
+        _report_earlier_objects_left(
+            document.id or document.input_key or "unknown", results
+        )
         failed = _not_saved(results)
         if failed:
             _report_not_saved(document.id or document.input_key or "unknown", failed)
@@ -242,5 +293,25 @@ def handler(event, context):
         logger.error(error_msg)
         # Log the full stack trace for better debugging
         logger.error(f"Stack trace: {traceback.format_exc()}")
+        # Nothing the call asked for is known to be saved: count every data set.
+        requested = event.get("data_to_save") if isinstance(event, dict) else None
+        if not isinstance(requested, list) or not requested:
+            requested = ["unknown"]
+        document_dict = event.get("document") if isinstance(event, dict) else None
+        document_id = "unknown"
+        if isinstance(document_dict, dict):
+            document_id = str(
+                document_dict.get("id") or document_dict.get("input_key") or "unknown"
+            )
+        try:
+            _report_not_saved(
+                document_id,
+                [
+                    {"statusCode": 500, "body": error_msg, "data_type": data_type}
+                    for data_type in requested
+                ],
+            )
+        except Exception as report_error:  # noqa: BLE001 - never mask the 500
+            logger.error(f"Could not count the data sets not saved: {report_error}")
 
         return {"statusCode": 500, "body": error_msg}

@@ -293,8 +293,14 @@ def _save_result_and_skip(
                 lambda_response["Payload"].read().decode("utf-8")
             )
             if response_payload.get("statusCode") != 200:
-                logger.warning(
+                logger.error(
                     f"SaveReportingData returned non-200 status: {response_payload}"
+                )
+            elif response_payload.get("notSaved"):
+                # Counted in ReportingDataNotSaved by SaveReportingData itself.
+                logger.error(
+                    f"SaveReportingData did not save {response_payload['notSaved']}: "
+                    f"{response_payload.get('body')}"
                 )
             else:
                 logger.info("SaveReportingData executed successfully")

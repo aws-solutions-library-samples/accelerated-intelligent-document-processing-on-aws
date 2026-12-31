@@ -764,23 +764,61 @@ The reporting step (`SaveReportingDataFunctionV2`) writes several data sets for 
 document in one call: `metering`, `sections`, `evaluation_results`,
 `rule_validation_results` and `document_reviews`. A writer can decline a data set,
 because the file it would replace holds another document's rows, or fail to write it.
-The call still answers the workflow 200, because the workflow tracker records an
+A throttled or transient S3 answer (`SlowDown`, HTTP 429, 500, 502, 503 or 504,
+`RequestTimeout`, `InternalError`, `ServiceUnavailable`, a dropped connection, and the
+other answers `idp_common/utils/transient_errors.py` calls transient) is retried first, with jittered backoff of at most 8 s of waiting per invocation, and no
+retry is begun that could not end within 10 s of the step starting to write. Each
+attempt that makes no progress gives up after 2 s connecting or 3 s waiting for S3, so
+the last retry ends by about 15 s, the longest the workflow tracker waits for the
+step's answer. A write is a failure only when it still fails after that. The tracker's
+wait runs from 2 to 15 s, shorter when its own invocation is short of time, and it
+calls the step once and does not repeat the call. The 10 s bounds when a retry
+begins, not when the step answers: a step with many writes after it, a cold start or
+a slow configuration read before the writes, or a shorter wait can still put the
+answer after the tracker stops waiting. The step then completes its save, and the
+tracker logs a warning that the save may still complete and leaves the run's usage
+marker unwritten.
+The 10 s is shared by every data set in the call and counted from the start, so
+`metering`, whose result decides whether the tracker writes the usage marker, is
+written first and gets all of it. A data set written late in the call (`sections` on a
+packet with many sections, for example, after the step has read each section's
+result) may get fewer retry attempts, or none; any loss is counted in
+`ReportingDataNotSaved` with an ERROR line, as below. The call still answers the workflow 200, because the workflow tracker records an
 execution's metering as reported only on a 200, so a failure there would leave
 metering that was written unrecorded and let a redelivery count it twice. A data set
 that was not saved is therefore reported on its own:
 
 - **`ReportingDataNotSaved`**, in the stack's own namespace (`<StackName>`), with a
-  `DataSet` dimension naming the data set, value `1` per data set not saved. No data
-  means every data set was saved.
+  `DataSet` dimension naming the data set, value `1` per data set not saved. A data set
+  that was saved but whose object under the name an earlier release used could not be
+  removed is counted too, because that document can be counted twice in the reporting
+  database until the earlier object is removed.
 - An ERROR line in the function's log group, `Reporting data set '<data set>' was not
   saved for document '<document id>': status <code>, <reason>`. A 409 is a writer that
   declined, and the writer's own ERROR line just before it names the file it left in
   place; a 500 is a write that failed, including a section that could not be read
-  or written while the document's other sections were saved.
+  or written while the document's other sections were saved. A request that failed
+  before any data set was written (for example one the step could not read) answers
+  the workflow 500 and counts every data set it asked for. A data set saved with an
+  earlier object left has its own line, `Reporting data set '<data set>' was saved for
+  document '<document id>', but its earlier object(s) [...] could not be removed`; it
+  is not named in the response's `notSaved`, so the tracker still records the usage.
+- The caller's own log (the workflow tracker's, or the evaluation function's) has an
+  ERROR line naming the data sets that were not saved. The tracker records an
+  execution's usage as reported only when `metering` was saved.
 
-No alarm watches this metric. While it has data, the named data sets are missing from
-the reporting database for those documents: their rows do not appear in Athena, the
-Analytics agent's answers or the rollups. Reprocessing a document writes them again.
+No alarm watches this metric. A datapoint means one of two things for that document,
+and the ERROR line tells them apart:
+
+- **Not saved** (`was not saved`): the data set's rows are missing from the reporting
+  database, so they do not appear in Athena, the Analytics agent's answers or the
+  rollups. Reprocessing the document writes them again.
+- **Saved with an earlier object left** (`was saved ... but its earlier object(s)
+  ... could not be removed`): the rows are present twice, once under the current name
+  and once in the object the line names, so the document is counted twice.
+  Reprocessing does not fix this. Delete the named object from the reporting bucket
+  (every version of it, if the bucket is versioned) once you have checked that it
+  holds only that document's rows.
 See [Reporting Database](reporting-database.md#object-and-table-names).
 
 ## Log Groups

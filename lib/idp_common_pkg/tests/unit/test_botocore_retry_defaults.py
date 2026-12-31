@@ -52,6 +52,7 @@ DEPENDENT_SITES = (
     "docs/configuration.md (Throttling and Retry)",
     "lib/idp_common_pkg/tests/unit/test_delete_documents_coverage.py (RETRYABLE_BY_CODE note)",
     "lib/idp_common_pkg/tests/unit/classification/test_throttle_fault_injection.py (metrics patch)",
+    "lib/idp_common_pkg/idp_common/reporting/s3_retry.py (module docstring: the client's three attempts that the writer's own ladder replaced)",
 )
 
 _KEY = dict(

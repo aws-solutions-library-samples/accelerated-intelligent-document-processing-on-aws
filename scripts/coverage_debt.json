@@ -340,6 +340,7 @@
         "idp_common/reporting/document_objects.py": 91.21,
         "idp_common/reporting/object_names.py": 100.0,
         "idp_common/reporting/pricing.py": 100.0,
+        "idp_common/reporting/s3_retry.py": 100.0,
         "idp_common/reporting/save_reporting_data.py": 88.83,
         "idp_common/reporting/schema_columns.py": 96.1,
         "idp_common/review_queues/__init__.py": 71.43,

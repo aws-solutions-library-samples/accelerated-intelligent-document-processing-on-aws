@@ -16,9 +16,10 @@ from idp_common.reporting.save_reporting_data import SaveReportingData
 
 pytestmark = pytest.mark.unit
 
+# In the order save() writes them: metering first.
 WRITERS = {
-    "evaluation_results": "save_evaluation_results",
     "metering": "save_metering_data",
+    "evaluation_results": "save_evaluation_results",
     "sections": "save_document_sections",
     "rule_validation_results": "save_rule_validation_results",
     "document_reviews": "save_document_reviews",

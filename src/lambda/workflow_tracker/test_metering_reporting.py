@@ -377,3 +377,71 @@ def test_the_status_event_client_makes_one_attempt(tracker):
         "total_max_attempts": 1,
         "mode": "standard",
     }
+
+
+def _reporting_answer(tracker, payload):
+    tracker["module"].lambda_client.invoke.return_value = {
+        "Payload": io.BytesIO(json.dumps(payload).encode())
+    }
+
+
+@pytest.mark.unit
+class TestReportingDataNotSaved:
+    """SaveReportingData retries its own S3 writes; the tracker calls it once and
+    records the usage marker only when the usage was saved."""
+
+    def test_unsaved_usage_is_an_error_and_writes_no_marker(
+        self, tracker, monkeypatch, caplog
+    ):
+        module = tracker["module"]
+        _reporting_answer(
+            tracker,
+            {
+                "statusCode": 200,
+                "body": "Saved data to reporting bucket, except: metering",
+                "notSaved": ["metering"],
+            },
+        )
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
+        with caplog.at_level("ERROR"):
+            result = module.handler(_event(_reprocessed_output()), _Context(24_000))
+        assert result["statusCode"] == 200
+        marker.assert_not_called()
+        assert module.lambda_client.invoke.call_count == 1
+        errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert any("did not save metering" in m for m in errors), errors
+
+    def test_usage_saved_beside_an_unsaved_data_set_writes_the_marker(
+        self, tracker, monkeypatch, caplog
+    ):
+        module = tracker["module"]
+        _reporting_answer(
+            tracker,
+            {
+                "statusCode": 200,
+                "body": "Saved data to reporting bucket, except: sections",
+                "notSaved": ["sections"],
+            },
+        )
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
+        with caplog.at_level("ERROR"):
+            module.handler(_event(_reprocessed_output()), _Context(24_000))
+        marker.assert_called_once()
+        errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert any("did not save sections" in m for m in errors), errors
+
+    def test_a_non_200_is_an_error_and_is_not_retried(
+        self, tracker, monkeypatch, caplog
+    ):
+        module = tracker["module"]
+        _reporting_answer(tracker, {"statusCode": 500, "body": "SlowDown"})
+        marker = MagicMock()
+        monkeypatch.setattr(module, "_record_metering_reported", marker)
+        with caplog.at_level("ERROR"):
+            module.handler(_event(_reprocessed_output()), _Context(24_000))
+        marker.assert_not_called()
+        assert module.lambda_client.invoke.call_count == 1
+        errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert any("returned non-200 status" in m for m in errors), errors

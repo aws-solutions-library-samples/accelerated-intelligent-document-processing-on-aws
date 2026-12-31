@@ -521,9 +521,16 @@ def _handle(event, context):
             response_payload = json.loads(
                 lambda_response["Payload"].read().decode("utf-8")
             )
+            # A data set SaveReportingData could not save after its own retries
+            # is counted there (ReportingDataNotSaved); it is logged here too.
             if response_payload.get("statusCode") != 200:
-                logger.warning(
+                logger.error(
                     f"SaveReportingData Lambda returned non-200 status: {response_payload}"
+                )
+            elif response_payload.get("notSaved"):
+                logger.error(
+                    f"SaveReportingData did not save {response_payload['notSaved']}: "
+                    f"{response_payload.get('body')}"
                 )
             else:
                 logger.info("SaveReportingData Lambda executed successfully")

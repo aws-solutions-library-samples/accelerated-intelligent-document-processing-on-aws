@@ -732,7 +732,15 @@ mapping there is injective, so no two documents share an object:
 
 `_save_records_as_parquet(..., document_id=..., legacy_key=...)` records a SHA-256 of
 the document id in the object's metadata (`idp-document-id-sha256`) and refuses to
-replace an object that holds another document's rows. An object written by an earlier
+replace an object that holds another document's rows. It first writes with a
+conditional `PutObject` (`IfNoneMatch="*"`), which succeeds when nothing is at the key,
+so a first write costs one request; only when S3 answers that an object is there (412,
+or 409 for a write in flight) does it run the owner check below (`HeadObject`, and
+`GetObject` for an object with no owner metadata) and then write unconditionally. A
+bucket or endpoint that does not support conditional writes answers 501
+(`NotImplemented`); that answer takes the same path, the owner check followed by an
+unconditional write, so such a bucket costs every write the extra requests but loses
+none (`_CHECK_BEFORE_WRITE_CODES` in `save_reporting_data.py`). An object written by an earlier
 release has no such metadata, so its `document_id` column is read instead. When
 `legacy_key` (the name an earlier release used) differs from the new key and holds only
 this document's rows, it is deleted, so a reprocessed document is not counted twice
@@ -740,13 +748,71 @@ this document's rows, it is deleted, so a reprocessed document is not counted tw
 before). An object that exists but cannot be read (a `ClientError` on `GetObject`) is treated
 as another document's, so that one write is refused and an error is logged. A failed
 `HeadObject` other than a 404 lets the write go ahead: a 403 is how S3 answers for a
-missing object when the caller may not list the bucket, any other failure has outlasted
-botocore's retries, and the names are injective, so losing the rows would be the worse
+missing object when the caller may not list the bucket, any other failure is not
+transient or has outlasted the writer's retries, and the names are injective, so losing the rows would be the worse
 outcome (the failure is logged as an error). A writer that declines returns `statusCode: 409` and logs
 an error. The `save_reporting_data` Lambda still returns 200 for the call: its callers send
 several data sets in one call, and the workflow tracker records the execution's metering
 as reported only on a 200, so passing one writer's 409 on would leave metering that was
-written unrecorded and let a later redelivery count it twice. Each result `save()` returns carries `data_type`, the `data_to_save` entry it answers, and the Lambda logs an error for every result that is not a 2xx and adds a datapoint to `ReportingDataNotSaved` (dimension `DataSet`, namespace `METRIC_NAMESPACE`, which is the stack name). Its response then names those data sets in `notSaved`. The sections,
+written unrecorded and let a later redelivery count it twice. Each result `save()` returns carries `data_type`, the `data_to_save` entry it answers, and the Lambda logs an error for every result that is not a 2xx and adds a datapoint to `ReportingDataNotSaved` (dimension `DataSet`, namespace `METRIC_NAMESPACE`, which is the stack name). Its response then names those data sets in `notSaved`. A writer that raises (an S3
+write that still failed after the retries below, for example) is answered as a
+`statusCode: 500` result for its own data set, and `save()` goes on to the next data set.
+
+Every S3 call the writer makes for its objects (`PutObject`, `HeadObject`, `GetObject`,
+and the removal of an object under its earlier name) goes through `ReportingS3Retry` (`s3_retry.py`), the only retry ladder for those
+calls: the client makes one attempt per call (`_S3_CLIENT_CONFIG`). A failure
+`utils.transient_errors.is_transient_error` calls transient (`SlowDown`, HTTP
+500/502/503/504, `RequestTimeout`, `InternalError`, a dropped connection) is tried up
+to `MAX_ATTEMPTS` (8) times, with full-jitter waits capped at `0.5 s * 2^n` and at
+`MAX_DELAY_SECONDS` (8 s). The waits of one writer add up to at most
+`MAX_TOTAL_DELAY_SECONDS` (8 s), and no retry is begun that could not end, counting the
+costliest attempt measured, within `MAX_RETRY_WINDOW_SECONDS` (10 s) of the writer's
+creation. Each attempt is bounded too: the client's `connect_timeout` (2 s) and
+`read_timeout` (3 s) end an attempt that makes no progress for that long, and a
+timeout is transient, so it is retried while the budgets allow. So the last retry,
+begun at most 10 s after the writer's creation, gives up by about 15 s if S3 stops
+answering, which is the workflow tracker's longest wait for the step's answer. That
+wait runs from 2 to 15 s (`REPORTING_MIN_READ_SECONDS` to
+`REPORTING_MAX_READ_SECONDS` in `workflow_tracker/index.py`), shorter when the
+tracker's own invocation is short of time, and it is the only place the tracker
+learns that a run's usage was saved and writes its usage marker. The window bounds
+when a retry begins, not when the step answers: every call still makes its first
+attempt after the window, the read timeout bounds a wait between bytes rather than a
+whole transfer, and time before the writer is created (a cold start, the
+configuration read) is outside it. A step that answers after the tracker stops
+waiting still saves its data, and the tracker logs a warning and leaves the marker
+unwritten, as for any answer it stops waiting for. With the invocation's deadline published (the Lambda does), a wait is shortened
+to end before it, and an attempt as expensive as the worst one measured is not begun
+when it cannot finish (`idp_common.lambda_deadline`). A 404, 403, 409, 412 or 501 is
+not retried.
+
+S3 refuses a key of a `DeleteObjects` call inside a 200 answer, so no `ClientError`
+carries that key's code. `document_objects.delete_every_version` therefore raises
+its `RuntimeError` from a `ClientError` built from the per-key error (a transient
+code such as `SlowDown` first), so a throttled removal of an earlier-named object is
+retried like a throttled write and a refusal such as `AccessDenied` is not. A removal
+that still fails, or an earlier object whose owner cannot be checked (a `HeadObject`
+that fails, or an object with no owner metadata that cannot be read or holds no
+usable `document_id`), leaves the document's rows under both names, so it can be
+counted twice. In either case the writer logs an ERROR naming the object, `save()`
+lists it in the data set's result as `earlierObjectsLeft`, and the Lambda logs an
+ERROR and adds a `ReportingDataNotSaved` datapoint for that data set. The data set is
+not named in `notSaved`, because its rows were saved, so the tracker still writes the
+usage marker. A `HeadObject` on the earlier name answered 403 is read as no object
+and is not reported, because that is how S3 answers for a missing object when the
+caller may not list the bucket, and an object that is there answers 200 to a caller
+that may read it.
+
+The window is shared by the whole `save()` call and is not restarted for each data set,
+so a data set written late gets what is left of it. `save()` therefore writes
+`metering` first, because its result is what decides whether the tracker writes the
+usage marker. A data set written later, after the writers before it have spent part of
+the window (`sections` on a packet with many sections, whose writer first reads each
+section's result from S3, for example), may get fewer retry attempts, or none. Any data
+set that is lost this way is a 500 result, counted in `ReportingDataNotSaved` with an
+ERROR line, as above.
+
+The sections,
 document-review and rule-validation
 writers pass a `legacy_key`, and so does the metering writer for an execution-named
 object, because a redelivery in the same hour replaces it; the evaluation writers and
