@@ -295,7 +295,10 @@ def test_the_child_checks_builds_asks_and_then_offers_the_button(ci):
     }
     check = ci["govcloud_test_check"]
     assert check["needs"] == []
-    assert check["script"] == ["python3 scripts/sdlc/request_govcloud_test.py --check"]
+    assert check["script"] == [
+        "python3 scripts/sdlc/request_govcloud_test.py --check",
+        "echo requested > govcloud_test_check.status",
+    ]
     after = {"job": "govcloud_build_images", "artifacts": False}
     assert ci["govcloud_build_images"]["needs"] == [
         {"job": "govcloud_test_check", "artifacts": False}
@@ -431,8 +434,12 @@ def test_child_uses_the_same_setup_and_runner_defaults_as_the_parent(ci, deploy_
         assert config["stages"] == ["integration_tests", "notify"]
 
 
-def test_a_failed_image_build_is_reported_and_fails_the_child(ci, tmp_path):
-    """A failed build skips the whole chain, so its own job posts the FAIL."""
+@pytest.mark.parametrize("requested", [True, False])
+def test_a_failed_image_build_is_reported_and_fails_the_child(ci, tmp_path, requested):
+    """A failed build skips the whole chain, so its own job posts the FAIL.
+
+    The job also starts when the check found no request, and perhaps when the
+    build was only skipped, so without the check's marker it posts nothing."""
     import http.server
     import json
     import textwrap
@@ -440,12 +447,22 @@ def test_a_failed_image_build_is_reported_and_fails_the_child(ci, tmp_path):
 
     job = ci["govcloud_build_failed_notification"]
     assert job["when"] == "on_failure"
-    assert job["needs"] == [{"job": "govcloud_build_images", "artifacts": False}]
+    assert job["needs"] == [
+        {"job": "govcloud_test_check", "artifacts": True},
+        {"job": "govcloud_build_images", "artifacts": False},
+    ]
     assert job["stage"] == "notify"
+    check = ci["govcloud_test_check"]
+    assert check["artifacts"]["paths"] == ["govcloud_test_check.status"]
+    # The marker is written after --check, so only a passing check writes it.
+    assert check["script"][-1] == "echo requested > govcloud_test_check.status"
+    assert check["script"].index(check["script"][-1]) > 0
     (step,) = job["script"]
     body = re.search(r"<<'PY'\n(.*?)\n\s*PY\s*$", step, re.S | re.M).group(1)
     script = tmp_path / "build_failed.py"
     script.write_text(textwrap.dedent(body))
+    if requested:
+        (tmp_path / "govcloud_test_check.status").write_text("requested\n")
     posted = []
 
     class Hook(http.server.BaseHTTPRequestHandler):
@@ -473,8 +490,13 @@ def test_a_failed_image_build_is_reported_and_fails_the_child(ci, tmp_path):
     result = subprocess.run(
         [sys.executable, "-S", str(script)], cwd=tmp_path, env=env, capture_output=True
     )
-    thread.join(10)
+    thread.join(2 if not requested else 10)
     server.server_close()
+    if not requested:
+        assert result.returncode == 0, result.stderr
+        assert posted == []
+        assert b"No GovCloud test was requested" in result.stdout
+        return
     assert result.returncode != 0
     (payload,) = posted
     assert payload["status"] == "GovCloud integration tests (FAIL)"

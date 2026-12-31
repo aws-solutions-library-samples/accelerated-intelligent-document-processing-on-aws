@@ -162,6 +162,13 @@ govcloud_test_check:
     GIT_DEPTH: "1"
   script:
     - python3 scripts/sdlc/request_govcloud_test.py --check
+    # Reached only when a test was requested. govcloud_build_failed_notification
+    # reads it, so it reports a failed build and never a check that stopped.
+    - echo requested > govcloud_test_check.status
+  artifacts:
+    paths:
+      - govcloud_test_check.status
+    expire_in: 1 week
 
 # The container image layout govcloud_deploy publishes, built where Docker works.
 # A publish builds every Lambda image with BuildKit, which needs a Docker daemon,
@@ -314,15 +321,23 @@ govcloud_validation:
       - local: .gitlab/govcloud-deploy.yml
 
 # A failed image build skips the request and the button, so without this job
-# nobody would hear that the requested GovCloud test cannot start. It runs only
-# when the build fails (`when: on_failure` with `needs` considers only the needed
-# job), posts one FAIL in the same four keys to the same workflow, saying that
-# nothing is waiting to be pressed, and then fails itself so the child pipeline is
-# red. Nothing was deployed, so there is nothing to clean up. A check that found
-# no request skips the build rather than failing it, so it posts nothing here.
+# nobody would hear that the requested GovCloud test cannot start. It posts one
+# FAIL in the same four keys to the same workflow, saying that nothing is waiting
+# to be pressed, and then fails itself so the child pipeline is red. Nothing was
+# deployed, so there is nothing to clean up.
+#
+# `when: on_failure` with `needs` starts it when a needed job fails, and it needs
+# the check as well as the build, so it also starts when govcloud_test_check found
+# no request (the post-release `.dev1` bump, say), and possibly when the build is
+# merely skipped (GitLab can start a `when: always` job as soon as a needed job is
+# skipped, #496174, and this does not rely on on_failure behaving otherwise). So
+# it posts only when the check's govcloud_test_check.status artifact says a test
+# was requested; without it, it prints why and exits 0, posting nothing.
 govcloud_build_failed_notification:
   stage: notify
   needs:
+    - job: govcloud_test_check
+      artifacts: true
     - job: govcloud_build_images
       artifacts: false
   when: on_failure
@@ -333,7 +348,15 @@ govcloud_build_failed_notification:
       python3 - <<'PY'
       import json
       import os
+      from pathlib import Path
       from urllib.request import Request, urlopen
+
+      if not Path("govcloud_test_check.status").is_file():
+          print(
+              "No GovCloud test was requested (govcloud_test_check did not pass), "
+              "so no image build failed and there is nothing to report."
+          )
+          raise SystemExit(0)
 
       payload = {
           "status": "GovCloud integration tests (FAIL)",

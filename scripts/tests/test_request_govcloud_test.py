@@ -738,7 +738,10 @@ def test_the_request_goes_out_only_after_the_build_and_with_the_button():
     # A failed build reports itself instead: no request, no button.
     failed = child["govcloud_build_failed_notification"]
     assert failed["when"] == "on_failure"
-    assert failed["needs"] == [{"job": "govcloud_build_images", "artifacts": False}]
+    assert failed["needs"] == [
+        {"job": "govcloud_test_check", "artifacts": True},
+        {"job": "govcloud_build_images", "artifacts": False},
+    ]
     # No job in either GovCloud pipeline carries rules that could drop the button.
     for name, job in child.items():
         if isinstance(job, dict) and ("script" in job or "trigger" in job):
@@ -791,7 +794,7 @@ def test_the_check_and_request_jobs_are_off_the_govcloud_runner():
         job = child[name]
         assert "environment" not in job and "tags" not in job, name
         assert "AWS_CREDS_TARGET_ROLE" not in job.get("variables", {}), name
-        assert job["script"] == [script], name
+        assert job["script"][0] == script, name
         # Not a gate: it runs none of the gates the parity test keeps in both CIs.
         assert not [gate for gate in SHARED_GATES if gate in script], name
     # Advisory: a failed post never turns anything red. The check is not: when it

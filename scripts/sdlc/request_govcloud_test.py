@@ -210,11 +210,11 @@ def plain(text: str) -> str:
     """``text`` as plain words: Slack markup removed, whitespace folded, truncated.
 
     Applied to the values a merge request's author controls in free text (the
-    branch name, and ``VERSION`` in a log line), so neither can mention a person or
-    a channel, or
-    show a link whose text differs from its target. A ``://`` and any full stop
-    that could join a domain name go too, so Slack finds no bare URL or domain to
-    link; a full stop between two digits (``1.2.3``) or before a space stays.
+    branch name, and ``VERSION`` wherever it is shown), so neither can mention a
+    person or a channel, or show a link whose text differs from its target. A
+    ``://`` and any full stop that could join a domain name go too, so Slack finds
+    no bare URL or domain to link; a full stop between two digits (``1.2.3``) or
+    before a space stays.
     ``VERSION`` is posted only when it has a version's shape
     (:data:`VERSION_SHAPE_RE`), and as ``unknown`` otherwise.
     """

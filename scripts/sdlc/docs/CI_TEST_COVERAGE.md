@@ -1376,7 +1376,9 @@ a CI file, script or make target in the tree plays a manual job.
 4. If the build fails, no request is posted and no button is offered.
    `govcloud_build_failed_notification` posts **GovCloud integration tests (FAIL)**
    to the result workflow, saying that the image build failed and that no GovCloud
-   test is waiting to be pressed.
+   test is waiting to be pressed. It posts only when `govcloud_test_check` passed
+   (its `govcloud_test_check.status` artifact), so a check that found no request
+   posts nothing, even if GitLab starts that job for a failed or skipped need.
 5. Pressing `govcloud_validation` starts the grandchild as the person who pressed it.
    `govcloud_deploy` downloads the build's artifact from the child pipeline
    (`needs:pipeline:job`, with the child's id passed down as `PARENT_PIPELINE_ID`),
