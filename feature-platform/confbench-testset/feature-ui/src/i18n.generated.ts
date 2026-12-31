@@ -8,7 +8,7 @@
  * translate it in the web UI's catalog (make ui-i18n-revise) and run the target again.
  *
  * The page's text in the UI's language, carried in this bundle (the host's catalogs are not
- * available to extensions). Locales: en, fr-CA.
+ * available to extensions). Locales: en, fr-CA, ko.
  */
 // Type-only, so nothing is imported at run time: node and the web UI's tests run this file as is.
 import type { ReactNode } from 'react';
@@ -956,5 +956,330 @@ const CATALOGS: Record<string, Record<string, Element[]>> = {
       },
     ],
     'extensions.confbenchTestset.variants.selectAll': [{ type: 0, value: 'Tout sélectionner' }],
+  },
+  ko: {
+    'extensions.confbenchTestset.deleteDialog.body': [
+      { type: 8, value: 'code', children: [{ type: 1, value: 'testSetId' }] },
+      {
+        type: 0,
+        value:
+          '(수집된 모든 문서와 해당 정답 데이터 기준선)을(를) 테스트 세트 버킷에서 영구적으로 삭제하고 테스트 스튜디오에서 제거합니다.',
+      },
+    ],
+    'extensions.confbenchTestset.deleteDialog.delete': [{ type: 0, value: '삭제' }],
+    'extensions.confbenchTestset.deleteDialog.warning': [
+      {
+        type: 0,
+        value:
+          '이 테스트 세트를 이미 참조하는 테스트 결과는 삭제되지 않지만 해당 문서는 더 이상 찾아볼 수 없습니다. 나중에 다시 수집할 수 있습니다.',
+      },
+    ],
+    'extensions.confbenchTestset.deployDialog.cancel': [{ type: 0, value: '취소' }],
+    'extensions.confbenchTestset.deployDialog.header': [{ type: 0, value: 'ConfBench 테스트 세트 배포' }],
+    'extensions.confbenchTestset.deployDialog.noiseVariants': [{ type: 0, value: '노이즈 변형' }],
+    'extensions.confbenchTestset.deployDialog.startIngest': [{ type: 0, value: '수집 시작' }],
+    'extensions.confbenchTestset.deployDialog.warning': [
+      { type: 0, value: 'HuggingFace에서 테스트 세트 버킷으로 ' },
+      { type: 1, value: 'size' },
+      { type: 0, value: '을(를) 다운로드합니다. 선택 항목이 많으면 시간이 걸릴 수 있습니다. 전체 데이터 세트는 ' },
+      { type: 1, value: 'fullSize' },
+      { type: 0, value: '이며 보통 1시간 이상 걸립니다. 다른 페이지로 이동해도 Job은 백그라운드에서 계속됩니다.' },
+    ],
+    'extensions.confbenchTestset.jobs.colActions': [{ type: 0, value: '작업' }],
+    'extensions.confbenchTestset.jobs.colIssues': [{ type: 0, value: '건너뜀/실패' }],
+    'extensions.confbenchTestset.jobs.colProgress': [{ type: 0, value: '진행률' }],
+    'extensions.confbenchTestset.jobs.colStarted': [{ type: 0, value: '시작 시간' }],
+    'extensions.confbenchTestset.jobs.colStatus': [{ type: 0, value: '상태' }],
+    'extensions.confbenchTestset.jobs.customVariants': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '변형 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.deleteTestSet': [{ type: 0, value: '테스트 세트 삭제' }],
+    'extensions.confbenchTestset.jobs.description': [
+      { type: 0, value: '수집은 백그라운드에서 실행됩니다. Job이 활성 상태인 동안 진행률이 10초마다 업데이트됩니다.' },
+    ],
+    'extensions.confbenchTestset.jobs.docsInBucket': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '버킷의 문서 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.empty': [
+      { type: 0, value: '아직 수집 Job이 없습니다. 위에서 크기를 선택하고 ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: '테스트 세트 배포' }] },
+      { type: 0, value: '를 선택하세요.' },
+    ],
+    'extensions.confbenchTestset.jobs.failed': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 7 }, { type: 0, value: '개 실패' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.header': [{ type: 0, value: '수집 Jobs' }],
+    'extensions.confbenchTestset.jobs.progressInfo': [
+      {
+        type: 6,
+        value: 'planned',
+        options: { other: { value: [{ type: 0, value: '문서 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ' 중 ' },
+      { type: 2, value: 'done', style: null },
+      { type: 0, value: '개' },
+    ],
+    'extensions.confbenchTestset.jobs.skipped': [
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 7 }, { type: 0, value: '개 건너뜀' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+    ],
+    'extensions.confbenchTestset.jobs.status.completed': [{ type: 0, value: '완료됨' }],
+    'extensions.confbenchTestset.jobs.status.failed': [{ type: 0, value: '실패' }],
+    'extensions.confbenchTestset.jobs.status.running': [{ type: 0, value: '실행 중' }],
+    'extensions.confbenchTestset.jobs.status.starting': [{ type: 0, value: '시작 중' }],
+    'extensions.confbenchTestset.page.chooseSize': [{ type: 0, value: '데이터 세트 크기 선택' }],
+    'extensions.confbenchTestset.page.description': [
+      { type: 8, value: 'link', children: [{ type: 0, value: 'amazon/ConfBench' }] },
+      {
+        type: 0,
+        value:
+          ' 벤치마크를 테스트 스튜디오에 배포합니다. 검증된 FCC 송장 75개를 각각 최대 21개의 Augraphy 노이즈 파이프라인으로 품질을 저하시킨 것으로, ',
+      },
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '문서 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ', 총 ' },
+      { type: 1, value: 'size' },
+      { type: 0, value: '입니다. 수집할 양을 선택하세요. Job을 시작하기 전에는 아무것도 다운로드되지 않습니다.' },
+    ],
+    'extensions.confbenchTestset.page.errorHeader': [{ type: 0, value: '문제가 발생했습니다' }],
+    'extensions.confbenchTestset.page.loading': [{ type: 0, value: 'ConfBench 변형 카탈로그 로드 중…' }],
+    'extensions.confbenchTestset.page.noEndpoint': [{ type: 0, value: '이 확장 기능에 구성된 기능 API 엔드포인트가 없습니다.' }],
+    'extensions.confbenchTestset.page.noticeDeleted': [
+      { type: 0, value: '테스트 세트 "' },
+      { type: 1, value: 'testSetId' },
+      { type: 0, value: '"을(를) 삭제했습니다(' },
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '객체 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ' 제거됨).' },
+    ],
+    'extensions.confbenchTestset.page.noticeStarted': [
+      { type: 0, value: '테스트 세트 "' },
+      { type: 1, value: 'testSetId' },
+      { type: 0, value: '"(으)로 ' },
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '문서 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ' 수집을 시작했습니다. 백그라운드에서 실행되므로 이 페이지를 나가도 됩니다.' },
+    ],
+    'extensions.confbenchTestset.page.requestFailed': [
+      { type: 0, value: '요청이 실패했습니다. 상태: ' },
+      { type: 1, value: 'status' },
+    ],
+    'extensions.confbenchTestset.run.body': [
+      { type: 0, value: 'Job이 완료되면 ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: '테스트 스튜디오' }] },
+      { type: 0, value: '를 열고 테스트 세트(예: ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'example' }] },
+      { type: 0, value: ')를 선택하세요. ' },
+      { type: 8, value: 'b', children: [{ type: 0, value: '구성 버전' }] },
+      { type: 0, value: '은 ' },
+      { type: 8, value: 'code', children: [{ type: 1, value: 'profile' }] },
+      {
+        type: 0,
+        value:
+          '(으)로 미리 선택됩니다. 이는 이 확장 기능이 설치한 Invoice 추출 스키마이며, 각 ConfBench 테스트 세트가 해당 구성을 자체적으로 기록하기 때문입니다.',
+      },
+    ],
+    'extensions.confbenchTestset.run.description': [{ type: 0, value: '수집된 ConfBench 테스트 세트로 평가하는 방법입니다.' }],
+    'extensions.confbenchTestset.run.header': [{ type: 0, value: '테스트 실행' }],
+    'extensions.confbenchTestset.run.note': [
+      { type: 0, value: '이 스키마는 ' },
+      { type: 8, value: 'code', children: [{ type: 0, value: 'realkie-fcc-verified' }] },
+      {
+        type: 0,
+        value:
+          '와 동일하므로 품질이 저하된 변형의 정확도를 깨끗한 기준선과 직접 비교할 수 있습니다. 물론 다른 버전을 선택하여 같은 문서로 구성을 비교할 수도 있습니다. 자체 버전을 활성화하고 여기에서 선택하세요.',
+      },
+    ],
+    'extensions.confbenchTestset.summary.alreadyBody': [
+      { type: 0, value: '이 테스트 세트에 이미 ' },
+      {
+        type: 6,
+        value: 'count',
+        options: { other: { value: [{ type: 0, value: '객체 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      {
+        type: 0,
+        value:
+          '가 있습니다. 수집을 다시 실행하면 같은 문서를 다시 다운로드하여 덮어씁니다. 처음부터 시작하려면 먼저 테스트 세트를 삭제하세요.',
+      },
+    ],
+    'extensions.confbenchTestset.summary.alreadyHeader': [
+      { type: 0, value: '"' },
+      { type: 1, value: 'testSetId' },
+      { type: 0, value: '"에 이미 데이터가 있음' },
+    ],
+    'extensions.confbenchTestset.summary.deploy': [{ type: 0, value: '테스트 세트 배포' }],
+    'extensions.confbenchTestset.summary.documents': [{ type: 0, value: '문서' }],
+    'extensions.confbenchTestset.summary.downloadSize': [{ type: 0, value: '다운로드 크기' }],
+    'extensions.confbenchTestset.summary.estStorage': [{ type: 0, value: '예상 S3 스토리지' }],
+    'extensions.confbenchTestset.summary.perMonth': [
+      { type: 1, value: 'amount' },
+      { type: 0, value: '/월' },
+    ],
+    'extensions.confbenchTestset.summary.refresh': [{ type: 0, value: '새로 고침' }],
+    'extensions.confbenchTestset.summary.storageEstimate': [
+      { type: 0, value: '스토리지 예상 비용은 S3 Standard 정가($' },
+      { type: 1, value: 'price' },
+      {
+        type: 0,
+        value:
+          '/GB-월, us-east-1) 기준이며 요청 및 데이터 전송 요금은 제외됩니다. 실제 비용은 리전과 테스트 세트 버킷의 보존 정책에 따라 달라집니다.',
+      },
+    ],
+    'extensions.confbenchTestset.summary.testSet': [{ type: 0, value: '테스트 세트' }],
+    'extensions.confbenchTestset.summary.usdAmount': [
+      { type: 0, value: '$' },
+      { type: 1, value: 'amount' },
+    ],
+    'extensions.confbenchTestset.summary.usdLessThanCent': [{ type: 0, value: '<$0.01' }],
+    'extensions.confbenchTestset.tiers.cleanLabel': [{ type: 0, value: '클린 기준선' }],
+    'extensions.confbenchTestset.tiers.cleanSummary': [
+      { type: 0, value: '품질 저하가 없는 원본 송장 75개입니다. RealKIE-FCC-Verified와 동일하며 대조군으로 유용합니다.' },
+    ],
+    'extensions.confbenchTestset.tiers.customDescription': [
+      {
+        type: 0,
+        value:
+          '개별 노이즈 파이프라인을 직접 선택합니다. 특정 품질 저하 유형 하나를 대상으로 할 때 유용합니다. 변형별 크기는 아래에 표시됩니다.',
+      },
+    ],
+    'extensions.confbenchTestset.tiers.customLabel': [{ type: 0, value: '변형 선택' }],
+    'extensions.confbenchTestset.tiers.fullLabel': [{ type: 0, value: '전체 데이터 세트' }],
+    'extensions.confbenchTestset.tiers.fullSummary': [{ type: 0, value: '노이즈 변형 21개 모두, 즉 공개된 전체 벤치마크입니다.' }],
+    'extensions.confbenchTestset.tiers.lightLabel': [{ type: 0, value: '약한 노이즈' }],
+    'extensions.confbenchTestset.tiers.lightSummary': [
+      { type: 0, value: '클린과 가장 약한 품질 저하 파이프라인 3개입니다. 노이즈가 결과 수치에 영향을 주는지 확인하기에 충분합니다.' },
+    ],
+    'extensions.confbenchTestset.tiers.representativeLabel': [{ type: 0, value: '대표 분포' }],
+    'extensions.confbenchTestset.tiers.representativeSummary': [
+      { type: 0, value: '클린부터 강함까지 각 심각도 구간에서 파이프라인을 하나씩 샘플링합니다. 보정 작업에 권장되는 기본값입니다.' },
+    ],
+    'extensions.confbenchTestset.tiers.tileDescription': [
+      {
+        type: 6,
+        value: 'files',
+        options: { other: { value: [{ type: 0, value: '문서 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: '(변형 ' },
+      {
+        type: 6,
+        value: 'variants',
+        options: { other: { value: [{ type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: '). ' },
+      { type: 1, value: 'summary' },
+    ],
+    'extensions.confbenchTestset.tiers.tileLabel': [
+      { type: 1, value: 'label' },
+      { type: 0, value: ' — ' },
+      { type: 1, value: 'size' },
+    ],
+    'extensions.confbenchTestset.units.b': [
+      { type: 1, value: 'size' },
+      { type: 0, value: 'B' },
+    ],
+    'extensions.confbenchTestset.units.gb': [
+      { type: 1, value: 'size' },
+      { type: 0, value: 'GB' },
+    ],
+    'extensions.confbenchTestset.units.kb': [
+      { type: 1, value: 'size' },
+      { type: 0, value: 'KB' },
+    ],
+    'extensions.confbenchTestset.units.mb': [
+      { type: 1, value: 'size' },
+      { type: 0, value: 'MB' },
+    ],
+    'extensions.confbenchTestset.variants.clear': [{ type: 0, value: '지우기' }],
+    'extensions.confbenchTestset.variants.header': [
+      { type: 0, value: '노이즈 변형(' },
+      { type: 1, value: 'total' },
+      { type: 0, value: '개 중 ' },
+      { type: 1, value: 'selected' },
+      { type: 0, value: '개 선택됨)' },
+    ],
+    'extensions.confbenchTestset.variants.headerDescription': [
+      { type: 0, value: '작은 순서로 정렬됩니다. 크기는 공개된 데이터 세트에서 측정한 정확한 값입니다.' },
+    ],
+    'extensions.confbenchTestset.variants.note.archetype2': [{ type: 0, value: '아키타입 파이프라인(부분: 문서 75개 중 20개)' }],
+    'extensions.confbenchTestset.variants.note.archetype9': [{ type: 0, value: '아키타입 파이프라인(부분: 문서 75개 중 28개)' }],
+    'extensions.confbenchTestset.variants.note.archetypeDefault': [{ type: 0, value: '명명된 아키타입 품질 저하 파이프라인' }],
+    'extensions.confbenchTestset.variants.note.custom15': [{ type: 0, value: '사용자 지정 파이프라인(부분: 문서 75개 중 74개)' }],
+    'extensions.confbenchTestset.variants.note.custom22': [{ type: 0, value: '사용자 지정 파이프라인(부분: 문서 75개 중 29개)' }],
+    'extensions.confbenchTestset.variants.note.custom23': [{ type: 0, value: '사용자 지정 파이프라인(부분: 문서 75개 중 24개)' }],
+    'extensions.confbenchTestset.variants.note.customDefault': [{ type: 0, value: '사용자 지정 노이즈 구성' }],
+    'extensions.confbenchTestset.variants.note.default': [{ type: 0, value: '기본 Augraphy 파이프라인(부분: 문서 75개 중 46개)' }],
+    'extensions.confbenchTestset.variants.note.original': [{ type: 0, value: '클린 원본 문서 — 증강 없음' }],
+    'extensions.confbenchTestset.variants.note.otherDefault': [{ type: 0, value: '노이즈 증강 변형' }],
+    'extensions.confbenchTestset.variants.row': [
+      { type: 8, value: 'b', children: [{ type: 1, value: 'name' }] },
+      { type: 0, value: ' — ' },
+      { type: 1, value: 'size' },
+      { type: 0, value: ', ' },
+      {
+        type: 6,
+        value: 'files',
+        options: { other: { value: [{ type: 0, value: '문서 ' }, { type: 7 }, { type: 0, value: '개' }] } },
+        offset: 0,
+        pluralType: 'cardinal',
+      },
+      { type: 0, value: ' ' },
+      {
+        type: 8,
+        value: 'hint',
+        children: [
+          { type: 0, value: '(' },
+          { type: 1, value: 'note' },
+          { type: 0, value: ')' },
+        ],
+      },
+    ],
+    'extensions.confbenchTestset.variants.selectAll': [{ type: 0, value: '모두 선택' }],
   },
 };
