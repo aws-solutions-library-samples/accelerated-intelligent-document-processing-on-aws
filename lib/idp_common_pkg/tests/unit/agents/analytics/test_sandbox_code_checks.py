@@ -9,6 +9,7 @@ example its own prompt carries (``load_python_plot_generation_examples``) must p
 """
 
 import importlib
+import inspect
 import json
 import pkgutil
 import re
@@ -313,6 +314,12 @@ ACCEPTED = [
         "    df.describe().to_excel(writer, sheet_name='summary')",
         id="excel-writer-with-sheets",
     ),
+    pytest.param(
+        "import numpy as np\na = np.load('a.txt', None, False)\n"
+        "np.save('b.txt', a, False)\n"
+        "rows = np.fromregex('query_results.csv', r'(\\w+),', dtype=[('k', 'U9')])",
+        id="numpy-load-save-with-the-pickle-flag-off-and-a-regex-reader",
+    ),
 ]
 
 REFUSED = [
@@ -591,6 +598,34 @@ REFUSED = [
     pytest.param(
         "import numpy as np\nnp.load('x.csv', allow_pickle=flag)",
         id="np-load-pickle-computed",
+    ),
+    pytest.param(
+        "import numpy as np\nnp.load('x.txt', None, True)",
+        id="np-load-pickle-positional",
+    ),
+    pytest.param(
+        "import numpy as np\nnp.load('x.txt', None, flag)",
+        id="np-load-pickle-positional-computed",
+    ),
+    pytest.param(
+        "import numpy as np\nnp.save('x.txt', a, True)",
+        id="np-save-pickle-positional",
+    ),
+    pytest.param(
+        "import numpy as np\nnp.fromregex('/etc/hosts', r'(.+)', dtype=d)",
+        id="numpy-regex-reader-of-an-absolute-path",
+    ),
+    pytest.param(
+        "import numpy as np\nnp.memmap(filename=p, mode='r')",
+        id="memmap-by-filename-keyword",
+    ),
+    pytest.param(
+        "import warnings\nwarnings.formatwarning('m', UserWarning, p, 1)",
+        id="warnings-reads-a-named-file",
+    ),
+    pytest.param(
+        "import seaborn as sns\nsns.load_dataset('tips', data_home=p)",
+        id="seaborn-dataset-loader",
     ),
     pytest.param(
         "import pandas as pd\npd.compat.pickle_compat.load(f)", id="pickle-compat"
@@ -939,7 +974,14 @@ def _file_and_pickle_objects() -> tuple[set[int], set[int], set[str]]:
     try:
         import numpy as np
 
-        path_functions += [np.load, np.fromfile, np.loadtxt, np.genfromtxt, np.memmap]
+        path_functions += [
+            np.load,
+            np.fromfile,
+            np.loadtxt,
+            np.genfromtxt,
+            np.fromregex,
+            np.memmap,
+        ]
         any_form += [np.ctypeslib.load_library, np.lib.format.read_array]
     except ImportError:
         pass
@@ -1094,6 +1136,58 @@ def test_the_walk_reports_a_pickle_reader_the_check_accepts(monkeypatch):
     assert any(
         leak.startswith("pandas.read_pickle ") for leak in reachable_leaks("pandas")
     )
+
+
+def _positional_pickle_flags() -> dict[str, set[int]]:
+    """Every function an importable numpy namespace exposes that takes
+    ``allow_pickle`` positionally, by name, with the position it takes it at."""
+    np = pytest.importorskip("numpy")
+    found: dict[str, set[int]] = {}
+    namespaces = [np]
+    for dotted in sorted(sandbox_code_checks.MODULE_NAMESPACES):
+        if dotted.startswith("numpy."):
+            value = np
+            for part in dotted.split(".")[1:]:
+                value = getattr(value, part)
+            namespaces.append(value)
+    for namespace in namespaces:
+        for name, value in sorted(vars(namespace).items()):
+            if name.startswith("_") or not callable(value):
+                continue
+            try:
+                parameters = list(inspect.signature(value).parameters.values())
+            except (TypeError, ValueError):
+                continue
+            for index, parameter in enumerate(parameters):
+                if parameter.name == "allow_pickle" and parameter.kind in (
+                    parameter.POSITIONAL_ONLY,
+                    parameter.POSITIONAL_OR_KEYWORD,
+                ):
+                    found.setdefault(name, set()).add(index)
+    return found
+
+
+@pytest.mark.unit
+def test_every_positional_pickle_flag_is_checked():
+    """Universe closure: each numpy function that takes allow_pickle positionally
+    is in PICKLE_FLAG_POSITIONS at that position, so the flag cannot be set by
+    position on any of them; and the derived set is not empty."""
+    found = _positional_pickle_flags()
+    assert found, "no numpy function takes allow_pickle positionally"
+    for name, positions in found.items():
+        assert positions == {sandbox_code_checks.PICKLE_FLAG_POSITIONS.get(name)}, name
+        # A literal file name first, so only the position list can refuse the call.
+        args = ", ".join(["'a.txt'"] + ["None"] * (max(positions) - 1) + ["True"])
+        assert not _accepted(f"import numpy as np\nnp.{name}({args})"), name
+
+
+@pytest.mark.unit
+def test_a_positional_pickle_flag_is_accepted_without_the_position_list(monkeypatch):
+    """Non-vacuity: without PICKLE_FLAG_POSITIONS the positional flag is accepted,
+    so the refusal above is that list's doing."""
+    monkeypatch.setattr(sandbox_code_checks, "PICKLE_FLAG_POSITIONS", {})
+
+    assert _accepted("import numpy as np\nnp.load('x.txt', None, True)")
 
 
 def _submodule_cases() -> list[Any]:
@@ -1266,7 +1360,9 @@ class TestEveryListEntryIsEnforced:
             "buf",
             "fname",
             "fp",
+            "filename",
         }
+        assert sandbox_code_checks.PICKLE_FLAG_POSITIONS == {"load": 2, "save": 2}
         assert sandbox_code_checks.AGGREGATION_CALLS == {
             "agg",
             "aggregate",

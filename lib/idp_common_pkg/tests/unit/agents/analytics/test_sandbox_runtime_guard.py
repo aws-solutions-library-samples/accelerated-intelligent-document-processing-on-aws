@@ -1,7 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The run-time guard refuses processes, sockets, native code and files outside the
+"""The run-time guard refuses processes, sockets, native code, loading code from
+pickled data, reads outside the directories the session needs and writes outside the
 working directory in the Python process the analytics code runs in, whatever the
 code's text says, and leaves data and charting code working.
 
@@ -80,6 +81,34 @@ REFUSED = {
     "read-proc": "open('/proc/self/status').read()",
     "list-proc": "import os\nos.listdir('/proc')",
     "read-proc-relative": "import os\nopen('../' * 40 + 'proc/self/status').read()",
+    "read-outside-the-readable-directories": "open('/etc/passwd').read()",
+    "read-with-a-numpy-reader": (
+        "import numpy as np\nnp.fromregex('/etc/passwd', r'(.+)', dtype=[('a', 'S9')])"
+    ),
+    "list-the-root": "import os\nos.listdir('/')",
+    # The descriptor is taken on the working directory, which may be read, so these
+    # are refused by the rule on relative paths and by nothing else.
+    "open-relative-to-a-directory-descriptor": (
+        "import os\nopen('x.csv', 'w').close()\nd = os.open(os.getcwd(), os.O_RDONLY)\n"
+        "os.open('x.csv', os.O_RDONLY, dir_fd=d)"
+    ),
+    "open-through-an-opener": (
+        "import os\nopen('x.csv', 'w').close()\nd = os.open(os.getcwd(), os.O_RDONLY)\n"
+        "open('x.csv', opener=lambda p, f: os.open(p, f, dir_fd=d)).read()"
+    ),
+    "write-a-device-file": "open('/dev/null', 'w').write('x')",
+    "unpickle-a-function": (
+        "import pickle\n"
+        "class P:\n    def __reduce__(self):\n        return (print, ('unpickled',))\n"
+        "pickle.loads(pickle.dumps(P()))"
+    ),
+    "build-a-code-object": (
+        "c = (lambda: 1).__code__\n"
+        "type(c)(c.co_argcount, c.co_posonlyargcount, c.co_kwonlyargcount,"
+        " c.co_nlocals, c.co_stacksize, c.co_flags, c.co_code, c.co_consts,"
+        " c.co_names, c.co_varnames, c.co_filename, c.co_name, c.co_qualname,"
+        " c.co_firstlineno, c.co_linetable, c.co_exceptiontable)"
+    ),
     "write-code-file": "open('sitecustomize.py', 'w').write('x = 1')",
     "write-pth": "open('extra.pth', 'w').write('x')",
     "rename-to-code": (
@@ -97,6 +126,24 @@ REFUSED = {
         "f.register(g)"
     ),
 }
+
+
+#: For each event and descriptor position in DIR_FD_POSITIONS, a call that gives a
+#: descriptor on the working directory at that position with a relative path.
+_DIR_FD_SETUP = (
+    "import os\nopen('x.csv', 'w').close()\nos.makedirs('e', exist_ok=True)\n"
+    "d = os.open(os.getcwd(), os.O_RDONLY)\n"
+)
+DIR_FD_CALLS = {
+    ("os.remove", 1): "os.remove('x.csv', dir_fd=d)",
+    ("os.rmdir", 1): "os.rmdir('e', dir_fd=d)",
+    ("os.mkdir", 2): "os.mkdir('f', dir_fd=d)",
+    ("os.rename", 2): "os.rename('x.csv', 'y.csv', src_dir_fd=d)",
+    ("os.rename", 3): "os.rename('x.csv', 'y.csv', dst_dir_fd=d)",
+    ("os.utime", 3): "os.utime('x.csv', dir_fd=d)",
+}
+for (_event, _position), _call in DIR_FD_CALLS.items():
+    REFUSED[f"{_event}-relative-to-a-descriptor-{_position}"] = _DIR_FD_SETUP + _call
 
 
 _HARNESS = """
@@ -137,6 +184,38 @@ def unguarded_results(tmp_path_factory):
 def test_refused(name, guarded_results):
     outcome = guarded_results[name]
     assert outcome.startswith("PermissionError") and REFUSAL in outcome, outcome
+
+
+#: The refusal each case must get, where another rule could also refuse it.
+RULE_MESSAGE = {
+    "open-relative-to-a-directory-descriptor": "os.open of a relative path",
+    "open-through-an-opener": "os.open of a relative path",
+    **{
+        f"{event}-relative-to-a-descriptor-{position}": f"{event} of a path relative to"
+        for event, position in DIR_FD_CALLS
+    },
+    "write-a-device-file": "Writing /dev/null",
+    "read-outside-the-readable-directories": "Reading /etc/passwd",
+    "unpickle-a-function": "pickle.find_class",
+    "build-a-code-object": "code.__new__",
+}
+
+
+@pytest.mark.unit
+def test_every_descriptor_position_has_a_case():
+    """Universe closure: each descriptor position the guard reads has a refused case
+    above, so a position the events do not use cannot leave the rule off silently."""
+    assert set(DIR_FD_CALLS) == {
+        (event, position)
+        for event, positions in sandbox_runtime_guard.DIR_FD_POSITIONS.items()
+        for position in positions
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", sorted(RULE_MESSAGE))
+def test_the_refusal_comes_from_the_rule_the_case_is_for(name, guarded_results):
+    assert RULE_MESSAGE[name] in guarded_results[name], guarded_results[name]
 
 
 @pytest.mark.unit
@@ -191,6 +270,110 @@ def test_data_and_charting_code_runs(tmp_path):
         "mean": 3.5,
     }
     assert (tmp_path / "chart.png").exists()
+
+
+_PICKLED_CALL = (
+    "import pickle\n"
+    "class P:\n    def __reduce__(self):\n        return (print, ('UNPICKLED-CALL',))\n"
+    "with open('fixture.txt', 'wb') as f:\n    f.write(pickle.dumps(P()))\n"
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "reader",
+    [
+        "pickle.load(open('fixture.txt', 'rb'))",
+        "import numpy as np\nnp.load('fixture.txt', None, True)",
+        "import numpy as np\nnp.load('fixture.txt', allow_pickle=True)",
+        "import pandas as pd\npd.read_pickle('fixture.txt')",
+    ],
+    ids=["pickle", "numpy-positional-flag", "numpy-keyword-flag", "pandas"],
+)
+def test_a_pickle_that_names_a_function_runs_nothing_whichever_reader_loads_it(
+    reader, tmp_path
+):
+    """Every unpickler looks up the functions and classes a pickle names through
+    pickle.find_class, so the refusal holds for each library's reader and however
+    its pickle flag was given. Without the guard the same file runs the call."""
+    pytest.importorskip("pandas")
+    code = _PICKLED_CALL + reader
+    guarded = _run(code, tmp_path)
+    assert "UNPICKLED-CALL" not in guarded.stdout
+    assert guarded.returncode != 0
+    assert f"pickle.find_class {REFUSAL}" in guarded.stderr, guarded.stderr[-2000:]
+    unguarded = _run(code, tmp_path, guard=False)
+    assert "UNPICKLED-CALL" in unguarded.stdout, unguarded.stderr[-2000:]
+
+
+@pytest.mark.unit
+def test_the_libraries_read_what_they_need(tmp_path):
+    """Reads are confined to the directories the session needs, and those include
+    what the data and charting libraries read after the guard is in place: lazily
+    imported submodules, style sheets, fonts, time zones and MIME types."""
+    pytest.importorskip("pandas")
+    pytest.importorskip("matplotlib")
+    pytest.importorskip("scipy")
+    pytest.importorskip("seaborn")
+    (tmp_path / "query_results.csv").write_text("k,v\nx,1\ny,3\n")
+    code = (
+        "import json, mimetypes, os, pickle, zoneinfo\n"
+        "import pandas as pd\n"
+        "import matplotlib\n"
+        "matplotlib.use('Agg')\n"
+        "import matplotlib.pyplot as plt\n"
+        "import seaborn as sns\n"
+        "import scipy.signal\n"
+        "import scipy.optimize\n"
+        "df = pd.read_csv('query_results.csv')\n"
+        "plt.style.use('ggplot')\n"
+        "sns.set_theme()\n"
+        "ax = sns.barplot(data=df, x='k', y='v')\n"
+        "ax.set_title('Totals')\n"
+        "for name in ('chart.png', 'chart.svg', 'chart.pdf'):\n"
+        "    ax.figure.savefig(name)\n"
+        "stamp = pd.Timestamp('2020-01-01', tz='Europe/Paris')\n"
+        "print(json.dumps({\n"
+        "    'zone': str(zoneinfo.ZoneInfo('America/New_York')),\n"
+        "    'local': stamp.tz_convert('Asia/Seoul').hour,\n"
+        "    'stamp': stamp.isoformat(),\n"
+        "    'mime': mimetypes.guess_type('chart.png')[0],\n"
+        "    'filtered': [float(x) for x in scipy.signal.medfilt([1, 5, 1])],\n"
+        "    'data': pickle.loads(pickle.dumps({'a': [1, 2.5]})),\n"
+        "    'localtime': len(open('/etc/localtime', 'rb').read(4))\n"
+        "    if os.path.exists('/etc/localtime') else 4,\n"
+        "}))\n"
+    )
+    result = _run(code, tmp_path)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == {
+        "zone": "America/New_York",
+        "local": 8,
+        "stamp": "2020-01-01T00:00:00+01:00",
+        "mime": "image/png",
+        "filtered": [1.0, 1.0, 1.0],
+        "data": {"a": [1, 2.5]},
+        "localtime": 4,
+    }
+
+
+@pytest.mark.unit
+def test_file_changes_in_the_working_directory_without_a_descriptor_run(tmp_path):
+    """The descriptor rule applies only when a descriptor is given: the events carry
+    -1 otherwise, so a relative rename or remove in the working directory runs."""
+    code = (
+        "import os\n"
+        "open('a.csv', 'w').close()\n"
+        "os.mkdir('d')\n"
+        "os.rename('a.csv', 'd/b.csv')\n"
+        "os.utime('d/b.csv')\n"
+        "os.remove('d/b.csv')\n"
+        "os.rmdir('d')\n"
+        "print(sorted(os.listdir('.')))\n"
+    )
+    result = _run(code, tmp_path)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip() == "[]"
 
 
 @pytest.mark.unit

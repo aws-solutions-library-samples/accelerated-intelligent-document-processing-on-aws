@@ -57,7 +57,8 @@ known at run time:
   except ``__name__``;
 - a string literal holding ``://``, a double-underscore name or a format field
   reaching a refused attribute; ``**`` keyword unpacking in any call; ``allow_pickle``
-  other than ``False``, and the keywords in :data:`REFUSED_KEYWORDS`;
+  other than ``False``, as a keyword or in its position
+  (:data:`PICKLE_FLAG_POSITIONS`), and the keywords in :data:`REFUSED_KEYWORDS`;
 - an annotation other than a type written as names, attribute chains, subscripts
   of those, ``X | Y``, ``None`` or ``...`` (a string or a computed value is
   refused), and the functions that evaluate annotations (``singledispatch``,
@@ -73,7 +74,8 @@ than proving the code cannot reach anything: a construction it does not recognis
 would still run. What the sandbox itself can reach is set by the Code Interpreter,
 not by this module, and narrowed inside the session by the run-time guard in
 :mod:`~idp_common.agents.analytics.sandbox_runtime_guard`, which refuses processes,
-sockets and native code whatever the code's text says. The navigation lists are checked by
+sockets, loading code from pickled data and reading files outside the directories
+the session needs, whatever the code's text says. The navigation lists are checked by
 ``test_no_route_from_an_importable_module_is_accepted``, which walks the module
 attributes and submodules reachable from each importable module in the libraries
 the tests have installed, and fails on any module the check accepts as a value and
@@ -310,6 +312,7 @@ PATH_OPENERS = frozenset(
         "urlopen",
         "loadtxt",
         "genfromtxt",
+        "fromregex",
         "load",
         "fromfile",
         "memmap",
@@ -349,8 +352,23 @@ PATH_WRITERS = frozenset(
 
 #: Keyword names under which those functions take their path.
 PATH_KEYWORDS = frozenset(
-    {"file", "filepath_or_buffer", "path", "io", "path_or_buf", "buf", "fname", "fp"}
+    {
+        "file",
+        "filepath_or_buffer",
+        "path",
+        "io",
+        "path_or_buf",
+        "buf",
+        "fname",
+        "fp",
+        "filename",
+    }
 )
+
+#: Calls whose argument at this position (counted from 0) is ``allow_pickle``
+#: (``np.load(file, mmap_mode, allow_pickle)``, ``np.save(file, arr, allow_pickle)``).
+#: A positional argument there must be the literal ``False``, as the keyword must.
+PICKLE_FLAG_POSITIONS = {"load": 2, "save": 2}
 
 #: In-memory buffers a writer may target.
 IN_MEMORY_BUFFERS = frozenset({"BytesIO", "StringIO"})
@@ -554,6 +572,15 @@ REFUSED_NAMES = frozenset(
         # Deserialisers.
         "Unpickler",
         "Pickler",
+        # Functions that read a file named by an argument that is not a path
+        # parameter: the warnings functions print the line of the file they are
+        # given, and seaborn's dataset loader downloads a dataset or reads it from a
+        # directory it is given.
+        "showwarning",
+        "formatwarning",
+        "warn_explicit",
+        "load_dataset",
+        "get_data_home",
         # Processes.
         "system",
         "popen",
@@ -1274,6 +1301,20 @@ def _call_refusals(node: ast.Call, ctx: _Context) -> list[str]:
             found.append("allow_pickle other than False")
         elif kw.arg == "aggfunc" and not _aggregation_spec_ok(kw.value, ctx):
             found.append("aggfunc that is neither a callable nor an aggregation name")
+    position = PICKLE_FLAG_POSITIONS.get(name)
+    if (
+        position is not None
+        and len(node.args) > position
+        and not _is_json_call(node.func, ctx)
+        and not (
+            isinstance(node.args[position], ast.Constant)
+            and node.args[position].value is False
+        )
+    ):
+        found.append(
+            f"a third positional argument to {name}(), where numpy takes allow_pickle "
+            "(pass allow_pickle=False by keyword)"
+        )
     if _takes_a_path(name) and not _is_json_call(node.func, ctx):
         found += _path_call_refusals(node, name, ctx)
     if name == "query" and isinstance(node.func, ast.Attribute):

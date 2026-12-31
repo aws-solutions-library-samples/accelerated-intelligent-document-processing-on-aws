@@ -247,11 +247,15 @@ Annotators list. See [Human review](./human-review.md) and
 
 **Who:** users of Document Analytics and the Analytics agent in Agent Chat.
 
-**What changes:** the agent's Python runs with processes, network access and native code
-unavailable. Every run first installs a guard in the Code Interpreter session that
-refuses starting processes, opening sockets, loading native code, reading `/proc`,
-`/sys` and `/dev`, and writing outside the working and temporary directories; if the
-guard cannot be installed, the code does not run. Code may use pandas, NumPy,
+**What changes:** the agent's Python is limited to the modules analysis needs, and runs
+with processes refused. Every run first installs a guard in the Code Interpreter
+session that refuses starting processes, opening sockets, loading native code, reading
+`/proc`, `/sys` and `/dev`, and writing outside the working and temporary directories;
+if the guard cannot be installed, the code does not run. The guard works inside the
+process the code runs in, so it narrows what the code can do rather than bounding it;
+the boundary is the Code Interpreter session itself (see
+[What the agent's code can do in a session](agent-analysis.md#what-the-agents-code-can-do-in-a-session)).
+Code may use pandas, NumPy,
 matplotlib, SciPy, seaborn and listed parts of the standard library. Code outside those
 limits is returned to the agent with an error instead of being run. For a role without Test Studio, rows of a deleted Test Studio run are left out of
 its queries. Its Code Interpreter session is stopped at the end of each answer instead
