@@ -768,7 +768,9 @@ A throttled or transient S3 answer (`SlowDown`, HTTP 500 or 503, `RequestTimeout
 retried first, with jittered backoff of at most 8 s per wait and at most 40 s in total
 per invocation, and never past the function's own timeout; a write is a failure only
 when it still fails after that. The workflow tracker calls the step once and does not
-repeat the call. The call still answers the workflow 200, because the workflow tracker records an
+repeat the call. It waits at most 15 s for the answer: a save that takes longer under
+throttling still completes, and the tracker logs a warning that the save may still
+complete, as for any reporting answer it stops waiting for. The call still answers the workflow 200, because the workflow tracker records an
 execution's metering as reported only on a 200, so a failure there would leave
 metering that was written unrecorded and let a redelivery count it twice. A data set
 that was not saved is therefore reported on its own:

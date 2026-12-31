@@ -53,7 +53,11 @@ MAX_DELAY_SECONDS = 8.0
 #: The most one writer sleeps in total across all its calls. It keeps the writer
 #: well inside its 300 s timeout and inside the 60 s read timeout of the callers
 #: that invoke it with boto3's default Lambda client, which would otherwise invoke
-#: it a second time.
+#: it a second time. The workflow tracker waits at most 15 s for the answer
+#: (``REPORTING_MAX_READ_SECONDS``) and makes one attempt, so a save that takes
+#: longer still completes, and the tracker handles it as any reporting answer it
+#: stopped waiting for: it logs a warning and does not write the run's usage
+#: marker, which only guards against a redelivered event reporting usage twice.
 MAX_TOTAL_DELAY_SECONDS = 40.0
 
 

@@ -763,7 +763,9 @@ to `MAX_ATTEMPTS` (8) times, with full-jitter waits capped at `0.5 s * 2^n` and 
 `MAX_DELAY_SECONDS` (8 s). The waits of one writer add up to at most
 `MAX_TOTAL_DELAY_SECONDS` (40 s), which keeps the Lambda well inside its 300 s timeout and
 inside the 60 s read timeout of callers that invoke it with boto3's default Lambda
-client. With the invocation's deadline published (the Lambda does), a wait is shortened
+client. The workflow tracker waits at most 15 s and makes one attempt; a save that
+takes longer still completes, and the tracker then logs a warning and leaves the run's
+usage marker unwritten, as for any answer it stops waiting for. With the invocation's deadline published (the Lambda does), a wait is shortened
 to end before it, and an attempt as expensive as the worst one measured is not begun
 when it cannot finish (`idp_common.lambda_deadline`). A 404, 403 or 412 is not retried.
 

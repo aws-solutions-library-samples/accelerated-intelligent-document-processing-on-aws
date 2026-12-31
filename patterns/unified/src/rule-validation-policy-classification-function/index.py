@@ -296,6 +296,12 @@ def _save_result_and_skip(
                 logger.warning(
                     f"SaveReportingData returned non-200 status: {response_payload}"
                 )
+            elif response_payload.get("notSaved"):
+                # Counted in ReportingDataNotSaved by SaveReportingData itself.
+                logger.error(
+                    f"SaveReportingData did not save {response_payload['notSaved']}: "
+                    f"{response_payload.get('body')}"
+                )
             else:
                 logger.info("SaveReportingData executed successfully")
         except Exception as e:
