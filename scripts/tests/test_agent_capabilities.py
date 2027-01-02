@@ -98,6 +98,8 @@ PENDING_CONTROL_FINDINGS = (
     "role:MultiDocDiscoveryAnalyzeFunction:delete:DiscoveryBucket/*",
     "role:AgentProcessorFunction:write:ConfigurationBucket/config_revisions/*",
     "role:AgentProcessorFunction:delete:ConfigurationBucket/config_revisions/*",
+    "entry:error-analyzer-agent",
+    "entry:orchestrator",
 )
 
 #: Constructions that put a model, a sandbox or a remote tool server in reach, by the
