@@ -1,0 +1,3 @@
+cell,n_success,n_fail,cost_mean,cost_stdev,cost_cv,cost_min,cost_max,recall_mean,acc_mean,wall_mean
+core-tt-adv-int,4,0,0.15652,0.03752,0.2397,0.124,0.1905,1.0,1.0,101.16992
+core-tt-adv-sep,4,0,0.12075,0.02624,0.2173,0.1071,0.1601,1.0,1.0,49.76679

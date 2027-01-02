@@ -1,66 +1,66 @@
 {
-  "release": "0.7.1.dev1-a78e7ec",
+  "release": "0.7.1",
   "measured": "December 2026",
   "region": "us-west-2",
-  "source": "Test Studio runs RealKIE-FCC-Verified-20261224-082109, RealKIE-FCC-Verified-20261224-082115, RealKIE-FCC-Verified-20261224-082121, RealKIE-FCC-Verified-20261224-082127, RealKIE-FCC-Verified-20261224-082310, RealKIE-FCC-Verified-20261224-082340, RealKIE-FCC-Verified-20261224-082346, RealKIE-FCC-Verified-20261224-082352, RealKIE-FCC-Verified-20261224-082534, OmniAI-OCR-Benchmark-20261224-082541, OmniAI-OCR-Benchmark-20261224-082557, OmniAI-OCR-Benchmark-20261224-082606, OmniAI-OCR-Benchmark-20261224-082724, OmniAI-OCR-Benchmark-20261224-082738, OmniAI-OCR-Benchmark-20261224-082746, OmniAI-OCR-Benchmark-20261224-082829, OmniAI-OCR-Benchmark-20261224-082907, OmniAI-OCR-Benchmark-20261224-082913",
+  "source": "Test Studio runs RealKIE-FCC-Verified-20261231-150729, RealKIE-FCC-Verified-20261231-150739, RealKIE-FCC-Verified-20261231-150734, RealKIE-FCC-Verified-20261231-150744, RealKIE-FCC-Verified-20261231-150955, RealKIE-FCC-Verified-20261231-150950, RealKIE-FCC-Verified-20261231-151015, RealKIE-FCC-Verified-20261231-151002, RealKIE-FCC-Verified-20261231-151247, OmniAI-OCR-Benchmark-20261231-151252, OmniAI-OCR-Benchmark-20261231-151257, OmniAI-OCR-Benchmark-20261231-151336, OmniAI-OCR-Benchmark-20261231-151434, OmniAI-OCR-Benchmark-20261231-151446, OmniAI-OCR-Benchmark-20261231-151509, OmniAI-OCR-Benchmark-20261231-151514, OmniAI-OCR-Benchmark-20261231-151622, OmniAI-OCR-Benchmark-20261231-151638",
   "verdict": "Amazon Textract with Layout only is a good place to start: on RealKIE invoices it scored as well as the other readers, for a third of the cost of Textract with tables. Test it on your own documents.",
   "finding": {
-    "release": "0.7.1.dev1-a78e7ec",
+    "release": "0.7.1",
     "measured": "December 2026",
-    "data": "sha256:048db8822b95"
+    "data": "sha256:906e5e559048"
   },
   "cells": {
     "realkie|Textract, layout only (recommended)|weighted_accuracy": {
-      "mean": 0.794378,
-      "se": 0.036224
+      "mean": 0.793106,
+      "se": 0.035566
     },
     "realkie|Textract, layout only (recommended)|extraction_tokens": {
-      "mean": 6792.460905,
-      "se": 12.81592
+      "mean": 6781.506173,
+      "se": 7.039639
     },
     "realkie|Textract, layout only (recommended)|scoring_tokens": {
-      "mean": 10242.407407,
-      "se": 481.145311
+      "mean": 10187.374486,
+      "se": 142.554056
     },
     "realkie|Textract, layout only (recommended)|total_tokens": {
-      "mean": 17034.868313,
-      "se": 493.697582
+      "mean": 16968.880658,
+      "se": 140.994301
     },
     "realkie|Textract, layout only (recommended)|median_seconds": {
-      "mean": 33.655965,
-      "se": 2.006787
+      "mean": 32.28409,
+      "se": 2.184869
     },
     "realkie|Textract, layout only (recommended)|list_recall": {
-      "mean": 0.231698,
-      "se": 0.006232
+      "mean": 0.274642,
+      "se": 0.024817
     },
     "realkie|Textract, layout only (recommended)|list_precision": {
-      "mean": 0.238976,
-      "se": 0.007121
+      "mean": 0.29917,
+      "se": 0.029262
     },
     "realkie|Textract, layout only (recommended)|all_fields_right": {
-      "mean": 0.016667,
-      "se": 0.016667
+      "mean": 0.0,
+      "se": 0.0
     },
     "realkie|Textract, layout only (recommended)|auroc": {
-      "mean": 0.842546,
-      "se": 0.013646
+      "mean": 0.849408,
+      "se": 0.007982
     },
     "realkie|Textract, layout only (recommended)|calibration_error": {
-      "mean": 0.15522,
-      "se": 0.009313
+      "mean": 0.163809,
+      "se": 0.006798
     },
     "realkie|Textract, layout only (recommended)|errors_caught_30": {
-      "mean": 0.749051,
-      "se": 0.047924
+      "mean": 0.74902,
+      "se": 0.021969
     },
     "realkie|Textract, layout only (recommended)|errors_caught_30_random": {
-      "mean": 0.298436,
-      "se": 0.000292
+      "mean": 0.299308,
+      "se": 0.000525
     },
     "realkie|Textract, layout only (recommended)|ecarb_30": {
-      "mean": 2.510044,
-      "se": 0.16161
+      "mean": 2.502679,
+      "se": 0.076126
     },
     "realkie|Textract, layout only (recommended)|page_accuracy": {
       "mean": 1.0,
@@ -87,60 +87,60 @@
       "se": 0.0
     },
     "realkie|Textract, layout only (recommended)|extraction_cost_per_1000_docs": {
-      "mean": 3.248018,
-      "se": 0.028547
+      "mean": 3.223616,
+      "se": 0.015681
     },
     "realkie|Textract, tables and layout|weighted_accuracy": {
-      "mean": 0.778044,
-      "se": 0.034758
+      "mean": 0.796823,
+      "se": 0.035674
     },
     "realkie|Textract, tables and layout|extraction_tokens": {
-      "mean": 7239.205761,
-      "se": 8.383775
+      "mean": 7217.037037,
+      "se": 3.901026
     },
     "realkie|Textract, tables and layout|scoring_tokens": {
-      "mean": 10055.880658,
-      "se": 63.05266
+      "mean": 11247.707819,
+      "se": 706.016934
     },
     "realkie|Textract, tables and layout|total_tokens": {
-      "mean": 17295.08642,
-      "se": 68.776071
+      "mean": 18464.744856,
+      "se": 704.516657
     },
     "realkie|Textract, tables and layout|median_seconds": {
-      "mean": 30.789093,
-      "se": 2.314962
+      "mean": 34.86171,
+      "se": 1.875339
     },
     "realkie|Textract, tables and layout|list_recall": {
-      "mean": 0.224856,
-      "se": 0.024925
+      "mean": 0.22876,
+      "se": 0.018235
     },
     "realkie|Textract, tables and layout|list_precision": {
-      "mean": 0.178281,
-      "se": 0.031026
+      "mean": 0.194283,
+      "se": 0.020161
     },
     "realkie|Textract, tables and layout|all_fields_right": {
       "mean": 0.0,
       "se": 0.0
     },
     "realkie|Textract, tables and layout|auroc": {
-      "mean": 0.832125,
-      "se": 0.040048
+      "mean": 0.835994,
+      "se": 0.012126
     },
     "realkie|Textract, tables and layout|calibration_error": {
-      "mean": 0.150686,
-      "se": 0.03083
+      "mean": 0.152846,
+      "se": 0.026863
     },
     "realkie|Textract, tables and layout|errors_caught_30": {
-      "mean": 0.707918,
-      "se": 0.089913
+      "mean": 0.729903,
+      "se": 0.017102
     },
     "realkie|Textract, tables and layout|errors_caught_30_random": {
-      "mean": 0.299099,
-      "se": 0.00061
+      "mean": 0.299257,
+      "se": 0.000609
     },
     "realkie|Textract, tables and layout|ecarb_30": {
-      "mean": 2.368034,
-      "se": 0.305849
+      "mean": 2.439125,
+      "se": 0.05838
     },
     "realkie|Textract, tables and layout|page_accuracy": {
       "mean": 1.0,
@@ -167,64 +167,64 @@
       "se": 0.0
     },
     "realkie|Textract, tables and layout|extraction_cost_per_1000_docs": {
-      "mean": 3.51525,
-      "se": 0.018675
+      "mean": 3.465869,
+      "se": 0.00869
     },
     "realkie|Amazon Nova 2 Lite vision|weighted_accuracy": {
-      "mean": 0.778549,
-      "se": 0.033181
+      "mean": 0.783417,
+      "se": 0.037263
     },
     "realkie|Amazon Nova 2 Lite vision|ocr_tokens": {
-      "mean": 2095.99177,
-      "se": 140.112135
+      "mean": 1932.378601,
+      "se": 92.120554
     },
     "realkie|Amazon Nova 2 Lite vision|extraction_tokens": {
-      "mean": 7643.325103,
-      "se": 152.89433
+      "mean": 7804.234568,
+      "se": 20.788974
     },
     "realkie|Amazon Nova 2 Lite vision|scoring_tokens": {
-      "mean": 6766.358025,
-      "se": 136.713125
+      "mean": 6954.020576,
+      "se": 16.392919
     },
     "realkie|Amazon Nova 2 Lite vision|total_tokens": {
-      "mean": 16505.674897,
-      "se": 158.982658
+      "mean": 16690.633745,
+      "se": 113.54645
     },
     "realkie|Amazon Nova 2 Lite vision|median_seconds": {
-      "mean": 35.41329,
-      "se": 1.062848
+      "mean": 34.744144,
+      "se": 0.651514
     },
     "realkie|Amazon Nova 2 Lite vision|list_recall": {
-      "mean": 0.287078,
-      "se": 0.042295
+      "mean": 0.28785,
+      "se": 0.04732
     },
     "realkie|Amazon Nova 2 Lite vision|list_precision": {
-      "mean": 0.299469,
-      "se": 0.037362
+      "mean": 0.340963,
+      "se": 0.085576
     },
     "realkie|Amazon Nova 2 Lite vision|all_fields_right": {
       "mean": 0.0,
       "se": 0.0
     },
     "realkie|Amazon Nova 2 Lite vision|auroc": {
-      "mean": 0.797409,
-      "se": 0.027465
+      "mean": 0.713208,
+      "se": 0.028873
     },
     "realkie|Amazon Nova 2 Lite vision|calibration_error": {
-      "mean": 0.120645,
-      "se": 0.031703
+      "mean": 0.131646,
+      "se": 0.013926
     },
     "realkie|Amazon Nova 2 Lite vision|errors_caught_30": {
-      "mean": 0.677704,
-      "se": 0.115944
+      "mean": 0.562942,
+      "se": 0.039724
     },
     "realkie|Amazon Nova 2 Lite vision|errors_caught_30_random": {
-      "mean": 0.298966,
-      "se": 9.6e-05
+      "mean": 0.29965,
+      "se": 0.000179
     },
     "realkie|Amazon Nova 2 Lite vision|ecarb_30": {
-      "mean": 2.266871,
-      "se": 0.387897
+      "mean": 1.878598,
+      "se": 0.132146
     },
     "realkie|Amazon Nova 2 Lite vision|page_accuracy": {
       "mean": 1.0,
@@ -251,44 +251,44 @@
       "se": 0.0
     },
     "realkie|Amazon Nova 2 Lite vision|extraction_cost_per_1000_docs": {
-      "mean": 5.260317,
-      "se": 0.860241
+      "mean": 3.684793,
+      "se": 0.026499
     },
     "omniai|Textract, layout only (recommended)|weighted_accuracy": {
-      "mean": 0.993962,
-      "se": 0.002128
+      "mean": 0.991185,
+      "se": 0.002273
     },
     "omniai|Textract, layout only (recommended)|classification_tokens": {
-      "mean": 5670.55,
-      "se": 75.857273
+      "mean": 5617.566667,
+      "se": 56.859053
     },
     "omniai|Textract, layout only (recommended)|extraction_tokens": {
-      "mean": 7947.6,
-      "se": 0.472582
+      "mean": 7931.733333,
+      "se": 15.316694
     },
     "omniai|Textract, layout only (recommended)|scoring_tokens": {
-      "mean": 8025.216667,
-      "se": 49.487038
+      "mean": 8054.483333,
+      "se": 23.688681
     },
     "omniai|Textract, layout only (recommended)|total_tokens": {
-      "mean": 21643.366667,
-      "se": 124.146266
+      "mean": 21603.783333,
+      "se": 51.106395
     },
     "omniai|Textract, layout only (recommended)|median_seconds": {
-      "mean": 21.715421,
-      "se": 0.522975
+      "mean": 21.942151,
+      "se": 0.745622
     },
     "omniai|Textract, layout only (recommended)|list_recall": {
       "mean": 1.0,
       "se": 0.0
     },
     "omniai|Textract, layout only (recommended)|list_precision": {
-      "mean": 0.992754,
+      "mean": 0.971014,
       "se": 0.007246
     },
     "omniai|Textract, layout only (recommended)|all_fields_right": {
-      "mean": 0.5,
-      "se": 0.028868
+      "mean": 0.4,
+      "se": 0.05
     },
     "omniai|Textract, layout only (recommended)|page_accuracy": {
       "mean": 1.0,
@@ -311,36 +311,36 @@
       "se": 0.0
     },
     "omniai|Textract, layout only (recommended)|classification_cost_per_1000_docs": {
-      "mean": 0.744988,
-      "se": 0.04653
+      "mean": 0.719259,
+      "se": 0.040045
     },
     "omniai|Textract, layout only (recommended)|extraction_cost_per_1000_docs": {
-      "mean": 1.15208,
-      "se": 0.020105
+      "mean": 1.129822,
+      "se": 0.023392
     },
     "omniai|Textract, tables and layout|weighted_accuracy": {
-      "mean": 0.991252,
-      "se": 0.00169
+      "mean": 0.991188,
+      "se": 0.001771
     },
     "omniai|Textract, tables and layout|classification_tokens": {
-      "mean": 5825.816667,
-      "se": 41.856275
+      "mean": 5921.483333,
+      "se": 43.648609
     },
     "omniai|Textract, tables and layout|extraction_tokens": {
-      "mean": 8085.9,
-      "se": 11.894361
+      "mean": 8078.333333,
+      "se": 19.138211
     },
     "omniai|Textract, tables and layout|scoring_tokens": {
-      "mean": 8258.6,
-      "se": 24.16435
+      "mean": 8246.35,
+      "se": 38.138574
     },
     "omniai|Textract, tables and layout|total_tokens": {
-      "mean": 22170.316667,
-      "se": 62.389371
+      "mean": 22246.166667,
+      "se": 35.850527
     },
     "omniai|Textract, tables and layout|median_seconds": {
-      "mean": 21.173958,
-      "se": 0.127546
+      "mean": 21.013929,
+      "se": 0.082392
     },
     "omniai|Textract, tables and layout|list_recall": {
       "mean": 1.0,
@@ -375,51 +375,51 @@
       "se": 0.0
     },
     "omniai|Textract, tables and layout|classification_cost_per_1000_docs": {
-      "mean": 0.720597,
-      "se": 0.023021
+      "mean": 0.773214,
+      "se": 0.024007
     },
     "omniai|Textract, tables and layout|extraction_cost_per_1000_docs": {
-      "mean": 1.078462,
-      "se": 0.006542
+      "mean": 1.0743,
+      "se": 0.010526
     },
     "omniai|Amazon Nova 2 Lite vision|weighted_accuracy": {
-      "mean": 0.957998,
-      "se": 0.012392
+      "mean": 0.957958,
+      "se": 0.010126
     },
     "omniai|Amazon Nova 2 Lite vision|ocr_tokens": {
-      "mean": 687.383333,
-      "se": 5.136498
+      "mean": 688.05,
+      "se": 3.740432
     },
     "omniai|Amazon Nova 2 Lite vision|classification_tokens": {
-      "mean": 5781.883333,
-      "se": 33.917625
+      "mean": 5763.216667,
+      "se": 41.017723
     },
     "omniai|Amazon Nova 2 Lite vision|extraction_tokens": {
-      "mean": 8187.8,
-      "se": 21.494243
+      "mean": 8212.016667,
+      "se": 24.075408
     },
     "omniai|Amazon Nova 2 Lite vision|scoring_tokens": {
-      "mean": 7565.716667,
-      "se": 283.966703
+      "mean": 7225.366667,
+      "se": 25.14979
     },
     "omniai|Amazon Nova 2 Lite vision|total_tokens": {
-      "mean": 22222.783333,
-      "se": 277.255427
+      "mean": 21888.65,
+      "se": 27.760328
     },
     "omniai|Amazon Nova 2 Lite vision|median_seconds": {
-      "mean": 22.128073,
-      "se": 0.111583
+      "mean": 22.932665,
+      "se": 0.078077
     },
     "omniai|Amazon Nova 2 Lite vision|list_recall": {
       "mean": 1.0,
       "se": 0.0
     },
     "omniai|Amazon Nova 2 Lite vision|list_precision": {
-      "mean": 0.914581,
-      "se": 0.010321
+      "mean": 0.924901,
+      "se": 0.007226
     },
     "omniai|Amazon Nova 2 Lite vision|all_fields_right": {
-      "mean": 0.166667,
+      "mean": 0.116667,
       "se": 0.016667
     },
     "omniai|Amazon Nova 2 Lite vision|page_accuracy": {
@@ -443,12 +443,12 @@
       "se": 0.0
     },
     "omniai|Amazon Nova 2 Lite vision|classification_cost_per_1000_docs": {
-      "mean": 0.683168,
-      "se": 0.020927
+      "mean": 0.672857,
+      "se": 0.021783
     },
     "omniai|Amazon Nova 2 Lite vision|extraction_cost_per_1000_docs": {
-      "mean": 1.121351,
-      "se": 0.011177
+      "mean": 1.134648,
+      "se": 0.010934
     }
   },
   "sample": {
@@ -635,96 +635,96 @@
   "usage": {
     "realkie|Textract, layout only (recommended)": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 35476.65,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 0.0,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25304.3,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4943.75,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 36641.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 713.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25349.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5014.1,
         "textract/analyze_document-Layout|pages": 4.05
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 38007.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 38173.75,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 0.0,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25377.1,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5241.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25408.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5174.7,
         "textract/analyze_document-Layout|pages": 4.05
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 41178.75,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 0.0,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25449.6,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5993.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 34455.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4241.35,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 25532.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5467.35,
         "textract/analyze_document-Layout|pages": 4.05
       }
     ],
     "realkie|Textract, tables and layout": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 25312.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 31327.45,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 11607.95,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 27122.1,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5458.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 27210.8,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5754.6,
         "textract/analyze_document-Tables|pages": 4.05
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 25842.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 34498.5,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 11607.95,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 27166.5,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5800.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 27307.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5654.95,
         "textract/analyze_document-Tables|pages": 4.05
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 25312.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 25147.35,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 11607.95,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 27205.7,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 6092.0,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 27125.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5496.35,
         "textract/analyze_document-Tables|pages": 4.05
       }
     ],
     "realkie|Amazon Nova 2 Lite vision": [
       {
-        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 1390.2,
-        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 7916.4,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 4815.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 1357.1,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 6354.5,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 6074.7,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 19612.65,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 29579.5,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4545.45
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 29525.75,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4803.45
       },
       {
-        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 1390.2,
-        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 7371.1,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 4815.5,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 1340.55,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 5904.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5591.4,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 19612.65,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 29230.45,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4612.2
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 29433.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4860.35
       },
       {
-        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 1390.2,
-        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 6008.2,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5349.75,
+        "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 1373.65,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 7148.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 6125.65,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 19612.65,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 27651.4,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 5639.95
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 29462.35,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4597.3
       }
     ],
     "omniai|Textract, layout only (recommended)": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 4618.45,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4857.55,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 4796.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4679.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 7766.15,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4414.85,
+        "textract/analyze_document-Layout|pages": 1.0
+      },
+      {
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5520.45,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 3955.55,
         "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 7765.75,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4649.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4259.85,
         "textract/analyze_document-Layout|pages": 1.0
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5360.0,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4116.0,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 7765.5,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4286.65,
-        "textract/analyze_document-Layout|pages": 1.0
-      },
-      {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5180.7,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4295.3,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 7764.9,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4269.6,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5229.9,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 4246.1,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 7764.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4412.45,
         "textract/analyze_document-Layout|pages": 1.0
       }
     ],
@@ -732,49 +732,49 @@
       {
         "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 7355.55,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 2265.25,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8174.1,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4331.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8173.75,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4426.7,
         "textract/analyze_document-Tables|pages": 1.0
       },
       {
         "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 7355.55,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 2265.25,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8173.4,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4297.3,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8173.25,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4406.35,
         "textract/analyze_document-Tables|pages": 1.0
       },
       {
         "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 7355.55,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 2265.25,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8174.65,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4498.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8173.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4522.2,
         "textract/analyze_document-Tables|pages": 1.0
       }
     ],
     "omniai|Amazon Nova 2 Lite vision": [
       {
         "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 331.0,
-        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 366.4,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 349.65,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5811.0,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 3051.4,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8269.55,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4102.05
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8212.65,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4107.65
       },
       {
         "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 331.0,
-        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 349.4,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 359.8,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5811.0,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 3051.4,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8211.25,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4205.85
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8246.15,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4059.15
       },
       {
         "bedrock/us.amazon.nova-2-lite-v1:0|inputTokens": 331.0,
-        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 353.35,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 6103.8,
+        "bedrock/us.amazon.nova-2-lite-v1:0|outputTokens": 361.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 5811.0,
         "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 3051.4,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8318.1,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4619.4
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 8250.35,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 4138.65
       }
     ]
   },
@@ -847,14 +847,14 @@
       },
       "documents": 60,
       "long_documents": 0,
-      "requests": 129,
+      "requests": 134,
       "long_requests": 0,
       "unsized_documents": 0,
       "by_step": {
         "Assessment": {
           "documents": 60,
           "long_documents": 0,
-          "requests": 69,
+          "requests": 74,
           "long_requests": 0,
           "unsized_documents": 0
         },
@@ -885,29 +885,29 @@
         }
       },
       "documents": 60,
-      "long_documents": 2,
-      "requests": 127,
-      "long_requests": 2,
+      "long_documents": 0,
+      "requests": 130,
+      "long_requests": 0,
       "unsized_documents": 0,
       "by_step": {
         "Assessment": {
           "documents": 60,
           "long_documents": 0,
-          "requests": 67,
+          "requests": 70,
           "long_requests": 0,
           "unsized_documents": 0
         },
         "Extraction": {
           "documents": 60,
-          "long_documents": 2,
+          "long_documents": 0,
           "requests": 60,
-          "long_requests": 2,
+          "long_requests": 0,
           "unsized_documents": 0
         }
       },
       "surcharge": [
-        0.00234401,
-        0.00255301,
+        0.0,
+        0.0,
         0.0
       ],
       "unsized_ceiling": [
@@ -1017,14 +1017,14 @@
       },
       "documents": 60,
       "long_documents": 0,
-      "requests": 181,
+      "requests": 180,
       "long_requests": 0,
       "unsized_documents": 0,
       "by_step": {
         "Assessment": {
           "documents": 60,
           "long_documents": 0,
-          "requests": 61,
+          "requests": 60,
           "long_requests": 0,
           "unsized_documents": 0
         },
@@ -1063,23 +1063,23 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.978513,
-        "cost": 0.012486
+        "cost": 0.012148
       },
       "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
-        "list_score": 0.3,
+        "list_score": 0.333333,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.691489,
-        "cost": 0.005979
+        "weighted_accuracy": 0.695035,
+        "cost": 0.005889
       },
       "08e2649c3291ee569a116260d46e9866.pdf": {
-        "list_score": 0.333333,
+        "list_score": 0.0,
         "list_rows": 0,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.716312,
-        "cost": 0.005866
+        "weighted_accuracy": 0.680851,
+        "cost": 0.005797
       },
       "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
         "list_score": 0.584742,
@@ -1087,31 +1087,31 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.866306,
-        "cost": 0.025901
+        "cost": 0.024905
       },
       "1220d048d2a75d910c52e7f290e32ca0.pdf": {
-        "list_score": 0.190816,
+        "list_score": 0.244156,
         "list_rows": 11,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.467108,
-        "cost": 0.026422
+        "weighted_accuracy": 0.472783,
+        "cost": 0.026716
       },
       "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
-        "list_score": 0.462745,
+        "list_score": 0.469412,
         "list_rows": 20,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.921569,
-        "cost": 0.059456
+        "weighted_accuracy": 0.922278,
+        "cost": 0.063231
       },
       "1b238269de30dec67297e7ad8630116e.pdf": {
-        "list_score": 0.6,
+        "list_score": 0.666667,
         "list_rows": 3,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.909777,
-        "cost": 0.006239
+        "weighted_accuracy": 0.916869,
+        "cost": 0.006941
       },
       "1b26192b674944e82347df9cfa3288ff.pdf": {
         "list_score": 0.02,
@@ -1119,39 +1119,39 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.753901,
-        "cost": 0.049178
+        "cost": 0.048927
       },
       "21762bcc61029b7a5020647d7ced6aa5.pdf": {
-        "list_score": 0.766667,
+        "list_score": 0.7,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.51576,
-        "cost": 0.038731
+        "weighted_accuracy": 0.508668,
+        "cost": 0.038654
       },
       "26372a567adab41e404cab267067d73f.pdf": {
-        "list_score": 0.866667,
+        "list_score": 0.733333,
         "list_rows": 6,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.985816,
-        "cost": 0.006686
+        "weighted_accuracy": 0.971631,
+        "cost": 0.006751
       },
       "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
-        "list_score": 0.465657,
+        "list_score": 0.4,
         "list_rows": 11,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.709112,
-        "cost": 0.027164
+        "weighted_accuracy": 0.77305,
+        "cost": 0.027325
       },
       "33fe0051cbf2e777e47a1e717091c61f.pdf": {
-        "list_score": 0.25,
+        "list_score": 0.220635,
         "list_rows": 12,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.678866,
-        "cost": 0.045223
+        "weighted_accuracy": 0.675742,
+        "cost": 0.045069
       },
       "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
         "list_score": 0.8,
@@ -1159,15 +1159,15 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.553191,
-        "cost": 0.006494
+        "cost": 0.006415
       },
       "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
-        "list_score": 0.643723,
+        "list_score": 0.579221,
         "list_rows": 22,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.940822,
-        "cost": 0.030094
+        "weighted_accuracy": 0.93396,
+        "cost": 0.030963
       },
       "3b9f33e058641d47cf2ebe76b9382648.pdf": {
         "list_score": 0.0,
@@ -1175,15 +1175,15 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.680851,
-        "cost": 0.005607
+        "cost": 0.005724
       },
       "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
-        "list_score": 0.564706,
+        "list_score": 0.671543,
         "list_rows": 17,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.953692,
-        "cost": 0.019374
+        "weighted_accuracy": 0.894136,
+        "cost": 0.018147
       },
       "3dabc131205d3a2c74a73eb545494d3f.pdf": {
         "list_score": 0.835714,
@@ -1191,7 +1191,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.982523,
-        "cost": 0.010882
+        "cost": 0.011481
       },
       "4d96667dff249bbfb513294f95313b71.pdf": {
         "list_score": 0.005797,
@@ -1199,23 +1199,23 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.894234,
-        "cost": 0.024891
+        "cost": 0.024707
       },
       "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
-        "list_score": 0.6,
+        "list_score": 0.666667,
         "list_rows": 3,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.815603,
-        "cost": 0.006361
+        "weighted_accuracy": 0.822695,
+        "cost": 0.006369
       },
       "536c5c90c803552970cad769b6caef45.pdf": {
-        "list_score": 0.540476,
+        "list_score": 0.660714,
         "list_rows": 16,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.872119,
-        "cost": 0.034528
+        "weighted_accuracy": 0.884911,
+        "cost": 0.033745
       }
     },
     "realkie|Textract, tables and layout": {
@@ -1225,31 +1225,31 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.978513,
-        "cost": 0.034487
+        "cost": 0.034331
       },
       "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
-        "list_score": 0.366667,
+        "list_score": 0.233333,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.688986,
-        "cost": 0.017021
+        "weighted_accuracy": 0.754068,
+        "cost": 0.017184
       },
       "08e2649c3291ee569a116260d46e9866.pdf": {
-        "list_score": 0.0,
+        "list_score": 0.333333,
         "list_rows": 0,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.680851,
-        "cost": 0.017115
+        "weighted_accuracy": 0.716312,
+        "cost": 0.016827
       },
       "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
-        "list_score": 0.582403,
+        "list_score": 0.577725,
         "list_rows": 57,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.883788,
-        "cost": 0.047256
+        "weighted_accuracy": 0.86556,
+        "cost": 0.048109
       },
       "1220d048d2a75d910c52e7f290e32ca0.pdf": {
         "list_score": 0.342857,
@@ -1257,39 +1257,39 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.483283,
-        "cost": 0.086274
+        "cost": 0.086324
       },
       "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
-        "list_score": 0.670252,
+        "list_score": 0.679664,
         "list_rows": 20,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.8018,
-        "cost": 0.204914
+        "weighted_accuracy": 0.944645,
+        "cost": 0.205432
       },
       "1b238269de30dec67297e7ad8630116e.pdf": {
-        "list_score": 0.6,
+        "list_score": 0.666667,
         "list_rows": 3,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.942874,
-        "cost": 0.017559
+        "weighted_accuracy": 0.949966,
+        "cost": 0.017434
       },
       "1b26192b674944e82347df9cfa3288ff.pdf": {
-        "list_score": 0.088333,
+        "list_score": 0.06,
         "list_rows": 80,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.881738,
-        "cost": 0.163731
+        "weighted_accuracy": 0.878723,
+        "cost": 0.161071
       },
       "21762bcc61029b7a5020647d7ced6aa5.pdf": {
-        "list_score": 0.866667,
+        "list_score": 0.733333,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.526399,
-        "cost": 0.133318
+        "weighted_accuracy": 0.512214,
+        "cost": 0.133536
       },
       "26372a567adab41e404cab267067d73f.pdf": {
         "list_score": 0.8,
@@ -1297,7 +1297,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.978723,
-        "cost": 0.017907
+        "cost": 0.017775
       },
       "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
         "list_score": 0.4,
@@ -1305,7 +1305,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.702128,
-        "cost": 0.082648
+        "cost": 0.083615
       },
       "33fe0051cbf2e777e47a1e717091c61f.pdf": {
         "list_score": 0.25,
@@ -1313,23 +1313,23 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.678866,
-        "cost": 0.151691
+        "cost": 0.151989
       },
       "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
-        "list_score": 0.6,
+        "list_score": 0.666667,
         "list_rows": 4,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.531915,
-        "cost": 0.017488
+        "weighted_accuracy": 0.539007,
+        "cost": 0.017708
       },
       "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
-        "list_score": 0.451176,
+        "list_score": 0.560267,
         "list_rows": 22,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.707572,
-        "cost": 0.084913
+        "weighted_accuracy": 0.790099,
+        "cost": 0.085483
       },
       "3b9f33e058641d47cf2ebe76b9382648.pdf": {
         "list_score": 0.333333,
@@ -1337,15 +1337,15 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.716312,
-        "cost": 0.017093
+        "cost": 0.016966
       },
       "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
         "list_score": 0.575162,
         "list_rows": 17,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.883883,
-        "cost": 0.052497
+        "weighted_accuracy": 0.954804,
+        "cost": 0.051482
       },
       "3dabc131205d3a2c74a73eb545494d3f.pdf": {
         "list_score": 0.835714,
@@ -1353,7 +1353,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.982523,
-        "cost": 0.032953
+        "cost": 0.03293
       },
       "4d96667dff249bbfb513294f95313b71.pdf": {
         "list_score": 0.005797,
@@ -1361,7 +1361,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.894234,
-        "cost": 0.079856
+        "cost": 0.080004
       },
       "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
         "list_score": 0.6,
@@ -1369,7 +1369,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.744681,
-        "cost": 0.017158
+        "cost": 0.017167
       },
       "536c5c90c803552970cad769b6caef45.pdf": {
         "list_score": 0.5375,
@@ -1377,25 +1377,25 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.871803,
-        "cost": 0.100033
+        "cost": 0.100088
       }
     },
     "realkie|Amazon Nova 2 Lite vision": {
       "033f718b16cb597c065930410752c294.pdf": {
-        "list_score": 0.888571,
+        "list_score": 0.909762,
         "list_rows": 10,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.973961,
-        "cost": 0.014978
+        "weighted_accuracy": 0.983308,
+        "cost": 0.01437
       },
       "03f65053aea282ad8d5e759a9f18bdbb.pdf": {
-        "list_score": 0.266667,
+        "list_score": 0.3,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.829787,
-        "cost": 0.029266
+        "weighted_accuracy": 0.904255,
+        "cost": 0.012653
       },
       "08e2649c3291ee569a116260d46e9866.pdf": {
         "list_score": 0.0,
@@ -1403,119 +1403,119 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.539007,
-        "cost": 0.003386
+        "cost": 0.003582
       },
       "0d0fc87f34a2263cdd4b96cdac891240.pdf": {
-        "list_score": 0.578738,
+        "list_score": 0.643222,
         "list_rows": 57,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.865668,
-        "cost": 0.033704
+        "weighted_accuracy": 0.872527,
+        "cost": 0.031393
       },
       "1220d048d2a75d910c52e7f290e32ca0.pdf": {
-        "list_score": 0.546983,
+        "list_score": 0.327613,
         "list_rows": 11,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.63975,
-        "cost": 0.024132
+        "weighted_accuracy": 0.474569,
+        "cost": 0.02247
       },
       "1449e9c1e67662cb3c806eea0b1771e1.pdf": {
-        "list_score": 0.530159,
+        "list_score": 0.465098,
         "list_rows": 20,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.857818,
-        "cost": 0.137222
+        "weighted_accuracy": 0.921819,
+        "cost": 0.093022
       },
       "1b238269de30dec67297e7ad8630116e.pdf": {
-        "list_score": 0.6,
+        "list_score": 0.65754,
         "list_rows": 3,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.89055,
-        "cost": 0.004947
+        "weighted_accuracy": 0.897564,
+        "cost": 0.004823
       },
       "1b26192b674944e82347df9cfa3288ff.pdf": {
-        "list_score": 0.03,
+        "list_score": 0.029167,
         "list_rows": 80,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.659389,
-        "cost": 0.054986
+        "weighted_accuracy": 0.646184,
+        "cost": 0.063471
       },
       "21762bcc61029b7a5020647d7ced6aa5.pdf": {
         "list_score": 0.8,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.502758,
-        "cost": 0.024214
+        "weighted_accuracy": 0.51379,
+        "cost": 0.025294
       },
       "26372a567adab41e404cab267067d73f.pdf": {
-        "list_score": 0.733333,
+        "list_score": 0.666667,
         "list_rows": 6,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.950355,
-        "cost": 0.006144
+        "weighted_accuracy": 0.957447,
+        "cost": 0.006227
       },
       "2de731d64adfecacda0bf2e4d9a8fcfe.pdf": {
-        "list_score": 0.472727,
+        "list_score": 0.543754,
         "list_rows": 11,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.709865,
-        "cost": 0.03802
+        "weighted_accuracy": 0.802527,
+        "cost": 0.022476
       },
       "33fe0051cbf2e777e47a1e717091c61f.pdf": {
-        "list_score": 0.347755,
+        "list_score": 0.25,
         "list_rows": 12,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.689266,
-        "cost": 0.032758
+        "weighted_accuracy": 0.678866,
+        "cost": 0.032708
       },
       "3aac2d4d386a203e8d6419043f1adfa1.pdf": {
-        "list_score": 0.733333,
+        "list_score": 0.8,
         "list_rows": 4,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.546099,
-        "cost": 0.006913
+        "weighted_accuracy": 0.553191,
+        "cost": 0.006585
       },
       "3b768c37cd4670c0f28b0e89d7507e05.pdf": {
-        "list_score": 0.731602,
+        "list_score": 0.774892,
         "list_rows": 22,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.801234,
-        "cost": 0.05436
+        "weighted_accuracy": 0.809386,
+        "cost": 0.052065
       },
       "3b9f33e058641d47cf2ebe76b9382648.pdf": {
         "list_score": 0.0,
         "list_rows": 0,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.751773,
-        "cost": 0.003102
+        "weighted_accuracy": 0.680851,
+        "cost": 0.003269
       },
       "3d239b34e970a6f5ad4d1417352cf82e.pdf": {
-        "list_score": 0.735567,
+        "list_score": 0.776411,
         "list_rows": 17,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.957684,
-        "cost": 0.020536
+        "weighted_accuracy": 0.954937,
+        "cost": 0.019326
       },
       "3dabc131205d3a2c74a73eb545494d3f.pdf": {
-        "list_score": 0.914286,
+        "list_score": 0.990476,
         "list_rows": 4,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.976697,
-        "cost": 0.009724
+        "weighted_accuracy": 0.97771,
+        "cost": 0.009435
       },
       "4d96667dff249bbfb513294f95313b71.pdf": {
         "list_score": 0.005797,
@@ -1523,33 +1523,33 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.894234,
-        "cost": 0.021578
+        "cost": 0.021603
       },
       "52f1588f1bedc25f07c5cb6981e5f7dd.pdf": {
-        "list_score": 0.533333,
+        "list_score": 0.6,
         "list_rows": 3,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.737589,
-        "cost": 0.004622
+        "weighted_accuracy": 0.815603,
+        "cost": 0.005598
       },
       "536c5c90c803552970cad769b6caef45.pdf": {
-        "list_score": 0.505605,
+        "list_score": 0.37381,
         "list_rows": 16,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.797488,
-        "cost": 0.044024
+        "weighted_accuracy": 0.790559,
+        "cost": 0.053599
       }
     },
     "omniai|Textract, layout only (recommended)": {
       "BANK_CHECK_102.png": {
-        "list_score": 0.977527,
+        "list_score": 0.976918,
         "list_rows": 6,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.977527,
-        "cost": 0.01244
+        "weighted_accuracy": 0.976918,
+        "cost": 0.012239
       },
       "BANK_CHECK_115.png": {
         "list_score": 0.998952,
@@ -1557,185 +1557,23 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.998952,
-        "cost": 0.006725
+        "cost": 0.006448
       },
       "BANK_CHECK_143.png": {
-        "list_score": 0.964133,
+        "list_score": 0.975828,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.964133,
-        "cost": 0.006456
+        "weighted_accuracy": 0.975828,
+        "cost": 0.006739
       },
       "BANK_CHECK_152.png": {
-        "list_score": 1.0,
+        "list_score": 0.981481,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.006393
-      },
-      "BANK_CHECK_159.png": {
-        "list_score": 0.982711,
-        "list_rows": 8,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.982711,
-        "cost": 0.013962
-      },
-      "BANK_CHECK_165.png": {
-        "list_score": 0.991534,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.991534,
-        "cost": 0.006341
-      },
-      "BANK_CHECK_17.png": {
-        "list_score": 0.993827,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.993827,
-        "cost": 0.007336
-      },
-      "BANK_CHECK_201.png": {
-        "list_score": 0.998413,
-        "list_rows": 3,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.998413,
-        "cost": 0.00897
-      },
-      "BANK_CHECK_252.png": {
-        "list_score": 0.992403,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.992403,
-        "cost": 0.006316
-      },
-      "BANK_CHECK_275.png": {
-        "list_score": 1.0,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.006738
-      },
-      "BANK_CHECK_280.png": {
-        "list_score": 0.991667,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.991667,
-        "cost": 0.00656
-      },
-      "BANK_CHECK_285.png": {
-        "list_score": 1.0,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.006369
-      },
-      "BANK_CHECK_289.png": {
-        "list_score": 1.0,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.006328
-      },
-      "BANK_CHECK_292.png": {
-        "list_score": 0.989168,
-        "list_rows": 2,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.989168,
-        "cost": 0.007395
-      },
-      "BANK_CHECK_322.png": {
-        "list_score": 1.0,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.00647
-      },
-      "BANK_CHECK_355.png": {
-        "list_score": 1.0,
-        "list_rows": 7,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.012074
-      },
-      "BANK_CHECK_369.png": {
-        "list_score": 1.0,
-        "list_rows": 2,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.007702
-      },
-      "BANK_CHECK_377.png": {
-        "list_score": 1.0,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.006406
-      },
-      "BANK_CHECK_404.png": {
-        "list_score": 0.998898,
-        "list_rows": 5,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.998898,
-        "cost": 0.011196
-      },
-      "BANK_CHECK_408.png": {
-        "list_score": 1.0,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.006603
-      }
-    },
-    "omniai|Textract, tables and layout": {
-      "BANK_CHECK_102.png": {
-        "list_score": 0.977694,
-        "list_rows": 6,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.977694,
-        "cost": 0.022686
-      },
-      "BANK_CHECK_115.png": {
-        "list_score": 0.991803,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.991803,
-        "cost": 0.01748
-      },
-      "BANK_CHECK_143.png": {
-        "list_score": 0.990643,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.990643,
-        "cost": 0.017084
-      },
-      "BANK_CHECK_152.png": {
-        "list_score": 0.992203,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.992203,
-        "cost": 0.0172
+        "weighted_accuracy": 0.981481,
+        "cost": 0.006749
       },
       "BANK_CHECK_159.png": {
         "list_score": 0.985026,
@@ -1743,7 +1581,7 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.985026,
-        "cost": 0.02465
+        "cost": 0.013786
       },
       "BANK_CHECK_165.png": {
         "list_score": 0.991534,
@@ -1751,201 +1589,39 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.991534,
-        "cost": 0.01707
+        "cost": 0.006493
       },
       "BANK_CHECK_17.png": {
-        "list_score": 0.992203,
+        "list_score": 1.0,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.992203,
-        "cost": 0.017596
+        "weighted_accuracy": 1.0,
+        "cost": 0.0073
       },
       "BANK_CHECK_201.png": {
-        "list_score": 0.991763,
+        "list_score": 0.998413,
         "list_rows": 3,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.991763,
-        "cost": 0.020282
+        "weighted_accuracy": 0.998413,
+        "cost": 0.008853
       },
       "BANK_CHECK_252.png": {
-        "list_score": 1.0,
+        "list_score": 0.996201,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.017348
+        "weighted_accuracy": 0.996201,
+        "cost": 0.006301
       },
       "BANK_CHECK_275.png": {
-        "list_score": 0.993827,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.993827,
-        "cost": 0.017325
-      },
-      "BANK_CHECK_280.png": {
-        "list_score": 0.978659,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.978659,
-        "cost": 0.017448
-      },
-      "BANK_CHECK_285.png": {
         "list_score": 1.0,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.016855
-      },
-      "BANK_CHECK_289.png": {
-        "list_score": 0.972645,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.972645,
-        "cost": 0.017516
-      },
-      "BANK_CHECK_292.png": {
-        "list_score": 0.996032,
-        "list_rows": 2,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.996032,
-        "cost": 0.018076
-      },
-      "BANK_CHECK_322.png": {
-        "list_score": 1.0,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.016925
-      },
-      "BANK_CHECK_355.png": {
-        "list_score": 1.0,
-        "list_rows": 7,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.023527
-      },
-      "BANK_CHECK_369.png": {
-        "list_score": 0.990303,
-        "list_rows": 2,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.990303,
-        "cost": 0.018661
-      },
-      "BANK_CHECK_377.png": {
-        "list_score": 0.993266,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.993266,
-        "cost": 0.017484
-      },
-      "BANK_CHECK_404.png": {
-        "list_score": 0.994854,
-        "list_rows": 5,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.994854,
-        "cost": 0.021207
-      },
-      "BANK_CHECK_408.png": {
-        "list_score": 0.992593,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.992593,
-        "cost": 0.017541
-      }
-    },
-    "omniai|Amazon Nova 2 Lite vision": {
-      "BANK_CHECK_102.png": {
-        "list_score": 0.798602,
-        "list_rows": 6,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.798602,
-        "cost": 0.011161
-      },
-      "BANK_CHECK_115.png": {
-        "list_score": 0.981481,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.981481,
-        "cost": 0.002489
-      },
-      "BANK_CHECK_143.png": {
-        "list_score": 0.997685,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.997685,
-        "cost": 0.002581
-      },
-      "BANK_CHECK_152.png": {
-        "list_score": 1.0,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 1.0,
-        "cost": 0.002466
-      },
-      "BANK_CHECK_159.png": {
-        "list_score": 0.934718,
-        "list_rows": 8,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.934718,
-        "cost": 0.010657
-      },
-      "BANK_CHECK_165.png": {
-        "list_score": 0.969312,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.969312,
-        "cost": 0.00284
-      },
-      "BANK_CHECK_17.png": {
-        "list_score": 0.950617,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.950617,
-        "cost": 0.004148
-      },
-      "BANK_CHECK_201.png": {
-        "list_score": 0.960102,
-        "list_rows": 3,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.960102,
-        "cost": 0.006528
-      },
-      "BANK_CHECK_252.png": {
-        "list_score": 0.987654,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.987654,
-        "cost": 0.002577
-      },
-      "BANK_CHECK_275.png": {
-        "list_score": 0.993827,
-        "list_rows": 1,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.993827,
-        "cost": 0.002503
+        "cost": 0.00627
       },
       "BANK_CHECK_280.png": {
         "list_score": 0.991667,
@@ -1953,15 +1629,15 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.991667,
-        "cost": 0.002648
+        "cost": 0.00631
       },
       "BANK_CHECK_285.png": {
-        "list_score": 0.990805,
+        "list_score": 1.0,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.990805,
-        "cost": 0.002679
+        "weighted_accuracy": 1.0,
+        "cost": 0.006644
       },
       "BANK_CHECK_289.png": {
         "list_score": 1.0,
@@ -1969,15 +1645,339 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 1.0,
-        "cost": 0.002601
+        "cost": 0.006443
       },
       "BANK_CHECK_292.png": {
-        "list_score": 0.969753,
+        "list_score": 0.996032,
         "list_rows": 2,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.969753,
-        "cost": 0.004899
+        "weighted_accuracy": 0.996032,
+        "cost": 0.007376
+      },
+      "BANK_CHECK_322.png": {
+        "list_score": 1.0,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.006259
+      },
+      "BANK_CHECK_355.png": {
+        "list_score": 0.968254,
+        "list_rows": 7,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.968254,
+        "cost": 0.011927
+      },
+      "BANK_CHECK_369.png": {
+        "list_score": 0.993535,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.993535,
+        "cost": 0.007585
+      },
+      "BANK_CHECK_377.png": {
+        "list_score": 0.996633,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.996633,
+        "cost": 0.006548
+      },
+      "BANK_CHECK_404.png": {
+        "list_score": 0.975689,
+        "list_rows": 5,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.975689,
+        "cost": 0.011269
+      },
+      "BANK_CHECK_408.png": {
+        "list_score": 0.997531,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.997531,
+        "cost": 0.006482
+      }
+    },
+    "omniai|Textract, tables and layout": {
+      "BANK_CHECK_102.png": {
+        "list_score": 0.976702,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.976702,
+        "cost": 0.022157
+      },
+      "BANK_CHECK_115.png": {
+        "list_score": 0.991803,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.991803,
+        "cost": 0.017443
+      },
+      "BANK_CHECK_143.png": {
+        "list_score": 0.978947,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.978947,
+        "cost": 0.017123
+      },
+      "BANK_CHECK_152.png": {
+        "list_score": 0.992203,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.992203,
+        "cost": 0.017274
+      },
+      "BANK_CHECK_159.png": {
+        "list_score": 0.998915,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.998915,
+        "cost": 0.025258
+      },
+      "BANK_CHECK_165.png": {
+        "list_score": 0.991534,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.991534,
+        "cost": 0.017076
+      },
+      "BANK_CHECK_17.png": {
+        "list_score": 0.992203,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.992203,
+        "cost": 0.017657
+      },
+      "BANK_CHECK_201.png": {
+        "list_score": 1.0,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.020311
+      },
+      "BANK_CHECK_252.png": {
+        "list_score": 0.996201,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.996201,
+        "cost": 0.017396
+      },
+      "BANK_CHECK_275.png": {
+        "list_score": 0.993827,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.993827,
+        "cost": 0.017304
+      },
+      "BANK_CHECK_280.png": {
+        "list_score": 0.982995,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.982995,
+        "cost": 0.01743
+      },
+      "BANK_CHECK_285.png": {
+        "list_score": 1.0,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.016827
+      },
+      "BANK_CHECK_289.png": {
+        "list_score": 0.990643,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.990643,
+        "cost": 0.017585
+      },
+      "BANK_CHECK_292.png": {
+        "list_score": 0.9926,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.9926,
+        "cost": 0.018137
+      },
+      "BANK_CHECK_322.png": {
+        "list_score": 1.0,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.016904
+      },
+      "BANK_CHECK_355.png": {
+        "list_score": 1.0,
+        "list_rows": 7,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.023487
+      },
+      "BANK_CHECK_369.png": {
+        "list_score": 0.990303,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.990303,
+        "cost": 0.018734
+      },
+      "BANK_CHECK_377.png": {
+        "list_score": 0.989899,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.989899,
+        "cost": 0.017343
+      },
+      "BANK_CHECK_404.png": {
+        "list_score": 0.972386,
+        "list_rows": 5,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.972386,
+        "cost": 0.021772
+      },
+      "BANK_CHECK_408.png": {
+        "list_score": 0.992593,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.992593,
+        "cost": 0.017579
+      }
+    },
+    "omniai|Amazon Nova 2 Lite vision": {
+      "BANK_CHECK_102.png": {
+        "list_score": 0.878555,
+        "list_rows": 6,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.878555,
+        "cost": 0.008803
+      },
+      "BANK_CHECK_115.png": {
+        "list_score": 0.981481,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.981481,
+        "cost": 0.002714
+      },
+      "BANK_CHECK_143.png": {
+        "list_score": 0.968827,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.968827,
+        "cost": 0.002627
+      },
+      "BANK_CHECK_152.png": {
+        "list_score": 0.993827,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.993827,
+        "cost": 0.002607
+      },
+      "BANK_CHECK_159.png": {
+        "list_score": 0.941547,
+        "list_rows": 8,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.941547,
+        "cost": 0.010571
+      },
+      "BANK_CHECK_165.png": {
+        "list_score": 0.961905,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.961905,
+        "cost": 0.002862
+      },
+      "BANK_CHECK_17.png": {
+        "list_score": 0.95679,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.95679,
+        "cost": 0.004311
+      },
+      "BANK_CHECK_201.png": {
+        "list_score": 0.976563,
+        "list_rows": 3,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.976563,
+        "cost": 0.006295
+      },
+      "BANK_CHECK_252.png": {
+        "list_score": 0.975309,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.975309,
+        "cost": 0.002556
+      },
+      "BANK_CHECK_275.png": {
+        "list_score": 0.993827,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.993827,
+        "cost": 0.002697
+      },
+      "BANK_CHECK_280.png": {
+        "list_score": 0.991667,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.991667,
+        "cost": 0.002731
+      },
+      "BANK_CHECK_285.png": {
+        "list_score": 0.983397,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.983397,
+        "cost": 0.002614
+      },
+      "BANK_CHECK_289.png": {
+        "list_score": 1.0,
+        "list_rows": 1,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 1.0,
+        "cost": 0.002638
+      },
+      "BANK_CHECK_292.png": {
+        "list_score": 0.958466,
+        "list_rows": 2,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.958466,
+        "cost": 0.004825
       },
       "BANK_CHECK_322.png": {
         "list_score": 0.97037,
@@ -1985,47 +1985,47 @@
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.97037,
-        "cost": 0.002492
+        "cost": 0.002513
       },
       "BANK_CHECK_355.png": {
-        "list_score": 0.85479,
+        "list_score": 0.853189,
         "list_rows": 7,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.85479,
-        "cost": 0.012404
+        "weighted_accuracy": 0.853189,
+        "cost": 0.012141
       },
       "BANK_CHECK_369.png": {
-        "list_score": 0.984722,
+        "list_score": 0.984249,
         "list_rows": 2,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.984722,
-        "cost": 0.003927
+        "weighted_accuracy": 0.984249,
+        "cost": 0.003936
       },
       "BANK_CHECK_377.png": {
-        "list_score": 0.981481,
+        "list_score": 0.968575,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.981481,
-        "cost": 0.002619
+        "weighted_accuracy": 0.968575,
+        "cost": 0.002766
       },
       "BANK_CHECK_404.png": {
-        "list_score": 0.860881,
+        "list_score": 0.845302,
         "list_rows": 5,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.860881,
-        "cost": 0.010144
+        "weighted_accuracy": 0.845302,
+        "cost": 0.009837
       },
       "BANK_CHECK_408.png": {
-        "list_score": 0.981481,
+        "list_score": 0.975309,
         "list_rows": 1,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.981481,
-        "cost": 0.002719
+        "weighted_accuracy": 0.975309,
+        "cost": 0.002705
       }
     }
   },

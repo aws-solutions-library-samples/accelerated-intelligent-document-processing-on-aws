@@ -398,30 +398,30 @@ Full definitions: [Document Split Classification Metrics](../evaluation.md#docum
 
 *Bands show ±2 standard errors.*
 
-**Finding** (0.6.15.dev1, November 2026; data `sha256:fd3b171818ea`): Holistic classification is a good place to start. On 20 packets, Claude Sonnet 5.5 got 91% of sections exactly right holistically, against 76% page by page, for $201 of classification per 1,000 packets. Claude Haiku 5.5 reading text only got 88% on 98 packets for $2.58 ([SC-02](#page-images-in-the-classification-prompt)). [Splitting approaches by model](#splitting-approaches-by-model) compares the approaches on 100 packets. Test it on your own packets.
+**Finding** (0.7.1, December 2026; data `sha256:bdbc1a66958d`): Holistic classification is a good place to start. On 20 packets, Claude Sonnet 5.5 got 89% of sections exactly right holistically, against 75% page by page, for $202 of classification per 1,000 packets. Claude Haiku 5.5 reading text only got 88% on 100 packets for $2.64 ([SC-02](#page-images-in-the-classification-prompt)). [Splitting approaches by model](#splitting-approaches-by-model) compares the approaches on 100 packets. Test it on your own packets.
 
-**The economics:** Claude Sonnet 5.5 instead of Claude Haiku 5.5 adds $177 of classification per 1,000 packets and gets 710 more sections right, so it costs $0.25 per section it saves. Choose it when finding and fixing a misfiled or mis-split document costs you more than $0.25.
+**The economics:** Claude Sonnet 5.5 instead of Claude Haiku 5.5 adds $171 of classification per 1,000 packets and gets 367 more sections right, so it costs $0.47 per section it saves. Choose it when finding and fixing a misfiled or mis-split document costs you more than $0.47.
 
 | Instead of Holistic · Haiku 5.5 | Extra classification cost per 1,000 packets | Extra sections right per 1,000 packets | [Cost per section it saves](marginal-cost-of-error.md) |
 |---|---|---|---|
-| Page by page · Nova 2 Lite | −$10.6 | −845 | saves $0.01 per extra wrong section |
-| Holistic · Nova 2 Lite | −$18.5 | −683 | saves $0.03 per extra wrong section |
-| Two steps, page by page · Nova 2 Lite | −$11.1 | no measurable difference | cheaper, no measurable loss |
-| Two steps, holistic · Nova 2 Lite | −$15.9 | −874 | saves $0.02 per extra wrong section |
-| Page by page · Haiku 5.5 | −$8.93 | −294 | saves $0.03 per extra wrong section |
-| Two steps, page by page · Haiku 5.5 | −$5.76 | −255 | saves $0.02 per extra wrong section |
-| Two steps, holistic · Haiku 5.5 | +$5.31 | no measurable difference | no measurable gain |
-| Page by page · Sonnet 5.5 | +$230 | no measurable difference | no measurable gain |
-| Holistic · Sonnet 5.5 | +$177 | +710 | $0.25 |
-| Two steps, page by page · Sonnet 5.5 | +$326 | +287 | $1.13 |
-| Two steps, holistic · Sonnet 5.5 | +$302 | +600 | $0.50 |
+| Page by page · Nova 2 Lite | −$18.4 | −1,100 | saves $0.02 per extra wrong section |
+| Holistic · Nova 2 Lite | −$26.5 | −617 | saves $0.04 per extra wrong section |
+| Two steps, page by page · Nova 2 Lite | −$19.0 | −467 | saves $0.04 per extra wrong section |
+| Two steps, holistic · Nova 2 Lite | −$23.8 | −1,059 | saves $0.02 per extra wrong section |
+| Page by page · Haiku 5.5 | −$16.7 | −550 | saves $0.03 per extra wrong section |
+| Two steps, page by page · Haiku 5.5 | −$12.8 | −333 | saves $0.04 per extra wrong section |
+| Two steps, holistic · Haiku 5.5 | +$6.74 | no measurable difference | no measurable gain |
+| Page by page · Sonnet 5.5 | +$229 | −233 | — |
+| Holistic · Sonnet 5.5 | +$171 | +367 | $0.47 |
+| Two steps, page by page · Sonnet 5.5 | +$318 | no measurable difference | no measurable gain |
+| Two steps, holistic · Sonnet 5.5 | +$290 | +367 | $0.79 |
 
-*DocSplit packets, N = 14–20 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
+*DocSplit packets, N = 19–20 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-west-2 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
 
 <details>
 <summary>Details</summary>
 
-*Measured on release 0.6.15.dev1, November 2026, us-east-1. Source: 36 Test Studio runs (28 failed documents left out of the scores), listed in `benchmarks/results/guidance/SC-11.json`.*
+*Measured on release 0.7.1, December 2026, us-west-2. Source: 36 Test Studio runs (1 failed documents left out of the scores), listed in `benchmarks/results/guidance/SC-11.json`.*
 
 | | |
 |---|---|
@@ -429,67 +429,67 @@ Full definitions: [Document Split Classification Metrics](../evaluation.md#docum
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
 | **Datasets** | [DocSplit-Poly-Seq (20 packets)](datasets.md#docsplit-poly-seq-20-packets) |
 | **Models** | OCR: Amazon Textract (Layout) · Classification: varies (the setting under test) · Extraction: Claude Haiku 5.5, single-pass · Scoring: Claude Haiku 5.5. |
-| **Runs** | 3 per document, per value; N = 14–20 packets × 3 runs; up to 6 packets failed in a run and are left out of it |
+| **Runs** | 3 per document, per value; N = 19–20 packets × 3 runs; a packet that failed in a run is left out of that run |
 
 **Section accuracy**
 
 | | Amazon Nova 2 Lite | Claude Haiku 5.5 | Claude Sonnet 5.5 |
 |---|---|---|---|
-| Page by page | 0.57 ± 0.01 | 0.69 ± 0.01 | 0.76 ± 0.00 |
-| Holistic | 0.60 ± 0.00 | 0.76 ± 0.01 | 0.91 ± 0.01 |
-| Two steps: split page by page, then classify | 0.73 ± 0.01 | 0.70 ± 0.02 | 0.82 ± 0.01 |
-| Two steps: split holistically, then classify | 0.56 ± 0.03 | 0.76 ± 0.03 | 0.89 ± 0.01 |
+| Page by page | 0.56 ± 0.02 | 0.68 ± 0.01 | 0.75 ± 0.00 |
+| Holistic | 0.67 ± 0.03 | 0.80 ± 0.02 | 0.89 ± 0.01 |
+| Two steps: split page by page, then classify | 0.70 ± 0.02 | 0.73 ± 0.01 | 0.81 ± 0.00 |
+| Two steps: split holistically, then classify | 0.57 ± 0.04 | 0.74 ± 0.02 | 0.89 ± 0.00 |
 
 **Page accuracy**
 
 | | Amazon Nova 2 Lite | Claude Haiku 5.5 | Claude Sonnet 5.5 |
 |---|---|---|---|
-| Page by page | 0.83 ± 0.00 | 0.85 ± 0.02 | 0.88 ± 0.00 |
-| Holistic | 0.77 ± 0.01 | 0.92 ± 0.01 | 0.95 ± 0.02 |
-| Two steps: split page by page, then classify | 0.87 ± 0.00 | 0.82 ± 0.03 | 0.95 ± 0.00 |
-| Two steps: split holistically, then classify | 0.73 ± 0.03 | 0.90 ± 0.01 | 0.96 ± 0.01 |
+| Page by page | 0.83 ± 0.01 | 0.85 ± 0.00 | 0.88 |
+| Holistic | 0.78 ± 0.03 | 0.91 ± 0.02 | 0.96 |
+| Two steps: split page by page, then classify | 0.81 ± 0.01 | 0.88 ± 0.02 | 0.94 ± 0.01 |
+| Two steps: split holistically, then classify | 0.73 ± 0.03 | 0.87 ± 0.02 | **0.96** |
 
 **Grouping score**
 
 | | Amazon Nova 2 Lite | Claude Haiku 5.5 | Claude Sonnet 5.5 |
 |---|---|---|---|
-| Page by page | 0.68 ± 0.00 | 0.80 ± 0.01 | 0.85 ± 0.00 |
-| Holistic | 0.90 ± 0.00 | 0.90 ± 0.00 | 0.94 ± 0.01 |
-| Two steps: split page by page, then classify | 0.83 ± 0.01 | 0.91 ± 0.01 | 0.89 ± 0.00 |
-| Two steps: split holistically, then classify | 0.89 ± 0.01 | 0.91 ± 0.01 | 0.93 ± 0.00 |
+| Page by page | 0.68 ± 0.01 | 0.79 ± 0.01 | 0.85 ± 0.00 |
+| Holistic | **0.94 ± 0.00** | 0.91 ± 0.00 | 0.92 ± 0.00 |
+| Two steps: split page by page, then classify | 0.83 ± 0.01 | 0.89 ± 0.01 | 0.89 ± 0.00 |
+| Two steps: split holistically, then classify | 0.89 ± 0.00 | 0.90 ± 0.01 | 0.93 ± 0.00 |
 
 **Boundary accuracy**
 
 | | Amazon Nova 2 Lite | Claude Haiku 5.5 | Claude Sonnet 5.5 |
 |---|---|---|---|
-| Page by page | 0.55 ± 0.00 | 0.69 ± 0.01 | 0.76 ± 0.00 |
-| Holistic | 0.67 ± 0.00 | 0.79 ± 0.01 | 0.92 ± 0.01 |
-| Two steps: split page by page, then classify | 0.75 ± 0.01 | 0.73 ± 0.02 | 0.81 ± 0.01 |
-| Two steps: split holistically, then classify | 0.63 ± 0.01 | 0.77 ± 0.04 | 0.90 ± 0.00 |
+| Page by page | 0.55 ± 0.02 | 0.68 ± 0.02 | 0.73 ± 0.01 |
+| Holistic | 0.77 ± 0.01 | 0.82 ± 0.02 | 0.89 ± 0.01 |
+| Two steps: split page by page, then classify | 0.71 ± 0.02 | 0.74 ± 0.01 | 0.81 ± 0.00 |
+| Two steps: split holistically, then classify | 0.64 ± 0.04 | 0.75 ± 0.02 | 0.89 ± 0.00 |
 
 **Label accuracy**
 
 | | Amazon Nova 2 Lite | Claude Haiku 5.5 | Claude Sonnet 5.5 |
 |---|---|---|---|
 | Page by page | 0.94 ± 0.01 | 0.96 ± 0.00 | 0.99 ± 0.00 |
-| Holistic | 0.92 ± 0.00 | 0.95 ± 0.02 | 0.98 ± 0.01 |
-| Two steps: split page by page, then classify | 0.94 ± 0.01 | 0.91 ± 0.02 | 0.99 ± 0.00 |
-| Two steps: split holistically, then classify | 0.90 ± 0.01 | 0.96 ± 0.01 | 0.98 ± 0.00 |
+| Holistic | 0.88 ± 0.03 | 0.95 ± 0.00 | 0.99 ± 0.00 |
+| Two steps: split page by page, then classify | 0.92 ± 0.00 | 0.95 ± 0.00 | 0.98 ± 0.00 |
+| Two steps: split holistically, then classify | 0.91 ± 0.01 | 0.96 ± 0.00 | 0.99 |
 
 **Classification cost per 1,000 packets (USD)**
 
 | | Amazon Nova 2 Lite | Claude Haiku 5.5 | Claude Sonnet 5.5 |
 |---|---|---|---|
-| Page by page | $13.2 ± $0.03 | $14.9 ± $0.10 | $254 ± $1.72 |
-| Holistic | **$5.31 ± $0.02** | $23.8 ± $0.02 | $201 ± $0.35 |
-| Two steps: split page by page, then classify | $12.7 ± $0.01 | $18.0 ± $0.66 | $349 ± $0.53 |
-| Two steps: split holistically, then classify | $7.90 ± $0.14 | $29.1 ± $1.70 | $326 ± $0.46 |
+| Page by page | $13.2 ± $0.01 | $14.9 ± $0.14 | $260 ± $1.33 |
+| Holistic | **$5.13 ± $0.02** | $31.6 ± $0.17 | $202 ± $4.63 |
+| Two steps: split page by page, then classify | $12.6 ± $0.05 | $18.8 ± $0.02 | $350 ± $1.25 |
+| Two steps: split holistically, then classify | $7.85 ± $0.06 | $38.3 ± $0.09 | $321 ± $0.30 |
 
-Failed packets per run: Page by page · Amazon Nova 2 Lite: 1, 0, 0; Page by page · Claude Haiku 5.5: 0, 2, 2; Page by page · Claude Sonnet 5.5: 0, 0, 2; Holistic · Claude Sonnet 5.5: 0, 0, 1; Two steps: split page by page, then classify · Amazon Nova 2 Lite: 1, 0, 0; Two steps: split page by page, then classify · Claude Haiku 5.5: 2, 5, 6; Two steps: split page by page, then classify · Claude Sonnet 5.5: 0, 0, 2; Two steps: split holistically, then classify · Amazon Nova 2 Lite: 0, 0, 1; Two steps: split holistically, then classify · Claude Haiku 5.5: 0, 0, 3.
+Failed packets per run: Two steps: split holistically, then classify · Amazon Nova 2 Lite: 1, 0, 0.
 
 *The [baseline setup](index.md#baseline-setup) is *Holistic* with *Claude Haiku 5.5*. A bold figure beats every other in its table by more than twice the combined standard error.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-west-2 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 
@@ -499,21 +499,21 @@ Failed packets per run: Page by page · Amazon Nova 2 Lite: 1, 0, 0; Page by pag
 
 *Bands show ±2 standard errors.*
 
-**Finding** (0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026; data `sha256:d65e3cbc02a5`): Text only is a good place to start. Holistic classification with Claude Haiku 5.5 got 88% of sections exactly right from the OCR text alone, against 75% with page images as well and 65% with images alone. It also cost a tenth as much: $2.58 against $26 of classification per 1,000 packets. Test it on your own packets.
+**Finding** (0.7.1, December 2026; data `sha256:9fda40e460c6`): Text only is a good place to start. Holistic classification with Claude Haiku 5.5 got 88% of sections exactly right from the OCR text alone, against 78% with page images as well and 62% with images alone. It also cost less than a tenth as much: $2.64 against $34 of classification per 1,000 packets. Test it on your own packets.
 
-**The economics:** Text only instead of text and images saves $23.1 of classification per 1,000 packets and gets 551 more sections right.
+**The economics:** Text only instead of text and images saves $31.2 of classification per 1,000 packets and gets 411 more sections right.
 
 | Instead of Text and images (baseline) | Extra classification cost per 1,000 packets | Extra sections right per 1,000 packets | [Cost per section it saves](marginal-cost-of-error.md) |
 |---|---|---|---|
-| Text only | −$23.1 | +551 | more right, for less |
-| Images only | −$16.8 | −395 | saves $0.04 per extra wrong section |
+| Text only | −$31.2 | +411 | more right, for less |
+| Images only | −$25.1 | −690 | saves $0.04 per extra wrong section |
 
-*DocSplit packets, N = 99–100 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
+*DocSplit packets, N = 99–100 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-west-2 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
 
 <details>
 <summary>Details</summary>
 
-*Measured on release 0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026, us-east-1. Source: 9 Test Studio runs (2 failed documents left out of the scores), listed in `benchmarks/results/guidance/SC-02.json`.*
+*Measured on release 0.7.1, December 2026, us-west-2. Source: 9 Test Studio runs (1 failed documents left out of the scores), listed in `benchmarks/results/guidance/SC-02.json`.*
 
 | | |
 |---|---|
@@ -525,15 +525,15 @@ Failed packets per run: Page by page · Amazon Nova 2 Lite: 1, 0, 0; Page by pag
 
 | Dataset | What the classification model reads | Section accuracy | Page accuracy | Boundary accuracy | Label accuracy | Classification tokens per page | Classification cost per 1,000 packets (USD) | [Classification cost per wrong section prevented](marginal-cost-of-error.md) vs Text only |
 |---|---|---|---|---|---|---|---|---|
-| DocSplit | **Text and images (baseline)** | 0.75 ± 0.04 | 0.9 ± 0.01 | 0.8 ± 0.04 | 0.95 ± 0.02 | 6,168 ± 7.23 | $25.6 ± $0.52 | no measurable gain |
-| DocSplit | Text only | **0.88 ± 0** | **0.95 ± 0** | **0.91 ± 0.01** | **0.97 ± 0** | **1,283 ± 11** | **$2.58 ± $0.03** | — |
-| DocSplit | Images only | 0.65 ± 0.03 | 0.89 ± 0 | 0.68 ± 0.02 | 0.93 ± 0.02 | 5,117 ± 6.88 | $8.86 ± $0.06 | no measurable gain |
+| DocSplit | **Text and images (baseline)** | 0.78 ± 0.06 | 0.92 ± 0.03 | 0.83 ± 0.04 | 0.95 ± 0.03 | 6,138 ± 170 | $33.9 ± $0.42 | no measurable gain |
+| DocSplit | Text only | **0.88 ± 0.02** | 0.94 ± 0.02 | **0.93 ± 0.01** | 0.96 ± 0.01 | **1,318 ± 40** | **$2.64 ± $0.05** | — |
+| DocSplit | Images only | 0.62 ± 0.01 | 0.89 ± 0.01 | 0.67 ± 0.01 | 0.94 ± 0.02 | 5,050 ± 58 | $8.80 ± $0.13 | no measurable gain |
 
-Failed packets per run: Text and images (baseline): 1, 0, 1.
+Failed packets per run: Images only: 0, 0, 1.
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-west-2 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 
@@ -591,24 +591,24 @@ Failed packets per run: 20 pages (default): 2, 0, 0.
 
 *Bands show ±2 standard errors.*
 
-**Finding** (0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026; data `sha256:4f9a688fb733`): Claude Haiku 5.5 is a good place to start for classifying sections. The Strands Decider 2B comes close if you give each class a one-line description of what its pages look like and send it the first two page images. It then gave the right class to 95% of correctly split sections, against 98% for Claude Haiku 5.5 with the same descriptions, at about the same cost ($31 per 1,000 packets). With the preset's longer class descriptions, written for an LLM, it got 77%. Both got about the same share of sections exactly right (77% and 78%), because most errors come from finding where each section starts, which Claude Haiku 5.5 does in every row. Test it on your own packets.
+**Finding** (0.7.1, December 2026; data `sha256:0baf3a0a7e30`): Claude Haiku 5.5 is a good place to start for classifying sections. The Strands Decider 2B comes close if you give each class a one-line description of what its pages look like and send it the first two page images. It then gave the right class to 96% of correctly split sections, against 99% for Claude Haiku 5.5 with the same descriptions, at about the same cost ($40 against $41 of classification per 1,000 packets). With the preset's longer class descriptions, written for an LLM, it got 78%. Both got about the same share of sections exactly right (75% and 78%), because most errors come from finding where each section starts, which Claude Haiku 5.5 does in every row. Test it on your own packets.
 
-**The economics:** The Strands Decider 2B, reading the first two page images with one-line class descriptions, and Claude Haiku 5.5 show no measurable difference in cost or accuracy.
+**The economics:** The Strands Decider 2B, reading the first two page images with one-line class descriptions, instead of Claude Haiku 5.5 saves $1.48 of classification per 1,000 packets but gets 58 fewer sections right, so it saves $0.03 per extra wrong section. Choose it when finding and fixing a misfiled document costs you less than $0.03.
 
 | Instead of LLM · Haiku 5.5 | Extra classification cost per 1,000 packets | Extra sections right per 1,000 packets | [Cost per section it saves](marginal-cost-of-error.md) |
 |---|---|---|---|
 | LLM · Haiku 5.5 · short desc. | no measurable difference | no measurable difference | — |
-| Decider 2B · first page image | no measurable difference | −720 | — |
-| Decider 2B · first page image · short desc. | no measurable difference | −239 | — |
-| Decider 2B · first 2 page images · short desc. | no measurable difference | no measurable difference | — |
-| Decider 2B · first page image and text · short desc. | no measurable difference | no measurable difference | — |
+| Decider 2B · first page image | −$2.43 | −776 | saves under $0.01 per extra wrong section |
+| Decider 2B · first page image · short desc. | −$2.76 | −259 | saves $0.01 per extra wrong section |
+| Decider 2B · first 2 page images · short desc. | −$1.48 | −58 | saves $0.03 per extra wrong section |
+| Decider 2B · first page image and text · short desc. | no measurable difference | −125 | — |
 
-*DocSplit packets, N = 90–100 packets × 2–3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
+*DocSplit packets, N = 98–100 packets × 3 runs. A difference within twice the combined standard error is no measurable difference. Costs use on-demand prices for us-west-2 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23.*
 
 <details>
 <summary>Details</summary>
 
-*Measured on release 0.6.15-develop-d1be93f+fixes-2034-2035-2036, November 2026, us-east-1. Source: 17 Test Studio runs (62 failed documents left out of the scores), listed in `benchmarks/results/guidance/SC-12.json`.*
+*Measured on release 0.7.1, December 2026, us-west-2. Source: 18 Test Studio runs (6 failed documents left out of the scores), listed in `benchmarks/results/guidance/SC-12.json`.*
 
 Short descriptions replace each class's preset description with one line about what the page looks like (for example "a typed formal letter with a salutation (Dear ...) and a signature"); the splitter and the namer both read them. The decision model is the Strands Decider 2B (StrandsAgents/strands-decider-2B-qwen3.5-v1-2610, 8-bit, on AWS Lambda, images at 448 pixels).
 
@@ -618,22 +618,22 @@ Short descriptions replace each class's preset description with one line about w
 | **Everything else** | The [baseline setup](index.md#baseline-setup) |
 | **Datasets** | [DocSplit-Poly-Seq (100 packets)](datasets.md#docsplit-poly-seq-100-packets) |
 | **Models** | OCR: Amazon Textract (Layout) · Classification: Claude Haiku 5.5 finds the sections (holistic), then Claude Haiku 5.5 classifies them · Extraction: Claude Haiku 5.5, single-pass · Scoring: Claude Haiku 5.5. |
-| **Runs** | 3 per document, per value; N = 90–100 packets × 2–3 runs; up to 10 packets failed in a run and are left out of it |
+| **Runs** | 3 per document, per value; N = 98–100 packets × 3 runs; up to 2 packets failed in a run and are left out of it |
 
 | Dataset | Which model classifies each section after Claude Haiku 5.5 detects the sections, and the class descriptions it reads | Section accuracy | Label accuracy | Page accuracy | Boundary accuracy | Classification tokens per page | Total tokens per page | Classification cost per 1,000 packets (USD) | Median seconds per packet |
 |---|---|---|---|---|---|---|---|---|---|
-| DocSplit | **LLM · Claude Haiku 5.5 (baseline)** | 0.78 ± 0.02 | 0.96 ± 0.04 | 0.94 ± 0.04 | 0.8 ± 0.02 | 9,731 ± 17 | 24,447 ± 3.78 | $31.1 ± $1.92 | 210 ± 41 |
-| DocSplit | LLM · Claude Haiku 5.5 · short descriptions | 0.78 ± 0.03 | 0.98 ± 0.01 | 0.96 ± 0 | 0.8 ± 0.03 | 9,699 ± 72 | 24,376 ± 116 | $30.9 ± $1.99 | 253 ± 100 |
-| DocSplit | Decision model · first page image | 0.62 ± 0.01 | 0.77 ± 0.01 | 0.79 ± 0 | 0.79 ± 0.02 | 6,101 ± 7.98 | 20,830 ± 82 | $31.7 ± $0.41 | 172 ± 28 |
-| DocSplit | Decision model · first page image · short descriptions | 0.74 ± 0.01 | 0.9 ± 0.01 | 0.84 ± 0.01 | 0.8 ± 0.01 | 6,103 ± 12 | 20,914 ± 8.02 | $30.7 ± $0.37 | **151 ± 8.88** |
-| DocSplit | Decision model · first 2 page images · short descriptions | 0.77 ± 0.03 | 0.95 ± 0.02 | 0.87 ± 0.02 | 0.81 ± 0.03 | 6,096 ± 14 | 20,871 ± 26 | $31.7 ± $0.28 | 161 ± 1.91 |
-| DocSplit | Decision model · first page image and text · short descriptions | 0.75 ± 0.02 | 0.94 ± 0.01 | 0.87 ± 0 | 0.8 ± 0.01 | 6,079 ± 9.55 | 20,800 ± 47 | $32.3 ± $0.28 | 194 ± 47 |
+| DocSplit | **LLM · Claude Haiku 5.5 (baseline)** | 0.75 ± 0.03 | 0.97 ± 0.01 | 0.93 ± 0.01 | 0.79 ± 0.01 | 9,847 ± 431 | 24,498 ± 882 | $41.1 ± $0.72 | 122 ± 18 |
+| DocSplit | LLM · Claude Haiku 5.5 · short descriptions | 0.78 ± 0.02 | 0.99 ± 0.01 | **0.95 ± 0** | 0.79 ± 0.02 | 10,023 ± 976 | 24,788 ± 1,693 | $41.4 ± $1.54 | 130 ± 23 |
+| DocSplit | Decision model · first page image | 0.62 ± 0.04 | 0.78 ± 0.01 | 0.79 ± 0 | 0.78 ± 0.05 | 5,943 ± 92 | 20,652 ± 471 | $38.7 ± $0.61 | 127 ± 32 |
+| DocSplit | Decision model · first page image · short descriptions | 0.73 ± 0.01 | 0.91 ± 0.01 | 0.84 ± 0 | 0.8 ± 0.01 | 5,943 ± 79 | 20,722 ± 275 | $38.4 ± $0.52 | 122 ± 3.74 |
+| DocSplit | Decision model · first 2 page images · short descriptions | 0.75 ± 0.03 | 0.96 ± 0 | 0.87 ± 0.01 | 0.8 ± 0.02 | 5,886 ± 95 | 20,550 ± 343 | $39.6 ± $0.33 | 125 ± 9.83 |
+| DocSplit | Decision model · first page image and text · short descriptions | 0.74 ± 0.04 | 0.94 ± 0.01 | 0.87 ± 0.01 | 0.79 ± 0.04 | 6,085 ± 70 | 21,125 ± 96 | $41.0 ± $0.31 | 135 ± 23 |
 
-Failed packets per run: LLM · Claude Haiku 5.5: 8, 10; LLM · Claude Haiku 5.5 · short descriptions: 9, 0, 0; Decision model · first page image: 0, 3, 2; Decision model · first page image · short descriptions: 2, 1, 0; Decision model · first 2 page images · short descriptions: 0, 1, 0; Decision model · first page image and text · short descriptions: 8, 10, 8.
+Failed packets per run: LLM · Claude Haiku 5.5: 1, 0, 0; LLM · Claude Haiku 5.5 · short descriptions: 1, 0, 0; Decision model · first page image: 0, 0, 1; Decision model · first page image · short descriptions: 2, 0, 0; Decision model · first page image and text · short descriptions: 0, 1, 0.
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
-*Costs use on-demand prices for us-east-1 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
+*Costs use on-demand prices for us-west-2 from [config_library/pricing.yaml](../../config_library/pricing.yaml) as of 2026-12-23. Classification cost counts only the classification step: its Amazon Bedrock calls and a decision model's AWS Lambda time. OCR, extraction, confidence scoring and other AWS charges are left out.*
 
 </details>
 

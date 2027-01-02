@@ -1,33 +1,38 @@
 {
   "ablation": "EX-07",
-  "verdict": "Off is a good place to start. On 18 long RealKIE invoices (8 to 33 pages), agentic extraction with table parsing scored no better (line-item score 52% on, 56% off, within the noise) and cost more (at least $257 against $210 per 1,000 invoices; agentic calls over 100,000 tokens, which Claude Haiku 5.5 bills at a higher rate, can't be priced from our metering) and took longer. Test it on your own long tables.",
-  "runs": {
-    "realkie_long": {
-      "On": [
-        "realkie-fcc-long-20261116-210206",
-        "realkie-fcc-long-20261116-210241",
-        "realkie-fcc-long-20261116-210301"
-      ],
-      "Off": [
-        "realkie-fcc-long-20261116-210217",
-        "realkie-fcc-long-20261116-210227",
-        "realkie-fcc-long-20261116-210251"
-      ]
-    }
-  },
   "max_failed": {
     "realkie_long": 1
   },
-  "stack": "sr-testing",
-  "region": "us-east-1",
-  "release": "0.6.15.dev1",
-  "measured": "November 2026",
+  "verdict": "Table parsing made no measurable difference here. On 19 long RealKIE invoices (8 to 33 pages), agentic extraction with table parsing on and off scored the same (weighted accuracy 0.76 against 0.75), cost about the same (at least $242 against $240 per 1,000 invoices) and took about as long. Test it on your own long tables.",
+  "runs": {
+    "realkie_long": {
+      "On": [
+        "realkie-fcc-long-20261231-163553",
+        "realkie-fcc-long-20261231-163558",
+        "realkie-fcc-long-20261231-163549"
+      ],
+      "Off": [
+        "realkie-fcc-long-20261231-165005",
+        "realkie-fcc-long-20261231-163603",
+        "realkie-fcc-long-20261231-165325"
+      ]
+    }
+  },
+  "finding": {
+    "release": "0.7.1",
+    "measured": "December 2026",
+    "data": "sha256:56776028ccab"
+  },
+  "stack": "IDPUpg070071",
+  "region": "us-west-2",
+  "release": "0.7.1",
+  "measured": "December 2026",
   "cache_isolated": [
-    "realkie-fcc-long-20261116-210206",
-    "realkie-fcc-long-20261116-210217",
-    "realkie-fcc-long-20261116-210227",
-    "realkie-fcc-long-20261116-210241",
-    "realkie-fcc-long-20261116-210251",
-    "realkie-fcc-long-20261116-210301"
+    "realkie-fcc-long-20261231-163549",
+    "realkie-fcc-long-20261231-163553",
+    "realkie-fcc-long-20261231-163558",
+    "realkie-fcc-long-20261231-163603",
+    "realkie-fcc-long-20261231-165005",
+    "realkie-fcc-long-20261231-165325"
   ]
 }

@@ -1,31 +1,38 @@
 {
   "ablation": "EX-17",
-  "verdict": "Keep single-pass extraction on documents like these. On ExtractBench Pro it scored 0.53 weighted accuracy against agentic's 0.34, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.40 for about 28% more total cost over its two runs; two runs do not establish that gain.",
+  "max_failed": {},
+  "verdict": "Keep single-pass extraction on documents like these. On ExtractBench Pro it scored 0.50 weighted accuracy against agentic's 0.33, higher on 18 of the 26 documents and lower on 5, in two runs each with no document failed. Use agentic for a document single-pass cannot finish: on three documents it returned almost nothing and flagged each `extraction_incomplete`. The correction pass scored 0.39 for about 46% more cost ($1,490 against $1,022 per 1,000 documents); two runs do not establish that gain.",
   "runs": {
     "extractbenchpro": {
-      "Single-pass (Simple, preset default)": [
-        "ExtractBenchPro-Stratified-20261228-164254",
-        "ExtractBenchPro-Stratified-20261228-165110"
-      ],
       "Agentic (Advanced)": [
-        "ExtractBenchPro-Stratified-20261228-164301",
-        "ExtractBenchPro-Stratified-20261228-165125"
+        "ExtractBenchPro-Stratified-20261231-172248",
+        "ExtractBenchPro-Stratified-20261231-172255"
+      ],
+      "Single-pass (Simple, preset default)": [
+        "ExtractBenchPro-Stratified-20261231-172241",
+        "ExtractBenchPro-Stratified-20261231-172233"
       ],
       "Agentic, correction pass on": [
-        "ExtractBenchPro-Stratified-20261228-164316",
-        "ExtractBenchPro-Stratified-20261228-165100"
+        "ExtractBenchPro-Stratified-20261231-173448",
+        "ExtractBenchPro-Stratified-20261231-174312"
       ]
     }
   },
-  "max_failed": {},
-  "stack": "b71e-ebp",
-  "region": "us-west-2",
-  "release": "0.7.1-develop-94f32a9",
-  "measured": "December 2026",
-  "cache_isolated": [],
   "finding": {
-    "release": "0.7.1-develop-94f32a9",
+    "release": "0.7.1",
     "measured": "December 2026",
-    "data": "sha256:0cc6a10ab1c7"
-  }
+    "data": "sha256:4733e02ba8e1"
+  },
+  "stack": "IDPUpg070071",
+  "region": "us-west-2",
+  "release": "0.7.1",
+  "measured": "December 2026",
+  "cache_isolated": [
+    "ExtractBenchPro-Stratified-20261231-172233",
+    "ExtractBenchPro-Stratified-20261231-172241",
+    "ExtractBenchPro-Stratified-20261231-172248",
+    "ExtractBenchPro-Stratified-20261231-172255",
+    "ExtractBenchPro-Stratified-20261231-173448",
+    "ExtractBenchPro-Stratified-20261231-174312"
+  ]
 }
