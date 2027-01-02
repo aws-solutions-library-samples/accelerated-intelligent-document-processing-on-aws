@@ -1427,6 +1427,72 @@ def validate_headless_template(main_template_url):
 # reduces the burst; this rides out what stagger doesn't fully eliminate.
 _THROTTLE_RETRY_CONFIG = _BotoConfig(retries={"max_attempts": 10, "mode": "adaptive"})
 
+#: Error codes `_retry_transient_aws_call` treats as "try again later". Any reply
+#: with an HTTP status of 500 or above counts too, whatever its code. Everything
+#: else (AccessDenied, NoSuchEntity, EntityAlreadyExists, a validation error) is
+#: an answer that waiting will not change, so it is raised at once.
+_TRANSIENT_AWS_ERROR_CODES = frozenset(
+    {
+        "Throttling",
+        "ThrottlingException",
+        "TooManyRequestsException",
+        "RequestLimitExceeded",
+        "ServiceUnavailable",
+        "ServiceUnavailableException",
+        "InternalFailure",
+        "InternalError",
+    }
+)
+_TRANSIENT_RETRY_ATTEMPTS = 8
+_TRANSIENT_RETRY_BASE_DELAY = 1.0
+_TRANSIENT_RETRY_MAX_DELAY = 30.0
+
+
+def _is_transient_aws_error(exc: BaseException) -> bool:
+    """Whether a boto error is a throttle or a server-side fault."""
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return False
+    if (response.get("Error") or {}).get("Code") in _TRANSIENT_AWS_ERROR_CODES:
+        return True
+    status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+    return isinstance(status, int) and status >= 500
+
+
+def _retry_transient_aws_call(fn, *, attempts=_TRANSIENT_RETRY_ATTEMPTS):
+    """Call ``fn()``, retrying a throttle or 5xx with capped, jittered backoff.
+
+    A second line behind `_THROTTLE_RETRY_CONFIG`: the client's own adaptive
+    retries are already spent by the time an error reaches here. That is what
+    happened to the pipeline-hooks step's AttachRolePolicy ("reached max retries:
+    10") while other runs' teardowns held the account-wide IAM mutating-call rate.
+    The backoff is exponential from 1s, capped at 30s, with equal jitter so that
+    concurrent callers spread out; `attempts` bounds the total. A non-transient
+    error, and a transient one on the last attempt, is raised unchanged.
+
+    `terraform_migration_test.retry_throttled` is the sibling for that driver's
+    sweep: throttles only, no jitter, no 5xx. It is not imported here because
+    that module is a separate driver, and its narrower code set would leave the
+    5xx answers this harness sees unretried.
+    """
+    rng = secrets.SystemRandom()
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - re-raised unless transient
+            if attempt == attempts - 1 or not _is_transient_aws_error(exc):
+                raise
+            cap = min(
+                _TRANSIENT_RETRY_MAX_DELAY, _TRANSIENT_RETRY_BASE_DELAY * 2**attempt
+            )
+            delay = cap / 2 + rng.uniform(0, cap / 2)
+            print(
+                f"    transient AWS error (attempt {attempt + 1}/{attempts}), "
+                f"retrying in {delay:.1f}s: {exc}"
+            )
+            time.sleep(delay)
+    raise AssertionError("unreachable")  # pragma: no cover - loop always returns
+
 
 # The service-role template requires the IDP stack name to start with this
 # prefix: CloudFormation derives generated role names from the stack name, and
@@ -4333,41 +4399,51 @@ def _hook_iam_role(iam, role_name):
             ],
         }
     )
+    # Every call goes through `_retry_transient_aws_call`: the account-wide IAM
+    # mutating-call rate is shared with every other run's setup and teardown, and
+    # a throttle here used to fail the whole step. A retried CreateRole whose
+    # first attempt landed answers EntityAlreadyExists, which reads the role.
     try:
-        role_arn = iam.create_role(RoleName=role_name, AssumeRolePolicyDocument=trust)[
+        role_arn = _retry_transient_aws_call(
+            lambda: iam.create_role(RoleName=role_name, AssumeRolePolicyDocument=trust)
+        )["Role"]["Arn"]
+    except iam.exceptions.EntityAlreadyExistsException:
+        role_arn = _retry_transient_aws_call(lambda: iam.get_role(RoleName=role_name))[
             "Role"
         ]["Arn"]
-    except iam.exceptions.EntityAlreadyExistsException:
-        role_arn = iam.get_role(RoleName=role_name)["Role"]["Arn"]
-    iam.attach_role_policy(
-        RoleName=role_name,
-        PolicyArn="arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+    _retry_transient_aws_call(
+        lambda: iam.attach_role_policy(
+            RoleName=role_name,
+            PolicyArn="arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        )
     )
-    iam.put_role_policy(
-        RoleName=role_name,
-        PolicyName="hook-s3-kms",
-        PolicyDocument=json.dumps(
-            {
-                "Version": "2012-10-17",
-                "Statement": [
-                    {
-                        "Effect": "Allow",
-                        "Action": ["s3:GetObject", "s3:PutObject"],
-                        "Resource": "arn:aws:s3:::*/compressed_documents/*",
-                    },
-                    {
-                        "Effect": "Allow",
-                        "Action": [
-                            "kms:Decrypt",
-                            "kms:Encrypt",
-                            "kms:GenerateDataKey",
-                            "kms:DescribeKey",
-                        ],
-                        "Resource": "*",
-                    },
-                ],
-            }
-        ),
+    _retry_transient_aws_call(
+        lambda: iam.put_role_policy(
+            RoleName=role_name,
+            PolicyName="hook-s3-kms",
+            PolicyDocument=json.dumps(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": [
+                        {
+                            "Effect": "Allow",
+                            "Action": ["s3:GetObject", "s3:PutObject"],
+                            "Resource": "arn:aws:s3:::*/compressed_documents/*",
+                        },
+                        {
+                            "Effect": "Allow",
+                            "Action": [
+                                "kms:Decrypt",
+                                "kms:Encrypt",
+                                "kms:GenerateDataKey",
+                                "kms:DescribeKey",
+                            ],
+                            "Resource": "*",
+                        },
+                    ],
+                }
+            ),
+        )
     )
     return role_arn
 
@@ -12961,7 +13037,7 @@ def validate_ocr_projects_disabled(stack_name):
       * the lending package processes end to end in Pipeline mode (Step 3), which
         uses Textract OCR and so needs neither project.
     """
-    cfn = boto3.client("cloudformation")
+    cfn = boto3.client("cloudformation", config=_THROTTLE_RETRY_CONFIG)
     pattern = _stack_resource_id(cfn, stack_name, "PATTERNSTACK")
     if not pattern:
         return {"success": False, "error": "no PATTERNSTACK resource in the stack"}
@@ -12974,9 +13050,14 @@ def validate_ocr_projects_disabled(stack_name):
     ocr_function = _stack_resource_id(cfn, pattern, "OCRFunction")
     if not ocr_function:
         return {"success": False, "error": "no OCRFunction in the pattern stack"}
+    # A throttled read here failed the probe while other runs' teardowns were
+    # calling Lambda in the same account, so it gets the adaptive client and the
+    # second-line retry the pipeline-hooks step uses.
+    lam = boto3.client("lambda", config=_THROTTLE_RETRY_CONFIG)
     env = (
-        boto3.client("lambda")
-        .get_function_configuration(FunctionName=ocr_function)
+        _retry_transient_aws_call(
+            lambda: lam.get_function_configuration(FunctionName=ocr_function)
+        )
         .get("Environment", {})
         .get("Variables", {})
     )
