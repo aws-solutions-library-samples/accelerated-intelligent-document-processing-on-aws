@@ -1,38 +1,38 @@
 {
-  "release": "0.6.15-develop-d1be93f+fixes-2034-2035-2036",
-  "measured": "November 2026",
-  "region": "us-east-1",
-  "source": "Test Studio runs DocSplit-Poly-Seq-20261118-160211, DocSplit-Poly-Seq-20261118-160158, DocSplit-Poly-Seq-20261118-160233, DocSplit-Poly-Seq-20261119-163847, DocSplit-Poly-Seq-20261119-163857, DocSplit-Poly-Seq-20261119-163907, DocSplit-Poly-Seq-20261119-170734, DocSplit-Poly-Seq-20261119-170340, DocSplit-Poly-Seq-20261119-171927 (2 failed documents left out of the scores)",
-  "verdict": "Text only is a good place to start. Holistic classification with Claude Haiku 5.5 got 88% of sections exactly right from the OCR text alone, against 75% with page images as well and 65% with images alone. It also cost a tenth as much: $2.58 against $26 of classification per 1,000 packets. Test it on your own packets.",
+  "release": "0.7.1",
+  "measured": "December 2026",
+  "region": "us-west-2",
+  "source": "Test Studio runs DocSplit-Poly-Seq-20261231-032150, DocSplit-Poly-Seq-20261231-032155, DocSplit-Poly-Seq-20261231-032200, DocSplit-Poly-Seq-20261231-033514, DocSplit-Poly-Seq-20261231-032206, DocSplit-Poly-Seq-20261231-034036, DocSplit-Poly-Seq-20261231-034848, DocSplit-Poly-Seq-20261231-034924, DocSplit-Poly-Seq-20261231-040858 (1 failed documents left out of the scores)",
+  "verdict": "Text only is a good place to start. Holistic classification with Claude Haiku 5.5 got 88% of sections exactly right from the OCR text alone, against 78% with page images as well and 62% with images alone. It also cost less than a tenth as much: $2.64 against $34 of classification per 1,000 packets. Test it on your own packets.",
   "finding": {
-    "release": "0.6.15-develop-d1be93f+fixes-2034-2035-2036",
-    "measured": "November 2026",
-    "data": "sha256:d65e3cbc02a5"
+    "release": "0.7.1",
+    "measured": "December 2026",
+    "data": "sha256:9fda40e460c6"
   },
   "cells": {
     "docsplit_100|Text and images (baseline)|weighted_accuracy": {
-      "mean": 0.324771,
-      "se": 0.014201
+      "mean": 0.322383,
+      "se": 0.013918
     },
     "docsplit_100|Text and images (baseline)|classification_tokens": {
-      "mean": 6168.314239,
-      "se": 3.616741
+      "mean": 6137.705568,
+      "se": 85.211432
     },
     "docsplit_100|Text and images (baseline)|extraction_tokens": {
-      "mean": 6636.303691,
-      "se": 7.83637
+      "mean": 6805.238483,
+      "se": 83.814108
     },
     "docsplit_100|Text and images (baseline)|scoring_tokens": {
-      "mean": 7988.396715,
-      "se": 10.566198
+      "mean": 8180.329069,
+      "se": 117.467233
     },
     "docsplit_100|Text and images (baseline)|total_tokens": {
-      "mean": 20793.014645,
-      "se": 15.256498
+      "mean": 21123.27312,
+      "se": 286.405682
     },
     "docsplit_100|Text and images (baseline)|median_seconds": {
-      "mean": 137.64454,
-      "se": 4.052385
+      "mean": 118.638758,
+      "se": 10.390495
     },
     "docsplit_100|Text and images (baseline)|list_precision": {
       "mean": 0.0,
@@ -43,68 +43,72 @@
       "se": 0.0
     },
     "docsplit_100|Text and images (baseline)|calibration_error": {
-      "mean": 0.892865,
-      "se": 0.000628
+      "mean": 0.890165,
+      "se": 0.001392
     },
     "docsplit_100|Text and images (baseline)|errors_caught_30": {
-      "mean": 0.299644,
-      "se": 3e-05
+      "mean": 0.299879,
+      "se": 4.1e-05
     },
     "docsplit_100|Text and images (baseline)|errors_caught_30_random": {
-      "mean": 0.299644,
-      "se": 3e-05
+      "mean": 0.299879,
+      "se": 4.1e-05
     },
     "docsplit_100|Text and images (baseline)|ecarb_30": {
       "mean": 1.0,
       "se": 0.0
     },
     "docsplit_100|Text and images (baseline)|page_accuracy": {
-      "mean": 0.89749,
-      "se": 0.004898
+      "mean": 0.916438,
+      "se": 0.012827
     },
     "docsplit_100|Text and images (baseline)|section_accuracy": {
-      "mean": 0.745915,
-      "se": 0.01825
+      "mean": 0.781833,
+      "se": 0.028107
     },
     "docsplit_100|Text and images (baseline)|grouping_score": {
-      "mean": 0.911218,
-      "se": 0.005337
+      "mean": 0.914592,
+      "se": 0.004504
     },
     "docsplit_100|Text and images (baseline)|boundary_accuracy": {
-      "mean": 0.803929,
-      "se": 0.017701
+      "mean": 0.829077,
+      "se": 0.018707
     },
     "docsplit_100|Text and images (baseline)|label_accuracy": {
-      "mean": 0.945179,
-      "se": 0.00756
+      "mean": 0.949815,
+      "se": 0.012941
     },
     "docsplit_100|Text and images (baseline)|classification_cost_per_1000_docs": {
-      "mean": 25.644019,
-      "se": 0.260542
+      "mean": 33.869601,
+      "se": 0.212112
+    },
+    "docsplit_100|Text and images (baseline)|extraction_cost_per_1000_docs": {
+      "mean": 13.841534,
+      "se": 0.044452
     },
     "docsplit_100|Text only|weighted_accuracy": {
-      "mean": 0.315398,
-      "se": 0.013786
+      "mean": 0.317207,
+      "se": 0.013728
     },
     "docsplit_100|Text only|classification_tokens": {
-      "mean": 1283.320163,
-      "se": 5.285992
+      "mean": 1317.59478,
+      "se": 19.858166
     },
     "docsplit_100|Text only|extraction_tokens": {
-      "mean": 6686.292007,
-      "se": 3.503235
+      "mean": 6816.231844,
+      "se": 80.430364
     },
     "docsplit_100|Text only|scoring_tokens": {
-      "mean": 8042.173479,
-      "se": 3.754865
+      "mean": 8198.167407,
+      "se": 86.474517
     },
     "docsplit_100|Text only|total_tokens": {
-      "mean": 16011.785649,
-      "se": 12.217649
+      "mean": 16331.994031,
+      "se": 186.252372
     },
     "docsplit_100|Text only|median_seconds": {
-      "mean": 186.922082,
-      "se": 6.549
+      "mean": 101.303807,
+      "se": 7.020543
     },
     "docsplit_100|Text only|list_precision": {
       "mean": 0.0,
@@ -115,68 +119,72 @@
       "se": 0.0
     },
     "docsplit_100|Text only|calibration_error": {
-      "mean": 0.891734,
-      "se": 0.0008
+      "mean": 0.891544,
+      "se": 0.000113
     },
     "docsplit_100|Text only|errors_caught_30": {
-      "mean": 0.299782,
-      "se": 6.6e-05
+      "mean": 0.299869,
+      "se": 2.5e-05
     },
     "docsplit_100|Text only|errors_caught_30_random": {
-      "mean": 0.299782,
-      "se": 6.6e-05
+      "mean": 0.299869,
+      "se": 2.5e-05
     },
     "docsplit_100|Text only|ecarb_30": {
       "mean": 1.0,
       "se": 0.0
     },
     "docsplit_100|Text only|page_accuracy": {
-      "mean": 0.949326,
-      "se": 0.000465
+      "mean": 0.938874,
+      "se": 0.007901
     },
     "docsplit_100|Text only|section_accuracy": {
-      "mean": 0.878268,
-      "se": 0.002162
+      "mean": 0.880779,
+      "se": 0.009732
     },
     "docsplit_100|Text only|grouping_score": {
-      "mean": 0.948545,
-      "se": 0.00134
+      "mean": 0.950464,
+      "se": 0.002205
     },
     "docsplit_100|Text only|boundary_accuracy": {
-      "mean": 0.914075,
-      "se": 0.004027
+      "mean": 0.929165,
+      "se": 0.004823
     },
     "docsplit_100|Text only|label_accuracy": {
-      "mean": 0.965322,
-      "se": 0.001601
+      "mean": 0.956409,
+      "se": 0.003455
     },
     "docsplit_100|Text only|classification_cost_per_1000_docs": {
-      "mean": 2.578929,
-      "se": 0.015206
+      "mean": 2.639381,
+      "se": 0.025564
+    },
+    "docsplit_100|Text only|extraction_cost_per_1000_docs": {
+      "mean": 13.812025,
+      "se": 0.089451
     },
     "docsplit_100|Images only|weighted_accuracy": {
-      "mean": 0.346944,
-      "se": 0.01472
+      "mean": 0.348368,
+      "se": 0.015368
     },
     "docsplit_100|Images only|classification_tokens": {
-      "mean": 5117.18188,
-      "se": 3.441122
+      "mean": 5050.27751,
+      "se": 28.994564
     },
     "docsplit_100|Images only|extraction_tokens": {
-      "mean": 6653.126476,
-      "se": 23.895738
+      "mean": 6730.925242,
+      "se": 70.06151
     },
     "docsplit_100|Images only|scoring_tokens": {
-      "mean": 7998.162125,
-      "se": 25.165733
+      "mean": 8088.726296,
+      "se": 79.422644
     },
     "docsplit_100|Images only|total_tokens": {
-      "mean": 19768.470481,
-      "se": 51.953987
+      "mean": 19869.929047,
+      "se": 176.879331
     },
     "docsplit_100|Images only|median_seconds": {
-      "mean": 200.707663,
-      "se": 50.216619
+      "mean": 116.773703,
+      "se": 6.61473
     },
     "docsplit_100|Images only|list_precision": {
       "mean": 0.0,
@@ -187,57 +195,61 @@
       "se": 0.0
     },
     "docsplit_100|Images only|calibration_error": {
-      "mean": 0.892517,
-      "se": 0.001031
+      "mean": 0.889675,
+      "se": 0.000313
     },
     "docsplit_100|Images only|errors_caught_30": {
-      "mean": 0.299698,
-      "se": 4.1e-05
+      "mean": 0.299706,
+      "se": 0.000101
     },
     "docsplit_100|Images only|errors_caught_30_random": {
-      "mean": 0.299698,
-      "se": 4.1e-05
+      "mean": 0.299706,
+      "se": 0.000101
     },
     "docsplit_100|Images only|ecarb_30": {
       "mean": 1.0,
       "se": 0.0
     },
     "docsplit_100|Images only|page_accuracy": {
-      "mean": 0.886797,
-      "se": 0.001815
+      "mean": 0.893315,
+      "se": 0.004596
     },
     "docsplit_100|Images only|section_accuracy": {
-      "mean": 0.651144,
-      "se": 0.013148
+      "mean": 0.615572,
+      "se": 0.004866
     },
     "docsplit_100|Images only|grouping_score": {
-      "mean": 0.870906,
-      "se": 0.004458
+      "mean": 0.865458,
+      "se": 0.002435
     },
     "docsplit_100|Images only|boundary_accuracy": {
-      "mean": 0.682681,
-      "se": 0.011634
+      "mean": 0.669717,
+      "se": 0.003716
     },
     "docsplit_100|Images only|label_accuracy": {
-      "mean": 0.932695,
-      "se": 0.009894
+      "mean": 0.936509,
+      "se": 0.009961
     },
     "docsplit_100|Images only|classification_cost_per_1000_docs": {
-      "mean": 8.858641,
-      "se": 0.027532
+      "mean": 8.798208,
+      "se": 0.065946
+    },
+    "docsplit_100|Images only|extraction_cost_per_1000_docs": {
+      "mean": 13.864821,
+      "se": 0.08366
     }
   },
   "sample": {
     "docsplit_100|Text and images (baseline)": {
       "docs": [
-        99,
         100,
-        99
+        100,
+        100
       ],
       "failed": [
-        1,
         0,
-        1
+        0,
+        0
       ],
       "runs": 3
     },
@@ -258,12 +270,12 @@
       "docs": [
         100,
         100,
-        100
+        99
       ],
       "failed": [
         0,
         0,
-        0
+        1
       ],
       "runs": 3
     }
@@ -324,71 +336,71 @@
   "usage": {
     "docsplit_100|Text and images (baseline)": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 33794.7879,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 81884.2727,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 176560.3131,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12238.3232,
-        "textract/analyze_document-Layout|pages": 14.6263
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 46105.03,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 68707.11,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 173138.47,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12581.94,
+        "textract/analyze_document-Layout|pages": 14.46
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 40453.11,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 74925.93,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 176495.67,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12952.62,
-        "textract/analyze_document-Layout|pages": 14.68
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 28553.14,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 86033.63,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 173136.96,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12226.65,
+        "textract/analyze_document-Layout|pages": 14.48
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 34866.5859,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 81168.1414,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 177186.6465,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12222.1515,
-        "textract/analyze_document-Layout|pages": 14.6869
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 32489.01,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 80514.84,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 170695.21,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12476.14,
+        "textract/analyze_document-Layout|pages": 14.24
       }
     ],
     "docsplit_100|Text only": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 25510.96,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 90834.28,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 105944.78,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12702.65,
-        "textract/analyze_document-Layout|pages": 14.68
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 48646.02,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 66970.17,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 105162.4,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12937.53,
+        "textract/analyze_document-Layout|pages": 14.55
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 21938.82,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 94413.47,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 106109.16,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12927.96,
-        "textract/analyze_document-Layout|pages": 14.68
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 48205.74,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 66357.05,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 104491.53,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12352.34,
+        "textract/analyze_document-Layout|pages": 14.48
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 23471.73,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 92775.17,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 105973.09,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12556.97,
-        "textract/analyze_document-Layout|pages": 14.68
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 51980.37,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 63227.38,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 105244.7,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12956.02,
+        "textract/analyze_document-Layout|pages": 14.57
       }
     ],
     "docsplit_100|Images only": [
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 24925.85,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 91116.52,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 161058.39,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12927.49,
-        "textract/analyze_document-Layout|pages": 14.68
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 28416.08,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 86974.85,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 159330.95,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 13165.26,
+        "textract/analyze_document-Layout|pages": 14.5
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 17760.69,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 98912.76,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 161693.96,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 13232.68,
-        "textract/analyze_document-Layout|pages": 14.68
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 30151.31,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 85853.36,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 159410.01,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12938.35,
+        "textract/analyze_document-Layout|pages": 14.61
       },
       {
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 18138.86,
-        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 97373.96,
-        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 160729.14,
-        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 12733.14,
-        "textract/analyze_document-Layout|pages": 14.49
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheReadInputTokens": 33262.2525,
+        "bedrock/us.anthropic.claude-haiku-5-5|cacheWriteInputTokens": 84010.4949,
+        "bedrock/us.anthropic.claude-haiku-5-5|inputTokens": 160704.6364,
+        "bedrock/us.anthropic.claude-haiku-5-5|outputTokens": 13508.7576,
+        "textract/analyze_document-Layout|pages": 14.7071
       }
     ]
   },
@@ -411,38 +423,38 @@
           "multiplier": 5.0
         }
       },
-      "documents": 298,
-      "long_documents": 86,
-      "requests": 3345,
-      "long_requests": 105,
+      "documents": 300,
+      "long_documents": 132,
+      "requests": 3376,
+      "long_requests": 153,
       "unsized_documents": 0,
       "by_step": {
         "Assessment": {
-          "documents": 298,
-          "long_documents": 11,
-          "requests": 1501,
-          "long_requests": 11,
+          "documents": 300,
+          "long_documents": 12,
+          "requests": 1538,
+          "long_requests": 12,
           "unsized_documents": 0
         },
         "Classification": {
-          "documents": 298,
-          "long_documents": 86,
-          "requests": 343,
-          "long_requests": 86,
+          "documents": 300,
+          "long_documents": 132,
+          "requests": 300,
+          "long_requests": 132,
           "unsized_documents": 0
         },
         "Extraction": {
-          "documents": 298,
-          "long_documents": 8,
-          "requests": 1501,
-          "long_requests": 8,
+          "documents": 300,
+          "long_documents": 9,
+          "requests": 1538,
+          "long_requests": 9,
           "unsized_documents": 0
         }
       },
       "surcharge": [
-        0.01800281,
-        0.0196888,
-        0.01931588
+        0.02767371,
+        0.02776048,
+        0.02729276
       ],
       "unsized_ceiling": [
         0.0,
@@ -459,36 +471,36 @@
       },
       "documents": 300,
       "long_documents": 14,
-      "requests": 3334,
+      "requests": 3323,
       "long_requests": 23,
       "unsized_documents": 0,
       "by_step": {
         "Assessment": {
           "documents": 300,
           "long_documents": 14,
-          "requests": 1516,
+          "requests": 1511,
           "long_requests": 14,
           "unsized_documents": 0
         },
         "Classification": {
           "documents": 300,
           "long_documents": 0,
-          "requests": 302,
+          "requests": 301,
           "long_requests": 0,
           "unsized_documents": 0
         },
         "Extraction": {
           "documents": 300,
           "long_documents": 9,
-          "requests": 1516,
+          "requests": 1511,
           "long_requests": 9,
           "unsized_documents": 0
         }
       },
       "surcharge": [
-        0.00473968,
-        0.00442179,
-        0.00499179
+        0.00476807,
+        0.00438522,
+        0.00438997
       ],
       "unsized_ceiling": [
         0.0,
@@ -503,38 +515,38 @@
           "multiplier": 5.0
         }
       },
-      "documents": 300,
-      "long_documents": 9,
-      "requests": 3405,
-      "long_requests": 18,
+      "documents": 299,
+      "long_documents": 11,
+      "requests": 3398,
+      "long_requests": 20,
       "unsized_documents": 0,
       "by_step": {
         "Assessment": {
-          "documents": 300,
-          "long_documents": 9,
-          "requests": 1530,
-          "long_requests": 9,
+          "documents": 299,
+          "long_documents": 11,
+          "requests": 1549,
+          "long_requests": 11,
           "unsized_documents": 0
         },
         "Classification": {
-          "documents": 300,
+          "documents": 299,
           "long_documents": 0,
-          "requests": 345,
+          "requests": 300,
           "long_requests": 0,
           "unsized_documents": 0
         },
         "Extraction": {
-          "documents": 300,
+          "documents": 299,
           "long_documents": 9,
-          "requests": 1530,
+          "requests": 1549,
           "long_requests": 9,
           "unsized_documents": 0
         }
       },
       "surcharge": [
-        0.00378692,
-        0.00376471,
-        0.00377778
+        0.00436297,
+        0.00321034,
+        0.00440526
       ],
       "unsized_ceiling": [
         0.0,
@@ -546,1779 +558,2087 @@
   "per_doc": {
     "docsplit_100|Text and images (baseline)": {
       "packet_0001.pdf": {
-        "boundary_accuracy": 0.444433,
-        "label_accuracy": 0.916667,
-        "weighted_accuracy": 0.418182,
-        "cost": 0.190219
+        "boundary_accuracy": 0.8333,
+        "label_accuracy": 0.866667,
+        "weighted_accuracy": 0.408081,
+        "cost": 0.186411,
+        "classification_cost_per_1000_docs": 68.883962
       },
       "packet_0002.pdf": {
-        "boundary_accuracy": 0.777767,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.1875,
-        "cost": 0.062825
+        "weighted_accuracy": 0.125,
+        "cost": 0.061974,
+        "classification_cost_per_1000_docs": 7.234066
       },
       "packet_0003.pdf": {
-        "boundary_accuracy": 0.875,
-        "label_accuracy": 0.952367,
-        "weighted_accuracy": 0.439541,
-        "cost": 0.095092
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.425121,
+        "cost": 0.092443,
+        "classification_cost_per_1000_docs": 9.679256
       },
       "packet_0004.pdf": {
         "boundary_accuracy": 0.866667,
         "label_accuracy": 0.766667,
-        "weighted_accuracy": 0.333333,
-        "cost": 0.058183
+        "weighted_accuracy": 0.318519,
+        "cost": 0.058695,
+        "classification_cost_per_1000_docs": 6.262766
       },
       "packet_0005.pdf": {
-        "boundary_accuracy": 0.666667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.409553,
-        "cost": 0.035094
-      },
-      "packet_0006.pdf": {
-        "boundary_accuracy": 0.466667,
-        "label_accuracy": 0.833333,
-        "weighted_accuracy": 0.430556,
-        "cost": 0.177128
-      },
-      "packet_0008.pdf": {
-        "boundary_accuracy": 0.666667,
-        "label_accuracy": 0.5,
-        "weighted_accuracy": 0.444444,
-        "cost": 0.09686
-      },
-      "packet_0009.pdf": {
-        "boundary_accuracy": 0.5,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.311111,
-        "cost": 0.064579
-      },
-      "packet_0010.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.280702,
-        "cost": 0.100797
+        "weighted_accuracy": 0.340278,
+        "cost": 0.033568,
+        "classification_cost_per_1000_docs": 3.686126
       },
-      "packet_0011.pdf": {
-        "boundary_accuracy": 0.8095,
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.446724,
+        "cost": 0.190579,
+        "classification_cost_per_1000_docs": 69.995328
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.8,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.304762,
-        "cost": 0.125691
+        "weighted_accuracy": 0.349206,
+        "cost": 0.08996,
+        "classification_cost_per_1000_docs": 9.540912
       },
-      "packet_0012.pdf": {
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.166667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.390476,
+        "cost": 0.099837,
+        "classification_cost_per_1000_docs": 10.495529
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.311111,
+        "cost": 0.065194,
+        "classification_cost_per_1000_docs": 6.594196
+      },
+      "packet_0010.pdf": {
         "boundary_accuracy": 0.916667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.437343,
-        "cost": 0.120212
+        "weighted_accuracy": 0.373935,
+        "cost": 0.100869,
+        "classification_cost_per_1000_docs": 11.120366
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.952367,
+        "weighted_accuracy": 0.277252,
+        "cost": 0.165734,
+        "classification_cost_per_1000_docs": 63.509545
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.5,
+        "cost": 0.170996,
+        "classification_cost_per_1000_docs": 65.530428
       },
       "packet_0013.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.236842,
-        "cost": 0.095326
+        "cost": 0.086639,
+        "classification_cost_per_1000_docs": 10.501836
       },
       "packet_0014.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.022727,
-        "cost": 0.183124
+        "cost": 0.173819,
+        "classification_cost_per_1000_docs": 67.742528
       },
       "packet_0015.pdf": {
-        "boundary_accuracy": 0.583333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.211111,
-        "cost": 0.06208
-      },
-      "packet_0016.pdf": {
-        "boundary_accuracy": 0.8889,
-        "label_accuracy": 0.944433,
-        "weighted_accuracy": 0.310958,
-        "cost": 0.174231
-      },
-      "packet_0017.pdf": {
-        "boundary_accuracy": 0.75,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.435714,
-        "cost": 0.185625
-      },
-      "packet_0018.pdf": {
-        "boundary_accuracy": 0.4,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.290123,
-        "cost": 0.085709
-      },
-      "packet_0019.pdf": {
-        "boundary_accuracy": 0.857133,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.351111,
-        "cost": 0.123697
-      },
-      "packet_0020.pdf": {
-        "boundary_accuracy": 0.833333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.037037,
-        "cost": 0.078604
-      },
-      "packet_0021.pdf": {
-        "boundary_accuracy": 0.533333,
-        "label_accuracy": 0.8889,
-        "weighted_accuracy": 0.431852,
-        "cost": 0.185285
-      },
-      "packet_0022.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.393939,
-        "cost": 0.053772
-      },
-      "packet_0023.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.474747,
-        "cost": 0.186123
-      },
-      "packet_0024.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.162602,
-        "cost": 0.124496
-      },
-      "packet_0025.pdf": {
-        "boundary_accuracy": 0.666633,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.2691,
-        "cost": 0.194364
-      },
-      "packet_0026.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.666667,
-        "weighted_accuracy": 0.6375,
-        "cost": 0.072616
-      },
-      "packet_0027.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.916667,
-        "weighted_accuracy": 0.349206,
-        "cost": 0.046354
-      },
-      "packet_0028.pdf": {
-        "boundary_accuracy": 0.875,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.264228,
-        "cost": 0.136804
-      },
-      "packet_0029.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.75,
-        "weighted_accuracy": 0.270833,
-        "cost": 0.100761
-      },
-      "packet_0030.pdf": {
-        "boundary_accuracy": 0.833333,
-        "label_accuracy": 0.916667,
-        "weighted_accuracy": 0.336174,
-        "cost": 0.060856
-      },
-      "packet_0031.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.833333,
-        "weighted_accuracy": 0.486111,
-        "cost": 0.152055
-      },
-      "packet_0032.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.1875,
-        "cost": 0.082267
-      },
-      "packet_0033.pdf": {
-        "boundary_accuracy": 0.8,
-        "label_accuracy": 0.833333,
-        "weighted_accuracy": 0.269048,
-        "cost": 0.133445
-      },
-      "packet_0034.pdf": {
-        "boundary_accuracy": 0.6667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.106061,
-        "cost": 0.05711
-      },
-      "packet_0035.pdf": {
-        "boundary_accuracy": 0.4,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.365741,
-        "cost": 0.104039
-      },
-      "packet_0036.pdf": {
-        "boundary_accuracy": 0.6667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.315789,
-        "cost": 0.221114
-      },
-      "packet_0037.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.274074,
-        "cost": 0.057608
-      },
-      "packet_0038.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.604167,
-        "cost": 0.072987
-      },
-      "packet_0039.pdf": {
-        "boundary_accuracy": 0.8889,
-        "label_accuracy": 0.8889,
-        "weighted_accuracy": 0.233766,
-        "cost": 0.076904
-      },
-      "packet_0040.pdf": {
         "boundary_accuracy": 0.666667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.435897,
-        "cost": 0.127702
-      },
-      "packet_0041.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.952367,
-        "weighted_accuracy": 0.265,
-        "cost": 0.164685
-      },
-      "packet_0042.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.377193,
-        "cost": 0.123135
-      },
-      "packet_0043.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.5,
-        "cost": 0.091773
-      },
-      "packet_0044.pdf": {
-        "boundary_accuracy": 0.6,
-        "label_accuracy": 0.822233,
-        "weighted_accuracy": 0.383979,
-        "cost": 0.117498
-      },
-      "packet_0045.pdf": {
-        "boundary_accuracy": 0.7778,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.648889,
-        "cost": 0.175987
-      },
-      "packet_0046.pdf": {
-        "boundary_accuracy": 0.5,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.0,
-        "cost": 0.05666
-      },
-      "packet_0047.pdf": {
-        "boundary_accuracy": 0.933333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.366536,
-        "cost": 0.189928
-      },
-      "packet_0048.pdf": {
-        "boundary_accuracy": 0.75,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.248227,
-        "cost": 0.190548
-      },
-      "packet_0050.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.246914,
-        "cost": 0.034548
-      },
-      "packet_0051.pdf": {
-        "boundary_accuracy": 0.8,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.277778,
-        "cost": 0.180659
-      },
-      "packet_0052.pdf": {
-        "list_score": 0.0,
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.0,
-        "cost": 0.072291
-      },
-      "packet_0053.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.359649,
-        "cost": 0.180815
-      },
-      "packet_0054.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.052083,
-        "cost": 0.034907
-      },
-      "packet_0055.pdf": {
-        "boundary_accuracy": 0.6,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.35528,
-        "cost": 0.07733
-      },
-      "packet_0056.pdf": {
-        "boundary_accuracy": 0.555567,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.428136,
-        "cost": 0.134929
-      },
-      "packet_0057.pdf": {
-        "boundary_accuracy": 0.666667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.244444,
-        "cost": 0.064655
-      },
-      "packet_0058.pdf": {
-        "boundary_accuracy": 0.833333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.193798,
-        "cost": 0.120016
-      },
-      "packet_0059.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.455556,
-        "cost": 0.037811
-      },
-      "packet_0060.pdf": {
-        "boundary_accuracy": 0.866667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.453333,
-        "cost": 0.079004
-      },
-      "packet_0061.pdf": {
-        "boundary_accuracy": 0.733333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.551282,
-        "cost": 0.059873
-      },
-      "packet_0062.pdf": {
-        "boundary_accuracy": 0.5,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.333333,
-        "cost": 0.061038
-      },
-      "packet_0063.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.75,
-        "weighted_accuracy": 0.325,
-        "cost": 0.152926
-      },
-      "packet_0064.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.233333,
-        "cost": 0.176338
-      },
-      "packet_0065.pdf": {
-        "boundary_accuracy": 0.380967,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.213846,
-        "cost": 0.200798
-      },
-      "packet_0066.pdf": {
-        "boundary_accuracy": 0.6111,
-        "label_accuracy": 0.722233,
-        "weighted_accuracy": 0.32,
-        "cost": 0.128993
-      },
-      "packet_0067.pdf": {
-        "boundary_accuracy": 0.533333,
-        "label_accuracy": 0.75,
-        "weighted_accuracy": 0.245238,
-        "cost": 0.098685
-      },
-      "packet_0068.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.916667,
-        "weighted_accuracy": 0.255194,
-        "cost": 0.065512
-      },
-      "packet_0069.pdf": {
-        "boundary_accuracy": 0.6667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.346667,
-        "cost": 0.073372
-      },
-      "packet_0070.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.426667,
-        "cost": 0.106835
-      },
-      "packet_0071.pdf": {
-        "boundary_accuracy": 0.380933,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.490741,
-        "cost": 0.104314
-      },
-      "packet_0072.pdf": {
-        "boundary_accuracy": 0.8,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.339744,
-        "cost": 0.191947
-      },
-      "packet_0073.pdf": {
-        "boundary_accuracy": 0.75,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.206667,
-        "cost": 0.076181
-      },
-      "packet_0074.pdf": {
-        "boundary_accuracy": 0.5,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.45,
-        "cost": 0.178754
-      },
-      "packet_0075.pdf": {
-        "boundary_accuracy": 0.809533,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.314286,
-        "cost": 0.135994
-      },
-      "packet_0076.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.155556,
-        "cost": 0.11866
-      },
-      "packet_0077.pdf": {
-        "boundary_accuracy": 0.7778,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.166667,
-        "cost": 0.036421
-      },
-      "packet_0078.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.356589,
-        "cost": 0.094135
-      },
-      "packet_0079.pdf": {
-        "boundary_accuracy": 0.6667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.282828,
-        "cost": 0.138701
-      },
-      "packet_0080.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.408333,
-        "cost": 0.108606
-      },
-      "packet_0081.pdf": {
-        "boundary_accuracy": 0.933333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.132121,
-        "cost": 0.096782
-      },
-      "packet_0082.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.7778,
-        "weighted_accuracy": 0.375397,
-        "cost": 0.179598
-      },
-      "packet_0083.pdf": {
-        "boundary_accuracy": 0.833333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.315789,
-        "cost": 0.182789
-      },
-      "packet_0084.pdf": {
-        "boundary_accuracy": 0.966667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.24937,
-        "cost": 0.181783
-      },
-      "packet_0085.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.142857,
-        "cost": 0.09278
-      },
-      "packet_0086.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.6875,
-        "cost": 0.291886
-      },
-      "packet_0087.pdf": {
-        "boundary_accuracy": 0.8,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.306452,
-        "cost": 0.062066
-      },
-      "packet_0088.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.307692,
-        "cost": 0.272082
-      },
-      "packet_0089.pdf": {
-        "boundary_accuracy": 0.777767,
-        "label_accuracy": 0.2222,
-        "weighted_accuracy": 0.322222,
-        "cost": 0.069425
-      },
-      "packet_0090.pdf": {
-        "boundary_accuracy": 0.5,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.574603,
-        "cost": 0.193066
-      },
-      "packet_0091.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.341667,
-        "cost": 0.040141
-      },
-      "packet_0092.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.133333,
-        "cost": 0.092513
-      },
-      "packet_0093.pdf": {
-        "boundary_accuracy": 0.666667,
-        "label_accuracy": 0.833333,
-        "weighted_accuracy": 0.58331,
-        "cost": 0.080464
-      },
-      "packet_0094.pdf": {
-        "boundary_accuracy": 0.619067,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.465753,
-        "cost": 0.088208
-      },
-      "packet_0095.pdf": {
-        "boundary_accuracy": 0.333333,
-        "label_accuracy": 0.375,
-        "weighted_accuracy": 0.185903,
-        "cost": 0.086767
-      },
-      "packet_0096.pdf": {
-        "boundary_accuracy": 0.444433,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.344444,
-        "cost": 0.049882
-      },
-      "packet_0097.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.8889,
-        "weighted_accuracy": 0.122549,
-        "cost": 0.05374
-      },
-      "packet_0098.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.7778,
-        "weighted_accuracy": 0.331779,
-        "cost": 0.17586
-      },
-      "packet_0099.pdf": {
-        "boundary_accuracy": 0.866667,
-        "label_accuracy": 0.8889,
-        "weighted_accuracy": 0.300939,
-        "cost": 0.064106
-      },
-      "packet_0100.pdf": {
-        "boundary_accuracy": 0.75,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.564151,
-        "cost": 0.035538
-      }
-    },
-    "docsplit_100|Text only": {
-      "packet_0001.pdf": {
-        "boundary_accuracy": 0.8333,
-        "label_accuracy": 0.8,
-        "weighted_accuracy": 0.422222,
-        "cost": 0.12937
-      },
-      "packet_0002.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.125,
-        "cost": 0.06102
-      },
-      "packet_0003.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.916667,
-        "weighted_accuracy": 0.434783,
-        "cost": 0.088174
-      },
-      "packet_0004.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.8,
-        "weighted_accuracy": 0.318519,
-        "cost": 0.05567
-      },
-      "packet_0005.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.354167,
-        "cost": 0.034055
-      },
-      "packet_0006.pdf": {
-        "boundary_accuracy": 0.8,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.428704,
-        "cost": 0.125753
-      },
-      "packet_0008.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.492063,
-        "cost": 0.125116
-      },
-      "packet_0009.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.333333,
-        "cost": 0.057459
-      },
-      "packet_0010.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.280702,
-        "cost": 0.089339
-      },
-      "packet_0011.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.904733,
-        "weighted_accuracy": 0.275676,
-        "cost": 0.113838
-      },
-      "packet_0012.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.517544,
-        "cost": 0.116088
-      },
-      "packet_0013.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.236842,
-        "cost": 0.092165
-      },
-      "packet_0014.pdf": {
-        "boundary_accuracy": 0.833333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.077652,
-        "cost": 0.121445
-      },
-      "packet_0015.pdf": {
-        "boundary_accuracy": 0.75,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.211111,
-        "cost": 0.060455
+        "weighted_accuracy": 0.2,
+        "cost": 0.063429,
+        "classification_cost_per_1000_docs": 6.717762
       },
       "packet_0016.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.316667,
-        "cost": 0.116856
+        "cost": 0.172178,
+        "classification_cost_per_1000_docs": 63.491578
       },
       "packet_0017.pdf": {
         "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.458333,
-        "cost": 0.128406
+        "weighted_accuracy": 0.441667,
+        "cost": 0.184821,
+        "classification_cost_per_1000_docs": 69.391795
       },
       "packet_0018.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.6,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.296296,
-        "cost": 0.078558
+        "weighted_accuracy": 0.283951,
+        "cost": 0.0849,
+        "classification_cost_per_1000_docs": 8.732962
       },
       "packet_0019.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.315556,
-        "cost": 0.114633
+        "weighted_accuracy": 0.311111,
+        "cost": 0.160022,
+        "classification_cost_per_1000_docs": 63.381212
       },
       "packet_0020.pdf": {
-        "boundary_accuracy": 0.5,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.037037,
-        "cost": 0.068581
+        "cost": 0.07575,
+        "classification_cost_per_1000_docs": 8.417152
       },
       "packet_0021.pdf": {
         "boundary_accuracy": 0.6,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.355556,
-        "cost": 0.124671
+        "label_accuracy": 0.7778,
+        "weighted_accuracy": 0.397778,
+        "cost": 0.191102,
+        "classification_cost_per_1000_docs": 68.881578
       },
       "packet_0022.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.383838,
-        "cost": 0.049477
+        "cost": 0.053803,
+        "classification_cost_per_1000_docs": 5.582709
       },
       "packet_0023.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.469697,
-        "cost": 0.119763
+        "weighted_accuracy": 0.459596,
+        "cost": 0.188409,
+        "classification_cost_per_1000_docs": 71.301762
       },
       "packet_0024.pdf": {
-        "boundary_accuracy": 0.7778,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.170732,
-        "cost": 0.124336
+        "weighted_accuracy": 0.146341,
+        "cost": 0.194536,
+        "classification_cost_per_1000_docs": 74.248295
       },
       "packet_0025.pdf": {
-        "boundary_accuracy": 0.8571,
-        "label_accuracy": 0.944433,
-        "weighted_accuracy": 0.242218,
-        "cost": 0.131502
+        "boundary_accuracy": 0.523833,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.295699,
+        "cost": 0.195391,
+        "classification_cost_per_1000_docs": 68.216628
       },
       "packet_0026.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.604167,
-        "cost": 0.060782
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.6375,
+        "cost": 0.072807,
+        "classification_cost_per_1000_docs": 7.224129
       },
       "packet_0027.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.347222,
-        "cost": 0.043185
+        "label_accuracy": 0.916667,
+        "weighted_accuracy": 0.37004,
+        "cost": 0.045754,
+        "classification_cost_per_1000_docs": 4.553402
       },
       "packet_0028.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.264228,
-        "cost": 0.127519
+        "weighted_accuracy": 0.260163,
+        "cost": 0.196398,
+        "classification_cost_per_1000_docs": 74.158278
       },
       "packet_0029.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 0.75,
-        "weighted_accuracy": 0.284722,
-        "cost": 0.093808
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 0.833333,
+        "weighted_accuracy": 0.305556,
+        "cost": 0.105382,
+        "classification_cost_per_1000_docs": 11.133382
       },
       "packet_0030.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.833333,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.375,
-        "cost": 0.0566
+        "weighted_accuracy": 0.325758,
+        "cost": 0.059102,
+        "classification_cost_per_1000_docs": 7.217786
       },
       "packet_0031.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.512346,
-        "cost": 0.101648
+        "boundary_accuracy": 0.916667,
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.531173,
+        "cost": 0.15718,
+        "classification_cost_per_1000_docs": 58.459078
       },
       "packet_0032.pdf": {
-        "boundary_accuracy": 0.666667,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.177083,
-        "cost": 0.074886
+        "weighted_accuracy": 0.145833,
+        "cost": 0.071954,
+        "classification_cost_per_1000_docs": 8.296556
       },
       "packet_0033.pdf": {
-        "boundary_accuracy": 0.8,
-        "label_accuracy": 0.666667,
-        "weighted_accuracy": 0.234524,
-        "cost": 0.120999
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 0.916667,
+        "weighted_accuracy": 0.286905,
+        "cost": 0.181794,
+        "classification_cost_per_1000_docs": 69.027878
       },
       "packet_0034.pdf": {
         "boundary_accuracy": 0.8889,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.060606,
-        "cost": 0.050421
+        "cost": 0.054589,
+        "classification_cost_per_1000_docs": 5.880479
       },
       "packet_0035.pdf": {
-        "boundary_accuracy": 0.6,
+        "boundary_accuracy": 0.466667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.34537,
-        "cost": 0.099135
+        "weighted_accuracy": 0.318519,
+        "cost": 0.107185,
+        "classification_cost_per_1000_docs": 10.634202
       },
       "packet_0036.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.7778,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.307018,
-        "cost": 0.165422
+        "weighted_accuracy": 0.289474,
+        "cost": 0.220226,
+        "classification_cost_per_1000_docs": 61.145462
       },
       "packet_0037.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.274074,
-        "cost": 0.058322
+        "weighted_accuracy": 0.266667,
+        "cost": 0.063048,
+        "classification_cost_per_1000_docs": 6.874952
       },
       "packet_0038.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.645833,
-        "cost": 0.066708
+        "label_accuracy": 0.333333,
+        "weighted_accuracy": 0.629167,
+        "cost": 0.069905,
+        "classification_cost_per_1000_docs": 7.277296
       },
       "packet_0039.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.6667,
-        "weighted_accuracy": 0.262626,
-        "cost": 0.072304
+        "label_accuracy": 0.7778,
+        "weighted_accuracy": 0.253247,
+        "cost": 0.078381,
+        "classification_cost_per_1000_docs": 8.605766
       },
       "packet_0040.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.1905,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.353846,
-        "cost": 0.129193
+        "weighted_accuracy": 0.523077,
+        "cost": 0.195492,
+        "classification_cost_per_1000_docs": 70.218628
       },
       "packet_0041.pdf": {
-        "boundary_accuracy": 0.8095,
-        "label_accuracy": 0.8968,
-        "weighted_accuracy": 0.322526,
-        "cost": 0.112282
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8571,
+        "weighted_accuracy": 0.277495,
+        "cost": 0.167248,
+        "classification_cost_per_1000_docs": 59.349345
       },
       "packet_0042.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.377193,
-        "cost": 0.114777
+        "weighted_accuracy": 0.359649,
+        "cost": 0.178475,
+        "classification_cost_per_1000_docs": 67.563595
       },
       "packet_0043.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.466667,
-        "cost": 0.089908
+        "weighted_accuracy": 0.5,
+        "cost": 0.098242,
+        "classification_cost_per_1000_docs": 10.173229
       },
       "packet_0044.pdf": {
-        "boundary_accuracy": 0.866667,
-        "label_accuracy": 0.866667,
-        "weighted_accuracy": 0.28,
-        "cost": 0.108562
+        "boundary_accuracy": 0.466667,
+        "label_accuracy": 0.933333,
+        "weighted_accuracy": 0.416667,
+        "cost": 0.168254,
+        "classification_cost_per_1000_docs": 64.335828
       },
       "packet_0045.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.648148,
-        "cost": 0.116858
+        "weighted_accuracy": 0.638889,
+        "cost": 0.180995,
+        "classification_cost_per_1000_docs": 66.425645
       },
       "packet_0046.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.5,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.0,
-        "cost": 0.052012
+        "cost": 0.058566,
+        "classification_cost_per_1000_docs": 6.176122
       },
       "packet_0047.pdf": {
-        "boundary_accuracy": 0.866667,
-        "label_accuracy": 0.755567,
-        "weighted_accuracy": 0.435088,
-        "cost": 0.129396
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.933333,
+        "weighted_accuracy": 0.373787,
+        "cost": 0.196613,
+        "classification_cost_per_1000_docs": 71.142628
       },
       "packet_0048.pdf": {
-        "boundary_accuracy": 0.75,
+        "boundary_accuracy": 0.666667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.234043,
-        "cost": 0.128124
+        "weighted_accuracy": 0.29078,
+        "cost": 0.189705,
+        "classification_cost_per_1000_docs": 68.317278
+      },
+      "packet_0049.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.257143,
+        "cost": 0.308251,
+        "classification_cost_per_1000_docs": 70.246495
       },
       "packet_0050.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.222222,
-        "cost": 0.031792
+        "cost": 0.034609,
+        "classification_cost_per_1000_docs": 3.562522
       },
       "packet_0051.pdf": {
         "boundary_accuracy": 0.8,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.271605,
-        "cost": 0.120324
+        "weighted_accuracy": 0.277778,
+        "cost": 0.181671,
+        "classification_cost_per_1000_docs": 65.043128
       },
       "packet_0052.pdf": {
         "list_score": 0.0,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.0,
-        "cost": 0.062618
+        "cost": 0.071706,
+        "classification_cost_per_1000_docs": 7.589769
       },
       "packet_0053.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.342105,
-        "cost": 0.120325
+        "weighted_accuracy": 0.350877,
+        "cost": 0.184918,
+        "classification_cost_per_1000_docs": 67.100678
       },
       "packet_0054.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.0625,
-        "cost": 0.032585
+        "cost": 0.033409,
+        "classification_cost_per_1000_docs": 3.622142
       },
       "packet_0055.pdf": {
-        "boundary_accuracy": 0.933333,
-        "label_accuracy": 0.783333,
-        "weighted_accuracy": 0.402451,
-        "cost": 0.072159
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.338509,
+        "cost": 0.076262,
+        "classification_cost_per_1000_docs": 7.814499
       },
       "packet_0056.pdf": {
-        "boundary_accuracy": 0.833333,
+        "boundary_accuracy": 0.722233,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.323333,
-        "cost": 0.126808
+        "weighted_accuracy": 0.377778,
+        "cost": 0.193765,
+        "classification_cost_per_1000_docs": 69.784128
       },
       "packet_0057.pdf": {
-        "boundary_accuracy": 0.833333,
+        "boundary_accuracy": 0.666667,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.266667,
-        "cost": 0.060731
+        "cost": 0.067801,
+        "classification_cost_per_1000_docs": 7.179762
       },
       "packet_0058.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.833333,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.139535,
-        "cost": 0.109164
+        "weighted_accuracy": 0.186047,
+        "cost": 0.165262,
+        "classification_cost_per_1000_docs": 63.394412
       },
       "packet_0059.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.433333,
-        "cost": 0.036705
-      },
-      "packet_0060.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.473333,
-        "cost": 0.074886
+        "weighted_accuracy": 0.444444,
+        "cost": 0.039637,
+        "classification_cost_per_1000_docs": 4.057449
       },
       "packet_0061.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.733333,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.474359,
-        "cost": 0.056286
+        "weighted_accuracy": 0.538462,
+        "cost": 0.058365,
+        "classification_cost_per_1000_docs": 6.107336
       },
       "packet_0062.pdf": {
-        "boundary_accuracy": 0.833333,
+        "boundary_accuracy": 0.5,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.355556,
-        "cost": 0.06093
+        "weighted_accuracy": 0.333333,
+        "cost": 0.067835,
+        "classification_cost_per_1000_docs": 6.992982
       },
       "packet_0063.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.333333,
-        "cost": 0.101324
+        "label_accuracy": 0.75,
+        "weighted_accuracy": 0.341667,
+        "cost": 0.155879,
+        "classification_cost_per_1000_docs": 58.292612
       },
       "packet_0064.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.233333,
-        "cost": 0.116345
+        "cost": 0.172602,
+        "classification_cost_per_1000_docs": 65.190528
       },
       "packet_0065.pdf": {
-        "boundary_accuracy": 0.904733,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.183995,
-        "cost": 0.128375
+        "boundary_accuracy": 0.428567,
+        "label_accuracy": 0.833333,
+        "weighted_accuracy": 0.192195,
+        "cost": 0.196723,
+        "classification_cost_per_1000_docs": 72.644862
       },
       "packet_0066.pdf": {
-        "boundary_accuracy": 0.8889,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.222222,
-        "cost": 0.120756
+        "boundary_accuracy": 0.555533,
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.324444,
+        "cost": 0.181128,
+        "classification_cost_per_1000_docs": 71.399845
       },
       "packet_0067.pdf": {
-        "boundary_accuracy": 0.666667,
-        "label_accuracy": 0.916667,
-        "weighted_accuracy": 0.334259,
-        "cost": 0.092633
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.866667,
+        "weighted_accuracy": 0.4,
+        "cost": 0.09706,
+        "classification_cost_per_1000_docs": 9.367406
       },
       "packet_0068.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.213333,
-        "cost": 0.065308
+        "weighted_accuracy": 0.206667,
+        "cost": 0.070057,
+        "classification_cost_per_1000_docs": 7.270402
       },
       "packet_0069.pdf": {
         "boundary_accuracy": 0.6667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.346667,
-        "cost": 0.068458
+        "weighted_accuracy": 0.34,
+        "cost": 0.072964,
+        "classification_cost_per_1000_docs": 7.531432
       },
       "packet_0070.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.6667,
-        "weighted_accuracy": 0.5,
-        "cost": 0.093948
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.413333,
+        "cost": 0.107707,
+        "classification_cost_per_1000_docs": 11.188382
       },
       "packet_0071.pdf": {
-        "boundary_accuracy": 0.952367,
+        "boundary_accuracy": 0.476167,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.321034,
-        "cost": 0.099169
+        "weighted_accuracy": 0.43249,
+        "cost": 0.105116,
+        "classification_cost_per_1000_docs": 10.859849
       },
       "packet_0072.pdf": {
         "boundary_accuracy": 0.8,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.339744,
-        "cost": 0.125023
+        "cost": 0.19184,
+        "classification_cost_per_1000_docs": 69.690995
       },
       "packet_0073.pdf": {
         "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.22,
-        "cost": 0.071023
+        "weighted_accuracy": 0.206667,
+        "cost": 0.077866,
+        "classification_cost_per_1000_docs": 8.217722
       },
       "packet_0074.pdf": {
         "boundary_accuracy": 0.5,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.45,
-        "cost": 0.116287
+        "weighted_accuracy": 0.483333,
+        "cost": 0.180288,
+        "classification_cost_per_1000_docs": 64.308695
       },
       "packet_0075.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.352381,
-        "cost": 0.128148
+        "cost": 0.194966,
+        "classification_cost_per_1000_docs": 70.721145
       },
       "packet_0076.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.155556,
-        "cost": 0.113996
+        "cost": 0.174111,
+        "classification_cost_per_1000_docs": 66.876278
       },
       "packet_0077.pdf": {
         "boundary_accuracy": 0.7778,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.133333,
-        "cost": 0.035034
+        "weighted_accuracy": 0.15,
+        "cost": 0.036519,
+        "classification_cost_per_1000_docs": 3.993099
       },
       "packet_0078.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.348837,
-        "cost": 0.089459
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.349675,
+        "cost": 0.097375,
+        "classification_cost_per_1000_docs": 10.365106
       },
       "packet_0079.pdf": {
         "boundary_accuracy": 0.6667,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.292929,
-        "cost": 0.123732
+        "cost": 0.18991,
+        "classification_cost_per_1000_docs": 72.757612
       },
       "packet_0080.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.383333,
-        "cost": 0.100099
+        "cost": 0.103525,
+        "classification_cost_per_1000_docs": 11.288336
       },
       "packet_0081.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.933333,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.127273,
-        "cost": 0.090551
+        "weighted_accuracy": 0.133333,
+        "cost": 0.095612,
+        "classification_cost_per_1000_docs": 10.105249
       },
       "packet_0082.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.666667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.392857,
-        "cost": 0.111375
+        "weighted_accuracy": 0.440476,
+        "cost": 0.181955,
+        "classification_cost_per_1000_docs": 70.785128
       },
       "packet_0083.pdf": {
-        "boundary_accuracy": 0.916667,
+        "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.280702,
-        "cost": 0.117251
+        "weighted_accuracy": 0.368953,
+        "cost": 0.183684,
+        "classification_cost_per_1000_docs": 68.581828
       },
       "packet_0084.pdf": {
-        "boundary_accuracy": 0.9,
+        "boundary_accuracy": 0.933333,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.238532,
-        "cost": 0.124254
+        "weighted_accuracy": 0.253259,
+        "cost": 0.188487,
+        "classification_cost_per_1000_docs": 68.320945
       },
       "packet_0085.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.555533,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.166667,
-        "cost": 0.086542
+        "weighted_accuracy": 0.333333,
+        "cost": 0.098229,
+        "classification_cost_per_1000_docs": 10.533259
       },
       "packet_0086.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.6875,
-        "cost": 0.236404
+        "cost": 0.293817,
+        "classification_cost_per_1000_docs": 59.874018
       },
       "packet_0087.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.666667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.301075,
-        "cost": 0.05731
+        "weighted_accuracy": 0.33871,
+        "cost": 0.060319,
+        "classification_cost_per_1000_docs": 6.123139
       },
       "packet_0088.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.333333,
-        "cost": 0.236882
+        "weighted_accuracy": 0.307692,
+        "cost": 0.24403,
+        "classification_cost_per_1000_docs": 65.180445
       },
       "packet_0089.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.3333,
-        "weighted_accuracy": 0.344444,
-        "cost": 0.06309
+        "label_accuracy": 0.555567,
+        "weighted_accuracy": 0.204444,
+        "cost": 0.068092,
+        "classification_cost_per_1000_docs": 7.082376
       },
       "packet_0090.pdf": {
-        "boundary_accuracy": 0.583333,
+        "boundary_accuracy": 0.5,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.474603,
-        "cost": 0.131288
+        "weighted_accuracy": 0.528571,
+        "cost": 0.187198,
+        "classification_cost_per_1000_docs": 67.209762
       },
       "packet_0091.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.325,
-        "cost": 0.037799
+        "weighted_accuracy": 0.366667,
+        "cost": 0.040899,
+        "classification_cost_per_1000_docs": 4.063499
       },
       "packet_0092.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.125,
-        "cost": 0.091417
+        "weighted_accuracy": 0.141667,
+        "cost": 0.099881,
+        "classification_cost_per_1000_docs": 10.950562
       },
       "packet_0093.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.449495,
-        "cost": 0.075448
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.50303,
+        "cost": 0.078684,
+        "classification_cost_per_1000_docs": 8.028999
       },
       "packet_0094.pdf": {
-        "boundary_accuracy": 1.0,
+        "boundary_accuracy": 0.809533,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.365297,
-        "cost": 0.081547
+        "weighted_accuracy": 0.415525,
+        "cost": 0.088801,
+        "classification_cost_per_1000_docs": 9.465086
       },
       "packet_0095.pdf": {
-        "boundary_accuracy": 0.866667,
-        "label_accuracy": 0.933333,
+        "boundary_accuracy": 0.466667,
+        "label_accuracy": 0.83335,
         "weighted_accuracy": 0.174242,
-        "cost": 0.08564
+        "cost": 0.093643,
+        "classification_cost_per_1000_docs": 9.520269
       },
       "packet_0096.pdf": {
         "boundary_accuracy": 0.555567,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.322222,
-        "cost": 0.048141
+        "weighted_accuracy": 0.344444,
+        "cost": 0.051634,
+        "classification_cost_per_1000_docs": 5.286222
       },
       "packet_0097.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.125,
-        "cost": 0.042041
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.122549,
+        "cost": 0.054472,
+        "classification_cost_per_1000_docs": 5.837872
       },
       "packet_0098.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.350427,
-        "cost": 0.112415
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.348873,
+        "cost": 0.17145,
+        "classification_cost_per_1000_docs": 63.740912
       },
       "packet_0099.pdf": {
-        "boundary_accuracy": 1.0,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.35461,
-        "cost": 0.060054
+        "boundary_accuracy": 0.866667,
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.324133,
+        "cost": 0.063967,
+        "classification_cost_per_1000_docs": 6.795826
       },
       "packet_0100.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.472868,
-        "cost": 0.033057
+        "weighted_accuracy": 0.465116,
+        "cost": 0.03436,
+        "classification_cost_per_1000_docs": 3.620896
       }
     },
-    "docsplit_100|Images only": {
+    "docsplit_100|Text only": {
       "packet_0001.pdf": {
-        "boundary_accuracy": 0.3333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.460258,
-        "cost": 0.136043
+        "boundary_accuracy": 0.8333,
+        "label_accuracy": 0.866667,
+        "weighted_accuracy": 0.429293,
+        "cost": 0.118292,
+        "classification_cost_per_1000_docs": 3.567546
       },
       "packet_0002.pdf": {
-        "boundary_accuracy": 0.3333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.3125,
-        "cost": 0.066204
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.216667,
+        "cost": 0.059464,
+        "classification_cost_per_1000_docs": 3.243995
       },
       "packet_0003.pdf": {
-        "boundary_accuracy": 0.875,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.429952,
-        "cost": 0.093742
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.875,
+        "weighted_accuracy": 0.454106,
+        "cost": 0.081517,
+        "classification_cost_per_1000_docs": 2.381636
       },
       "packet_0004.pdf": {
         "boundary_accuracy": 0.8,
-        "label_accuracy": 0.75,
-        "weighted_accuracy": 0.325926,
-        "cost": 0.060926
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.342222,
+        "cost": 0.052647,
+        "classification_cost_per_1000_docs": 2.187669
       },
       "packet_0005.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.354167,
-        "cost": 0.035821
+        "cost": 0.031112,
+        "classification_cost_per_1000_docs": 1.083416
       },
       "packet_0006.pdf": {
-        "boundary_accuracy": 0.666667,
-        "label_accuracy": 0.833333,
-        "weighted_accuracy": 0.363533,
-        "cost": 0.135143
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.434259,
+        "cost": 0.123592,
+        "classification_cost_per_1000_docs": 3.504186
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.37037,
+        "cost": 0.084299,
+        "classification_cost_per_1000_docs": 2.654326
       },
       "packet_0008.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.546032,
-        "cost": 0.10315
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.833333,
+        "weighted_accuracy": 0.473016,
+        "cost": 0.120221,
+        "classification_cost_per_1000_docs": 2.145796
       },
       "packet_0009.pdf": {
-        "boundary_accuracy": 0.5,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.333333,
-        "cost": 0.065784
+        "weighted_accuracy": 0.288889,
+        "cost": 0.058292,
+        "classification_cost_per_1000_docs": 0.951232
       },
       "packet_0010.pdf": {
-        "boundary_accuracy": 0.75,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.359649,
-        "cost": 0.100146
+        "weighted_accuracy": 0.289474,
+        "cost": 0.084417,
+        "classification_cost_per_1000_docs": 2.932809
       },
       "packet_0011.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.952367,
-        "weighted_accuracy": 0.281419,
-        "cost": 0.123835
+        "label_accuracy": 0.8571,
+        "weighted_accuracy": 0.27027,
+        "cost": 0.108233,
+        "classification_cost_per_1000_docs": 2.827026
       },
       "packet_0012.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.517544,
-        "cost": 0.123674
+        "weighted_accuracy": 0.508772,
+        "cost": 0.103726,
+        "classification_cost_per_1000_docs": 2.876599
       },
       "packet_0013.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.236842,
-        "cost": 0.093382
+        "cost": 0.091287,
+        "classification_cost_per_1000_docs": 2.671706
       },
       "packet_0014.pdf": {
-        "boundary_accuracy": 0.833333,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.060606,
-        "cost": 0.128644
+        "weighted_accuracy": 0.022727,
+        "cost": 0.115275,
+        "classification_cost_per_1000_docs": 3.154862
       },
       "packet_0015.pdf": {
-        "boundary_accuracy": 0.583333,
+        "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.211111,
-        "cost": 0.065437
+        "cost": 0.055519,
+        "classification_cost_per_1000_docs": 1.689369
       },
       "packet_0016.pdf": {
-        "boundary_accuracy": 0.777767,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.315947,
-        "cost": 0.124078
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.944433,
+        "weighted_accuracy": 0.311261,
+        "cost": 0.114025,
+        "classification_cost_per_1000_docs": 2.705256
       },
       "packet_0017.pdf": {
-        "boundary_accuracy": 0.666667,
+        "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.516667,
-        "cost": 0.13691
+        "weighted_accuracy": 0.45,
+        "cost": 0.120642,
+        "classification_cost_per_1000_docs": 3.686419
       },
       "packet_0018.pdf": {
-        "boundary_accuracy": 0.933333,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.256932,
-        "cost": 0.084154
+        "weighted_accuracy": 0.308642,
+        "cost": 0.071153,
+        "classification_cost_per_1000_docs": 2.659679
       },
       "packet_0019.pdf": {
-        "boundary_accuracy": 0.904733,
-        "label_accuracy": 0.888867,
-        "weighted_accuracy": 0.37287,
-        "cost": 0.121454
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.311111,
+        "cost": 0.110854,
+        "classification_cost_per_1000_docs": 3.526406
       },
       "packet_0020.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.037037,
-        "cost": 0.081632
+        "cost": 0.065637,
+        "classification_cost_per_1000_docs": 1.548092
       },
       "packet_0021.pdf": {
         "boundary_accuracy": 0.6,
-        "label_accuracy": 0.7778,
-        "weighted_accuracy": 0.385185,
-        "cost": 0.131809
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.391111,
+        "cost": 0.123446,
+        "classification_cost_per_1000_docs": 3.156989
       },
       "packet_0022.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.363636,
-        "cost": 0.052047
+        "cost": 0.048628,
+        "classification_cost_per_1000_docs": 1.422766
       },
       "packet_0023.pdf": {
-        "boundary_accuracy": 0.8889,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.484848,
-        "cost": 0.127363
+        "weighted_accuracy": 0.454545,
+        "cost": 0.115984,
+        "classification_cost_per_1000_docs": 3.904402
       },
       "packet_0024.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.162602,
-        "cost": 0.133276
+        "weighted_accuracy": 0.154472,
+        "cost": 0.118088,
+        "classification_cost_per_1000_docs": 4.390382
       },
       "packet_0025.pdf": {
-        "boundary_accuracy": 0.1429,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.403226,
-        "cost": 0.139353
+        "boundary_accuracy": 0.8571,
+        "label_accuracy": 0.944433,
+        "weighted_accuracy": 0.251139,
+        "cost": 0.128352,
+        "classification_cost_per_1000_docs": 3.812699
       },
       "packet_0026.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.333333,
-        "weighted_accuracy": 0.641667,
-        "cost": 0.071906
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.645833,
+        "cost": 0.060624,
+        "classification_cost_per_1000_docs": 0.898726
       },
       "packet_0027.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.75,
-        "weighted_accuracy": 0.373016,
-        "cost": 0.045698
+        "label_accuracy": 0.833333,
+        "weighted_accuracy": 0.362103,
+        "cost": 0.042584,
+        "classification_cost_per_1000_docs": 1.036812
       },
       "packet_0028.pdf": {
-        "boundary_accuracy": 0.833333,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.288618,
-        "cost": 0.133646
+        "weighted_accuracy": 0.260163,
+        "cost": 0.114946,
+        "classification_cost_per_1000_docs": 4.953069
       },
       "packet_0029.pdf": {
-        "boundary_accuracy": 0.75,
-        "label_accuracy": 0.805567,
-        "weighted_accuracy": 0.326389,
-        "cost": 0.097632
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.75,
+        "weighted_accuracy": 0.298611,
+        "cost": 0.084962,
+        "classification_cost_per_1000_docs": 2.888846
       },
       "packet_0030.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.318182,
-        "cost": 0.064614
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.375,
+        "cost": 0.05259,
+        "classification_cost_per_1000_docs": 2.057466
       },
       "packet_0031.pdf": {
-        "boundary_accuracy": 0.75,
-        "label_accuracy": 0.6667,
-        "weighted_accuracy": 0.5,
-        "cost": 0.108483
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.512346,
+        "cost": 0.10176,
+        "classification_cost_per_1000_docs": 2.913669
       },
       "packet_0032.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.177083,
-        "cost": 0.074049
+        "weighted_accuracy": 0.197917,
+        "cost": 0.068911,
+        "classification_cost_per_1000_docs": 1.515679
       },
       "packet_0033.pdf": {
-        "boundary_accuracy": 0.266667,
+        "boundary_accuracy": 0.8,
         "label_accuracy": 0.75,
-        "weighted_accuracy": 0.347287,
-        "cost": 0.129937
+        "weighted_accuracy": 0.242857,
+        "cost": 0.121504,
+        "classification_cost_per_1000_docs": 3.444602
       },
       "packet_0034.pdf": {
-        "boundary_accuracy": 0.6667,
+        "boundary_accuracy": 0.8889,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.0,
-        "cost": 0.057522
+        "weighted_accuracy": 0.060606,
+        "cost": 0.048461,
+        "classification_cost_per_1000_docs": 1.548679
       },
       "packet_0035.pdf": {
-        "boundary_accuracy": 0.6,
+        "boundary_accuracy": 0.533333,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.444444,
-        "cost": 0.102386
+        "weighted_accuracy": 0.352778,
+        "cost": 0.097311,
+        "classification_cost_per_1000_docs": 3.078522
       },
       "packet_0036.pdf": {
-        "boundary_accuracy": 0.444433,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.421053,
-        "cost": 0.109848
+        "weighted_accuracy": 0.315789,
+        "cost": 0.162974,
+        "classification_cost_per_1000_docs": 3.414206
       },
       "packet_0037.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.281481,
-        "cost": 0.061568
+        "weighted_accuracy": 0.274074,
+        "cost": 0.056149,
+        "classification_cost_per_1000_docs": 2.196176
       },
       "packet_0038.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.666667,
-        "weighted_accuracy": 0.595833,
-        "cost": 0.072293
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.6875,
+        "cost": 0.060854,
+        "classification_cost_per_1000_docs": 0.909359
       },
       "packet_0039.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.7778,
-        "weighted_accuracy": 0.263348,
-        "cost": 0.075033
+        "label_accuracy": 0.6667,
+        "weighted_accuracy": 0.282828,
+        "cost": 0.069126,
+        "classification_cost_per_1000_docs": 2.334482
       },
       "packet_0040.pdf": {
-        "boundary_accuracy": 0.714267,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.394872,
-        "cost": 0.141608
-      },
-      "packet_0041.pdf": {
-        "boundary_accuracy": 0.7619,
-        "label_accuracy": 0.833333,
-        "weighted_accuracy": 0.404777,
-        "cost": 0.118571
-      },
-      "packet_0042.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.359649,
-        "cost": 0.1271
+        "weighted_accuracy": 0.364103,
+        "cost": 0.12096,
+        "classification_cost_per_1000_docs": 4.245182
+      },
+      "packet_0041.pdf": {
+        "boundary_accuracy": 0.952367,
+        "label_accuracy": 0.8968,
+        "weighted_accuracy": 0.295648,
+        "cost": 0.10763,
+        "classification_cost_per_1000_docs": 3.181519
+      },
+      "packet_0042.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 0.916667,
+        "weighted_accuracy": 0.429825,
+        "cost": 0.112981,
+        "classification_cost_per_1000_docs": 3.354512
       },
       "packet_0043.pdf": {
-        "boundary_accuracy": 0.666667,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.483333,
-        "cost": 0.099118
+        "weighted_accuracy": 0.5,
+        "cost": 0.088408,
+        "classification_cost_per_1000_docs": 1.762849
       },
       "packet_0044.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 0.8,
-        "weighted_accuracy": 0.311111,
-        "cost": 0.115129
+        "weighted_accuracy": 0.3,
+        "cost": 0.108101,
+        "classification_cost_per_1000_docs": 4.069219
       },
       "packet_0045.pdf": {
         "boundary_accuracy": 0.8889,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.657407,
-        "cost": 0.127557
+        "weighted_accuracy": 0.625926,
+        "cost": 0.112995,
+        "classification_cost_per_1000_docs": 2.995802
       },
       "packet_0046.pdf": {
-        "boundary_accuracy": 0.5,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.0,
-        "cost": 0.057521
+        "cost": 0.052267,
+        "classification_cost_per_1000_docs": 1.110549
       },
       "packet_0047.pdf": {
-        "boundary_accuracy": 0.766667,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.405174,
-        "cost": 0.136797
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8,
+        "weighted_accuracy": 0.385965,
+        "cost": 0.123139,
+        "classification_cost_per_1000_docs": 4.053049
       },
       "packet_0048.pdf": {
-        "boundary_accuracy": 0.583333,
+        "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.29078,
-        "cost": 0.138429
+        "weighted_accuracy": 0.248227,
+        "cost": 0.126758,
+        "classification_cost_per_1000_docs": 3.750366
+      },
+      "packet_0049.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.257143,
+        "cost": 0.21748,
+        "classification_cost_per_1000_docs": 3.745196
       },
       "packet_0050.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.222222,
-        "cost": 0.033883
+        "weighted_accuracy": 0.234568,
+        "cost": 0.03055,
+        "classification_cost_per_1000_docs": 0.955082
       },
       "packet_0051.pdf": {
-        "boundary_accuracy": 0.4,
-        "label_accuracy": 0.333333,
-        "weighted_accuracy": 0.308642,
-        "cost": 0.127796
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.271605,
+        "cost": 0.115135,
+        "classification_cost_per_1000_docs": 3.614846
       },
       "packet_0052.pdf": {
         "list_score": 0.0,
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.0,
-        "cost": 0.071246
+        "cost": 0.062346,
+        "classification_cost_per_1000_docs": 1.314416
       },
       "packet_0053.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.368421,
-        "cost": 0.128436
+        "weighted_accuracy": 0.377193,
+        "cost": 0.120526,
+        "classification_cost_per_1000_docs": 3.101879
       },
       "packet_0054.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.0625,
-        "cost": 0.034579
+        "weighted_accuracy": 0.072917,
+        "cost": 0.031115,
+        "classification_cost_per_1000_docs": 1.232906
       },
       "packet_0055.pdf": {
-        "boundary_accuracy": 0.466667,
-        "label_accuracy": 0.666667,
-        "weighted_accuracy": 0.541773,
-        "cost": 0.062139
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8,
+        "weighted_accuracy": 0.45098,
+        "cost": 0.068004,
+        "classification_cost_per_1000_docs": 1.956412
       },
       "packet_0056.pdf": {
-        "boundary_accuracy": 0.944433,
-        "label_accuracy": 0.877767,
-        "weighted_accuracy": 0.324373,
-        "cost": 0.134138
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.944433,
+        "weighted_accuracy": 0.346237,
+        "cost": 0.12404,
+        "classification_cost_per_1000_docs": 3.636626
       },
       "packet_0057.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.244444,
-        "cost": 0.067627
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.266667,
+        "cost": 0.055752,
+        "classification_cost_per_1000_docs": 1.800799
       },
       "packet_0058.pdf": {
-        "boundary_accuracy": 0.666667,
+        "boundary_accuracy": 0.916667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.255814,
-        "cost": 0.119057
+        "weighted_accuracy": 0.174324,
+        "cost": 0.107975,
+        "classification_cost_per_1000_docs": 3.475072
       },
       "packet_0059.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.455556,
-        "cost": 0.039265
-      },
-      "packet_0060.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.506667,
-        "cost": 0.073839
+        "weighted_accuracy": 0.433333,
+        "cost": 0.036278,
+        "classification_cost_per_1000_docs": 0.902686
       },
       "packet_0061.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.467949,
-        "cost": 0.060653
+        "weighted_accuracy": 0.474359,
+        "cost": 0.055577,
+        "classification_cost_per_1000_docs": 1.480442
       },
       "packet_0062.pdf": {
-        "boundary_accuracy": 0.5,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.355556,
-        "cost": 0.06312
+        "weighted_accuracy": 0.333333,
+        "cost": 0.05833,
+        "classification_cost_per_1000_docs": 0.966192
       },
       "packet_0063.pdf": {
-        "boundary_accuracy": 0.333333,
-        "label_accuracy": 0.75,
-        "weighted_accuracy": 0.522211,
-        "cost": 0.106037
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.355072,
+        "cost": 0.097676,
+        "classification_cost_per_1000_docs": 3.892742
       },
       "packet_0064.pdf": {
-        "boundary_accuracy": 0.166667,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.122222,
-        "cost": 0.114121
+        "weighted_accuracy": 0.233333,
+        "cost": 0.113406,
+        "classification_cost_per_1000_docs": 2.629209
       },
       "packet_0065.pdf": {
-        "boundary_accuracy": 0.1429,
+        "boundary_accuracy": 0.666667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.231301,
-        "cost": 0.13499
+        "weighted_accuracy": 0.206425,
+        "cost": 0.127968,
+        "classification_cost_per_1000_docs": 4.072189
       },
       "packet_0066.pdf": {
-        "boundary_accuracy": 0.666667,
-        "label_accuracy": 0.7778,
-        "weighted_accuracy": 0.315556,
-        "cost": 0.127881
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.226667,
+        "cost": 0.120499,
+        "classification_cost_per_1000_docs": 4.307369
       },
       "packet_0067.pdf": {
-        "boundary_accuracy": 0.333333,
-        "label_accuracy": 1.0,
-        "weighted_accuracy": 0.557407,
-        "cost": 0.097234
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.783333,
+        "weighted_accuracy": 0.337963,
+        "cost": 0.090524,
+        "classification_cost_per_1000_docs": 2.585392
       },
       "packet_0068.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.916667,
-        "weighted_accuracy": 0.27845,
-        "cost": 0.068684
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.206667,
+        "cost": 0.062345,
+        "classification_cost_per_1000_docs": 2.323629
       },
       "packet_0069.pdf": {
         "boundary_accuracy": 0.6667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.36,
-        "cost": 0.073732
+        "weighted_accuracy": 0.333333,
+        "cost": 0.06555,
+        "classification_cost_per_1000_docs": 1.846742
       },
       "packet_0070.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.8889,
-        "weighted_accuracy": 0.444444,
-        "cost": 0.105594
+        "label_accuracy": 0.6667,
+        "weighted_accuracy": 0.477778,
+        "cost": 0.094076,
+        "classification_cost_per_1000_docs": 2.290776
       },
       "packet_0071.pdf": {
-        "boundary_accuracy": 0.8095,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.314242,
-        "cost": 0.104678
+        "weighted_accuracy": 0.324074,
+        "cost": 0.097715,
+        "classification_cost_per_1000_docs": 3.029059
       },
       "packet_0072.pdf": {
         "boundary_accuracy": 0.8,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.314103,
-        "cost": 0.133227
+        "weighted_accuracy": 0.339744,
+        "cost": 0.123761,
+        "classification_cost_per_1000_docs": 3.471369
       },
       "packet_0073.pdf": {
-        "boundary_accuracy": 0.583333,
+        "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.262946,
-        "cost": 0.075732
+        "weighted_accuracy": 0.206667,
+        "cost": 0.066588,
+        "classification_cost_per_1000_docs": 2.280876
       },
       "packet_0074.pdf": {
         "boundary_accuracy": 0.5,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.4,
-        "cost": 0.125753
+        "cost": 0.111852,
+        "classification_cost_per_1000_docs": 3.238389
       },
       "packet_0075.pdf": {
-        "boundary_accuracy": 0.904767,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.328571,
-        "cost": 0.136737
+        "weighted_accuracy": 0.338095,
+        "cost": 0.120702,
+        "classification_cost_per_1000_docs": 3.956249
       },
       "packet_0076.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.155556,
-        "cost": 0.120914
+        "cost": 0.107863,
+        "classification_cost_per_1000_docs": 4.347886
       },
       "packet_0077.pdf": {
         "boundary_accuracy": 0.7778,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.183333,
-        "cost": 0.038413
+        "weighted_accuracy": 0.176667,
+        "cost": 0.0329,
+        "classification_cost_per_1000_docs": 1.297219
       },
       "packet_0078.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.534884,
-        "cost": 0.10015
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.356589,
+        "cost": 0.086503,
+        "classification_cost_per_1000_docs": 1.765342
       },
       "packet_0079.pdf": {
-        "boundary_accuracy": 0.222233,
+        "boundary_accuracy": 0.6667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.424242,
-        "cost": 0.13508
+        "weighted_accuracy": 0.282828,
+        "cost": 0.122018,
+        "classification_cost_per_1000_docs": 4.308396
       },
       "packet_0080.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.391667,
-        "cost": 0.10663
+        "cost": 0.092682,
+        "classification_cost_per_1000_docs": 2.876636
       },
       "packet_0081.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.133333,
-        "cost": 0.09644
+        "weighted_accuracy": 0.127273,
+        "cost": 0.087381,
+        "classification_cost_per_1000_docs": 2.394799
       },
       "packet_0082.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.535714,
-        "cost": 0.131923
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.404762,
+        "cost": 0.104907,
+        "classification_cost_per_1000_docs": 3.311502
       },
       "packet_0083.pdf": {
-        "boundary_accuracy": 0.166667,
+        "boundary_accuracy": 0.916667,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.421053,
-        "cost": 0.126296
+        "weighted_accuracy": 0.228602,
+        "cost": 0.116131,
+        "classification_cost_per_1000_docs": 3.744316
       },
       "packet_0084.pdf": {
-        "boundary_accuracy": 0.766667,
-        "label_accuracy": 0.952367,
-        "weighted_accuracy": 0.28035,
-        "cost": 0.123669
+        "boundary_accuracy": 0.9,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.24159,
+        "cost": 0.118801,
+        "classification_cost_per_1000_docs": 3.812332
       },
       "packet_0085.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.154762,
-        "cost": 0.091914
+        "weighted_accuracy": 0.166667,
+        "cost": 0.077798,
+        "classification_cost_per_1000_docs": 2.623746
       },
       "packet_0086.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.666667,
-        "cost": 0.242691
+        "weighted_accuracy": 0.708333,
+        "cost": 0.236681,
+        "classification_cost_per_1000_docs": 2.453502
       },
       "packet_0087.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.295699,
-        "cost": 0.061831
+        "weighted_accuracy": 0.274194,
+        "cost": 0.056831,
+        "classification_cost_per_1000_docs": 1.431199
       },
       "packet_0088.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
         "weighted_accuracy": 0.307692,
-        "cost": 0.24476
+        "cost": 0.237093,
+        "classification_cost_per_1000_docs": 3.112476
       },
       "packet_0089.pdf": {
         "boundary_accuracy": 1.0,
-        "label_accuracy": 0.444433,
-        "weighted_accuracy": 0.297778,
-        "cost": 0.068014
+        "label_accuracy": 0.3333,
+        "weighted_accuracy": 0.322222,
+        "cost": 0.063812,
+        "classification_cost_per_1000_docs": 1.407329
       },
       "packet_0090.pdf": {
-        "boundary_accuracy": 0.25,
+        "boundary_accuracy": 0.75,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.580952,
-        "cost": 0.140774
+        "weighted_accuracy": 0.485714,
+        "cost": 0.129161,
+        "classification_cost_per_1000_docs": 3.741236
       },
       "packet_0091.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.333333,
-        "cost": 0.039213
+        "weighted_accuracy": 0.358333,
+        "cost": 0.036268,
+        "classification_cost_per_1000_docs": 0.941259
       },
       "packet_0092.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.241667,
-        "cost": 0.099041
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.133333,
+        "cost": 0.082442,
+        "classification_cost_per_1000_docs": 3.017656
       },
       "packet_0093.pdf": {
-        "boundary_accuracy": 0.5,
-        "label_accuracy": 0.8889,
-        "weighted_accuracy": 0.65202,
-        "cost": 0.078962
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.469697,
+        "cost": 0.068663,
+        "classification_cost_per_1000_docs": 2.506119
       },
       "packet_0094.pdf": {
-        "boundary_accuracy": 0.952367,
+        "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.378995,
-        "cost": 0.085742
+        "weighted_accuracy": 0.356164,
+        "cost": 0.077976,
+        "classification_cost_per_1000_docs": 2.551366
       },
       "packet_0095.pdf": {
-        "boundary_accuracy": 0.266667,
-        "label_accuracy": 0.83335,
+        "boundary_accuracy": 0.933333,
+        "label_accuracy": 0.866667,
         "weighted_accuracy": 0.181818,
-        "cost": 0.095418
+        "cost": 0.083427,
+        "classification_cost_per_1000_docs": 2.966836
       },
       "packet_0096.pdf": {
-        "boundary_accuracy": 0.3333,
+        "boundary_accuracy": 0.555567,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.3,
-        "cost": 0.051507
+        "weighted_accuracy": 0.322222,
+        "cost": 0.047364,
+        "classification_cost_per_1000_docs": 1.649512
       },
       "packet_0097.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.3125,
-        "cost": 0.052413
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.125,
+        "cost": 0.042003,
+        "classification_cost_per_1000_docs": 1.737366
       },
       "packet_0098.pdf": {
-        "boundary_accuracy": 0.0,
-        "weighted_accuracy": 0.466977,
-        "cost": 0.123459
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.358974,
+        "cost": 0.108197,
+        "classification_cost_per_1000_docs": 2.227526
       },
       "packet_0099.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.361702,
-        "cost": 0.064704
+        "weighted_accuracy": 0.347518,
+        "cost": 0.059821,
+        "classification_cost_per_1000_docs": 2.156979
       },
       "packet_0100.pdf": {
         "boundary_accuracy": 1.0,
         "label_accuracy": 1.0,
-        "weighted_accuracy": 0.465116,
-        "cost": 0.034884
+        "weighted_accuracy": 0.488372,
+        "cost": 0.03283,
+        "classification_cost_per_1000_docs": 1.060609
+      }
+    },
+    "docsplit_100|Images only": {
+      "packet_0001.pdf": {
+        "boundary_accuracy": 0.722233,
+        "label_accuracy": 0.85,
+        "weighted_accuracy": 0.413703,
+        "cost": 0.128807,
+        "classification_cost_per_1000_docs": 13.911836
+      },
+      "packet_0002.pdf": {
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.435,
+        "cost": 0.065641,
+        "classification_cost_per_1000_docs": 6.136632
+      },
+      "packet_0003.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.42029,
+        "cost": 0.08738,
+        "classification_cost_per_1000_docs": 8.653726
+      },
+      "packet_0004.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 0.75,
+        "weighted_accuracy": 0.311111,
+        "cost": 0.055253,
+        "classification_cost_per_1000_docs": 5.665319
+      },
+      "packet_0005.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.361111,
+        "cost": 0.032005,
+        "classification_cost_per_1000_docs": 3.097699
+      },
+      "packet_0006.pdf": {
+        "boundary_accuracy": 0.533333,
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.399074,
+        "cost": 0.131738,
+        "classification_cost_per_1000_docs": 13.301702
+      },
+      "packet_0007.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.354497,
+        "cost": 0.08944,
+        "classification_cost_per_1000_docs": 10.002692
+      },
+      "packet_0008.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.55873,
+        "cost": 0.103163,
+        "classification_cost_per_1000_docs": 8.948122
+      },
+      "packet_0009.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.311111,
+        "cost": 0.065321,
+        "classification_cost_per_1000_docs": 6.444669
+      },
+      "packet_0010.pdf": {
+        "boundary_accuracy": 0.583333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.46817,
+        "cost": 0.102627,
+        "classification_cost_per_1000_docs": 9.165996
+      },
+      "packet_0011.pdf": {
+        "boundary_accuracy": 0.2857,
+        "label_accuracy": 0.5,
+        "weighted_accuracy": 0.458333,
+        "cost": 0.12256,
+        "classification_cost_per_1000_docs": 10.999989
+      },
+      "packet_0012.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.517544,
+        "cost": 0.111872,
+        "classification_cost_per_1000_docs": 11.197292
+      },
+      "packet_0013.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.236842,
+        "cost": 0.085084,
+        "classification_cost_per_1000_docs": 8.316502
+      },
+      "packet_0014.pdf": {
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.060606,
+        "cost": 0.122253,
+        "classification_cost_per_1000_docs": 11.635166
+      },
+      "packet_0015.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.2,
+        "cost": 0.061792,
+        "classification_cost_per_1000_docs": 6.299432
+      },
+      "packet_0016.pdf": {
+        "boundary_accuracy": 0.833333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.311214,
+        "cost": 0.111241,
+        "classification_cost_per_1000_docs": 10.743799
+      },
+      "packet_0017.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.45,
+        "cost": 0.133041,
+        "classification_cost_per_1000_docs": 12.822396
+      },
+      "packet_0018.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.296296,
+        "cost": 0.078928,
+        "classification_cost_per_1000_docs": 8.044472
+      },
+      "packet_0019.pdf": {
+        "boundary_accuracy": 0.619033,
+        "label_accuracy": 0.933333,
+        "weighted_accuracy": 0.376812,
+        "cost": 0.11947,
+        "classification_cost_per_1000_docs": 10.285576
+      },
+      "packet_0020.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.037037,
+        "cost": 0.070937,
+        "classification_cost_per_1000_docs": 7.401082
+      },
+      "packet_0021.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.37037,
+        "cost": 0.134067,
+        "classification_cost_per_1000_docs": 12.978632
+      },
+      "packet_0022.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.333333,
+        "cost": 0.050803,
+        "classification_cost_per_1000_docs": 4.761082
+      },
+      "packet_0023.pdf": {
+        "boundary_accuracy": 0.6111,
+        "label_accuracy": 0.722233,
+        "weighted_accuracy": 0.570707,
+        "cost": 0.126948,
+        "classification_cost_per_1000_docs": 11.256656
+      },
+      "packet_0024.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.170732,
+        "cost": 0.131162,
+        "classification_cost_per_1000_docs": 11.368599
+      },
+      "packet_0025.pdf": {
+        "boundary_accuracy": 0.1429,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.341672,
+        "cost": 0.136722,
+        "classification_cost_per_1000_docs": 11.694016
+      },
+      "packet_0026.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.625,
+        "cost": 0.069191,
+        "classification_cost_per_1000_docs": 6.623126
+      },
+      "packet_0027.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.375,
+        "cost": 0.047121,
+        "classification_cost_per_1000_docs": 4.705862
+      },
+      "packet_0028.pdf": {
+        "boundary_accuracy": 0.875,
+        "label_accuracy": 0.866667,
+        "weighted_accuracy": 0.365854,
+        "cost": 0.132668,
+        "classification_cost_per_1000_docs": 10.945209
+      },
+      "packet_0029.pdf": {
+        "boundary_accuracy": 0.916667,
+        "label_accuracy": 0.722233,
+        "weighted_accuracy": 0.270833,
+        "cost": 0.100714,
+        "classification_cost_per_1000_docs": 9.051009
+      },
+      "packet_0030.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.356061,
+        "cost": 0.062773,
+        "classification_cost_per_1000_docs": 6.048376
+      },
+      "packet_0031.pdf": {
+        "boundary_accuracy": 0.916667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.518519,
+        "cost": 0.108745,
+        "classification_cost_per_1000_docs": 9.712036
+      },
+      "packet_0032.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.197917,
+        "cost": 0.071008,
+        "classification_cost_per_1000_docs": 7.357816
+      },
+      "packet_0033.pdf": {
+        "boundary_accuracy": 0.866667,
+        "label_accuracy": 0.85,
+        "weighted_accuracy": 0.246825,
+        "cost": 0.128982,
+        "classification_cost_per_1000_docs": 11.742562
+      },
+      "packet_0034.pdf": {
+        "boundary_accuracy": 0.6667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.055976,
+        "classification_cost_per_1000_docs": 5.487339
+      },
+      "packet_0035.pdf": {
+        "boundary_accuracy": 0.4,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.388889,
+        "cost": 0.105363,
+        "classification_cost_per_1000_docs": 8.816819
+      },
+      "packet_0036.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.377193,
+        "cost": 0.148769,
+        "classification_cost_per_1000_docs": 9.534642
+      },
+      "packet_0037.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.266667,
+        "cost": 0.061309,
+        "classification_cost_per_1000_docs": 5.428782
+      },
+      "packet_0038.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.645833,
+        "cost": 0.069227,
+        "classification_cost_per_1000_docs": 6.593792
+      },
+      "packet_0039.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.8889,
+        "weighted_accuracy": 0.233766,
+        "cost": 0.076809,
+        "classification_cost_per_1000_docs": 6.765722
+      },
+      "packet_0040.pdf": {
+        "boundary_accuracy": 0.1905,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.525189,
+        "cost": 0.137643,
+        "classification_cost_per_1000_docs": 11.549366
+      },
+      "packet_0041.pdf": {
+        "boundary_accuracy": 0.619067,
+        "label_accuracy": 0.730167,
+        "weighted_accuracy": 0.468411,
+        "cost": 0.119017,
+        "classification_cost_per_1000_docs": 10.036206
+      },
+      "packet_0042.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.350877,
+        "cost": 0.125636,
+        "classification_cost_per_1000_docs": 11.208696
+      },
+      "packet_0043.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.516667,
+        "cost": 0.099747,
+        "classification_cost_per_1000_docs": 9.239586
+      },
+      "packet_0044.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 0.85,
+        "weighted_accuracy": 0.366667,
+        "cost": 0.11727,
+        "classification_cost_per_1000_docs": 13.355929
+      },
+      "packet_0045.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.648148,
+        "cost": 0.125877,
+        "classification_cost_per_1000_docs": 11.205432
+      },
+      "packet_0046.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.057473,
+        "classification_cost_per_1000_docs": 5.448729
+      },
+      "packet_0047.pdf": {
+        "boundary_accuracy": 0.3,
+        "label_accuracy": 0.555533,
+        "weighted_accuracy": 0.490741,
+        "cost": 0.13654,
+        "classification_cost_per_1000_docs": 12.684016
+      },
+      "packet_0048.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.269241,
+        "cost": 0.133406,
+        "classification_cost_per_1000_docs": 11.710112
+      },
+      "packet_0049.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.257143,
+        "cost": 0.223434,
+        "classification_cost_per_1000_docs": 11.056676
+      },
+      "packet_0050.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.234568,
+        "cost": 0.03418,
+        "classification_cost_per_1000_docs": 3.057146
+      },
+      "packet_0051.pdf": {
+        "boundary_accuracy": 0.6,
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.290123,
+        "cost": 0.128782,
+        "classification_cost_per_1000_docs": 13.039352
+      },
+      "packet_0052.pdf": {
+        "list_score": 0.0,
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.074228,
+        "classification_cost_per_1000_docs": 6.619642
+      },
+      "packet_0053.pdf": {
+        "boundary_accuracy": 0.777767,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.421053,
+        "cost": 0.128428,
+        "classification_cost_per_1000_docs": 11.120146
+      },
+      "packet_0054.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.072917,
+        "cost": 0.032702,
+        "classification_cost_per_1000_docs": 3.150609
+      },
+      "packet_0055.pdf": {
+        "boundary_accuracy": 0.733333,
+        "label_accuracy": 0.933333,
+        "weighted_accuracy": 0.42676,
+        "cost": 0.076268,
+        "classification_cost_per_1000_docs": 7.818459
+      },
+      "packet_0056.pdf": {
+        "boundary_accuracy": 0.555567,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.433333,
+        "cost": 0.13005,
+        "classification_cost_per_1000_docs": 11.364272
+      },
+      "packet_0057.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.244444,
+        "cost": 0.067318,
+        "classification_cost_per_1000_docs": 6.821786
+      },
+      "packet_0058.pdf": {
+        "boundary_accuracy": 0.333333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.346757,
+        "cost": 0.117759,
+        "classification_cost_per_1000_docs": 10.294632
+      },
+      "packet_0059.pdf": {
+        "boundary_accuracy": 0.777767,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.422222,
+        "cost": 0.038987,
+        "classification_cost_per_1000_docs": 3.596586
+      },
+      "packet_0061.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.467949,
+        "cost": 0.059669,
+        "classification_cost_per_1000_docs": 5.696266
+      },
+      "packet_0062.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.333333,
+        "cost": 0.060699,
+        "classification_cost_per_1000_docs": 6.464396
+      },
+      "packet_0063.pdf": {
+        "boundary_accuracy": 0.166667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.527174,
+        "cost": 0.105102,
+        "classification_cost_per_1000_docs": 8.678952
+      },
+      "packet_0064.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.0,
+        "cost": 0.128504,
+        "classification_cost_per_1000_docs": 11.471302
+      },
+      "packet_0065.pdf": {
+        "boundary_accuracy": 0.1429,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.208871,
+        "cost": 0.136928,
+        "classification_cost_per_1000_docs": 11.875956
+      },
+      "packet_0066.pdf": {
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 0.5,
+        "weighted_accuracy": 0.386667,
+        "cost": 0.125744,
+        "classification_cost_per_1000_docs": 10.777239
+      },
+      "packet_0067.pdf": {
+        "boundary_accuracy": 0.466667,
+        "label_accuracy": 0.916667,
+        "weighted_accuracy": 0.277778,
+        "cost": 0.099995,
+        "classification_cost_per_1000_docs": 8.332269
+      },
+      "packet_0068.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.22,
+        "cost": 0.068778,
+        "classification_cost_per_1000_docs": 6.079396
+      },
+      "packet_0069.pdf": {
+        "boundary_accuracy": 0.7778,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.333333,
+        "cost": 0.072578,
+        "classification_cost_per_1000_docs": 6.457612
+      },
+      "packet_0070.pdf": {
+        "boundary_accuracy": 0.8889,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.426667,
+        "cost": 0.105816,
+        "classification_cost_per_1000_docs": 9.395896
+      },
+      "packet_0071.pdf": {
+        "boundary_accuracy": 0.380933,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.449074,
+        "cost": 0.103275,
+        "classification_cost_per_1000_docs": 8.912629
+      },
+      "packet_0072.pdf": {
+        "boundary_accuracy": 0.8,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.333333,
+        "cost": 0.135162,
+        "classification_cost_per_1000_docs": 13.292352
+      },
+      "packet_0073.pdf": {
+        "boundary_accuracy": 0.75,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.22,
+        "cost": 0.076494,
+        "classification_cost_per_1000_docs": 6.920052
+      },
+      "packet_0074.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.383333,
+        "cost": 0.128424,
+        "classification_cost_per_1000_docs": 11.831406
+      },
+      "packet_0075.pdf": {
+        "boundary_accuracy": 0.5714,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.466667,
+        "cost": 0.134346,
+        "classification_cost_per_1000_docs": 11.672052
+      },
+      "packet_0076.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.155556,
+        "cost": 0.121696,
+        "classification_cost_per_1000_docs": 10.476976
+      },
+      "packet_0077.pdf": {
+        "boundary_accuracy": 0.7778,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.116667,
+        "cost": 0.036118,
+        "classification_cost_per_1000_docs": 3.493736
+      },
+      "packet_0078.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.534884,
+        "cost": 0.100152,
+        "classification_cost_per_1000_docs": 8.907019
+      },
+      "packet_0079.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.525253,
+        "cost": 0.13432,
+        "classification_cost_per_1000_docs": 12.306166
+      },
+      "packet_0080.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.408333,
+        "cost": 0.104146,
+        "classification_cost_per_1000_docs": 9.169039
+      },
+      "packet_0081.pdf": {
+        "boundary_accuracy": 0.933333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.131515,
+        "cost": 0.098199,
+        "classification_cost_per_1000_docs": 9.026956
+      },
+      "packet_0082.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.583333,
+        "cost": 0.131504,
+        "classification_cost_per_1000_docs": 11.260396
+      },
+      "packet_0083.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.262892,
+        "cost": 0.127994,
+        "classification_cost_per_1000_docs": 10.959656
+      },
+      "packet_0084.pdf": {
+        "boundary_accuracy": 0.566667,
+        "label_accuracy": 0.952367,
+        "weighted_accuracy": 0.314799,
+        "cost": 0.127773,
+        "classification_cost_per_1000_docs": 11.688662
+      },
+      "packet_0085.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.214286,
+        "cost": 0.092159,
+        "classification_cost_per_1000_docs": 8.283502
+      },
+      "packet_0086.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.666667,
+        "cost": 0.243008,
+        "classification_cost_per_1000_docs": 9.819139
+      },
+      "packet_0087.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.311828,
+        "cost": 0.061976,
+        "classification_cost_per_1000_docs": 5.692746
+      },
+      "packet_0088.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.307692,
+        "cost": 0.244939,
+        "classification_cost_per_1000_docs": 10.192919
+      },
+      "packet_0089.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 0.555567,
+        "weighted_accuracy": 0.28,
+        "cost": 0.070005,
+        "classification_cost_per_1000_docs": 6.587669
+      },
+      "packet_0090.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.590476,
+        "cost": 0.138607,
+        "classification_cost_per_1000_docs": 12.015839
+      },
+      "packet_0091.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.35,
+        "cost": 0.040553,
+        "classification_cost_per_1000_docs": 3.756929
+      },
+      "packet_0092.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.166667,
+        "cost": 0.098965,
+        "classification_cost_per_1000_docs": 8.400579
+      },
+      "packet_0093.pdf": {
+        "boundary_accuracy": 0.5,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.636364,
+        "cost": 0.080041,
+        "classification_cost_per_1000_docs": 7.031336
+      },
+      "packet_0094.pdf": {
+        "boundary_accuracy": 0.952367,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.374429,
+        "cost": 0.087902,
+        "classification_cost_per_1000_docs": 7.660242
+      },
+      "packet_0095.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.227273,
+        "cost": 0.095001,
+        "classification_cost_per_1000_docs": 7.818239
+      },
+      "packet_0096.pdf": {
+        "boundary_accuracy": 0.3333,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.333333,
+        "cost": 0.051757,
+        "classification_cost_per_1000_docs": 4.891249
+      },
+      "packet_0097.pdf": {
+        "boundary_accuracy": 0.666667,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.1875,
+        "cost": 0.049816,
+        "classification_cost_per_1000_docs": 4.758112
+      },
+      "packet_0098.pdf": {
+        "boundary_accuracy": 0.0,
+        "weighted_accuracy": 0.496503,
+        "cost": 0.124533,
+        "classification_cost_per_1000_docs": 12.038646
+      },
+      "packet_0099.pdf": {
+        "boundary_accuracy": 0.733333,
+        "label_accuracy": 0.666667,
+        "weighted_accuracy": 0.387196,
+        "cost": 0.063765,
+        "classification_cost_per_1000_docs": 5.985236
+      },
+      "packet_0100.pdf": {
+        "boundary_accuracy": 1.0,
+        "label_accuracy": 1.0,
+        "weighted_accuracy": 0.472868,
+        "cost": 0.035092,
+        "classification_cost_per_1000_docs": 3.293426
       }
     }
   },
   "unfinished": {
-    "docsplit_100|Text and images (baseline)": {
-      "packet_0007.pdf": {
-        "runs": 1,
-        "of": 3,
-        "status": [
-          "FAILED"
-        ]
-      },
-      "packet_0049.pdf": {
+    "docsplit_100|Images only": {
+      "packet_0060.pdf": {
         "runs": 1,
         "of": 3,
         "status": [
@@ -2328,9 +2648,9 @@
     }
   },
   "pages_per_doc": {
-    "docsplit_100": 14.6327
+    "docsplit_100": 14.7071
   },
   "sections_per_doc": {
-    "docsplit_100": 4.1633
+    "docsplit_100": 4.1515
   }
 }

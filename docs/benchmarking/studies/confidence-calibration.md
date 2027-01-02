@@ -11,6 +11,7 @@ SPDX-License-Identifier: MIT-0
 >
 > - **Threshold alerts work on the default grader.** `separate` mode on Nova Lite is well calibrated, and on a population that is 99.9% correct an alert on "confidence below X" behaves as advertised.
 > - **Worst-first review queues do not.** The default grader cannot rank errors. For that workload, set `confidence.model: us.anthropic.claude-sonnet-5`, or treat the queue as unordered and size review by the audit sample.
+> - **Re-measured on v0.7.1 with the same result.** On the v0.7.1 confidence-model sweep (2026-12-31) the default still puts every cell in one bin (unbinned AUROC 0.210), and Sonnet 5 as the grader spreads over 8 bins at unbinned AUROC 0.970, over 40 wrong cells ([§5](#5-replication)).
 > - **Sonnet 5 costs more.** As the grader it costs at least ~88× and up to ~130× as much per document as Nova Lite ([cost](#choosing-a-grader)).
 > - **The corpus is synthetic.** These are seven generated bank statements. Re-measure on your own documents before relying on either result.
 > - No default changed.
@@ -23,7 +24,8 @@ against exact per-cell ground truth, the shipped default is well calibrated but
 undiscriminating: it puts essentially every cell in one confidence bin, so it is right
 about the population and says nothing about which cells to check. Graded by Sonnet 5,
 the same extraction spreads over 6 bins and reaches an unbinned AUROC of 0.859, against
-0.417 for the default. The calibration gate cannot see the difference: every arm passes
+0.417 for the default; the v0.7.1 re-measurement reproduces the split, at 0.970 against
+0.210 ([§5](#5-replication)). The calibration gate cannot see the difference: every arm passes
 it, including one with 1,413 wrong cells all in the top bin.
 
 ## Method
@@ -168,17 +170,41 @@ No `integrated` arm shows that the mode ranks errors. Bin coverage splits as in
 
 ## 5. Replication
 
-The v0.6.9 grid (stack `IDP1`) was re-scored the same way. It did not include the
-`sonnet5` grader, so the positive result rests on one release. The negative result
-reproduces closely:
+The v0.6.9 grid (stack `IDP1`) was re-scored the same way, and the v0.7.1 grid (stack
+`IDPUpg070071`, the published v0.7.1 build, runs of 2026-12-31) was scored with the same
+harness from its committed statistics. v0.6.9 did not include the `sonnet5` grader; v0.7.1
+did, so the positive result now rests on two releases. The negative result reproduces on
+both:
 
-| Arm | v0.6.8 cells / errors / AUROCu / bins | v0.6.9 cells / errors / AUROCu / bins |
-|---|---|---|
-| `separate` / `nova_lite` / `sonnet46` | 70,320 / 55 / 0.417 / 1 | 70,320 / 57 / 0.419 / 1 |
-| `separate` / `nova_lite` / `sonnet5` | 65,864 / 43 / 0.382 / 1 | 64,342 / 58 / 0.428 / 1 |
-| `separate` / `nova_2_lite` / `sonnet46` | 70,242 / 64 / 0.465 / 1 | 70,260 / 68 / 0.465 / 1 |
-| `separate` / `nova_lite` / `astra` | 54,484 / 1,413 / 0.520 / 1 | 70,542 / 1,806 / 0.557 / 1 |
-| `separate` / `sonnet5` / `sonnet46` | 70,242 / 66 / 0.859 / 6 | not run |
+| Arm | v0.6.8 cells / errors / AUROCu / bins | v0.6.9 cells / errors / AUROCu / bins | v0.7.1 cells / errors / AUROCu / bins |
+|---|---|---|---|
+| `separate` / `nova_lite` / `sonnet46` | 70,320 / 55 / 0.417 / 1 | 70,320 / 57 / 0.419 / 1 | 70,506 / 42 / 0.210 / 1 |
+| `separate` / `nova_lite` / `sonnet5` | 65,864 / 43 / 0.382 / 1 | 64,342 / 58 / 0.428 / 1 | 67,864 / 33 / 0.215 / 1 |
+| `separate` / `nova_2_lite` / `sonnet46` | 70,242 / 64 / 0.465 / 1 | 70,260 / 68 / 0.465 / 1 | 66,902 / 39 / 0.243 / 1 |
+| `separate` / `nova_lite` / `astra` | 54,484 / 1,413 / 0.520 / 1 | 70,542 / 1,806 / 0.557 / 1 | 70,556 / 805 / 0.689 / 1 |
+| `separate` / `sonnet5` / `sonnet46` | 70,242 / 66 / 0.859 / 6 | not run | 70,560 / 40 / **0.970** / **8** |
+
+How to read the v0.7.1 column:
+
+- **The arms are the 19 Pipeline-mode cells only.** v0.7.1's two `core-bda-*` cells ran
+  Blueprint mode, where BDA scores the confidence itself and the swept grader is not used, so
+  their rows were removed from the summaries before pooling. On v0.6.8 and v0.6.9 those cells
+  ran Pipeline mode and are included, which is part of why the cell counts differ.
+- **Every wrong cell of the three `sonnet46`-extraction arms is on one cell**, Bedrock-LLM OCR
+  (`core-llm-simple-sep`), on four documents, so the 0.970 is a 40-observation measurement of
+  how Sonnet 5 scores that backend's corrupted identifiers. It agrees with v0.6.8's 0.859 in
+  direction, and the gap between the two is not a measured improvement: the two error
+  populations are 40 and 66 cells.
+- **The Nova arms' AUROC fell from about 0.42 to about 0.21, and that carries no
+  information.** Each arm still puts every cell in one bin, so any ordering is arbitrary and
+  the estimate moves with which handful of cells is wrong.
+- **The `astra` arm crosses the 0.55 bar on one bin.** Its 805 wrong cells are the
+  `enforce-off` cell's string amounts; 0.689 over a single populated bin is the same one-bin
+  case as the two arms in the [Choosing a grader](#choosing-a-grader) table below, not an
+  ordering a queue could use.
+- Every Nova Lite-graded `separate` arm of the v0.7.1 extraction sweep is degenerate — one
+  populated bin, or two for `sonnet5_1m` — including four extraction models the tables above
+  do not have (Sonnet 5.6, Opus 5.6, Haiku 5.5 and Sonnet 5.5), with 0 to 105 wrong cells each.
 
 ---
 
@@ -186,7 +212,7 @@ reproduces closely:
 
 On this corpus only `confidence.model: us.anthropic.claude-sonnet-5` supports worst-first
 review. The default, `separate` mode on `us.amazon.nova-lite-v1:0`, is degenerate and
-undiscriminating in two releases on two stacks, so a queue ordered by its scores is
+undiscriminating in three releases on three stacks, so a queue ordered by its scores is
 ordered arbitrarily. The review-effort estimator already returns `recommendReviewAll`
 for it, because `calibration_health()` sets both flags.
 
@@ -338,6 +364,21 @@ PYTHONPATH=lib/idp_common_pkg python3 benchmarks/harness/aggregate.py \
     benchmarks/results/v0.6.9/coresynth__confidence-model-nova-2-lite/summary.json \
     benchmarks/results/v0.6.9/coresynth__extraction-model-astra/summary.json \
     benchmarks/results/v0.6.9/coresynth__extraction-model-sonnet5/summary.json \
+  --calibration-group assessment,confidence_model,extraction_model
+```
+
+The v0.7.1 replication in §5 needs one preparatory step, because its summaries carry
+Blueprint mode rows whose confidence is BDA's rather than the swept grader's: write a copy
+of each summary without the rows whose `cell` is `core-bda-simple-sep` or
+`core-bda-adv-sep`, then run the same command over the copies:
+
+```bash
+PYTHONPATH=lib/idp_common_pkg python3 benchmarks/harness/aggregate.py \
+  --calibration \
+    <copy of v0.7.1/coresynth__confidence-model-nova-lite/summary.json> \
+    <copy of v0.7.1/coresynth__confidence-model-nova-2-lite/summary.json> \
+    <copy of v0.7.1/coresynth__confidence-model-sonnet5/summary.json> \
+    <copies of the v0.7.1/coresynth__extraction-model-*/summary.json files> \
   --calibration-group assessment,confidence_model,extraction_model
 ```
 
