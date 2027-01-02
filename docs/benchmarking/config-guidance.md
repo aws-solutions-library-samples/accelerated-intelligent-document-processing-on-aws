@@ -16,7 +16,7 @@ SPDX-License-Identifier: MIT-0
 
 **Release:** v0.7.1 edition · **Region:** us-west-2 · **Stack:** `IDPUpg070071`, created
 from the published `idp-main_0.7.0.yaml` and upgraded in place to the published
-`idp-main_0.7.1.yaml` (the v0.7.1 record in [release-validation](../release-validation/)
+`idp-main_0.7.1.yaml` (the [v0.7.1 release-validation record](../release-validation/v0.7.1.md)
 carries its provenance); every pipeline result set records the harness commit `7d75d18923`
 (the `v0.7.1` tag plus the version bump) and `meta.stack_version` `0.7.1` ·
 **Models:** extraction Claude Sonnet 4.6 — **the cross-version control, not the shipped
@@ -84,7 +84,7 @@ not run on this release, and their sections keep the v0.6.16 (or earlier) figure
 | §2c real-corpus accuracy | ✅ **re-measured, ONE arm** | `core` reference slice — **838 scored rows**: 760 Pipeline-mode documents (19 cells × 2 corpora × 20) and 78 Blueprint mode documents (2 of 80 not scored). At the **control** model only; the v0.6.8 two-model pair is carried over and says so |
 | §2d ExtractBench Pro, Simple and Advanced at the shipped defaults | ❌ **not re-measured here** | measured on the 0.7.1 development build at commit `94f32a9`; `benchmarks/results/v0.7.1/extractbenchpro/`. Its benchmark, EX-17, is re-measured on [Benchmarks by Problem Set](../benchmark-guidance/extraction.md#agentic-extraction-on-hard-documents) |
 | §2e Blueprint mode | ✅ **first measurement** | the `core-bda-*` cells of 21 result sets pooled: 255 synthetic runs and 78 reference-corpus documents |
-| §2.1 integrated + simple hazard | ✅ re-measured, one model per mode | `intconf` (8 runs, **control** model) and `advverify__extraction-model-sonnet5` (8 runs, shipped default), **4 repeats** per cell — **both hazards closed**, 8/8 each |
+| §2.1 integrated + simple hazard | ✅ re-measured, one model per mode | `intconf` (8 runs, **control** model) and `advverify__extraction-model-sonnet5` (8 runs, shipped default), **4 repeats** per cell — **neither hazard observed**, 8/8 each |
 | §3 scaling | ✅ **re-measured, 3 repeats, control only** | `scaling` (42 runs, 25 → 3,200 rows). Sonnet 5 at the 3,200-row point is §5.2's `astracap` |
 | §4 cost level and variance | ✅ re-measured | `cost` (control) and `cost__extraction-model-sonnet5`, n=5 per cell, 25 runs each, all 50 complete at recall 1.000 |
 | §5.1 extraction-model sweep | ✅ **all 11 models** | `coresynth__extraction-model-*` for `sonnet5`, `sonnet5-1m`, `sonnet55`, `sonnet56`, `haiku55`, `opus5`, `opus55`, `opus56`, `astra` (133 Pipeline-mode runs each; **Sonnet 5.6 and Opus 5.6 for the first time**); `simplegrid__extraction-model-*` for `nova-lite` and `nova-pro` (56 Pipeline-mode runs each — neither finishes the agentic path, #895), with `simplegrid` as their comparable control |
