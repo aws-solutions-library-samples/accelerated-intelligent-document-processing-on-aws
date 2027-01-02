@@ -54,14 +54,14 @@ Some benchmarks here reuse runs from other pages.
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:68fda818ccf7`): Claude Haiku 5.5 extraction with Textract Layout only is a good place to start. With confidence off it cost $21 per 1,000 invoices, against $147 for the default, at the same weighted accuracy. Scoring confidence with Claude Haiku 5.5 raises that to $29. Test it on your own documents.
+**Finding** (0.7.1, December 2026; data `sha256:e1c31ed360eb`): Claude Haiku 5.5 extraction with Textract Layout only is a good place to start. With confidence off it cost $21 per 1,000 invoices, against $143 for the default, at the same weighted accuracy. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
 
 *Measured on each dataset's preset, not the baseline setup.*
 
-*Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 18 Test Studio runs, listed in `benchmarks/results/guidance/TU-04.json`.*
+*Measured on release 0.7.1, December 2026, us-west-2. Source: 18 Test Studio runs, listed in `benchmarks/results/guidance/TU-04.json`.*
 
 On W-2 forms it cost $5 per 1,000 against $34 for the default, and scored higher (0.998 against 0.966). Scoring with Claude Haiku 5.5 added $8 per 1,000 invoices and gave confidence that separates right from wrong values better than the default's (AUROC 0.71, against 0.47).
 
@@ -75,12 +75,12 @@ On W-2 forms it cost $5 per 1,000 against $34 for the default, and scored higher
 
 | Dataset | Configuration | Weighted accuracy | Documents with every field right | Total tokens per page | Cost per 1,000 documents (USD) | Median seconds per document | [Cost per error prevented](marginal-cost-of-error.md) vs Haiku 5.5, no scoring |
 |---|---|---|---|---|---|---|---|
-| RealKIE | Preset default | 0.81 ± 0.06 | 0.07 ± 0.07 | 21,549 ± 1,531 | $147 ± $3.18 | 37 ± 6.54 | no measurable gain |
-| RealKIE | Claude Haiku 5.5, Layout only, confidence off | 0.83 ± 0.07 | 0.05 ± 0 | **7,107 ± 29** | **$20.7 ± $0.06** | **21 ± 3.87** | — |
-| RealKIE | **Claude Haiku 5.5, Layout only, Claude Haiku 5.5 scoring (recommended)** | 0.82 ± 0.07 | 0.03 ± 0.03 | 21,445 ± 1,334 | $28.6 ± $0.17 | 35 ± 2.17 | no measurable gain |
-| Fake-W2 | Preset default | 0.97 ± 0.01 | 0.22 ± 0.12 | 15,247 ± 35 | $33.8 ± $0.74 | 22 ± 0.24 | no measurable gain |
-| Fake-W2 | Claude Haiku 5.5, Layout only, confidence off | 1 ± 0 | **0.82 ± 0.03** | **7,445 ± 64** | **$5.39 ± $0.05** | **15 ± 0.22** | — |
-| Fake-W2 | **Claude Haiku 5.5, Layout only, Claude Haiku 5.5 scoring (recommended)** | 1 ± 0 | 0.77 ± 0.03 | 18,053 ± 96 | $7.89 ± $0.05 | 27 ± 0.78 | no measurable gain |
+| RealKIE | Preset default | 0.8 ± 0.06 | 0.02 ± 0.03 | 20,684 ± 486 | $143 ± $1.37 | 35 ± 1.11 | no measurable gain |
+| RealKIE | Claude Haiku 5.5, Layout only, confidence off | 0.83 ± 0.07 | 0.08 ± 0.03 | **7,088 ± 97** | **$20.7 ± $0.23** | **19 ± 0.51** | — |
+| RealKIE | **Claude Haiku 5.5, Layout only, Claude Haiku 5.5 scoring (recommended)** | 0.82 ± 0.07 | 0.05 ± 0.06 | 21,593 ± 1,657 | $24.9 ± $0.62 | 32 ± 2.72 | no measurable gain |
+| Fake-W2 | Preset default | 0.96 ± 0.01 | 0.15 ± 0.06 | 15,371 ± 234 | $34.6 ± $1.90 | 23 ± 1.09 | no measurable gain |
+| Fake-W2 | Claude Haiku 5.5, Layout only, confidence off | 1 ± 0 | 0.78 ± 0.03 | **7,401 ± 76** | **$5.39 ± $0.08** | **15 ± 0.38** | — |
+| Fake-W2 | **Claude Haiku 5.5, Layout only, Claude Haiku 5.5 scoring (recommended)** | 1 ± 0 | 0.78 ± 0.03 | 18,253 ± 65 | $8.01 ± $0.04 | 28 ± 0.25 | no measurable gain |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the reference configuration.*
 
@@ -94,12 +94,12 @@ On W-2 forms it cost $5 per 1,000 against $34 for the default, and scored higher
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:8212c05b11d4`): With the baseline setup and 20 documents sent at once to a stack doing nothing else, a RealKIE invoice (4 pages on average) took 27 seconds at the median and 59 seconds at the 95th percentile, a W-2 form 25 and 28 seconds, and a DocSplit packet (15 pages on average) 52 and 66 seconds. Those runs processed about 49 pages per minute of invoices, 25 of W-2 forms and 229 of packets. The times end where Test Studio's evaluation starts. A run's throughput depends on how quickly its 20 documents were started as well as on how long each took, so it is not the stack's capacity: a larger batch is limited by the stack's concurrency limit (100 workflows by default; these runs used 20) and by the account's Bedrock and Textract quotas. Time it on your own documents and volumes.
+**Finding** (0.7.1, December 2026; data `sha256:28f90981a4b0`): With the baseline setup and 20 documents sent at once to a stack doing nothing else, a RealKIE invoice (4 pages on average) took 28 seconds at the median and 57 seconds at the 95th percentile, a W-2 form 25 and 28 seconds, and a DocSplit packet (15 pages on average) 56 and 68 seconds. Those runs processed about 50 pages per minute of invoices, 26 of W-2 forms and 225 of packets. The times end where Test Studio's evaluation starts. A run's throughput depends on how quickly its 20 documents were started as well as on how long each took, so it is not the stack's capacity: a larger batch is limited by the stack's concurrency limit (100 workflows by default; these runs used 20) and by the account's Bedrock and Textract quotas. Time it on your own documents and volumes.
 
 <details>
 <summary>Details</summary>
 
-*Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 9 Test Studio runs, listed in `benchmarks/results/guidance/TU-06.json`.*
+*Measured on release 0.7.1, December 2026, us-west-2. Source: 9 Test Studio runs, listed in `benchmarks/results/guidance/TU-06.json`.*
 
 The cost here is higher than the same setup's cost on the other pages ($26 against $22 per 1,000 RealKIE invoices in EX-16), and is not comparable with it: with 20 documents sent at once, each writes its prompt to the cache instead of reading the entry an earlier document wrote.
 
@@ -113,8 +113,8 @@ The cost here is higher than the same setup's cost on the other pages ($26 again
 
 | Dataset | Nothing: the baseline setup, timed | Median seconds per document (p50) | 95th-percentile seconds per document (p95) | Pages per minute | Documents per minute | Cost per 1,000 documents (USD) |
 |---|---|---|---|---|---|---|
-| RealKIE | **Baseline setup (baseline)** | 27 ± 6.06 | 59 ± 8.24 | 49 ± 4.48 | 12 ± 1.11 | $26.0 ± $0.16 |
-| Fake-W2 | **Baseline setup (baseline)** | 25 ± 0.43 | 28 ± 0.59 | 25 ± 2.36 | 25 ± 2.36 | $7.96 ± $0.04 |
+| RealKIE | **Baseline setup (baseline)** | 28 ± 2.83 | 57 ± 7.89 | 50 ± 8.67 | 12 ± 2.14 | $26.0 ± $0.12 |
+| Fake-W2 | **Baseline setup (baseline)** | 25 ± 0.38 | 28 ± 0.63 | 26 ± 1.22 | 26 ± 1.22 | $8.01 ± $0.10 |
 
 *The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
@@ -124,7 +124,7 @@ The cost here is higher than the same setup's cost on the other pages ($26 again
 
 | Dataset | Nothing: the baseline setup, timed | Median seconds per packet (p50) | 95th-percentile seconds per packet (p95) | Pages per minute | Documents per minute | Cost per 1,000 packets (USD) |
 |---|---|---|---|---|---|---|
-| DocSplit | **Baseline setup (baseline)** | 52 ± 8.87 | 66 ± 8.06 | 229 ± 11 | 15 ± 0.77 | $122 ± $2.30 |
+| DocSplit | **Baseline setup (baseline)** | 56 ± 12 | 68 ± 11 | 225 ± 3.61 | 15 ± 0.24 | $121 ± $0.80 |
 
 *The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 

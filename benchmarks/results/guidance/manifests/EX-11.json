@@ -1,54 +1,54 @@
 {
   "ablation": "EX-11",
-  "verdict": "Warn, which only records validation failures, is a good place to start. On RealKIE invoices, escalating failed fields to Claude Sonnet 5.5 ran on few of them (its Claude Sonnet 5.5 calls averaged under 1,000 input tokens per invoice), added about 7% to the cost ($24 against $22 per 1,000 invoices) and gave no measurable gain in accuracy (0.80 against 0.79). On W-2 forms validation never failed, so escalation never ran. Test it on your own documents.",
+  "max_failed": {},
+  "verdict": "Warn, which only records validation failures, is a good place to start. On RealKIE invoices, escalating failed fields to Claude Sonnet 5.5 rarely ran (in one run of three, where its Claude Sonnet 5.5 calls averaged under 1,000 input tokens per invoice), made no measurable difference to the cost ($23 against $24 per 1,000 invoices) and gave no measurable gain in accuracy (0.79 for both). On W-2 forms validation never failed, so escalation never ran. Test it on your own documents.",
   "runs": {
     "realkie": {
       "Warn (recommended)": [
-        "RealKIE-FCC-Verified-20261224-091803",
-        "RealKIE-FCC-Verified-20261224-091809",
-        "RealKIE-FCC-Verified-20261224-091757"
+        "RealKIE-FCC-Verified-20261231-171440",
+        "RealKIE-FCC-Verified-20261231-171450",
+        "RealKIE-FCC-Verified-20261231-171445"
       ],
       "Escalate to Claude Sonnet 5.5": [
-        "RealKIE-FCC-Verified-20261224-091815",
-        "RealKIE-FCC-Verified-20261224-092037",
-        "RealKIE-FCC-Verified-20261224-092050"
+        "RealKIE-FCC-Verified-20261231-171455",
+        "RealKIE-FCC-Verified-20261231-171653",
+        "RealKIE-FCC-Verified-20261231-171700"
       ]
     },
     "fake_w2": {
       "Warn (recommended)": [
-        "Fake-W2-Tax-Forms-20261224-092056",
-        "Fake-W2-Tax-Forms-20261224-092219",
-        "Fake-W2-Tax-Forms-20261224-092111"
+        "Fake-W2-Tax-Forms-20261231-171715",
+        "Fake-W2-Tax-Forms-20261231-171705",
+        "Fake-W2-Tax-Forms-20261231-171837"
       ],
       "Escalate to Claude Sonnet 5.5": [
-        "Fake-W2-Tax-Forms-20261224-092251",
-        "Fake-W2-Tax-Forms-20261224-092301",
-        "Fake-W2-Tax-Forms-20261224-092333"
+        "Fake-W2-Tax-Forms-20261231-171843",
+        "Fake-W2-Tax-Forms-20261231-171927",
+        "Fake-W2-Tax-Forms-20261231-171932"
       ]
     }
   },
   "finding": {
-    "release": "0.7.1.dev1-a78e7ec",
+    "release": "0.7.1",
     "measured": "December 2026",
-    "data": "sha256:6290e591ebd4"
+    "data": "sha256:1b411d51d290"
   },
-  "max_failed": {},
-  "stack": "b71b-bench",
+  "stack": "IDPUpg070071",
   "region": "us-west-2",
-  "release": "0.7.1.dev1-a78e7ec",
+  "release": "0.7.1",
   "measured": "December 2026",
   "cache_isolated": [
-    "Fake-W2-Tax-Forms-20261224-092056",
-    "Fake-W2-Tax-Forms-20261224-092111",
-    "Fake-W2-Tax-Forms-20261224-092219",
-    "Fake-W2-Tax-Forms-20261224-092251",
-    "Fake-W2-Tax-Forms-20261224-092301",
-    "Fake-W2-Tax-Forms-20261224-092333",
-    "RealKIE-FCC-Verified-20261224-091757",
-    "RealKIE-FCC-Verified-20261224-091803",
-    "RealKIE-FCC-Verified-20261224-091809",
-    "RealKIE-FCC-Verified-20261224-091815",
-    "RealKIE-FCC-Verified-20261224-092037",
-    "RealKIE-FCC-Verified-20261224-092050"
+    "Fake-W2-Tax-Forms-20261231-171705",
+    "Fake-W2-Tax-Forms-20261231-171715",
+    "Fake-W2-Tax-Forms-20261231-171837",
+    "Fake-W2-Tax-Forms-20261231-171843",
+    "Fake-W2-Tax-Forms-20261231-171927",
+    "Fake-W2-Tax-Forms-20261231-171932",
+    "RealKIE-FCC-Verified-20261231-171440",
+    "RealKIE-FCC-Verified-20261231-171445",
+    "RealKIE-FCC-Verified-20261231-171450",
+    "RealKIE-FCC-Verified-20261231-171455",
+    "RealKIE-FCC-Verified-20261231-171653",
+    "RealKIE-FCC-Verified-20261231-171700"
   ]
 }

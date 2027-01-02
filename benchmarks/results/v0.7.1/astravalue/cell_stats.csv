@@ -1,0 +1,6 @@
+cell,n_success,n_fail,cost_mean,cost_stdev,cost_cv,cost_min,cost_max,recall_mean,acc_mean,wall_mean
+astra-adv-sep,20,0,1.1458,1.38046,1.2048,0.1086,4.5102,1.0,1.0,83.77229
+astra-simple-sep,20,0,1.36996,1.04307,0.7614,0.2757,4.5346,0.75,1.0,249.86018
+astraglobal-simple-sep,20,0,1.03176,0.6411,0.6214,0.2356,2.0173,0.75,1.0,268.45504
+sonnet5-adv-sep,20,0,0.48862,0.41155,0.8423,0.0824,1.2636,1.0,1.0,95.63699
+sonnet5-simple-sep,20,0,0.80679,0.51611,0.6397,0.1495,1.6232,1.0,0.875,382.54142

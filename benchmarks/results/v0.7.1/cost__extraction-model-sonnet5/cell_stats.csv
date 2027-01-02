@@ -1,0 +1,6 @@
+cell,n_success,n_fail,cost_mean,cost_stdev,cost_cv,cost_min,cost_max,recall_mean,acc_mean,wall_mean
+core-bda-adv-sep,5,0,0.36,0.0,0.0,0.36,0.36,1.0,0.0,252.05115
+core-tl-adv-sep,5,0,0.91816,0.14416,0.157,0.7459,1.0958,1.0,1.0,388.59027
+core-tt-adv-int,5,0,0.29014,0.03776,0.1301,0.2492,0.3241,1.0,1.0,404.46609
+core-tt-adv-sep,5,0,0.24742,0.0349,0.141,0.2206,0.3087,1.0,1.0,137.66288
+core-tt-simple-sep,5,0,0.5314,0.0021,0.0039,0.53,0.5351,1.0,0.9,263.0534
