@@ -5,8 +5,9 @@
 
 The weekly deployment-variant run failed Step 14 (pipeline hooks) when
 AttachRolePolicy was throttled past the client's ten adaptive retries while other
-runs were tearing down, and the "OCR projects off" probe failed the same way on
-GetFunctionConfiguration. Both calls now go through
+runs were tearing down, and the "OCR projects off" probe was throttled on
+GetFunctionConfiguration, where the client had no adaptive retries at all. Both
+calls now go through
 `_retry_transient_aws_call`: a throttle or 5xx is retried a bounded number of
 times, and any other error is raised at once.
 
@@ -18,13 +19,13 @@ import boto3
 import pytest
 from botocore.stub import Stubber
 
-ROLE = "citest-hook-abc-role"
+ROLE = "idp-citest-hook-abc-role"
 ROLE_ARN = f"arn:aws:iam::123456789012:role/{ROLE}"
 ROLE_RESPONSE = {
     "Role": {
         "Path": "/",
         "RoleName": ROLE,
-        "RoleId": "AROAEXAMPLEROLEID0001",
+        "RoleId": "AROAROLEID0001EXAMPLE",
         "Arn": ROLE_ARN,
         "CreateDate": "2027-01-01T00:00:00Z",
     }

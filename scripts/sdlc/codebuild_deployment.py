@@ -1459,7 +1459,7 @@ def _is_transient_aws_error(exc: BaseException) -> bool:
     return isinstance(status, int) and status >= 500
 
 
-def _retry_transient_aws_call(fn, *, attempts=_TRANSIENT_RETRY_ATTEMPTS, sleep=None):
+def _retry_transient_aws_call(fn, *, attempts=_TRANSIENT_RETRY_ATTEMPTS):
     """Call ``fn()``, retrying a throttle or 5xx with capped, jittered backoff.
 
     A second line behind `_THROTTLE_RETRY_CONFIG`: the client's own adaptive
@@ -1469,8 +1469,12 @@ def _retry_transient_aws_call(fn, *, attempts=_TRANSIENT_RETRY_ATTEMPTS, sleep=N
     The backoff is exponential from 1s, capped at 30s, with equal jitter so that
     concurrent callers spread out; `attempts` bounds the total. A non-transient
     error, and a transient one on the last attempt, is raised unchanged.
+
+    `terraform_migration_test.retry_throttled` is the sibling for that driver's
+    sweep: throttles only, no jitter, no 5xx. It is not imported here because
+    that module is a separate driver, and its narrower code set would leave the
+    5xx answers this harness sees unretried.
     """
-    pause = sleep or time.sleep
     rng = secrets.SystemRandom()
     for attempt in range(attempts):
         try:
@@ -1486,7 +1490,7 @@ def _retry_transient_aws_call(fn, *, attempts=_TRANSIENT_RETRY_ATTEMPTS, sleep=N
                 f"    transient AWS error (attempt {attempt + 1}/{attempts}), "
                 f"retrying in {delay:.1f}s: {exc}"
             )
-            pause(delay)
+            time.sleep(delay)
     raise AssertionError("unreachable")  # pragma: no cover - loop always returns
 
 
