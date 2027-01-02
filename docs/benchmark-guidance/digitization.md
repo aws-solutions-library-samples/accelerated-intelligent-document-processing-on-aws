@@ -56,12 +56,12 @@ Full definitions: Stickler's [Thresholds and Metrics](https://awslabs.github.io/
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:048db8822b95`): Amazon Textract with Layout only is a good place to start: on RealKIE invoices it scored as well as the other readers, for a third of the cost of Textract with tables. Test it on your own documents.
+**Finding** (0.7.1, December 2026; data `sha256:906e5e559048`): Amazon Textract with Layout only is a good place to start: on RealKIE invoices it scored as well as the other readers, for a third of the cost of Textract with tables. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
 
-*Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 18 Test Studio runs, listed in `benchmarks/results/guidance/DG-01.json`.*
+*Measured on release 0.7.1, December 2026, us-west-2. Source: 18 Test Studio runs, listed in `benchmarks/results/guidance/DG-01.json`.*
 
 On OmniAI bank checks, Textract with Layout only got every field right on 50% of checks, against 17% with Amazon Nova 2 Lite, which cost less ($4.75 against $7.94 per 1,000).
 
@@ -75,12 +75,12 @@ On OmniAI bank checks, Textract with Layout only got every field right on 50% of
 
 | Dataset | OCR reader | Weighted accuracy | Documents with every field right | OCR tokens per page | Total tokens per page | Cost per 1,000 documents (USD) | [Cost per error prevented](marginal-cost-of-error.md) vs cheapest |
 |---|---|---|---|---|---|---|---|
-| RealKIE | **Textract, layout only (recommended)** | 0.79 ± 0.07 | 0.02 ± 0.03 | — | 17,035 ± 987 | **$22.4 ± $0.39** | — |
-| RealKIE | Textract, tables and layout | 0.78 ± 0.07 | 0 ± 0 | — | 17,295 ± 138 | $68.8 ± $0.21 | no measurable gain |
-| RealKIE | Amazon Nova 2 Lite vision | 0.78 ± 0.07 | 0 ± 0 | 2,096 ± 280 | 16,506 ± 318 | $28.4 ± $4.15 | no measurable gain |
-| OmniAI, bank checks | **Textract, layout only (recommended)** | 0.99 ± 0 | **0.5 ± 0.06** | — | **21,643 ± 248** | $7.94 ± $0.19 | $0.09 |
-| OmniAI, bank checks | Textract, tables and layout | 0.99 ± 0 | 0.27 ± 0.03 | — | 22,170 ± 125 | $18.7 ± $0.07 | $0.42 |
-| OmniAI, bank checks | Amazon Nova 2 Lite vision | 0.96 ± 0.02 | 0.17 ± 0.03 | 687 ± 10 | 22,223 ± 555 | **$4.75 ± $0.17** | — |
+| RealKIE | **Textract, layout only (recommended)** | 0.79 ± 0.07 | 0 ± 0 | — | 16,969 ± 282 | **$22.5 ± $0.48** | — |
+| RealKIE | Textract, tables and layout | 0.8 ± 0.07 | 0 ± 0 | — | 18,465 ± 1,409 | $68.8 ± $0.14 | no measurable gain |
+| RealKIE | Amazon Nova 2 Lite vision | 0.78 ± 0.07 | 0 ± 0 | 1,932 ± 184 | 16,691 ± 227 | $25.2 ± $1.74 | no measurable gain |
+| OmniAI, bank checks | **Textract, layout only (recommended)** | 0.99 ± 0 | **0.4 ± 0.1** | — | **21,604 ± 102** | $7.90 ± $0.10 | $0.10 |
+| OmniAI, bank checks | Textract, tables and layout | 0.99 ± 0 | 0.27 ± 0.03 | — | 22,246 ± 72 | $18.7 ± $0.04 | $0.42 |
+| OmniAI, bank checks | Amazon Nova 2 Lite vision | 0.96 ± 0.02 | 0.12 ± 0.03 | 688 ± 7.48 | 21,889 ± 56 | **$4.64 ± $0.03** | — |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
@@ -94,12 +94,12 @@ On OmniAI bank checks, Textract with Layout only got every field right on 50% of
 
 *Bands show ±2 standard errors.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:69e2d31dd868`): 300 DPI is a good place to start: on RealKIE invoices, 200 and 150 DPI scored no better (0.79 to 0.80 for all three). The cost differences between resolutions are small and not stable: on this release 150 DPI cost $24 per 1,000 invoices against $26 at 300 DPI, and on 0.6.15.dev1 it cost more. Test it on your own documents.
+**Finding** (0.7.1, December 2026; data `sha256:1ac5b685ff47`): 300 DPI is a good place to start: on RealKIE invoices, 200 and 150 DPI scored no better (0.77 to 0.80 for all three). The cost differences between resolutions are small and not stable: on this release 150 DPI cost $24 per 1,000 invoices against $26 at 300 DPI, and on 0.6.15.dev1 it cost more. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
 
-*Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 9 Test Studio runs, listed in `benchmarks/results/guidance/DG-04.json`.*
+*Measured on release 0.7.1, December 2026, us-west-2. Source: 9 Test Studio runs, listed in `benchmarks/results/guidance/DG-04.json`.*
 
 | | |
 |---|---|
@@ -111,9 +111,9 @@ On OmniAI bank checks, Textract with Layout only got every field right on 50% of
 
 | Dataset | `ocr.image.dpi` | Weighted accuracy | Total tokens per page | Cost per 1,000 documents (USD) | [Cost per error prevented](marginal-cost-of-error.md) vs 150 DPI |
 |---|---|---|---|---|---|
-| RealKIE | **300 DPI (preset default)** | 0.8 ± 0.07 | 17,128 ± 748 | $26.2 ± $0.28 | no measurable gain |
-| RealKIE | 200 DPI | 0.79 ± 0.07 | 16,679 ± 47 | $26.0 ± $0.10 | no measurable gain |
-| RealKIE | 150 DPI | 0.79 ± 0.07 | **12,521 ± 465** | **$23.9 ± $0.09** | — |
+| RealKIE | **300 DPI (preset default)** | 0.8 ± 0.07 | 17,009 ± 643 | $25.9 ± $0.38 | no measurable gain |
+| RealKIE | 200 DPI | 0.79 ± 0.07 | 16,918 ± 188 | $26.0 ± $0.08 | no measurable gain |
+| RealKIE | 150 DPI | 0.77 ± 0.08 | **12,719 ± 863** | **$24.1 ± $0.23** | — |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 
@@ -127,12 +127,12 @@ On OmniAI bank checks, Textract with Layout only got every field right on 50% of
 
 *Bands show ±2 standard errors. Cost axes differ by dataset.*
 
-**Finding** (0.7.1.dev1-a78e7ec, December 2026; data `sha256:9c3157a0403e`): Layout only is a good place to start: it got every field right on 80% of W-2 forms, against 55% with the preset's tables, layout and signatures, for the lowest cost. Test it on your own documents.
+**Finding** (0.7.1, December 2026; data `sha256:405c64833ab3`): Layout only is a good place to start: it got every field right on 82% of W-2 forms, against 58% with the preset's tables, layout and signatures, for the lowest cost. Test it on your own documents.
 
 <details>
 <summary>Details</summary>
 
-*Measured on release 0.7.1.dev1-a78e7ec, December 2026, us-west-2. Source: 24 Test Studio runs, listed in `benchmarks/results/guidance/DG-06.json`.*
+*Measured on release 0.7.1, December 2026, us-west-2. Source: 24 Test Studio runs, listed in `benchmarks/results/guidance/DG-06.json`.*
 
 | | |
 |---|---|
@@ -144,14 +144,14 @@ On OmniAI bank checks, Textract with Layout only got every field right on 50% of
 
 | Dataset | `ocr.features` | Weighted accuracy | Documents with every field right | OCR tokens per page | Total tokens per page | Cost per 1,000 documents (USD) | [Cost per error prevented](marginal-cost-of-error.md) vs Layout only (recommended) |
 |---|---|---|---|---|---|---|---|
-| RealKIE | **Layout only (recommended)** | 0.79 ± 0.07 | 0 ± 0 | — | 16,710 ± 441 | **$26.0 ± $0.15** | — |
-| RealKIE | Tables, layout, signatures (preset default) | 0.79 ± 0.07 | 0.02 ± 0.03 | — | 17,837 ± 2,116 | $68.7 ± $0.50 | no measurable gain |
-| RealKIE | Tables only | 0.78 ± 0.07 | 0.02 ± 0.03 | — | 20,188 ± 2,644 | $67.9 ± $0.82 | no measurable gain |
-| RealKIE | Tables, layout, signatures, forms | 0.77 ± 0.08 | 0 ± 0 | — | 18,706 ± 920 | $270 ± $0.19 | no measurable gain |
-| Fake-W2 | **Layout only (recommended)** | **1 ± 0** | **0.8 ± 0** | — | **18,277 ± 340** | **$8.01 ± $0.05** | — |
-| Fake-W2 | Tables, layout, signatures (preset default) | 0.96 ± 0.01 | 0.55 ± 0.1 | — | 18,922 ± 265 | $18.5 ± $0.03 | no measurable gain |
-| Fake-W2 | Tables only | 0.94 ± 0.02 | 0.48 ± 0.09 | — | 18,818 ± 252 | $18.5 ± $0.04 | no measurable gain |
-| Fake-W2 | Tables, layout, signatures, forms | 0.95 ± 0.02 | 0.5 ± 0 | — | 18,662 ± 50 | $68.5 ± $0.03 | no measurable gain |
+| RealKIE | **Layout only (recommended)** | 0.8 ± 0.07 | 0 ± 0 | — | 17,317 ± 719 | **$25.9 ± $0.56** | — |
+| RealKIE | Tables, layout, signatures (preset default) | 0.79 ± 0.07 | 0 ± 0 | — | 17,351 ± 805 | $68.6 ± $0.16 | no measurable gain |
+| RealKIE | Tables only | 0.79 ± 0.07 | 0.02 ± 0.03 | — | 18,791 ± 3,286 | $67.5 ± $0.91 | no measurable gain |
+| RealKIE | Tables, layout, signatures, forms | 0.77 ± 0.08 | 0 ± 0 | — | 18,250 ± 682 | $270 ± $0.21 | no measurable gain |
+| Fake-W2 | **Layout only (recommended)** | **1 ± 0** | **0.82 ± 0.03** | — | **18,059 ± 53** | **$7.93 ± $0.04** | — |
+| Fake-W2 | Tables, layout, signatures (preset default) | 0.96 ± 0.02 | 0.58 ± 0.12 | — | 18,758 ± 130 | $18.5 ± $0.07 | no measurable gain |
+| Fake-W2 | Tables only | 0.94 ± 0.01 | 0.38 ± 0.18 | — | 18,758 ± 57 | $18.5 ± $0.03 | no measurable gain |
+| Fake-W2 | Tables, layout, signatures, forms | 0.96 ± 0.01 | 0.55 ± 0.06 | — | 18,733 ± 128 | $68.5 ± $0.07 | no measurable gain |
 
 *A bold figure beats every other in its column, for that dataset, by more than twice the combined standard error. The bold name is the value the [baseline setup](index.md#baseline-setup) uses.*
 

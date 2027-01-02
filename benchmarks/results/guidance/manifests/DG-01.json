@@ -1,72 +1,72 @@
 {
   "ablation": "DG-01",
+  "max_failed": {
+    "omniai": 3
+  },
   "verdict": "Amazon Textract with Layout only is a good place to start: on RealKIE invoices it scored as well as the other readers, for a third of the cost of Textract with tables. Test it on your own documents.",
   "runs": {
     "realkie": {
       "Textract, layout only (recommended)": [
-        "RealKIE-FCC-Verified-20261224-082109",
-        "RealKIE-FCC-Verified-20261224-082115",
-        "RealKIE-FCC-Verified-20261224-082121"
+        "RealKIE-FCC-Verified-20261231-150729",
+        "RealKIE-FCC-Verified-20261231-150739",
+        "RealKIE-FCC-Verified-20261231-150734"
       ],
       "Textract, tables and layout": [
-        "RealKIE-FCC-Verified-20261224-082127",
-        "RealKIE-FCC-Verified-20261224-082310",
-        "RealKIE-FCC-Verified-20261224-082340"
+        "RealKIE-FCC-Verified-20261231-150744",
+        "RealKIE-FCC-Verified-20261231-150955",
+        "RealKIE-FCC-Verified-20261231-150950"
       ],
       "Amazon Nova 2 Lite vision": [
-        "RealKIE-FCC-Verified-20261224-082346",
-        "RealKIE-FCC-Verified-20261224-082352",
-        "RealKIE-FCC-Verified-20261224-082534"
+        "RealKIE-FCC-Verified-20261231-151015",
+        "RealKIE-FCC-Verified-20261231-151002",
+        "RealKIE-FCC-Verified-20261231-151247"
       ]
     },
     "omniai": {
       "Textract, layout only (recommended)": [
-        "OmniAI-OCR-Benchmark-20261224-082541",
-        "OmniAI-OCR-Benchmark-20261224-082557",
-        "OmniAI-OCR-Benchmark-20261224-082606"
+        "OmniAI-OCR-Benchmark-20261231-151252",
+        "OmniAI-OCR-Benchmark-20261231-151257",
+        "OmniAI-OCR-Benchmark-20261231-151336"
       ],
       "Textract, tables and layout": [
-        "OmniAI-OCR-Benchmark-20261224-082724",
-        "OmniAI-OCR-Benchmark-20261224-082738",
-        "OmniAI-OCR-Benchmark-20261224-082746"
+        "OmniAI-OCR-Benchmark-20261231-151434",
+        "OmniAI-OCR-Benchmark-20261231-151446",
+        "OmniAI-OCR-Benchmark-20261231-151509"
       ],
       "Amazon Nova 2 Lite vision": [
-        "OmniAI-OCR-Benchmark-20261224-082829",
-        "OmniAI-OCR-Benchmark-20261224-082907",
-        "OmniAI-OCR-Benchmark-20261224-082913"
+        "OmniAI-OCR-Benchmark-20261231-151514",
+        "OmniAI-OCR-Benchmark-20261231-151622",
+        "OmniAI-OCR-Benchmark-20261231-151638"
       ]
     }
   },
   "finding": {
-    "release": "0.7.1.dev1-a78e7ec",
+    "release": "0.7.1",
     "measured": "December 2026",
-    "data": "sha256:048db8822b95"
+    "data": "sha256:906e5e559048"
   },
-  "max_failed": {
-    "omniai": 3
-  },
-  "stack": "b71b-bench",
+  "stack": "IDPUpg070071",
   "region": "us-west-2",
-  "release": "0.7.1.dev1-a78e7ec",
+  "release": "0.7.1",
   "measured": "December 2026",
   "cache_isolated": [
-    "OmniAI-OCR-Benchmark-20261224-082541",
-    "OmniAI-OCR-Benchmark-20261224-082557",
-    "OmniAI-OCR-Benchmark-20261224-082606",
-    "OmniAI-OCR-Benchmark-20261224-082724",
-    "OmniAI-OCR-Benchmark-20261224-082738",
-    "OmniAI-OCR-Benchmark-20261224-082746",
-    "OmniAI-OCR-Benchmark-20261224-082829",
-    "OmniAI-OCR-Benchmark-20261224-082907",
-    "OmniAI-OCR-Benchmark-20261224-082913",
-    "RealKIE-FCC-Verified-20261224-082109",
-    "RealKIE-FCC-Verified-20261224-082115",
-    "RealKIE-FCC-Verified-20261224-082121",
-    "RealKIE-FCC-Verified-20261224-082127",
-    "RealKIE-FCC-Verified-20261224-082310",
-    "RealKIE-FCC-Verified-20261224-082340",
-    "RealKIE-FCC-Verified-20261224-082346",
-    "RealKIE-FCC-Verified-20261224-082352",
-    "RealKIE-FCC-Verified-20261224-082534"
+    "OmniAI-OCR-Benchmark-20261231-151252",
+    "OmniAI-OCR-Benchmark-20261231-151257",
+    "OmniAI-OCR-Benchmark-20261231-151336",
+    "OmniAI-OCR-Benchmark-20261231-151434",
+    "OmniAI-OCR-Benchmark-20261231-151446",
+    "OmniAI-OCR-Benchmark-20261231-151509",
+    "OmniAI-OCR-Benchmark-20261231-151514",
+    "OmniAI-OCR-Benchmark-20261231-151622",
+    "OmniAI-OCR-Benchmark-20261231-151638",
+    "RealKIE-FCC-Verified-20261231-150729",
+    "RealKIE-FCC-Verified-20261231-150734",
+    "RealKIE-FCC-Verified-20261231-150739",
+    "RealKIE-FCC-Verified-20261231-150744",
+    "RealKIE-FCC-Verified-20261231-150950",
+    "RealKIE-FCC-Verified-20261231-150955",
+    "RealKIE-FCC-Verified-20261231-151002",
+    "RealKIE-FCC-Verified-20261231-151015",
+    "RealKIE-FCC-Verified-20261231-151247"
   ]
 }
